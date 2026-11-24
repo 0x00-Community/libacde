@@ -1,0 +1,12 @@
+{
+  "type": "app",
+  "id": "surface-check",
+  "label": "surface check",
+  "icon": "application-x-executable",
+  "entry": "index.html",
+  "capabilities": {},
+  "optional": [],
+  "services": [],
+  "requests": [],
+  "schemes": []
+}

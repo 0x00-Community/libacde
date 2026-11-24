@@ -1,0 +1,21 @@
+[
+  {"type": "move", "x": 60, "y": 50},
+  {"type": "down", "x": 60, "y": 50},
+  {"type": "up", "x": 60, "y": 50},
+  {"type": "wheel", "x": 60, "y": 50, "dx": 0, "dy": 120},
+  {"type": "keydown", "key": "a"},
+  {"type": "keyup", "key": "a"},
+  {"type": "keydown", "key": "t"},
+  {"type": "keyup", "key": "t"},
+  {"type": "keydown", "key": "c"},
+  {"type": "keyup", "key": "c"},
+  {"type": "wait", "ms": 800},
+  {"type": "wait", "ms": 800},
+  {"type": "move", "x": 270, "y": 135},
+  {"type": "down", "x": 270, "y": 135},
+  {"type": "move", "x": 290, "y": 145},
+  {"type": "move", "x": 330, "y": 185},
+  {"type": "move", "x": 400, "y": 265},
+  {"type": "up", "x": 400, "y": 265},
+  {"type": "wait", "ms": 800}
+]

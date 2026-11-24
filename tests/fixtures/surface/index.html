@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>surface check</title>
+    <style>
+      body { margin: 0; padding: 16px; font: 13px/1.5 monospace; background: #fff; color: #111 }
+      #pad { width: 200px; height: 120px; background: #def; display: inline-block }
+      #drag { width: 80px; height: 40px; background: #fc9; display: inline-block; margin-left: 16px }
+      pre { margin: 8px 0 0; white-space: pre-wrap }
+    </style>
+  </head>
+  <body>
+    <div id="pad"></div>
+    <div id="drag" draggable="true">drag</div>
+    <pre id="out">waiting for input</pre>
+    <script>
+      const lines = []
+      let last = 0
+      let stampsOk = true
+      const out = document.getElementById('out')
+      const show = () => (out.textContent = lines.join('\n') + `\nstamps in order: ${stampsOk}`)
+      const stamp = (e) => {
+        const ok = e.timeStamp > 0 && e.timeStamp >= last && e.timeStamp <= performance.now()
+        stampsOk = stampsOk && ok
+        last = e.timeStamp
+      }
+      const pad = document.getElementById('pad')
+      for (const type of ['pointerdown', 'pointerup', 'click']) {
+        pad.addEventListener(type, (e) => {
+          stamp(e)
+          lines.push(`${type} x=${Math.round(e.offsetX)} y=${Math.round(e.offsetY)} button=${e.button} type=${e.pointerType}`)
+          show()
+        })
+      }
+      pad.addEventListener('wheel', (e) => {
+        stamp(e)
+        lines.push(`wheel dx=${e.deltaX} dy=${e.deltaY}`)
+        show()
+      })
+      document.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('text/plain', 'surface-check')
+        lines.push(`dragstart on ${e.target.id}`)
+        show()
+      })
+      document.addEventListener('keydown', async (e) => {
+        stamp(e)
+        lines.push(`keydown ${e.key} code=${e.code}`)
+        if (e.key === 't') document.title = 'surface check: titled'
+        if (e.key === 'c') {
+          try {
+            await navigator.clipboard.writeText('surface-check clipboard')
+            lines.push(`clipboard read: ${await navigator.clipboard.readText()}`)
+          } catch (error) {
+            lines.push(`clipboard failed: ${error}`)
+          }
+        }
+        show()
+      })
+      document.addEventListener('keyup', (e) => {
+        stamp(e)
+        lines.push(`keyup ${e.key}`)
+        show()
+      })
+    </script>
+  </body>
+</html>
