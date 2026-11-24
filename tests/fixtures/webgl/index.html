@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>webgl check</title>
+    <style>
+      body { margin: 0; padding: 16px; font: 13px/1.5 monospace; background: #fff; color: #111 }
+      canvas { width: 128px; height: 128px; margin-right: 8px; border: 1px solid #888 }
+      pre { margin: 8px 0 0; white-space: pre-wrap }
+    </style>
+  </head>
+  <body>
+    <canvas id="triangle" width="128" height="128"></canvas>
+    <canvas id="texture" width="128" height="128"></canvas>
+    <pre id="out">running</pre>
+    <script>
+      const lines = []
+      const kind = (v) => Object.prototype.toString.call(v).slice(8, -1)
+      const text = (v) => (v && typeof v === 'object' && 'length' in v ? kind(v) + ' [' + Array.from(v).join(', ') + ']' : kind(v) + ' ' + v)
+      const show = (name, v) => lines.push(`${name}: ${text(v)}`)
+
+      const program = (gl, vs, fs) => {
+        const p = gl.createProgram()
+        for (const [type, text] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+          const s = gl.createShader(type)
+          gl.shaderSource(s, text)
+          gl.compileShader(s)
+          gl.attachShader(p, s)
+        }
+        gl.linkProgram(p)
+        gl.useProgram(p)
+        return p
+      }
+
+      const triangle = () => {
+        const gl = document.getElementById('triangle').getContext('webgl', { preserveDrawingBuffer: true })
+        const p = program(
+          gl,
+          'attribute vec2 pos; void main() { gl_Position = vec4(pos, 0.0, 1.0); }',
+          'precision mediump float; uniform vec4 color; void main() { gl_FragColor = color; }',
+        )
+        const buffer = gl.createBuffer()
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0.8, -0.8, -0.8, 0.8, -0.8]), gl.STATIC_DRAW)
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array([0, 0.9]))
+        const pos = gl.getAttribLocation(p, 'pos')
+        gl.enableVertexAttribArray(pos)
+        gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0)
+        const color = gl.getUniformLocation(p, 'color')
+        gl.uniform4f(color, 0.9, 0.3, 0.1, 1)
+        gl.clearColor(0.2, 0.4, 0.6, 1)
+        gl.clear(gl.COLOR_BUFFER_BIT)
+        gl.drawArrays(gl.TRIANGLES, 0, 3)
+        const pixel = new Uint8Array(4)
+        gl.readPixels(64, 64, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+        show('readPixels center', pixel)
+        gl.readPixels(2, 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+        show('readPixels corner', pixel)
+        show('COLOR_CLEAR_VALUE', gl.getParameter(gl.COLOR_CLEAR_VALUE))
+        show('VIEWPORT', gl.getParameter(gl.VIEWPORT))
+        show('uniform color', gl.getUniform(p, color))
+        show('vertex attrib current', gl.getVertexAttrib(pos, gl.CURRENT_VERTEX_ATTRIB))
+        show('error', gl.getError())
+      }
+
+      const texture = () => {
+        const gl = document.getElementById('texture').getContext('webgl2', { preserveDrawingBuffer: true })
+        const p = program(
+          gl,
+          '#version 300 es\nin vec2 pos; out vec2 uv; void main() { uv = pos * 0.5 + 0.5; gl_Position = vec4(pos, 0.0, 1.0); }',
+          '#version 300 es\nprecision mediump float; in vec2 uv; uniform sampler2D tex; out vec4 color; void main() { color = texture(tex, uv); }',
+        )
+        const quad = gl.createBuffer()
+        gl.bindBuffer(gl.ARRAY_BUFFER, quad)
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW)
+        const back = new Float32Array(8)
+        gl.getBufferSubData(gl.ARRAY_BUFFER, 0, back)
+        show('getBufferSubData', back)
+        const pos = gl.getAttribLocation(p, 'pos')
+        gl.enableVertexAttribArray(pos)
+        gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0)
+        const texels = new Uint8Array(4 * 4 * 4)
+        for (let i = 0; i < 16; i++) texels.set((i + (i >> 2)) % 2 ? [255, 255, 255, 255] : [30, 120, 60, 255], i * 4)
+        const tex = gl.createTexture()
+        gl.bindTexture(gl.TEXTURE_2D, tex)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, texels)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+        gl.clearBufferfv(gl.COLOR, 0, new Float32Array([1, 0, 1, 1]))
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+        const pixels = new Uint8Array(4 * 2)
+        gl.readPixels(8, 8, 2, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+        show('texture readPixels', pixels)
+        show('error', gl.getError())
+      }
+
+      for (const [name, run] of [['triangle', triangle], ['texture', texture]]) {
+        try {
+          run()
+        } catch (e) {
+          lines.push(`${name} threw: ${e}`)
+        }
+      }
+      document.getElementById('out').textContent = lines.join('\n')
+    </script>
+  </body>
+</html>

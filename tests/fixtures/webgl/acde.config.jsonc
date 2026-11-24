@@ -1,0 +1,12 @@
+{
+  "type": "app",
+  "id": "webgl-check",
+  "label": "webgl check",
+  "icon": "application-x-executable",
+  "entry": "index.html",
+  "capabilities": {},
+  "optional": [],
+  "services": [],
+  "requests": [],
+  "schemes": []
+}

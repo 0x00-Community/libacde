@@ -1,0 +1,5 @@
+{
+  "name": "webgl-check",
+  "private": true,
+  "type": "module"
+}
