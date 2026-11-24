@@ -8,6 +8,8 @@ pub(crate) struct External {
 
 unsafe impl Send for External {}
 
+unsafe impl Sync for External {}
+
 impl External {
     pub(crate) fn into_parts(self) -> (*mut u8, usize, Box<dyn Send>) {
         (self.ptr.as_ptr(), self.len, self.owner)
@@ -31,11 +33,25 @@ impl Store {
         Self::External(External { ptr: NonNull::new(ptr).unwrap_or(NonNull::dangling()), len, owner })
     }
 
+    pub(crate) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::External(External { len: 0, .. }) => &[],
+            Self::External(external) => unsafe { std::slice::from_raw_parts(external.ptr.as_ptr(), external.len) },
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Owned(bytes) => bytes.len(),
             Self::External(external) => external.len,
         }
+    }
+}
+
+impl AsRef<[u8]> for Store {
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
     }
 }
 

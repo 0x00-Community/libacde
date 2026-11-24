@@ -74,37 +74,6 @@ fn next(o: &mut Opened, out: &mut Vec<f32>, channels: &mut usize) -> Result<bool
     }
 }
 
-pub enum Bytes {
-    Owned(Vec<u8>),
-    Taken { ptr: *const u8, len: usize, _owner: Box<dyn Send> },
-}
-
-unsafe impl Send for Bytes {}
-
-unsafe impl Sync for Bytes {}
-
-impl From<crate::host::binding::Store> for Bytes {
-    fn from(store: crate::host::binding::Store) -> Self {
-        match store {
-            crate::host::binding::Store::Owned(bytes) => Self::Owned(bytes),
-            crate::host::binding::Store::External(external) => {
-                let (ptr, len, owner) = external.into_parts();
-                Self::Taken { ptr, len, _owner: owner }
-            }
-        }
-    }
-}
-
-impl AsRef<[u8]> for Bytes {
-    fn as_ref(&self) -> &[u8] {
-        match self {
-            Self::Owned(bytes) => bytes,
-            Self::Taken { len: 0, .. } => &[],
-            Self::Taken { ptr, len, .. } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
-        }
-    }
-}
-
 pub fn decode_all<B: AsRef<[u8]> + Send + Sync + 'static>(bytes: B, rate: f64) -> Result<AudioData, String> {
     let mut o = open(bytes)?;
     let mut channels = o.channels.max(1);

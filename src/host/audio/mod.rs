@@ -307,7 +307,7 @@ crate::host::binding::natives! { pub(crate) AUDIO:
         let Some(bytes) = args.take(1) else { return Err(Error::new(ErrorKind::Type, "audio.decode: not bytes")) };
         let rate = args.f64(2);
         let rate = if (3000.0..=768_000.0).contains(&rate) { rate } else { RATE };
-        let work = move || decode::decode_all(decode::Bytes::from(bytes), rate).map_err(|message| Error::new(ErrorKind::Error, message));
+        let work = move || decode::decode_all(bytes, rate).map_err(|message| Error::new(ErrorKind::Error, message));
         let finish = move |data: AudioData| {
             let fields = buffer_fields(&data);
             with_state(|s| s.buffers.insert(buffer, Arc::new(data)));

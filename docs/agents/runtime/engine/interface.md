@@ -51,7 +51,8 @@
   (给 readPixels、getBufferSubData 这类往页面给的数组里写的方法). 只在这次同步调用里有效, 不能留到以后或带到别的线程; 要带走用 `bytes` (拷贝) 或 `take`.
   `&mut dyn Args` 上的 `read` / `write` / `read_elements::<f32>` 是方便写法, `read_elements` 在对齐时直接把字节当成元素, 不对齐才拷一份.
 - 拿走 JS 的数据: `args.take(i)` 只收没共享的 ArrayBuffer, 把它的内存交给 Rust (`Store`), 页面上的 ArrayBuffer 随之 detach (规范要求 detach 的地方用,
-  比如 decodeAudioData 的输入). `args.detach(i)` 只 detach 不要内容.
+  比如 decodeAudioData 的输入). 拿到的 `Store` 用 `as_slice()` (或 `AsRef<[u8]>`) 当字节读, 可以带到别的线程; 读外部内存的 unsafe 只在 `buffer.rs` 一处.
+  `args.detach(i)` 只 detach 不要内容.
 - 交给 JS: 返回 `Value::Buffer(Buffer { store, view })`. `Store::Owned(Vec<u8>)` 直接成为 ArrayBuffer 的内存; `Store::from_owner(x)` 收任何
   `AsMut<[u8]> + Send` 的东西 (`Buffer::elements(Vec<f32>)` 就是这样不拷贝地交出浮点数组); `unsafe Store::from_raw(ptr, len, owner)` 给别处管着的内存
   (比如 WebGPU 映射出来的那段), 页面的 ArrayBuffer 活着时 `owner` 不放. `view` 决定页面拿到的是 ArrayBuffer 本身还是 Uint8 / Int32 / Uint32 /
