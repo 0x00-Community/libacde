@@ -34,12 +34,12 @@ fn by_app(scope: &mut v8::PinScope, init: v8::Local<v8::Object>, sockets: bool) 
     bind::get_string(scope, app, "id").filter(|id| !id.is_empty())
 }
 
-pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>, natives: v8::Local<'s, v8::Object>, init: v8::Local<'s, v8::Value>) {
+pub(crate) fn config_of(scope: &mut v8::PinScope, init: v8::Local<v8::Value>) -> Config {
     let init = v8::Local::<v8::Object>::try_from(init).ok();
     let sockets = init.and_then(|init| bind::get_string(scope, init, "sockets"));
     let sockets = sockets.map(PathBuf::from).filter(|dir| dir.is_absolute());
     let app = init.and_then(|init| by_app(scope, init, sockets.is_some()));
-    install_config(scope, natives, Config { sockets, app });
+    Config { sockets, app }
 }
 
 #[derive(Clone, Default)]
@@ -55,7 +55,7 @@ pub fn config() -> Config {
     })
 }
 
-pub fn install_config<'s>(scope: &mut v8::PinScope<'s, '_>, natives: v8::Local<'s, v8::Object>, Config { sockets, app }: Config) {
+pub fn install_config(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, Config { sockets, app }: Config) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.sockets = sockets;

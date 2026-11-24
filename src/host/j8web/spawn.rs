@@ -53,7 +53,7 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
     };
     let on_exit = bind::SendFunction(v8::Global::new(scope, on_exit));
     let name = bind::arg_string(scope, args, 0);
-    let grants = crate::host::web::grants_of(scope, args.get(6));
+    let grants = crate::host::web::grants_of(scope, args);
     let app = grants.app.clone();
     let broker = rt::current();
     let start = super::Start { name: name.clone(), init: json, token, app, platform: broker.platform(), grants: Some(grants) };

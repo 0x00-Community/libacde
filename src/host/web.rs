@@ -89,6 +89,7 @@ struct System {
 
 pub(crate) struct Grants {
     pub(crate) app: Option<String>,
+    pub(crate) backend: crate::host::backend::Config,
     pub(crate) storage: Option<crate::storage::Place>,
     pub(crate) fs: Option<crate::runtime::Workspace>,
     pub(crate) picker: crate::host::picker::Picker,
@@ -118,6 +119,7 @@ impl Webs {
         let Ok(wanted) = v8::Local::<v8::Object>::try_from(wanted) else {
             return Grants {
                 app: None,
+                backend: Default::default(),
                 storage: None,
                 fs: None,
                 picker: crate::host::picker::Picker::new(None),
@@ -183,6 +185,7 @@ impl Webs {
             Err(roots) => Some(workspace.scoped(roots, app.as_deref())),
         });
         Grants {
+            backend: Default::default(),
             storage: crate::host::storage::place(scope, wanted),
             #[cfg(target_os = "linux")]
             office: system.office.as_ref().filter(|_| office).map(|service| service.for_web(fs.clone())),
@@ -210,9 +213,10 @@ impl Webs {
     }
 }
 
-#[cfg(feature = "engine-j8")]
-pub(crate) fn grants_of(scope: &mut v8::PinScope, wanted: v8::Local<v8::Value>) -> Grants {
-    WEBS.with(|w| w.borrow_mut().grants(scope, wanted))
+pub(crate) fn grants_of(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments) -> Grants {
+    let mut grants = WEBS.with(|w| w.borrow_mut().grants(scope, args.get(6)));
+    grants.backend = crate::host::backend::config_of(scope, args.get(1));
+    grants
 }
 
 #[cfg(unix)]
@@ -308,6 +312,7 @@ impl Grants {
         crate::host::capture::install(scope, natives, self.capture, self.app.as_deref());
         crate::host::device::install(scope, natives);
         crate::host::webnative::bind_app(self.app);
+        crate::host::backend::install_config(scope, natives, self.backend);
         if let Some(place) = self.storage {
             crate::host::storage::install(scope, natives, place);
         }
@@ -555,7 +560,7 @@ pub fn spawn_web(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, 
     let on_message = Arc::new(bind::SendFunction(v8::Global::new(scope, on_message)));
     let on_exit = bind::SendFunction(v8::Global::new(scope, on_exit));
     let broker = rt::current();
-    let grants = WEBS.with(|w| w.borrow_mut().grants(scope, args.get(6)));
+    let grants = grants_of(scope, &args);
     let id = WEBS.with(|w| w.borrow_mut().live.next_id());
     let handle = match (Spec { name, init, heap_mb, env, grants }).spawn(id, on_message, on_exit, broker.sender()) {
         Ok(handle) => handle,
@@ -675,7 +680,6 @@ fn run_web(runtime: &mut rt::Runtime, init: Vec<u8>, env: &[(String, String)], g
         );
         bind::set(scope, natives, "port", port.into());
         if let Some(init) = crate::host::host::deserialize_bytes(scope, &init) {
-            crate::host::backend::install(scope, natives, init);
             bind::set(scope, natives, "init", init);
         }
         let env: Vec<(&str, v8::Local<v8::Value>)> = env.iter().map(|(key, value)| (key.as_str(), bind::string(scope, value).into())).collect();
