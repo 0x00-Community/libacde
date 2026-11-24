@@ -1,17 +1,19 @@
 use std::cell::RefCell;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::runtime::{Bluetooths, BtCall};
 
-use crate::host::rt::{self, Msg};
-use crate::host::{bind, offload};
+use crate::host::bind;
+use crate::host::binding::{Callback, Error, ErrorKind, Later, Value};
+
+type Slot = Arc<Mutex<Option<Callback>>>;
 
 #[derive(Default)]
 struct State {
     bluetooth: Option<Bluetooths>,
-    changed: Option<v8::Global<v8::Function>>,
-    pairing: Option<v8::Global<v8::Function>>,
+    changed: Slot,
+    pairing: Slot,
     wanted: Option<Arc<AtomicBool>>,
     watching: bool,
 }
@@ -25,27 +27,14 @@ fn owner() -> u64 {
 }
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, bluetooth: Bluetooths) {
-    STATE.with(|s| s.borrow_mut().bluetooth = Some(bluetooth));
+    adopt(bluetooth);
     let object = v8::Object::new(scope);
-    crate::methods!(scope, object,
-        "state" => state,
-        "setPowered" => set_powered,
-        "setDiscoverable" => set_discoverable,
-        "setName" => set_name,
-        "scan" => scan,
-        "pair" => pair,
-        "answer" => answer,
-        "connect" => connect,
-        "disconnect" => disconnect,
-        "forget" => forget,
-        "setTrusted" => set_trusted,
-        "setBlocked" => set_blocked,
-        "rename" => rename,
-        "setOnLogin" => set_on_login,
-        "watch" => watch,
-        "pairing" => pairing,
-    );
+    crate::host::binding::v8::install(scope, object, BLUETOOTH);
     bind::set(scope, natives, "bluetooth", object.into());
+}
+
+pub(crate) fn adopt(bluetooth: Bluetooths) {
+    STATE.with(|s| s.borrow_mut().bluetooth = Some(bluetooth));
 }
 
 pub fn clear() {
@@ -59,164 +48,110 @@ pub fn clear() {
     drop(state);
 }
 
-fn bluetooth(scope: &mut v8::PinScope) -> Option<Bluetooths> {
-    let bluetooth = STATE.with(|s| s.borrow().bluetooth.clone());
-    if bluetooth.is_none() {
-        bind::throw_error(scope, "acde.bluetooth: not given to this web");
-    }
-    bluetooth
+fn bluetooth() -> Result<Bluetooths, Error> {
+    STATE.with(|s| s.borrow().bluetooth.clone()).ok_or_else(|| Error::new(ErrorKind::Error, "acde.bluetooth: not given to this web"))
 }
 
-fn send(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, call: BtCall) {
-    let Some(bluetooth) = bluetooth(scope) else { return };
-    offload::run(scope, rv, "acde-bluetooth", move || bluetooth.call(call), offload::settle_json::<true>);
+fn send(call: BtCall) -> Result<Value, Error> {
+    let bluetooth = bluetooth()?;
+    Ok(Value::Later(Later::new("acde-bluetooth", move || bluetooth.call(call).map(Value::json_or_undefined).map_err(Error::reply))))
 }
 
-fn given(args: &v8::FunctionCallbackArguments, i: i32) -> bool {
-    !args.get(i).is_null_or_undefined()
+fn hold(slot: &Slot, callback: Option<Callback>) {
+    *slot.lock().unwrap_or_else(PoisonError::into_inner) = callback;
 }
 
-fn state(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    send(scope, &mut rv, BtCall::State);
+fn deliver(slot: &Slot, value: serde_json::Value) -> bool {
+    let callback = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    callback.is_none_or(|callback| callback.call(vec![Value::Json(value)]))
 }
 
-fn set_powered(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let on = bind::arg_bool(scope, &args, 0);
-    send(scope, &mut rv, BtCall::SetPowered { on });
-}
-
-fn set_discoverable(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let on = bind::arg_bool(scope, &args, 0);
-    let timeout = given(&args, 1).then(|| bind::arg_u32(scope, &args, 1));
-    send(scope, &mut rv, BtCall::SetDiscoverable { on, timeout });
-}
-
-fn set_name(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let name = bind::arg_string(scope, &args, 0);
-    send(scope, &mut rv, BtCall::SetName { name });
-}
-
-fn scan(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let on = bind::arg_bool(scope, &args, 0);
-    send(scope, &mut rv, BtCall::Scan { on, owner: owner() });
-}
-
-fn pair(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    send(scope, &mut rv, BtCall::Pair { id });
-}
-
-fn answer(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    let accept = bind::arg_bool(scope, &args, 1);
-    let pin = given(&args, 2).then(|| bind::arg_string(scope, &args, 2));
-    send(scope, &mut rv, BtCall::Answer { id, accept, pin });
-}
-
-fn connect(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    send(scope, &mut rv, BtCall::Connect { id });
-}
-
-fn disconnect(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    send(scope, &mut rv, BtCall::Disconnect { id });
-}
-
-fn forget(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    send(scope, &mut rv, BtCall::Forget { id });
-}
-
-fn set_trusted(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    let on = bind::arg_bool(scope, &args, 1);
-    send(scope, &mut rv, BtCall::SetTrusted { id, on });
-}
-
-fn set_blocked(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    let on = bind::arg_bool(scope, &args, 1);
-    send(scope, &mut rv, BtCall::SetBlocked { id, on });
-}
-
-fn rename(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    let name = bind::arg_string(scope, &args, 1);
-    send(scope, &mut rv, BtCall::Rename { id, name });
-}
-
-fn set_on_login(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let mode = bind::arg_string(scope, &args, 0);
-    send(scope, &mut rv, BtCall::SetOnLogin { mode });
-}
-
-fn spawn(scope: &mut v8::PinScope, what: &'static str, work: impl FnOnce() -> Result<(), String> + Send + 'static) {
+fn spawn(what: &'static str, work: impl FnOnce() -> Result<(), String> + Send + 'static) -> Result<Value, Error> {
     let started = std::thread::Builder::new().name("acde-bluetooth".into()).spawn(move || {
         if let Err(e) = work() {
             log::warn!("acde.bluetooth.{what}: {e}");
         }
     });
-    if let Err(e) = started {
-        bind::throw_error(scope, &format!("acde.bluetooth.{what}: {e}"));
-    }
+    started.map_err(|e| Error::new(ErrorKind::Error, format!("acde.bluetooth.{what}: {e}")))?;
+    Ok(Value::Undefined)
 }
 
-fn watch(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
-        return bind::throw_type_error(scope, "acde.bluetooth.watch: the callback is not a function");
-    };
-    let Some(bluetooth) = bluetooth(scope) else { return };
-    let callback = v8::Global::new(scope, callback);
-    let start = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.changed = Some(callback);
-        !std::mem::replace(&mut s.watching, true)
-    });
-    if !start {
-        return;
+crate::host::binding::natives! { pub(crate) BLUETOOTH:
+    "state" => fn state(args) { send(BtCall::State) }
+    "setPowered" => fn set_powered(args) { send(BtCall::SetPowered { on: args.bool(0) }) }
+    "setDiscoverable" => fn set_discoverable(args) {
+        let on = args.bool(0);
+        let timeout = args.given(1).then(|| args.u32(1));
+        send(BtCall::SetDiscoverable { on, timeout })
     }
-    let tx = rt::current().sender();
-    spawn(scope, "watch", move || bluetooth.listen(move |state| tx.send(Msg::Task(Box::new(move |scope| deliver(scope, false, &state)))).is_ok()));
-}
-
-fn pairing(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let callback = v8::Local::<v8::Function>::try_from(args.get(0)).ok().map(|c| v8::Global::new(scope, c));
-    let Some(bluetooth) = bluetooth(scope) else { return };
-    let on = callback.is_some();
-    let (wanted, fresh) = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        s.pairing = callback;
-        match &s.wanted {
-            Some(wanted) => (wanted.clone(), false),
-            None => {
-                let wanted = Arc::new(AtomicBool::new(false));
-                s.wanted = Some(wanted.clone());
-                (wanted, true)
-            }
+    "setName" => fn set_name(args) { send(BtCall::SetName { name: args.string(0) }) }
+    "scan" => fn scan(args) { send(BtCall::Scan { on: args.bool(0), owner: owner() }) }
+    "pair" => fn pair(args) { send(BtCall::Pair { id: args.string(0) }) }
+    "answer" => fn answer(args) {
+        let id = args.string(0);
+        let accept = args.bool(1);
+        let pin = args.text(2);
+        send(BtCall::Answer { id, accept, pin })
+    }
+    "connect" => fn connect(args) { send(BtCall::Connect { id: args.string(0) }) }
+    "disconnect" => fn disconnect(args) { send(BtCall::Disconnect { id: args.string(0) }) }
+    "forget" => fn forget(args) { send(BtCall::Forget { id: args.string(0) }) }
+    "setTrusted" => fn set_trusted(args) {
+        let id = args.string(0);
+        send(BtCall::SetTrusted { id, on: args.bool(1) })
+    }
+    "setBlocked" => fn set_blocked(args) {
+        let id = args.string(0);
+        send(BtCall::SetBlocked { id, on: args.bool(1) })
+    }
+    "rename" => fn rename(args) {
+        let id = args.string(0);
+        send(BtCall::Rename { id, name: args.string(1) })
+    }
+    "setOnLogin" => fn set_on_login(args) { send(BtCall::SetOnLogin { mode: args.string(0) }) }
+    "watch" => fn watch(args) {
+        let Some(callback) = args.callback(0) else {
+            return Err(Error::new(ErrorKind::Type, "acde.bluetooth.watch: the callback is not a function"));
+        };
+        let bluetooth = bluetooth()?;
+        let (changed, start) = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            hold(&s.changed, Some(callback));
+            (s.changed.clone(), !std::mem::replace(&mut s.watching, true))
+        });
+        if !start {
+            return Ok(Value::Undefined);
         }
-    });
-    wanted.store(on, Ordering::SeqCst);
-    if !fresh {
-        return;
+        spawn("watch", move || bluetooth.listen(move |state| deliver(&changed, state)))
     }
-    let tx = rt::current().sender();
-    spawn(scope, "pairing", move || {
-        bluetooth.pairing(move |request| {
-            if !wanted.load(Ordering::SeqCst) {
-                return Some(false);
+    "pairing" => fn pairing(args) {
+        let callback = args.callback(0);
+        let bluetooth = bluetooth()?;
+        let on = callback.is_some();
+        let (slot, wanted, fresh) = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            hold(&s.pairing, callback);
+            let slot = s.pairing.clone();
+            match &s.wanted {
+                Some(wanted) => (slot, wanted.clone(), false),
+                None => {
+                    let wanted = Arc::new(AtomicBool::new(false));
+                    s.wanted = Some(wanted.clone());
+                    (slot, wanted, true)
+                }
             }
-            tx.send(Msg::Task(Box::new(move |scope| deliver(scope, true, &request)))).is_ok().then_some(true)
+        });
+        wanted.store(on, Ordering::SeqCst);
+        if !fresh {
+            return Ok(Value::Undefined);
+        }
+        spawn("pairing", move || {
+            bluetooth.pairing(move |request| {
+                if !wanted.load(Ordering::SeqCst) {
+                    return Some(false);
+                }
+                deliver(&slot, request).then_some(true)
+            })
         })
-    });
-}
-
-fn deliver(scope: &mut v8::PinScope, asked: bool, value: &serde_json::Value) {
-    let callback = STATE.with(|s| {
-        let s = s.borrow();
-        if asked { s.pairing.clone() } else { s.changed.clone() }
-    });
-    let Some(callback) = callback else { return };
-    let value = offload::json(scope, value);
-    bind::call(scope, &callback, &[value]);
+    }
 }

@@ -37,6 +37,11 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::devices::adopt(devices);
         add(a, natives, "devices", crate::host::devices::DEVICES);
     }
+    #[cfg(target_os = "linux")]
+    if let Some(bluetooth) = grants.bluetooth {
+        crate::host::bluetooth::adopt(bluetooth);
+        add(a, natives, "bluetooth", crate::host::bluetooth::BLUETOOTH);
+    }
     if let Some(input) = grants.input {
         crate::host::input::adopt(input);
         add(a, natives, "input", crate::host::input::INPUT);
@@ -52,5 +57,7 @@ pub(super) fn clear() {
     crate::host::sound::clear();
     #[cfg(target_os = "linux")]
     crate::host::devices::clear();
+    #[cfg(target_os = "linux")]
+    crate::host::bluetooth::clear();
     crate::host::input::clear();
 }
