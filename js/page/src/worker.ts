@@ -7,8 +7,8 @@ import { WatchFeed } from './watched'
 import { nativeModules, type ModuleNatives } from './modules/index'
 import { FsModule } from './fsmodule'
 import { Host } from './host'
-import type { ImeEvent, NativeIme } from './ime'
-import type { NativeSurface } from './native'
+import { imeOf, type ImeNatives } from './ime'
+import { claimSurface, type SurfaceNatives } from './native'
 import { DevHot } from './devhot'
 import { DevToolsPage } from './devtools'
 import { CssDomain } from './devtools/css'
@@ -56,8 +56,8 @@ interface WebNatives extends Natives, ModuleNatives {
     scale: number,
     options: { resources: { prefix: string; dirs: string[] }[]; dark: boolean },
   ): DomNative
-  claimSurface(token: bigint, options?: { frame?: number }): NativeSurface
-  readonly Ime?: new (callback: (event: ImeEvent) => void) => NativeIme
+  readonly surface: SurfaceNatives
+  readonly ime?: ImeNatives
   readonly gpu?: GpuNative
   readonly webgl?: WebglNative
   readonly audio?: AudioNative
@@ -80,7 +80,7 @@ export default async function boot(natives: WebNatives): Promise<void> {
   if (init.glass) dom.setGlass?.(init.glass.level, init.glass.reducedTransparency)
   if (init.accent) dom.setAccent?.(init.accent)
   if (init.reducedMotion) dom.setReducedMotion?.(true)
-  const surface = natives.claimSurface(init.token, { frame: init.kind === 'window' ? Frame.height(init.app, init.titlebar) : 0 })
+  const surface = claimSurface(natives.surface, init.token, init.kind === 'window' ? Frame.height(init.app, init.titlebar) : 0, host)
   const title = (text: string) => surface.setTitle(text || (init.app?.label ?? init.name))
   title('')
   host.requestFrame = () => surface.requestFrame()
@@ -161,7 +161,7 @@ export default async function boot(natives: WebNatives): Promise<void> {
   const actions = self && init.app ? new Actions(init.app.actions ?? [], (event) => void rpc.call('actions', 'event', [event]).catch(() => undefined)) : null
   if (actions) bridge.value['actions'] = actions.api
   if (natives.backend) installBackendTransport({ ...natives.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
-  const web = new Host(page, dom, init.scale, natives.Ime, windows)
+  const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), windows)
   const debug = !!natives.env['ACDE_DEBUG_DIR'] || !!natives.env['ACDE_DEV']
   const inspect = new PageInspect(page, dom, web, surface.contentOffset)
   const rendering = new PageRenderReport(dom, surface.contentOffset, surface.hosted === true)

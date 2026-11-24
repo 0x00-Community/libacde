@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::host::surface::{DragImage, Event, PanelOpening, Surface};
@@ -9,6 +9,14 @@ use crate::host::surface::{DragImage, Event, PanelOpening, Surface};
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 use crate::render::ClipboardEntry;
+
+#[cfg(target_os = "linux")]
+mod ime;
+mod surface;
+
+#[cfg(target_os = "linux")]
+pub(crate) use ime::IME;
+pub(crate) use surface::SURFACE;
 
 const CLIPBOARD_WAIT: Duration = Duration::from_secs(2);
 
@@ -19,8 +27,11 @@ struct State {
     waiting: Option<v8::Global<v8::PromiseResolver>>,
     then: Option<v8::Global<v8::Function>>,
     armed: Arc<AtomicBool>,
+    wake: Arc<Mutex<surface::Wake>>,
     #[cfg(target_os = "linux")]
-    imes: bind::Slab<(crate::runtime::Ime, v8::Global<v8::Function>)>,
+    imes: bind::Slab<crate::runtime::Ime>,
+    #[cfg(target_os = "linux")]
+    old_imes: bind::Slab<(crate::runtime::Ime, v8::Global<v8::Function>)>,
 }
 
 thread_local! {
@@ -33,8 +44,17 @@ pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
     );
     #[cfg(target_os = "linux")]
     crate::methods!(scope, natives,
-        "Ime" => ime::open,
+        "Ime" => v8_ime::open,
     );
+    let surface = v8::Object::new(scope);
+    crate::host::binding::v8::install(scope, surface, SURFACE);
+    bind::set(scope, natives, "surface", surface.into());
+    #[cfg(target_os = "linux")]
+    {
+        let ime = v8::Object::new(scope);
+        crate::host::binding::v8::install(scope, ime, IME);
+        bind::set(scope, natives, "ime", ime.into());
+    }
 }
 
 pub fn release_surface() {
@@ -575,14 +595,14 @@ fn start_drag<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackAr
 }
 
 #[cfg(target_os = "linux")]
-mod ime {
+mod v8_ime {
     use super::*;
 
     pub fn open(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
         let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
             return bind::throw_type_error(scope, "Ime: the callback is not a function");
         };
-        let id = STATE.with(|s| s.borrow_mut().imes.next_id());
+        let id = STATE.with(|s| s.borrow_mut().old_imes.next_id());
         let tx = rt::current().sender();
         let opened = crate::runtime::Ime::open(move |event| {
             let json = event.to_string();
@@ -594,7 +614,7 @@ mod ime {
         };
         let backend = ime.backend();
         let callback = v8::Global::new(scope, callback);
-        STATE.with(|s| s.borrow_mut().imes.insert(id, (ime, callback)));
+        STATE.with(|s| s.borrow_mut().old_imes.insert(id, (ime, callback)));
         let obj = crate::js_object!(scope, {"backend" => backend});
         let data: v8::Local<v8::Value> = v8::Integer::new_from_unsigned(scope, id).into();
         methods(scope, obj, data);
@@ -602,7 +622,7 @@ mod ime {
     }
 
     fn deliver(scope: &mut v8::PinScope, id: u32, json: &str) {
-        let Some(callback) = STATE.with(|s| s.borrow().imes.get(&id).map(|(_, f)| f.clone())) else { return };
+        let Some(callback) = STATE.with(|s| s.borrow().old_imes.get(&id).map(|(_, f)| f.clone())) else { return };
         let json = bind::string(scope, json);
         let Some(event) = v8::json::parse(scope, json) else { return };
         bind::call(scope, callback, &[event]);
@@ -669,7 +689,7 @@ mod ime {
         f: impl FnOnce(&mut v8::PinScope, &v8::FunctionCallbackArguments, &crate::runtime::Ime) -> Answer,
     ) {
         let id = args.data().uint32_value(scope).unwrap_or(0);
-        let result = STATE.with(|s| s.borrow().imes.get(&id).map(|(ime, _)| f(scope, args, ime)));
+        let result = STATE.with(|s| s.borrow().old_imes.get(&id).map(|(ime, _)| f(scope, args, ime)));
         match result {
             None => bind::throw_error(scope, "Ime: closed"),
             Some(Err(e)) => bind::throw_error(scope, &e),
@@ -680,7 +700,7 @@ mod ime {
 
     fn close(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
         let id = args.data().uint32_value(scope).unwrap_or(0);
-        let Some((ime, callback)) = STATE.with(|s| s.borrow_mut().imes.remove(&id)) else { return };
+        let Some((ime, callback)) = STATE.with(|s| s.borrow_mut().old_imes.remove(&id)) else { return };
         let closed: Answer = done!(ime.close());
         drop((ime, callback));
         if let Err(e) = closed {

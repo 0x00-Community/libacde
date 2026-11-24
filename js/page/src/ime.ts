@@ -18,6 +18,55 @@ export interface NativeIme {
   close(): void
 }
 
+export type ImeNatives = { open(callback: (event: ImeEvent) => void): { id: number; backend: NativeIme['backend'] } } & {
+  [K in Exclude<keyof NativeIme, 'backend'>]: (id: number, ...args: Parameters<NativeIme[K]>) => ReturnType<NativeIme[K]>
+}
+
+export function imeOf(n: ImeNatives): new (callback: (event: ImeEvent) => void) => NativeIme {
+  return class implements NativeIme {
+    readonly backend: NativeIme['backend']
+    readonly #id: number
+    constructor(callback: (event: ImeEvent) => void) {
+      const { id, backend } = n.open(callback)
+      this.#id = id
+      this.backend = backend
+    }
+    focusIn(): void {
+      n.focusIn(this.#id)
+    }
+    focusOut(): void {
+      n.focusOut(this.#id)
+    }
+    reset(): void {
+      n.reset(this.#id)
+    }
+    setCursorRect(x: number, y: number, width: number, height: number): void {
+      n.setCursorRect(this.#id, x, y, width, height)
+    }
+    setSurroundingText(text: string, cursor: number, anchor: number): void {
+      n.setSurroundingText(this.#id, text, cursor, anchor)
+    }
+    setCapability(capability: Parameters<NativeIme['setCapability']>[0]): void {
+      n.setCapability(this.#id, capability)
+    }
+    processKey(keysym: number, keycode: number, state: number, isRelease: boolean): boolean {
+      return n.processKey(this.#id, keysym, keycode, state, isRelease)
+    }
+    selectCandidate(index: number): void {
+      n.selectCandidate(this.#id, index)
+    }
+    prevPage(): void {
+      n.prevPage(this.#id)
+    }
+    nextPage(): void {
+      n.nextPage(this.#id)
+    }
+    close(): void {
+      n.close(this.#id)
+    }
+  }
+}
+
 export interface ImePanelEvent {
   type: 'panel'
   preedit: string

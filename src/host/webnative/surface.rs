@@ -1,0 +1,432 @@
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Later, Settle, Value};
+use crate::host::surface::{DragImage, Event, PanelOpening, Surface};
+use crate::render::ClipboardEntry;
+
+use super::{CLIPBOARD_WAIT, MOTION_SAMPLES, STATE, traced};
+
+#[derive(Default)]
+pub(super) struct Wake {
+    waiting: Option<Settle>,
+    then: Option<Callback>,
+}
+
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn wake_up(wake: &Mutex<Wake>) {
+    let (waiting, then) = {
+        let mut wake = lock(wake);
+        (wake.waiting.take(), wake.then.take())
+    };
+    if let Some(waiting) = waiting {
+        waiting.ok(Value::Undefined);
+    }
+    if let Some(then) = then {
+        then.call(Vec::new());
+    }
+}
+
+fn surface<R>(f: impl FnOnce(&Surface) -> R) -> Result<R, Error> {
+    STATE.with(|s| s.borrow().surface.as_ref().map(f)).ok_or_else(|| Error::new(ErrorKind::Error, "surface: released"))
+}
+
+pub(super) fn type_error(message: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Type, message)
+}
+
+fn token(a: &mut dyn Args, i: usize, name: &str) -> Result<u64, Error> {
+    a.string(i).parse().map_err(|_| type_error(format!("{name}: not a token")))
+}
+
+pub(super) fn truthy(input: Option<&Input>) -> bool {
+    match input {
+        None | Some(Input::Undefined | Input::Null) => false,
+        Some(Input::Bool(b)) => *b,
+        Some(Input::Number(n)) => *n != 0.0 && !n.is_nan(),
+        Some(Input::String(s)) => !s.is_empty(),
+        Some(Input::Bytes(_) | Input::Array(_) | Input::Object(_) | Input::Other) => true,
+    }
+}
+
+fn number(input: Option<&Input>) -> Option<f64> {
+    match input {
+        Some(Input::Number(n)) if n.is_finite() => Some(*n),
+        _ => None,
+    }
+}
+
+fn round_rect(a: &mut dyn Args, from: usize) -> [i32; 4] {
+    [0, 1, 2, 3].map(|i| a.f64(from + i).round() as i32)
+}
+
+fn grab(a: &mut dyn Args) -> Result<u32, Error> {
+    match a.string(0).as_str() {
+        "pointer" => Ok(1),
+        "keyboard" => Ok(2),
+        other => Err(type_error(format!("grab: no kind {other}"))),
+    }
+}
+
+pub(crate) fn event_value(event: Event) -> Vec<(&'static str, Value)> {
+    let mut fields: Vec<(&'static str, Value)> = vec![("type", (*event.kind).to_owned().into())];
+    let numbers = [
+        ("window", event.window.map(f64::from)),
+        ("x", event.x),
+        ("y", event.y),
+        ("button", event.button.map(f64::from)),
+        ("deltaX", event.delta_x),
+        ("deltaY", event.delta_y),
+        ("code", event.code.map(f64::from)),
+        ("width", event.width),
+        ("height", event.height),
+        ("time", event.time),
+        ("scale", event.scale),
+        ("parent", event.parent.map(f64::from)),
+    ];
+    fields.extend(numbers.into_iter().filter_map(|(name, value)| Some((name, value?.into()))));
+    let strings = [("key", event.key), ("title", event.title), ("appId", event.app_id), ("state", event.state), ("previous", event.previous)];
+    fields.extend(strings.into_iter().filter_map(|(name, value)| Some((name, value?.into()))));
+    if let Some(mime) = event.mime {
+        fields.push(("mime", mime.into_iter().map(String::from).collect::<Vec<String>>().into()));
+    }
+    if let Some(data) = event.data {
+        let data: serde_json::Map<String, serde_json::Value> = data.into_iter().map(|(kind, text)| (kind.to_string(), text.to_string().into())).collect();
+        fields.push(("data", Value::Json(data.into())));
+    }
+    if let Some(files) = event.files {
+        fields.push(("files", files.into_iter().map(String::from).collect::<Vec<String>>().into()));
+    }
+    if let Some(pen) = event.pen {
+        let pen = vec![
+            ("pressure", pen.pressure.into()),
+            ("tangentialPressure", pen.tangential_pressure.into()),
+            ("tiltX", pen.tilt_x.into()),
+            ("tiltY", pen.tilt_y.into()),
+            ("twist", pen.twist.into()),
+            ("eraser", pen.eraser.into()),
+        ];
+        fields.push(("pen", Value::Object(pen)));
+    }
+    fields
+}
+
+fn clipboard(input: &Input) -> Vec<ClipboardEntry> {
+    let entry = |item: &Input| {
+        let mime = item.get("type")?.as_str()?.to_owned();
+        let data = match item.get("data")? {
+            Input::String(text) => text.clone().into_bytes(),
+            Input::Bytes(bytes) => bytes.clone(),
+            _ => return None,
+        };
+        Some(ClipboardEntry::new(mime, data))
+    };
+    input.items().iter().filter_map(entry).collect()
+}
+
+fn answer_within<T: Send + 'static>(settle: Settle, wait: Duration, fallback: T, make: fn(T) -> Value) -> impl FnOnce(T) + Send + 'static {
+    let settle = Arc::new(Mutex::new(Some(settle)));
+    let late = settle.clone();
+    let timer = std::thread::Builder::new().name("acde-clipboard-wait".into()).spawn(move || {
+        std::thread::sleep(wait);
+        if let Some(settle) = lock(&late).take() {
+            settle.ok(make(fallback));
+        }
+    });
+    if let Err(e) = timer {
+        log::warn!("clipboard: no thread for the time limit: {e}");
+    }
+    move |answer| {
+        if let Some(settle) = lock(&settle).take() {
+            settle.ok(make(answer));
+        }
+    }
+}
+
+fn drag_icon(input: &Input) -> Option<DragImage> {
+    let (width, height) = (number(input.get("width"))? as u32, number(input.get("height"))? as u32);
+    let hotspot = (number(input.get("hotX")).unwrap_or(0.0) as i32, number(input.get("hotY")).unwrap_or(0.0) as i32);
+    let scene = match number(input.get("picture")).and_then(|id| crate::host::dom::take_picture(id as u32)) {
+        Some(scene) => scene,
+        None => crate::render::Capture::bitmap(width, height, input.get("rgba")?.bytes().filter(|b| b.len() == (width * height * 4) as usize)?.to_vec()),
+    };
+    Some(DragImage { width, height, scene, hotspot })
+}
+
+fn frame_theme(a: &mut dyn Args) -> crate::render::FrameTheme {
+    use crate::render::{ButtonSide, FrameColors, FrameStyle, FrameTheme, TitleAlign};
+    let mut color = |i: usize| {
+        let v = a.f64(i);
+        (0.0..=f64::from(u32::MAX)).contains(&v).then(|| (v as u32).to_be_bytes())
+    };
+    let mut colors = [FrameColors::default(); 4];
+    for (i, c) in colors.iter_mut().enumerate() {
+        let at = i * 4;
+        *c = FrameColors { background: color(at), title: color(at + 1), line: color(at + 2), buttons: color(at + 3) };
+    }
+    let pick = |a: &mut dyn Args, i: usize| a.f64(i) as u32 as usize;
+    FrameTheme {
+        active: colors[0],
+        inactive: colors[1],
+        light: [colors[2], colors[3]],
+        style: [None, Some(FrameStyle::Mac), Some(FrameStyle::Windows)].get(pick(a, 16)).copied().flatten(),
+        side: [None, Some(ButtonSide::Left), Some(ButtonSide::Right)].get(pick(a, 17)).copied().flatten(),
+        align: [None, Some(TitleAlign::Center), Some(TitleAlign::Start)].get(pick(a, 18)).copied().flatten(),
+    }
+}
+
+crate::host::binding::natives! { pub(crate) SURFACE:
+    "claim" => fn surface_claim(a) {
+        let token = token(a, 0, "claimSurface")?;
+        let render = crate::host::dom::render_handle().ok_or_else(|| Error::new(ErrorKind::Error, "claimSurface: this web has no document yet"))?;
+        let frame = number(a.input(1).get("frame")).filter(|height| *height >= 1.0).map_or(0, |height| height.round().min(f64::from(u16::MAX)) as u32);
+        let app = STATE.with(|s| s.borrow().app.clone());
+        let surface = Surface::claim(token, render, frame, app).map_err(|e| Error::new(ErrorKind::Error, e))?;
+        if let Some((width, height, scale)) = surface.size() {
+            crate::host::dom::with_dom(|dom| dom.resize(width, height, scale as f32));
+        }
+        let (armed, wake) = STATE.with(|s| (s.borrow().armed.clone(), s.borrow().wake.clone()));
+        surface.set_waker(Some(Arc::new(move || {
+            if armed.swap(false, Ordering::SeqCst) {
+                wake_up(&wake);
+            }
+        })));
+        let (x, y) = surface.content_offset();
+        let shape = Value::Object(vec![
+            ("window", surface.window().into()),
+            ("hosted", surface.hosted().into()),
+            ("hostControls", surface.host_controls().into()),
+            ("minimizable", surface.minimizable().into()),
+            ("pointerLock", surface.pointer_lock().into()),
+            ("imeFloat", surface.ime_float().into()),
+            ("contentOffset", Value::Array(vec![x.into(), y.into()])),
+        ]);
+        STATE.with(|s| s.borrow_mut().surface = Some(surface));
+        Ok(shape)
+    }
+    "pump" => fn surface_pump(a) {
+        let events = surface(Surface::pump)?;
+        for event in events.iter().filter(|event| event.kind == "dnddrop") {
+            crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default());
+        }
+        traced(&events);
+        let list = events
+            .into_iter()
+            .map(|event| {
+                let stamp = event.stamp;
+                let mut fields = event_value(event);
+                fields.extend(stamp.map(|stamp| ("stamp", stamp.into())));
+                Value::Object(fields)
+            })
+            .collect();
+        Ok(Value::Array(list))
+    }
+    "wait" => fn surface_wait(a) {
+        let (later, settle) = Later::deferred();
+        let ready = STATE.with(|s| {
+            let s = s.borrow();
+            s.armed.store(true, Ordering::SeqCst);
+            let ready = s.surface.as_ref().is_none_or(Surface::has_events);
+            if ready {
+                s.armed.store(false, Ordering::SeqCst);
+                return Some(settle);
+            }
+            let replaced = lock(&s.wake).waiting.replace(settle);
+            if let Some(replaced) = replaced {
+                replaced.ok(Value::Undefined);
+            }
+            None
+        });
+        if let Some(settle) = ready {
+            settle.ok(Value::Undefined);
+        }
+        Ok(Value::Later(later))
+    }
+    "waitThen" => fn surface_wait_then(a) {
+        let callback = a.callback(0).ok_or_else(|| type_error("waitThen: a function"))?;
+        let ready = STATE.with(|s| {
+            let s = s.borrow();
+            lock(&s.wake).then = Some(callback);
+            s.armed.store(true, Ordering::SeqCst);
+            let ready = s.surface.as_ref().is_none_or(Surface::has_events);
+            (ready && s.armed.swap(false, Ordering::SeqCst)).then(|| s.wake.clone())
+        });
+        if let Some(wake) = ready {
+            wake_up(&wake);
+        }
+        Ok(Value::Undefined)
+    }
+    "requestFrame" => fn surface_request_frame(a) {
+        surface(Surface::request_frame)?;
+        Ok(Value::Undefined)
+    }
+    "requestMode" => fn surface_request_mode(a) {
+        let mode = match a.string(0).as_str() {
+            "free" => 1,
+            "fixed" => 2,
+            "pinned" => 3,
+            "fullscreen" => return Err(type_error("requestMode: full screen is a window state, use requestState('fullscreen')")),
+            other => return Err(type_error(format!("requestMode: no mode {other}"))),
+        };
+        surface(|surface| surface.request_mode(mode))?;
+        Ok(Value::Undefined)
+    }
+    "requestState" => fn surface_request_state(a) {
+        let state = a.string(0).parse::<crate::model::WindowState>().map_err(|e| type_error(format!("requestState: {e}")))?;
+        surface(|surface| surface.request_state(state as u32))?;
+        Ok(Value::Undefined)
+    }
+    "setGrabHint" => fn surface_set_grab_hint(a) {
+        let (rect, edges) = (round_rect(a, 0), a.f64(4) as u32);
+        surface(|surface| surface.set_grab_hint(rect, edges))?;
+        Ok(Value::Undefined)
+    }
+    "setBackdrop" => fn surface_set_backdrop(a) {
+        let rect = round_rect(a, 0);
+        let [radius, blur, saturate, brightness, k] = [4, 5, 6, 7, 8].map(|i| a.f64(i));
+        let k = if k.is_finite() { k } else { acde_scene::corner::ROUND };
+        let effect = [radius, blur, saturate, brightness, acde_scene::corner::exponent(k)];
+        surface(|surface| surface.set_backdrop(rect, effect))?;
+        Ok(Value::Undefined)
+    }
+    "requestActivate" => fn surface_request_activate(a) {
+        surface(Surface::request_activate)?;
+        Ok(Value::Undefined)
+    }
+    "requestGrab" => fn surface_request_grab(a) {
+        let kind = grab(a)?;
+        surface(|surface| surface.request_grab(kind, true))?;
+        Ok(Value::Undefined)
+    }
+    "releaseGrab" => fn surface_release_grab(a) {
+        let kind = grab(a)?;
+        surface(|surface| surface.request_grab(kind, false))?;
+        Ok(Value::Undefined)
+    }
+    "lockPointer" => fn surface_lock_pointer(a) {
+        let on = a.bool(0);
+        surface(|surface| surface.lock_pointer(on))?;
+        Ok(Value::Undefined)
+    }
+    "openPanel" => fn surface_open_panel(a) {
+        let id = a.f64(0) as u32;
+        let token = token(a, 1, "openPanel")?;
+        let rect = round_rect(a, 2);
+        let [exclusive, user_only, popup] = [6, 7, 8].map(|i| a.input(i).is_true());
+        let parent = Some(a.f64(9)).filter(|p| p.is_finite() && *p > 0.0).map(|p| p as u32);
+        let kind = Some(a.f64(10)).filter(|k| k.is_finite() && *k >= 0.0).map_or(PanelOpening::FLOATING, |k| k as u32);
+        let opening = PanelOpening { id, token, rect, exclusive, user_only, popup, parent, kind };
+        Ok(surface(|surface| surface.open_panel(opening))?.into())
+    }
+    "placePanel" => fn surface_place_panel(a) {
+        let (id, rect, input) = (a.f64(0) as u32, round_rect(a, 1), round_rect(a, 5));
+        surface(|surface| surface.place_panel(id, rect, input))?;
+        Ok(Value::Undefined)
+    }
+    "closePanel" => fn surface_close_panel(a) {
+        let id = a.f64(0) as u32;
+        surface(|surface| surface.close_panel(id))?;
+        Ok(Value::Undefined)
+    }
+    "reservePanel" => fn surface_reserve_panel(a) {
+        let (id, edge, thickness) = (a.f64(0) as u32, a.f64(1) as u32, a.f64(2).max(0.0));
+        surface(|surface| surface.reserve_panel(id, edge, thickness))?;
+        Ok(Value::Undefined)
+    }
+    "setDoubleClick" => fn surface_set_double_click(a) {
+        let action = a.string(0).parse::<crate::model::DoubleClick>().map_err(|e| type_error(format!("setDoubleClick: {e}")))?;
+        surface(|surface| surface.set_double_click(action as u32))?;
+        Ok(Value::Undefined)
+    }
+    "setFrameTheme" => fn surface_set_frame_theme(a) {
+        let theme = frame_theme(a);
+        surface(|surface| surface.set_frame_theme(theme))?;
+        Ok(Value::Undefined)
+    }
+    "setWindowLook" => fn surface_set_window_look(a) {
+        let count = (0..).take_while(|&i| !a.is_undefined(i)).count();
+        let numbers: Vec<f64> = (0..count).map(|i| a.f64(i)).collect();
+        let look = match numbers.is_empty() {
+            true => None,
+            false => Some(crate::render::WindowLook::from_numbers(&numbers).ok_or_else(|| type_error("setWindowLook: the numbers do not make a window look"))?),
+        };
+        surface(|surface| surface.set_window_look(look))?;
+        Ok(Value::Undefined)
+    }
+    "setMaterial" => fn surface_set_material(a) {
+        let name = a.string(0);
+        let options = a.json(1).unwrap_or(serde_json::Value::Null);
+        let material = crate::render::WindowMaterial::from_options(&name, &options).map_err(type_error)?;
+        let effective = material.name.clone();
+        surface(|surface| surface.set_material(material))?;
+        Ok(effective.into())
+    }
+    "motion" => fn surface_motion(a) {
+        let name = if a.is_undefined(0) { "standard".to_owned() } else { a.string(0) };
+        let Some(preset) = acde_scene::motion::Preset::parse(&name) else { return Ok(Value::Null) };
+        let curve = preset.curve();
+        Ok(Value::Object(vec![
+            ("preset", name.into()),
+            ("wire", f64::from(preset.to_wire()).into()),
+            ("duration", (curve.length() * 1000.0).into()),
+            ("easing", curve.css(MOTION_SAMPLES).into()),
+        ]))
+    }
+    "setPageDark" => fn surface_set_page_dark(a) {
+        let dark = a.bool(0);
+        surface(|surface| surface.set_page_dark(dark))?;
+        Ok(Value::Undefined)
+    }
+    "setClipboard" => fn surface_set_clipboard(a) {
+        let entries = clipboard(&a.input(0));
+        surface(|surface| surface.set_clipboard(entries))?;
+        Ok(Value::Undefined)
+    }
+    "clipboardTypes" => fn surface_clipboard_types(a) {
+        let (later, settle) = Later::deferred();
+        let reply = answer_within(settle, CLIPBOARD_WAIT, Vec::new(), |types: Vec<String>| types.into());
+        surface(|surface| surface.clipboard_types(Box::new(reply)))?;
+        Ok(Value::Later(later))
+    }
+    "readClipboard" => fn surface_read_clipboard(a) {
+        let mime = a.string(0);
+        let (later, settle) = Later::deferred();
+        let reply = answer_within(settle, CLIPBOARD_WAIT, None, |data: Option<Vec<u8>>| data.map_or(Value::Null, Value::from));
+        surface(|surface| surface.read_clipboard(mime, Box::new(reply)))?;
+        Ok(Value::Later(later))
+    }
+    "startDrag" => fn surface_start_drag(a) {
+        let data: HashMap<String, String> = match a.input(0) {
+            Input::Object(fields) => fields.into_iter().filter_map(|(name, value)| match value {
+                Input::String(text) => Some((name, text)),
+                _ => None,
+            }).collect(),
+            _ => HashMap::new(),
+        };
+        let icon = drag_icon(&a.input(1));
+        surface(|surface| surface.start_drag(data, icon))?;
+        Ok(Value::Undefined)
+    }
+    "setTitle" => fn surface_set_title(a) {
+        let title = a.string(0);
+        surface(|surface| surface.set_title(&title))?;
+        Ok(Value::Undefined)
+    }
+    "setImeArea" => fn surface_set_ime_area(a) {
+        let rect = [0, 1, 2, 3].map(|i| a.f64(i));
+        surface(|surface| surface.set_ime_area(rect))?;
+        Ok(Value::Undefined)
+    }
+    "setImeFloat" => fn surface_set_ime_float(a) {
+        let float = crate::render::ImeFloat::of([0, 1, 2, 3].map(|i| a.f64(i)));
+        let told = float.map_or_else(|| "hidden".to_owned(), |f| format!("x={} y={} width={} height={}", f.x, f.y, f.width, f.height));
+        log::info!(target: "acde::ime", "ime float {told}");
+        surface(|surface| surface.set_ime_float(float))?;
+        Ok(Value::Undefined)
+    }
+}

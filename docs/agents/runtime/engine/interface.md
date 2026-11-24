@@ -2,7 +2,7 @@
 
 原生能力 (`acde:` 模块、DOM、宿主接口) 写成引擎无关的原生函数表, 每个引擎只写一层适配, 把表装到自己的对象上. 接口在 `src/host/binding/`,
 不出现任何引擎的类型. 现在 V8 是正式引擎, j8 是实验特性 (见 [j8.md](j8.md)). 迁移是逐个模块做的:
-已经在接口上的是 DOM (`src/host/dom/natives.rs`)、`acde:display` (`src/host/display.rs`)、`acde:fs`、文件句柄 (`picker.rs`)、网页存储 (`storage.rs`、`idb.rs`、`caches.rs`)、WebGL (`webgl.rs`) 和 WebGPU (`webgpu/`), 其余模块还直接写 V8 回调, 照下面的写法一个个迁.
+已经在接口上的是 DOM (`src/host/dom/natives.rs`)、`acde:display` (`src/host/display.rs`)、`acde:fs`、文件句柄 (`picker.rs`)、网页存储 (`storage.rs`、`idb.rs`、`caches.rs`)、WebGL (`webgl.rs`)、WebGPU (`webgpu/`) 和窗口与 surface (`webnative.rs` 的 `SURFACE`、`IME`), 其余模块还直接写 V8 回调, 照下面的写法一个个迁.
 
 ## 接口 (`src/host/binding/`)
 

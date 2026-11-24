@@ -8,9 +8,12 @@
 - 启动器侧的窗口系统对象: acdes 里是 `native.Windows.connect()`, acdev 宿主窗口里是 `native.Shell.broker()`. 都有 `onEvents(cb)` / `pump()`、
   `grant({desktop?, window?, mode?, rect?, size?, parent?, modal?})` → `{window, token}` (随机 64 位令牌, acdes 的窗口客户端在本进程里按令牌取回)、`place`、`windows()`、
   `shortcut` / `unshortcut` (冲突抛错)、`focus`、`hide`、`close`、`socketName`、`screenshot(path)`; 宿主窗口另有 `release`、`animate`、`stats`、`inject` 等.
-- web 侧: `claimSurface(token, {frame?})` (src/host `webnative.rs` → 前端的 `Platform::claim`, 会话里是 acdes 的 `crates/window` `Surface::claim`: 连上 acompositor、开 toplevel 或 layer 面;
+- web 侧: 引擎接口上的表 `SURFACE` (src/host `webnative.rs`, 装在 `natives.surface`) 的 `claim(token, {frame?})` (令牌是十进制字符串) 只回数据字段, js/page `native.ts` 的
+  `claimSurface` 把表和这些字段拼成 `NativeSurface`, 两个引擎共用 (`claim` → 前端的 `Platform::claim`, 会话里是 acdes 的 `crates/window` `Surface::claim`: 连上 acompositor、开 toplevel 或 layer 面;
   一条 `acde-window` 线程管 Wayland 和光栅化) 给出 surface: `pump`、`wait()` (队列非空时落定)、`waitThen(cb)` (队列非空时在一个新任务里调 cb, 不在微任务里: acde-host `Host.run` 每轮取一批输入就是一个任务, 输入事件经 acde-dom `Input` 用 `fireFromTask` 派发, 每个监听器后跑微任务检查点, React 的离散事件在下一个按键前就提交; 原先循环 `await wait()` 之后都在微任务里, 检查点不生效, 连按三次只算一次)、`requestFrame`、`setClipboard`、
   `readClipboard()`、`startDrag(data, icon?)`、`setTitle`、`setImeArea`、`window`、`hosted`、`contentOffset`.
+- 输入法 (Linux): 表 `IME` (装在 `natives.ime`) 的 `open(callback)` 回 `{id, backend}`, 其余方法第一个参数是这个 id; js/page `ime.ts` 的 `imeOf` 拼成 `NativeIme`.
+  `wait()` 是待定结果, 新的 `wait` 让旧的立即落定; 唤醒、`waitThen` 的回调和剪贴板的回答都从窗口线程直接交回页面, 不经 rt 的任务.
 - 事件 (`Event`, 坐标逻辑像素, button / code 是 evdev 码). 给 surface 的: `pointermove` / `pointerdown` / `pointerup` / `wheel` /
   `pointerleave`、`keydown` / `keyup {code, key}`、`imepreedit` / `imecommit` (宿主窗口)、`activate` / `deactivate`、`framebutton {key}`、
   `frame {time}`、`resize {width, height, scale}` (页面的物理像素, 已减去窗框)、`dndenter` / `dndmove` / `dndleave` / `dnddrop {x, y, data}`

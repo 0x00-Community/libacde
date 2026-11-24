@@ -124,6 +124,34 @@ export interface NativeSurface {
   setPageDark?(dark: boolean): void
 }
 
+export type SurfaceShape = Pick<NativeSurface, 'window' | 'hosted' | 'hostControls' | 'minimizable' | 'pointerLock' | 'imeFloat' | 'contentOffset'>
+
+export type SurfaceNatives = Required<Omit<NativeSurface, keyof SurfaceShape>> & {
+  claim(token: string, options: { frame: number }): SurfaceShape
+}
+
+export interface SurfaceClock {
+  now(): number
+  clock(): number
+}
+
+export function claimSurface(n: SurfaceNatives, token: bigint, frame: number, clock: SurfaceClock, beforeWait?: () => void): NativeSurface {
+  const { claim, pump, wait, ...methods } = n
+  const shape = claim(String(token), { frame })
+  return {
+    ...methods,
+    ...shape,
+    pump: () => {
+      const shift = clock.now() - clock.clock()
+      return pump().map((event) => (event.stamp === undefined ? event : { ...event, stamp: event.stamp + shift }))
+    },
+    wait: () => {
+      beforeWait?.()
+      return wait()
+    },
+  }
+}
+
 export interface MotionWire {
   readonly preset: string
   readonly wire: number
