@@ -23,9 +23,16 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     if grants.system {
         add(a, natives, "system", crate::host::system::SYSTEM);
     }
+    #[cfg(target_os = "linux")]
+    if let Some(power) = grants.power {
+        crate::host::power::adopt(power);
+        add(a, natives, "power", crate::host::power::POWER);
+    }
 }
 
 pub(super) fn clear() {
     #[cfg(target_os = "linux")]
     crate::host::display::clear();
+    #[cfg(target_os = "linux")]
+    crate::host::power::clear();
 }
