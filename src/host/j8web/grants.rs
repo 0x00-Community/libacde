@@ -11,7 +11,6 @@ fn add<'s>(a: &mut Scope<'s, '_>, natives: JsObject<'s>, name: &str, table: &'st
     }
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     let natives = j8::Glue::natives(a);
     #[cfg(target_os = "linux")]
@@ -28,6 +27,10 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::power::adopt(power);
         add(a, natives, "power", crate::host::power::POWER);
     }
+    if let Some(input) = grants.input {
+        crate::host::input::adopt(input);
+        add(a, natives, "input", crate::host::input::INPUT);
+    }
 }
 
 pub(super) fn clear() {
@@ -35,4 +38,5 @@ pub(super) fn clear() {
     crate::host::display::clear();
     #[cfg(target_os = "linux")]
     crate::host::power::clear();
+    crate::host::input::clear();
 }
