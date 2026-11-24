@@ -7,7 +7,11 @@ use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Later, Settl
 use crate::host::surface::{DragImage, Event, PanelOpening, Surface};
 use crate::render::ClipboardEntry;
 
-use super::{CLIPBOARD_WAIT, MOTION_SAMPLES, STATE, traced};
+use super::{STATE, traced};
+
+const CLIPBOARD_WAIT: Duration = Duration::from_secs(2);
+
+const MOTION_SAMPLES: usize = 24;
 
 #[derive(Default)]
 pub(super) struct Wake {
