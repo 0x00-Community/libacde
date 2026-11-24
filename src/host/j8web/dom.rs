@@ -38,6 +38,10 @@ impl Args for J8Args<'_, '_, '_> {
         !self.at(i).is_nullish()
     }
 
+    fn is_string(&mut self, i: usize) -> bool {
+        self.at(i).as_string().is_some()
+    }
+
     fn f64(&mut self, i: usize) -> f64 {
         let n = self.a.to_number(self.at(i));
         self.settled(n).unwrap_or(f64::NAN)

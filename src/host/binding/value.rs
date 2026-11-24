@@ -49,7 +49,7 @@ macro_rules! numbers {
     )*};
 }
 
-numbers!(u8, u16, u32, i32, u64, usize, f32, f64);
+numbers!(u8, u16, u32, i32, i64, u64, usize, f32, f64);
 
 impl From<String> for Value {
     fn from(s: String) -> Self {

@@ -19,6 +19,10 @@ impl Args for V8Args<'_, '_, '_> {
         !self.args.get(Self::index(i)).is_null_or_undefined()
     }
 
+    fn is_string(&mut self, i: usize) -> bool {
+        self.args.get(Self::index(i)).is_string()
+    }
+
     fn f64(&mut self, i: usize) -> f64 {
         bind::arg_f64(self.scope, self.args, Self::index(i))
     }

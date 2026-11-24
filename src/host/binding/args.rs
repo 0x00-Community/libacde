@@ -1,6 +1,8 @@
 pub(crate) trait Args {
     fn given(&mut self, i: usize) -> bool;
 
+    fn is_string(&mut self, i: usize) -> bool;
+
     fn f64(&mut self, i: usize) -> f64;
 
     fn bool(&mut self, i: usize) -> bool;
@@ -23,5 +25,32 @@ pub(crate) trait Args {
     fn id(&mut self, i: usize) -> u32 {
         let n = self.f64(i);
         if n >= 0.0 && n < f64::from(crate::render::NONE) { n as u32 } else { crate::render::NONE }
+    }
+
+    fn text(&mut self, i: usize) -> Option<String> {
+        self.given(i).then(|| self.string(i))
+    }
+
+    fn flag(&mut self, i: usize) -> Option<bool> {
+        self.given(i).then(|| self.bool(i))
+    }
+
+    fn count(&mut self, i: usize) -> Option<u64> {
+        if !self.given(i) {
+            return None;
+        }
+        let n = self.f64(i);
+        (n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n <= 9_007_199_254_740_991.0).then_some(n as u64)
+    }
+
+    fn data(&mut self, i: usize) -> Option<Vec<u8>> {
+        if !self.given(i) {
+            return None;
+        }
+        if self.is_string(i) { Some(self.string(i).into_bytes()) } else { self.bytes(i) }
+    }
+
+    fn given_json(&mut self, i: usize) -> Option<serde_json::Value> {
+        if self.given(i) { self.json(i) } else { None }
     }
 }
