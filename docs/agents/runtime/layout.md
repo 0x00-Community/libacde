@@ -3,7 +3,7 @@
 | 路径 | 职责 |
 | --- | --- |
 | `src/host` | `acde` lib: 内嵌 V8 (rusty_v8), 每个 isolate 的事件循环 (`rt.rs`), 模块加载 (`modules.rs`), web 线程 (`web.rs`), DOM 绑定 (`dom.rs`), 注入的能力, 声音, inspector |
-| `crates/acompositor` / `crates/window` / `crates/paint` | 会话 (Wayland 合成器 acompositor、会话里 web 的 Wayland 客户端和光栅化) 已搬到 [acdes](http://gitea.dopamine/AC/acdes), 说明在它的 AGENTS.md |
+| `crates/acompositor` / `crates/window` / `crates/paint` | 会话 (Wayland 合成器 acompositor、会话里 web 的 Wayland 客户端和光栅化) 已搬到 acdes, 说明在它的 AGENTS.md |
 | `src/render` | Blitz 包成的渲染引擎 (`Document` / `Dom` / `RenderHandle`), 窗框 `Decoration`. `Dom` 在 `dom.rs` (结构、加锁读写的辅助、小工具) 和 `dom/`: `types.rs` (`NodeType` / `Ns` / `Viewport` / `Quad`)、`values.rs` (控件种类、数值字符串、`RangeValue`)、`dom_tree.rs` / `dom_view.rs` (`Dom` 的公开方法: 树、属性、文本、选择器 / 表单、几何、样式、图片、样式表、画布)、`engine_tree.rs` / `engine_state.rs` (`Engine` 上对应的实现: 节点与树操作、解析、属性 / 控件值、焦点选区、滚动、图片状态、innerText)、`select.rs`、`semantics.rs` |
 | `src/gpu` | 设备层: 共享设备 `Gpu` (包着 src/vello 的 `Shared`; WebGPU / WebGL / video / canvas 图都在它上面), 接口 `Compositor` (前端在发布 `Gpu` 时用 `Gpu::set_compositor` 装上) 交出 `Offscreen` (render 画 canvas、滤镜、阴影、截图用); 平铺导出 `acde-scene` 的 2D 场景 (`Scene` / `PaintScene` / 滤镜)、`Part` / `Pass` / `Content`、`Px` / `Backdrop` / `Shadow` / `Effect`、`GpuImage` |
 | `src/vello` | wgpu 后端: vello 画场景 (`Vello`), 合成 (`Composer`, `compose.wgsl`), 离屏 (`Offscreen`: canvas、滤镜、阴影, `blur.wgsl` / `matrix.wgsl`), `GpuImage` / `ImageSet` / `Shared`, `VelloCompositor`; Linux 上 dma-buf 画布导入和 sync_file (`Device`, 会话的 `Raster`). acdev runtime 和会话用它. detour 后端以后放 `src/detour` (feature `detour`) |
@@ -33,7 +33,7 @@
 **名字不能被打包改掉**: 一个包里两个同名的顶层符号, bun 把后一个改名 (`URL2`), 而 bun 1.4.4 的 `--keep-names` 对这种改名不补 `name`,
 页面里 `URL.name` 就成了 `"URL2"`, WPT 和 idlharness 按名字认接口 (11-22 `DOMException2` 一次掉了约 160 个子测试). 测试 (`dom/test/harness.ts`) 用 esbuild 的 `keepNames` 打包,
 看不出这个问题, 所以 `bundle.ts` 打完每个包都查一遍: 包里有 `class X<数字>`, 而源码里声明了 `X`、没声明 `X<数字>`, 就报错退出
-(源码指 `js/dom/src`、`js/page/src`、`js/launcher/src` 和 `manifest/` 下的全部文件, 直接扫目录, 不用 `bun build --metafile`: 执行机和 Windows 上的 bun 版本不一); 函数只查暴露出去的
+(源码指 `js/dom/src`、`js/page/src`、`js/launcher/src` 和 `manifest/` 下的全部文件, 直接扫目录, 不用 `bun build --metafile`: 各台机器和 Windows 上的 bun 版本不一); 函数只查暴露出去的
 (包里有 `{X:X<数字>,…}`, 比如全局表里的 `atob`), 内部辅助函数被改名无所谓. 触发改名的三种写法和改法:
 页面胶水、启动器里裸写全局 (`new URL(…)`、`atob(…)`, 指的是装好的全局) 写成 `globalThis.URL`; 只在类型位置用的值导入碰上循环导入 (`custom.ts` ↔ `html.ts`
 的 `HTMLElement`, 删掉的代码也算) 改成 `type` 导入; 两个模块声明同名的类 (Broker 的批准表原来也叫 `Permissions`) 改掉其中内部的那个.
@@ -67,7 +67,7 @@
   `acde.assets`, 没有 `/` 时 `/` 指包目录; 没有服务、最低权限等级、存储在 `$ACDE_STORAGE` 或 `~/.local/share/acde/storage` 的 `app-<id>`.
   文件 (用户定): 清单声明了 `fs` 就授予 `{places, paths: false}` (形状同客户机管家的 `grants.fs`): 只在设了 `ACDE_DEV_PLACES` (`acdev dev` 设,
   它同时用 `XDG_<名>_DIR` 把公共位置换成会话自己的隔离目录) 时给清单 `fs.roots` 列的位置, 否则只有应用私有目录; 不给任意路径.
-- **本地会话** (`desktop [id]` 没有管家时, `js/launcher/src/local/`, AC/acdev#110, 用户选「本地开发会话管家」): `acdev dev` 带桌面、
+- **本地会话** (`desktop [id]` 没有管家时, `js/launcher/src/local/`, 用户选「本地开发会话管家」): `acdev dev` 带桌面、
   几个工程一起跑或桌面模板都走这里. 桌面、它打开的每个应用和桌面的服务都在这一个进程里, 共用一个宿主窗口; 每一方拿一条和 acdes 管家同形的
   `ManagerLink` (`local/link.ts`), 所以启动器走的是设备上的那几条路, 只是管家在本进程:
   - 登记 (`local/registry.ts`): 包的根照 acdes `Registry::roots`: `ACDE_PATH` 的各目录 (`dev-<序号>`), `XDG_DATA_DIRS` (默认 `/usr/local/share:/usr/share`)
@@ -135,7 +135,7 @@
 - **密钥输入框**: `type=password` 的 `<input>`, 以及 `autocomplete` 里有 `current-password` / `new-password` /
   `one-time-code` 的 `<input>` / `<textarea>`, 算密钥输入框 (`TextEntry.secret`, `js/page/src/text.ts`): 所有页面里都不启用输入法 (`InputMethod.focus`
   不发 `focusIn`, 即不发 text-input 的 enable; 从普通输入框切过来时发 `focusOut`), 没有预编辑和候选面板, 也不能复制、剪切出去; 普通输入框不变.
-- **会话与桌面包** (`acde:session`、`acde:desktops`, libacde 工单 04): 页面胶水 (`RemoteBridge`) 给桌面页定义这两个模块, 应用页在
+- **会话与桌面包** (`acde:session`、`acde:desktops`): 页面胶水 (`RemoteBridge`) 给桌面页定义这两个模块, 应用页在
   `tier.shell` 含 `session` / `desktops` 时定义. `session.logout/reboot/poweroff/setLanguage(tag)`、`desktops.list()` (回
   `{desktops: DesktopInfo[], current}`)、`desktops.choose(id, remember?)` 经 rpc 转出, 有管家时原样 `manager.call`. 同步的
   `session.lock()` 同样经 rpc 转出 (管家调 logind 的 Lock). `session.own()` 取 `WebInit.session.own`: 启动器把 welcome 顶层的 `session: {own}` 带进去, 没有这一项或没有管家时为 false. `session.others()`  回别的用户还开着的会话 `[{user, uid, place, remote}]` (SDK 类型 `SessionOther`, `place` 是座位或终端, 可为 null), 关机、重启前先问它; `session.switchUser()` 锁定本会话并切到登录页去换人 (登录页在别的终端上按需起, 原会话留在后台可切回). 两者都由管家 (acdes) 实现, 页面胶水原样转发; 旧版管家以 RPC 错误拒绝, 页面要 catch.
@@ -178,7 +178,7 @@
   换成本进程内只增不复用的编号 (同一次加载里同一个 n 换成同一个号, 管家只登记一份), 管家推来的 `invoke` 按这张表换回页面的编号, 表里没有的
   (上一次加载的) 丢掉; 重载 (`#respawn`, `reload`、开发重载都经过它) 时把表里的号全部向管家发 `{release: {fn}}` 再清表, 服务那边对应的回调作废、
   `releaseSignal` abort. 页面自己发的 `{rpc: 'release', fn}` 是它放掉启动器借给它的函数, 照旧由启动器的 rpc 收, 不转管家.
-  调用追踪 (AC/acdev#115): `LentCallbacks` 带加载代次 (`load`, 从 1 起, 每次 `releaseAll` 加 1),
+  调用追踪: `LentCallbacks` 带加载代次 (`load`, 从 1 起, 每次 `releaseAll` 加 1),
   释放时把号和它所属的代次记进一张短表 (最近 `RELEASED_KEPT` = 1024 个). 服务调用经 `LentCallbacks.call` 转出, `acde_host::calls` 开到 debug 时每次调用记一行
   `event=call load= service= method= lent=[号,…] ok= ms=`, 每次送达页面的回调记 `event=invoke load= fn= page=`. 管家推来的 invoke 查不到号时不再静默丢弃:
   记一行 `event=stale-invoke code=<stale-load|unknown-callback> fn= lent-by=<借出时的代次|none> load=<现在的代次>` (开发模式下 warn, 正式系统 debug); 开发模式 (`ACDE_DEV`) 下另给页面发
@@ -268,7 +268,7 @@
   (文档改过、样式待算时 render 先算到最新; 只是动画在走时不重算, 拿出帧线程上一次重算记下的事件, 最多晚一帧), 照规范在 rAF 回调之前在元素上发 `AnimationEvent` / `TransitionEvent` (冒泡, 不可取消, 伪元素的发在宿主元素上带 `pseudoElement`);
   Web Animations 自己的 `acde-animation-<n>` 关键帧不发. 出帧线程的重算记下新事件时经 `wantAnimationEvents` 挂上的回调给页面要一帧 (`webnative::request_frame_now`), 页面不再因为动画在跑每帧都要一帧, 只在刚有事件时再要一帧; 改了 DOM 的任务结束时也要一帧, 好让新开始的动画被看到.
   还没有: 只有 webkit 前缀监听时改发旧名 (DOM 的 legacy event types), `getAnimations()` 里的 CSS 动画.
-  拖滚动条 (`dom/scrollbar.ts`, `Input` 在别的指针处理之前调, AC/dopame#20): 左键按下时问原生 `scrollbarAt()` (render 里指针下、看得见的覆盖式滚动条滑块,
+  拖滚动条 (`dom/scrollbar.ts`, `Input` 在别的指针处理之前调): 左键按下时问原生 `scrollbarAt()` (render 里指针下、看得见的覆盖式滚动条滑块,
   `hovered_scrollbar`; 回 `[元素 id, 轴 0 横 1 竖, 每像素滑块对应的内容像素]`, 没有就是空), 按在滑块上就开始拖: 移动时按起点的滚动位置加位移乘比例
   `scrollTo` 那个元素 (不小于 0, 上限由原生夹住), 松开结束. 拖滑块的按下、移动、松开都不发给页面, 也不动选区和焦点. 滑块只在滚动后显示 (悬停不唤出), 看不见时按不到.
   用指针选文字 (`dom/textselect.ts`, `Input` 调): 左键按下 (pointerdown / mousedown 都没取消) 在 `caretFromPoint` 处折叠选区, 先发可取消的

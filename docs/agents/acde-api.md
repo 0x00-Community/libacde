@@ -21,7 +21,7 @@
 ## plugin-api 副本 (`acde-api/vendor/plugin-api`)
 
 - 声明式操作和插件工具同形 (见 `docs/agents/runtime/webs.md`「声明式操作」): `AppAction`、`ActionAnnotations`、`Caller`、`ToolRisk`、`JsonSchema` 只在
-  plugin-api (AC/plugin-api, Dopame 与 form 共用的插件接口) 里定义一次, `acde-api/src/types/actions` 从副本 re-export; 清单规则 `manifest/actions.ts` 的
+  plugin-api (Dopame 与 form 共用的插件接口) 里定义一次, `acde-api/src/types/actions` 从副本 re-export; 清单规则 `manifest/actions.ts` 的
   名字规则 `TOOL_NAME` 和档位 `TOOL_RISKS` 也从副本取, `manifest/index.ts` 原样导出. 页面一侧专用的 `ActionCall`、`ActionResult`、`ActionError`、
   `ActionHandler`、`AcdeActions`、`ActionTarget` 仍在本仓库.
 - 副本只读, 放在 `acde-api/` 里 (`package.json` 的 `files` 含 `vendor`), acdev 拷 acde-api 时一并带走. 只放类型和校验用得到的源码: 从 `src/tools.ts`

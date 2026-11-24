@@ -1,10 +1,10 @@
 # 架构: 各仓分工、两种跑法、进程与线程
 
-| 仓库 (gitea AC/) | 是什么 | 产出 |
+| 仓库 | 是什么 | 产出 |
 | --- | --- | --- |
 | libacde (本仓库, 包名 `libacde`, 库名 `acde`) | 通用运行时逻辑: V8、DOM、render、存储、媒体、WebGPU / WebGL 绑定; 平台特化的接口 (`src/host/platform.rs` 的 `Platform` / `Window`, 合成器接口) | 根包 `libacde`: rlib + `libacde.so` + `include/acde.h` |
-| [acdev](http://gitea.dopamine/AC/acdev) | 根上的 `src/`、`crates/hostwin` 是跨平台调试运行时 (宿主窗口、DevTools, `acdev dev` 拉起的就是它); `npm/` 是开发者命令行 `acdev`; 另有在 QEMU 里跑 Dopame OS 的模拟器 | 二进制 `acdev runtime`、命令行 `acdev` |
-| [acdes](http://gitea.dopamine/AC/acdes) | Dopame OS 的系统态运行时: 合成器与窗口管理 acompositor、DRM/KMS、会话、管家、RDP、系统服务; 网页的光栅化 (`crates/paint`) 用本库的 wgpu / vello 或 detour, 没有 GPU 时在 CPU 上画 | 二进制与 Arch 包 `acdes` |
+| acdev | 根上的 `src/`、`crates/hostwin` 是跨平台调试运行时 (宿主窗口、DevTools, `acdev dev` 拉起的就是它); `npm/` 是开发者命令行 `acdev`; 另有在 QEMU 里跑 Dopame OS 的模拟器 | 二进制 `acdev runtime`、命令行 `acdev` |
+| acdes | Dopame OS 的系统态运行时: 合成器与窗口管理 acompositor、DRM/KMS、会话、管家、RDP、系统服务; 网页的光栅化 (`crates/paint`) 用本库的 wgpu / vello 或 detour, 没有 GPU 时在 CPU 上画 | 二进制与 Arch 包 `acdes` |
 
 winman 是正在开发的独立窗口管理器, 还没接管; 会话里的合成与窗口管理现在都在 acdes 的 acompositor.
 
@@ -24,7 +24,7 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
 
 运行时和开发者命令行 `acdev` 的关系像 workerd 和 wrangler: 运行时跑桌面和应用, `acdev` 建工程、构建、装包, `acdev dev` 拉起调试运行时.
 桌面是一张网页: JS 在内嵌的 V8 里 (不用 Node), Blitz (`vendor/blitz`) 排版, vello 在 GPU 上画; 不监听端口 (RDP 后端除外).
-具体的桌面由桌面包提供 (例如 [dopame](http://gitea.dopamine/AC/dopame), 发行时带上, 运行时不认识它).
+具体的桌面由桌面包提供 (例如 dopame, 发行时带上, 运行时不认识它).
 
 两种跑法, 运行时是同一套:
 
@@ -105,7 +105,7 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   `acde:power` (能力 `power`, src/host `power.rs` → runtime `power/`): UPower 的电池、power-profiles-daemon 的模式、
   按交流 / 电池 / 低电量分组的策略设置 (空闲动作、熄屏、合盖、电源键、亮度) 的读写, logind 挂起 / 休眠, 背光亮度, 充电上限; 事件 `changed` /
   `prompt` / `critical` 由页面胶水 `Watched.typed` 按 `type` 分发. 系统总线连接挂在 `Power` 上.
-  **策略不在 libacde** (用户定, libacde 工单 08): 电源键、合盖、空闲、低电量由 acdes 的会话总管决定并执行, 它用这里公开的底层件
+  **策略不在 libacde** (用户定): 电源键、合盖、空闲、低电量由 acdes 的会话总管决定并执行, 它用这里公开的底层件
   (`acde::runtime::power::{backlight, bus, settings, shared}`, 机器能力用 `settings::Machine::probe`). 要问用户时 (`prompt`、`critical`)
   管家给桌面页推 `{type: 'power', event}`, 启动器原样转给页面, 页面 (`worker.ts` 的 `WatchFeed`) 把 `event` 交给 `acde:power` 的监听者,
   和原生 `watch` 来的事件一样; 页面拿不到 `acde:power` 时丢掉.
@@ -125,7 +125,7 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   `acde:display` (能力 `display`, src/host `display.rs`): `state()` 是前端 `Platform::display()` 给的输出表 (acdes 会话里来自 `wl_output` / `xdg_output`),
   每个输出可带 `bounds` (在整个桌面坐标里的位置和大小) 与 `workArea` (去掉面板预留边后的可用区域), 都是 `{x, y, width, height}`, 没有时为 null 或不带 (SDK `DisplayInfo`, 多屏方案 A, 数据由 acdes 写出), 这里原样转交不改;
   内置屏的 `brightness` 由这里用 `acde:power` 的背光补上; `configure(id, {scale})` 在 acdes 会话里经 acompositor `acompositor_desktop_v1` v5 的 `set_scale` (acompositor 所有屏共用一个缩放),
-  `setBrightness(id, v)` 只对内置屏 (logind 背光), `setNightLight` 还没有. 两者都是进程内模块, 不经 Broker; Linux only. `acde:office` 的根就是调用方 `acde:fs` 的根 (#96, `OfficeService::for_web` 带上这个 web 的 `Workspace`,
+  `setBrightness(id, v)` 只对内置屏 (logind 背光), `setNightLight` 还没有. 两者都是进程内模块, 不经 Broker; Linux only. `acde:office` 的根就是调用方 `acde:fs` 的根 (`OfficeService::for_web` 带上这个 web 的 `Workspace`,
   runtime `Workspace::finder_roots`): 第 1 级应用是 `private`、点名的公共位置和选的文件夹, 按 `id` 认, 不给路径; 没有 `fs` 的应用没有根. 没批准或撤销了的
   公共位置和文件夹和 `acde:fs` 一样经 `FileAccess.guard` 拒绝 403 `denied`、从 `state().roots` 去掉. `state(handle)` 打开借来的文件 (web 侧 `PageCalls.lentFile` 只认
   `lent-file:` 句柄, 交名字给原生 `office.openLent(name)` → runtime `OfficeCall::Lent`, 按本应用的借出名找 `LentFile`), 文稿的 `root` 是空的, 只读借出只能查看;

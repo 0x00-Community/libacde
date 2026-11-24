@@ -8,7 +8,7 @@
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "http://gitea.dopamine/AC/libacde",
+    "url": "https://github.com/Akira-TL/libacde-next",
     "directory": "acde-api"
   },
   "types": "./src/index.d.ts",

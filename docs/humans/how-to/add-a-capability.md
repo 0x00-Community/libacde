@@ -10,4 +10,4 @@ A system capability is an `acde:` module that an app may import only when its ma
 4. **Expose it to pages.** In the page glue, bind the native object only when the capability was granted (see how `natives.terminal` is attached in `js/page/src/worker.ts`). Granting and approval rules: [runtime/webs.md](../../agents/runtime/webs.md) "必需与可选能力" and "批准".
 5. **Test it.** Runtime regression tests and WPT: [dev/testing.md](../../agents/dev/testing.md).
 6. **Tell acdev.** A new capability is a visible change: acdev's CLI and its skill `npm/skills/acdev/` follow it in the same wave (rule in [AGENTS.md](../../../AGENTS.md)).
-7. **Version it.** Once released, the module's interface is frozen in AC/acde-RFC by version; the SDK in this repository stays the source.
+7. **Version it.** Once released, the module's interface is frozen in the acde-RFC repository by version; the SDK in this repository stays the source.

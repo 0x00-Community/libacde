@@ -53,4 +53,4 @@ acdes 会话里窗口、桌面与注入的协议都归 acdes 的合成器 acompo
 
 ## 宿主窗口
 
-宿主窗口 (crates/hostwin, `<运行时> app` / `<运行时> desktop` 在别人桌面里的那条路) 归 acdev runtime ([acdev](http://gitea.dopamine/AC/acdev) 根上的 `src/`、`crates/hostwin`), 说明在它的 AGENTS.md.
+宿主窗口 (crates/hostwin, `<运行时> app` / `<运行时> desktop` 在别人桌面里的那条路) 归 acdev runtime (acdev 根上的 `src/`、`crates/hostwin`), 说明在它的 AGENTS.md.

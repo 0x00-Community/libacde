@@ -4,10 +4,10 @@ libacde 是 Dopame 运行时库: 内嵌 V8、自研 DOM 与排版绘制
 (Blitz fork + acde-scene / vello)、网页存储、媒体、WebGPU / WebGL 绑定和 `acde:` 系统模块, 拥有全部跨仓契约 (包清单与清单规则、SDK `@acde/api`、
 `acde_*` 协议). 对外是 Rust 包 `libacde` (库名 `acde`, 代码里 `use acde::…`; rlib + `libacde.so` + `include/acde.h`), 两个前端都和本仓库并排检出、以 path 依赖 `../libacde` 链它:
 
-- [acdev](http://gitea.dopamine/AC/acdev): 跨平台调试运行时 (宿主窗口)、多平台模拟器和开发者命令行 `acdev`.
-- [acdes](http://gitea.dopamine/AC/acdes): Dopame OS 的系统态运行时 (Wayland 合成器、DRM/KMS、会话、RDP), 只在 Linux.
+- acdev: 跨平台调试运行时 (宿主窗口)、多平台模拟器和开发者命令行 `acdev`.
+- acdes: Dopame OS 的系统态运行时 (Wayland 合成器、DRM/KMS、会话、RDP), 只在 Linux.
 
-两边都用的放这里, 只有一边用的放那一边. 以 AGPL-3.0-only 开源 (`LICENSE`), 公开在 GitHub [0x00-Community/libacde](https://github.com/0x00-Community/libacde).
+两边都用的放这里, 只有一边用的放那一边. 以 AGPL-3.0-only 开源 (`LICENSE`), 仓库是 GitHub `Akira-TL/libacde-next`.
 给人看的介绍是根目录的 `README.md` / `README.zh-CN.md` 和 `docs/humans/`; 给 Agent 的说明在本文件和 `docs/agents/`, 子目录不放 AGENTS.md.
 
 > **第一原则: 不许在任何层次上魔改 web 接口.**
@@ -28,13 +28,13 @@ libacde 是 Dopame 运行时库: 内嵌 V8、自研 DOM 与排版绘制
 清单规则 `manifest/level.ts` 也读它. SDK `@acde/api` 在 `acde-api/`, 只有类型声明 (见 `docs/agents/acde-api.md`). 清单规则在 `manifest/`, 运行时的页面一侧和
 acdev 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运行时内部组件嵌进二进制 (见 `docs/agents/runtime/layout.md`「js」).
 
-`acde:` 模块接口的版本化标准在 [AC/acde-RFC](http://gitea.dopamine/AC/acde-RFC) (并排检出 `../acde-RFC`): 每个版本从 `acde-api/` 冻结一份声明, 配接口验证器和
+`acde:` 模块接口的版本化标准在 acde-RFC 仓库 (并排检出 `../acde-RFC`): 每个版本从 `acde-api/` 冻结一份声明, 配接口验证器和
 一致性测试. `acde-api/` 是正本, 在这里改; 运行时是否符合某个版本, 以 acde-RFC 的 `runner/` 在运行时里跑的结果为准.
 
 ## 代码约定
 
 - 许可证: 自己的代码是 AGPL-3.0-only (`LICENSE`), package.json 写 `"license": "AGPL-3.0-only"`, Cargo.toml 经 `license.workspace = true` 继承.
-  `libacde` 的 crate 发到 cargo 源 ac (`publish = ["ac"]`, 见 `docs/agents/dev/release.md`「cargo 源 ac」). `vendor/`、`src/napi` 和 `src/webgl/glsl` 保留上游的许可证文件和版权行.
+  crate 不发到 cargo 源 (`publish = false`, 见 `docs/agents/dev/release.md`). `vendor/`、`src/napi` 和 `src/webgl/glsl` 保留上游的许可证文件和版权行.
 - Rust 和 TypeScript 代码不写注释, 要说明的写进 `docs/agents/` 里对应的文件. 例外: 版权和许可证行 (`src/napi` 的 Deno 版权)、工具指令
   (`/// <reference>`, `@ts-expect-error`)、`vendor/` 改动处的 `acrender:` (blitz fork 里) / `acde:` 标记、SDK 声明文件 (`acde-api/` 的 `.d.ts`) 里过时接口上方单行的
   `/** @deprecated 改用 … */` (见 `docs/agents/acde-api.md`「版本与兼容」). derive 要读的文字写成属性.
@@ -48,17 +48,16 @@ acdev 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运行时�
 - 诊断用 `log` 的宏, 不用 `eprintln!` (测试、命令行输出除外).
 - 格式化: Rust 只格式化自己改的文件: `rustfmt --edition 2024 --config-path rustfmt.toml <文件...>` (宽 160). 不跑不带参数的 `cargo fmt` / `cargo fmt --all`:
   blitz 是路径依赖, `vendor/blitz` 会被一起改写.
-- 构建不从外网取东西: 依赖都从内网 Gitea 取 (blitz 子模块、rusty_v8 预编译库、CI 的 action), 见 `docs/agents/dev/build-run.md`「构建不从外网取东西」.
-  Cargo.toml / package.json 里的仓库地址写 gitea (`http://gitea.dopamine/AC/libacde`).
+- 依赖从哪来见 `docs/agents/dev/build-run.md`「依赖从哪来」: crates.io、npm, 加上钉住完整提交号的 git 依赖 (`rev`, 不跟分支); npm 写精确版本.
+  Cargo.toml / package.json 里的仓库地址写 `https://github.com/Akira-TL/libacde-next`.
 
 ## 提交与推送
 
-- 仓库在内网 Gitea (`origin` = `ssh://git@gitea.dopamine:2333/AC/libacde.git`), 是主仓库; `main` 和发版标签同步推到 GitHub `git@github.com:0x00-Community/libacde.git`.
+- 仓库是 `origin` = `git@github.com:Akira-TL/libacde-next.git`.
   远端只有 `main`, 不推别的分支; 不 force push, 不 amend / rebase 已推送的提交.
 - 提交信息英文 Conventional Commits, 每行不超过 72 字符, 正文写原因和验证情况 (性能数字注明负载), 不加 Co-Authored-By. 只提交自己改的路径.
 - 改了 acdev / acdes 跟着要改的接口 (Rust 公开项、C 接口、`protocol/`、清单规则、`acde-api/`), 先推本仓库, 再推它们的配套提交; 两个前端都按 `../libacde` 的 main 编.
 - 改了 `js/` 时在 `js/` 跑 `bun run typecheck`. 构建、运行和测试见 `docs/agents/dev/testing.md`, 做了就在提交信息里写清已验证 / 未验证.
-- 改 CI 工作流或准备发版, 先在本机或执行机上复现 (本机用 `cargo xwin` 等把各平台构建与打包跑一遍), 全部通过后才动云端; 云端失败就回本地修, 不连续重跑.
 
 ## 文件路由
 

@@ -92,7 +92,7 @@
   桌面用 `requestState(id, state)` 改; 窗框按钮、应用自己的 `minimize()` / `requestState()` 也会改. 桌面只照快照的 `state` / `previous` 更新自己,
   不能只记自己请求过什么. 隐藏 (`hide` / `show`, 快照的 `hidden`) 是另一回事: 不画、不命中、不拿焦点, 位置和状态保留, 只有桌面能做,
   用于桌面的全屏视图 (总览、启动台) 临时让开窗口.
-- **置顶** (`setTopmost(id, on)`, 只有桌面页有, 2026-11-24, 总仓 z 轴分段规范): 窗口连同它的对话框、弹出窗口进置顶段, 盖过所有普通窗口;
+- **置顶** (`setTopmost(id, on)`, 只有桌面页有): 窗口连同它的对话框、弹出窗口进置顶段, 盖过所有普通窗口;
   `list()` 的行带 `topmost: true`, 变化时是 `changed: ['topmost']` 的快照. 宿主经原生 `setTopmost(window, on)` 发 `acompositor_window_v1.set_topmost` (v10,
   desktop v18), 返回 false (合成器太旧) 或没有这个方法 (acdev 宿主) 时以 `unsupported` (501) 拒绝. Agent 代用户置顶走系统总管的 `window.operate`, 不在这里.
 - **放在一边** (`setAside(id, on)`, 只有桌面页有): 被放在一边的窗口不进 Super+Tab, 键盘要换窗口时合成器也不挑它, 点它照样拿键盘;
@@ -146,7 +146,7 @@
   元素仍要在桌面页可见范围里布局. 已钉住的用 `anchor(next)` 换锚点 (下拉框跟着输入框滚动). 不能和 `reserve` 同给, 也不能和
   `keyboard: 'exclusive'` 同给 (`TypeError`; 菜单要键盘走 `requestGrab`). 窗口系统不会放锚定面板 (老 acdes、acdev 宿主窗口) 时 `pin` 当场抛
   `NotSupportedError`, 桌面可以退回自己换算坐标.
-- **面板种类** (`kind`, 2026-11-24, 总仓 z 轴分段规范): `'dock'` (菜单栏、Dock)、`'floating'` (缺省)、`'notice'` (提示)、`'confirm'` (要人回答的卡片),
+- **面板种类** (`kind`): `'dock'` (菜单栏、Dock)、`'floating'` (缺省)、`'notice'` (提示)、`'confirm'` (要人回答的卡片),
   决定面板在外壳段里的子段, 后者盖前者. 原生 `openPanel` 最后一个参数是它的编号 (0–3, Rust `PanelOpening::DOCK` … `CONFIRM`), 窗口一侧建好 layer 面后发
   `acompositor_desktop_v1.set_panel_kind` (v17). 弹出窗口不看 `kind`, 一律在弹出段. 不认识的取值抛 `TypeError`.
 - **弹出窗口** (`popup: true`, `parent?: PinnedPanel`): 菜单、下拉框、启动台这类“点外面就收起”的弹层, 交给窗口系统做成标准弹出窗口
@@ -159,7 +159,7 @@
 - **`closed`**: 每个面板都带的 Promise, 面板结束时兑现: `'unpinned'` (页面 `unpin()`)、`'parent-closed'` (锚定的父窗口关了, 运行时已收起面板,
   页面只清自己的状态)、`'refused'` (窗口系统这次不让锚: 窗口不存在、会话锁着等, 或面板根本没开出来), `'dismissed'` (弹出窗口被合成器收起: 点到了外面)
 - 面板里的 `backdrop-filter` 交给合成器模糊下面的窗口 (acdes: 每个面板只取最大的一块).
-- 全屏窗口在某块屏幕上处于最前时, acdes 合成器把这块屏幕上顶层自由面板里的停靠 (`dock`)、浮动 (`floating`)、提示 (`notice`) 三类降到这个全屏窗口下面, 确认卡 (`confirm`) 仍在上面 (acdes `crates/acompositor/src/server/windows/order.rs` `under_fullscreen`, 总仓 z 轴分段规范); 桌面不用自己把面板变透明.
+- 全屏窗口在某块屏幕上处于最前时, acdes 合成器把这块屏幕上顶层自由面板里的停靠 (`dock`)、浮动 (`floating`)、提示 (`notice`) 三类降到这个全屏窗口下面, 确认卡 (`confirm`) 仍在上面 (acdes `crates/acompositor/src/server/windows/order.rs` `under_fullscreen`); 桌面不用自己把面板变透明.
 
 ## 窗框
 

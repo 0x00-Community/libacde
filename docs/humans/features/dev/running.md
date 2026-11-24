@@ -64,7 +64,7 @@ In host windows, features the host does not have are left out rather than faked:
 
 - **Rust**: the crate `libacde` (library name `acde`) is the one package front ends depend on, as a path dependency of a side-by-side checkout. A front end implements the platform interface (claiming window surfaces, file pickers, content types, input and display settings) and hands it to the runtime; it can also provide the terminal implementation and a CPU rasteriser.
 - **C**: `libacde.so` with `include/acde.h` offers a C interface for other front ends. It is narrower than the Rust one: for example it passes only text through the clipboard, and does not pass on window looks, materials or input method panels.
-- **Contract**: the contract level is defined once in the SDK (`acde-api/api-level`) and compiled into the runtime, so a front end and the packages it runs always agree on what "level 1" means. The versioned standard of the `acde:` interfaces is kept in AC/acde-RFC, which can check a runtime against a frozen version.
+- **Contract**: the contract level is defined once in the SDK (`acde-api/api-level`) and compiled into the runtime, so a front end and the packages it runs always agree on what "level 1" means. The versioned standard of the `acde:` interfaces is kept in the acde-RFC repository, which can check a runtime against a frozen version.
 
 ## For developers
 

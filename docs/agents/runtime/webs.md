@@ -46,8 +46,8 @@
   `acde.desktop.setFrameTheme(theme | null)` (SDK `FrameTheme`: `active` / `inactive` 各 `{background?, title?, line?, buttons?}`, 颜色是
   `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` / `rgb()` / `rgba()`; `buttonStyle: 'dots' | 'glyphs'`, `buttonSide: 'left' | 'right'`,
   `titleAlign: 'center' | 'start'`, `light: {active?, inactive?}`; 每次给的是整个主题, 不和上次的合并) 声明运行时画的标题栏的样子, 运行时照旧画、命中、拖动和双击.
-  检查在 SDK `FrameThemes.parse` (`@acde/api/manifest`; 坏颜色和别的取值抛 TypeError; 不认识的键 (各层) 不再报错, 忽略并记一行 warn, #114:
-  以后加的可选键在旧运行时上不出错, 但这次修改 (#114) 之前的 acdert 仍会抛, 桌面要先探测), 转成 19 个数交给 surface 的 `setFrameTheme` (整个宿主一份,
+  检查在 SDK `FrameThemes.parse` (`@acde/api/manifest`; 坏颜色和别的取值抛 TypeError; 不认识的键 (各层) 不再报错, 忽略并记一行 warn:
+  以后加的可选键在旧运行时上不出错, 但这次修改 之前的 acdert 仍会抛, 桌面要先探测), 转成 19 个数交给 surface 的 `setFrameTheme` (整个宿主一份,
   `State.theme`). 设了就重画所有开着的有窗框的窗口 (`Msg::Theme`), 焦点变化时窗口换 `active` / `inactive` (`Msg::Active`); `null` 回到
   今天的样子. 谁有它、会话里怎么传同 `setDoubleClick`.
   `acde.desktop.setWindowLook(look | null)` (用户同意的跨仓接口; SDK `WindowLook`, 类型在 `acde-api/src/types/window-look/`):
@@ -60,7 +60,7 @@
   surface 的 `setWindowLook`, 原生 `WindowLook::from_numbers` 还原 (每档超过 4 层或数目对不上时整套丢弃, 不靠 JS 一侧的检查) 后发 `SurfaceCommand::WindowLook(Option<WindowLook>)`. 只有 acdes 的桌面进程用它
   (经 `acompositor_desktop_v1` 版本 6 交给合成器, 只管窗口外圆角与阴影, 磨砂的角形按各元素自己的 CSS 带出, 不取这里的指数; 见 acdes `docs/agents/acompositor/desktop.md`「窗口外观」); acdev 宿主窗口
   和 C 接口 (`ffi.rs`) 不处理. 桌面要先探测 (`desktop.setWindowLook?.(…)`): 可选方法, 不提契约级别.
-  **页面不支持深色时用 `light`** (#114): 主题带了 `light` 的配色时, 页面没声明支持深色的窗口改画 `light` 那套 (缺的项用运行时默认, 不借深色主题的);
+  **页面不支持深色时用 `light`**: 主题带了 `light` 的配色时, 页面没声明支持深色的窗口改画 `light` 那套 (缺的项用运行时默认, 不借深色主题的);
   声明了的照旧用 `active` / `inactive`. 规则同浏览器: 根元素计算后的 `color-scheme` 含 `dark`, 或根元素没写 (`normal`) 而 `<meta name="color-scheme">` 的内容含 `dark`;
   页面同时声明了 `light` 时, 还要 `prefers-color-scheme: dark` 成立 (系统是深色, 或 `emulate` 成深色) 才算深色, 也就是页面此刻画成深色时.
   **没有主题时** (单独跑的应用, 没有桌面设 `setFrameTheme`) 深色页面的窗口画运行时的深色默认 (`FrameTheme::DEFAULT_DARK`), 别的画浅色默认.
@@ -68,12 +68,12 @@
   web (acde-host `frame.ts` `Frame.followScheme`, 只给有窗框的应用窗口) 在页面载入后判断一次, 之后只在影响配色的地方变了时 (50 ms 合并一次)
   再判断: 文档节点的子节点、根元素的属性和子节点、`<head>` 的子节点, 以及 `<head>` 每个子元素的 `name` `content` `rel` `href` `media`
   `disabled` 属性和 `<style>` 的文字; 每次判断时按当前的 `<head>` 重新挂. 一个观察器都不带 `subtree`: acde-dom 只要文档里有带 `subtree`
-  的观察器, 每次 DOM 变动都要取目标的全部祖先逐个查 (`mutation.ts` `interested`), 改样式会慢约 25% (#206); 也不观察 `<body>`.
+  的观察器, 每次 DOM 变动都要取目标的全部祖先逐个查 (`mutation.ts` `interested`), 改样式会慢约 25%; 也不观察 `<body>`.
   照 CSS 的规则先读根元素计算后的 `color-scheme` (每次判断读一次), 它是 `normal` 时才看 meta (应用自己切到深色时在根上写 `color-scheme: dark`, meta 还是 `light dark`); 另外监听页面 `matchMedia('(prefers-color-scheme: dark)')` 的 `change`. 结果变了才经 surface 的
   `setPageDark(dark)` 交给 hostwin (`Entry.dark_page`, `Msg::PageDark`, 画在 `Bar.dark_page`). 只经 CSSOM (`insertRule`) 改的
   `color-scheme`, 以及 `<body>` 里的 `<style>` 不触发重新判断. 回归基准 `bash scripts/dom-perf/bench.sh` (无头, 有窗框的应用里 1 万个
-  节点的创建和改样式, 每边多轮中位数); 设 `BASE_ACDERT` / `BASE_APP` 时与基准版本交替跑, 任一项比值超过 `DOM_PERF_LIMIT` (默认 1.1, 即 #206 的验收线: 不超过基准版本的 110%) 退出码非零. 还没判断时当作不支持. 会话侧待实现 (会话的标题栏还没有主题).
-  `acde.desktop.on('edge', fn)` (SDK `ScreenEdgeEvent` `{type: 'screenedge', edge: 'top' | 'right' | 'bottom' | 'left', entered, output}`, #113):
+  节点的创建和改样式, 每边多轮中位数); 设 `BASE_ACDERT` / `BASE_APP` 时与基准版本交替跑, 任一项比值超过 `DOM_PERF_LIMIT` (默认 1.1, 即不超过基准版本的 110%) 退出码非零. 还没判断时当作不支持. 会话侧待实现 (会话的标题栏还没有主题).
+  `acde.desktop.on('edge', fn)` (SDK `ScreenEdgeEvent` `{type: 'screenedge', edge: 'top' | 'right' | 'bottom' | 'left', entered, output}`):
   指针进入、离开屏幕的一条边时各发一次 (角上是两条边各一次), 给桌面藏起菜单栏和 Dock 时用; 只发事件, 不动焦点和输入. 边的判断在 acde-model
   `ScreenEdge::touched` (离边不到 1 个逻辑像素, 且那一侧外面没有别的输出; 边的变化 `ScreenEdge::changes`). 会话里 acompositor 不报屏幕边 (旧合成器的 `screen_edge` 随 repo-split 删掉, Dopame 没有用它); 宿主窗口 (hostwin `App::moved`) 按宿主内容区算, 指针离开宿主窗口时离开所有边, `output` 是 `host`, 宿主窗口不论是否全屏都发
   (运行时不抓窗口外的输入). 宿主窗口给 Broker 推 `edgeenter` / `edgeleave` (`key` 是边, `title` 是输出), Broker 转给桌面和声明了 `acde:desktop` 的系统应用.
@@ -166,7 +166,7 @@
   要批准的能力只有批准了才是 `available`. `reason` 是这个状态的一句话 (`not asked for yet`、`waiting for the user's answer`、`denied by the user` …).
   必需的既不是 `available` 也不是批准的那几种状态 (`not-asked` / `asking` / `denied`, 使用时才问, 被拒只让调用失败) 时应用不进 `acde:apps` 列表和打开方式, 启动报
   `<label> needs "network" (not available on Windows host windows); list it in "optional" to run without it` (平台缺的系统能力写出平台和运行方式,
-  #148; 404 `unsupported_app`; 有服务没在跑时 503 `service_not_running`, 原因照 `reason`).
+  404 `unsupported_app`; 有服务没在跑时 503 `service_not_running`, 原因照 `reason`).
   `acdev dev` 重载时新清单要的能力不可用: 记一行这个错误, 开着的窗口留在旧版本, 会话不退出, 改好清单再存就照常重载. 可选的照常启动;
   声明了但不可用的 fs / terminal / network / office 在 import 时报原因.
 - **平台支持表** (SDK `src/runtime/platforms.js` 的 `PLATFORM_SUPPORT` / `platformSupport(platform, mode)`, 从包根和 `/manifest` 导出, 运行时、acdev 的
@@ -181,7 +181,7 @@
   应用按状态做事: `not-asked` 调 `request`, `asking` 等, `denied` 告诉用户, `available` 直接用.
 - **批准** (`broker/access/approval/permissions.ts` `Approvals`, SDK `APPROVAL_CAPABILITIES`): **仅 `camera`、`microphone`、`idleDetection` 需要用户同意** (`manifest/index.ts`; 用户定, 同浏览器:
   摄像头和麦克风第一次 `getUserMedia` 时问, 空闲检测 `IdleDetector.requestPermission()` 时问, `broker/access/approval/permits.ts`), 可撤销; 其余能力 (`launch`、`slots`、`terminal`、`network`、`fs.roots` 点名的公共位置、自己的窗口、能力查询、列出和打开应用、
-  按类型打开、桌面服务、`office`) 声明即有, 不问 (#146).
+  按类型打开、桌面服务、`office`) 声明即有, 不问.
   系统应用 (和任一已装桌面同包) 不问. 启动时不问, 必需的和可选的一样 (同浏览器): 第一次 `getUserMedia`、`IdleDetector.requestPermission()` 或 `acde:capabilities` `request(name)` 时问,
   是同一个提示 (`reason: 'request'`); 回答「否」、还没答或撤销都只让这些调用失败 (`NotAllowedError` / 403), 应用照常启动、照常在列表里
   (`CapabilityCheck.missing` 不把 `not-asked` / `asking` / `denied` 算缺); 平台不支持的不问, 照旧按 unsupported 拒绝. 没批准的模块不定义, 批准后 web 收 `permit` 再定义, `load()` 拿得到.
@@ -196,12 +196,12 @@
   403 `denied`: Broker 侧 (`acde.launch` / `acde.windows.launch`) 当场查, web 侧 terminal / network 的模块和 camera / microphone 的 capture 经
   `broker/access/approval/permits.ts` `Permits` 包一层. 外壳模块 `acde:permissions` (桌面和声明它的系统应用): `pending()`、`answer(id, allow)`、`list(app?)`、
   `revoke(app, capability)`、`on('prompt' | 'answered')` (`permissionprompt {id, app, label, capability, reason: 'request'}`、
-  `permissionanswered {id, app, capability, allowed}`). 用户选给应用的文件夹 (#86) 由管家记 (见 `docs/agents/web/fs.md`「临时借出的根」), 权限界面经管家 `fs.lent({app})` 列出、`fs.unlend({app, name})` 收回;
+  `permissionanswered {id, app, capability, allowed}`). 用户选给应用的文件夹 由管家记 (见 `docs/agents/web/fs.md`「临时借出的根」), 权限界面经管家 `fs.lent({app})` 列出、`fs.unlend({app, name})` 收回;
   下面是 Broker 时期的旧说明, 只剩 `broker/access/approval/permissions.ts` 的接口形状: 每个一行 `{app, label, capability: 'fs.folder-<令牌>',
   decision: 'granted', folder: {label, exists}}` (只给文件夹名, 不给路径; Broker 经 napi `Finder.folders(app)` 读授权文件), `revoke(app, 'fs.folder-<令牌>')`
   经 `Finder.revokeFolder` 删掉授权 (回有没有删到) 并给这个应用的 web 发 `permit` 拒绝: 它离开 `roots()`, 以它为 root 的调用 403 `denied` (`FileAccess.guard`).
   进程里所有 `Workspace` 和 `Finder` 共用一份授权 (`fs/mod.rs` 的 `GRANTS`), 撤销对正在运行的 web 立刻生效. 页面里已有的这个文件夹的句柄活到页面结束;
-  同一个页面撤销后再选同一个文件夹, `acde:fs` 仍报 `denied` 到页面重开. 开发、无头和 driver 照常问: dev 请求 `permissions` (待答和已有决定)、`answer {prompt, allow}`、`revoke {app, capability}` (#95, 和 `acde:permissions.revoke` 同一份记录和效果,
+  同一个页面撤销后再选同一个文件夹, `acde:fs` 仍报 `denied` 到页面重开. 开发、无头和 driver 照常问: dev 请求 `permissions` (待答和已有决定)、`answer {prompt, allow}`、`revoke {app, capability}` (和 `acde:permissions.revoke` 同一份记录和效果,
   回 `{app, capability, revoked}`, 没有决定过的回 `revoked: false`; 桌面和 `<运行时> app` 都能用)
   给 acdev 用 (driver、MCP, 和命令行的 `acdev permissions` / `allow` / `deny` / `revoke`); 每个提示记一行 info (`waits for the user to allow … answer it with acdev allow or acdev deny, …`: 这一行出现在 `acdev dev` 的输出里, 是没有对话框的会话里用户和 agent 知道该做什么的地方), 没人答就一直等, 不自动批准.
   **单应用模式的原生对话框** (`<运行时> app`, 宿主窗口): 提示同时交给宿主的
