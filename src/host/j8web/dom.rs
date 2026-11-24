@@ -4,8 +4,6 @@ use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, JsObject, Scope, Val
 
 use crate::host::binding::{Args, Buffer, Callback, DEPTH, Done, Error, ErrorKind, Input, Later, Native, Runner, Store, Table, Value, View};
 
-pub(super) use crate::host::dom::{render_handle, with_dom};
-
 pub(super) fn create(width: u32, height: u32, scale: f32, resources: Vec<crate::render::Resource>, dark: bool) -> Result<(), String> {
     crate::host::dom::adopt_resources(resources.clone());
     super::modules::set_resources(resources.clone());
