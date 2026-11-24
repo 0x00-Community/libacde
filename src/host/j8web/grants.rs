@@ -16,6 +16,14 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     let natives = j8::Glue::natives(a);
     crate::host::backend::adopt(grants.backend);
     add(a, natives, "backend", crate::host::backend::BACKEND);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let gpu = add(a, natives, "gpu", crate::host::webgpu::GPU);
+        if super::dom::install(a, gpu, crate::host::webgpu::CANVAS).is_err() {
+            _ = a.take_exception();
+            log::error!("j8: the gpu canvas natives could not be installed");
+        }
+    }
     crate::host::picker::adopt_picker(grants.picker);
     _ = add(a, natives, "picker", crate::host::picker::PICKER_NATIVES);
     if let Some(place) = grants.storage {
@@ -85,6 +93,8 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
 pub(super) fn clear() {
     crate::host::webgl::clear();
     crate::host::backend::clear();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    crate::host::webgpu::clear();
     crate::host::idb::clear();
     crate::host::caches::clear();
     crate::host::storage::clear();
