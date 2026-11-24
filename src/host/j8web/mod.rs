@@ -3,6 +3,7 @@ mod modules;
 mod natives;
 mod spawn;
 mod surface;
+mod tasks;
 
 use std::cell::RefCell;
 use std::num::NonZeroUsize;
@@ -27,7 +28,7 @@ fn with_start<R>(f: impl FnOnce(&Start) -> R) -> Option<R> {
 
 j8::runtime! {
     J8Web {
-        natives: [dom::DomNatives, natives::HostNatives, surface::SurfaceNatives],
+        natives: [dom::DomNatives, natives::HostNatives, surface::SurfaceNatives, tasks::TaskNatives],
     }
 }
 
@@ -47,6 +48,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
             surface::clear();
             dom::clear();
             modules::clear();
+            tasks::clear();
             START.with(|s| s.borrow_mut().take());
         });
         ended

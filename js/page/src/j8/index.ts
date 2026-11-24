@@ -14,7 +14,6 @@ interface J8Host {
   now(): number
   timeOrigin(): number
   clock(): number
-  sleep(ms: number): Promise<void>
   print(level: number, text: string): void
   log(level: number, target: string, text: string): void
   logEnabled(level: number, target: string): boolean
@@ -45,37 +44,66 @@ interface J8Surface {
   setTitle(title: string): void
 }
 
+type Next = [0, number] | [1, (...args: unknown[]) => unknown, ...unknown[]] | [2] | [3]
+
+interface J8Tasks {
+  setTimer(ms: number): number
+  clearTimer(id: number): void
+  ran(): void
+  next(): Promise<Next>
+  runMicrotasks(): void
+  close(): void
+}
+
 interface J8Natives {
   readonly host: J8Host
+  readonly tasks: J8Tasks
   readonly dom: DomNative
   readonly surface: J8Surface
 }
 
-class Timers {
-  readonly #live = new Map<number, () => void>()
-  #next = 1
+class Tasks {
+  readonly #timers = new Map<number, () => void>()
   ended: () => void = () => {}
 
-  constructor(readonly sleep: (ms: number) => Promise<void>) {}
+  constructor(readonly n: J8Tasks) {}
 
   set(ms: number, callback: () => void): number {
-    const id = this.#next++
-    this.#live.set(id, callback)
-    void this.sleep(ms).then(() => {
-      const due = this.#live.get(id)
-      if (!due) return
-      this.#live.delete(id)
-      try {
-        due()
-      } finally {
-        this.ended()
-      }
-    })
+    const id = this.n.setTimer(ms)
+    this.#timers.set(id, callback)
     return id
   }
 
   clear(id: number): void {
-    this.#live.delete(id)
+    this.#timers.delete(id)
+    this.n.clearTimer(id)
+  }
+
+  async run(report: (error: unknown) => void): Promise<void> {
+    for (;;) {
+      const next = await this.n.next()
+      if (next[0] === 3) return
+      try {
+        this.#one(next)
+      } catch (error) {
+        report(error)
+      }
+    }
+  }
+
+  #one(next: Next): void {
+    if (next[0] === 1) {
+      next[1](...next.slice(2))
+      return
+    }
+    if (next[0] === 2) {
+      this.ended()
+      return
+    }
+    if (next[0] === 3) return
+    const callback = this.#timers.get(next[1])
+    this.#timers.delete(next[1])
+    callback?.()
   }
 }
 
@@ -83,14 +111,15 @@ function unsupported(what: string): never {
   throw new Error(`${what} is not available on j8 yet`)
 }
 
-function hostOf(n: J8Host, timers: Timers): HostNative {
+function hostOf(n: J8Host, tasks: Tasks): HostNative {
   return {
     now: () => n.now(),
     timeOrigin: () => n.timeOrigin(),
-    setTimer: (ms, callback) => timers.set(ms, callback),
-    clearTimer: (id) => timers.clear(id),
+    setTimer: (ms, callback) => tasks.set(ms, callback),
+    clearTimer: (id) => tasks.clear(id),
     refTimer: () => {},
     queueMicrotask: (callback) => void Promise.resolve().then(callback),
+    runMicrotasks: () => tasks.n.runMicrotasks(),
     requestFrame: () => {},
     reportError: (error) => n.print(2, `page error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`),
     print: (level, text) => n.print(level, text),
@@ -121,13 +150,16 @@ function hostOf(n: J8Host, timers: Timers): HostNative {
   }
 }
 
-function surfaceOf(n: J8Surface, frame: number): NativeSurface {
+function surfaceOf(n: J8Surface, frame: number, ran: () => void): NativeSurface {
   const shape = n.claim(frame)
   const nothing = () => {}
   return {
     ...shape,
     pump: () => n.pump(),
-    wait: () => n.wait(),
+    wait: () => {
+      ran()
+      return n.wait()
+    },
     requestFrame: () => n.requestFrame(),
     setTitle: (title) => n.setTitle(title),
     setClipboard: nothing,
@@ -155,18 +187,19 @@ function own<T extends object>(natives: T): T {
 const windows = { notices: { emit: () => {} }, deliver: () => {} } as unknown as WindowList
 
 async function boot(n: J8Natives): Promise<void> {
-  const timers = new Timers((ms) => n.host.sleep(ms))
-  const host = hostOf(n.host, timers)
+  const tasks = new Tasks(n.tasks)
+  const host = hostOf(n.host, tasks)
   bindNatives({ host } as unknown as Natives)
   const init = n.host.init()
   Host.label = init.name
   n.host.createDocument(init.width, init.height, init.scale, { resources: init.resources, dark: init.dark === true })
   const dom = own(n.dom)
-  const surface = surfaceOf(n.surface, Frame.height(init.app, init.titlebar))
+  const surface = surfaceOf(n.surface, Frame.height(init.app, init.titlebar), () => n.tasks.ran())
   host.requestFrame = () => surface.requestFrame()
   const options = { url: init.url ?? `${PageSource.ORIGIN}/`, ...init.languages, ...init.navigator, ...(init.screen && { screen: init.screen }) }
   const page = install(globalThis, dom, host, options)
-  timers.ended = () => page.endTask()
+  tasks.ended = () => page.endTask()
+  void tasks.run((error) => host.reportError(error))
   const web = new Host(page, dom, init.scale, undefined, windows)
   const entry = init.app?.entry ?? '/'
   const bytes = host.readAsset(`${PageSource.ORIGIN}${entry}`)
@@ -177,7 +210,10 @@ async function boot(n: J8Natives): Promise<void> {
   web.close()
 }
 
-boot((globalThis as unknown as { __j8_native: J8Natives }).__j8_native).catch((error: unknown) => {
-  const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
-  ;(globalThis as unknown as { __j8_native: J8Natives }).__j8_native.host.print(2, `j8 page: ${text}`)
-})
+const natives = (globalThis as unknown as { __j8_native: J8Natives }).__j8_native
+boot(natives)
+  .catch((error: unknown) => {
+    const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
+    natives.host.print(2, `j8 page: ${text}`)
+  })
+  .finally(() => natives.tasks.close())

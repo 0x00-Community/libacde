@@ -1,0 +1,216 @@
+use std::cell::RefCell;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashSet, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Condvar, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
+
+use j8::Glue;
+use j8::frame::{Error as JsError, Scope, ScopeGlobal, Value as JsValue, ValueBrand};
+
+use crate::host::binding::{Callback, Value};
+
+#[derive(Default)]
+struct Queue {
+    timers: BinaryHeap<Reverse<(Instant, u32)>>,
+    live: HashSet<u32>,
+    next_id: u32,
+    calls: VecDeque<(u32, Vec<Value>)>,
+    owed: bool,
+    waker: Option<Waker>,
+    ticking: bool,
+    closed: bool,
+}
+
+impl Queue {
+    fn earliest(&mut self) -> Option<Instant> {
+        while let Some(&Reverse((at, id))) = self.timers.peek() {
+            if self.live.contains(&id) {
+                return Some(at);
+            }
+            self.timers.pop();
+        }
+        None
+    }
+
+    fn wake(&mut self) {
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    queue: Mutex<Queue>,
+    changed: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn tick(self: Arc<Self>) {
+        let mut queue = self.lock();
+        while !queue.closed {
+            let wait = match queue.earliest() {
+                Some(at) if at <= Instant::now() && queue.waker.is_some() => {
+                    queue.wake();
+                    None
+                }
+                Some(at) if at > Instant::now() => Some(at - Instant::now()),
+                _ => None,
+            };
+            queue = match wait {
+                Some(wait) => self.changed.wait_timeout(queue, wait).map_or_else(|e| e.into_inner().0, |(q, _)| q),
+                None => self.changed.wait(queue).unwrap_or_else(std::sync::PoisonError::into_inner),
+            };
+        }
+    }
+}
+
+thread_local! {
+    static SHARED: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) };
+    static FUNCTIONS: RefCell<crate::host::bind::Slab<ScopeGlobal<'static, ValueBrand>>> = RefCell::default();
+}
+
+fn shared() -> Arc<Shared> {
+    SHARED.with(|s| s.borrow_mut().get_or_insert_with(Arc::default).clone())
+}
+
+pub(super) fn clear() {
+    if let Some(shared) = SHARED.with(|s| s.borrow_mut().take()) {
+        shared.lock().closed = true;
+        shared.changed.notify_all();
+    }
+    let functions = FUNCTIONS.with(|f| std::mem::take(&mut *f.borrow_mut()));
+    drop(functions);
+}
+
+pub(super) fn callback<'s>(a: &mut Scope<'s, '_>, function: JsValue<'s>) -> Callback {
+    let token = FUNCTIONS.with(|f| f.borrow_mut().add(a.global(function)));
+    let shared = shared();
+    Callback::new(move |args| {
+        let mut queue = shared.lock();
+        if queue.closed {
+            return false;
+        }
+        queue.calls.push_back((token, args));
+        queue.wake();
+        true
+    })
+}
+
+enum Next {
+    Timer(u32),
+    Call(u32, Vec<Value>),
+    Idle,
+    Closed,
+}
+
+impl<'s> j8::IntoJs<'s> for Next {
+    fn into_js(self, a: &mut Scope<'s, '_>) -> Result<JsValue<'s>, JsError> {
+        let items = match self {
+            Next::Timer(id) => vec![JsValue::Number(0.0), JsValue::Number(f64::from(id))],
+            Next::Idle => vec![JsValue::Number(2.0)],
+            Next::Closed => vec![JsValue::Number(3.0)],
+            Next::Call(token, args) => {
+                let function = FUNCTIONS.with(|f| f.borrow().get(&token).map(|g| a.local(g))).unwrap_or(JsValue::Undefined);
+                let mut items = vec![JsValue::Number(1.0), function];
+                for arg in args {
+                    items.push(super::dom::to_j8(a, arg)?);
+                }
+                items
+            }
+        };
+        Ok(a.array(items).into())
+    }
+}
+
+struct Waiting(Arc<Shared>);
+
+impl Future for Waiting {
+    type Output = Next;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Next> {
+        let mut queue = self.0.lock();
+        if queue.closed {
+            return Poll::Ready(Next::Closed);
+        }
+        if queue.earliest().is_some_and(|at| at <= Instant::now())
+            && let Some(Reverse((_, id))) = queue.timers.pop()
+        {
+            queue.live.remove(&id);
+            queue.owed = true;
+            return Poll::Ready(Next::Timer(id));
+        }
+        if let Some((token, args)) = queue.calls.pop_front() {
+            queue.owed = true;
+            return Poll::Ready(Next::Call(token, args));
+        }
+        if queue.owed {
+            queue.owed = false;
+            return Poll::Ready(Next::Idle);
+        }
+        queue.waker = Some(cx.waker().clone());
+        drop(queue);
+        self.0.changed.notify_all();
+        Poll::Pending
+    }
+}
+
+pub(super) struct TaskNatives;
+
+#[j8::object("tasks")]
+impl TaskNatives {
+    fn set_timer(ms: f64) -> u32 {
+        let shared = shared();
+        let mut queue = shared.lock();
+        queue.next_id = queue.next_id.wrapping_add(1).max(1);
+        let id = queue.next_id;
+        let wait = Duration::from_secs_f64(if ms.is_finite() { ms.max(0.0) } else { 0.0 } / 1000.0);
+        queue.timers.push(Reverse((Instant::now() + wait, id)));
+        queue.live.insert(id);
+        if !queue.ticking {
+            queue.ticking = true;
+            let ticker = Arc::clone(&shared);
+            if let Err(e) = std::thread::Builder::new().name("acde-j8-timers".into()).spawn(move || ticker.tick()) {
+                log::error!("j8: the timer thread did not start: {e}");
+            }
+        }
+        drop(queue);
+        shared.changed.notify_all();
+        id
+    }
+
+    fn clear_timer(id: f64) {
+        if id.is_finite() && id >= 0.0 {
+            shared().lock().live.remove(&(id as u32));
+        }
+    }
+
+    fn ran() {
+        shared().lock().owed = true;
+    }
+
+    fn close() {
+        let shared = shared();
+        let mut queue = shared.lock();
+        queue.closed = true;
+        queue.wake();
+        drop(queue);
+        shared.changed.notify_all();
+    }
+
+    fn next<'scope>(a: &mut Scope<'scope, '_>) -> Result<JsValue<'scope>, JsError> {
+        let waiting = Waiting(shared());
+        Glue::spawn(a, async move { Glue::settle(waiting.await) })
+    }
+
+    fn run_microtasks<'scope>(a: &mut Scope<'scope, '_>) -> Result<(), JsError> {
+        a.run_jobs()
+    }
+}

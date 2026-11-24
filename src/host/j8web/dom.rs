@@ -67,8 +67,9 @@ impl Args for J8Args<'_, '_, '_> {
         self.settled(json).map(|j| j.0)
     }
 
-    fn callback(&mut self, _: usize) -> Option<Callback> {
-        None
+    fn callback(&mut self, i: usize) -> Option<Callback> {
+        let value = self.at(i);
+        self.a.is_callable(value).then(|| super::tasks::callback(self.a, value))
     }
 }
 

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>event order</title>
+    <style>
+      body { margin: 0; padding: 24px; font: 15px/1.6 monospace; background: #fff; color: #111 }
+      h1 { font: 700 18px sans-serif; margin: 0 0 12px }
+    </style>
+  </head>
+  <body>
+    <h1>Event loop order</h1>
+    <p id="tasks">running</p>
+    <p id="frames">running</p>
+    <p id="fifo">running</p>
+    <script>
+      const tasks = []
+      const frames = []
+      const done = { tasks: false, frames: false }
+      const fifo = []
+      const show = (late) => {
+        if (!late && !(done.tasks && done.frames)) return
+        document.getElementById('tasks').textContent = 'tasks: ' + tasks.join(' ')
+        document.getElementById('frames').textContent = 'frames: ' + frames.join(' ')
+        const sorted = fifo.every((v, i) => v === i)
+        document.getElementById('fifo').textContent = 'fifo: ' + (sorted ? fifo.length + ' in order' : fifo.join(' '))
+      }
+      tasks.push('sync')
+      for (let i = 0; i < 100; i++) setTimeout(() => fifo.push(i), 0)
+      setTimeout(() => {
+        tasks.push('t0a')
+        Promise.resolve().then(() => tasks.push('t0a-p'))
+        queueMicrotask(() => tasks.push('t0a-q'))
+      })
+      setTimeout(() => tasks.push('t0b'))
+      Promise.resolve().then(() => {
+        tasks.push('p1')
+        queueMicrotask(() => tasks.push('p1-q'))
+      })
+      queueMicrotask(() => tasks.push('q1'))
+      setTimeout(() => {
+        tasks.push('d200')
+        done.tasks = true
+        show()
+      }, 200)
+      setTimeout(() => {
+        tasks.push('d100')
+        setTimeout(() => tasks.push('d100-0'), 0)
+      }, 100)
+      let n = 0
+      const interval = setInterval(() => {
+        n += 1
+        const i = n
+        tasks.push('iv' + i)
+        Promise.resolve().then(() => tasks.push('iv' + i + '-p'))
+        if (i === 3) clearInterval(interval)
+      }, 0)
+      const cancelled = setTimeout(() => tasks.push('cancelled'), 0)
+      clearTimeout(cancelled)
+      const target = new EventTarget()
+      target.addEventListener('x', () => {
+        tasks.push('ev1')
+        Promise.resolve().then(() => tasks.push('ev1-p'))
+      })
+      target.addEventListener('x', () => tasks.push('ev2'))
+      target.dispatchEvent(new Event('x'))
+      new MutationObserver(() => tasks.push('mo')).observe(document.body, { childList: true })
+      document.body.append(document.createElement('i'))
+      requestAnimationFrame(() => {
+        frames.push('raf1')
+        Promise.resolve().then(() => frames.push('raf1-p'))
+        requestAnimationFrame(() => {
+          frames.push('raf3')
+          done.frames = true
+          show()
+        })
+      })
+      requestAnimationFrame(() => frames.push('raf2'))
+      tasks.push('sync-end')
+      setTimeout(() => show(true), 3000)
+    </script>
+  </body>
+</html>

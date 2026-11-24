@@ -1,8 +1,4 @@
-use std::future::Future;
-use std::pin::Pin;
-use std::sync::mpsc::{Receiver, TryRecvError};
-use std::task::{Context, Poll};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use j8::frame::{Error, ErrorKind, Scope};
 use j8::{Bytes, Json};
@@ -24,35 +20,6 @@ struct Look {
 
 thread_local! {
     static STARTED: (Instant, f64) = (Instant::now(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0));
-}
-
-struct Sleep {
-    ms: f64,
-    done: Option<Receiver<()>>,
-}
-
-impl Future for Sleep {
-    type Output = ();
-
-    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        if self.done.is_none() {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let (waker, ms) = (cx.waker().clone(), self.ms);
-            let spawned = std::thread::Builder::new().name("acde-j8-timer".into()).spawn(move || {
-                std::thread::sleep(Duration::from_secs_f64(ms.max(0.0) / 1000.0));
-                _ = tx.send(());
-                waker.wake();
-            });
-            if spawned.is_err() {
-                return Poll::Ready(());
-            }
-            self.done = Some(rx);
-        }
-        match self.done.as_ref().map(Receiver::try_recv) {
-            Some(Err(TryRecvError::Empty)) => Poll::Pending,
-            _ => Poll::Ready(()),
-        }
-    }
 }
 
 pub(super) struct HostNatives;
@@ -79,10 +46,6 @@ impl HostNatives {
 
     fn clock() -> f64 {
         crate::log::now_ms()
-    }
-
-    async fn sleep(ms: f64) {
-        Sleep { ms: if ms.is_finite() { ms } else { 0.0 }, done: None }.await;
     }
 
     fn print(level: f64, text: String) {

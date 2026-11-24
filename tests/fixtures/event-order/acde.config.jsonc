@@ -1,0 +1,12 @@
+{
+  "type": "app",
+  "id": "event-order",
+  "label": "event order",
+  "icon": "application-x-executable",
+  "entry": "index.html",
+  "capabilities": {},
+  "optional": [],
+  "services": [],
+  "requests": [],
+  "schemes": []
+}

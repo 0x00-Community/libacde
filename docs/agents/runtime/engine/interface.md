@@ -27,7 +27,7 @@
 - V8 (`src/host/binding/v8.rs`): `install(scope, object, table)` 给每一项建一个函数, 函数的 data 是「表号 << 16 | 下标」, 一个公共的回调按它找到原生函数.
   `set_result` 把结果交回: `Later` 走 `crate::host::offload` (每次一条线程, 照旧), 其余经 `to_v8` 转换; 错误按种类抛出. `error_value` 造错误对象.
 - j8 (`src/host/j8web/dom.rs`): 一个公共的原生函数 `dispatch`, 按表项 `bind` 出带「表号 << 16 | 下标」的函数, 用普通赋值装上 (所以方法可枚举,
-  和 V8 一致). `Later` 用 `Glue::spawn` 加一条线程跑闭包; `callback` 还没有 (要等事件循环那一步, 见下).
+  和 V8 一致). `Later` 用 `Glue::spawn` 加一条线程跑闭包; `callback` 经页面的任务队列 (见 [j8.md](j8.md)「任务队列」).
 - 引擎专有的少数几个原生函数 (DOM 的 `setLoader`、`loaded`、`wantAnimationEvents`: 要存 JS 函数或往本引擎的事件循环投任务) 各引擎自己写, 装在共用表之后.
 
 ## 迁一个模块
@@ -39,7 +39,6 @@
 
 ## 还没定的 (由后续的工作项接)
 
-- 事件循环与微任务 (#3): 定时器、跨线程投任务、微任务检查点的接口, 以及 j8 上的 `Callback`. 现在 `Callback` 在 V8 上经 `rt` 的任务队列.
 - 外部内存 (#4 的 WebGL / WebGPU / Audio): 零拷贝交出和接管缓冲区. 现在 `bytes` 是拷贝, `Value::Uint8` 交出所有权.
 - Node-API (#5): 在 j8 构建里用 j8napi 代替 `src/napi`, 不经这层接口.
 - WebAssembly (#9): 属于引擎本身, 不经这层接口.
