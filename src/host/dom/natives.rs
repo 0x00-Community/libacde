@@ -395,6 +395,10 @@ dom_table! {
         let (id, x, y, w, h) = (args.id(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));
         dom.get_image_data(id, x, y, w, h)
     }
+    "canvasLimits" => fn canvas_limits(args, dom) {
+        let (side, area) = crate::render::canvas_limits();
+        Ok(Floats(vec![f64::from(side), area as f64]))
+    }
     "capture" => fn capture(args, dom) {
         let id = args.id(0);
         let scale = args.f64(1);
