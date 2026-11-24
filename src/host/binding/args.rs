@@ -1,7 +1,14 @@
+#[allow(dead_code)]
 pub(crate) trait Args {
     fn given(&mut self, i: usize) -> bool;
 
     fn is_string(&mut self, i: usize) -> bool;
+
+    fn is_undefined(&mut self, i: usize) -> bool;
+
+    fn utf16(&mut self, i: usize) -> Vec<u16>;
+
+    fn input(&mut self, i: usize) -> super::Input;
 
     fn f64(&mut self, i: usize) -> f64;
 

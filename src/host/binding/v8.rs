@@ -1,7 +1,7 @@
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 
-use super::{Args, Callback, Delivery, Error, ErrorKind, Later, Native, Runner, Table, Value};
+use super::{Args, Callback, DEPTH, Delivery, Error, ErrorKind, Input, Later, Native, Runner, Table, Value};
 
 struct V8Args<'a, 's, 'i> {
     scope: &'a mut v8::PinScope<'s, 'i>,
@@ -21,6 +21,23 @@ impl Args for V8Args<'_, '_, '_> {
 
     fn is_string(&mut self, i: usize) -> bool {
         self.args.get(Self::index(i)).is_string()
+    }
+
+    fn is_undefined(&mut self, i: usize) -> bool {
+        self.args.get(Self::index(i)).is_undefined()
+    }
+
+    fn utf16(&mut self, i: usize) -> Vec<u16> {
+        let value = self.args.get(Self::index(i));
+        let Some(text) = value.to_string(self.scope) else { return Vec::new() };
+        let mut units = vec![0u16; text.length()];
+        text.write_v2(self.scope, 0, &mut units, v8::WriteFlags::empty());
+        units
+    }
+
+    fn input(&mut self, i: usize) -> Input {
+        let value = self.args.get(Self::index(i));
+        input(self.scope, value, DEPTH)
     }
 
     fn f64(&mut self, i: usize) -> f64 {
@@ -79,6 +96,49 @@ pub(crate) fn clear() {
     drop(callbacks);
 }
 
+#[allow(dead_code)]
+fn input(scope: &mut v8::PinScope, value: v8::Local<v8::Value>, depth: usize) -> Input {
+    if value.is_undefined() {
+        return Input::Undefined;
+    }
+    if value.is_null() {
+        return Input::Null;
+    }
+    if value.is_boolean() {
+        return Input::Bool(value.is_true());
+    }
+    if value.is_number() {
+        return Input::Number(value.number_value(scope).unwrap_or(f64::NAN));
+    }
+    if value.is_string() {
+        return Input::String(value.to_rust_string_lossy(scope));
+    }
+    if value.is_array_buffer() || value.is_array_buffer_view() {
+        return bind::bytes(value).map_or(Input::Other, Input::Bytes);
+    }
+    if depth == 0 || value.is_function() {
+        return Input::Other;
+    }
+    if let Ok(array) = v8::Local::<v8::Array>::try_from(value) {
+        return Input::Array((0..array.length()).map(|n| array.get_index(scope, n).map_or(Input::Undefined, |v| input(scope, v, depth - 1))).collect());
+    }
+    let Ok(object) = v8::Local::<v8::Object>::try_from(value) else { return Input::Other };
+    let Some(names) = object.get_own_property_names(
+        scope,
+        v8::GetPropertyNamesArgs { mode: v8::KeyCollectionMode::OwnOnly, key_conversion: v8::KeyConversionMode::ConvertToString, ..Default::default() },
+    ) else {
+        return Input::Object(Vec::new());
+    };
+    let fields = (0..names.length())
+        .filter_map(|n| {
+            let key = names.get_index(scope, n)?;
+            let field = object.get(scope, key)?;
+            Some((key.to_rust_string_lossy(scope), input(scope, field, depth - 1)))
+        })
+        .collect();
+    Input::Object(fields)
+}
+
 pub(crate) fn to_v8<'s>(scope: &mut v8::PinScope<'s, '_>, value: Value) -> v8::Local<'s, v8::Value> {
     match value {
         Value::Undefined => v8::undefined(scope).into(),
@@ -86,6 +146,7 @@ pub(crate) fn to_v8<'s>(scope: &mut v8::PinScope<'s, '_>, value: Value) -> v8::L
         Value::Bool(b) => v8::Boolean::new(scope, b).into(),
         Value::Number(n) => v8::Number::new(scope, n).into(),
         Value::String(s) => bind::string(scope, &s).into(),
+        Value::Utf16(units) => v8::String::new_from_two_byte(scope, &units, v8::NewStringType::Normal).map_or_else(|| v8::undefined(scope).into(), Into::into),
         Value::Uint8(bytes) => bind::uint8_array(scope, bytes).into(),
         Value::Uint32(list) => bind::uint32_array(scope, &list).into(),
         Value::Float64(list) => bind::float64_array(scope, &list).into(),

@@ -6,6 +6,8 @@ pub(crate) enum Value {
     Bool(bool),
     Number(f64),
     String(String),
+    #[allow(dead_code)]
+    Utf16(Vec<u16>),
     Uint8(Vec<u8>),
     Uint32(Vec<u32>),
     Float64(Vec<f64>),

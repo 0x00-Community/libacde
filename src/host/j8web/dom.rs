@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, JsObject, Scope, Value as JsValue};
 
-use crate::host::binding::{Args, Callback, Error, ErrorKind, Later, Native, Runner, Table, Value};
+use crate::host::binding::{Args, Callback, DEPTH, Error, ErrorKind, Input, Later, Native, Runner, Table, Value};
 
 pub(super) use crate::host::dom::{render_handle, with_dom};
 
@@ -40,6 +40,21 @@ impl Args for J8Args<'_, '_, '_> {
 
     fn is_string(&mut self, i: usize) -> bool {
         self.at(i).as_string().is_some()
+    }
+
+    fn is_undefined(&mut self, i: usize) -> bool {
+        self.at(i) == JsValue::Undefined
+    }
+
+    fn utf16(&mut self, i: usize) -> Vec<u16> {
+        let text = self.a.to_string(self.at(i));
+        self.settled(text).map(|s| String::from(&**s).encode_utf16().collect()).unwrap_or_default()
+    }
+
+    fn input(&mut self, i: usize) -> Input {
+        let value = self.at(i);
+        let read = input(self.a, value, DEPTH);
+        self.settled(read).unwrap_or(Input::Other)
     }
 
     fn f64(&mut self, i: usize) -> f64 {
@@ -125,6 +140,50 @@ impl std::future::Future for Off {
     }
 }
 
+#[allow(dead_code)]
+fn input<'s>(a: &mut Scope<'s, '_>, value: JsValue<'s>, depth: usize) -> Result<Input, JsError> {
+    if value == JsValue::Undefined {
+        return Ok(Input::Undefined);
+    }
+    if value == JsValue::Null {
+        return Ok(Input::Null);
+    }
+    if let Some(n) = value.as_number() {
+        return Ok(Input::Number(n));
+    }
+    if let Some(s) = value.as_string() {
+        return Ok(Input::String(String::from(&**s)));
+    }
+    if value == JsValue::Bool(true) || value == JsValue::Bool(false) {
+        return Ok(Input::Bool(value == JsValue::Bool(true)));
+    }
+    let Some(object) = value.as_object() else { return Ok(Input::Other) };
+    let buffer =
+        matches!(object.borrow().kind, j8::frame::ObjectKind::ArrayBuffer(_) | j8::frame::ObjectKind::TypedArray(..) | j8::frame::ObjectKind::DataView(_));
+    if buffer {
+        return Ok(<j8::Bytes as j8::FromJs>::from_js(a, value).map_or(Input::Other, |b| Input::Bytes(b.0)));
+    }
+    if depth == 0 || a.is_callable(value) {
+        return Ok(Input::Other);
+    }
+    if a.is_array(value)? {
+        let items = a.to_list(value)?;
+        return items.into_iter().map(|item| input(a, item, depth - 1)).collect::<Result<_, _>>().map(Input::Array);
+    }
+    let global: JsValue<'s> = a.context.global.into();
+    let object_ctor = a.get_named(global, "Object")?;
+    let entries = a.get_named(object_ctor, "entries")?;
+    let pairs = a.call(entries, object_ctor, &[value])?;
+    let mut fields = Vec::new();
+    for pair in a.to_list(pairs)? {
+        let pair = a.to_list(pair)?;
+        let (Some(key), Some(field)) = (pair.first().copied(), pair.get(1).copied()) else { continue };
+        let key = String::from(&**a.to_string(key)?);
+        fields.push((key, input(a, field, depth - 1)?));
+    }
+    Ok(Input::Object(fields))
+}
+
 fn typed<'s>(a: &mut Scope<'s, '_>, kind: &str, items: Vec<JsValue<'s>>) -> Result<JsValue<'s>, JsError> {
     let global: JsValue<'s> = a.context.global.into();
     let ctor = a.get_named(global, kind)?;
@@ -140,6 +199,7 @@ pub(super) fn to_j8<'s>(a: &mut Scope<'s, '_>, value: Value) -> Result<JsValue<'
         Value::Bool(b) => JsValue::Bool(b),
         Value::Number(n) => JsValue::Number(n),
         Value::String(s) => a.string(&s).into(),
+        Value::Utf16(units) => a.string_units(&units).into(),
         Value::Uint8(bytes) => j8::IntoJs::into_js(j8::Bytes(bytes), a)?,
         Value::Uint32(list) => typed(a, "Uint32Array", list.into_iter().map(|n| JsValue::Number(f64::from(n))).collect())?,
         Value::Float64(list) => typed(a, "Float64Array", list.into_iter().map(JsValue::Number).collect())?,

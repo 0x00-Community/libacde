@@ -1,5 +1,6 @@
 mod args;
 mod error;
+mod input;
 mod later;
 pub(crate) mod v8;
 mod value;
@@ -8,6 +9,7 @@ pub(crate) use args::Args;
 pub(crate) use error::{Error, ErrorKind};
 #[cfg(feature = "engine-j8")]
 pub(crate) use later::After;
+pub(crate) use input::{DEPTH, Input};
 pub(crate) use later::{Callback, Delivery, Executor, Later, Runner};
 pub(crate) use value::{Floats, Id, Ids, Value};
 
