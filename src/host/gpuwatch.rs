@@ -1,60 +1,61 @@
-//! Tells a page when the shared GPU device is lost and when the host window has published a new one, so canvases that
-//! lost their context (WebGL after webglcontextlost was cancelled) can restore it.
-
 use std::cell::RefCell;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use crate::gpu::Gpu;
-use crate::host::bind;
-use crate::host::rt::{self, Msg};
+use crate::host::binding::Callback;
 
-/// How long a page waits for the host window to open a new device after a loss.
 const REPLACEMENT_WAIT: Duration = Duration::from_secs(30);
 
-#[derive(Default)]
 struct Watch {
-    callback: Option<v8::Global<v8::Function>>,
-    listener: Option<(Weak<Gpu>, u64)>,
+    callback: Mutex<Callback>,
+    listener: Mutex<Option<(Weak<Gpu>, u64)>>,
 }
 
-thread_local! {
-    static WATCH: RefCell<Watch> = RefCell::default();
-}
-
-/// Calls `callback("lost")` and `callback("restored")` on this page's thread from now on.
-pub fn watch(callback: v8::Global<v8::Function>) {
-    let first = WATCH.with(|w| {
-        let mut w = w.borrow_mut();
-        let first = w.callback.is_none();
-        w.callback = Some(callback);
-        first
-    });
-    if first && let Some(gpu) = Gpu::shared() {
-        listen(gpu);
+impl Watch {
+    fn notify(&self, kind: &str) {
+        lock(&self.callback).call(vec![kind.into()]);
     }
 }
 
-fn listen(gpu: Arc<Gpu>) {
-    let tx = rt::current().sender();
-    let weak = Arc::downgrade(&gpu);
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+thread_local! {
+    static WATCH: RefCell<Option<Arc<Watch>>> = const { RefCell::new(None) };
+}
+
+pub fn watch(callback: Callback) {
+    if let Some(watch) = WATCH.with(|w| w.borrow().clone()) {
+        *lock(&watch.callback) = callback;
+        return;
+    }
+    let watch = Arc::new(Watch { callback: Mutex::new(callback), listener: Mutex::default() });
+    WATCH.with(|w| *w.borrow_mut() = Some(watch.clone()));
+    if let Some(gpu) = Gpu::shared() {
+        listen(&watch, &gpu);
+    }
+}
+
+fn listen(watch: &Arc<Watch>, gpu: &Arc<Gpu>) {
+    let (me, weak) = (Arc::downgrade(watch), Arc::downgrade(gpu));
     let id = gpu.on_lost(move |_| {
-        _ = tx.send(Msg::Task(Box::new(|scope| notify(scope, "lost"))));
-        let (tx, weak) = (tx.clone(), weak.clone());
+        let Some(watch) = me.upgrade() else { return };
+        watch.notify("lost");
+        let weak = weak.clone();
         let spawned = std::thread::Builder::new().name("acde-gpu-watch".into()).spawn(move || {
             let Some(lost) = weak.upgrade() else { return };
             if let Some(now) = Gpu::replacement(&lost, REPLACEMENT_WAIT) {
-                _ = tx.send(Msg::Task(Box::new(move |scope| {
-                    listen(now);
-                    notify(scope, "restored");
-                })));
+                listen(&watch, &now);
+                watch.notify("restored");
             }
         });
         if let Err(e) = spawned {
             log::warn!("waiting for a new GPU device for canvases: {e}");
         }
     });
-    let old = WATCH.with(|w| w.borrow_mut().listener.replace((Arc::downgrade(&gpu), id)));
+    let old = lock(&watch.listener).replace((Arc::downgrade(gpu), id));
     forget(old);
 }
 
@@ -66,13 +67,8 @@ fn forget(listener: Option<(Weak<Gpu>, u64)>) {
     }
 }
 
-fn notify(scope: &mut v8::PinScope, kind: &str) {
-    let Some(callback) = WATCH.with(|w| w.borrow().callback.clone()) else { return };
-    let kind = bind::string(scope, kind);
-    bind::call(scope, callback, &[kind.into()]);
-}
-
 pub fn clear() {
-    let watch = WATCH.with(|w| std::mem::take(&mut *w.borrow_mut()));
-    forget(watch.listener);
+    if let Some(watch) = WATCH.with(|w| w.borrow_mut().take()) {
+        forget(lock(&watch.listener).take());
+    }
 }
