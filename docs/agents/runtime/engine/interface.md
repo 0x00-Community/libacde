@@ -8,7 +8,8 @@
 
 - `natives!` 宏声明一张表: `natives! { pub(crate) NAME: "jsName" => fn rust_name(args) { … } … }`. 每一项是
   `fn(&mut dyn Args) -> Result<Value, Error>`, 表是 `&'static Table` (`[(&str, Native)]`). 同一张表在 V8 和 j8 上都装.
-- `Args` 读参数, 语义照现有的 V8 写法: `f64` (转不成数是 NaN)、`u32` (非有限或负数是 0)、`id` (超出范围是 `NONE`)、`bool` (ToBoolean)、
+- `Args` 读参数, 语义照现有的 V8 写法: `given` (既不是 null 也不是 undefined; 原来遇到 null 时 `bind::Args` 的 `text` / `count` 回空或 None,
+  新接口的 `string` 回 "null"、`f64` 回 0, 要保持旧行为的地方先问 `given`)、`f64` (转不成数是 NaN)、`u32` (非有限或负数是 0)、`id` (超出范围是 `NONE`)、`bool` (ToBoolean)、
   `string` (undefined 是空串, 别的照 ToString)、`bytes` (ArrayBuffer、类型数组、DataView 的拷贝, 别的是 None)、`strings` (只收字符串数组)、
   `json` (经 JSON.stringify 读成 `serde_json::Value`)、`callback` (函数, 别的是 None).
 - `Value` 是返回值: undefined、null、布尔、数、字符串、`Uint8Array` / `Uint32Array` / `Float64Array`、数组、对象 (字段按写的顺序)、

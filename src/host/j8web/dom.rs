@@ -34,6 +34,10 @@ impl<'s> J8Args<'_, 's, '_> {
 }
 
 impl Args for J8Args<'_, '_, '_> {
+    fn given(&mut self, i: usize) -> bool {
+        !self.at(i).is_nullish()
+    }
+
     fn f64(&mut self, i: usize) -> f64 {
         let n = self.a.to_number(self.at(i));
         self.settled(n).unwrap_or(f64::NAN)

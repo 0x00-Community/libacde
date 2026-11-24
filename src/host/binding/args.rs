@@ -1,4 +1,6 @@
 pub(crate) trait Args {
+    fn given(&mut self, i: usize) -> bool;
+
     fn f64(&mut self, i: usize) -> f64;
 
     fn bool(&mut self, i: usize) -> bool;
