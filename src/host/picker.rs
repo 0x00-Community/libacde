@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use crate::model::{FileFilter, OpenRequest, SaveRequest};
 use crate::runtime::{Dropped, EntryKind, FsError, LentFile, LentRoot, Opened, PickedFolders, Range, Workspace};
 
+use crate::host::binding::{Args, Error, ErrorKind, Later, Value};
 use crate::host::{bind, offload};
 
 #[derive(Clone)]
@@ -46,169 +47,146 @@ pub fn adopt(path: &str) -> Result<String, String> {
 }
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, picker: Picker) {
-    PICKER.with(|p| *p.borrow_mut() = Some(picker));
+    adopt_picker(picker);
     let object = v8::Object::new(scope);
-    crate::methods!(scope, object,
-        "entries" => entries,
-        "entry" => entry,
-        "remove" => remove,
-        "read" => read,
-        "write" => write,
-        "readRange" => read_range,
-        "openWrite" => open_write,
-        "writeChunk" => write_chunk,
-        "truncateWrite" => truncate_write,
-        "commitWrite" => commit_write,
-        "abortWrite" => abort_write,
-        "dropped" => dropped,
-    );
+    crate::host::binding::v8::install(scope, object, PICKER_NATIVES);
     bind::set(scope, natives, "picker", object.into());
 }
 
-fn run(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, work: impl FnOnce(Picker) -> Answer + Send + 'static) {
-    let Some(picker) = PICKER.with(|p| p.borrow().clone()) else {
-        return bind::throw_error(scope, "picker: not given to this web");
-    };
-    offload::run(scope, rv, "acde-picker", move || work(picker), settle);
+pub(crate) fn adopt_picker(picker: Picker) {
+    PICKER.with(|p| *p.borrow_mut() = Some(picker));
 }
 
-fn kind(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> Option<EntryKind> {
-    match value.is_string().then(|| value.to_rust_string_lossy(scope)).as_deref() {
+fn run(work: impl FnOnce(Picker) -> Answer + Send + 'static) -> Result<Value, Error> {
+    let picker = PICKER.with(|p| p.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, "picker: not given to this web"))?;
+    Ok(Value::Later(Later::new("acde-picker", move || settle(work(picker)))))
+}
+
+fn kind(args: &mut dyn Args, i: usize) -> Option<EntryKind> {
+    match args.is_string(i).then(|| args.string(i)).as_deref() {
         Some("file") => Some(EntryKind::File),
         Some("directory") => Some(EntryKind::Directory),
         _ => None,
     }
 }
 
-fn entries(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let dir = bind::arg_string(scope, &args, 0);
-    run(scope, &mut rv, move |picker| Ok(Reply::Entries(picker.folders.entries(&dir)?)));
-}
-
-fn entry(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (dir, name) = (bind::arg_string(scope, &args, 0), bind::arg_string(scope, &args, 1));
-    let create = kind(scope, args.get(2));
-    run(scope, &mut rv, move |picker| Ok(Reply::Kind(picker.folders.child(&dir, &name, create)?)));
-}
-
-fn remove(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (dir, name) = (bind::arg_string(scope, &args, 0), bind::arg_string(scope, &args, 1));
-    let recursive = args.get(2).boolean_value(scope);
-    run(scope, &mut rv, move |picker| Ok(Reply::Removed(picker.folders.remove(&dir, &name, recursive)?)));
-}
-
-fn read(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let path = bind::arg_string(scope, &args, 0);
-    run(scope, &mut rv, move |picker| Ok(Reply::Read(picker.folders.read(&path)?.map(|contents| (contents.data, contents.modified_ms)))));
-}
-
-fn write(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let path = bind::arg_string(scope, &args, 0);
-    let Some(data) = bind::with_bytes(args.get(1), <[u8]>::to_vec) else {
-        return bind::throw_type_error(scope, "picker.write: the data is bytes");
-    };
-    run(scope, &mut rv, move |picker| {
-        picker.folders.write(&path, &data)?;
-        Ok(Reply::Done)
-    });
-}
-
-fn count(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> Option<u64> {
-    let n = args.get(i).number_value(scope)?;
+fn count(args: &mut dyn Args, i: usize) -> Option<u64> {
+    let n = args.f64(i);
     (n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n <= 9_007_199_254_740_991.0).then_some(n as u64)
 }
 
-fn read_range(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let path = bind::arg_string(scope, &args, 0);
-    let (offset, length) = (count(scope, &args, 1), count(scope, &args, 2));
-    let version = args.get(3).is_string().then(|| bind::arg_string(scope, &args, 3));
-    run(scope, &mut rv, move |picker| Ok(Reply::Range(picker.folders.read_range(&path, offset, length, version)?)));
+fn bytes(args: &mut dyn Args, i: usize, what: &str) -> Result<Vec<u8>, Error> {
+    args.bytes(i).ok_or_else(|| Error::new(ErrorKind::Type, format!("picker.{what}: the data is bytes")))
 }
 
-fn open_write(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let path = bind::arg_string(scope, &args, 0);
-    let keep = bind::arg_bool(scope, &args, 1);
-    run(scope, &mut rv, move |picker| Ok(Reply::Opened(picker.folders.open_write(&path, keep)?)));
-}
-
-fn write_chunk(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    let offset = count(scope, &args, 1);
-    let Some(data) = bind::with_bytes(args.get(2), <[u8]>::to_vec) else {
-        return bind::throw_type_error(scope, "picker.writeChunk: the data is bytes");
-    };
-    run(scope, &mut rv, move |picker| {
-        picker.folders.write_chunk(&id, offset, &data)?;
-        Ok(Reply::Done)
-    });
-}
-
-fn truncate_write(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    let size = count(scope, &args, 1);
-    run(scope, &mut rv, move |picker| {
-        picker.folders.truncate_write(&id, size)?;
-        Ok(Reply::Done)
-    });
-}
-
-fn commit_write(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    run(scope, &mut rv, move |picker| {
-        picker.folders.commit_write(&id)?;
-        Ok(Reply::Done)
-    });
-}
-
-fn dropped(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let taken = DROPPED.with(|dropped| dropped.borrow_mut().take());
-    let files = taken.filter(|(_, at)| at.elapsed() < DROP_KEPT).map(|(files, _)| files).unwrap_or_default();
-    run(scope, &mut rv, move |picker| Ok(Reply::Dropped(picker.folders.lend_dropped(&files))));
-}
-
-fn abort_write(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    run(scope, &mut rv, move |picker| {
-        picker.folders.abort_write(&id)?;
-        Ok(Reply::Done)
-    });
-}
-
-fn settle(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, answer: Answer) {
-    let value: v8::Local<v8::Value> = match answer {
-        Ok(Reply::Kind(None) | Reply::Read(None) | Reply::Range(None)) => v8::null(scope).into(),
-        Ok(Reply::Range(Some(range))) => crate::js_object!(scope, {
-            "bytes" => range.data, "offset" => range.offset, "size" => range.size, "lastModified" => range.modified_ms, "version" => range.version
+crate::host::binding::natives! { pub(crate) PICKER_NATIVES:
+    "entries" => fn entries(args) {
+        let dir = args.string(0);
+        run(move |picker| Ok(Reply::Entries(picker.folders.entries(&dir)?)))
+    }
+    "entry" => fn entry(args) {
+        let (dir, name) = (args.string(0), args.string(1));
+        let create = kind(args, 2);
+        run(move |picker| Ok(Reply::Kind(picker.folders.child(&dir, &name, create)?)))
+    }
+    "remove" => fn remove(args) {
+        let (dir, name) = (args.string(0), args.string(1));
+        let recursive = args.bool(2);
+        run(move |picker| Ok(Reply::Removed(picker.folders.remove(&dir, &name, recursive)?)))
+    }
+    "read" => fn read(args) {
+        let path = args.string(0);
+        run(move |picker| Ok(Reply::Read(picker.folders.read(&path)?.map(|contents| (contents.data, contents.modified_ms)))))
+    }
+    "write" => fn write(args) {
+        let path = args.string(0);
+        let data = bytes(args, 1, "write")?;
+        run(move |picker| {
+            picker.folders.write(&path, &data)?;
+            Ok(Reply::Done)
         })
-        .into(),
-        Ok(Reply::Opened(opened)) => crate::js_object!(scope, {"id" => opened.id, "size" => opened.size}).into(),
-        Ok(Reply::Kind(Some(kind))) => bind::string(scope, kind.as_str()).into(),
-        Ok(Reply::Removed(removed)) => v8::Boolean::new(scope, removed).into(),
-        Ok(Reply::Done) => v8::undefined(scope).into(),
-        Ok(Reply::Dropped(dropped)) => {
-            let list = v8::Array::new(scope, 0);
-            for Dropped { name, label, kind, writable } in dropped {
-                let entry = crate::js_object!(scope, {"name" => name, "label" => label, "kind" => kind.as_str(), "writable" => writable});
-                list.set_index(scope, list.length(), entry.into());
-            }
-            list.into()
-        }
-        Ok(Reply::Entries(children)) => {
-            let list = v8::Array::new(scope, 0);
-            for (name, kind) in children.into_iter().filter(|(_, kind)| matches!(kind, EntryKind::File | EntryKind::Directory)) {
-                let entry = crate::js_object!(scope, {"name" => name, "kind" => kind.as_str()});
-                list.set_index(scope, list.length(), entry.into());
-            }
-            list.into()
-        }
-        Ok(Reply::Read(Some((data, modified_ms)))) => crate::js_object!(scope, {"bytes" => data, "lastModified" => modified_ms}).into(),
-        Err(FsError { status, code, message }) => {
-            let error = offload::failure(scope, &message, Some(i32::from(status)), code);
-            resolver.reject(scope, error);
-            return;
-        }
-    };
-    resolver.resolve(scope, value);
+    }
+    "readRange" => fn read_range(args) {
+        let path = args.string(0);
+        let (offset, length) = (count(args, 1), count(args, 2));
+        let version = args.is_string(3).then(|| args.string(3));
+        run(move |picker| Ok(Reply::Range(picker.folders.read_range(&path, offset, length, version)?)))
+    }
+    "openWrite" => fn open_write(args) {
+        let path = args.string(0);
+        let keep = args.bool(1);
+        run(move |picker| Ok(Reply::Opened(picker.folders.open_write(&path, keep)?)))
+    }
+    "writeChunk" => fn write_chunk(args) {
+        let id = args.string(0);
+        let offset = count(args, 1);
+        let data = bytes(args, 2, "writeChunk")?;
+        run(move |picker| {
+            picker.folders.write_chunk(&id, offset, &data)?;
+            Ok(Reply::Done)
+        })
+    }
+    "truncateWrite" => fn truncate_write(args) {
+        let id = args.string(0);
+        let size = count(args, 1);
+        run(move |picker| {
+            picker.folders.truncate_write(&id, size)?;
+            Ok(Reply::Done)
+        })
+    }
+    "commitWrite" => fn commit_write(args) {
+        let id = args.string(0);
+        run(move |picker| {
+            picker.folders.commit_write(&id)?;
+            Ok(Reply::Done)
+        })
+    }
+    "abortWrite" => fn abort_write(args) {
+        let id = args.string(0);
+        run(move |picker| {
+            picker.folders.abort_write(&id)?;
+            Ok(Reply::Done)
+        })
+    }
+    "dropped" => fn dropped(args) {
+        let taken = DROPPED.with(|dropped| dropped.borrow_mut().take());
+        let files = taken.filter(|(_, at)| at.elapsed() < DROP_KEPT).map(|(files, _)| files).unwrap_or_default();
+        run(move |picker| Ok(Reply::Dropped(picker.folders.lend_dropped(&files))))
+    }
+}
+
+fn settle(answer: Answer) -> Result<Value, Error> {
+    Ok(match answer {
+        Ok(Reply::Kind(None) | Reply::Read(None) | Reply::Range(None)) => Value::Null,
+        Ok(Reply::Range(Some(range))) => Value::Object(vec![
+            ("bytes", range.data.into()),
+            ("offset", range.offset.into()),
+            ("size", range.size.into()),
+            ("lastModified", range.modified_ms.into()),
+            ("version", range.version.into()),
+        ]),
+        Ok(Reply::Opened(opened)) => Value::Object(vec![("id", opened.id.into()), ("size", opened.size.into())]),
+        Ok(Reply::Kind(Some(kind))) => kind.as_str().into(),
+        Ok(Reply::Removed(removed)) => removed.into(),
+        Ok(Reply::Done) => Value::Undefined,
+        Ok(Reply::Dropped(dropped)) => Value::Array(
+            dropped
+                .into_iter()
+                .map(|Dropped { name, label, kind, writable }| {
+                    Value::Object(vec![("name", name.into()), ("label", label.into()), ("kind", kind.as_str().into()), ("writable", writable.into())])
+                })
+                .collect(),
+        ),
+        Ok(Reply::Entries(children)) => Value::Array(
+            children
+                .into_iter()
+                .filter(|(_, kind)| matches!(kind, EntryKind::File | EntryKind::Directory))
+                .map(|(name, kind)| Value::Object(vec![("name", name.into()), ("kind", kind.as_str().into())]))
+                .collect(),
+        ),
+        Ok(Reply::Read(Some((data, modified_ms)))) => Value::Object(vec![("bytes", data.into()), ("lastModified", modified_ms.into())]),
+        Err(FsError { status, code, message }) => return Err(Error::failure(message, Some(i32::from(status)), code)),
+    })
 }
 
 type Chosen = Result<Option<(String, LentRoot)>, String>;

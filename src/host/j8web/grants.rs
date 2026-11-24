@@ -15,6 +15,8 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     let natives = j8::Glue::natives(a);
     crate::host::backend::adopt(grants.backend);
     add(a, natives, "backend", crate::host::backend::BACKEND);
+    crate::host::picker::adopt_picker(grants.picker);
+    add(a, natives, "picker", crate::host::picker::PICKER_NATIVES);
     if let Some(workspace) = grants.fs {
         crate::host::fs::adopt(workspace);
         add(a, natives, "fs", crate::host::fs::FS);
