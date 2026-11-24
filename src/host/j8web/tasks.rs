@@ -125,7 +125,7 @@ fn enqueue(shared: &Shared, token: u32, delivery: Delivery) -> bool {
 }
 
 pub(super) fn owe() {
-    let shared = shared();
+    let Some(shared) = SHARED.with(|s| s.borrow().clone()) else { return };
     let mut queue = shared.lock();
     queue.owed = true;
     queue.wake();
@@ -295,6 +295,13 @@ mod tests {
         fn wake(self: Arc<Self>) {
             let _ = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(());
         }
+    }
+
+    #[test]
+    fn owing_after_the_page_cleared_leaves_no_queue_behind() {
+        clear();
+        owe();
+        assert!(SHARED.with(|s| s.borrow().is_none()));
     }
 
     #[test]

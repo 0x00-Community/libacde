@@ -157,7 +157,17 @@ impl Off {
 impl std::future::Future for Off {
     type Output = Done;
 
-    fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+    fn poll(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+        let polled = self.get_mut().attempt(cx);
+        if polled.is_ready() {
+            super::tasks::owe();
+        }
+        polled
+    }
+}
+
+impl Off {
+    fn attempt(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Done> {
         if let Ok(mut waker) = self.waker.lock() {
             *waker = Some(cx.waker().clone());
         }
@@ -186,10 +196,7 @@ impl std::future::Future for Off {
             self.done = Some(rx);
         }
         match self.done.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
-            Some(Ok(result)) => {
-                super::tasks::owe();
-                std::task::Poll::Ready(result)
-            }
+            Some(Ok(result)) => std::task::Poll::Ready(result),
             Some(Err(std::sync::mpsc::TryRecvError::Empty)) => std::task::Poll::Pending,
             _ => std::task::Poll::Ready(Done::Value(Err(Error::new(ErrorKind::Error, "the work's thread ended without a result")))),
         }
@@ -389,7 +396,7 @@ mod tests {
 
     use super::super::tasks::{Next, Waiting};
     use super::Off;
-    use crate::host::binding::{Later, Value};
+    use crate::host::binding::{Executor, Later, Value};
 
     #[derive(Default)]
     struct Count(AtomicUsize);
@@ -414,5 +421,29 @@ mod tests {
         assert_eq!(count.0.load(Ordering::SeqCst), 1, "the page waiting for tasks is woken");
         assert!(matches!(waiting.as_mut().poll(&mut page), Poll::Ready(Next::Idle)), "the page gets the end of its task");
         super::super::tasks::clear();
+    }
+
+    struct Refuses(bool);
+
+    impl Executor for Refuses {
+        fn submit(&self, job: Box<dyn FnOnce() + Send>) -> bool {
+            drop(job);
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_later_that_fails_to_run_still_ends_the_task() {
+        for taken in [false, true] {
+            let count = Arc::new(Count::default());
+            let waker = Waker::from(Arc::clone(&count));
+            let mut waiting = Box::pin(Waiting::default());
+            assert!(waiting.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+            let later = Later::on(Arc::new(Refuses(taken)), || Ok(Value::Undefined));
+            let mut off = Box::pin(Off::new(later));
+            assert!(off.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_ready(), "the failure is the result");
+            assert_eq!(count.0.load(Ordering::SeqCst), 1, "the page is woken (the executor took the job: {taken})");
+            super::super::tasks::clear();
+        }
     }
 }
