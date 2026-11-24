@@ -12,7 +12,7 @@ pub(crate) use error::{Error, ErrorKind};
 pub(crate) use input::{DEPTH, Input};
 #[cfg(feature = "engine-j8")]
 pub(crate) use later::After;
-pub(crate) use later::{Callback, Delivery, Executor, Later, Runner};
+pub(crate) use later::{Callback, Delivery, Done, Executor, Later, Runner};
 pub(crate) use value::{Floats, Id, Ids, Value};
 
 pub(crate) type Native = fn(&mut dyn Args) -> Result<Value, Error>;

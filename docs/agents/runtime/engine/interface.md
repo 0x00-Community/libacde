@@ -22,6 +22,9 @@
   闭包返回 `Ok` 时兑现、`Err` 时以对应的错误拒绝. 只能作为整个返回值, 嵌在数组或对象里的会被丢掉 (记一行 warn).
   要在指定的线程上跑 (比如 `acde:fs` 的有序改动队列和读线程池) 时用 `Later::on(executor, || …)`: `executor` 是实现了 `Executor` (`submit(job) -> bool`)
   的对象, `offload::Queue` (一条线程、按提交顺序) 和 `offload::Pool` (几条线程共用) 都实现了它; `submit` 回 false (线程没了) 时调用以错误结束.
+  后台算完还要在页面线程上做一步 (放进线程局部的 `STATE`、建只能在页面线程上建的对象、页面已关时补一个收尾命令) 时用
+  `Later::then(runner, work, finish)`: `work` 在 `runner` (`Runner::Thread("线程名")` 或 `Runner::On(executor)`) 上返回一个能跨线程的中间结果,
+  `finish` 在页面线程上、落定 promise 之前把它变成 `Result<Value, Error>`; `work` 出错时不跑 `finish`. 页面在这之前没了, `finish` 随任务一起丢掉不跑.
 - `Callback`: `args.callback(i)` 拿到的回调可以交给别的线程; `call(args)` 把调用排进页面的事件循环, 返回页面是否还在 (页面没了是 false,
   监听方据此退订). `alive()` 不调用回调, 只报告页面还在不在 (V8 看页面的事件循环还在不在, 与发送端还连着同义; j8 看任务队列有没有关闭),
   供后台在没有东西要送时判断要不要继续.

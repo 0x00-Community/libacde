@@ -1,7 +1,7 @@
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 
-use super::{Args, Buffer, Callback, DEPTH, Delivery, Error, ErrorKind, Input, Later, Native, Runner, Store, Table, Value, View};
+use super::{Args, Buffer, Callback, DEPTH, Delivery, Done, Error, ErrorKind, Input, Later, Native, Runner, Store, Table, Value, View};
 
 struct V8Args<'a, 's, 'i> {
     scope: &'a mut v8::PinScope<'s, 'i>,
@@ -271,10 +271,14 @@ fn settle(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, re
     }
 }
 
+fn finish(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, done: Done) {
+    settle(scope, resolver, done.finish());
+}
+
 pub(crate) fn set_result(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, result: Result<Value, Error>) {
     match result {
-        Ok(Value::Later(Later { runner: Runner::Thread(thread), work })) => crate::host::offload(scope, rv, thread, work, settle),
-        Ok(Value::Later(Later { runner: Runner::On(executor), work })) => crate::host::offload::run_on(scope, rv, &*executor, work, settle),
+        Ok(Value::Later(Later { runner: Runner::Thread(thread), work })) => crate::host::offload(scope, rv, thread, work, finish),
+        Ok(Value::Later(Later { runner: Runner::On(executor), work })) => crate::host::offload::run_on(scope, rv, &*executor, work, finish),
         Ok(value) => rv.set(to_v8(scope, value)),
         Err(error) => throw(scope, &error),
     }

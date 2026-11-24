@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, JsObject, Scope, Value as JsValue};
 
-use crate::host::binding::{Args, Buffer, Callback, DEPTH, Error, ErrorKind, Input, Later, Native, Runner, Store, Table, Value, View};
+use crate::host::binding::{Args, Buffer, Callback, DEPTH, Done, Error, ErrorKind, Input, Later, Native, Runner, Store, Table, Value, View};
 
 pub(super) use crate::host::dom::{render_handle, with_dom};
 
@@ -125,11 +125,11 @@ impl Args for J8Args<'_, '_, '_> {
     }
 }
 
-struct Settled(Result<Value, Error>);
+struct Settled(Done);
 
 impl<'s> j8::IntoJs<'s> for Settled {
     fn into_js(self, a: &mut Scope<'s, '_>) -> Result<JsValue<'s>, JsError> {
-        match self.0 {
+        match self.0.finish() {
             Ok(value) => to_j8(a, value),
             Err(error) => Err(throw(a, &error)),
         }
@@ -140,7 +140,7 @@ type LatestWaker = std::sync::Arc<std::sync::Mutex<Option<std::task::Waker>>>;
 
 struct Off {
     later: Option<Later>,
-    done: Option<std::sync::mpsc::Receiver<Result<Value, Error>>>,
+    done: Option<std::sync::mpsc::Receiver<Done>>,
     waker: LatestWaker,
 }
 
@@ -151,7 +151,7 @@ impl Off {
 }
 
 impl std::future::Future for Off {
-    type Output = Result<Value, Error>;
+    type Output = Done;
 
     fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
         if let Ok(mut waker) = self.waker.lock() {
@@ -171,14 +171,14 @@ impl std::future::Future for Off {
                 Runner::On(executor) => executor.submit(Box::new(job)).then_some(()).ok_or_else(|| "the executor's threads are gone".to_owned()),
             };
             if let Err(e) = started {
-                return std::task::Poll::Ready(Err(Error::new(ErrorKind::Error, e)));
+                return std::task::Poll::Ready(Done::Value(Err(Error::new(ErrorKind::Error, e))));
             }
             self.done = Some(rx);
         }
         match self.done.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
             Some(Ok(result)) => std::task::Poll::Ready(result),
             Some(Err(std::sync::mpsc::TryRecvError::Empty)) => std::task::Poll::Pending,
-            _ => std::task::Poll::Ready(Err(Error::new(ErrorKind::Error, "the work's thread ended without a result"))),
+            _ => std::task::Poll::Ready(Done::Value(Err(Error::new(ErrorKind::Error, "the work's thread ended without a result")))),
         }
     }
 }

@@ -2,7 +2,23 @@ use std::sync::Arc;
 
 use super::{Error, Value};
 
-pub(crate) type Work = Box<dyn FnOnce() -> Result<Value, Error> + Send>;
+pub(crate) type Finish = Box<dyn FnOnce() -> Result<Value, Error> + Send>;
+
+pub(crate) enum Done {
+    Value(Result<Value, Error>),
+    Then(Finish),
+}
+
+impl Done {
+    pub(crate) fn finish(self) -> Result<Value, Error> {
+        match self {
+            Self::Value(result) => result,
+            Self::Then(finish) => finish(),
+        }
+    }
+}
+
+pub(crate) type Work = Box<dyn FnOnce() -> Done + Send>;
 
 pub(crate) type Job = Box<dyn FnOnce() + Send>;
 
@@ -22,11 +38,24 @@ pub(crate) struct Later {
 
 impl Later {
     pub(crate) fn new(thread: &'static str, work: impl FnOnce() -> Result<Value, Error> + Send + 'static) -> Self {
-        Self { runner: Runner::Thread(thread), work: Box::new(work) }
+        Self { runner: Runner::Thread(thread), work: Box::new(move || Done::Value(work())) }
     }
 
     pub(crate) fn on(executor: Arc<dyn Executor>, work: impl FnOnce() -> Result<Value, Error> + Send + 'static) -> Self {
-        Self { runner: Runner::On(executor), work: Box::new(work) }
+        Self { runner: Runner::On(executor), work: Box::new(move || Done::Value(work())) }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn then<T: Send + 'static>(
+        runner: Runner,
+        work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+        finish: impl FnOnce(T) -> Result<Value, Error> + Send + 'static,
+    ) -> Self {
+        let work = move || match work() {
+            Ok(made) => Done::Then(Box::new(move || finish(made))),
+            Err(error) => Done::Value(Err(error)),
+        };
+        Self { runner, work: Box::new(work) }
     }
 
     pub(crate) fn name(&self) -> &'static str {
