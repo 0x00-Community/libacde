@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 pub(crate) enum Input {
     Undefined,
     Null,

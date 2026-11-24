@@ -2,13 +2,14 @@ use j8::frame::{JsObject, Scope};
 
 use crate::host::web::Grants;
 
-fn add<'s>(a: &mut Scope<'s, '_>, natives: JsObject<'s>, name: &str, table: &'static crate::host::binding::Table) {
+fn add<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, name: &str, table: &'static crate::host::binding::Table) -> JsObject<'s> {
     let object = a.object();
-    let installed = super::dom::install(a, object, table).and_then(|()| a.set_named(natives.into(), name, object.into()));
+    let installed = super::dom::install(a, object, table).and_then(|()| a.set_named(target.into(), name, object.into()));
     if installed.is_err() {
         _ = a.take_exception();
         log::error!("j8: the {name} natives could not be installed");
     }
+    object
 }
 
 pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
@@ -16,15 +17,25 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     crate::host::backend::adopt(grants.backend);
     add(a, natives, "backend", crate::host::backend::BACKEND);
     crate::host::picker::adopt_picker(grants.picker);
-    add(a, natives, "picker", crate::host::picker::PICKER_NATIVES);
+    _ = add(a, natives, "picker", crate::host::picker::PICKER_NATIVES);
+    if let Some(place) = grants.storage {
+        let lease = crate::host::storage::adopt(place);
+        let storage = add(a, natives, "storage", crate::host::storage::STORAGE);
+        _ = add(a, storage, "local", crate::host::storage::LOCAL);
+        crate::host::idb::adopt(lease.clone());
+        _ = add(a, storage, "idb", crate::host::idb::IDB);
+        crate::host::caches::adopt(lease);
+        _ = add(a, storage, "caches", crate::host::caches::CACHES);
+        _ = add(a, storage, "cookies", crate::host::storage::COOKIES);
+    }
     if let Some(workspace) = grants.fs {
         crate::host::fs::adopt(workspace);
-        add(a, natives, "fs", crate::host::fs::FS);
+        _ = add(a, natives, "fs", crate::host::fs::FS);
     }
     #[cfg(target_os = "linux")]
     if let Some((display, power)) = grants.display {
         crate::host::display::adopt(display, power);
-        add(a, natives, "display", crate::host::display::DISPLAY);
+        _ = add(a, natives, "display", crate::host::display::DISPLAY);
     }
     #[cfg(target_os = "linux")]
     if grants.system {
@@ -72,6 +83,9 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
 
 pub(super) fn clear() {
     crate::host::backend::clear();
+    crate::host::idb::clear();
+    crate::host::caches::clear();
+    crate::host::storage::clear();
     #[cfg(target_os = "linux")]
     crate::host::display::clear();
     #[cfg(target_os = "linux")]

@@ -129,14 +129,6 @@ impl Queue {
         })?;
         Ok(Queue { tx })
     }
-
-    pub fn run<T: Send + 'static>(&self, scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, work: impl FnOnce() -> T + Send + 'static, settle: Settle<T>) {
-        let Some((token, job)) = settled(scope, rv, work, settle) else { return };
-        if self.tx.send(job).is_err() {
-            unsettle(rv, token);
-            bind::throw_error(scope, "the queue's thread is gone");
-        }
-    }
 }
 
 pub fn settle_json<const NULL_IS_UNDEFINED: bool>(

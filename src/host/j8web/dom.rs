@@ -154,7 +154,6 @@ impl std::future::Future for Off {
     }
 }
 
-#[allow(dead_code)]
 fn input<'s>(a: &mut Scope<'s, '_>, value: JsValue<'s>, depth: usize) -> Result<Input, JsError> {
     if value == JsValue::Undefined {
         return Ok(Input::Undefined);

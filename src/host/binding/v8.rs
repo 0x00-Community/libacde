@@ -100,7 +100,6 @@ pub(crate) fn clear() {
     drop(callbacks);
 }
 
-#[allow(dead_code)]
 fn input(scope: &mut v8::PinScope, value: v8::Local<v8::Value>, depth: usize) -> Input {
     if value.is_undefined() {
         return Input::Undefined;
