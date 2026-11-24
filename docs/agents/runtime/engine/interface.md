@@ -18,6 +18,8 @@
   同 `offload::failure`). `Error::reply` 把后台返回的错误串照旧规则解析 (`{"code", "message"}` 的 JSON 就取出来, 否则 `GenericFailure`).
 - `Later` (待定结果): 原生函数返回 `Value::Later(Later::new("线程名", || …))`, 引擎在名为该线程的线程上跑这个闭包, 页面拿到一个 promise,
   闭包返回 `Ok` 时兑现、`Err` 时以对应的错误拒绝. 只能作为整个返回值, 嵌在数组或对象里的会被丢掉 (记一行 warn).
+  要在指定的线程上跑 (比如 `acde:fs` 的有序改动队列和读线程池) 时用 `Later::on(executor, || …)`: `executor` 是实现了 `Executor` (`submit(job) -> bool`)
+  的对象, `offload::Queue` (一条线程、按提交顺序) 和 `offload::Pool` (几条线程共用) 都实现了它; `submit` 回 false (线程没了) 时调用以错误结束.
 - `Callback`: `args.callback(i)` 拿到的回调可以交给别的线程; `call(args)` 把调用排进页面的事件循环, 返回页面是否还在 (页面没了是 false,
   监听方据此退订). 回调对应的 JS 函数在页面线程的登记表里, 页面结束时随 `binding::v8::clear()` 一起清掉, 不会在别的线程上释放.
 - 原生函数里不碰引擎, 也不碰 JS 值; 要页面线程上的状态 (文档、各模块的 `STATE`) 用线程局部量, 和以前一样.

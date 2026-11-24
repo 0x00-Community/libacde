@@ -1,7 +1,7 @@
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 
-use super::{Args, Callback, Error, ErrorKind, Native, Table, Value};
+use super::{Args, Callback, Error, ErrorKind, Later, Native, Runner, Table, Value};
 
 struct V8Args<'a, 's, 'i> {
     scope: &'a mut v8::PinScope<'s, 'i>,
@@ -85,7 +85,7 @@ pub(crate) fn to_v8<'s>(scope: &mut v8::PinScope<'s, '_>, value: Value) -> v8::L
         }
         Value::Json(value) => crate::host::offload::json(scope, &value),
         Value::Later(later) => {
-            log::warn!("libacde: a pending result ({}) inside another value is dropped", later.thread);
+            log::warn!("libacde: a pending result ({}) inside another value is dropped", later.name());
             v8::undefined(scope).into()
         }
     }
@@ -123,7 +123,8 @@ fn settle(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, re
 
 pub(crate) fn set_result(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, result: Result<Value, Error>) {
     match result {
-        Ok(Value::Later(later)) => crate::host::offload(scope, rv, later.thread, later.work, settle),
+        Ok(Value::Later(Later { runner: Runner::Thread(thread), work })) => crate::host::offload(scope, rv, thread, work, settle),
+        Ok(Value::Later(Later { runner: Runner::On(executor), work })) => crate::host::offload::run_on(scope, rv, &*executor, work, settle),
         Ok(value) => rv.set(to_v8(scope, value)),
         Err(error) => throw(scope, &error),
     }

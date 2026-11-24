@@ -6,7 +6,7 @@ mod value;
 
 pub(crate) use args::Args;
 pub(crate) use error::{Error, ErrorKind};
-pub(crate) use later::{Callback, Later};
+pub(crate) use later::{Callback, Executor, Later, Runner};
 pub(crate) use value::{Floats, Id, Ids, Value};
 
 pub(crate) type Native = fn(&mut dyn Args) -> Result<Value, Error>;

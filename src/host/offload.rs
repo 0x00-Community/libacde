@@ -50,6 +50,32 @@ pub fn run<T: Send + 'static>(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue
     }
 }
 
+pub(crate) fn run_on<T: Send + 'static>(
+    scope: &mut v8::PinScope,
+    rv: &mut v8::ReturnValue,
+    executor: &dyn crate::host::binding::Executor,
+    work: impl FnOnce() -> T + Send + 'static,
+    settle: Settle<T>,
+) {
+    let Some((token, job)) = settled(scope, rv, work, settle) else { return };
+    if !executor.submit(job) {
+        unsettle(rv, token);
+        bind::throw_error(scope, "the executor's threads are gone");
+    }
+}
+
+impl crate::host::binding::Executor for Pool {
+    fn submit(&self, job: Job) -> bool {
+        self.tx.lock().map_err(|_| ()).and_then(|tx| tx.send(job).map_err(|_| ())).is_ok()
+    }
+}
+
+impl crate::host::binding::Executor for Queue {
+    fn submit(&self, job: Job) -> bool {
+        self.tx.send(job).is_ok()
+    }
+}
+
 pub struct Pool {
     tx: std::sync::Mutex<std::sync::mpsc::Sender<Job>>,
 }

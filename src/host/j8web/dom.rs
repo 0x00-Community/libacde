@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, JsObject, Scope, Value as JsValue};
 
-use crate::host::binding::{Args, Callback, Error, ErrorKind, Later, Native, Table, Value};
+use crate::host::binding::{Args, Callback, Error, ErrorKind, Later, Native, Runner, Table, Value};
 
 pub(super) use crate::host::dom::{render_handle, with_dom};
 
@@ -93,15 +93,19 @@ impl std::future::Future for Off {
     type Output = Result<Value, Error>;
 
     fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
-        if let Some(later) = self.later.take() {
+        if let Some(Later { runner, work }) = self.later.take() {
             let (tx, rx) = std::sync::mpsc::channel();
             let waker = cx.waker().clone();
-            let spawned = std::thread::Builder::new().name(later.thread.into()).spawn(move || {
-                _ = tx.send((later.work)());
+            let job = move || {
+                _ = tx.send(work());
                 waker.wake();
-            });
-            if let Err(e) = spawned {
-                return std::task::Poll::Ready(Err(Error::new(ErrorKind::Error, format!("{e}"))));
+            };
+            let started = match runner {
+                Runner::Thread(thread) => std::thread::Builder::new().name(thread.into()).spawn(job).map(drop).map_err(|e| e.to_string()),
+                Runner::On(executor) => executor.submit(Box::new(job)).then_some(()).ok_or_else(|| "the executor's threads are gone".to_owned()),
+            };
+            if let Err(e) = started {
+                return std::task::Poll::Ready(Err(Error::new(ErrorKind::Error, e)));
             }
             self.done = Some(rx);
         }

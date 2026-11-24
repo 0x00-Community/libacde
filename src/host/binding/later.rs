@@ -4,14 +4,38 @@ use super::{Error, Value};
 
 pub(crate) type Work = Box<dyn FnOnce() -> Result<Value, Error> + Send>;
 
+pub(crate) type Job = Box<dyn FnOnce() + Send>;
+
+pub(crate) trait Executor: Send + Sync {
+    fn submit(&self, job: Job) -> bool;
+}
+
+pub(crate) enum Runner {
+    Thread(&'static str),
+    #[allow(dead_code)]
+    On(Arc<dyn Executor>),
+}
+
 pub(crate) struct Later {
-    pub thread: &'static str,
+    pub runner: Runner,
     pub work: Work,
 }
 
 impl Later {
     pub(crate) fn new(thread: &'static str, work: impl FnOnce() -> Result<Value, Error> + Send + 'static) -> Self {
-        Self { thread, work: Box::new(work) }
+        Self { runner: Runner::Thread(thread), work: Box::new(work) }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn on(executor: Arc<dyn Executor>, work: impl FnOnce() -> Result<Value, Error> + Send + 'static) -> Self {
+        Self { runner: Runner::On(executor), work: Box::new(work) }
+    }
+
+    pub(crate) fn name(&self) -> &'static str {
+        match self.runner {
+            Runner::Thread(thread) => thread,
+            Runner::On(_) => "an executor",
+        }
     }
 }
 
