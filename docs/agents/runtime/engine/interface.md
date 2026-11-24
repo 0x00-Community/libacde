@@ -36,6 +36,9 @@
   页面结束时剩下的随 `binding::v8::clear()` 一起清掉. JS 函数总是在页面线程上释放.
 - 原生函数里不碰引擎, 也不碰 JS 值; 要页面线程上的状态 (文档、各模块的 `STATE`) 用线程局部量, 和以前一样.
 
+- 常量 (原生对象上的数据属性, 比如 `natives.audio` 的 `sampleRate`、`videoTypes`): 模块给一个返回 `Values` (`Vec<(&str, Value)>`) 的函数,
+  V8 的 `install` 在装表之后调 `binding::v8::set_values(scope, object, values)`, j8 的授予里调 `dom::set_values(a, object, values)`. 值在装的时候算一次.
+
 ## 缓冲区 (`src/host/binding/buffer.rs`, 不拷贝的交接)
 
 - 借用 JS 的数据: `args.with_bytes(i, f)` 把 ArrayBuffer、类型数组或 DataView 的那段内存借给 `f`, `args.with_bytes_mut(i, f)` 借成可写的

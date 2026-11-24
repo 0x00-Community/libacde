@@ -316,6 +316,15 @@ fn dispatch<'s>(a: &mut Scope<'s, '_>, _: JsValue<'s>, args: &[JsValue<'s>]) -> 
     }
 }
 
+#[allow(dead_code)]
+pub(super) fn set_values<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, values: crate::host::binding::Values) -> Result<(), JsError> {
+    for (name, value) in values {
+        let value = to_j8(a, value)?;
+        a.set_named(target.into(), name, value)?;
+    }
+    Ok(())
+}
+
 pub(super) fn install<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, table: &'static Table) -> Result<(), JsError> {
     let id = TABLES.with(|t| {
         let mut tables = t.borrow_mut();

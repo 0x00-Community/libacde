@@ -312,6 +312,14 @@ fn call<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArgument
     set_result(scope, &mut rv, result);
 }
 
+#[allow(dead_code)]
+pub(crate) fn set_values(scope: &mut v8::PinScope, target: v8::Local<v8::Object>, values: super::Values) {
+    for (name, value) in values {
+        let value = to_v8(scope, value);
+        bind::set(scope, target, name, value);
+    }
+}
+
 pub(crate) fn install(scope: &mut v8::PinScope, target: v8::Local<v8::Object>, table: &'static Table) {
     let id = table_id(table);
     assert!(table.len() <= 0xffff, "libacde: a native table has at most 65535 entries");

@@ -19,6 +19,8 @@ pub(crate) type Native = fn(&mut dyn Args) -> Result<Value, Error>;
 
 pub(crate) type Table = [(&'static str, Native)];
 
+pub(crate) type Values = Vec<(&'static str, Value)>;
+
 macro_rules! natives {
     ($vis:vis $table:ident: $($name:literal => fn $f:ident($args:ident) $body:block)*) => {
         $(
