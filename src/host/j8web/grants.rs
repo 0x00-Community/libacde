@@ -27,6 +27,11 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::power::adopt(power);
         add(a, natives, "power", crate::host::power::POWER);
     }
+    #[cfg(target_os = "linux")]
+    if let Some(sounds) = grants.audio {
+        crate::host::sound::adopt(sounds);
+        add(a, natives, "sound", crate::host::sound::SOUND);
+    }
     if let Some(input) = grants.input {
         crate::host::input::adopt(input);
         add(a, natives, "input", crate::host::input::INPUT);
@@ -38,5 +43,7 @@ pub(super) fn clear() {
     crate::host::display::clear();
     #[cfg(target_os = "linux")]
     crate::host::power::clear();
+    #[cfg(target_os = "linux")]
+    crate::host::sound::clear();
     crate::host::input::clear();
 }
