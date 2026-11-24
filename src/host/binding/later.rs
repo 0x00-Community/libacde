@@ -84,6 +84,7 @@ impl Callback {
         (self.send)(Delivery { make: Box::new(make), after: Some(Box::new(after)) })
     }
 
+    #[allow(dead_code)]
     pub(crate) fn alive(&self) -> bool {
         (self.alive)()
     }
