@@ -107,21 +107,35 @@ impl<'s> j8::IntoJs<'s> for Settled {
     }
 }
 
+type LatestWaker = std::sync::Arc<std::sync::Mutex<Option<std::task::Waker>>>;
+
 struct Off {
     later: Option<Later>,
     done: Option<std::sync::mpsc::Receiver<Result<Value, Error>>>,
+    waker: LatestWaker,
+}
+
+impl Off {
+    fn new(later: Later) -> Self {
+        Self { later: Some(later), done: None, waker: LatestWaker::default() }
+    }
 }
 
 impl std::future::Future for Off {
     type Output = Result<Value, Error>;
 
     fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+        if let Ok(mut waker) = self.waker.lock() {
+            *waker = Some(cx.waker().clone());
+        }
         if let Some(Later { runner, work }) = self.later.take() {
             let (tx, rx) = std::sync::mpsc::channel();
-            let waker = cx.waker().clone();
+            let waker = self.waker.clone();
             let job = move || {
                 _ = tx.send(work());
-                waker.wake();
+                if let Some(waker) = waker.lock().ok().and_then(|mut w| w.take()) {
+                    waker.wake();
+                }
             };
             let started = match runner {
                 Runner::Thread(thread) => std::thread::Builder::new().name(thread.into()).spawn(job).map(drop).map_err(|e| e.to_string()),
@@ -217,7 +231,7 @@ pub(super) fn to_j8<'s>(a: &mut Scope<'s, '_>, value: Value) -> Result<JsValue<'
         }
         Value::Json(value) => j8::IntoJs::into_js(j8::Json(value), a)?,
         Value::Later(later) => {
-            let off = Off { later: Some(later), done: None };
+            let off = Off::new(later);
             j8::Glue::spawn(a, async move { j8::Glue::settle(Settled(off.await)) })?
         }
     })
