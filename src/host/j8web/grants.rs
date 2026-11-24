@@ -19,6 +19,10 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::display::adopt(display, power);
         add(a, natives, "display", crate::host::display::DISPLAY);
     }
+    #[cfg(target_os = "linux")]
+    if grants.system {
+        add(a, natives, "system", crate::host::system::SYSTEM);
+    }
 }
 
 pub(super) fn clear() {
