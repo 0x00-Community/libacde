@@ -1,7 +1,10 @@
+#[cfg(not(feature = "napi-j8"))]
 use crate::host::rt;
 
+#[cfg(not(feature = "napi-j8"))]
 const CREATE_BUFFER: &str = "(buffer, offset, length) => new Uint8Array(buffer, offset, length)";
 
+#[cfg(not(feature = "napi-j8"))]
 pub fn exports<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
     let lp = rt::current();
     let local = lp.clone();
@@ -20,4 +23,9 @@ pub fn exports<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value>
     };
     let register: crate::napi::napi_addon_register_func = unsafe { std::mem::transmute(crate::napi::REGISTER) };
     crate::napi::open(scope, embedder, register)
+}
+
+#[cfg(feature = "napi-j8")]
+pub fn exports<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
+    v8::Object::new(scope).into()
 }

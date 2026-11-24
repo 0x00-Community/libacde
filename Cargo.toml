@@ -190,6 +190,8 @@ napi = []
 phase-times = ["blitz-dom/log-phase-times"]
 # experimental: app pages run on the j8 engine instead of V8 (docs/agents/runtime/engine/j8.md)
 engine-j8 = ["dep:j8"]
+# transitional: the Node-API comes from j8napi instead of src/napi, so the built-in module opens on j8 (docs/agents/runtime/engine/j8.md)
+napi-j8 = ["engine-j8", "j8/napi"]
 
 [build-dependencies]
 cbindgen = { version = "=0.29.4", default-features = false }

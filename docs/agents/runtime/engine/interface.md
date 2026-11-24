@@ -32,6 +32,7 @@
 - j8 (`src/host/j8web/dom.rs`): 一个公共的原生函数 `dispatch`, 按表项 `bind` 出带「表号 << 16 | 下标」的函数, 用普通赋值装上 (所以方法可枚举,
   和 V8 一致). `Later` 用 `Glue::spawn` 加一条线程跑闭包; `callback` 经页面的任务队列 (见 [j8.md](j8.md)「任务队列」).
 - 引擎专有的少数几个原生函数 (DOM 的 `setLoader`、`loaded`、`wantAnimationEvents`: 要存 JS 函数或往本引擎的事件循环投任务) 各引擎自己写, 装在共用表之后.
+- Node-API 不经这层接口: V8 上是 `src/napi`, j8 上是 j8napi, 见 [j8.md](j8.md)「Node-API」.
 
 ## 迁一个模块
 
@@ -46,6 +47,5 @@
 ## 还没定的 (由后续的工作项接)
 
 - 外部内存 (#4 的 WebGL / WebGPU / Audio): 零拷贝交出和接管缓冲区. 现在 `bytes` 是拷贝, `Value::Uint8` 交出所有权.
-- Node-API (#5): 在 j8 构建里用 j8napi 代替 `src/napi`, 不经这层接口.
 - WebAssembly (#9): 属于引擎本身, 不经这层接口.
 - 存 JS 值的原生对象 (类实例、弱回调) 和结构化克隆: 迁到用得着的模块时再加, 先在这里写定形状.
