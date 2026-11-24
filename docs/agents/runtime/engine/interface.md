@@ -1,0 +1,46 @@
+# 引擎接口: V8 和 j8 共用的原生绑定
+
+原生能力 (`acde:` 模块、DOM、宿主接口) 写成引擎无关的原生函数表, 每个引擎只写一层适配, 把表装到自己的对象上. 接口在 `src/host/binding/`,
+不出现任何引擎的类型. 现在 V8 是正式引擎, j8 是实验特性 (见 [j8.md](j8.md)). 迁移是逐个模块做的:
+已经在接口上的是 DOM (`src/host/dom/natives.rs`) 和 `acde:display` (`src/host/display.rs`), 其余模块还直接写 V8 回调, 照下面的写法一个个迁.
+
+## 接口 (`src/host/binding/`)
+
+- `natives!` 宏声明一张表: `natives! { pub(crate) NAME: "jsName" => fn rust_name(args) { … } … }`. 每一项是
+  `fn(&mut dyn Args) -> Result<Value, Error>`, 表是 `&'static Table` (`[(&str, Native)]`). 同一张表在 V8 和 j8 上都装.
+- `Args` 读参数, 语义照现有的 V8 写法: `f64` (转不成数是 NaN)、`u32` (非有限或负数是 0)、`id` (超出范围是 `NONE`)、`bool` (ToBoolean)、
+  `string` (undefined 是空串, 别的照 ToString)、`bytes` (ArrayBuffer、类型数组、DataView 的拷贝, 别的是 None)、`strings` (只收字符串数组)、
+  `json` (经 JSON.stringify 读成 `serde_json::Value`)、`callback` (函数, 别的是 None).
+- `Value` 是返回值: undefined、null、布尔、数、字符串、`Uint8Array` / `Uint32Array` / `Float64Array`、数组、对象 (字段按写的顺序)、
+  JSON (`Json`, 由引擎的 JSON.parse 造)、待定结果 (`Later`). DOM 用到的类型 (`Id`、`Ids`、`Floats`、`render::Metrics` 等) 的转换都写在
+  `value.rs` 一处. `Value::json_or_undefined` 把 `null` 变成 undefined (照旧 `settle_json::<true>` 的规矩).
+- `Error`: 种类 (`Error` / `TypeError` / `RangeError`) 加消息; 带 `code` (和可选的 `status`) 时是 `acde:` 模块约定的失败对象 (`Error` 带 `status`、`code` 字段,
+  同 `offload::failure`). `Error::reply` 把后台返回的错误串照旧规则解析 (`{"code", "message"}` 的 JSON 就取出来, 否则 `GenericFailure`).
+- `Later` (待定结果): 原生函数返回 `Value::Later(Later::new("线程名", || …))`, 引擎在名为该线程的线程上跑这个闭包, 页面拿到一个 promise,
+  闭包返回 `Ok` 时兑现、`Err` 时以对应的错误拒绝. 只能作为整个返回值, 嵌在数组或对象里的会被丢掉 (记一行 warn).
+- `Callback`: `args.callback(i)` 拿到的回调可以交给别的线程; `call(args)` 把调用排进页面的事件循环, 返回页面是否还在 (页面没了是 false,
+  监听方据此退订). 回调对应的 JS 函数在页面线程的登记表里, 页面结束时随 `binding::v8::clear()` 一起清掉, 不会在别的线程上释放.
+- 原生函数里不碰引擎, 也不碰 JS 值; 要页面线程上的状态 (文档、各模块的 `STATE`) 用线程局部量, 和以前一样.
+
+## 引擎适配
+
+- V8 (`src/host/binding/v8.rs`): `install(scope, object, table)` 给每一项建一个函数, 函数的 data 是「表号 << 16 | 下标」, 一个公共的回调按它找到原生函数.
+  `set_result` 把结果交回: `Later` 走 `crate::host::offload` (每次一条线程, 照旧), 其余经 `to_v8` 转换; 错误按种类抛出. `error_value` 造错误对象.
+- j8 (`src/host/j8web/dom.rs`): 一个公共的原生函数 `dispatch`, 按表项 `bind` 出带「表号 << 16 | 下标」的函数, 用普通赋值装上 (所以方法可枚举,
+  和 V8 一致). `Later` 用 `Glue::spawn` 加一条线程跑闭包; `callback` 还没有 (要等事件循环那一步, 见下).
+- 引擎专有的少数几个原生函数 (DOM 的 `setLoader`、`loaded`、`wantAnimationEvents`: 要存 JS 函数或往本引擎的事件循环投任务) 各引擎自己写, 装在共用表之后.
+
+## 迁一个模块
+
+1. 把模块的 V8 回调改写成一张 `natives!` 表: 参数用 `args.*`, 返回 `Value` 或能转成 `Value` 的类型; 异步的返回 `Later`; 收回调的用 `args.callback`.
+2. 模块的 `install` 里用 `crate::host::binding::v8::install(scope, object, TABLE)` 装表, 原来存 `v8::Global` 的登记表去掉.
+3. 行为不变: 错误的种类和消息、`null` 和 undefined、返回的类型数组种类、对象字段的顺序都照原样. 对照原来的回调逐条核对.
+4. 每个模块一个提交. 模块之间不共享文件, 可以并行.
+
+## 还没定的 (由后续的工作项接)
+
+- 事件循环与微任务 (#3): 定时器、跨线程投任务、微任务检查点的接口, 以及 j8 上的 `Callback`. 现在 `Callback` 在 V8 上经 `rt` 的任务队列.
+- 外部内存 (#4 的 WebGL / WebGPU / Audio): 零拷贝交出和接管缓冲区. 现在 `bytes` 是拷贝, `Value::Uint8` 交出所有权.
+- Node-API (#5): 在 j8 构建里用 j8napi 代替 `src/napi`, 不经这层接口.
+- WebAssembly (#9): 属于引擎本身, 不经这层接口.
+- 存 JS 值的原生对象 (类实例、弱回调) 和结构化克隆: 迁到用得着的模块时再加, 先在这里写定形状.

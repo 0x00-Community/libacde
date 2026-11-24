@@ -1,283 +1,221 @@
 use std::cell::RefCell;
 
-use j8::Rest;
-use j8::frame::{Error, ErrorKind, Scope, Value};
+use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, JsObject, Scope, Value as JsValue};
 
-use crate::host::dom::natives::{Floats, Id, Ids, ns, pinned, quads};
-use crate::render::{Dom, NONE};
+use crate::host::binding::{Args, Callback, Error, ErrorKind, Later, Native, Table, Value};
 
-thread_local! {
-    static DOC: RefCell<Option<(crate::render::Document, Dom)>> = const { RefCell::new(None) };
-}
+pub(super) use crate::host::dom::{render_handle, with_dom};
 
 pub(super) fn create(width: u32, height: u32, scale: f32, resources: Vec<crate::render::Resource>, dark: bool) -> Result<(), String> {
     crate::host::dom::adopt_resources(resources.clone());
     super::modules::set_resources(resources.clone());
     let name = super::with_start(|start| start.name.clone());
     let options = crate::render::Options { base_url: Some("http://acde.local/".into()), resources: Some(resources), dark, name, ..Default::default() };
-    let document = crate::render::Document::new(width, height, scale, &options).map_err(|e| format!("createDocument: {e}"))?;
-    let dom = document.dom();
-    DOC.with(|d| *d.borrow_mut() = Some((document, dom)));
-    Ok(())
-}
-
-pub(super) fn render_handle() -> Option<crate::render::RenderHandle> {
-    DOC.with(|d| d.borrow().as_ref().map(|(document, _)| document.handle()))
-}
-
-pub(super) fn with_dom<R>(f: impl FnOnce(&Dom) -> R) -> Option<R> {
-    DOC.with(|d| d.borrow().as_ref().map(|(_, dom)| f(dom)))
+    crate::host::dom::open_document(width, height, scale, &options)
 }
 
 pub(super) fn clear() {
-    let doc = DOC.with(|d| d.borrow_mut().take());
-    drop(doc);
+    crate::host::dom::close_document();
 }
 
-fn arg<'s>(args: &Rest<'s>, i: i32) -> Value<'s> {
-    usize::try_from(i).ok().and_then(|i| args.0.get(i).copied()).unwrap_or(Value::Undefined)
+struct J8Args<'a, 's, 'x> {
+    a: &'a mut Scope<'s, 'x>,
+    args: &'a [JsValue<'s>],
 }
 
-fn settled<T>(a: &mut Scope<'_, '_>, result: Result<T, Error>) -> Option<T> {
-    result.inspect_err(|_| _ = a.take_exception()).ok()
-}
-
-fn f<'s>(scope: &mut Scope<'s, '_>, args: &Rest<'s>, i: i32) -> f64 {
-    let value = scope.to_number(arg(args, i));
-    settled(scope, value).unwrap_or(f64::NAN)
-}
-
-fn id<'s>(scope: &mut Scope<'s, '_>, args: &Rest<'s>, i: i32) -> u32 {
-    let n = f(scope, args, i);
-    if n >= 0.0 && n < f64::from(NONE) { n as u32 } else { NONE }
-}
-
-fn arg_bool<'s>(scope: &mut Scope<'s, '_>, args: &Rest<'s>, i: i32) -> bool {
-    scope.to_boolean(arg(args, i))
-}
-
-fn arg_u32<'s>(scope: &mut Scope<'s, '_>, args: &Rest<'s>, i: i32) -> u32 {
-    let n = f(scope, args, i);
-    if n.is_finite() && n >= 0.0 { n as u32 } else { 0 }
-}
-
-fn arg_string<'s>(scope: &mut Scope<'s, '_>, args: &Rest<'s>, i: i32) -> String {
-    let value = arg(args, i);
-    if value == Value::Undefined {
-        return String::new();
+impl<'s> J8Args<'_, 's, '_> {
+    fn at(&self, i: usize) -> JsValue<'s> {
+        self.args.get(i).copied().unwrap_or(JsValue::Undefined)
     }
-    let text = scope.to_string(value);
-    settled(scope, text).map(|s| String::from(&**s)).unwrap_or_default()
+
+    fn settled<T>(&mut self, result: Result<T, JsError>) -> Option<T> {
+        result.inspect_err(|_| _ = self.a.take_exception()).ok()
+    }
 }
 
-fn with_bytes<'s, R>(scope: &mut Scope<'s, '_>, args: &Rest<'s>, i: i32, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-    let bytes = <j8::Bytes as j8::FromJs>::from_js(scope, arg(args, i));
-    settled(scope, bytes).map(move |bytes| f(&bytes.0))
+impl Args for J8Args<'_, '_, '_> {
+    fn f64(&mut self, i: usize) -> f64 {
+        let n = self.a.to_number(self.at(i));
+        self.settled(n).unwrap_or(f64::NAN)
+    }
+
+    fn bool(&mut self, i: usize) -> bool {
+        self.a.to_boolean(self.at(i))
+    }
+
+    fn string(&mut self, i: usize) -> String {
+        let value = self.at(i);
+        if value == JsValue::Undefined {
+            return String::new();
+        }
+        let text = self.a.to_string(value);
+        self.settled(text).map(|s| String::from(&**s)).unwrap_or_default()
+    }
+
+    fn bytes(&mut self, i: usize) -> Option<Vec<u8>> {
+        let bytes = <j8::Bytes as j8::FromJs>::from_js(self.a, self.at(i));
+        self.settled(bytes).map(|b| b.0)
+    }
+
+    fn strings(&mut self, i: usize) -> Option<Vec<String>> {
+        let list = <Vec<String> as j8::FromJs>::from_js(self.a, self.at(i));
+        self.settled(list)
+    }
+
+    fn json(&mut self, i: usize) -> Option<serde_json::Value> {
+        let json = <j8::Json<serde_json::Value> as j8::FromJs>::from_js(self.a, self.at(i));
+        self.settled(json).map(|j| j.0)
+    }
+
+    fn callback(&mut self, _: usize) -> Option<Callback> {
+        None
+    }
 }
 
-fn strings<'s>(scope: &mut Scope<'s, '_>, args: &Rest<'s>, i: i32) -> Option<Vec<String>> {
-    let list = <Vec<String> as j8::FromJs>::from_js(scope, arg(args, i));
-    settled(scope, list)
+struct Settled(Result<Value, Error>);
+
+impl<'s> j8::IntoJs<'s> for Settled {
+    fn into_js(self, a: &mut Scope<'s, '_>) -> Result<JsValue<'s>, JsError> {
+        match self.0 {
+            Ok(value) => to_j8(a, value),
+            Err(error) => Err(throw(a, &error)),
+        }
+    }
 }
 
-macro_rules! text {
-    ($name:ident = $scope:ident, $args:ident, $i:expr) => {
-        let $name = arg_string($scope, &$args, $i);
-    };
+struct Off {
+    later: Option<Later>,
+    done: Option<std::sync::mpsc::Receiver<Result<Value, Error>>>,
 }
 
-pub(super) trait Out<'s> {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error>;
+impl std::future::Future for Off {
+    type Output = Result<Value, Error>;
+
+    fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+        if let Some(later) = self.later.take() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let waker = cx.waker().clone();
+            let spawned = std::thread::Builder::new().name(later.thread.into()).spawn(move || {
+                _ = tx.send((later.work)());
+                waker.wake();
+            });
+            if let Err(e) = spawned {
+                return std::task::Poll::Ready(Err(Error::new(ErrorKind::Error, format!("{e}"))));
+            }
+            self.done = Some(rx);
+        }
+        match self.done.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
+            Some(Ok(result)) => std::task::Poll::Ready(result),
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => std::task::Poll::Pending,
+            _ => std::task::Poll::Ready(Err(Error::new(ErrorKind::Error, "the work's thread ended without a result"))),
+        }
+    }
 }
 
-fn json<'s>(a: &mut Scope<'s, '_>, value: serde_json::Value) -> Result<Value<'s>, Error> {
-    j8::IntoJs::into_js(j8::Json(value), a)
-}
-
-fn typed<'s>(a: &mut Scope<'s, '_>, kind: &str, items: Vec<Value<'s>>) -> Result<Value<'s>, Error> {
-    let global: Value<'s> = a.context.global.into();
+fn typed<'s>(a: &mut Scope<'s, '_>, kind: &str, items: Vec<JsValue<'s>>) -> Result<JsValue<'s>, JsError> {
+    let global: JsValue<'s> = a.context.global.into();
     let ctor = a.get_named(global, kind)?;
     let from = a.get_named(ctor, "from")?;
     let list = a.array(items);
     a.call(from, ctor, &[list.into()])
 }
 
-macro_rules! plain {
-    ($($t:ty),*) => {$(
-        impl<'s> Out<'s> for $t {
-            fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-                j8::IntoJs::into_js(self, a)
+pub(super) fn to_j8<'s>(a: &mut Scope<'s, '_>, value: Value) -> Result<JsValue<'s>, JsError> {
+    Ok(match value {
+        Value::Undefined => JsValue::Undefined,
+        Value::Null => JsValue::Null,
+        Value::Bool(b) => JsValue::Bool(b),
+        Value::Number(n) => JsValue::Number(n),
+        Value::String(s) => a.string(&s).into(),
+        Value::Uint8(bytes) => j8::IntoJs::into_js(j8::Bytes(bytes), a)?,
+        Value::Uint32(list) => typed(a, "Uint32Array", list.into_iter().map(|n| JsValue::Number(f64::from(n))).collect())?,
+        Value::Float64(list) => typed(a, "Float64Array", list.into_iter().map(JsValue::Number).collect())?,
+        Value::Array(items) => {
+            let items = items.into_iter().map(|item| to_j8(a, item)).collect::<Result<Vec<_>, _>>()?;
+            a.array(items).into()
+        }
+        Value::Object(fields) => {
+            let object: JsObject<'s> = a.object();
+            for (name, item) in fields {
+                let item = to_j8(a, item)?;
+                a.set_named(object.into(), name, item)?;
             }
+            object.into()
         }
-    )*};
-}
-
-plain!((), bool, String, Vec<String>);
-
-macro_rules! numbers {
-    ($($t:ty),*) => {$(
-        impl<'s> Out<'s> for $t {
-            fn out(self, _: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-                Ok(Value::Number(self as f64))
-            }
+        Value::Json(value) => j8::IntoJs::into_js(j8::Json(value), a)?,
+        Value::Later(later) => {
+            let off = Off { later: Some(later), done: None };
+            j8::Glue::spawn(a, async move { j8::Glue::settle(Settled(off.await)) })?
         }
-    )*};
+    })
 }
 
-numbers!(u8, u16, u32, i32, usize, f64);
-
-impl<'s, T: Out<'s>> Out<'s> for Option<T> {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        self.map_or(Ok(Value::Null), |v| v.out(a))
-    }
-}
-
-impl<'s> Out<'s> for Id {
-    fn out(self, _: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        Ok(if self.0 == NONE { -1.0 } else { f64::from(self.0) }.into())
-    }
-}
-
-impl<'s> Out<'s> for Ids {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        typed(a, "Uint32Array", self.0.into_iter().map(|n| f64::from(n).into()).collect())
-    }
-}
-
-impl<'s> Out<'s> for Floats {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        typed(a, "Float64Array", self.0.into_iter().map(Value::from).collect())
-    }
-}
-
-impl<'s> Out<'s> for Vec<u8> {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        j8::IntoJs::into_js(j8::Bytes(self), a)
-    }
-}
-
-impl<'s> Out<'s> for [String; 3] {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        Vec::from(self).out(a)
-    }
-}
-
-impl<'s> Out<'s> for (crate::render::NodeType, crate::render::Ns, bool, String) {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        json(a, serde_json::json!([self.0 as i32, self.1 as i32, self.2, self.3]))
-    }
-}
-
-impl<'s> Out<'s> for crate::render::Viewport {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        json(a, serde_json::json!({"width": self.width, "height": self.height, "scale": self.scale}))
-    }
-}
-
-impl<'s> Out<'s> for crate::render::Metrics {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        let parent = self.offset_parent.map_or(-1.0, f64::from);
-        json(
-            a,
-            serde_json::json!({
-                "offsetLeft": self.offset_left, "offsetTop": self.offset_top, "offsetWidth": self.offset_width,
-                "offsetHeight": self.offset_height, "offsetParent": parent, "clientLeft": self.client_left,
-                "clientTop": self.client_top, "clientWidth": self.client_width, "clientHeight": self.client_height,
-                "scrollLeft": self.scroll_left, "scrollTop": self.scroll_top, "scrollWidth": self.scroll_width,
-                "scrollHeight": self.scroll_height,
-            }),
-        )
-    }
-}
-
-impl<'s> Out<'s> for crate::render::FrameTake {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        let (scrolled, loaded, animation) = (Ids(self.scrolled).out(a)?, Ids(self.loaded).out(a)?, self.animation.out(a)?);
-        let o = a.object();
-        a.set_named(o.into(), "scrolled", scrolled)?;
-        a.set_named(o.into(), "loaded", loaded)?;
-        a.set_named(o.into(), "animation", animation)?;
-        Ok(o.into())
-    }
-}
-
-impl<'s> Out<'s> for crate::render::AnimationEvents {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        let events: Vec<serde_json::Value> = self
-            .events
-            .into_iter()
-            .map(|e| {
-                serde_json::json!({"type": e.kind, "transition": e.transition, "target": e.target, "name": e.name,
-                    "elapsedTime": e.elapsed, "pseudoElement": e.pseudo})
-            })
-            .collect();
-        json(a, serde_json::json!({"animating": self.animating, "events": events}))
-    }
-}
-
-impl<'s> Out<'s> for crate::render::CaretPosition {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        let node = if self.node == NONE { -1.0 } else { f64::from(self.node) };
-        json(a, serde_json::json!({"node": node, "offset": self.offset as f64}))
-    }
-}
-
-impl<'s> Out<'s> for crate::render::Stats {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        json(
-            a,
-            serde_json::json!({
-                "resolve": timing(self.resolve), "frame": timing(self.frame), "frameLocked": timing(self.frame_locked),
-                "resolveMs": self.resolve_ms, "paintMs": self.paint_ms, "damageMs": self.damage_ms, "layersMs": self.layers_ms,
-                "fragmentsRecorded": self.fragments_recorded as f64, "fragmentsReused": self.fragments_reused as f64,
-                "animating": self.animating, "nodes": self.nodes as f64, "images": self.images as f64,
-                "imageBytes": self.image_bytes, "mallocBytes": self.malloc_bytes,
-            }),
-        )
-    }
-}
-
-fn timing(t: crate::render::Timing) -> serde_json::Value {
-    serde_json::json!({"count": t.count as f64, "totalMs": t.total_ms, "maxMs": t.max_ms})
-}
-
-impl<'s> Out<'s> for crate::render::Capture {
-    fn out(self, a: &mut Scope<'s, '_>) -> Result<Value<'s>, Error> {
-        Err(a.throw(ErrorKind::Type, &format!("capture of {}x{} is not available on j8 yet", self.pixel_width, self.pixel_height)))
-    }
-}
-
-macro_rules! natives {
-    ($($name:literal => fn $f:ident($scope:ident, $args:ident, $dom:ident) $body:block)*) => {
-        pub(super) struct DomNatives;
-
-        #[j8::object("dom")]
-        impl DomNatives {
-            $(
-                #[js(name = $name)]
-                #[allow(unused_variables, clippy::redundant_closure_call)]
-                fn $f<'scope>($scope: &mut Scope<'scope, '_>, $args: Rest<'scope>) -> Result<Value<'scope>, Error> {
-                    let result = DOC.with(|d| {
-                        let d = d.borrow();
-                        let (_, $dom) = d.as_ref()?;
-                        let result: Result<_, crate::render::Error> = (|| $body)();
-                        Some(result.map_err(|e| e.to_string()).map(|value| value.out($scope)))
-                    });
-                    match result {
-                        Some(Ok(value)) => value,
-                        Some(Err(e)) => Err($scope.throw(ErrorKind::Error, &e)),
-                        None => Err($scope.throw(ErrorKind::Error, "InvalidStateError: no document")),
-                    }
-                }
-            )*
-        }
+pub(super) fn throw(a: &mut Scope<'_, '_>, error: &Error) -> JsError {
+    let kind = match error.kind {
+        ErrorKind::Error => JsErrorKind::Error,
+        ErrorKind::Type => JsErrorKind::Type,
+        ErrorKind::Range => JsErrorKind::Range,
     };
+    a.throw(kind, &error.message)
 }
 
-crate::host::dom::natives::dom_natives!(natives {
-    "wantAnimationEvents" => fn want_animation_events(scope, args, dom) {
-        dom.wake_on_animation_events(super::surface::frame_waker())
+thread_local! {
+    static TABLES: RefCell<Vec<&'static Table>> = const { RefCell::new(Vec::new()) };
+}
+
+fn native_of(key: f64) -> Option<Native> {
+    let key = key as u32;
+    TABLES.with(|t| t.borrow().get((key >> 16) as usize).and_then(|table| table.get((key & 0xffff) as usize)).map(|(_, native)| *native))
+}
+
+fn dispatch<'s>(a: &mut Scope<'s, '_>, _: JsValue<'s>, args: &[JsValue<'s>]) -> Result<JsValue<'s>, JsError> {
+    let key = args.first().and_then(|key| key.as_number()).unwrap_or(f64::NAN);
+    let Some(native) = native_of(key) else { return Err(a.throw(JsErrorKind::Type, "libacde: no such native")) };
+    let rest = args.get(1..).unwrap_or_default();
+    match native(&mut J8Args { a: &mut *a, args: rest }) {
+        Ok(value) => to_j8(a, value),
+        Err(error) => Err(throw(a, &error)),
     }
-    "setLoader" => fn set_loader(scope, args, dom) { Ok(()) }
-    "loaded" => fn loaded(scope, args, dom) { Ok(()) }
-});
+}
+
+pub(super) fn install<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, table: &'static Table) -> Result<(), JsError> {
+    let id = TABLES.with(|t| {
+        let mut tables = t.borrow_mut();
+        let found = tables.iter().position(|known| std::ptr::eq(*known, table));
+        found.unwrap_or_else(|| {
+            tables.push(table);
+            tables.len() - 1
+        }) as u32
+    });
+    let holder = a.object();
+    let dispatcher = j8::Glue::function(a, holder, "dispatch", dispatch, 0);
+    let bind = a.get_named(dispatcher.into(), "bind")?;
+    for (index, (name, _)) in table.iter().enumerate() {
+        let key = JsValue::Number(f64::from((id << 16) | index as u32));
+        let bound = a.call(bind, dispatcher.into(), &[JsValue::Undefined, key])?;
+        a.set_named(target.into(), name, bound)?;
+    }
+    Ok(())
+}
+
+crate::host::binding::natives! { J8_DOM:
+    "wantAnimationEvents" => fn want_animation_events(args) {
+        crate::host::dom::with_document(|dom| dom.wake_on_animation_events(super::surface::frame_waker()).map(Value::from).map_err(Error::from))
+    }
+    "setLoader" => fn set_loader(args) { crate::host::dom::with_document(|_| Ok(Value::Undefined)) }
+    "loaded" => fn loaded(args) { crate::host::dom::with_document(|_| Ok(Value::Undefined)) }
+}
+
+pub(super) struct DomNatives;
+
+impl j8::Install for DomNatives {
+    fn install_into<'scope>(a: &mut Scope<'scope, '_>, target: JsObject<'scope>) {
+        let dom = a.object();
+        let installed = install(a, dom, crate::host::dom::natives::DOM).and_then(|()| install(a, dom, J8_DOM));
+        if installed.is_err() {
+            _ = a.take_exception();
+            log::error!("j8: the dom natives could not be installed");
+        }
+        _ = a.set_named(target.into(), "dom", dom.into());
+    }
+}

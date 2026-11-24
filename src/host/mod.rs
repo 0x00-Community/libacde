@@ -3,6 +3,7 @@ mod backend;
 #[cfg(windows)]
 mod backends;
 mod bind;
+mod binding;
 #[cfg(target_os = "linux")]
 mod bluetooth;
 mod bundle;

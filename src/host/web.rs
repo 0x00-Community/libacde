@@ -436,6 +436,7 @@ impl Spec {
         crate::host::backend::clear();
         crate::host::dom::clear_loads();
         crate::host::offload::clear();
+        crate::host::binding::v8::clear();
         crate::host::idb::clear();
         crate::host::caches::clear();
         crate::host::storage::clear();

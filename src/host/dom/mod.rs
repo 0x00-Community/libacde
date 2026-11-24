@@ -1,13 +1,13 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 
-use crate::render::{Dom, NONE};
+use crate::render::Dom;
 
 pub(crate) mod natives;
 
 use crate::host::bind::{self, IntoJs};
+use crate::host::binding::{Error, ErrorKind, Value};
 use crate::host::modules::Loader;
-use natives::{Floats, Id, Ids, ns, pinned, quads};
 
 const ORIGIN: &str = "http://acde.local";
 
@@ -138,13 +138,23 @@ pub fn create_document<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionC
     });
     let options =
         crate::render::Options { base_url: Some(format!("{ORIGIN}/")), resources: Some(resources), dark, name, loader: Some(loader), ..Default::default() };
-    let document = match crate::render::Document::new(width, height, scale, &options) {
-        Ok(document) => document,
-        Err(e) => return bind::throw_error(scope, &format!("createDocument: {e}")),
-    };
+    if let Err(e) = open_document(width, height, scale, &options) {
+        return bind::throw_error(scope, &e);
+    }
+    rv.set(object(scope).into());
+}
+
+pub(crate) fn open_document(width: u32, height: u32, scale: f32, options: &crate::render::Options) -> Result<(), String> {
+    let document = crate::render::Document::new(width, height, scale, options).map_err(|e| format!("createDocument: {e}"))?;
     let dom = document.dom();
     DOC.with(|d| *d.borrow_mut() = Some((document, dom)));
-    rv.set(object(scope).into());
+    Ok(())
+}
+
+#[cfg(feature = "engine-j8")]
+pub(crate) fn close_document() {
+    let doc = DOC.with(|d| d.borrow_mut().take());
+    drop(doc);
 }
 
 #[derive(Default)]
@@ -187,135 +197,11 @@ pub fn clear_loads() {
     drop(loads);
 }
 
-fn id(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> u32 {
-    let n = bind::arg_f64(scope, args, i);
-    if n >= 0.0 && n < NONE as f64 { n as u32 } else { NONE }
-}
-
-macro_rules! text {
-    ($name:ident = $scope:ident, $args:ident, $i:expr) => {
-        let mut buffer = [std::mem::MaybeUninit::<u8>::uninit(); 256];
-        let $name = bind::arg_str($scope, &$args, $i, &mut buffer);
-    };
-}
-
-fn f(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> f64 {
-    bind::arg_f64(scope, args, i)
-}
-
-fn arg_bool(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> bool {
-    bind::arg_bool(scope, args, i)
-}
-
-fn arg_u32(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> u32 {
-    bind::arg_u32(scope, args, i)
-}
-
-fn arg_string(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> String {
-    bind::arg_string(scope, args, i)
-}
-
-fn with_bytes<R>(_: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-    bind::with_bytes(args.get(i), f)
-}
-
-fn strings(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> Option<Vec<String>> {
-    bind::strings(scope, args.get(i))
-}
-
-impl<'s> IntoJs<'s> for Id {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        match self.0 {
-            NONE => v8::Integer::new(scope, -1).into(),
-            id => v8::Integer::new_from_unsigned(scope, id).into(),
-        }
-    }
-}
-
-impl<'s> IntoJs<'s> for Ids {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        bind::uint32_array(scope, &self.0).into()
-    }
-}
-
-impl<'s> IntoJs<'s> for (crate::render::NodeType, crate::render::Ns, bool, String) {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        let items = [
-            v8::Integer::new(scope, self.0 as i32).into(),
-            v8::Integer::new(scope, self.1 as i32).into(),
-            v8::Boolean::new(scope, self.2).into(),
-            bind::string(scope, &self.3).into(),
-        ];
-        v8::Array::new_with_elements(scope, &items).into()
-    }
-}
-
-impl<'s> IntoJs<'s> for crate::render::FrameTake {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        crate::js_object!(scope, {"scrolled" => Ids(self.scrolled), "loaded" => Ids(self.loaded), "animation" => self.animation}).into()
-    }
-}
-
-impl<'s> IntoJs<'s> for crate::render::AnimationEvents {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        let events: Vec<v8::Local<v8::Value>> = self
-            .events
-            .into_iter()
-            .map(|e| {
-                crate::js_object!(scope, {
-                    "type" => e.kind,
-                    "transition" => e.transition,
-                    "target" => e.target,
-                    "name" => e.name,
-                    "elapsedTime" => e.elapsed,
-                    "pseudoElement" => e.pseudo,
-                })
-                .into()
-            })
-            .collect();
-        let events = v8::Array::new_with_elements(scope, &events);
-        crate::js_object!(scope, {"animating" => self.animating, "events" => events}).into()
-    }
-}
-
-impl<'s> IntoJs<'s> for Floats {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        bind::float64_array(scope, &self.0).into()
-    }
-}
-
-impl<'s> IntoJs<'s> for crate::render::Metrics {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        crate::js_object!(scope, {
-            "offsetLeft" => self.offset_left,
-            "offsetTop" => self.offset_top,
-            "offsetWidth" => self.offset_width,
-            "offsetHeight" => self.offset_height,
-            "offsetParent" => Id(self.offset_parent.unwrap_or(NONE)),
-            "clientLeft" => self.client_left,
-            "clientTop" => self.client_top,
-            "clientWidth" => self.client_width,
-            "clientHeight" => self.client_height,
-            "scrollLeft" => self.scroll_left,
-            "scrollTop" => self.scroll_top,
-            "scrollWidth" => self.scroll_width,
-            "scrollHeight" => self.scroll_height,
-        })
-        .into()
-    }
-}
-
-impl<'s> IntoJs<'s> for crate::render::Viewport {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        crate::js_object!(scope, {"width" => self.width, "height" => self.height, "scale" => self.scale}).into()
-    }
-}
-
 thread_local! {
     static PICTURE: RefCell<(u32, Option<(u32, crate::gpu::Scene)>)> = const { RefCell::new((0, None)) };
 }
 
-fn keep_picture(scene: crate::gpu::Scene) -> u32 {
+pub(crate) fn keep_picture(scene: crate::gpu::Scene) -> u32 {
     PICTURE.with(|p| {
         let mut p = p.borrow_mut();
         p.0 = p.0.wrapping_add(1).max(1);
@@ -338,101 +224,56 @@ pub fn take_picture(id: u32) -> Option<crate::gpu::Scene> {
     })
 }
 
-impl<'s> IntoJs<'s> for crate::render::Capture {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        crate::js_object!(scope, {
-            "x" => self.x,
-            "y" => self.y,
-            "width" => self.width,
-            "height" => self.height,
-            "pixelWidth" => self.pixel_width as f64,
-            "pixelHeight" => self.pixel_height as f64,
-            "scale" => self.scale,
-            "picture" => keep_picture(self.scene),
-        })
-        .into()
+pub(crate) fn with_document(f: impl FnOnce(&Dom) -> Result<Value, Error>) -> Result<Value, Error> {
+    DOC.with(|d| match d.borrow().as_ref() {
+        Some((_, dom)) => f(dom),
+        None => Err(Error::new(ErrorKind::Error, "InvalidStateError: no document")),
+    })
+}
+
+fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
+    let obj = v8::Object::new(scope);
+    crate::host::binding::v8::install(scope, obj, natives::DOM);
+    crate::methods!(scope, obj,
+        "wantAnimationEvents" => want_animation_events,
+        "setLoader" => set_loader,
+        "loaded" => loaded,
+    );
+    obj
+}
+
+fn with_document_v8(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, f: impl FnOnce(&Dom) -> Result<(), crate::render::Error>) {
+    match with_document(|dom| f(dom).map(Value::from).map_err(Error::from)) {
+        Ok(value) => rv.set(crate::host::binding::v8::to_v8(scope, value)),
+        Err(error) => crate::host::binding::v8::throw(scope, &error),
     }
 }
 
-impl<'s> IntoJs<'s> for crate::render::Timing {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        crate::js_object!(scope, {"count" => self.count as f64, "totalMs" => self.total_ms, "maxMs" => self.max_ms}).into()
-    }
-}
-
-impl<'s> IntoJs<'s> for crate::render::Stats {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        crate::js_object!(scope, {
-            "resolve" => self.resolve,
-            "frame" => self.frame,
-            "frameLocked" => self.frame_locked,
-            "resolveMs" => self.resolve_ms,
-            "paintMs" => self.paint_ms,
-            "damageMs" => self.damage_ms,
-            "layersMs" => self.layers_ms,
-            "fragmentsRecorded" => self.fragments_recorded as f64,
-            "fragmentsReused" => self.fragments_reused as f64,
-            "animating" => self.animating,
-            "nodes" => self.nodes as f64,
-            "images" => self.images as f64,
-            "imageBytes" => self.image_bytes,
-            "mallocBytes" => self.malloc_bytes,
-        })
-        .into()
-    }
-}
-
-impl<'s> IntoJs<'s> for crate::render::CaretPosition {
-    fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-        crate::js_object!(scope, {"node" => Id(self.node), "offset" => self.offset as f64}).into()
-    }
-}
-
-macro_rules! natives {
-    ($($name:literal => fn $f:ident($scope:ident, $args:ident, $dom:ident) $body:block)*) => {
-        $(
-            #[allow(unused_variables, clippy::redundant_closure_call)]
-            fn $f<'s>($scope: &mut v8::PinScope<'s, '_>, $args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue) {
-                let result = DOC.with(|d| {
-                    let d = d.borrow();
-                    let (_, $dom) = d.as_ref()?;
-                    let result: Result<_, crate::render::Error> = (|| $body)();
-                    Some(result)
-                });
-                match result {
-                    Some(Ok(value)) => rv.set(value.js($scope)),
-                    Some(Err(e)) => bind::throw_error($scope, &e.to_string()),
-                    None => bind::throw_error($scope, "InvalidStateError: no document"),
-                }
-            }
-        )*
-
-        fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
-            let obj = v8::Object::new(scope);
-            $( bind::method(scope, obj, $name, $f); )*
-            obj
-        }
-    };
-}
-
-natives::dom_natives!(natives {
-    "wantAnimationEvents" => fn want_animation_events(scope, args, dom) {
-        let tasks = crate::host::rt::current().sender();
+fn want_animation_events(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    let tasks = crate::host::rt::current().sender();
+    with_document_v8(scope, &mut rv, |dom| {
         dom.wake_on_animation_events(Box::new(move || {
             _ = tasks.send(crate::host::rt::Msg::Task(Box::new(|_| crate::host::webnative::request_frame_now())));
         }))
-    }
-    "setLoader" => fn set_loader(scope, args, dom) {
-        let callback = v8::Local::<v8::Function>::try_from(args.get(0)).ok().map(|f| v8::Global::new(scope, f));
+    });
+}
+
+fn set_loader(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    let callback = v8::Local::<v8::Function>::try_from(args.get(0)).ok().map(|f| v8::Global::new(scope, f));
+    with_document_v8(scope, &mut rv, |_| {
         LOADS.with(|l| l.borrow_mut().callback = callback);
         Ok(())
-    }
-    "loaded" => fn loaded(scope, args, dom) {
-        let id = f(scope, &args, 0) as u32;
-        finish_load(id, bind::bytes(args.get(1)), bind::arg_bool(scope, &args, 2));
+    });
+}
+
+fn loaded(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    let id = bind::arg_f64(scope, &args, 0) as u32;
+    let (bytes, opaque) = (bind::bytes(args.get(1)), bind::arg_bool(scope, &args, 2));
+    with_document_v8(scope, &mut rv, |_| {
+        finish_load(id, bytes, opaque);
         Ok(())
-    }
-});
+    });
+}
 
 #[cfg(test)]
 #[path = "../tests/assets.rs"]
