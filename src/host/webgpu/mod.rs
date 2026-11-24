@@ -2,16 +2,16 @@ mod canvas;
 mod desc;
 mod pass;
 
+pub use canvas::CANVAS;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 
 use crate::gpu::Gpu;
 use crate::gpu::wgpu;
 
-use crate::host::bind;
-use crate::host::rt::{self, Msg};
+use crate::host::binding::{Args, Buffer as Bytes, Callback, Error, ErrorKind, Later, Post, Settle, Store, Value, View as BufferView};
 
 pub(crate) type Id = u32;
 
@@ -34,15 +34,24 @@ pub(crate) enum Obj {
 }
 
 pub(crate) struct Device {
-    on_error: v8::Global<v8::Function>,
-    on_lost: v8::Global<v8::Function>,
+    on_error: Callback,
+    on_lost: Callback,
 }
+
+type Mapped = Arc<std::sync::Mutex<Option<wgpu::BufferViewMut>>>;
 
 pub(crate) struct Buffer {
     pub buffer: wgpu::Buffer,
     device: Id,
     map: Map,
     request: u32,
+    views: Vec<Mapped>,
+}
+
+impl Buffer {
+    fn lent(&self) -> bool {
+        self.views.iter().any(|view| view.lock().is_ok_and(|view| view.is_some()))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -83,7 +92,7 @@ pub(crate) struct State {
     gpu: Option<Option<Arc<Gpu>>>,
     pub objects: HashMap<Id, Obj>,
     next: Id,
-    adapter_waiting: Vec<v8::Global<v8::PromiseResolver>>,
+    adapter_waiting: Vec<Settle>,
     lost_listener: Option<u64>,
     pub canvases: HashMap<Id, canvas::Context>,
 }
@@ -180,7 +189,7 @@ struct Errors {
     current: Id,
     devices: HashMap<Id, DeviceErrors>,
     uncaptured: Vec<(Id, ErrorInfo)>,
-    tx: Option<Sender<Msg>>,
+    post: Option<Post>,
     capture: Option<Option<ErrorInfo>>,
 }
 
@@ -239,8 +248,8 @@ pub(crate) fn report(device: Id, kind: Kind, message: String) {
         }
         let first = e.uncaptured.is_empty();
         e.uncaptured.push((device, ErrorInfo { kind, message }));
-        if first && let Some(tx) = &e.tx {
-            _ = tx.send(Msg::Task(Box::new(dispatch_errors)));
+        if first && let Some(post) = &e.post {
+            post.post(dispatch_errors);
         }
     });
 }
@@ -254,7 +263,7 @@ fn sink(error: wgpu::Error) {
     report(current_device(), kind, message);
 }
 
-fn dispatch_errors(scope: &mut v8::PinScope) {
+fn dispatch_errors() {
     let errors = ERRORS.with(|e| std::mem::take(&mut e.borrow_mut().uncaptured));
     for (device, error) in errors {
         let Some(callback) = STATE.with(|s| match s.borrow().objects.get(&device) {
@@ -263,9 +272,7 @@ fn dispatch_errors(scope: &mut v8::PinScope) {
         }) else {
             continue;
         };
-        let kind = bind::string(scope, error.kind.name());
-        let message = bind::string(scope, &error.message);
-        bind::call(scope, callback, &[kind.into(), message.into()]);
+        callback.call(vec![error.kind.name().into(), error.message.into()]);
     }
 }
 
@@ -276,82 +283,59 @@ fn capturing<R>(f: impl FnOnce() -> R) -> (R, Option<ErrorInfo>) {
     (result, error)
 }
 
-pub(crate) enum Ret<'s> {
-    Undefined,
-    Num(f64),
-    Val(v8::Local<'s, v8::Value>),
-}
-
-impl From<()> for Ret<'_> {
-    fn from(_: ()) -> Self {
-        Ret::Undefined
+impl From<Throw> for Error {
+    fn from(throw: Throw) -> Self {
+        match throw {
+            Throw::Type(message) => Error::new(ErrorKind::Type, message),
+            Throw::Error(message) => Error::new(ErrorKind::Error, message),
+        }
     }
 }
 
-impl From<Id> for Ret<'_> {
-    fn from(id: Id) -> Self {
-        Ret::Num(id.into())
-    }
-}
-
-type Out<'s> = Result<Ret<'s>, Throw>;
+pub(crate) type Out = Result<Value, Throw>;
 
 macro_rules! natives {
-    (methods = $methods:ident; $($js:literal => fn $name:ident($scope:ident, $args:ident) $body:block)*) => {
+    ($vis:vis $table:ident: $($js:literal => fn $name:ident($args:ident) $body:block)*) => {
         $(
-            fn $name<'s>($scope: &mut v8::PinScope<'s, '_>, $args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue) {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Out<'s> { $body }));
-                finish($scope, &mut rv, result);
+            #[allow(unused_variables)]
+            fn $name($args: &mut dyn $crate::host::binding::Args) -> Result<$crate::host::binding::Value, $crate::host::binding::Error> {
+                $crate::host::webgpu::guarded(std::panic::AssertUnwindSafe(|| -> $crate::host::webgpu::Out { $body }))
             }
         )*
-        pub(crate) fn $methods(scope: &mut v8::PinScope, obj: v8::Local<v8::Object>) {
-            $( crate::host::bind::method(scope, obj, $js, $name); )*
-        }
+        $vis static $table: &$crate::host::binding::Table = &[$(($js, $name)),*];
     };
 }
 pub(crate) use natives;
 
-pub(crate) fn finish<'s>(scope: &mut v8::PinScope<'s, '_>, rv: &mut v8::ReturnValue, result: std::thread::Result<Out<'s>>) {
-    match result {
-        Ok(Ok(Ret::Undefined)) => {}
-        Ok(Ok(Ret::Num(n))) => rv.set_double(n),
-        Ok(Ok(Ret::Val(v))) => rv.set(v),
-        Ok(Err(Throw::Type(message))) => bind::throw_type_error(scope, &message),
-        Ok(Err(Throw::Error(message))) => bind::throw_error(scope, &message),
+pub(crate) fn guarded(body: std::panic::AssertUnwindSafe<impl FnOnce() -> Out>) -> Result<Value, Error> {
+    match std::panic::catch_unwind(body) {
+        Ok(result) => result.map_err(Error::from),
         Err(panic) => {
             let message = panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
             report(current_device(), Kind::Internal, format!("libacde: {message}"));
+            Ok(Value::Undefined)
         }
     }
 }
 
-pub(crate) fn json<T: serde::de::DeserializeOwned>(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> Result<T, Throw> {
-    let text = bind::arg_string(scope, args, i);
-    serde_json::from_str(&text).map_err(|e| Throw::Type(e.to_string()))
+pub(crate) fn json<T: serde::de::DeserializeOwned>(args: &mut dyn Args, i: usize) -> Result<T, Throw> {
+    serde_json::from_str(&args.string(i)).map_err(|e| Throw::Type(e.to_string()))
 }
 
-fn promise<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<(u32, v8::Local<'s, v8::Value>)> {
-    bind::promise(scope).map(|(token, promise)| (token, promise.into()))
+pub(crate) fn u64_at(args: &mut dyn Args, i: usize) -> u64 {
+    let n = args.f64(i);
+    if n.is_finite() && n >= 0.0 { n as u64 } else { 0 }
 }
 
-fn settle(scope: &mut v8::PinScope, token: u32, value: Option<&str>) {
-    resolve(scope, token, |scope| match value {
-        Some(text) => bind::string(scope, text).into(),
-        None => v8::null(scope).into(),
-    });
-}
-
-fn resolve(scope: &mut v8::PinScope, token: u32, value: impl for<'s> FnOnce(&mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value>) {
-    let Some(resolver) = bind::resolver(scope, token) else { return };
-    let value = value(scope);
-    resolver.resolve(scope, value);
+fn id(id: Id) -> Out {
+    Ok(Value::from(id))
 }
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
     let gpu = v8::Object::new(scope);
-    methods(scope, gpu);
-    canvas::methods(scope, gpu);
-    bind::set(scope, natives, "gpu", gpu.into());
+    crate::host::binding::v8::install(scope, gpu, GPU);
+    crate::host::binding::v8::install(scope, gpu, CANVAS);
+    crate::host::bind::set(scope, natives, "gpu", gpu.into());
 }
 
 pub fn clear() {
@@ -364,26 +348,25 @@ pub fn clear() {
     crate::gpu::set_error_sink(None);
 }
 
-fn adapter_ready(scope: &mut v8::PinScope, gpu: Option<Arc<Gpu>>) {
+fn adapter_ready(post: &Post, gpu: Option<Arc<Gpu>>) {
     let lost = gpu.as_ref().is_some_and(|gpu| gpu.gone());
     let waiting = with_state(|s| {
         if s.gpu.is_none() && !lost {
             s.gpu = Some(gpu.clone());
             if let Some(gpu) = &gpu {
-                let tx = rt::current().sender();
-                ERRORS.with(|e| e.borrow_mut().tx = Some(tx.clone()));
+                ERRORS.with(|e| e.borrow_mut().post = Some(post.clone()));
                 crate::gpu::set_error_sink(Some(Box::new(sink)));
+                let post = post.clone();
                 s.lost_listener = Some(gpu.on_lost(move |message| {
                     let message = message.to_owned();
-                    _ = tx.send(Msg::Task(Box::new(move |scope| all_lost(scope, &message))));
+                    post.post(move || all_lost(&message));
                 }));
             }
         }
         std::mem::take(&mut s.adapter_waiting)
     });
-    let info = adapter_info(scope);
-    for resolver in waiting {
-        v8::Local::new(scope, resolver).resolve(scope, info);
+    for settle in waiting {
+        settle.ok(adapter_info());
     }
 }
 
@@ -409,7 +392,7 @@ fn follow_replacement() -> bool {
     !Gpu::get().flatten().is_some_and(|now| now.gone())
 }
 
-fn all_lost(scope: &mut v8::PinScope, message: &str) {
+fn all_lost(message: &str) {
     let_go_of_lost_gpu();
     let devices: Vec<Id> = ERRORS.with(|e| {
         e.borrow_mut()
@@ -432,14 +415,12 @@ fn all_lost(scope: &mut v8::PinScope, message: &str) {
             .collect()
     });
     for callback in callbacks {
-        let reason = bind::string(scope, "unknown");
-        let message = bind::string(scope, message);
-        bind::call(scope, callback, &[reason.into(), message.into()]);
+        callback.call(vec!["unknown".into(), message.into()]);
     }
 }
 
-fn adapter_info<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
-    let Some(Some(gpu)) = with_state(|s| s.gpu.clone()) else { return v8::null(scope).into() };
+fn adapter_info() -> Value {
+    let Some(Some(gpu)) = with_state(|s| s.gpu.clone()) else { return Value::Null };
     let vendor = match gpu.info.vendor {
         0x8086 => "intel",
         0x1002 | 0x1022 => "amd",
@@ -453,9 +434,7 @@ fn adapter_info<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value
     let features: Vec<&str> = (gpu.device.features() & wgpu::Features::all_webgpu_mask()).iter().filter_map(|f| f.as_str()).collect();
     let limits: serde_json::Map<String, serde_json::Value> =
         limit_values(&gpu.device.limits()).into_iter().map(|(name, value)| (name.into(), value.into())).collect();
-    crate::host::offload::json(
-        scope,
-        &serde_json::json!({
+    Value::Json(serde_json::json!({
             "vendor": vendor,
             "architecture": "",
             "device": "",
@@ -463,8 +442,7 @@ fn adapter_info<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value
             "isFallbackAdapter": gpu.info.device_type == wgpu::DeviceType::Cpu,
             "features": features,
             "limits": limits,
-        }),
-    )
+    }))
 }
 
 fn limit_values(l: &wgpu::Limits) -> Vec<(&'static str, f64)> {
@@ -511,62 +489,53 @@ fn limit_values(l: &wgpu::Limits) -> Vec<(&'static str, f64)> {
     values
 }
 
-natives! {
-    methods = methods;
+natives! { pub GPU:
 
-    "requestAdapter" => fn request_adapter(scope, _args) {
-        let Some(resolver) = v8::PromiseResolver::new(scope) else { return Ok(().into()) };
-        let promise = resolver.get_promise(scope);
+    "requestAdapter" => fn request_adapter(args) {
+        let (later, settle) = Later::deferred();
         if !follow_replacement() {
-            let none = v8::null(scope);
-            resolver.resolve(scope, none.into());
-            return Ok(Ret::Val(promise.into()));
+            settle.ok(Value::Null);
+            return Ok(Value::Later(later));
         }
-        let known = with_state(|s| s.gpu.is_some());
-        if known {
-            let info = adapter_info(scope);
-            resolver.resolve(scope, info);
-            return Ok(Ret::Val(promise.into()));
+        if with_state(|s| s.gpu.is_some()) {
+            settle.ok(adapter_info());
+            return Ok(Value::Later(later));
         }
-        let global = v8::Global::new(scope, resolver);
         let first = with_state(|s| {
-            s.adapter_waiting.push(global);
+            s.adapter_waiting.push(settle);
             s.adapter_waiting.len() == 1
         });
         if first {
-            let tx = rt::current().sender();
-            let late = tx.clone();
-            Gpu::when_ready(move |gpu| _ = tx.send(Msg::Task(Box::new(move |scope| adapter_ready(scope, gpu)))));
+            let post = args.post();
+            let (ready, late) = (post.clone(), post);
+            Gpu::when_ready(move |gpu| {
+                let post = ready.clone();
+                ready.post(move || adapter_ready(&post, gpu));
+            });
             _ = std::thread::Builder::new().name("acde-gpu-wait".into()).spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(15));
                 if Gpu::get().is_none() {
-                    _ = late.send(Msg::Task(Box::new(|scope| adapter_ready(scope, None))));
+                    let post = late.clone();
+                    late.post(move || adapter_ready(&post, None));
                 }
             });
         }
-        Ok(Ret::Val(promise.into()))
+        Ok(Value::Later(later))
     }
 
-    "createDevice" => fn create_device(scope, args) {
+    "createDevice" => fn create_device(args) {
         let gpu = with_state(|s| s.gpu())?;
         let features = gpu.device.features();
-        if let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(0)) {
-            for i in 0..list.length() {
-                let name = list.get_index(scope, i).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default();
-                let wanted: Result<wgpu::Features, _> = name.parse();
-                if !wanted.is_ok_and(|f| features.contains(f) && wgpu::Features::all_webgpu_mask().contains(f)) {
-                    return Err(Throw::Type(format!("the adapter has no feature '{name}'")));
-                }
+        for name in args.strings(0).unwrap_or_default() {
+            let wanted: Result<wgpu::Features, _> = name.parse();
+            if !wanted.is_ok_and(|f| features.contains(f) && wgpu::Features::all_webgpu_mask().contains(f)) {
+                return Err(Throw::Type(format!("the adapter has no feature '{name}'")));
             }
         }
         let limits = limit_values(&gpu.device.limits());
-        if let Ok(asked) = v8::Local::<v8::Object>::try_from(args.get(1))
-            && let Some(keys) = asked.get_own_property_names(scope, Default::default())
-        {
-            for i in 0..keys.length() {
-                let Some(key) = keys.get_index(scope, i) else { continue };
-                let name = key.to_rust_string_lossy(scope);
-                let value = asked.get(scope, key).and_then(|v| v.number_value(scope)).unwrap_or(f64::NAN);
+        if let crate::host::binding::Input::Object(asked) = args.input(1) {
+            for (name, value) in asked {
+                let crate::host::binding::Input::Number(value) = value else { continue };
                 if value.is_nan() {
                     continue;
                 }
@@ -579,21 +548,21 @@ natives! {
                 }
             }
         }
-        let (Ok(on_error), Ok(on_lost)) = (v8::Local::<v8::Function>::try_from(args.get(2)), v8::Local::<v8::Function>::try_from(args.get(3))) else {
+        let (Some(on_error), Some(on_lost)) = (args.callback(2), args.callback(3)) else {
             return Err(Throw::Type("createDevice: callbacks".into()));
         };
-        let device = Device { on_error: v8::Global::new(scope, on_error), on_lost: v8::Global::new(scope, on_lost) };
+        let device = Device { on_error, on_lost };
         let id = with_state(|s| s.insert(Obj::Device(device)));
         ERRORS.with(|e| e.borrow_mut().devices.insert(id, DeviceErrors::default()));
         Ok(id.into())
     }
 
-    "destroyDevice" => fn destroy_device(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
+    "destroyDevice" => fn destroy_device(args) {
+        let device = args.u32(0);
         with_state(|s| {
             for obj in s.objects.values() {
                 match obj {
-                    Obj::Buffer(b) if b.device == device => b.buffer.destroy(),
+                    Obj::Buffer(b) if b.device == device && !b.lent() => b.buffer.destroy(),
                     Obj::Texture(t) if t.device == device && t.canvas.is_none() => t.texture.destroy(),
                     Obj::QuerySet(q) if q.device == device => q.set.destroy(),
                     _ => {}
@@ -608,9 +577,9 @@ natives! {
         Ok(().into())
     }
 
-    "pushErrorScope" => fn push_error_scope(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let filter = match bind::arg_string(scope, &args, 1).as_str() {
+    "pushErrorScope" => fn push_error_scope(args) {
+        let device = args.u32(0);
+        let filter = match args.string(1).as_str() {
             "validation" => Kind::Validation,
             "out-of-memory" => Kind::OutOfMemory,
             "internal" => Kind::Internal,
@@ -624,19 +593,18 @@ natives! {
         Ok(().into())
     }
 
-    "popErrorScope" => fn pop_error_scope(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
+    "popErrorScope" => fn pop_error_scope(args) {
+        let device = args.u32(0);
         let popped = ERRORS.with(|e| e.borrow_mut().devices.get_mut(&device).map(|d| (d.lost, d.scopes.pop())));
         Ok(match popped {
-            Some((true, _)) => Ret::Val(v8::null(scope).into()),
-            Some((false, Some((_, None)))) => Ret::Val(v8::null(scope).into()),
-            Some((false, Some((_, Some(error))))) => Ret::Val(crate::host::offload::json(scope, &serde_json::json!({"kind": error.kind.name(), "message": error.message}))),
-            _ => Ret::Undefined,
+            Some((true, _) | (false, Some((_, None)))) => Value::Null,
+            Some((false, Some((_, Some(error))))) => Value::Json(serde_json::json!({"kind": error.kind.name(), "message": error.message})),
+            _ => Value::Undefined,
         })
     }
 
-    "drop" => fn drop_object(scope, args) {
-        let id = bind::arg_u32(scope, &args, 0);
+    "drop" => fn drop_object(args) {
+        let id = args.u32(0);
         let obj = with_state(|s| s.objects.remove(&id));
         if matches!(obj, Some(Obj::Device(_))) {
             ERRORS.with(|e| e.borrow_mut().devices.remove(&id));
@@ -645,9 +613,9 @@ natives! {
         Ok(().into())
     }
 
-    "createBuffer" => fn create_buffer(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::BufferDesc = json(scope, &args, 1)?;
+    "createBuffer" => fn create_buffer(args) {
+        let device = args.u32(0);
+        let desc: desc::BufferDesc = json(args, 1)?;
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         let Some(usage) = wgpu::BufferUsages::from_bits(desc.usage) else {
             report(device, Kind::Validation, format!("invalid GPUBufferUsage {:#x}", desc.usage));
@@ -655,14 +623,16 @@ natives! {
         };
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: desc::label(&desc.label), size: desc.size, usage, mapped_at_creation: desc.mapped_at_creation });
         let map = if desc.mapped_at_creation { Map::Mapped { write: true, created: true, offset: 0, size: desc.size } } else { Map::Unmapped };
-        Ok(with_state(|s| s.insert(Obj::Buffer(Buffer { buffer, device, map, request: 0 }))).into())
+        Ok(with_state(|s| s.insert(Obj::Buffer(Buffer { buffer, device, map, request: 0, views: Vec::new() }))).into())
     }
 
-    "destroyBuffer" => fn destroy_buffer(scope, args) {
-        let (device, id) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
+    "destroyBuffer" => fn destroy_buffer(args) {
+        let (device, id) = (args.u32(0), args.u32(1));
         enter(device);
         with_state(|s| {
-            if let Some(Obj::Buffer(b)) = s.objects.get_mut(&id) {
+            if let Some(Obj::Buffer(b)) = s.objects.get_mut(&id)
+                && !b.lent()
+            {
                 b.buffer.destroy();
                 b.map = Map::Unmapped;
             }
@@ -670,30 +640,26 @@ natives! {
         Ok(().into())
     }
 
-    "mapAsync" => fn map_async(scope, args) {
-        let (device, id, mode) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1), bind::arg_u32(scope, &args, 2));
-        let (offset, size) = (bind::arg_u64(scope, &args, 3), bind::arg_u64(scope, &args, 4));
-        let Some((token, promise)) = promise(scope) else { return Ok(().into()) };
-        let tx = rt::current().sender();
-        let failed = |scope: &mut v8::PinScope, message: &str| {
-            settle(scope, token, Some(&format!("OperationError: {message}")));
-        };
+    "mapAsync" => fn map_async(args) {
+        let (device, id, mode) = (args.u32(0), args.u32(1), args.u32(2));
+        let (offset, size) = (u64_at(args, 3), u64_at(args, 4));
+        let (later, settle) = Later::deferred();
         let Some(gpu) = live(device)? else {
-            failed(scope, "the device is lost");
-            return Ok(Ret::Val(promise));
+            settle.ok(Value::String("OperationError: the device is lost".into()));
+            return Ok(Value::Later(later));
         };
         let problem = with_state(|s| {
-            let Some(Obj::Buffer(b)) = s.objects.get_mut(&id) else { return Some("invalid GPUBuffer".to_owned()) };
+            let Some(Obj::Buffer(b)) = s.objects.get_mut(&id) else { return Err((settle, "invalid GPUBuffer".to_owned())) };
             if b.map != Map::Unmapped {
-                return Some("the buffer is not unmapped".into());
+                return Err((settle, "the buffer is not unmapped".into()));
             }
             let write = match mode {
                 1 => false,
                 2 => true,
-                _ => return Some(format!("invalid GPUMapMode {mode}")),
+                _ => return Err((settle, format!("invalid GPUMapMode {mode}"))),
             };
             if offset % 8 != 0 || size % 4 != 0 || offset.checked_add(size).is_none_or(|end| end > b.buffer.size()) {
-                return Some(format!("map range {offset}+{size} is not inside the buffer or not aligned"));
+                return Err((settle, format!("map range {offset}+{size} is not inside the buffer or not aligned")));
             }
             b.map = Map::Pending;
             b.request += 1;
@@ -703,23 +669,23 @@ natives! {
             let mode = if write { wgpu::MapMode::Write } else { wgpu::MapMode::Read };
             b.buffer.slice(offset..offset + size).map_async(mode, move |result| {
                 let ok = result.is_ok();
-                _ = tx.send(Msg::Task(Box::new(move |scope| map_done(scope, token, id, request, ok, write, offset, size))));
+                settle.then(move || Ok(map_done(id, request, ok, write, offset, size).map_or(Value::Null, Value::from)));
                 held.release_poll();
             });
-            None
+            Ok(())
         });
-        if let Some(problem) = problem {
+        if let Err((settle, problem)) = problem {
             report(device, Kind::Validation, problem.clone());
-            failed(scope, &problem);
+            settle.ok(Value::String(format!("OperationError: {problem}")));
         }
-        Ok(Ret::Val(promise))
+        Ok(Value::Later(later))
     }
 
-    "getMappedRange" => fn get_mapped_range(scope, args) {
-        let id = bind::arg_u32(scope, &args, 0);
-        let (offset, size) = (bind::arg_u64(scope, &args, 1), bind::arg_u64(scope, &args, 2));
-        let bytes = with_state(|s| -> Result<Option<Vec<u8>>, Throw> {
-            let Some(Obj::Buffer(b)) = s.objects.get(&id) else { return Err(Throw::Error("OperationError: invalid GPUBuffer".into())) };
+    "getMappedRange" => fn get_mapped_range(args) {
+        let id = args.u32(0);
+        let (offset, size) = (u64_at(args, 1), u64_at(args, 2));
+        let store = with_state(|s| -> Result<Store, Throw> {
+            let Some(Obj::Buffer(b)) = s.objects.get_mut(&id) else { return Err(Throw::Error("OperationError: invalid GPUBuffer".into())) };
             let Map::Mapped { write, created, offset: at, size: len } = b.map else {
                 return Err(Throw::Error("OperationError: the buffer is not mapped".into()));
             };
@@ -727,86 +693,73 @@ natives! {
                 return Err(Throw::Error(format!("OperationError: range {offset}+{size} is outside the mapping")));
             }
             if created || size == 0 {
-                return Ok(None);
+                return Ok(Store::Owned(vec![0; size as usize]));
             }
             let slice = b.buffer.slice(offset..offset + size);
-            Ok(Some(if write {
-                let mut view = slice.get_mapped_range_mut().map_err(|e| Throw::Error(format!("OperationError: {e}")))?;
-                let mut range = view.slice(..);
-                let ptr = range.as_raw_ptr();
-                unsafe { std::slice::from_raw_parts(ptr.as_ptr() as *const u8, size as usize) }.to_vec()
-            } else {
-                slice.get_mapped_range().map_err(|e| Throw::Error(format!("OperationError: {e}")))?.to_vec()
-            }))
-        })?;
-        let buffer = match bytes {
-            Some(bytes) => {
-                let store = v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared();
-                v8::ArrayBuffer::with_backing_store(scope, &store)
+            if !write {
+                return Ok(Store::Owned(slice.get_mapped_range().map_err(|e| Throw::Error(format!("OperationError: {e}")))?.to_vec()));
             }
-            None => v8::ArrayBuffer::new(scope, size as usize),
-        };
-        Ok(Ret::Val(buffer.into()))
+            let mut view = slice.get_mapped_range_mut().map_err(|e| Throw::Error(format!("OperationError: {e}")))?;
+            let ptr = view.slice(..).as_raw_ptr().as_ptr().cast::<u8>();
+            let mapped: Mapped = Arc::new(std::sync::Mutex::new(Some(view)));
+            b.views.push(mapped.clone());
+            Ok(unsafe { Store::from_raw(ptr, size as usize, Box::new(mapped)) })
+        })?;
+        Ok(Value::Buffer(Bytes::new(store, BufferView::ArrayBuffer)))
     }
 
-    "unmap" => fn unmap(scope, args) {
-        let (device, id) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
+    "unmap" => fn unmap(args) {
+        let (device, id) = (args.u32(0), args.u32(1));
         enter(device);
-        let mut written: Vec<(u64, v8::Local<v8::ArrayBuffer>)> = Vec::new();
-        if let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(2)) {
-            let mut i = 0;
-            while i + 1 < list.length() {
-                let offset = list.get_index(scope, i).and_then(|v| v.number_value(scope)).unwrap_or(0.0) as u64;
-                if let Some(buffer) = list.get_index(scope, i + 1).and_then(|v| v8::Local::<v8::ArrayBuffer>::try_from(v).ok()) {
-                    written.push((offset, buffer));
-                }
-                i += 2;
+        let offsets: Vec<u64> = args.input(2).items().iter().map(|o| if let crate::host::binding::Input::Number(n) = o { *n as u64 } else { 0 }).collect();
+        let created = with_state(|s| match s.objects.get(&id) {
+            Some(Obj::Buffer(b)) => matches!(b.map, Map::Mapped { created: true, .. }),
+            _ => false,
+        });
+        for (k, offset) in offsets.iter().enumerate() {
+            if created {
+                with_state(|s| {
+                    let Some(Obj::Buffer(b)) = s.objects.get(&id) else { return };
+                    args.read(3 + k, |data| {
+                        let len = data.len() as u64;
+                        if len > 0
+                            && let Ok(mut view) = b.buffer.slice(*offset..*offset + len).get_mapped_range_mut()
+                        {
+                            view.slice(..).copy_from_slice(data);
+                        }
+                    });
+                });
             }
+            args.detach(3 + k);
         }
         with_state(|s| {
             let Some(Obj::Buffer(b)) = s.objects.get_mut(&id) else { return };
-            match b.map {
-                Map::Mapped { write, .. } => {
-                    if write {
-                        for (offset, data) in &written {
-                            let len = data.byte_length() as u64;
-                            if len == 0 {
-                                continue;
-                            }
-                            if let Ok(mut view) = b.buffer.slice(*offset..*offset + len).get_mapped_range_mut()
-                                && let Some(ptr) = data.data()
-                            {
-                                view.slice(..).copy_from_slice(unsafe { std::slice::from_raw_parts(ptr.as_ptr() as *const u8, len as usize) });
-                            }
-                        }
-                    }
-                    b.buffer.unmap();
+            for view in b.views.drain(..) {
+                if let Ok(mut view) = view.lock() {
+                    view.take();
                 }
-                Map::Pending => b.buffer.unmap(),
-                Map::Unmapped => {}
+            }
+            if b.map != Map::Unmapped {
+                b.buffer.unmap();
             }
             b.map = Map::Unmapped;
         });
-        for (_, data) in written {
-            _ = data.detach(None);
-        }
-        Ok(().into())
+        Ok(Value::Undefined)
     }
 
-    "writeBuffer" => fn write_buffer(scope, args) {
-        let (device, id, offset) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1), bind::arg_u64(scope, &args, 2));
-        let Some(gpu) = live(device)? else { return Ok(().into()) };
-        let data = args.get(3);
+    "writeBuffer" => fn write_buffer(args) {
+        let (device, id, offset) = (args.u32(0), args.u32(1), u64_at(args, 2));
+        let Some(gpu) = live(device)? else { return Ok(Value::Undefined) };
         with_state(|s| {
             let Some(b) = s.buffer(device, id) else { return };
-            bind::with_bytes(data, |bytes| gpu.queue.write_buffer(&b.buffer, offset, bytes));
+            args.read(3, |bytes| gpu.queue.write_buffer(&b.buffer, offset, bytes));
         });
-        Ok(().into())
+        Ok(Value::Undefined)
     }
 
-    "createTexture" => fn create_texture(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::TextureDesc = json(scope, &args, 1)?;
+    "createTexture" => fn create_texture(args) {
+        let device = args.u32(0);
+        let desc: desc::TextureDesc = json(args, 1)?;
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         let Some(usage) = wgpu::TextureUsages::from_bits(desc.usage) else {
             report(device, Kind::Validation, format!("invalid GPUTextureUsage {:#x}", desc.usage));
@@ -825,8 +778,8 @@ natives! {
         Ok(with_state(|s| s.insert(Obj::Texture(Texture { texture, device, canvas: None }))).into())
     }
 
-    "destroyTexture" => fn destroy_texture(scope, args) {
-        let (device, id) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
+    "destroyTexture" => fn destroy_texture(args) {
+        let (device, id) = (args.u32(0), args.u32(1));
         enter(device);
         with_state(|s| {
             match s.objects.get(&id) {
@@ -837,9 +790,9 @@ natives! {
         Ok(().into())
     }
 
-    "createView" => fn create_view(scope, args) {
-        let (device, texture) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-        let desc: desc::ViewDesc = if args.get(2).is_undefined() { desc::ViewDesc::default() } else { json(scope, &args, 2)? };
+    "createView" => fn create_view(args) {
+        let (device, texture) = (args.u32(0), args.u32(1));
+        let desc: desc::ViewDesc = if args.is_undefined(2) { desc::ViewDesc::default() } else { json(args, 2)? };
         if !enter(device) {
             return Ok(0.into());
         }
@@ -851,26 +804,26 @@ natives! {
         .into())
     }
 
-    "createSampler" => fn create_sampler(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::SamplerDesc = json(scope, &args, 1)?;
+    "createSampler" => fn create_sampler(args) {
+        let device = args.u32(0);
+        let desc: desc::SamplerDesc = json(args, 1)?;
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         let sampler = gpu.device.create_sampler(&desc.wgpu());
         Ok(with_state(|s| s.insert(Obj::Sampler(sampler))).into())
     }
 
-    "createBindGroupLayout" => fn create_bind_group_layout(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::BindGroupLayoutDesc = json(scope, &args, 1)?;
+    "createBindGroupLayout" => fn create_bind_group_layout(args) {
+        let device = args.u32(0);
+        let desc: desc::BindGroupLayoutDesc = json(args, 1)?;
         let entries = desc.entries.iter().map(desc::LayoutEntry::wgpu).collect::<Result<Vec<_>, _>>().map_err(Throw::from_message)?;
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: desc::label(&desc.label), entries: &entries });
         Ok(with_state(|s| s.insert(Obj::BindGroupLayout(layout))).into())
     }
 
-    "createPipelineLayout" => fn create_pipeline_layout(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::PipelineLayoutDesc = json(scope, &args, 1)?;
+    "createPipelineLayout" => fn create_pipeline_layout(args) {
+        let device = args.u32(0);
+        let desc: desc::PipelineLayoutDesc = json(args, 1)?;
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         Ok(with_state(|s| {
             let Some(layouts) = desc.bind_group_layouts.iter().map(|id| maybe(*id, |id| s.bind_group_layout(device, id))).collect::<Option<Vec<_>>>() else { return 0 };
@@ -880,9 +833,9 @@ natives! {
         .into())
     }
 
-    "createBindGroup" => fn create_bind_group(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::BindGroupDesc = json(scope, &args, 1)?;
+    "createBindGroup" => fn create_bind_group(args) {
+        let device = args.u32(0);
+        let desc: desc::BindGroupDesc = json(args, 1)?;
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         Ok(with_state(|s| {
             let Some(layout) = s.bind_group_layout(device, desc.layout) else { return 0 };
@@ -916,18 +869,18 @@ natives! {
         .into())
     }
 
-    "createShaderModule" => fn create_shader_module(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let code = bind::arg_string(scope, &args, 1);
-        let label = Some(bind::arg_string(scope, &args, 2));
+    "createShaderModule" => fn create_shader_module(args) {
+        let device = args.u32(0);
+        let code = args.string(1);
+        let label = Some(args.string(2));
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: desc::label(&label), source: wgpu::ShaderSource::Wgsl(code.into()) });
         let messages = pollster::block_on(module.get_compilation_info()).messages;
         Ok(with_state(|s| s.insert(Obj::Shader(Shader { module, messages }))).into())
     }
 
-    "compilationInfo" => fn compilation_info(scope, args) {
-        let id = bind::arg_u32(scope, &args, 0);
+    "compilationInfo" => fn compilation_info(args) {
+        let id = args.u32(0);
         let messages: Vec<_> = with_state(|s| match s.objects.get(&id) {
             Some(Obj::Shader(shader)) => shader
                 .messages
@@ -944,13 +897,13 @@ natives! {
                 .collect(),
             _ => Vec::new(),
         });
-        Ok(Ret::Val(crate::host::offload::json(scope, &serde_json::Value::Array(messages))))
+        Ok(Value::Json(serde_json::Value::Array(messages)))
     }
 
-    "createComputePipeline" => fn create_compute_pipeline(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::ComputePipelineDesc = json(scope, &args, 1)?;
-        let is_async = bind::arg_bool(scope, &args, 2);
+    "createComputePipeline" => fn create_compute_pipeline(args) {
+        let device = args.u32(0);
+        let desc: desc::ComputePipelineDesc = json(args, 1)?;
+        let is_async = args.bool(2);
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         let make = || {
             with_state(|s| {
@@ -969,13 +922,13 @@ natives! {
             })
             .unwrap_or(0)
         };
-        pipeline_result(scope, is_async, make)
+        pipeline_result(is_async, make)
     }
 
-    "createRenderPipeline" => fn create_render_pipeline(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::RenderPipelineDesc = json(scope, &args, 1)?;
-        let is_async = bind::arg_bool(scope, &args, 2);
+    "createRenderPipeline" => fn create_render_pipeline(args) {
+        let device = args.u32(0);
+        let desc: desc::RenderPipelineDesc = json(args, 1)?;
+        let is_async = args.bool(2);
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         let make = || {
             with_state(|s| {
@@ -1017,11 +970,11 @@ natives! {
             })
             .unwrap_or(0)
         };
-        pipeline_result(scope, is_async, make)
+        pipeline_result(is_async, make)
     }
 
-    "getBindGroupLayout" => fn get_bind_group_layout(scope, args) {
-        let (device, pipeline, index) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1), bind::arg_u32(scope, &args, 2));
+    "getBindGroupLayout" => fn get_bind_group_layout(args) {
+        let (device, pipeline, index) = (args.u32(0), args.u32(1), args.u32(2));
         if !enter(device) {
             return Ok(0.into());
         }
@@ -1039,9 +992,9 @@ natives! {
         .into())
     }
 
-    "createQuerySet" => fn create_query_set(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::QuerySetDesc = json(scope, &args, 1)?;
+    "createQuerySet" => fn create_query_set(args) {
+        let device = args.u32(0);
+        let desc: desc::QuerySetDesc = json(args, 1)?;
         let ty = match desc.kind {
             desc::QueryType::Occlusion => wgpu::QueryType::Occlusion,
             desc::QueryType::Timestamp => wgpu::QueryType::Timestamp,
@@ -1051,8 +1004,8 @@ natives! {
         Ok(with_state(|s| s.insert(Obj::QuerySet(QuerySet { set, device }))).into())
     }
 
-    "destroyQuerySet" => fn destroy_query_set(scope, args) {
-        let id = bind::arg_u32(scope, &args, 1);
+    "destroyQuerySet" => fn destroy_query_set(args) {
+        let id = args.u32(1);
         with_state(|s| {
             if let Some(Obj::QuerySet(q)) = s.objects.get(&id) {
                 q.set.destroy();
@@ -1061,17 +1014,17 @@ natives! {
         Ok(().into())
     }
 
-    "createCommandEncoder" => fn create_command_encoder(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let label = Some(bind::arg_string(scope, &args, 1));
+    "createCommandEncoder" => fn create_command_encoder(args) {
+        let device = args.u32(0);
+        let label = Some(args.string(1));
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
         let encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: desc::label(&label) });
         Ok(with_state(|s| s.insert(Obj::Encoder(Some(encoder)))).into())
     }
 
-    "copyBufferToBuffer" => fn copy_buffer_to_buffer(scope, args) {
-        let (device, encoder, source) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1), bind::arg_u32(scope, &args, 2));
-        let (source_offset, destination, destination_offset, size) = (bind::arg_u64(scope, &args, 3), bind::arg_u32(scope, &args, 4), bind::arg_u64(scope, &args, 5), bind::arg_u64(scope, &args, 6));
+    "copyBufferToBuffer" => fn copy_buffer_to_buffer(args) {
+        let (device, encoder, source) = (args.u32(0), args.u32(1), args.u32(2));
+        let (source_offset, destination, destination_offset, size) = (u64_at(args, 3), args.u32(4), u64_at(args, 5), u64_at(args, 6));
         encode(device, encoder, |s, e| {
             let (Some(src), Some(dst)) = (s.buffer(device, source), s.buffer(device, destination)) else { return };
             e.copy_buffer_to_buffer(&src.buffer, source_offset, &dst.buffer, destination_offset, size);
@@ -1079,9 +1032,9 @@ natives! {
         Ok(().into())
     }
 
-    "copyBufferToTexture" => fn copy_buffer_to_texture(scope, args) {
-        let (device, encoder) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-        let desc: desc::CopyBufferToTexture = json(scope, &args, 2)?;
+    "copyBufferToTexture" => fn copy_buffer_to_texture(args) {
+        let (device, encoder) = (args.u32(0), args.u32(1));
+        let desc: desc::CopyBufferToTexture = json(args, 2)?;
         encode(device, encoder, |s, e| {
             canvas::touch(s, e, desc.destination.texture, false);
             let (Some(src), Some(dst)) = (s.buffer(device, desc.source.buffer), s.texture(device, desc.destination.texture)) else { return };
@@ -1090,9 +1043,9 @@ natives! {
         Ok(().into())
     }
 
-    "copyTextureToBuffer" => fn copy_texture_to_buffer(scope, args) {
-        let (device, encoder) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-        let desc: desc::CopyTextureToBuffer = json(scope, &args, 2)?;
+    "copyTextureToBuffer" => fn copy_texture_to_buffer(args) {
+        let (device, encoder) = (args.u32(0), args.u32(1));
+        let desc: desc::CopyTextureToBuffer = json(args, 2)?;
         encode(device, encoder, |s, e| {
             canvas::touch(s, e, desc.source.texture, false);
             let (Some(src), Some(dst)) = (s.texture(device, desc.source.texture), s.buffer(device, desc.destination.buffer)) else { return };
@@ -1101,9 +1054,9 @@ natives! {
         Ok(().into())
     }
 
-    "copyTextureToTexture" => fn copy_texture_to_texture(scope, args) {
-        let (device, encoder) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-        let desc: desc::CopyTextureToTexture = json(scope, &args, 2)?;
+    "copyTextureToTexture" => fn copy_texture_to_texture(args) {
+        let (device, encoder) = (args.u32(0), args.u32(1));
+        let desc: desc::CopyTextureToTexture = json(args, 2)?;
         encode(device, encoder, |s, e| {
             canvas::touch(s, e, desc.source.texture, false);
             canvas::touch(s, e, desc.destination.texture, false);
@@ -1113,9 +1066,9 @@ natives! {
         Ok(().into())
     }
 
-    "clearBuffer" => fn clear_buffer(scope, args) {
-        let (device, encoder, buffer) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1), bind::arg_u32(scope, &args, 2));
-        let (offset, size) = (bind::arg_u64(scope, &args, 3), bind::arg_u64(scope, &args, 4));
+    "clearBuffer" => fn clear_buffer(args) {
+        let (device, encoder, buffer) = (args.u32(0), args.u32(1), args.u32(2));
+        let (offset, size) = (u64_at(args, 3), u64_at(args, 4));
         encode(device, encoder, |s, e| {
             let Some(b) = s.buffer(device, buffer) else { return };
             e.clear_buffer(&b.buffer, offset, Some(size));
@@ -1123,9 +1076,9 @@ natives! {
         Ok(().into())
     }
 
-    "resolveQuerySet" => fn resolve_query_set(scope, args) {
-        let (device, encoder, set) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1), bind::arg_u32(scope, &args, 2));
-        let (first, count, destination, offset) = (bind::arg_u32(scope, &args, 3), bind::arg_u32(scope, &args, 4), bind::arg_u32(scope, &args, 5), bind::arg_u64(scope, &args, 6));
+    "resolveQuerySet" => fn resolve_query_set(args) {
+        let (device, encoder, set) = (args.u32(0), args.u32(1), args.u32(2));
+        let (first, count, destination, offset) = (args.u32(3), args.u32(4), args.u32(5), u64_at(args, 6));
         encode(device, encoder, |s, e| {
             let (Some(q), Some(b)) = (s.query_set(device, set), s.buffer(device, destination)) else { return };
             e.resolve_query_set(&q.set, first..first.saturating_add(count), &b.buffer, offset);
@@ -1133,9 +1086,9 @@ natives! {
         Ok(().into())
     }
 
-    "encoderDebug" => fn encoder_debug(scope, args) {
-        let (device, encoder, op) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1), bind::arg_u32(scope, &args, 2));
-        let label = bind::arg_string(scope, &args, 3);
+    "encoderDebug" => fn encoder_debug(args) {
+        let (device, encoder, op) = (args.u32(0), args.u32(1), args.u32(2));
+        let label = args.string(3);
         encode(device, encoder, |_, e| match op {
             0 => e.push_debug_group(&label),
             1 => e.pop_debug_group(),
@@ -1144,26 +1097,30 @@ natives! {
         Ok(().into())
     }
 
-    "renderPass" => fn render_pass(scope, args) {
-        let (device, encoder) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-        let commands = pass::commands(&args, 2, bind::arg_u32(scope, &args, 3));
-        let strings = pass::strings(scope, &args, 4);
-        let (desc, at) = pass::render_desc(&commands, &strings);
-        encode(device, encoder, |s, e| pass::render(s, e, device, &desc, &commands[at..], &strings));
-        Ok(().into())
+    "renderPass" => fn render_pass(args) {
+        let (device, encoder) = (args.u32(0), args.u32(1));
+        let (length, strings) = (args.u32(3) as usize, args.strings(4).unwrap_or_default());
+        args.read_elements::<f64, _>(2, |commands| {
+            let commands = &commands[..length.min(commands.len())];
+            let (desc, at) = pass::render_desc(commands, &strings);
+            encode(device, encoder, |s, e| pass::render(s, e, device, &desc, &commands[at..], &strings));
+        });
+        Ok(Value::Undefined)
     }
 
-    "computePass" => fn compute_pass(scope, args) {
-        let (device, encoder) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-        let commands = pass::commands(&args, 2, bind::arg_u32(scope, &args, 3));
-        let strings = pass::strings(scope, &args, 4);
-        let (desc, at) = pass::compute_desc(&commands, &strings);
-        encode(device, encoder, |s, e| pass::compute(s, e, device, &desc, &commands[at..], &strings));
-        Ok(().into())
+    "computePass" => fn compute_pass(args) {
+        let (device, encoder) = (args.u32(0), args.u32(1));
+        let (length, strings) = (args.u32(3) as usize, args.strings(4).unwrap_or_default());
+        args.read_elements::<f64, _>(2, |commands| {
+            let commands = &commands[..length.min(commands.len())];
+            let (desc, at) = pass::compute_desc(commands, &strings);
+            encode(device, encoder, |s, e| pass::compute(s, e, device, &desc, &commands[at..], &strings));
+        });
+        Ok(Value::Undefined)
     }
 
-    "finishEncoder" => fn finish_encoder(scope, args) {
-        let (device, encoder) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
+    "finishEncoder" => fn finish_encoder(args) {
+        let (device, encoder) = (args.u32(0), args.u32(1));
         if !enter(device) {
             return Ok(0.into());
         }
@@ -1182,23 +1139,21 @@ natives! {
         .into())
     }
 
-    "createRenderBundle" => fn create_render_bundle(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::RenderBundleDesc = json(scope, &args, 1)?;
-        let commands = pass::commands(&args, 2, bind::arg_u32(scope, &args, 3));
-        let strings = pass::strings(scope, &args, 4);
+    "createRenderBundle" => fn create_render_bundle(args) {
+        let device = args.u32(0);
+        let desc: desc::RenderBundleDesc = json(args, 1)?;
+        let (length, strings) = (args.u32(3) as usize, args.strings(4).unwrap_or_default());
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
-        Ok(with_state(|s| pass::bundle(s, &gpu, device, &desc, &commands, &strings).map(|b| s.insert(Obj::RenderBundle(b))).unwrap_or(0)).into())
+        let made = args.read_elements::<f64, _>(2, |commands| {
+            let commands = &commands[..length.min(commands.len())];
+            with_state(|s| pass::bundle(s, &gpu, device, &desc, commands, &strings).map(|b| s.insert(Obj::RenderBundle(b))).unwrap_or(0))
+        });
+        id(made.unwrap_or(0))
     }
 
-    "submit" => fn submit(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let mut ids = Vec::new();
-        if let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(1)) {
-            for i in 0..list.length() {
-                ids.push(list.get_index(scope, i).and_then(|v| v.uint32_value(scope)).unwrap_or(0));
-            }
-        }
+    "submit" => fn submit(args) {
+        let device = args.u32(0);
+        let ids: Vec<Id> = args.input(1).items().iter().map(|v| if let crate::host::binding::Input::Number(n) = v { *n as Id } else { 0 }).collect();
         let Some(gpu) = live(device)? else { return Ok(().into()) };
         let buffers = with_state(|s| {
             let usable = ids.iter().all(|id| matches!(s.objects.get(id), Some(Obj::CommandBuffer(Some(_)))));
@@ -1221,47 +1176,45 @@ natives! {
         Ok(().into())
     }
 
-    "writeTexture" => fn write_texture(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let desc: desc::WriteTexture = json(scope, &args, 1)?;
+    "writeTexture" => fn write_texture(args) {
+        let device = args.u32(0);
+        let desc: desc::WriteTexture = json(args, 1)?;
         let Some(gpu) = live(device)? else { return Ok(().into()) };
-        let data = args.get(2);
         with_state(|s| {
             canvas::touch_now(s, &gpu, desc.destination.texture);
             let Some(t) = s.texture(device, desc.destination.texture) else { return };
-            bind::with_bytes(data, |bytes| gpu.queue.write_texture(desc.destination.wgpu(&t.texture), bytes, desc.layout.wgpu(), desc.size.into()));
+            args.read(2, |bytes| gpu.queue.write_texture(desc.destination.wgpu(&t.texture), bytes, desc.layout.wgpu(), desc.size.into()));
         });
         Ok(().into())
     }
 
-    "presented" => fn presented(_scope, _args) {
+    "presented" => fn presented(args) {
         let Some(gpu) = with_state(|s| s.gpu.clone().flatten()).filter(|gpu| !gpu.gone()) else { return Ok(().into()) };
         let frame = gpu.frame();
         gpu.queue.on_submitted_work_done(move || frame.store(true, std::sync::atomic::Ordering::Release));
         Ok(().into())
     }
 
-    "inFlight" => fn in_flight(scope, args) {
-        Ok(Ret::Num(Gpu::frames_in_flight(bind::arg_u32(scope, &args, 0) as usize) as f64))
+    "inFlight" => fn in_flight(args) {
+        Ok(Value::Number(Gpu::frames_in_flight(args.u32(0) as usize) as f64))
     }
 
-    "onSubmittedWorkDone" => fn on_submitted_work_done(scope, args) {
-        let device = bind::arg_u32(scope, &args, 0);
-        let Some((token, promise)) = promise(scope) else { return Ok(().into()) };
+    "onSubmittedWorkDone" => fn on_submitted_work_done(args) {
+        let device = args.u32(0);
         let gpu = with_state(|s| s.gpu())?;
         enter(device);
-        let tx = rt::current().sender();
+        let (later, settle) = Later::deferred();
         let held = gpu.clone();
         held.hold_poll();
         gpu.queue.on_submitted_work_done(move || {
-            _ = tx.send(Msg::Task(Box::new(move |scope| settle(scope, token, None))));
+            settle.ok(Value::Null);
             held.release_poll();
         });
-        Ok(Ret::Val(promise))
+        Ok(Value::Later(later))
     }
 }
 
-fn pipeline_result<'s>(scope: &mut v8::PinScope<'s, '_>, is_async: bool, make: impl FnOnce() -> Id) -> Out<'s> {
+fn pipeline_result(is_async: bool, make: impl FnOnce() -> Id) -> Out {
     if !is_async {
         return Ok(make().into());
     }
@@ -1269,7 +1222,7 @@ fn pipeline_result<'s>(scope: &mut v8::PinScope<'s, '_>, is_async: bool, make: i
     Ok(match error {
         Some(error) => {
             with_state(|s| s.objects.remove(&id));
-            Ret::Val(bind::string(scope, &error.message).into())
+            Value::String(error.message)
         }
         None => id.into(),
     })
@@ -1299,8 +1252,8 @@ fn encode(device: Id, encoder: Id, f: impl FnOnce(&mut State, &mut wgpu::Command
 }
 
 #[allow(clippy::too_many_arguments)]
-fn map_done(scope: &mut v8::PinScope, token: u32, id: Id, request: u32, ok: bool, write: bool, offset: u64, size: u64) {
-    let outcome = with_state(|s| {
+fn map_done(id: Id, request: u32, ok: bool, write: bool, offset: u64, size: u64) -> Option<&'static str> {
+    with_state(|s| {
         let Some(Obj::Buffer(b)) = s.objects.get_mut(&id) else { return Some("AbortError: the buffer is gone") };
         if b.map != Map::Pending || b.request != request {
             return Some("AbortError: the buffer was unmapped or destroyed before the mapping finished");
@@ -1312,6 +1265,5 @@ fn map_done(scope: &mut v8::PinScope, token: u32, id: Id, request: u32, ok: bool
             b.map = Map::Unmapped;
             Some("OperationError: the mapping failed")
         }
-    });
-    settle(scope, token, outcome);
+    })
 }

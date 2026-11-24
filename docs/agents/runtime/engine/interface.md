@@ -2,7 +2,7 @@
 
 原生能力 (`acde:` 模块、DOM、宿主接口) 写成引擎无关的原生函数表, 每个引擎只写一层适配, 把表装到自己的对象上. 接口在 `src/host/binding/`,
 不出现任何引擎的类型. 现在 V8 是正式引擎, j8 是实验特性 (见 [j8.md](j8.md)). 迁移是逐个模块做的:
-已经在接口上的是 DOM (`src/host/dom/natives.rs`)、`acde:display` (`src/host/display.rs`)、`acde:fs`、文件句柄 (`picker.rs`)、网页存储 (`storage.rs`、`idb.rs`、`caches.rs`) 和 WebGL (`webgl.rs`), 其余模块还直接写 V8 回调, 照下面的写法一个个迁.
+已经在接口上的是 DOM (`src/host/dom/natives.rs`)、`acde:display` (`src/host/display.rs`)、`acde:fs`、文件句柄 (`picker.rs`)、网页存储 (`storage.rs`、`idb.rs`、`caches.rs`)、WebGL (`webgl.rs`) 和 WebGPU (`webgpu/`), 其余模块还直接写 V8 回调, 照下面的写法一个个迁.
 
 ## 接口 (`src/host/binding/`)
 
@@ -80,6 +80,5 @@
 
 ## 还没定的 (由后续的工作项接)
 
-- 外部内存 (#4 的 WebGL / WebGPU / Audio): 零拷贝交出和接管缓冲区. 现在 `bytes` 是拷贝, `Value::Uint8` 交出所有权.
 - WebAssembly (#9): 属于引擎本身, 不经这层接口.
 - 存 JS 值的原生对象 (类实例、弱回调) 和结构化克隆: 迁到用得着的模块时再加, 先在这里写定形状.

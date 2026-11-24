@@ -318,7 +318,7 @@ export interface GpuNative {
   destroyBuffer(device: number, buffer: number): void
   mapAsync(device: number, buffer: number, mode: number, offset: number, size: number): Promise<string | null>
   getMappedRange(buffer: number, offset: number, size: number): ArrayBuffer
-  unmap(device: number, buffer: number, written: (number | ArrayBuffer)[]): void
+  unmap(device: number, buffer: number, offsets: number[], ...ranges: ArrayBuffer[]): void
   createTexture(device: number, descriptor: string): number
   destroyTexture(device: number, texture: number): void
   createView(device: number, texture: number, descriptor?: string): number

@@ -3,20 +3,6 @@ use wgpu::util::RenderEncoder;
 
 use super::{Id, Kind, State, desc, maybe, report};
 
-pub fn commands(args: &v8::FunctionCallbackArguments, i: i32, length: u32) -> Vec<f64> {
-    let Ok(array) = v8::Local::<v8::Float64Array>::try_from(args.get(i)) else { return Vec::new() };
-    let length = (length as usize).min(array.length());
-    let mut out = vec![0.0; length];
-    let bytes = unsafe { std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u8, length * 8) };
-    array.copy_contents(bytes);
-    out
-}
-
-pub fn strings(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> Vec<String> {
-    let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(i)) else { return Vec::new() };
-    (0..list.length()).map(|k| list.get_index(scope, k).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default()).collect()
-}
-
 struct Reader<'a> {
     commands: &'a [f64],
     at: usize,

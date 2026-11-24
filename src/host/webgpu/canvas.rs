@@ -5,9 +5,8 @@ use std::sync::Arc;
 use crate::gpu::wgpu;
 use crate::gpu::{Gpu, GpuImage};
 
-use super::{Id, Kind, Obj, Out, Ret, State, Texture, Throw, desc, enter, finish, json, report, with_state};
-use crate::host::bind;
-use crate::host::rt::{self, Msg};
+use super::{Id, Kind, Obj, State, Texture, Throw, desc, enter, json, report, with_state};
+use crate::host::binding::{Later, Settle, Value};
 
 const MAX_IMAGES: usize = 6;
 
@@ -233,16 +232,15 @@ pub fn touch_now(s: &mut State, gpu: &Gpu, id: Id) {
     gpu.submit([encoder.finish()]);
 }
 
-super::natives! {
-    methods = methods;
+super::natives! { pub CANVAS:
 
-    "preferredFormat" => fn preferred_format(scope, _args) {
-        Ok(Ret::Val(bind::string(scope, "rgba8unorm").into()))
+    "preferredFormat" => fn preferred_format(args) {
+        Ok("rgba8unorm".into())
     }
 
-    "configure" => fn configure(scope, args) {
-        let (node, device) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-        let config: desc::CanvasConfig = json(scope, &args, 2)?;
+    "configure" => fn configure(args) {
+        let (node, device) = (args.u32(0), args.u32(1));
+        let config: desc::CanvasConfig = json(args, 2)?;
         if !matches!(config.format, wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba16Float) {
             return Err(Throw::Type(format!("{:?} is not a canvas format (rgba8unorm, bgra8unorm, rgba16float)", config.format)));
         }
@@ -262,8 +260,8 @@ super::natives! {
         Ok(().into())
     }
 
-    "unconfigure" => fn unconfigure(scope, args) {
-        let node = bind::arg_u32(scope, &args, 0);
+    "unconfigure" => fn unconfigure(args) {
+        let node = args.u32(0);
         with_state(|s| {
             if let Some(Context { current: Some(current), .. }) = s.canvases.remove(&node) {
                 s.objects.remove(&current.id);
@@ -272,9 +270,9 @@ super::natives! {
         Ok(().into())
     }
 
-    "currentTexture" => fn current_texture(scope, args) {
-        let node = bind::arg_u32(scope, &args, 0);
-        let size = (bind::arg_u32(scope, &args, 1).max(1), bind::arg_u32(scope, &args, 2).max(1));
+    "currentTexture" => fn current_texture(args) {
+        let node = args.u32(0);
+        let size = (args.u32(1).max(1), args.u32(2).max(1));
         let id = with_state(|s| -> Result<Id, Throw> {
             let gpu = s.gpu()?;
             let id = s.id();
@@ -310,8 +308,8 @@ super::natives! {
         Ok(id.into())
     }
 
-    "present" => fn present(scope, args) {
-        let node = bind::arg_u32(scope, &args, 0);
+    "present" => fn present(args) {
+        let node = args.u32(0);
         let shown = with_state(|s| -> Result<Option<Arc<GpuImage>>, Throw> {
             let gpu = s.gpu()?;
             let Some(c) = s.canvases.get_mut(&node) else { return Ok(None) };
@@ -374,25 +372,24 @@ super::natives! {
         Ok(().into())
     }
 
-    "pixels" => fn pixels(scope, args) {
-        let read = front_pixels(bind::arg_u32(scope, &args, 0))?;
-        Ok(Ret::Val(pixels_value(scope, read)))
+    "pixels" => fn pixels(args) {
+        let read = front_pixels(args.u32(0))?;
+        Ok(pixels_value(read))
     }
 
-    "png" => fn png(scope, args) {
-        let (node, width, height) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1), bind::arg_u32(scope, &args, 2));
+    "png" => fn png(args) {
+        let (node, width, height) = (args.u32(0), args.u32(1), args.u32(2));
         let png = png_of(front_pixels(node)?, width, height);
-        Ok(Ret::Val(bind::uint8_array(scope, png).into()))
+        Ok(png.into())
     }
 
-    "pngAsync" => fn png_async(scope, args) {
-        let (node, width, height) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1), bind::arg_u32(scope, &args, 2));
-        let Some((token, promise)) = super::promise(scope) else { return Ok(().into()) };
-        let tx = rt::current().sender();
+    "pngAsync" => fn png_async(args) {
+        let (node, width, height) = (args.u32(0), args.u32(1), args.u32(2));
+        let (later, settle) = Later::deferred();
         with_state(|s| -> Result<(), Throw> {
             let gpu = s.gpu()?;
             let Some(image) = s.canvases.get(&node).and_then(|c| c.front.clone()) else {
-                encode_then_resolve(tx, token, None, (width, height), || None);
+                encode_then_resolve(settle, None, (width, height), || None);
                 return Ok(());
             };
             image.settle();
@@ -403,12 +400,12 @@ super::natives! {
             held.hold_poll();
             buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
                 let ok = result.is_ok();
-                encode_then_resolve(tx, token, Some(device), (width, height), move || if ok { read.pixels() } else { None });
+                encode_then_resolve(settle, Some(device), (width, height), move || if ok { read.pixels() } else { None });
                 held.release_poll();
             });
             Ok(())
         })?;
-        Ok(Ret::Val(promise))
+        Ok(Value::Later(later))
     }
 }
 
@@ -427,36 +424,23 @@ fn png_of(pixels: Option<(u32, u32, Vec<u8>)>, width: u32, height: u32) -> Vec<u
     crate::render::encode_png(w, h, &rgba).unwrap_or_default()
 }
 
-fn encode_then_resolve(
-    tx: std::sync::mpsc::Sender<Msg>,
-    token: u32,
-    device: Option<Id>,
-    (width, height): (u32, u32),
-    pixels: impl FnOnce() -> Option<(u32, u32, Vec<u8>)> + Send + 'static,
-) {
+fn encode_then_resolve(settle: Settle, device: Option<Id>, (width, height): (u32, u32), pixels: impl FnOnce() -> Option<(u32, u32, Vec<u8>)> + Send + 'static) {
     _ = std::thread::Builder::new().name("acde-gpu-png".into()).spawn(move || {
         let pixels = pixels();
         let failed = device.filter(|_| pixels.is_none());
         let png = png_of(pixels, width, height);
-        _ = tx.send(Msg::Task(Box::new(move |scope| {
+        settle.then(move || {
             if let Some(device) = failed {
                 report(device, Kind::Internal, "reading the canvas back failed".into());
             }
-            super::resolve(scope, token, |scope| bind::uint8_array(scope, png).into());
-        })));
+            Ok(png.into())
+        });
     });
 }
 
-fn pixels_value<'s>(scope: &mut v8::PinScope<'s, '_>, read: Option<(u32, u32, Vec<u8>)>) -> v8::Local<'s, v8::Value> {
-    let Some((width, height, rgba)) = read else { return v8::null(scope).into() };
-    let obj = v8::Object::new(scope);
-    let w = v8::Number::new(scope, f64::from(width));
-    bind::set(scope, obj, "width", w.into());
-    let h = v8::Number::new(scope, f64::from(height));
-    bind::set(scope, obj, "height", h.into());
-    let rgba = bind::uint8_array(scope, rgba);
-    bind::set(scope, obj, "rgba", rgba.into());
-    obj.into()
+fn pixels_value(read: Option<(u32, u32, Vec<u8>)>) -> Value {
+    let Some((width, height, rgba)) = read else { return Value::Null };
+    Value::Object(vec![("width", width.into()), ("height", height.into()), ("rgba", rgba.into())])
 }
 
 struct Readback {
