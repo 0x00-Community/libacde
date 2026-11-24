@@ -2,82 +2,62 @@ use std::cell::RefCell;
 
 use crate::runtime::{NetCall, Networks};
 
-use crate::host::{bind, offload};
+use crate::host::bind;
+use crate::host::binding::{Error, ErrorKind, Later, Value};
+
+const NOT_GIVEN: &str = "acde.network: not given to this web";
 
 thread_local! {
     static NETWORKS: RefCell<Option<Networks>> = const { RefCell::new(None) };
 }
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, networks: Networks) {
-    NETWORKS.with(|n| *n.borrow_mut() = Some(networks));
+    adopt(networks);
     let network = v8::Object::new(scope);
-    crate::methods!(scope, network,
-        "state" => state,
-        "networks" => networks_of,
-        "connect" => connect,
-        "activate" => activate,
-        "disconnect" => disconnect,
-        "setWifiEnabled" => set_wifi_enabled,
-        "watch" => watch,
-    );
+    crate::host::binding::v8::install(scope, network, NETWORK);
     bind::set(scope, natives, "network", network.into());
 }
 
-fn networks(scope: &mut v8::PinScope) -> Option<Networks> {
-    let networks = NETWORKS.with(|n| n.borrow().clone());
-    if networks.is_none() {
-        bind::throw_error(scope, "acde.network: not given to this web");
+pub(crate) fn adopt(networks: Networks) {
+    NETWORKS.with(|n| *n.borrow_mut() = Some(networks));
+}
+
+#[cfg(feature = "engine-j8")]
+pub fn clear() {
+    let networks = NETWORKS.with(|n| n.borrow_mut().take());
+    drop(networks);
+}
+
+fn networks() -> Result<Networks, Error> {
+    NETWORKS.with(|n| n.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, NOT_GIVEN))
+}
+
+fn send(call: NetCall) -> Result<Value, Error> {
+    let networks = networks()?;
+    Ok(Value::Later(Later::new("acde-network", move || networks.call(call).map(Value::json_or_undefined).map_err(Error::reply))))
+}
+
+crate::host::binding::natives! { pub(crate) NETWORK:
+    "state" => fn state(args) { send(NetCall::State) }
+    "networks" => fn networks_of(args) { send(NetCall::Networks { scan: args.bool(0) }) }
+    "connect" => fn connect(args) {
+        let ssid = args.string(0);
+        let password = if args.given(1) { Some(args.string(1)) } else { None };
+        send(NetCall::Connect { ssid, password })
     }
-    networks
-}
-
-fn send(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, call: NetCall) {
-    let Some(networks) = networks(scope) else { return };
-    offload::run(scope, rv, "acde-network", move || networks.call(call), offload::settle_json::<true>);
-}
-
-fn state(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    send(scope, &mut rv, NetCall::State);
-}
-
-fn networks_of(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let scan = bind::arg_bool(scope, &args, 0);
-    send(scope, &mut rv, NetCall::Networks { scan });
-}
-
-fn connect(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let ssid = bind::arg_string(scope, &args, 0);
-    let password = (!args.get(1).is_null_or_undefined()).then(|| bind::arg_string(scope, &args, 1));
-    send(scope, &mut rv, NetCall::Connect { ssid, password });
-}
-
-fn activate(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let iface = bind::arg_string(scope, &args, 0);
-    send(scope, &mut rv, NetCall::Activate { iface });
-}
-
-fn disconnect(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let iface = bind::arg_string(scope, &args, 0);
-    send(scope, &mut rv, NetCall::Disconnect { iface });
-}
-
-fn set_wifi_enabled(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let on = bind::arg_bool(scope, &args, 0);
-    send(scope, &mut rv, NetCall::SetWifiEnabled { on });
-}
-
-fn watch(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
-        return bind::throw_type_error(scope, "acde.network.watch: the callback is not a function");
-    };
-    let Some(networks) = networks(scope) else { return };
-    let sink = offload::json_sink(scope, callback);
-    let started = std::thread::Builder::new().name("acde-network".into()).spawn(move || {
-        if let Err(e) = networks.listen(sink) {
-            log::warn!("acde.network.watch: {e}");
-        }
-    });
-    if let Err(e) = started {
-        bind::throw_error(scope, &format!("acde.network.watch: {e}"));
+    "activate" => fn activate(args) { send(NetCall::Activate { iface: args.string(0) }) }
+    "disconnect" => fn disconnect(args) { send(NetCall::Disconnect { iface: args.string(0) }) }
+    "setWifiEnabled" => fn set_wifi_enabled(args) { send(NetCall::SetWifiEnabled { on: args.bool(0) }) }
+    "watch" => fn watch(args) {
+        let Some(callback) = args.callback(0) else {
+            return Err(Error::new(ErrorKind::Type, "acde.network.watch: the callback is not a function"));
+        };
+        let networks = networks()?;
+        let started = std::thread::Builder::new().name("acde-network".into()).spawn(move || {
+            if let Err(e) = networks.listen(move |state| callback.call(vec![Value::Json(state)])) {
+                log::warn!("acde.network.watch: {e}");
+            }
+        });
+        started.map(|_| Value::Undefined).map_err(|e| Error::new(ErrorKind::Error, format!("acde.network.watch: {e}")))
     }
 }
