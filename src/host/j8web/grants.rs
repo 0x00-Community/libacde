@@ -51,6 +51,11 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::network::adopt(networks);
         add(a, natives, "network", crate::host::network::NETWORK);
     }
+    #[cfg(target_os = "linux")]
+    if let Some(office) = grants.office {
+        crate::host::office::adopt(office);
+        add(a, natives, "office", crate::host::office::OFFICE);
+    }
 }
 
 pub(super) fn clear() {
@@ -67,4 +72,6 @@ pub(super) fn clear() {
     crate::host::input::clear();
     #[cfg(target_os = "linux")]
     crate::host::network::clear();
+    #[cfg(target_os = "linux")]
+    crate::host::office::clear();
 }
