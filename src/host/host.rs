@@ -98,37 +98,45 @@ fn report_error(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _
 }
 
 fn print(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let level = bind::arg_f64(scope, &args, 0) as i32;
+    let level = print_level(bind::arg_f64(scope, &args, 0) as i32);
     let text = bind::arg_string(scope, &args, 1);
-    let level = match level {
+    log::log!(target: "js", level, "{text}");
+}
+
+pub(crate) fn print_level(level: i32) -> log::Level {
+    match level {
         1 => log::Level::Warn,
         2 => log::Level::Error,
         3 => log::Level::Debug,
         _ => log::Level::Info,
-    };
-    log::log!(target: "js", level, "{text}");
-}
-
-fn level(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments) -> Option<log::Level> {
-    match bind::arg_f64(scope, args, 0) as usize {
-        1 => Some(log::Level::Error),
-        2 => Some(log::Level::Warn),
-        3 => Some(log::Level::Info),
-        4 => Some(log::Level::Debug),
-        5 => Some(log::Level::Trace),
-        _ => None,
     }
 }
 
+pub(crate) fn log_level(level: f64) -> Option<log::Level> {
+    let level = match level as usize {
+        1 => log::Level::Error,
+        2 => log::Level::Warn,
+        3 => log::Level::Info,
+        4 => log::Level::Debug,
+        5 => log::Level::Trace,
+        _ => return None,
+    };
+    Some(level).filter(|l| *l <= log::max_level())
+}
+
+fn level(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments) -> Option<log::Level> {
+    log_level(bind::arg_f64(scope, args, 0))
+}
+
 fn log(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let Some(level) = level(scope, &args).filter(|l| *l <= log::max_level()) else { return };
+    let Some(level) = level(scope, &args) else { return };
     let target = bind::arg_string(scope, &args, 1);
     let text = bind::arg_string(scope, &args, 2);
     log::log!(target: &target, level, "{text}");
 }
 
 fn log_enabled(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let enabled = level(scope, &args).filter(|l| *l <= log::max_level()).is_some_and(|level| {
+    let enabled = level(scope, &args).is_some_and(|level| {
         let target = bind::arg_string(scope, &args, 1);
         log::log_enabled!(target: &target, level)
     });
@@ -232,16 +240,20 @@ fn encode_utf8(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mu
 fn parse_url(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
     let input = bind::arg_string(scope, &args, 0);
     let base = args.get(1);
-    let parsed = match base.is_null_or_undefined() {
-        true => url::Url::parse(&input),
-        false => {
-            let base = base.to_rust_string_lossy(scope);
-            url::Url::parse(&base).and_then(|base| base.join(&input))
-        }
-    };
-    let Ok(url) = parsed else {
+    let base = (!base.is_null_or_undefined()).then(|| base.to_rust_string_lossy(scope));
+    let Some(fields) = url_fields(&input, base.as_deref()) else {
         return rv.set_null();
     };
+    let fields: Vec<(&str, v8::Local<v8::Value>)> = fields.iter().map(|(name, value)| (*name, bind::string(scope, value).into())).collect();
+    rv.set(bind::object(scope, &fields).into());
+}
+
+pub(crate) fn url_fields(input: &str, base: Option<&str>) -> Option<[(&'static str, String); 11]> {
+    let url = match base {
+        None => url::Url::parse(input),
+        Some(base) => url::Url::parse(base).and_then(|base| base.join(input)),
+    }
+    .ok()?;
     let port = url.port().map(|p| p.to_string()).unwrap_or_default();
     let host = match url.port() {
         Some(port) => format!("{}:{port}", url.host_str().unwrap_or("")),
@@ -249,7 +261,7 @@ fn parse_url(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut 
     };
     let search = url.query().filter(|q| !q.is_empty()).map(|q| format!("?{q}")).unwrap_or_default();
     let hash = url.fragment().filter(|f| !f.is_empty()).map(|f| format!("#{f}")).unwrap_or_default();
-    let fields = [
+    Some([
         ("href", url.as_str().to_owned()),
         ("origin", url.origin().ascii_serialization()),
         ("protocol", format!("{}:", url.scheme())),
@@ -261,9 +273,7 @@ fn parse_url(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut 
         ("pathname", url.path().to_owned()),
         ("search", search),
         ("hash", hash),
-    ];
-    let fields: Vec<(&str, v8::Local<v8::Value>)> = fields.iter().map(|(name, value)| (*name, bind::string(scope, value).into())).collect();
-    rv.set(bind::object(scope, &fields).into());
+    ])
 }
 
 struct Clone;
@@ -441,13 +451,16 @@ fn random_bytes(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _
 }
 
 fn random_uuid(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    rv.set(bind::string(scope, &uuid_v4()).into());
+}
+
+pub(crate) fn uuid_v4() -> String {
     let mut b = [0u8; 16];
     _ = getrandom::fill(&mut b);
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
     let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    let uuid = format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32]);
-    rv.set(bind::string(scope, &uuid).into());
+    format!("{}-{}-{}-{}-{}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
 }
 
 fn queue_microtask(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
