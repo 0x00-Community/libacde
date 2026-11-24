@@ -1,5 +1,5 @@
 import { install, installBackendTransport } from '@acde/dom'
-import type { BackendTransport, DomNative, HostNative, StorageNative } from '@acde/dom'
+import type { BackendTransport, DomNative, HostNative, StorageNative, WebglNative } from '@acde/dom'
 import type { WebInit } from '../contract'
 import { Frame } from '../frame'
 import { Host } from '../host'
@@ -60,6 +60,7 @@ interface J8Tasks {
 
 interface J8Natives extends ModuleNatives {
   readonly storage?: StorageNative
+  readonly webgl?: WebglNative
   readonly host: J8Host
   readonly tasks: J8Tasks
   readonly dom: DomNative
@@ -211,6 +212,7 @@ async function boot(n: J8Natives): Promise<void> {
     ...init.navigator,
     ...(init.screen && { screen: init.screen }),
     ...(n.storage && { storage: n.storage }),
+    ...(n.webgl && { webgl: n.webgl }),
   }
   const page = install(globalThis, dom, host, options)
   tasks.ended = () => page.endTask()

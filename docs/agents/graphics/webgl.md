@@ -6,7 +6,7 @@ WebGL 1 和 2 在每个 OS 上都有 (Windows 没验过), 是 wgpu 上的一台 
   对象包装和扩展对象; 状态、校验和 GL 错误都在 acde-webgl 的 `Context` (Rust, 不依赖 V8, 能单测); src/host `webgl.rs` 把它绑成 `natives.webgl`
   (每个 canvas 一个 `Context`, 调用的第一个参数是上下文编号). `getError` 同步, 所以每个调用自己校验; 会失败的 wgpu 调用 (建纹理 / 渲染缓冲 /
   绘制缓冲 / 管线 / 绑定组、提交) 都在错误范围 (`Context::scoped`) 里, 失败时报 GL 错误 (`OUT_OF_MEMORY` / `INVALID_OPERATION`) 并记日志.
-- **绑定**: `natives.webgl` 是引擎接口上的一张表 (`WEBGL`, 见 [../runtime/engine/interface.md](../runtime/engine/interface.md)). V8 页面在 `web.rs` 里装它.
+- **绑定**: `natives.webgl` 是引擎接口上的一张表 (`WEBGL`, 见 [../runtime/engine/interface.md](../runtime/engine/interface.md)), V8 页面 (`web.rs`) 和 j8 页面 (`j8web/grants.rs`) 装同一张.
   缓冲参数 (`bufferData`、`bufferSubData`、`texImage`、`clearBuffer`、uniform 数据) 借用页面的数组, 不拷贝; `readPixels`、`getBufferSubData` 直接写进页面给的数组;
   浮点和整数参数作 `Float32Array` / `Int32Array` / `Uint32Array` 返回. 上下文已丢失或不存在时返回 null, 原生代码 panic 时记日志并返回 undefined.
 - **交画面和丢失**: 绘制缓冲提交完成后 (GPU 那边回调) 经 `Post` 回页面线程交给 canvas. 设备丢失时经 `onLost` 的回调回到页面线程, 先把所有上下文标成丢失,

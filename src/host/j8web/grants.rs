@@ -79,9 +79,11 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::terminal::adopt(terminals);
         add(a, natives, "terminal", crate::host::terminal::TERMINAL);
     }
+    add(a, natives, "webgl", crate::host::webgl::WEBGL);
 }
 
 pub(super) fn clear() {
+    crate::host::webgl::clear();
     crate::host::backend::clear();
     crate::host::idb::clear();
     crate::host::caches::clear();
