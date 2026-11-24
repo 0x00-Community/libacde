@@ -102,6 +102,20 @@ impl Drop for Shared {
 }
 
 #[derive(Clone)]
+pub(crate) struct Post(Arc<dyn Fn(Job) -> bool + Send + Sync>);
+
+impl Post {
+    pub(crate) fn new(send: impl Fn(Job) -> bool + Send + Sync + 'static) -> Self {
+        Self(Arc::new(send))
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn post(&self, job: impl FnOnce() + Send + 'static) -> bool {
+        (self.0)(Box::new(job))
+    }
+}
+
+#[derive(Clone)]
 pub(crate) struct Callback(Arc<Shared>);
 
 impl Callback {

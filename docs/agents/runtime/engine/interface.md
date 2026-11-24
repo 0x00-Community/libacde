@@ -36,6 +36,9 @@
   页面结束时剩下的随 `binding::v8::clear()` 一起清掉. JS 函数总是在页面线程上释放.
 - 原生函数里不碰引擎, 也不碰 JS 值; 要页面线程上的状态 (文档、各模块的 `STATE`) 用线程局部量, 和以前一样.
 
+- `Post` (页面线程投递口): `args.post()` 在同步调用里拿到, 可以克隆、交给别的线程; `post(|| …)` 把一段不调 JS 的 Rust 代码排到页面线程上跑
+  (比如 GPU 提交完成后回页面线程更新 DOM 的画布), 返回页面是否还在. V8 走事件循环的发送端, j8 走任务队列 (和 `Callback` 同一个队列, 先后照投的顺序).
+  要调 JS 函数的用 `Callback` (`call_with` 的 `make` 同样在页面线程上跑, 可以先改状态再给参数).
 - 常量 (原生对象上的数据属性, 比如 `natives.audio` 的 `sampleRate`、`videoTypes`): 模块给一个返回 `Values` (`Vec<(&str, Value)>`) 的函数,
   V8 的 `install` 在装表之后调 `binding::v8::set_values(scope, object, values)`, j8 的授予里调 `dom::set_values(a, object, values)`. 值在装的时候算一次.
 

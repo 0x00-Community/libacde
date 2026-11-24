@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use j8::Glue;
 use j8::frame::{Error as JsError, Scope, ScopeGlobal, Value as JsValue, ValueBrand};
 
-use crate::host::binding::{After, Callback, Delivery};
+use crate::host::binding::{After, Callback, Delivery, Post};
 
 #[derive(Default)]
 struct Queue {
@@ -99,18 +99,37 @@ fn delivered() {
     }
 }
 
+fn enqueue(shared: &Shared, token: u32, delivery: Delivery) -> bool {
+    let mut queue = shared.lock();
+    if queue.closed {
+        return false;
+    }
+    queue.calls.push_back((token, delivery));
+    queue.wake();
+    true
+}
+
+pub(super) fn post() -> Post {
+    let shared = shared();
+    Post::new(move |job| {
+        enqueue(
+            &shared,
+            u32::MAX,
+            Delivery {
+                make: Box::new(move || {
+                    job();
+                    None
+                }),
+                after: None,
+            },
+        )
+    })
+}
+
 pub(super) fn callback<'s>(a: &mut Scope<'s, '_>, function: JsValue<'s>) -> Callback {
     let token = FUNCTIONS.with(|f| f.borrow_mut().add(a.global(function)));
     let (shared, alive) = (shared(), shared());
-    let call = move |delivery| {
-        let mut queue = shared.lock();
-        if queue.closed {
-            return false;
-        }
-        queue.calls.push_back((token, delivery));
-        queue.wake();
-        true
-    };
+    let call = move |delivery| enqueue(&shared, token, delivery);
     let release = move || {
         let entry = FUNCTIONS.with(|f| f.borrow_mut().remove(&token));
         drop(entry);

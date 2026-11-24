@@ -1,7 +1,7 @@
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 
-use super::{Args, Buffer, Callback, DEPTH, Delivery, Done, Error, ErrorKind, Input, Later, Native, Runner, Store, Table, Value, View};
+use super::{Args, Buffer, Callback, DEPTH, Delivery, Done, Error, ErrorKind, Input, Later, Native, Post, Runner, Store, Table, Value, View};
 
 struct V8Args<'a, 's, 'i> {
     scope: &'a mut v8::PinScope<'s, 'i>,
@@ -100,6 +100,11 @@ impl Args for V8Args<'_, '_, '_> {
     fn detach(&mut self, i: usize) -> bool {
         let buffer = v8::Local::<v8::ArrayBuffer>::try_from(self.args.get(Self::index(i))).ok().filter(|b| b.is_detachable());
         buffer.is_some_and(|buffer| buffer.detach(None) == Some(true))
+    }
+
+    fn post(&mut self) -> Post {
+        let tx = rt::current().sender();
+        Post::new(move |job| tx.send(Msg::Task(Box::new(move |_| job()))).is_ok())
     }
 
     fn callback(&mut self, i: usize) -> Option<Callback> {

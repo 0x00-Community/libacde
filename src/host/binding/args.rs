@@ -24,6 +24,8 @@ pub(crate) trait Args {
 
     fn callback(&mut self, i: usize) -> Option<super::Callback>;
 
+    fn post(&mut self) -> super::Post;
+
     fn with_bytes(&mut self, i: usize, f: &mut dyn FnMut(&[u8])) -> bool;
 
     fn with_bytes_mut(&mut self, i: usize, f: &mut dyn FnMut(&mut [u8])) -> bool;

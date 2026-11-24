@@ -119,6 +119,10 @@ impl Args for J8Args<'_, '_, '_> {
         self.take(i).is_some()
     }
 
+    fn post(&mut self) -> crate::host::binding::Post {
+        super::tasks::post()
+    }
+
     fn callback(&mut self, i: usize) -> Option<Callback> {
         let value = self.at(i);
         self.a.is_callable(value).then(|| super::tasks::callback(self.a, value))
