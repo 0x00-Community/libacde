@@ -1,0 +1,54 @@
+mod dom;
+mod modules;
+mod natives;
+mod spawn;
+mod surface;
+
+use std::cell::RefCell;
+use std::num::NonZeroUsize;
+
+pub(crate) use spawn::spawn_web;
+
+pub(crate) struct Start {
+    pub name: String,
+    pub init: String,
+    pub token: u64,
+    pub app: Option<String>,
+    pub platform: crate::host::platform::Shared,
+}
+
+thread_local! {
+    static START: RefCell<Option<Start>> = const { RefCell::new(None) };
+}
+
+fn with_start<R>(f: impl FnOnce(&Start) -> R) -> Option<R> {
+    START.with(|s| s.borrow().as_ref().map(f))
+}
+
+j8::runtime! {
+    J8Web {
+        natives: [dom::DomNatives, natives::HostNatives, surface::SurfaceNatives],
+    }
+}
+
+pub(crate) fn run(start: Start) -> Result<(), String> {
+    let platform = J8Web::platform(modules::WebPlatform::default());
+    j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+        let rt = J8Web::runtime(set, j8::executor::Executor::default()).map_err(|e| format!("j8: {e}"))?;
+        rt.enter(move |_| START.with(|s| *s.borrow_mut() = Some(start)));
+        let source = crate::host::bundle::source(crate::host::bundle::J8_URL).unwrap_or_default();
+        let ran = rt.eval_module(&source, crate::host::bundle::J8_URL).and_then(|_| rt.run_until_idle());
+        let ended = match ran {
+            Ok(()) => Ok(()),
+            Err(j8::frame::Error::Exception | j8::frame::Error::Parked(_)) => Err(format!("j8: uncaught {}", rt.exception_text())),
+            Err(e) => Err(format!("j8: {e}")),
+        };
+        rt.enter(|_| {
+            surface::clear();
+            dom::clear();
+            modules::clear();
+            START.with(|s| s.borrow_mut().take());
+        });
+        ended
+    })
+}

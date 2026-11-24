@@ -25,6 +25,8 @@ mod host;
 mod idb;
 mod input;
 mod inspector;
+#[cfg(feature = "engine-j8")]
+mod j8web;
 mod languages;
 mod modules;
 mod napi;

@@ -535,6 +535,10 @@ pub fn close_office(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, _: v
 }
 
 pub fn spawn_web(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    #[cfg(feature = "engine-j8")]
+    if crate::host::j8web::spawn_web(scope, &args, &mut rv) {
+        return;
+    }
     let name = bind::arg_string(scope, &args, 0);
     let Some(init) = crate::host::host::serialize_value(scope, args.get(1)) else { return };
     let heap_mb = bind::arg_f64(scope, &args, 2);

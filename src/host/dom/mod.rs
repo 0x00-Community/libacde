@@ -60,6 +60,11 @@ fn asset_file(url: &str) -> Option<PathBuf> {
     ASSETS.with(|a| a.borrow().file(url, false))
 }
 
+#[cfg(feature = "engine-j8")]
+pub(crate) fn read_asset_in(resources: &[crate::render::Resource], url: &str) -> Option<Vec<u8>> {
+    std::fs::read(Assets(resources.to_vec()).file(url, false)?).ok()
+}
+
 pub fn read_asset(url: &str) -> Option<Vec<u8>> {
     std::fs::read(asset_file(url)?).ok()
 }

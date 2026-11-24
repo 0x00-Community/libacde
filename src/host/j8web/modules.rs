@@ -1,0 +1,81 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use j8::frame::{Platform, Pool, Task};
+use j8::platform::DefaultPlatform;
+
+#[derive(Default)]
+struct Sources {
+    resources: Vec<crate::render::Resource>,
+    inline: HashMap<String, String>,
+}
+
+static SOURCES: Mutex<Option<Sources>> = Mutex::new(None);
+
+fn with_sources<R>(f: impl FnOnce(&mut Sources) -> R) -> R {
+    let mut sources = SOURCES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(sources.get_or_insert_with(Sources::default))
+}
+
+pub(super) fn set_resources(resources: Vec<crate::render::Resource>) {
+    with_sources(|s| s.resources = resources);
+}
+
+pub(super) fn define(url: String, source: String) {
+    with_sources(|s| s.inline.insert(url, source));
+}
+
+pub(super) fn clear() {
+    let mut sources = SOURCES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    sources.take();
+}
+
+fn resolve(referrer: &str, specifier: &str) -> Option<url::Url> {
+    url::Url::parse(specifier).ok().or_else(|| url::Url::parse(referrer).ok()?.join(specifier).ok())
+}
+
+fn source(url: &url::Url) -> Option<String> {
+    let key = url.as_str();
+    with_sources(|s| {
+        s.inline.get(key).cloned().or_else(|| crate::host::dom::read_asset_in(&s.resources, key).map(|b| String::from_utf8_lossy(&b).into_owned()))
+    })
+}
+
+#[derive(Default)]
+pub(super) struct WebPlatform {
+    inner: DefaultPlatform,
+}
+
+impl Pool for WebPlatform {
+    fn threads(&self) -> usize {
+        self.inner.threads()
+    }
+
+    fn run(&self, jobs: Vec<Task<'_>>) {
+        self.inner.run(jobs);
+    }
+}
+
+impl Platform for WebPlatform {
+    fn now(&self) -> Duration {
+        self.inner.now()
+    }
+
+    fn wall_clock(&self) -> Duration {
+        self.inner.wall_clock()
+    }
+
+    fn load_module(&self, referrer: &str, specifier: &str) -> Option<(String, String)> {
+        let url = resolve(referrer, specifier)?;
+        let text = source(&url).or_else(|| {
+            log::warn!(target: "js", "j8: module {url} (from {referrer}) is not a file of this app");
+            None
+        })?;
+        Some((url.into(), text))
+    }
+
+    fn print(&self, line: &str) {
+        log::info!(target: "js", "{line}");
+    }
+}

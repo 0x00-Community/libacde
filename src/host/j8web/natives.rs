@@ -1,0 +1,140 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use j8::frame::{Error, ErrorKind, Scope};
+use j8::{Bytes, Json};
+
+#[derive(serde::Deserialize)]
+struct Resource {
+    prefix: String,
+    #[serde(default)]
+    dirs: Vec<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct Look {
+    #[serde(default)]
+    resources: Vec<Resource>,
+    #[serde(default)]
+    dark: bool,
+}
+
+thread_local! {
+    static STARTED: (Instant, f64) = (Instant::now(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0));
+}
+
+struct Sleep {
+    ms: f64,
+    done: Option<Receiver<()>>,
+}
+
+impl Future for Sleep {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.done.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (waker, ms) = (cx.waker().clone(), self.ms);
+            let spawned = std::thread::Builder::new().name("acde-j8-timer".into()).spawn(move || {
+                std::thread::sleep(Duration::from_secs_f64(ms.max(0.0) / 1000.0));
+                _ = tx.send(());
+                waker.wake();
+            });
+            if spawned.is_err() {
+                return Poll::Ready(());
+            }
+            self.done = Some(rx);
+        }
+        match self.done.as_ref().map(Receiver::try_recv) {
+            Some(Err(TryRecvError::Empty)) => Poll::Pending,
+            _ => Poll::Ready(()),
+        }
+    }
+}
+
+pub(super) struct HostNatives;
+
+#[j8::object("host")]
+impl HostNatives {
+    fn init<'scope>(a: &mut Scope<'scope, '_>) -> Result<Json<serde_json::Value>, Error> {
+        let init = super::with_start(|start| serde_json::from_str(&start.init)).ok_or_else(|| a.throw(ErrorKind::Error, "init: no start"))?;
+        init.map(Json).map_err(|e| a.throw(ErrorKind::Error, &format!("init: {e}")))
+    }
+
+    fn create_document<'scope>(a: &mut Scope<'scope, '_>, width: f64, height: f64, scale: f64, look: Json<Look>) -> Result<(), Error> {
+        let resources = look.0.resources.into_iter().map(|r| crate::render::Resource { prefix: r.prefix, dirs: r.dirs }).collect();
+        super::dom::create(width.max(1.0) as u32, height.max(1.0) as u32, scale as f32, resources, look.0.dark).map_err(|e| a.throw(ErrorKind::Error, &e))
+    }
+
+    fn now() -> f64 {
+        STARTED.with(|(start, _)| start.elapsed().as_secs_f64() * 1000.0)
+    }
+
+    fn time_origin() -> f64 {
+        STARTED.with(|(_, wall)| *wall)
+    }
+
+    fn clock() -> f64 {
+        crate::log::now_ms()
+    }
+
+    async fn sleep(ms: f64) {
+        Sleep { ms: if ms.is_finite() { ms } else { 0.0 }, done: None }.await;
+    }
+
+    fn print(level: f64, text: String) {
+        log::log!(target: "js", crate::host::host::print_level(level as i32), "{text}");
+    }
+
+    fn log(level: f64, target: String, text: String) {
+        if let Some(level) = crate::host::host::log_level(level) {
+            log::log!(target: &target, level, "{text}");
+        }
+    }
+
+    fn log_enabled(level: f64, target: String) -> bool {
+        crate::host::host::log_level(level).is_some_and(|level| log::log_enabled!(target: &target, level))
+    }
+
+    fn read_asset(url: String) -> Option<Bytes> {
+        crate::host::dom::read_asset(&url).map(Bytes)
+    }
+
+    fn parse_url(input: String, base: Option<String>) -> Json<serde_json::Value> {
+        let fields = crate::host::host::url_fields(&input, base.as_deref());
+        Json(
+            fields.map_or(serde_json::Value::Null, |fields| {
+                fields.into_iter().map(|(name, value)| (name.to_owned(), serde_json::Value::String(value))).collect()
+            }),
+        )
+    }
+
+    fn encode_utf8(text: String) -> Bytes {
+        Bytes(text.into_bytes())
+    }
+
+    fn decode<'scope>(a: &mut Scope<'scope, '_>, bytes: Bytes, label: String, fatal: bool, ignore_bom: bool) -> Result<String, Error> {
+        match crate::host::encoding::decode_once(&label, &bytes.0, fatal, ignore_bom) {
+            Some(Some(text)) => Ok(text),
+            Some(None) => Err(a.throw(ErrorKind::Type, "The encoded data was not valid")),
+            None => Err(a.throw(ErrorKind::Range, &format!("The encoding label provided ('{label}') is invalid"))),
+        }
+    }
+
+    fn random(len: f64) -> Bytes {
+        let mut bytes = vec![0u8; if len.is_finite() && len > 0.0 { len as usize } else { 0 }];
+        _ = getrandom::fill(&mut bytes);
+        Bytes(bytes)
+    }
+
+    fn module_source(url: String, source: String) {
+        super::modules::define(url, source);
+    }
+
+    fn random_uuid() -> String {
+        crate::host::host::uuid_v4()
+    }
+}
