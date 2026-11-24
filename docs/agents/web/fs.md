@@ -148,7 +148,7 @@ handler 收 SDK `FsWatchEvent {root, path, changes}`, 每项 `FsChange {type, pa
 - `list(root, path, hidden)` → `{root, path, entries, truncated, skipped?}`: `hidden` 默认 false, 不列隐藏项 (点开头的名字, Windows 另加隐藏或系统属性, 之前默认列出), 给 true 才列; 先排好 (文件夹在前, 区域排序规则) 再截到 5000 条 (`truncated`);
   名字不是合法 UTF-8 (Windows UTF-16) 的项跳过, `skipped` 是个数 (没有时不出现); 目录句柄的列出同样跳过这些名字.
 - `download(root, path)` → `{name, contentType, data: Uint8Array}`: runtime 只回名字和内容 (`FsReply::File`), `contentType` 由 web 侧 `fsmodule.ts` `FsModule.typed`
-  (`worker.ts` 把 `natives.fs` 包上它再交出去) 按名字从 `FileTypes.system().byName` 取, 和 `File.type` 同一个库 (见 `docs/agents/web/default-apps.md`「默认应用」的「文件的类型」:
+  (`modules/index.ts` 的 `nativeModules` 把 `natives.fs` 包上它再交出去) 按名字从 `FileTypes.system().byName` 取, 和 `File.type` 同一个库 (见 `docs/agents/web/default-apps.md`「默认应用」的「文件的类型」:
   `.md` 是 `text/markdown`); 系统不认识的名字是 `application/octet-stream`.
 - `stat(root, path)` → `FinderEntry & {path}` (lstat; 普通文件多带 `version`; 悬空的链接也照样报告是链接, 不是 404).
 - `readText` → `{text, modifiedMs, size, version}` (最多 64 MiB, BOM 原样留), `readBytes` → `{data: Uint8Array, modifiedMs, size, version}`.

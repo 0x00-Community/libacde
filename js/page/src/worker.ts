@@ -2,12 +2,10 @@ import { Notices } from './notices'
 import { install, installBackendTransport, linePort, observe } from '@acde/dom'
 import type { AudioNative, BackendTransport, CaptureNative, DeviceNative, DomNative, GpuNative, HostNative, StorageNative, WebglNative, WorkersNative } from '@acde/dom'
 import type { ServiceShape, WebInit } from './contract'
-import { BluetoothModule, type BluetoothNatives } from './bluetooth'
-import { DevicesModule, type DevicesNatives } from './devices'
 import { Frame } from './frame'
-import { WatchFeed, Watched, type WatchNatives } from './watched'
-import { checkedModule, SystemWatch, type SystemSource } from './sysmodules'
-import { FsModule, type FsWatchNatives } from './fsmodule'
+import { WatchFeed } from './watched'
+import { nativeModules, type ModuleNatives } from './modules/index'
+import { FsModule } from './fsmodule'
 import { Host } from './host'
 import type { ImeEvent, NativeIme } from './ime'
 import type { NativeSurface } from './native'
@@ -34,17 +32,15 @@ import type { Approval } from './broker/access/approval/permissions'
 import type { CapabilityStatus } from '@acde/api/manifest'
 import type { PinOptions } from '@acde/api'
 import { Rpc } from './rpc'
-import { OfficePage } from './office'
 import { readFileSync, readTextOr } from './sys/fs'
 import { bindNatives, type Natives } from './sys/natives'
 import { process } from './sys/process'
 import { StartupTimeline } from './timeline'
 import { WebAppPage } from './webapp'
-import { HostStrings } from './language'
 import { LaunchPort } from './launchport'
 import { SourceMaps } from './devlog'
 
-interface WebNatives extends Natives {
+interface WebNatives extends Natives, ModuleNatives {
   readonly host: HostNative & {
     onTaskEnd(fn: () => void): void
     setReporter(fn: (error: unknown, promise?: Promise<unknown>) => void): void
@@ -70,17 +66,6 @@ interface WebNatives extends Natives {
   readonly device?: DeviceNative
   readonly storage?: StorageNative
   readonly backend?: Omit<BackendTransport, 'port'>
-  readonly fs?: Parameters<typeof FsModule.typed>[0]
-  readonly terminal?: object
-  readonly network?: object
-  readonly system?: object
-  readonly bluetooth?: BluetoothNatives
-  readonly sound?: WatchNatives
-  readonly devices?: DevicesNatives
-  readonly power?: WatchNatives
-  readonly input?: WatchNatives
-  readonly display?: WatchNatives
-  readonly office?: object
   readonly picker?: FolderPicker
 }
 
@@ -325,66 +310,14 @@ export default async function boot(natives: WebNatives): Promise<void> {
     }
   }
   if (bridge.value['desktop']) bridge.value['desktop'] = { ...(bridge.value['desktop'] as object), ...Frame.desktop(surface) }
-  if (natives.fs) {
-    const typed = FsModule.typed(natives.fs)
-    const roots = (handler: unknown) => {
-      if (typeof handler !== 'function') throw new TypeError('acde:fs on: the handler is not a function')
-      return fsRoots.on('roots', handler as (detail: unknown) => void)
-    }
-    const on = (type: string, handler: unknown) => {
-      if (type !== 'roots') throw new TypeError(`acde:fs has no ${String(type)} event (roots)`)
-      return roots(handler)
-    }
-    const listed = async () => HostStrings.roots(await (typed as unknown as { roots(): Promise<unknown> }).roots(), language)
-    const revoke = async (root: string) => void (await rpc.call('page', 'unlend', [String(root)]))
-    const fsNatives = natives.fs as unknown as FsWatchNatives
-    const watch = (root: unknown, path: unknown, handler: unknown) => FsModule.watch(fsNatives, root, path, handler, (error) => Log.write(Level.Warn, 'acde_host', `acde:fs watch: ${(error as Error)?.message ?? String(error)}`))
-    const module: Record<string, unknown> = { ...typed, roots: listed, on, revoke, watch }
-    delete module['unwatch']
-    bridge.value['fs'] = module
-  }
-  if (natives.terminal) bridge.value['terminal'] = natives.terminal
-  const checked = (name: string, value: object) => {
-    bridge.value[name] = checkedModule(name, value)
-  }
-  if (natives.network) {
-    const network = natives.network as WatchNatives & Record<string, unknown>
-    checked('network', { ...Watched.module('network', network), watch: network.watch })
-  }
-  if (natives.system) {
-    type Setters = Record<'setHostname' | 'setTimezone' | 'setNtp', (value: unknown) => Promise<unknown>>
-    const system = natives.system as SystemSource & Setters & Record<string, unknown>
-    const watch = new SystemWatch(system)
-    checked('system', {
-      ...system,
-      setHostname: (name: unknown) => watch.after(system.setHostname(name)),
-      setTimezone: (zone: unknown) => watch.after(system.setTimezone(zone)),
-      setNtp: (on: unknown) => watch.after(system.setNtp(on)),
-      on: (type: string, handler: unknown) => watch.on(type, handler),
-    })
-  }
-  if (natives.bluetooth) checked('bluetooth', BluetoothModule.wrap(natives.bluetooth))
-  if (natives.sound) checked('audio', Watched.module('audio', natives.sound))
-  if (natives.devices) checked('devices', DevicesModule.wrap(natives.devices))
-  if (natives.power) checked('power', Watched.typed('power', managerPower.feed(natives.power), ['changed', 'prompt', 'critical']))
-  if (natives.input) checked('input', Watched.module('input', natives.input))
-  if (natives.display) checked('display', Watched.module('display', natives.display))
-  if (natives.office) {
-    const editorPage = async (setup: { api: string; config: unknown }, theme: 'light' | 'dark') => OfficePage.write(setup, theme)
-    const office = natives.office as { state(...args: unknown[]): Promise<unknown>; openLent(name: string): Promise<unknown> }
-    const state = (root?: unknown, ...rest: unknown[]) => {
-      if (root === undefined || root === null || typeof root === 'string') return office.state(root, ...rest)
-      const name = calls.lentFile(root)
-      if (name === null) return Promise.reject(new TypeError('acde:office state: not a file handle this page was given (picked, dropped or handed to it)'))
-      return office.openLent(name)
-    }
-    const labelled = async (...args: Parameters<typeof state>) => {
-      const result = (await state(...args)) as { roots?: unknown } | null
-      return result && typeof result === 'object' && 'roots' in result ? { ...result, roots: HostStrings.roots(result.roots, language) } : result
-    }
-    const { openLent: _openLent, ...exposed } = natives.office as Record<string, unknown>
-    bridge.value['office'] = { ...exposed, state: labelled, editorPage }
-  }
+  const modules = nativeModules(natives, {
+    language: () => language,
+    power: managerPower,
+    roots: fsRoots,
+    unlend: async (root) => void (await rpc.call('page', 'unlend', [root])),
+    lentFile: (handle) => calls.lentFile(handle),
+  })
+  Object.assign(bridge.value, modules)
   bridge.define(host)
   const app = self ? new WebAppPage(page, rpc, init.name) : null
   if (init.kind === 'desktop') WebAppPage.reloadable(page, rpc, init.name)

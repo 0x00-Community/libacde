@@ -3,10 +3,13 @@ import type { DomNative, HostNative } from '@acde/dom'
 import type { WebInit } from '../contract'
 import { Frame } from '../frame'
 import { Host } from '../host'
+import { nativeModules, type ModuleNatives } from '../modules/index'
+import { Notices } from '../notices'
 import type { NativeSurface, RawShellEvent } from '../native'
 import { PageSource } from '../page'
 import type { WindowList } from '../remote'
 import { bindNatives, type Natives } from '../sys/natives'
+import { WatchFeed } from '../watched'
 
 interface J8Host {
   init(): WebInit
@@ -55,7 +58,7 @@ interface J8Tasks {
   close(): void
 }
 
-interface J8Natives {
+interface J8Natives extends ModuleNatives {
   readonly host: J8Host
   readonly tasks: J8Tasks
   readonly dom: DomNative
@@ -111,7 +114,7 @@ function unsupported(what: string): never {
   throw new Error(`${what} is not available on j8 yet`)
 }
 
-function hostOf(n: J8Host, tasks: Tasks): HostNative {
+function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>): HostNative {
   return {
     now: () => n.now(),
     timeOrigin: () => n.timeOrigin(),
@@ -127,7 +130,9 @@ function hostOf(n: J8Host, tasks: Tasks): HostNative {
     logEnabled: (level, target) => n.logEnabled(level, target),
     clock: () => n.clock(),
     importModule: (url) => import(url),
-    defineModule: () => {},
+    defineModule: (url, exports) => {
+      modules[url] = exports
+    },
     refuseModule: () => {},
     runModule: (source, url) => {
       n.moduleSource(url, source)
@@ -188,7 +193,9 @@ const windows = { notices: { emit: () => {} }, deliver: () => {} } as unknown as
 
 async function boot(n: J8Natives): Promise<void> {
   const tasks = new Tasks(n.tasks)
-  const host = hostOf(n.host, tasks)
+  const modules: Record<string, object> = {}
+  Object.assign(n, { modules })
+  const host = hostOf(n.host, tasks, modules)
   bindNatives({ host } as unknown as Natives)
   const init = n.host.init()
   Host.label = init.name
@@ -199,6 +206,14 @@ async function boot(n: J8Natives): Promise<void> {
   const options = { url: init.url ?? `${PageSource.ORIGIN}/`, ...init.languages, ...init.navigator, ...(init.screen && { screen: init.screen }) }
   const page = install(globalThis, dom, host, options)
   tasks.ended = () => page.endTask()
+  const given = nativeModules(n, {
+    language: () => init.languages?.language,
+    power: new WatchFeed(),
+    roots: new Notices(),
+    unlend: () => Promise.reject(new Error('acde:fs revoke is not available on j8 yet')),
+    lentFile: () => null,
+  })
+  for (const [name, value] of Object.entries(given)) host.defineModule(`acde:${name}`, { [name]: value, default: value })
   void tasks.run((error) => host.reportError(error))
   const web = new Host(page, dom, init.scale, undefined, windows)
   const entry = init.app?.entry ?? '/'

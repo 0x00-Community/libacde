@@ -42,6 +42,20 @@ fn source(url: &url::Url) -> Option<String> {
     })
 }
 
+fn acde(url: &str, name: &str) -> Option<(String, String)> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || name.starts_with(|c: char| c.is_ascii_digit()) {
+        log::warn!(target: "js", "j8: {url} is not a module name");
+        return None;
+    }
+    let key = serde_json::to_string(url).ok()?;
+    let refused = serde_json::to_string(&format!("libacde: '{url}' is not given to this page (the capabilities in its manifest)")).ok()?;
+    let native = j8::NATIVE;
+    let source = format!(
+        "const e = globalThis.{native}.modules?.[{key}];\nif (!e) throw new TypeError({refused});\nexport default e.default;\nexport const {name} = e.{name};\n"
+    );
+    Some((url.to_owned(), source))
+}
+
 #[derive(Default)]
 pub(super) struct WebPlatform {
     inner: DefaultPlatform,
@@ -67,6 +81,9 @@ impl Platform for WebPlatform {
     }
 
     fn load_module(&self, referrer: &str, specifier: &str) -> Option<(String, String)> {
+        if let Some(name) = specifier.strip_prefix("acde:") {
+            return acde(specifier, name);
+        }
         let url = resolve(referrer, specifier)?;
         let text = source(&url).or_else(|| {
             log::warn!(target: "js", "j8: module {url} (from {referrer}) is not a file of this app");
