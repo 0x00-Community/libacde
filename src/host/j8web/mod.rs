@@ -41,6 +41,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
         rt.enter(move |a| {
             let mut start = start;
             let grants = start.grants.take();
+            crate::host::rt::name_page(Some(start.name.clone()));
             START.with(|s| *s.borrow_mut() = Some(start));
             if let Some(grants) = grants {
                 grants::install(a, grants);
@@ -60,6 +61,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
             tasks::clear();
             grants::clear();
             START.with(|s| s.borrow_mut().take());
+            crate::host::rt::name_page(None);
         });
         ended
     })
