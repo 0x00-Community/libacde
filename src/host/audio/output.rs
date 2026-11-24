@@ -10,12 +10,11 @@ use pipewire as pw;
 use pw::spa;
 
 use super::mixer::{Cmd, Mixer, RATE};
-use crate::host::rt::Msg;
 
 pub const IDLE: Duration = Duration::from_secs(3);
 
 pub enum Ctl {
-    Open { web: u64, name: String, notify: mpsc::Sender<Msg> },
+    Open { web: u64, name: String, notify: super::Notify },
     Cmd(u64, Cmd),
     Close(u64),
     Idle(u64),
@@ -73,7 +72,7 @@ fn start() -> Option<Sender> {
 
 pub struct Web<O> {
     pub mixer: Arc<Mutex<Mixer>>,
-    pub notify: mpsc::Sender<Msg>,
+    pub notify: super::Notify,
     pub name: String,
     out: Option<O>,
 }
@@ -82,10 +81,10 @@ pub fn lock(mixer: &Mutex<Mixer>) -> MutexGuard<'_, Mixer> {
     mixer.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn deliver(mixer: &mut Mixer, notify: &mpsc::Sender<Msg>) {
+pub fn deliver(mixer: &mut Mixer, notify: &super::Notify) {
     let notes = mixer.take_notes();
     if !notes.is_empty() {
-        _ = notify.send(Msg::Task(Box::new(move |scope| super::deliver(scope, notes))));
+        notify.send(notes);
     }
 }
 
@@ -170,7 +169,7 @@ struct PwStream {
 #[cfg(target_os = "linux")]
 struct Process {
     mixer: Arc<Mutex<Mixer>>,
-    notify: mpsc::Sender<Msg>,
+    notify: super::Notify,
     ctl: pw::channel::Sender<Ctl>,
     scratch: Vec<f32>,
     idle: Idle,

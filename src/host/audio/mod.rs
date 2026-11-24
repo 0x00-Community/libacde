@@ -19,10 +19,11 @@ mod wave;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-use crate::host::bind::{self, arg_bool, arg_f64, arg_u32};
+use crate::host::bind::{self, arg_bool, arg_u32};
+use crate::host::binding::{Args, Callback, Error, ErrorKind, Value};
 use crate::host::{offload, rt};
 use budget::{Budget, MAX_SAMPLES, Ticket};
 use convolver::Convolver;
@@ -47,7 +48,7 @@ struct Video {
 #[derive(Default)]
 struct State {
     web: u64,
-    callback: Option<v8::Global<v8::Function>>,
+    notify: Notify,
     clocks: HashMap<u32, Arc<Clock>>,
     nodes: HashMap<u32, Arc<Shared>>,
     buffers: HashMap<u32, Arc<AudioData>>,
@@ -138,7 +139,8 @@ fn web() -> Option<u64> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let web = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = rt::web_name();
-    if !output::send(Ctl::Open { web, name, notify: rt::current().sender() }) {
+    let notify = with_state(|s| s.notify.clone());
+    if !output::send(Ctl::Open { web, name, notify }) {
         return None;
     }
     with_state(|s| s.web = web);
@@ -163,53 +165,19 @@ pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
         types.set_index(scope, i as u32, kind.into());
     }
     bind::set(scope, audio, "videoTypes", types.into());
+    crate::host::binding::v8::install(scope, audio, AUDIO);
     crate::methods!(scope, audio,
-        "onEvent" => on_event,
-        "createContext" => create_context,
-        "createOfflineContext" => create_offline_context,
-        "setFilterType" => set_filter_type,
-        "setDelayMax" => set_delay_max,
         "setCurve" => set_curve,
-        "setOversample" => set_oversample,
-        "setImpulse" => set_impulse,
-        "reduction" => reduction,
+        "createPeriodicWave" => create_periodic_wave,
+        "automateCurve" => automate_curve,
         "biquadResponse" => biquad_response,
         "analyse" => analyse,
         "startRendering" => start_rendering,
-        "setRunning" => set_running,
-        "closeContext" => close_context,
-        "time" => time,
-        "createNode" => create_node,
-        "connect" => connect,
-        "disconnect" => disconnect,
-        "automate" => automate,
-        "automateCurve" => automate_curve,
-        "paramValue" => param_value,
-        "setWave" => set_wave,
-        "createPeriodicWave" => create_periodic_wave,
-        "setPeriodicWave" => set_periodic_wave,
-        "releasePeriodicWave" => release_periodic_wave,
-        "setLoop" => set_loop,
-        "setPanner" => set_panner,
-        "setBuffer" => set_buffer,
-        "start" => start,
-        "stop" => stop,
-        "release" => release,
         "decode" => decode,
         "createBuffer" => create_buffer,
         "channelData" => channel_data,
-        "releaseBuffer" => release_buffer,
         "openMedia" => open_media,
-        "media" => media,
-        "mediaTime" => media_time,
-        "closeMedia" => close_media,
         "openVideo" => open_video,
-        "present" => present,
-        "videoSize" => video_size,
-        "clearVideo" => clear_video,
-        "openStream" => open_stream,
-        "streamEnabled" => stream_enabled,
-        "streamNode" => stream_node,
     );
     bind::set(scope, natives, "audio", audio.into());
 }
@@ -223,137 +191,362 @@ pub fn clear() {
     drop(state);
 }
 
-fn deliver(scope: &mut v8::PinScope, notes: Vec<Note>) {
-    let Some(callback) = with_state(|s| s.callback.clone()) else { return };
-    let callback = v8::Local::new(scope, callback);
-    for note in notes {
-        let (kind, id) = match note {
-            Note::Ended(id) => (0, id),
-            Note::MediaEnded(id) => (1, id),
-        };
-        let kind = v8::Integer::new(scope, kind).into();
-        let id = v8::Integer::new_from_unsigned(scope, id).into();
-        bind::call(scope, callback, &[kind, id]);
+#[derive(Clone, Default)]
+pub struct Notify(Arc<Mutex<Option<Callback>>>);
+
+impl Notify {
+    pub fn send(&self, notes: Vec<Note>) {
+        let Some(callback) = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() else { return };
+        for note in notes {
+            let (kind, id) = match note {
+                Note::Ended(id) => (0, id),
+                Note::MediaEnded(id) => (1, id),
+            };
+            callback.call(vec![Value::from(kind), Value::from(id)]);
+        }
+    }
+
+    fn set(&self, callback: Callback) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(callback);
     }
 }
 
-fn int(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> i32 {
-    let n = bind::arg_f64(scope, args, i);
+fn int(args: &mut dyn Args, i: usize) -> i32 {
+    let n = args.f64(i);
     if n.is_finite() { n as i32 } else { -1 }
 }
 
-fn finite(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> f64 {
-    let n = bind::arg_f64(scope, args, i);
+fn finite(args: &mut dyn Args, i: usize) -> f64 {
+    let n = args.f64(i);
     if n.is_finite() { n } else { 0.0 }
 }
 
-macro_rules! senders {
-    ($($name:ident($s:ident, $a:ident) => $cmd:expr;)*) => {$(
-        fn $name($s: &mut v8::PinScope, $a: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-            send($cmd);
-        }
-    )*};
+fn sent(cmd: Cmd) -> Result<Value, Error> {
+    send(cmd);
+    Ok(Value::Undefined)
 }
 
-senders! {
-    set_running(s, a) => Cmd::Running { ctx: arg_u32(s, &a, 0), running: arg_bool(s, &a, 1) };
-    close_context(s, a) => {
-        let ctx = arg_u32(s, &a, 0);
-        with_state(|state| state.clocks.remove(&ctx));
-        Cmd::CloseContext { ctx }
-    };
-    connect(s, a) => Cmd::Connect { from: arg_u32(s, &a, 0), to: arg_u32(s, &a, 1), param: int(s, &a, 2) };
-    disconnect(s, a) => Cmd::Disconnect { from: arg_u32(s, &a, 0), to: int(s, &a, 1) as i64, param: int(s, &a, 2) };
-    set_periodic_wave(s, a) => {
-        let (node, wave) = (arg_u32(s, &a, 0), arg_u32(s, &a, 1));
-        match with_state(|state| state.waves.get(&wave).cloned()) {
-            Some(wave) => Cmd::Node { node, op: NodeOp::Periodic(wave) },
-            None => return,
+fn no_output() -> Error {
+    Error::new(ErrorKind::Error, "NotSupportedError: no audio output")
+}
+
+crate::host::binding::natives! { pub(crate) AUDIO:
+    "onEvent" => fn on_event(args) {
+        let Some(callback) = args.callback(0) else { return Err(Error::new(ErrorKind::Type, "audio.onEvent: not a function")) };
+        with_state(|s| s.notify.set(callback));
+        Ok(Value::Undefined)
+    }
+    "createContext" => fn create_context(args) {
+        let (ctx, dest) = (args.u32(0), args.u32(1));
+        if web().is_none() {
+            return Err(no_output());
         }
-    };
-    set_loop(s, a) => Cmd::Node { node: arg_u32(s, &a, 0), op: NodeOp::Loop { looping: arg_bool(s, &a, 1), start: finite(s, &a, 2), end: finite(s, &a, 3) } };
-    set_panner(s, a) => Cmd::Node {
-        node: arg_u32(s, &a, 0),
-        op: NodeOp::Panner(spatial::PannerConfig {
-            hrtf: arg_bool(s, &a, 1),
-            distance: spatial::DistanceModel::from_code(arg_u32(s, &a, 2)),
-            ref_distance: finite(s, &a, 3),
-            max_distance: finite(s, &a, 4),
-            rolloff: finite(s, &a, 5),
-            cone_inner: finite(s, &a, 6),
-            cone_outer: finite(s, &a, 7),
-            cone_outer_gain: finite(s, &a, 8),
-        }),
-    };
-    set_buffer(s, a) => {
-        let (node, buffer) = (arg_u32(s, &a, 0), arg_u32(s, &a, 1));
-        Cmd::Node { node, op: NodeOp::Buffer(with_state(|state| state.buffers.get(&buffer).cloned())) }
-    };
-    start(s, a) => {
-        let (node, when, offset, duration) = (arg_u32(s, &a, 0), arg_f64(s, &a, 1), finite(s, &a, 2), arg_f64(s, &a, 3));
-        Cmd::Node { node, op: NodeOp::Start { when, offset, duration: (duration >= 0.0).then_some(duration) } }
-    };
-    stop(s, a) => Cmd::Node { node: arg_u32(s, &a, 0), op: NodeOp::Stop(arg_f64(s, &a, 1)) };
-    set_filter_type(s, a) => Cmd::Node { node: arg_u32(s, &a, 0), op: NodeOp::Filter(biquad::FilterType::from_code(arg_u32(s, &a, 1))) };
-    set_curve(s, a) => Cmd::Node { node: arg_u32(s, &a, 0), op: NodeOp::Curve(floats(a.get(1)).map(Into::into)) };
-    set_oversample(s, a) => Cmd::Node { node: arg_u32(s, &a, 0), op: NodeOp::Oversample(shaper::Oversample::from_code(arg_u32(s, &a, 1))) };
-    release(s, a) => {
-        let node = arg_u32(s, &a, 0);
+        let clock = Arc::new(Clock::new());
+        with_state(|s| s.clocks.insert(ctx, clock.clone()));
+        sent(Cmd::CreateContext { ctx, dest, clock, rate: RATE })
+    }
+    "createOfflineContext" => fn create_offline_context(args) {
+        let (ctx, dest) = (args.u32(0), args.u32(1));
+        let channels = args.u32(2) as usize;
+        let length = args.f64(3);
+        let rate = args.f64(4);
+        if !(1..=2).contains(&channels) || !(length >= 1.0 && length * channels as f64 <= MAX_SAMPLES as f64) || !(3000.0..=768_000.0).contains(&rate) {
+            return Err(Error::new(ErrorKind::Type, "audio.createOfflineContext: bad channels, length or sample rate"));
+        }
+        let clock = Arc::new(Clock::offline(rate));
+        with_state(|s| {
+            s.clocks.insert(ctx, clock.clone());
+            s.offline_contexts.insert(ctx, Offline { channels, length: length as usize });
+            s.offline_nodes.insert(dest, ctx);
+            s.offline.apply(Cmd::CreateContext { ctx, dest, clock, rate });
+        });
+        Ok(Value::Undefined)
+    }
+    "setFilterType" => fn set_filter_type(args) {
+        sent(Cmd::Node { node: args.u32(0), op: NodeOp::Filter(biquad::FilterType::from_code(args.u32(1))) })
+    }
+    "setDelayMax" => fn set_delay_max(args) {
+        let (node, seconds, rate) = (args.u32(0), finite(args, 1), finite(args, 2));
+        let budget = with_state(|s| s.budget.clone());
+        let delay = (seconds <= 180.0).then(|| Delay::new(seconds, rate, &budget)).flatten();
+        let made = delay.is_some();
+        if let Some(delay) = delay {
+            send(Cmd::Node { node, op: NodeOp::Delay(Box::new(delay)) });
+        }
+        Ok(made.into())
+    }
+    "setOversample" => fn set_oversample(args) {
+        sent(Cmd::Node { node: args.u32(0), op: NodeOp::Oversample(shaper::Oversample::from_code(args.u32(1))) })
+    }
+    "setImpulse" => fn set_impulse(args) {
+        let (node, buffer, normalize) = (args.u32(0), args.u32(1), args.bool(2));
+        let Some(response) = with_state(|s| s.buffers.get(&buffer).cloned()) else {
+            send(Cmd::Node { node, op: NodeOp::Impulse(None) });
+            return Ok(true.into());
+        };
+        let budget = with_state(|s| s.budget.clone());
+        let convolver = Convolver::new(&response, normalize, &budget);
+        let fits = convolver.is_some() || response.len() == 0;
+        if fits {
+            send(Cmd::Node { node, op: NodeOp::Impulse(convolver.map(Box::new)) });
+        }
+        Ok(fits.into())
+    }
+    "reduction" => fn reduction(args) {
+        let node = args.u32(0);
+        Ok(f64::from(with_state(|s| s.nodes.get(&node).map_or(0.0, |n| n.reduction()))).into())
+    }
+    "setRunning" => fn set_running(args) { sent(Cmd::Running { ctx: args.u32(0), running: args.bool(1) }) }
+    "closeContext" => fn close_context(args) {
+        let ctx = args.u32(0);
+        with_state(|state| state.clocks.remove(&ctx));
+        sent(Cmd::CloseContext { ctx })
+    }
+    "time" => fn time(args) {
+        let ctx = args.u32(0);
+        Ok(with_state(|s| s.clocks.get(&ctx).map_or(0.0, |c| c.seconds())).into())
+    }
+    "createNode" => fn create_node(args) {
+        let (ctx, node) = (args.u32(0), args.u32(1));
+        let Some(kind) = Kind::from_code(args.u32(2)) else { return Err(Error::new(ErrorKind::Type, "audio.createNode: unknown kind")) };
+        let shared = Arc::new(Shared::new(kind));
+        with_state(|s| s.nodes.insert(node, shared.clone()));
+        sent(Cmd::CreateNode { ctx, node, kind, shared })
+    }
+    "connect" => fn connect(args) {
+        let (from, to) = (args.u32(0), args.u32(1));
+        sent(Cmd::Connect { from, to, param: int(args, 2) })
+    }
+    "disconnect" => fn disconnect(args) {
+        let from = args.u32(0);
+        let to = int(args, 1) as i64;
+        sent(Cmd::Disconnect { from, to, param: int(args, 2) })
+    }
+    "automate" => fn automate(args) {
+        let (node, param, code) = (args.u32(0), args.u32(1) as usize, args.u32(2));
+        let value = args.f64(3) as f32;
+        let at = args.f64(4);
+        let extra = args.f64(5);
+        let op = match code {
+            0 => ParamOp::Value(value),
+            1 => ParamOp::SetAt(value, at),
+            2 => ParamOp::Linear(value, at),
+            3 => ParamOp::Exponential(value, at),
+            4 => ParamOp::Target(value, at, extra),
+            5 => ParamOp::Cancel(at),
+            6 => ParamOp::CancelAndHold(at),
+            _ => return Err(Error::new(ErrorKind::Type, "audio.automate: unknown op")),
+        };
+        sent(Cmd::Node { node, op: NodeOp::Param(param, op) })
+    }
+    "paramValue" => fn param_value(args) {
+        let (node, param) = (args.u32(0), args.u32(1) as usize);
+        Ok(f64::from(with_state(|s| s.nodes.get(&node).map_or(0.0, |n| n.param(param)))).into())
+    }
+    "setWave" => fn set_wave(args) {
+        let (node, wave, rate) = (args.u32(0), Wave::from_code(args.u32(1)), finite(args, 2));
+        let key = (wave, rate.to_bits());
+        let cached = with_state(|s| s.basic.get(&key).and_then(Weak::upgrade));
+        let wave = cached.or_else(|| {
+            let budget = with_state(|s| s.budget.clone());
+            let built = Arc::new(PeriodicWave::basic(wave, rate, &budget)?);
+            with_state(|s| {
+                s.basic.retain(|_, w| w.strong_count() > 0);
+                s.basic.insert(key, Arc::downgrade(&built));
+            });
+            Some(built)
+        });
+        let made = wave.is_some();
+        if let Some(wave) = wave {
+            send(Cmd::Node { node, op: NodeOp::Periodic(wave) });
+        }
+        Ok(made.into())
+    }
+    "setPeriodicWave" => fn set_periodic_wave(args) {
+        let (node, wave) = (args.u32(0), args.u32(1));
+        match with_state(|state| state.waves.get(&wave).cloned()) {
+            Some(wave) => sent(Cmd::Node { node, op: NodeOp::Periodic(wave) }),
+            None => Ok(Value::Undefined),
+        }
+    }
+    "releasePeriodicWave" => fn release_periodic_wave(args) {
+        let id = args.u32(0);
+        with_state(|s| s.waves.remove(&id));
+        Ok(Value::Undefined)
+    }
+    "setLoop" => fn set_loop(args) {
+        let node = args.u32(0);
+        let looping = args.bool(1);
+        let (start, end) = (finite(args, 2), finite(args, 3));
+        sent(Cmd::Node { node, op: NodeOp::Loop { looping, start, end } })
+    }
+    "setPanner" => fn set_panner(args) {
+        let node = args.u32(0);
+        let hrtf = args.bool(1);
+        let distance = spatial::DistanceModel::from_code(args.u32(2));
+        let [ref_distance, max_distance, rolloff, cone_inner, cone_outer, cone_outer_gain] = [3, 4, 5, 6, 7, 8].map(|i| finite(args, i));
+        let config = spatial::PannerConfig { hrtf, distance, ref_distance, max_distance, rolloff, cone_inner, cone_outer, cone_outer_gain };
+        sent(Cmd::Node { node, op: NodeOp::Panner(config) })
+    }
+    "setBuffer" => fn set_buffer(args) {
+        let (node, buffer) = (args.u32(0), args.u32(1));
+        sent(Cmd::Node { node, op: NodeOp::Buffer(with_state(|state| state.buffers.get(&buffer).cloned())) })
+    }
+    "start" => fn start(args) {
+        let (node, when, offset, duration) = (args.u32(0), args.f64(1), finite(args, 2), args.f64(3));
+        sent(Cmd::Node { node, op: NodeOp::Start { when, offset, duration: (duration >= 0.0).then_some(duration) } })
+    }
+    "stop" => fn stop(args) {
+        let node = args.u32(0);
+        sent(Cmd::Node { node, op: NodeOp::Stop(args.f64(1)) })
+    }
+    "release" => fn release(args) {
+        let node = args.u32(0);
         with_state(|state| {
             state.nodes.remove(&node);
             state.spectra.remove(&node);
         });
-        Cmd::Node { node, op: NodeOp::Release }
-    };
-    close_media(s, a) => {
-        let media = arg_u32(s, &a, 0);
+        sent(Cmd::Node { node, op: NodeOp::Release })
+    }
+    "releaseBuffer" => fn release_buffer(args) {
+        let buffer = args.u32(0);
+        with_state(|s| s.buffers.remove(&buffer));
+        Ok(Value::Undefined)
+    }
+    "media" => fn media(args) {
+        let (media, code) = (args.u32(0), args.u32(1));
+        let value = finite(args, 2);
+        let op = match code {
+            0 => MediaOp::Play,
+            1 => MediaOp::Pause,
+            2 => MediaOp::Seek(value),
+            3 => MediaOp::Volume(value as f32),
+            4 => MediaOp::Loop(value != 0.0),
+            5 => MediaOp::Rate(value),
+            _ => return Err(Error::new(ErrorKind::Type, "audio.media: unknown op")),
+        };
+        if let MediaOp::Seek(seconds) = op {
+            with_state(|s| {
+                if let Some(t) = s.media.get(&media) {
+                    t.store(seconds.to_bits(), Ordering::Release);
+                }
+            });
+        }
+        sent(Cmd::Media { media, op })
+    }
+    "mediaTime" => fn media_time(args) {
+        let media = args.u32(0);
+        Ok(with_state(|s| s.media.get(&media).map_or(0.0, |t| f64::from_bits(t.load(Ordering::Acquire)))).into())
+    }
+    "closeMedia" => fn close_media(args) {
+        let media = args.u32(0);
         with_state(|state| {
             state.media.remove(&media);
             state.videos.remove(&media);
         });
-        Cmd::CloseMedia { media }
-    };
+        sent(Cmd::CloseMedia { media })
+    }
+    "present" => fn present(args) {
+        let media = args.u32(0);
+        Ok(match shown(media) {
+            Some(true) => 2,
+            Some(false) => 1,
+            None => 0,
+        }
+        .into())
+    }
+    "videoSize" => fn video_size(args) {
+        let media = args.u32(0);
+        let (width, height) = with_state(|s| s.videos.get(&media).and_then(|v| v.picture.size)).unwrap_or((0, 0));
+        Ok(Value::Array(vec![width.into(), height.into()]))
+    }
+    "clearVideo" => fn clear_video(args) {
+        Picture::new(args.u32(0), None).clear();
+        Ok(Value::Undefined)
+    }
+    "openStream" => fn open_stream(args) {
+        let (media, node) = (args.u32(0), args.u32(1));
+        let (video, audio) = (crate::host::capture::source(args.u32(2)), crate::host::capture::source(args.u32(3)));
+        let Some(web) = web() else { return Err(no_output()) };
+        let time = Arc::new(AtomicU64::new(0f64.to_bits()));
+        with_state(|s| s.media.insert(media, time.clone()));
+        let has_audio = audio.is_some();
+        output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(live::LiveSound::new(audio)), time }));
+        let (mut width, mut height) = (0, 0);
+        if let Some(capture) = video {
+            let mut picture = Picture::new(node, crate::gpu::Gpu::shared());
+            let mut seq = 0;
+            if let Some((latest, frame)) = capture.frame() {
+                picture.show(&frame);
+                seq = latest;
+            }
+            (width, height) = picture.size.unwrap_or((0, 0));
+            with_state(|s| s.videos.insert(media, Video { feed: Feed::Live { capture, seq, black: false }, picture }));
+        }
+        Ok(Value::Object(vec![
+            ("duration", f64::INFINITY.into()),
+            ("width", f64::from(width).into()),
+            ("height", f64::from(height).into()),
+            ("audio", f64::from(u8::from(has_audio)).into()),
+        ]))
+    }
+    "streamEnabled" => fn stream_enabled(args) {
+        let (media, enabled) = (args.u32(0), args.bool(1));
+        with_state(|s| {
+            let Some(video) = s.videos.get_mut(&media) else { return };
+            let Feed::Live { black, seq, .. } = &mut video.feed else { return };
+            *black = !enabled;
+            *seq = 0;
+            if !enabled {
+                video.picture.black();
+            }
+        });
+        Ok(Value::Undefined)
+    }
+    "streamNode" => fn stream_node(args) {
+        let (node, source) = (args.u32(0), args.u32(1));
+        let tap = crate::host::capture::source(source).map(|capture| Box::new(live::LiveTap::new(capture)));
+        sent(Cmd::Node { node, op: NodeOp::Stream(tap) })
+    }
+}
+
+fn shown(media: u32) -> Option<bool> {
+    with_state(|s| {
+        let time = s.media.get(&media).map(|t| f64::from_bits(t.load(Ordering::Acquire)))?;
+        let video = s.videos.get_mut(&media)?;
+        match &mut video.feed {
+            Feed::File { player, epoch } => {
+                let now = player.epoch();
+                let frame = if now != *epoch {
+                    let frame = player.first_frame(Duration::ZERO);
+                    if frame.is_some() {
+                        *epoch = now;
+                    }
+                    frame
+                } else {
+                    player.frame_at(time)
+                };
+                Some(video.picture.show(&frame?))
+            }
+            Feed::Live { black: true, .. } => None,
+            Feed::Live { capture, seq, .. } => {
+                let (latest, frame) = capture.frame()?;
+                if latest == *seq {
+                    return None;
+                }
+                *seq = latest;
+                Some(video.picture.show(&frame))
+            }
+        }
+    })
+}
+
+fn set_curve(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
+    send(Cmd::Node { node: arg_u32(scope, &args, 0), op: NodeOp::Curve(floats(args.get(1)).map(Into::into)) });
 }
 
 fn floats(value: v8::Local<v8::Value>) -> Option<Vec<f32>> {
     bind::with_bytes(value, |bytes| bytes.as_chunks::<4>().0.iter().map(|b| f32::from_ne_bytes(*b)).collect())
-}
-
-fn on_event(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
-        return bind::throw_type_error(scope, "audio.onEvent: not a function");
-    };
-    let callback = v8::Global::new(scope, callback);
-    with_state(|s| s.callback = Some(callback));
-}
-
-fn create_context(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let (ctx, dest) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-    if web().is_none() {
-        return bind::throw_error(scope, "NotSupportedError: no audio output");
-    }
-    let clock = Arc::new(Clock::new());
-    with_state(|s| s.clocks.insert(ctx, clock.clone()));
-    send(Cmd::CreateContext { ctx, dest, clock, rate: RATE });
-}
-
-fn set_wave(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (node, wave, rate) = (arg_u32(scope, &args, 0), Wave::from_code(arg_u32(scope, &args, 1)), finite(scope, &args, 2));
-    let key = (wave, rate.to_bits());
-    let cached = with_state(|s| s.basic.get(&key).and_then(Weak::upgrade));
-    let wave = cached.or_else(|| {
-        let budget = with_state(|s| s.budget.clone());
-        let built = Arc::new(PeriodicWave::basic(wave, rate, &budget)?);
-        with_state(|s| {
-            s.basic.retain(|_, w| w.strong_count() > 0);
-            s.basic.insert(key, Arc::downgrade(&built));
-        });
-        Some(built)
-    });
-    rv.set_bool(wave.is_some());
-    if let Some(wave) = wave {
-        send(Cmd::Node { node, op: NodeOp::Periodic(wave) });
-    }
 }
 
 fn create_periodic_wave(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
@@ -361,60 +554,15 @@ fn create_periodic_wave(scope: &mut v8::PinScope, args: v8::FunctionCallbackArgu
     let (Some(real), Some(imag)) = (floats(args.get(1)), floats(args.get(2))) else {
         return bind::throw_type_error(scope, "audio.createPeriodicWave: real and imag must be Float32Arrays");
     };
-    let (normalize, rate) = (arg_bool(scope, &args, 3), finite(scope, &args, 4));
+    let normalize = arg_bool(scope, &args, 3);
+    let rate = bind::arg_f64(scope, &args, 4);
+    let rate = if rate.is_finite() { rate } else { 0.0 };
     let budget = with_state(|s| s.budget.clone());
     let wave = (rate > 0.0).then(|| PeriodicWave::new(&real, &imag, normalize, rate, &budget)).flatten();
     rv.set_bool(wave.is_some());
     if let Some(wave) = wave {
         with_state(|s| s.waves.insert(id, Arc::new(wave)));
     }
-}
-
-fn release_periodic_wave(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let id = arg_u32(scope, &args, 0);
-    with_state(|s| s.waves.remove(&id));
-}
-
-fn set_delay_max(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (node, seconds, rate) = (arg_u32(scope, &args, 0), finite(scope, &args, 1), finite(scope, &args, 2));
-    let budget = with_state(|s| s.budget.clone());
-    let delay = (seconds <= 180.0).then(|| Delay::new(seconds, rate, &budget)).flatten();
-    rv.set_bool(delay.is_some());
-    if let Some(delay) = delay {
-        send(Cmd::Node { node, op: NodeOp::Delay(Box::new(delay)) });
-    }
-}
-
-fn set_impulse(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (node, buffer, normalize) = (arg_u32(scope, &args, 0), arg_u32(scope, &args, 1), arg_bool(scope, &args, 2));
-    let Some(response) = with_state(|s| s.buffers.get(&buffer).cloned()) else {
-        rv.set_bool(true);
-        return send(Cmd::Node { node, op: NodeOp::Impulse(None) });
-    };
-    let budget = with_state(|s| s.budget.clone());
-    let convolver = Convolver::new(&response, normalize, &budget);
-    let fits = convolver.is_some() || response.len() == 0;
-    rv.set_bool(fits);
-    if fits {
-        send(Cmd::Node { node, op: NodeOp::Impulse(convolver.map(Box::new)) });
-    }
-}
-
-fn create_offline_context(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let (ctx, dest) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-    let channels = bind::arg_u32(scope, &args, 2) as usize;
-    let length = bind::arg_f64(scope, &args, 3);
-    let rate = bind::arg_f64(scope, &args, 4);
-    if !(1..=2).contains(&channels) || !(length >= 1.0 && length * channels as f64 <= MAX_SAMPLES as f64) || !(3000.0..=768_000.0).contains(&rate) {
-        return bind::throw_type_error(scope, "audio.createOfflineContext: bad channels, length or sample rate");
-    }
-    let clock = Arc::new(Clock::offline(rate));
-    with_state(|s| {
-        s.clocks.insert(ctx, clock.clone());
-        s.offline_contexts.insert(ctx, Offline { channels, length: length as usize });
-        s.offline_nodes.insert(dest, ctx);
-        s.offline.apply(Cmd::CreateContext { ctx, dest, clock, rate });
-    });
 }
 
 fn start_rendering(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
@@ -468,40 +616,6 @@ fn start_rendering(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments
     );
 }
 
-fn time(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let ctx = bind::arg_u32(scope, &args, 0);
-    let seconds = with_state(|s| s.clocks.get(&ctx).map_or(0.0, |c| c.seconds()));
-    rv.set_double(seconds);
-}
-
-fn create_node(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let (ctx, node) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-    let Some(kind) = Kind::from_code(bind::arg_u32(scope, &args, 2)) else {
-        return bind::throw_type_error(scope, "audio.createNode: unknown kind");
-    };
-    let shared = Arc::new(Shared::new(kind));
-    with_state(|s| s.nodes.insert(node, shared.clone()));
-    send(Cmd::CreateNode { ctx, node, kind, shared });
-}
-
-fn automate(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let (node, param, code) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1) as usize, bind::arg_u32(scope, &args, 2));
-    let value = bind::arg_f64(scope, &args, 3) as f32;
-    let at = bind::arg_f64(scope, &args, 4);
-    let extra = bind::arg_f64(scope, &args, 5);
-    let op = match code {
-        0 => ParamOp::Value(value),
-        1 => ParamOp::SetAt(value, at),
-        2 => ParamOp::Linear(value, at),
-        3 => ParamOp::Exponential(value, at),
-        4 => ParamOp::Target(value, at, extra),
-        5 => ParamOp::Cancel(at),
-        6 => ParamOp::CancelAndHold(at),
-        _ => return bind::throw_type_error(scope, "audio.automate: unknown op"),
-    };
-    send(Cmd::Node { node, op: NodeOp::Param(param, op) });
-}
-
 fn automate_curve(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
     let (node, param) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1) as usize);
     let Some(values) = floats(args.get(2)) else {
@@ -509,18 +623,6 @@ fn automate_curve(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments,
     };
     let (at, duration) = (bind::arg_f64(scope, &args, 3), bind::arg_f64(scope, &args, 4));
     send(Cmd::Node { node, op: NodeOp::Param(param, ParamOp::Curve(values.into(), at, duration)) });
-}
-
-fn param_value(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (node, param) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1) as usize);
-    let value = with_state(|s| s.nodes.get(&node).map_or(0.0, |n| n.param(param)));
-    rv.set_double(f64::from(value));
-}
-
-fn reduction(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let node = bind::arg_u32(scope, &args, 0);
-    let value = with_state(|s| s.nodes.get(&node).map_or(0.0, |n| n.reduction()));
-    rv.set_double(f64::from(value));
 }
 
 fn biquad_response(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
@@ -643,11 +745,6 @@ fn channel_data(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, m
     rv.set(list.into());
 }
 
-fn release_buffer(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let buffer = bind::arg_u32(scope, &args, 0);
-    with_state(|s| s.buffers.remove(&buffer));
-}
-
 fn open_media(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
     let media = bind::arg_u32(scope, &args, 0);
     let Some(bytes) = bind::bytes(args.get(1)) else {
@@ -673,34 +770,6 @@ fn open_media(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut
         }
         settle(scope, resolver, result);
     });
-}
-
-fn media(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let (media, code) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-    let value = finite(scope, &args, 2);
-    let op = match code {
-        0 => MediaOp::Play,
-        1 => MediaOp::Pause,
-        2 => MediaOp::Seek(value),
-        3 => MediaOp::Volume(value as f32),
-        4 => MediaOp::Loop(value != 0.0),
-        5 => MediaOp::Rate(value),
-        _ => return bind::throw_type_error(scope, "audio.media: unknown op"),
-    };
-    if let MediaOp::Seek(seconds) = op {
-        with_state(|s| {
-            if let Some(t) = s.media.get(&media) {
-                t.store(seconds.to_bits(), Ordering::Release);
-            }
-        });
-    }
-    send(Cmd::Media { media, op });
-}
-
-fn media_time(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let media = bind::arg_u32(scope, &args, 0);
-    let seconds = with_state(|s| s.media.get(&media).map_or(0.0, |t| f64::from_bits(t.load(Ordering::Acquire))));
-    rv.set_double(seconds);
 }
 
 struct Open {
@@ -770,105 +839,6 @@ fn opened(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, re
             resolver.reject(scope, error);
         }
     }
-}
-
-fn present(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let media = bind::arg_u32(scope, &args, 0);
-    let shown = with_state(|s| {
-        let time = s.media.get(&media).map(|t| f64::from_bits(t.load(Ordering::Acquire)))?;
-        let video = s.videos.get_mut(&media)?;
-        match &mut video.feed {
-            Feed::File { player, epoch } => {
-                let now = player.epoch();
-                let frame = if now != *epoch {
-                    let frame = player.first_frame(Duration::ZERO);
-                    if frame.is_some() {
-                        *epoch = now;
-                    }
-                    frame
-                } else {
-                    player.frame_at(time)
-                };
-                Some(video.picture.show(&frame?))
-            }
-            Feed::Live { black: true, .. } => None,
-            Feed::Live { capture, seq, .. } => {
-                let (latest, frame) = capture.frame()?;
-                if latest == *seq {
-                    return None;
-                }
-                *seq = latest;
-                Some(video.picture.show(&frame))
-            }
-        }
-    });
-    rv.set_int32(match shown {
-        Some(true) => 2,
-        Some(false) => 1,
-        None => 0,
-    });
-}
-
-fn video_size(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let media = bind::arg_u32(scope, &args, 0);
-    let (width, height) = with_state(|s| s.videos.get(&media).and_then(|v| v.picture.size)).unwrap_or((0, 0));
-    let list = v8::Array::new(scope, 2);
-    let (width, height) = (v8::Integer::new_from_unsigned(scope, width), v8::Integer::new_from_unsigned(scope, height));
-    list.set_index(scope, 0, width.into());
-    list.set_index(scope, 1, height.into());
-    rv.set(list.into());
-}
-
-fn clear_video(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let node = bind::arg_u32(scope, &args, 0);
-    Picture::new(node, None).clear();
-}
-
-fn open_stream(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (media, node) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-    let (video, audio) = (crate::host::capture::source(bind::arg_u32(scope, &args, 2)), crate::host::capture::source(bind::arg_u32(scope, &args, 3)));
-    let Some(web) = web() else {
-        return bind::throw_error(scope, "NotSupportedError: no audio output");
-    };
-    let time = Arc::new(AtomicU64::new(0f64.to_bits()));
-    with_state(|s| s.media.insert(media, time.clone()));
-    let has_audio = audio.is_some();
-    output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(live::LiveSound::new(audio)), time }));
-    let (mut width, mut height) = (0, 0);
-    if let Some(capture) = video {
-        let mut picture = Picture::new(node, crate::gpu::Gpu::shared());
-        let mut seq = 0;
-        if let Some((latest, frame)) = capture.frame() {
-            picture.show(&frame);
-            seq = latest;
-        }
-        (width, height) = picture.size.unwrap_or((0, 0));
-        with_state(|s| s.videos.insert(media, Video { feed: Feed::Live { capture, seq, black: false }, picture }));
-    }
-    let fields: [(&str, f64); 4] =
-        [("duration", f64::INFINITY), ("width", f64::from(width)), ("height", f64::from(height)), ("audio", f64::from(u8::from(has_audio)))];
-    let fields: Vec<(&str, v8::Local<v8::Value>)> = fields.iter().map(|&(name, value)| (name, v8::Number::new(scope, value).into())).collect();
-    let obj = bind::object(scope, &fields);
-    rv.set(obj.into());
-}
-
-fn stream_enabled(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let (media, enabled) = (bind::arg_u32(scope, &args, 0), bind::arg_bool(scope, &args, 1));
-    with_state(|s| {
-        let Some(video) = s.videos.get_mut(&media) else { return };
-        let Feed::Live { black, seq, .. } = &mut video.feed else { return };
-        *black = !enabled;
-        *seq = 0;
-        if !enabled {
-            video.picture.black();
-        }
-    });
-}
-
-fn stream_node(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let (node, source) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-    let tap = crate::host::capture::source(source).map(|capture| Box::new(live::LiveTap::new(capture)));
-    send(Cmd::Node { node, op: NodeOp::Stream(tap) });
 }
 
 #[cfg(test)]

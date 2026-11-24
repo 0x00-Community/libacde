@@ -6,7 +6,6 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use super::graph::hermite;
 use super::mixer::{Mixer, RATE};
 use super::output::{Ctl, Idle, Web, control, deliver, lock};
-use crate::host::rt::Msg;
 
 const CHUNK: usize = 256;
 
@@ -71,7 +70,7 @@ impl Device {
 
 struct Feed {
     mixer: Arc<Mutex<Mixer>>,
-    notify: mpsc::Sender<Msg>,
+    notify: super::Notify,
     ctl: mpsc::Sender<Ctl>,
     resampler: Resampler,
     idle: Idle,
