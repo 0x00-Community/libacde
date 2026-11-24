@@ -59,33 +59,56 @@ impl Delivery {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct Callback {
-    send: Arc<dyn Fn(Delivery) -> bool + Send + Sync>,
-    alive: Arc<dyn Fn() -> bool + Send + Sync>,
+struct Shared {
+    send: Box<dyn Fn(Delivery) -> bool + Send + Sync>,
+    alive: Box<dyn Fn() -> bool + Send + Sync>,
+    release: std::sync::Mutex<Option<Delivery>>,
 }
 
+impl Drop for Shared {
+    fn drop(&mut self) {
+        let release = self.release.get_mut().ok().and_then(Option::take);
+        if let Some(release) = release {
+            (self.send)(release);
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Callback(Arc<Shared>);
+
 impl Callback {
-    pub(crate) fn new(send: impl Fn(Delivery) -> bool + Send + Sync + 'static, alive: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        Self { send: Arc::new(send), alive: Arc::new(alive) }
+    pub(crate) fn new(
+        send: impl Fn(Delivery) -> bool + Send + Sync + 'static,
+        alive: impl Fn() -> bool + Send + Sync + 'static,
+        release: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        let release = Delivery {
+            make: Box::new(move || {
+                release();
+                None
+            }),
+            after: None,
+        };
+        Self(Arc::new(Shared { send: Box::new(send), alive: Box::new(alive), release: std::sync::Mutex::new(Some(release)) }))
     }
 
     pub(crate) fn call(&self, args: Vec<Value>) -> bool {
-        (self.send)(Delivery { make: Box::new(move || Some(args)), after: None })
+        (self.0.send)(Delivery { make: Box::new(move || Some(args)), after: None })
     }
 
     #[allow(dead_code)]
     pub(crate) fn call_then(&self, args: Vec<Value>, after: impl FnOnce() + Send + 'static) -> bool {
-        (self.send)(Delivery { make: Box::new(move || Some(args)), after: Some(Box::new(after)) })
+        (self.0.send)(Delivery { make: Box::new(move || Some(args)), after: Some(Box::new(after)) })
     }
 
     #[allow(dead_code)]
     pub(crate) fn call_with(&self, make: impl FnOnce() -> Option<Vec<Value>> + Send + 'static, after: impl FnOnce() + Send + 'static) -> bool {
-        (self.send)(Delivery { make: Box::new(make), after: Some(Box::new(after)) })
+        (self.0.send)(Delivery { make: Box::new(make), after: Some(Box::new(after)) })
     }
 
     #[allow(dead_code)]
     pub(crate) fn alive(&self) -> bool {
-        (self.alive)()
+        (self.0.alive)()
     }
 }

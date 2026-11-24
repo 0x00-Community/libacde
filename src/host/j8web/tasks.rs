@@ -111,7 +111,11 @@ pub(super) fn callback<'s>(a: &mut Scope<'s, '_>, function: JsValue<'s>) -> Call
         queue.wake();
         true
     };
-    Callback::new(call, move || !alive.lock().closed)
+    let release = move || {
+        let entry = FUNCTIONS.with(|f| f.borrow_mut().remove(&token));
+        drop(entry);
+    };
+    Callback::new(call, move || !alive.lock().closed, release)
 }
 
 enum Next {

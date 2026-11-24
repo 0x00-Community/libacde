@@ -83,6 +83,10 @@ impl Args for V8Args<'_, '_, '_> {
                 tx.send(Msg::Task(Box::new(deliver))).is_ok()
             },
             open,
+            move || {
+                let entry = CALLBACKS.with(|c| c.borrow_mut().remove(&token));
+                drop(entry);
+            },
         ))
     }
 }
