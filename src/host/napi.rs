@@ -1,10 +1,4 @@
-use std::ffi::c_void;
-
 use crate::host::rt;
-
-unsafe extern "C" {
-    fn napi_register_module_v1(env: *mut c_void, exports: *mut c_void) -> *mut c_void;
-}
 
 const CREATE_BUFFER: &str = "(buffer, offset, length) => new Uint8Array(buffer, offset, length)";
 
@@ -24,7 +18,6 @@ pub fn exports<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value>
         create_buffer: v8::Global::new(scope, create_buffer),
         report_error: v8::Global::new(scope, report_error),
     };
-    let register: crate::napi::napi_addon_register_func =
-        unsafe { std::mem::transmute(napi_register_module_v1 as unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void) };
+    let register: crate::napi::napi_addon_register_func = unsafe { std::mem::transmute(crate::napi::REGISTER) };
     crate::napi::open(scope, embedder, register)
 }
