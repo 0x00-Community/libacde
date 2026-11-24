@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::{Error, Value};
 
@@ -29,6 +29,68 @@ pub(crate) trait Executor: Send + Sync {
 pub(crate) enum Runner {
     Thread(&'static str),
     On(Arc<dyn Executor>),
+    Deferred(Arc<Mutex<Slot>>),
+}
+
+pub(crate) type Deliver = Box<dyn FnOnce(Done) + Send>;
+
+pub(crate) enum Slot {
+    Waiting(Option<Done>),
+    Bound(Deliver),
+    Settled,
+}
+
+impl Slot {
+    pub(crate) fn bind(slot: &Mutex<Slot>, deliver: Deliver) {
+        let Ok(mut slot) = slot.lock() else { return };
+        match std::mem::replace(&mut *slot, Slot::Settled) {
+            Slot::Waiting(Some(done)) => {
+                drop(slot);
+                deliver(done);
+            }
+            Slot::Waiting(None) => *slot = Slot::Bound(deliver),
+            Slot::Bound(_) | Slot::Settled => {}
+        }
+    }
+}
+
+pub(crate) struct Settle(Option<Arc<Mutex<Slot>>>);
+
+#[allow(dead_code)]
+impl Settle {
+    pub(crate) fn done(mut self, done: Done) {
+        let Some(slot) = self.0.take() else { return };
+        let Ok(mut slot) = slot.lock() else { return };
+        match std::mem::replace(&mut *slot, Slot::Settled) {
+            Slot::Bound(deliver) => {
+                drop(slot);
+                deliver(done);
+            }
+            Slot::Waiting(_) => *slot = Slot::Waiting(Some(done)),
+            Slot::Settled => {}
+        }
+    }
+
+    pub(crate) fn ok(self, value: Value) {
+        self.done(Done::Value(Ok(value)));
+    }
+
+    pub(crate) fn fail(self, error: Error) {
+        self.done(Done::Value(Err(error)));
+    }
+
+    pub(crate) fn then(self, finish: impl FnOnce() -> Result<Value, Error> + Send + 'static) {
+        self.done(Done::Then(Box::new(finish)));
+    }
+}
+
+impl Drop for Settle {
+    fn drop(&mut self) {
+        if self.0.is_some() {
+            let dropped = Settle(self.0.take());
+            dropped.fail(Error::new(super::ErrorKind::Error, "the pending work was dropped without a result"));
+        }
+    }
 }
 
 pub(crate) struct Later {
@@ -58,10 +120,18 @@ impl Later {
         Self { runner, work: Box::new(work) }
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn deferred() -> (Self, Settle) {
+        let slot = Arc::new(Mutex::new(Slot::Waiting(None)));
+        let later = Self { runner: Runner::Deferred(slot.clone()), work: Box::new(|| Done::Value(Ok(Value::Undefined))) };
+        (later, Settle(Some(slot)))
+    }
+
     pub(crate) fn name(&self) -> &'static str {
         match self.runner {
             Runner::Thread(thread) => thread,
             Runner::On(_) => "an executor",
+            Runner::Deferred(_) => "a deferred result",
         }
     }
 }

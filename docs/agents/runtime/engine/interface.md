@@ -25,6 +25,9 @@
   后台算完还要在页面线程上做一步 (放进线程局部的 `STATE`、建只能在页面线程上建的对象、页面已关时补一个收尾命令) 时用
   `Later::then(runner, work, finish)`: `work` 在 `runner` (`Runner::Thread("线程名")` 或 `Runner::On(executor)`) 上返回一个能跨线程的中间结果,
   `finish` 在页面线程上、落定 promise 之前把它变成 `Result<Value, Error>`; `work` 出错时不跑 `finish`. 页面在这之前没了, `finish` 随任务一起丢掉不跑.
+  结果由别处的回调给出 (wgpu 的 map 完成、适配器就绪、GPU 提交完成) 时用 `let (later, settle) = Later::deferred()`: 返回 `Value::Later(later)`,
+  把 `settle` (能跨线程) 交给那个回调, 在任意线程上调 `settle.ok(value)` / `settle.fail(error)` / `settle.then(|| …)` (`then` 的闭包在页面线程上跑).
+  `settle` 没落定就被丢掉时 promise 以错误结束; 先落定、后交给引擎也行.
 - `Callback`: `args.callback(i)` 拿到的回调可以交给别的线程; `call(args)` 把调用排进页面的事件循环, 返回页面是否还在 (页面没了是 false,
   监听方据此退订). `alive()` 不调用回调, 只报告页面还在不在 (V8 看页面的事件循环还在不在, 与发送端还连着同义; j8 看任务队列有没有关闭),
   供后台在没有东西要送时判断要不要继续.

@@ -276,6 +276,23 @@ fn settle(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, re
     }
 }
 
+fn deferred(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, slot: &std::sync::Mutex<super::later::Slot>) {
+    let Some((token, promise)) = bind::promise(scope) else { return };
+    let lp = rt::current();
+    let tx = lp.sender();
+    lp.keep_alive(true);
+    rv.set(promise.into());
+    let deliver = move |done: Done| {
+        _ = tx.send(Msg::Task(Box::new(move |scope| {
+            rt::current().keep_alive(false);
+            if let Some(resolver) = bind::resolver(scope, token) {
+                finish(scope, resolver, done);
+            }
+        })));
+    };
+    super::later::Slot::bind(slot, Box::new(deliver));
+}
+
 fn finish(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, done: Done) {
     settle(scope, resolver, done.finish());
 }
@@ -284,6 +301,7 @@ pub(crate) fn set_result(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, res
     match result {
         Ok(Value::Later(Later { runner: Runner::Thread(thread), work })) => crate::host::offload(scope, rv, thread, work, finish),
         Ok(Value::Later(Later { runner: Runner::On(executor), work })) => crate::host::offload::run_on(scope, rv, &*executor, work, finish),
+        Ok(Value::Later(Later { runner: Runner::Deferred(slot), .. })) => deferred(scope, rv, &slot),
         Ok(value) => rv.set(to_v8(scope, value)),
         Err(error) => throw(scope, &error),
     }

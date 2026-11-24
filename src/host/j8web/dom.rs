@@ -164,15 +164,21 @@ impl std::future::Future for Off {
         if let Some(Later { runner, work }) = self.later.take() {
             let (tx, rx) = std::sync::mpsc::channel();
             let waker = self.waker.clone();
-            let job = move || {
-                _ = tx.send(work());
+            let deliver: Box<dyn FnOnce(Done) + Send> = Box::new(move |done: Done| {
+                _ = tx.send(done);
                 if let Some(waker) = waker.lock().ok().and_then(|mut w| w.take()) {
                     waker.wake();
                 }
-            };
+            });
             let started = match runner {
-                Runner::Thread(thread) => std::thread::Builder::new().name(thread.into()).spawn(job).map(drop).map_err(|e| e.to_string()),
-                Runner::On(executor) => executor.submit(Box::new(job)).then_some(()).ok_or_else(|| "the executor's threads are gone".to_owned()),
+                Runner::Thread(thread) => std::thread::Builder::new().name(thread.into()).spawn(move || deliver(work())).map(drop).map_err(|e| e.to_string()),
+                Runner::On(executor) => {
+                    executor.submit(Box::new(move || deliver(work()))).then_some(()).ok_or_else(|| "the executor's threads are gone".to_owned())
+                }
+                Runner::Deferred(slot) => {
+                    crate::host::binding::Slot::bind(&slot, deliver);
+                    Ok(())
+                }
             };
             if let Err(e) = started {
                 return std::task::Poll::Ready(Done::Value(Err(Error::new(ErrorKind::Error, e))));

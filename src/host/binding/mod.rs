@@ -12,6 +12,10 @@ pub(crate) use error::{Error, ErrorKind};
 pub(crate) use input::{DEPTH, Input};
 #[cfg(feature = "engine-j8")]
 pub(crate) use later::After;
+#[allow(unused_imports)]
+pub(crate) use later::Settle;
+#[cfg(feature = "engine-j8")]
+pub(crate) use later::Slot;
 pub(crate) use later::{Callback, Delivery, Done, Executor, Later, Post, Runner};
 pub(crate) use value::{Floats, Id, Ids, Value};
 
