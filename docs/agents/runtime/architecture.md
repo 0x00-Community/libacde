@@ -13,7 +13,7 @@ winman 是正在开发的独立窗口管理器, 还没接管; 会话里的合成
 根包 `libacde` (仓库根的 `Cargo.toml` + `src/`) 是对外唯一的包, 前端只依赖它 (acdev 和 acdes 并排检出本仓库: `libacde = { path = "../libacde" }`, 代码里 `use acde::…`). 代码都在这一个包里:
 `src/host` 的公开项由 `src/lib.rs` 平铺导出, 其余是公开模块 `acde::log` / `media` / `model` / `napi` / `render` / `runtime` / `storage` / `vello` /
 `webgl` / `gpu` (模块内互相引用写 `crate::render::…`); `acde::gpu` (src/gpu) 是设备登记 (`Gpu`) 和合成器接口, 平铺导出
-2D 场景类型 (workspace 里的 `acde-scene`, `scene/`); blitz fork 直接画进这个场景. GPU 后端按 feature 选 (用户定): wgpu (src/vello, acdev 只开它, 管三个平台的一致) 和 detour
+2D 场景类型 (git 依赖 `acde-scene`, 独立仓库 `Akira-TL/acde-scene`); blitz fork 直接画进这个场景. GPU 后端按 feature 选 (用户定): wgpu (src/vello, acdev 只开它, 管三个平台的一致) 和 detour
 (还没有, acdes 开 detour 加 wgpu: Xe3 上走 detour, 别的 GPU 走 wgpu); 以前的 acgpu / detour-gpu 0.1 不再用. feature `napi` 打开 model 的 `#[napi(object)]`. 测试在根 `tests/` (`<原模块>_<名字>.rs`, 夹具 `tests/fixtures`,
 runtime 的手动检查脚本 `tests/runtime/`), Wayland 协议在 `protocol/`. crate-type 是 rlib + cdylib, cdylib 即 `libacde.so`.
 

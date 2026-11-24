@@ -12,7 +12,8 @@ edition = "2024"
 repository = "https://github.com/Akira-TL/libacde-next"
 
 [workspace.dependencies]
-acde-scene = { path = "scene" }
+# acde-scene: Akira-TL/acde-scene, the same commit the blitz fork pins
+acde-scene = { git = "ssh://git@github.com/Akira-TL/acde-scene.git", rev = "d7a919d56800841ba1a78f7b8cb94a82178d699d" }
 acde-dirs = { path = "dirs" }
 # blitz: our fork (submodule vendor/blitz, Akira-TL/blitz)
 blitz-dom = { path = "vendor/blitz/packages/blitz-dom", default-features = false }
@@ -200,11 +201,6 @@ opt-level = "s"
 debug = 0
 strip = true
 lto = "thin"
-
-# blitz takes acde-scene from this repository by git (it builds on its own too); here it is this checkout's scene/,
-# so blitz and libacde paint into the same scene types
-[patch."ssh://git@github.com/Akira-TL/libacde-next.git"]
-acde-scene = { path = "scene" }
 
 [patch.crates-io]
 wgpu-hal = { path = "vendor/wgpu-hal" }

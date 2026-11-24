@@ -123,7 +123,8 @@ JS 热点: `ACDE_PROFILE_DIR=<目录>` 让每个 isolate 开 V8 采样 profiler 
 
 - crates.io 和 npm, 版本都写死 (Rust `=x.y.z`, npm 精确版本); `js/bun.lock`、`scripts/wpt/bun.lock` 进 git.
 - git 依赖一律钉完整提交号 (`rev`), 不跟分支: blitz fork 是子模块 `vendor/blitz` (`Akira-TL/blitz`, `.gitmodules` 写相对地址 `../blitz.git`),
-  它再以 git 依赖取 acss (`Akira-TL/acss`)、taffy (上游 DioxusLabs/taffy) 和本仓库的 `acde-scene`; 怎么一起升见 [release.md](release.md).
+  它再以 git 依赖取 acss (`Akira-TL/acss`)、taffy (上游 DioxusLabs/taffy) 和 `acde-scene` (`Akira-TL/acde-scene`); 本仓库也直接以 git 依赖取 `acde-scene`,
+  和 blitz 钉同一个提交. 怎么一起升见 [release.md](release.md).
 - `Akira-TL/*` 是私有仓库, 用 ssh 取: `.cargo/config.toml` 设了 `net.git-fetch-with-cli = true`, cargo 用 git 命令行和本机的 ssh 密钥取.
   检出时 `git clone --recurse-submodules`.
 - rusty_v8 的预编译库 (静态库和 `src_binding_*.rs`) 由 `v8` crate 的构建脚本从它在 GitHub releases 上的发布下载.

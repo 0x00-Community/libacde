@@ -94,7 +94,7 @@ The full rules are in [docs/agents/runtime/packages.md](docs/agents/runtime/pack
 | Path | What it is |
 | --- | --- |
 | 🦀 `src/` | The `libacde` crate: `host` (the `Platform` interface, exported flat), `runtime`, `render`, `gpu`, `vello`, `webgl`, `storage`, `media`, `model`, `napi`, `log`; the C interface in `src/ffi.rs` |
-| 🎨 `scene/` | `acde-scene`: the 2D scene Blitz paints into and the GPU backends draw |
+| 🎨 `acde-scene` (git dependency) | the 2D scene Blitz paints into and the GPU backends draw, in its own repository |
 | 📁 `dirs/` | `acde-dirs`: the XDG user folders, std only |
 | 🔗 `wire/` | `acde-wire`: the session control channel and compositor client protocols shared by the front ends |
 | 🟨 `js/` | The runtime's own JS (web API layer, page glue, single-app launcher), bundled into the binary at build time |

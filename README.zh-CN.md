@@ -90,7 +90,7 @@ import self from 'acde:window'
 | 路径 | 是什么 |
 | --- | --- |
 | 🦀 `src/` | `libacde` 包: `host` (`Platform` 接口, 平铺导出)、`runtime`、`render`、`gpu`、`vello`、`webgl`、`storage`、`media`、`model`、`napi`、`log`; C 接口在 `src/ffi.rs` |
-| 🎨 `scene/` | `acde-scene`: Blitz 画进去、GPU 后端画出来的 2D 场景 |
+| 🎨 `acde-scene` (git 依赖) | Blitz 画进去、GPU 后端画出来的 2D 场景, 在独立仓库 |
 | 📁 `dirs/` | `acde-dirs`: XDG 用户目录, 只用 std |
 | 🔗 `wire/` | `acde-wire`: 前端共用的会话控制通道和合成器客户端协议 |
 | 🟨 `js/` | 运行时自带的 JS (网页接口层、页面胶水、单应用启动器), 构建时打进二进制 |

@@ -1,7 +1,7 @@
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/PDBALTPATH:%_PDB%"]
 
-# the blitz fork's git dependencies (acss, libacde-next's acde-scene) are private repositories on GitHub: fetch them with
-# the git CLI so ssh keys work
+# the git dependencies (acde-scene, and the blitz fork's acss) are private repositories on GitHub: fetch them with the git
+# CLI so ssh keys work
 [net]
 git-fetch-with-cli = true
