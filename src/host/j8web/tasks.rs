@@ -10,14 +10,14 @@ use std::time::{Duration, Instant};
 use j8::Glue;
 use j8::frame::{Error as JsError, Scope, ScopeGlobal, Value as JsValue, ValueBrand};
 
-use crate::host::binding::{Callback, Value};
+use crate::host::binding::{After, Callback, Delivery};
 
 #[derive(Default)]
 struct Queue {
     timers: BinaryHeap<Reverse<(Instant, u32)>>,
     live: HashSet<u32>,
     next_id: u32,
-    calls: VecDeque<(u32, Vec<Value>)>,
+    calls: VecDeque<(u32, Delivery)>,
     owed: bool,
     waker: Option<Waker>,
     ticking: bool,
@@ -75,6 +75,7 @@ impl Shared {
 thread_local! {
     static SHARED: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) };
     static FUNCTIONS: RefCell<crate::host::bind::Slab<ScopeGlobal<'static, ValueBrand>>> = RefCell::default();
+    static AFTER: RefCell<Vec<After>> = RefCell::default();
 }
 
 fn shared() -> Arc<Shared> {
@@ -88,17 +89,25 @@ pub(super) fn clear() {
     }
     let functions = FUNCTIONS.with(|f| std::mem::take(&mut *f.borrow_mut()));
     drop(functions);
+    let after = AFTER.with(|a| std::mem::take(&mut *a.borrow_mut()));
+    drop(after);
+}
+
+fn delivered() {
+    for after in AFTER.with(|a| std::mem::take(&mut *a.borrow_mut())) {
+        after();
+    }
 }
 
 pub(super) fn callback<'s>(a: &mut Scope<'s, '_>, function: JsValue<'s>) -> Callback {
     let token = FUNCTIONS.with(|f| f.borrow_mut().add(a.global(function)));
     let (shared, alive) = (shared(), shared());
-    let call = move |args| {
+    let call = move |delivery| {
         let mut queue = shared.lock();
         if queue.closed {
             return false;
         }
-        queue.calls.push_back((token, args));
+        queue.calls.push_back((token, delivery));
         queue.wake();
         true
     };
@@ -107,7 +116,7 @@ pub(super) fn callback<'s>(a: &mut Scope<'s, '_>, function: JsValue<'s>) -> Call
 
 enum Next {
     Timer(u32),
-    Call(u32, Vec<Value>),
+    Call(u32, Delivery),
     Idle,
     Closed,
 }
@@ -118,10 +127,14 @@ impl<'s> j8::IntoJs<'s> for Next {
             Next::Timer(id) => vec![JsValue::Number(0.0), JsValue::Number(f64::from(id))],
             Next::Idle => vec![JsValue::Number(2.0)],
             Next::Closed => vec![JsValue::Number(3.0)],
-            Next::Call(token, args) => {
-                let function = FUNCTIONS.with(|f| f.borrow().get(&token).map(|g| a.local(g))).unwrap_or(JsValue::Undefined);
-                let mut items = vec![JsValue::Number(1.0), function];
-                for arg in args {
+            Next::Call(token, Delivery { make, after }) => {
+                let args = make();
+                if let Some(after) = after {
+                    AFTER.with(|q| q.borrow_mut().push(after));
+                }
+                let function = args.as_ref().and_then(|_| FUNCTIONS.with(|f| f.borrow().get(&token).map(|g| a.local(g))));
+                let mut items = vec![JsValue::Number(1.0), function.unwrap_or(JsValue::Undefined)];
+                for arg in args.unwrap_or_default() {
                     items.push(super::dom::to_j8(a, arg)?);
                 }
                 items
@@ -207,6 +220,7 @@ impl TaskNatives {
     }
 
     fn next<'scope>(a: &mut Scope<'scope, '_>) -> Result<JsValue<'scope>, JsError> {
+        delivered();
         let waiting = Waiting(shared());
         Glue::spawn(a, async move { Glue::settle(waiting.await) })
     }

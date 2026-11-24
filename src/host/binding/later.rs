@@ -39,19 +39,49 @@ impl Later {
     }
 }
 
+pub(crate) type Make = Box<dyn FnOnce() -> Option<Vec<Value>> + Send>;
+
+pub(crate) type After = Box<dyn FnOnce() + Send>;
+
+pub(crate) struct Delivery {
+    pub make: Make,
+    pub after: Option<After>,
+}
+
+impl Delivery {
+    pub(crate) fn run(self, call: impl FnOnce(Vec<Value>)) {
+        if let Some(args) = (self.make)() {
+            call(args);
+        }
+        if let Some(after) = self.after {
+            after();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Callback {
-    call: Arc<dyn Fn(Vec<Value>) -> bool + Send + Sync>,
+    send: Arc<dyn Fn(Delivery) -> bool + Send + Sync>,
     alive: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl Callback {
-    pub(crate) fn new(call: impl Fn(Vec<Value>) -> bool + Send + Sync + 'static, alive: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        Self { call: Arc::new(call), alive: Arc::new(alive) }
+    pub(crate) fn new(send: impl Fn(Delivery) -> bool + Send + Sync + 'static, alive: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self { send: Arc::new(send), alive: Arc::new(alive) }
     }
 
     pub(crate) fn call(&self, args: Vec<Value>) -> bool {
-        (self.call)(args)
+        (self.send)(Delivery { make: Box::new(move || Some(args)), after: None })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn call_then(&self, args: Vec<Value>, after: impl FnOnce() + Send + 'static) -> bool {
+        (self.send)(Delivery { make: Box::new(move || Some(args)), after: Some(Box::new(after)) })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn call_with(&self, make: impl FnOnce() -> Option<Vec<Value>> + Send + 'static, after: impl FnOnce() + Send + 'static) -> bool {
+        (self.send)(Delivery { make: Box::new(make), after: Some(Box::new(after)) })
     }
 
     pub(crate) fn alive(&self) -> bool {

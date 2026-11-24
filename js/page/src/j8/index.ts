@@ -44,7 +44,7 @@ interface J8Surface {
   setTitle(title: string): void
 }
 
-type Next = [0, number] | [1, (...args: unknown[]) => unknown, ...unknown[]] | [2] | [3]
+type Next = [0, number] | [1, ((...args: unknown[]) => unknown) | undefined, ...unknown[]] | [2] | [3]
 
 interface J8Tasks {
   setTimer(ms: number): number
@@ -93,7 +93,7 @@ class Tasks {
 
   #one(next: Next): void {
     if (next[0] === 1) {
-      next[1](...next.slice(2))
+      next[1]?.(...next.slice(2))
       return
     }
     if (next[0] === 2) {

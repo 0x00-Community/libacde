@@ -1,7 +1,7 @@
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 
-use super::{Args, Callback, Error, ErrorKind, Later, Native, Runner, Table, Value};
+use super::{Args, Callback, Delivery, Error, ErrorKind, Later, Native, Runner, Table, Value};
 
 struct V8Args<'a, 's, 'i> {
     scope: &'a mut v8::PinScope<'s, 'i>,
@@ -51,11 +51,13 @@ impl Args for V8Args<'_, '_, '_> {
         let lp = rt::current();
         let (tx, open) = (lp.sender(), lp.open());
         Some(Callback::new(
-            move |args| {
+            move |delivery: Delivery| {
                 let deliver = move |scope: &mut v8::PinScope| {
-                    let Some(function) = CALLBACKS.with(|c| c.borrow().get(&token).cloned()) else { return };
-                    let args: Vec<v8::Local<v8::Value>> = args.into_iter().map(|arg| to_v8(scope, arg)).collect();
-                    bind::call(scope, &function, &args);
+                    delivery.run(|args| {
+                        let Some(function) = CALLBACKS.with(|c| c.borrow().get(&token).cloned()) else { return };
+                        let args: Vec<v8::Local<v8::Value>> = args.into_iter().map(|arg| to_v8(scope, arg)).collect();
+                        bind::call(scope, &function, &args);
+                    });
                 };
                 tx.send(Msg::Task(Box::new(deliver))).is_ok()
             },
