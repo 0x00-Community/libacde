@@ -189,8 +189,9 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         let token = token(a, 0, "claimSurface")?;
         let render = crate::host::dom::render_handle().ok_or_else(|| Error::new(ErrorKind::Error, "claimSurface: this web has no document yet"))?;
         let frame = number(a.input(1).get("frame")).filter(|height| *height >= 1.0).map_or(0, |height| height.round().min(f64::from(u16::MAX)) as u32);
-        let app = STATE.with(|s| s.borrow().app.clone());
-        let surface = Surface::claim(token, render, frame, app).map_err(|e| Error::new(ErrorKind::Error, e))?;
+        let (app, platform) = STATE.with(|s| (s.borrow().app.clone(), s.borrow().platform.clone()));
+        let platform = platform.ok_or_else(|| Error::new(ErrorKind::Error, "claimSurface: this web has no platform"))?;
+        let surface = Surface::claim(&platform, token, render, frame, app).map_err(|e| Error::new(ErrorKind::Error, e))?;
         if let Some((width, height, scale)) = surface.size() {
             crate::host::dom::with_dom(|dom| dom.resize(width, height, scale as f32));
         }

@@ -16,6 +16,7 @@ pub(crate) use surface::SURFACE;
 #[derive(Default)]
 struct State {
     app: Option<String>,
+    platform: Option<crate::host::platform::Shared>,
     surface: Option<Surface>,
     armed: Arc<AtomicBool>,
     wake: Arc<Mutex<surface::Wake>>,
@@ -44,8 +45,12 @@ pub fn release_surface() {
     drop(surface);
 }
 
-pub fn bind_app(app: Option<String>) {
-    STATE.with(|s| s.borrow_mut().app = app);
+pub(crate) fn adopt(app: Option<String>, platform: crate::host::platform::Shared) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.app = app;
+        s.platform = Some(platform);
+    });
 }
 
 pub fn clear() {

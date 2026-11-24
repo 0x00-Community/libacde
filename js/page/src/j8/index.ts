@@ -5,7 +5,8 @@ import { Frame } from '../frame'
 import { Host } from '../host'
 import { nativeModules, type ModuleNatives } from '../modules/index'
 import { Notices } from '../notices'
-import type { NativeSurface, RawShellEvent } from '../native'
+import { imeOf, type ImeNatives } from '../ime'
+import { claimSurface, type SurfaceNatives } from '../native'
 import { PageSource } from '../page'
 import type { WindowList } from '../remote'
 import { bindNatives, type Natives } from '../sys/natives'
@@ -29,24 +30,6 @@ interface J8Host {
   moduleSource(url: string, source: string): void
 }
 
-interface SurfaceShape {
-  window: number
-  hosted: boolean
-  hostControls: boolean
-  minimizable: boolean
-  pointerLock: boolean
-  imeFloat: boolean
-  contentOffset: [number, number]
-}
-
-interface J8Surface {
-  claim(frame: number): SurfaceShape
-  pump(): RawShellEvent[]
-  wait(): Promise<void>
-  requestFrame(): void
-  setTitle(title: string): void
-}
-
 type Next = [0, number] | [1, ((...args: unknown[]) => unknown) | undefined, ...unknown[]] | [2] | [3]
 
 interface J8Tasks {
@@ -65,7 +48,8 @@ interface J8Natives extends ModuleNatives {
   readonly host: J8Host
   readonly tasks: J8Tasks
   readonly dom: DomNative
-  readonly surface: J8Surface
+  readonly surface: SurfaceNatives
+  readonly ime?: ImeNatives
   readonly backend?: Omit<BackendTransport, 'port'>
 }
 
@@ -159,35 +143,6 @@ function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>): HostN
   }
 }
 
-function surfaceOf(n: J8Surface, frame: number, ran: () => void): NativeSurface {
-  const shape = n.claim(frame)
-  const nothing = () => {}
-  return {
-    ...shape,
-    pump: () => n.pump(),
-    wait: () => {
-      ran()
-      return n.wait()
-    },
-    requestFrame: () => n.requestFrame(),
-    setTitle: (title) => n.setTitle(title),
-    setClipboard: nothing,
-    clipboardTypes: () => Promise.resolve([]),
-    readClipboard: () => Promise.resolve(null),
-    startDrag: nothing,
-    requestMode: nothing,
-    requestState: nothing,
-    setGrabHint: nothing,
-    setBackdrop: nothing,
-    requestActivate: nothing,
-    requestGrab: nothing,
-    releaseGrab: nothing,
-    openPanel: () => false,
-    placePanel: nothing,
-    closePanel: nothing,
-  }
-}
-
 function own<T extends object>(natives: T): T {
   const methods = Object.getOwnPropertyNames(natives).map((name) => [name, (natives as Record<string, unknown>)[name]] as const)
   return Object.fromEntries(methods.map(([name, f]) => [name, typeof f === 'function' ? f.bind(natives) : f])) as T
@@ -205,7 +160,7 @@ async function boot(n: J8Natives): Promise<void> {
   Host.label = init.name
   n.host.createDocument(init.width, init.height, init.scale, { resources: init.resources, dark: init.dark === true })
   const dom = own(n.dom)
-  const surface = surfaceOf(n.surface, Frame.height(init.app, init.titlebar), () => n.tasks.ran())
+  const surface = claimSurface(n.surface, init.token, Frame.height(init.app, init.titlebar), n.host, () => n.tasks.ran())
   host.requestFrame = () => surface.requestFrame()
   const options = {
     url: init.url ?? `${PageSource.ORIGIN}/`,
@@ -228,7 +183,7 @@ async function boot(n: J8Natives): Promise<void> {
   for (const [name, value] of Object.entries(given)) host.defineModule(`acde:${name}`, { [name]: value, default: value })
   void tasks.run((error) => host.reportError(error))
   if (n.backend) installBackendTransport({ ...n.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
-  const web = new Host(page, dom, init.scale, undefined, windows)
+  const web = new Host(page, dom, init.scale, n.ime && imeOf(n.ime), windows)
   const entry = init.app?.entry ?? '/'
   const bytes = host.readAsset(`${PageSource.ORIGIN}${entry}`)
   const html = bytes ? host.decode(bytes, 'utf-8', false, false) : PageSource.window(init.app!, init.theme ?? '')

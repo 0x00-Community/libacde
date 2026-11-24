@@ -61,7 +61,7 @@ export interface NativeAccessibility {
 export interface WebInit {
   readonly kind: 'desktop' | 'window'
   readonly name: string
-  readonly token: bigint
+  readonly token: bigint | string
   readonly window: number
   readonly width: number
   readonly height: number

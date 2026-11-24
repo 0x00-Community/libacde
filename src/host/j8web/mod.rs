@@ -14,8 +14,6 @@ pub(crate) use spawn::spawn_web;
 pub(crate) struct Start {
     pub name: String,
     pub init: String,
-    pub token: u64,
-    pub app: Option<String>,
     pub platform: crate::host::platform::Shared,
     pub grants: Option<crate::host::web::Grants>,
 }
@@ -30,7 +28,7 @@ fn with_start<R>(f: impl FnOnce(&Start) -> R) -> Option<R> {
 
 j8::runtime! {
     J8Web {
-        natives: [dom::DomNatives, natives::HostNatives, surface::SurfaceNatives, tasks::TaskNatives],
+        natives: [dom::DomNatives, natives::HostNatives, tasks::TaskNatives],
     }
 }
 
@@ -55,7 +53,6 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
             Err(e) => Err(format!("j8: {e}")),
         };
         rt.enter(|_| {
-            surface::clear();
             dom::clear();
             modules::clear();
             tasks::clear();

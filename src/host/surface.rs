@@ -33,11 +33,7 @@ macro_rules! commands {
 }
 
 impl Surface {
-    pub fn claim(token: u64, render: RenderHandle, frame: u32, app: Option<String>) -> Result<Self, String> {
-        Self::claim_on(&crate::host::rt::current().platform(), token, render, frame, app)
-    }
-
-    pub fn claim_on(platform: &crate::host::platform::Shared, token: u64, render: RenderHandle, frame: u32, app: Option<String>) -> Result<Self, String> {
+    pub fn claim(platform: &crate::host::platform::Shared, token: u64, render: RenderHandle, frame: u32, app: Option<String>) -> Result<Self, String> {
         platform.claim(token, render, frame, app).map(Surface)
     }
 

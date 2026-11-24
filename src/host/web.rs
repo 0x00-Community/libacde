@@ -311,7 +311,7 @@ impl Grants {
     fn install(self, scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
         crate::host::capture::install(scope, natives, self.capture, self.app.as_deref());
         crate::host::device::install(scope, natives);
-        crate::host::webnative::bind_app(self.app);
+        crate::host::webnative::adopt(self.app, crate::host::rt::current().platform());
         crate::host::backend::install_config(scope, natives, self.backend);
         if let Some(place) = self.storage {
             crate::host::storage::install(scope, natives, place);

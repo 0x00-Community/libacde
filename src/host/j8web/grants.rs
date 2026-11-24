@@ -14,6 +14,12 @@ fn add<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, name: &str, table: &'sta
 
 pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     let natives = j8::Glue::natives(a);
+    if let Some(platform) = super::with_start(|s| s.platform.clone()) {
+        crate::host::webnative::adopt(grants.app.clone(), platform);
+    }
+    add(a, natives, "surface", crate::host::webnative::SURFACE);
+    #[cfg(target_os = "linux")]
+    add(a, natives, "ime", crate::host::webnative::IME);
     let audio = add(a, natives, "audio", crate::host::audio::AUDIO);
     if super::dom::set_values(a, audio, crate::host::audio::values()).is_err() {
         _ = a.take_exception();
@@ -96,6 +102,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
 }
 
 pub(super) fn clear() {
+    crate::host::webnative::clear();
     crate::host::webgl::clear();
     crate::host::audio::clear();
     crate::host::backend::clear();

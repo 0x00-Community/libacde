@@ -135,7 +135,7 @@ export interface SurfaceClock {
   clock(): number
 }
 
-export function claimSurface(n: SurfaceNatives, token: bigint, frame: number, clock: SurfaceClock, beforeWait?: () => void): NativeSurface {
+export function claimSurface(n: SurfaceNatives, token: bigint | string, frame: number, clock: SurfaceClock, beforeWait?: () => void): NativeSurface {
   const { claim, pump, wait, ...methods } = n
   const shape = claim(String(token), { frame })
   return {

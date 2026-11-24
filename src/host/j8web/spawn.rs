@@ -15,11 +15,11 @@ fn token(scope: &mut v8::PinScope, init: v8::Local<v8::Object>) -> Option<u64> {
     lossless.then_some(token)
 }
 
-fn init_json(scope: &mut v8::PinScope, init: v8::Local<v8::Object>) -> Option<String> {
+fn init_json(scope: &mut v8::PinScope, init: v8::Local<v8::Object>, decimal: u64) -> Option<String> {
     let key = bind::string(scope, "token");
     let token = init.get(scope, key.into())?;
-    let undefined = v8::undefined(scope);
-    init.set(scope, key.into(), undefined.into());
+    let decimal = bind::string(scope, &decimal.to_string());
+    init.set(scope, key.into(), decimal.into());
     let json = v8::json::stringify(scope, init.into()).map(|json| json.to_rust_string_lossy(scope));
     init.set(scope, key.into(), token);
     json
@@ -48,15 +48,15 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
     if !app_window(scope, init) {
         return false;
     }
-    let (Some(token), Some(json), Ok(on_exit)) = (token(scope, init), init_json(scope, init), v8::Local::<v8::Function>::try_from(args.get(5))) else {
+    let Some(token) = token(scope, init) else { return false };
+    let (Some(json), Ok(on_exit)) = (init_json(scope, init, token), v8::Local::<v8::Function>::try_from(args.get(5))) else {
         return false;
     };
     let on_exit = bind::SendFunction(v8::Global::new(scope, on_exit));
     let name = bind::arg_string(scope, args, 0);
     let grants = crate::host::web::grants_of(scope, args);
-    let app = grants.app.clone();
     let broker = rt::current();
-    let start = super::Start { name: name.clone(), init: json, token, app, platform: broker.platform(), grants: Some(grants) };
+    let start = super::Start { name: name.clone(), init: json, platform: broker.platform(), grants: Some(grants) };
     let tx = broker.sender();
     let spawned = std::thread::Builder::new().name("acde-j8".into()).spawn(move || {
         log::info!("[{name}] the page runs on j8");
