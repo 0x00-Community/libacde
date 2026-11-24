@@ -25,11 +25,6 @@ fn init_json(scope: &mut v8::PinScope, init: v8::Local<v8::Object>) -> Option<St
     json
 }
 
-fn granted_app(scope: &mut v8::PinScope, grants: v8::Local<v8::Value>) -> Option<String> {
-    let grants = v8::Local::<v8::Object>::try_from(grants).ok()?;
-    bind::get(scope, grants, "app").filter(|app| app.is_string()).map(|app| app.to_rust_string_lossy(scope))
-}
-
 fn idle(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
     rv.set_double(0.0);
 }
@@ -58,9 +53,10 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
     };
     let on_exit = bind::SendFunction(v8::Global::new(scope, on_exit));
     let name = bind::arg_string(scope, args, 0);
-    let app = granted_app(scope, args.get(6));
+    let grants = crate::host::web::grants_of(scope, args.get(6));
+    let app = grants.app.clone();
     let broker = rt::current();
-    let start = super::Start { name: name.clone(), init: json, token, app, platform: broker.platform() };
+    let start = super::Start { name: name.clone(), init: json, token, app, platform: broker.platform(), grants: Some(grants) };
     let tx = broker.sender();
     let spawned = std::thread::Builder::new().name("acde-j8".into()).spawn(move || {
         log::info!("[{name}] the page runs on j8");

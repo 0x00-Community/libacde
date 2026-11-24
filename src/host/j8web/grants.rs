@@ -1,0 +1,27 @@
+use j8::frame::{JsObject, Scope};
+
+use crate::host::web::Grants;
+
+fn add<'s>(a: &mut Scope<'s, '_>, natives: JsObject<'s>, name: &str, table: &'static crate::host::binding::Table) {
+    let object = a.object();
+    let installed = super::dom::install(a, object, table).and_then(|()| a.set_named(natives.into(), name, object.into()));
+    if installed.is_err() {
+        _ = a.take_exception();
+        log::error!("j8: the {name} natives could not be installed");
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
+    let natives = j8::Glue::natives(a);
+    #[cfg(target_os = "linux")]
+    if let Some((display, power)) = grants.display {
+        crate::host::display::adopt(display, power);
+        add(a, natives, "display", crate::host::display::DISPLAY);
+    }
+}
+
+pub(super) fn clear() {
+    #[cfg(target_os = "linux")]
+    crate::host::display::clear();
+}

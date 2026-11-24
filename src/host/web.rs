@@ -87,30 +87,30 @@ struct System {
     office: Option<crate::runtime::OfficeService>,
 }
 
-struct Grants {
-    app: Option<String>,
-    storage: Option<crate::storage::Place>,
-    fs: Option<crate::runtime::Workspace>,
-    picker: crate::host::picker::Picker,
-    capture: crate::host::capture::Allowed,
-    terminal: Option<std::sync::Arc<dyn crate::terminal::TerminalHost>>,
+pub(crate) struct Grants {
+    pub(crate) app: Option<String>,
+    pub(crate) storage: Option<crate::storage::Place>,
+    pub(crate) fs: Option<crate::runtime::Workspace>,
+    pub(crate) picker: crate::host::picker::Picker,
+    pub(crate) capture: crate::host::capture::Allowed,
+    pub(crate) terminal: Option<std::sync::Arc<dyn crate::terminal::TerminalHost>>,
     #[cfg(target_os = "linux")]
-    network: Option<crate::runtime::Networks>,
+    pub(crate) network: Option<crate::runtime::Networks>,
     #[cfg(target_os = "linux")]
-    office: Option<crate::runtime::OfficeService>,
+    pub(crate) office: Option<crate::runtime::OfficeService>,
     #[cfg(target_os = "linux")]
-    system: bool,
+    pub(crate) system: bool,
     #[cfg(target_os = "linux")]
-    bluetooth: Option<crate::runtime::Bluetooths>,
+    pub(crate) bluetooth: Option<crate::runtime::Bluetooths>,
     #[cfg(target_os = "linux")]
-    audio: Option<crate::runtime::Sounds>,
+    pub(crate) audio: Option<crate::runtime::Sounds>,
     #[cfg(target_os = "linux")]
-    devices: Option<crate::runtime::Devices>,
+    pub(crate) devices: Option<crate::runtime::Devices>,
     #[cfg(target_os = "linux")]
-    power: Option<crate::runtime::Power>,
-    input: Option<Option<Arc<dyn crate::host::Input>>>,
+    pub(crate) power: Option<crate::runtime::Power>,
+    pub(crate) input: Option<Option<Arc<dyn crate::host::Input>>>,
     #[cfg(target_os = "linux")]
-    display: Option<(Option<Arc<dyn crate::host::Display>>, crate::runtime::Power)>,
+    pub(crate) display: Option<(Option<Arc<dyn crate::host::Display>>, crate::runtime::Power)>,
 }
 
 impl Webs {
@@ -208,6 +208,11 @@ impl Webs {
             display: display.then(|| (rt::current().platform().display(), system.power.clone())),
         }
     }
+}
+
+#[cfg(feature = "engine-j8")]
+pub(crate) fn grants_of(scope: &mut v8::PinScope, wanted: v8::Local<v8::Value>) -> Grants {
+    WEBS.with(|w| w.borrow_mut().grants(scope, wanted))
 }
 
 #[cfg(unix)]

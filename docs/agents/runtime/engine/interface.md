@@ -34,6 +34,9 @@
 
 1. 把模块的 V8 回调改写成一张 `natives!` 表: 参数用 `args.*`, 返回 `Value` 或能转成 `Value` 的类型; 异步的返回 `Later`; 收回调的用 `args.callback`.
 2. 模块的 `install` 里用 `crate::host::binding::v8::install(scope, object, TABLE)` 装表, 原来存 `v8::Global` 的登记表去掉.
+   模块自己的状态 (授予的对象、线程局部的 `STATE`) 放进一个引擎无关的 `adopt(...)`, V8 的 `install` 先 `adopt` 再装表 (样板: `display.rs`).
+   在 `src/host/j8web/grants.rs` 的 `install` 里加一段: 授予了就 `adopt` 并 `add(a, natives, "名字", TABLE)`, 名字和 V8 的 `natives.<名字>` 相同;
+   模块的 `clear()` 加进同一文件的 `clear`.
 3. 行为不变: 错误的种类和消息、`null` 和 undefined、返回的类型数组种类、对象字段的顺序都照原样. 对照原来的回调逐条核对.
 4. 每个模块一个提交. 模块之间不共享文件, 可以并行.
 

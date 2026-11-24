@@ -1,4 +1,5 @@
 mod dom;
+mod grants;
 mod modules;
 mod natives;
 mod spawn;
@@ -16,6 +17,7 @@ pub(crate) struct Start {
     pub token: u64,
     pub app: Option<String>,
     pub platform: crate::host::platform::Shared,
+    pub grants: Option<crate::host::web::Grants>,
 }
 
 thread_local! {
@@ -36,7 +38,14 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
     let platform = J8Web::platform(modules::WebPlatform::default());
     j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
         let rt = J8Web::runtime(set, j8::executor::Executor::default()).map_err(|e| format!("j8: {e}"))?;
-        rt.enter(move |_| START.with(|s| *s.borrow_mut() = Some(start)));
+        rt.enter(move |a| {
+            let mut start = start;
+            let grants = start.grants.take();
+            START.with(|s| *s.borrow_mut() = Some(start));
+            if let Some(grants) = grants {
+                grants::install(a, grants);
+            }
+        });
         let source = crate::host::bundle::source(crate::host::bundle::J8_URL).unwrap_or_default();
         let ran = rt.eval_module(&source, crate::host::bundle::J8_URL).and_then(|_| rt.run_until_idle());
         let ended = match ran {
@@ -49,6 +58,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
             dom::clear();
             modules::clear();
             tasks::clear();
+            grants::clear();
             START.with(|s| s.borrow_mut().take());
         });
         ended

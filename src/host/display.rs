@@ -24,14 +24,18 @@ thread_local! {
 }
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, display: Option<Arc<dyn Display>>, power: Power) {
+    adopt(display, power);
+    let object = v8::Object::new(scope);
+    crate::host::binding::v8::install(scope, object, DISPLAY);
+    bind::set(scope, natives, "display", object.into());
+}
+
+pub(crate) fn adopt(display: Option<Arc<dyn Display>>, power: Power) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.display = display;
         s.power = Some(power);
     });
-    let object = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, object, DISPLAY);
-    bind::set(scope, natives, "display", object.into());
 }
 
 pub fn clear() {
@@ -57,7 +61,7 @@ fn call(work: impl FnOnce(Arc<dyn Display>) -> Result<Json, String> + Send + 'st
     Ok(Value::Later(Later::new("acde-display-call", move || work(display).map(Value::json_or_undefined).map_err(Error::reply))))
 }
 
-crate::host::binding::natives! { DISPLAY:
+crate::host::binding::natives! { pub(crate) DISPLAY:
     "state" => fn state(args) { call(|display| display.state().map(with_backlight)) }
     "configure" => fn configure(args) {
         let id = args.string(0);
