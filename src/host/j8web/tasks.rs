@@ -92,8 +92,8 @@ pub(super) fn clear() {
 
 pub(super) fn callback<'s>(a: &mut Scope<'s, '_>, function: JsValue<'s>) -> Callback {
     let token = FUNCTIONS.with(|f| f.borrow_mut().add(a.global(function)));
-    let shared = shared();
-    Callback::new(move |args| {
+    let (shared, alive) = (shared(), shared());
+    let call = move |args| {
         let mut queue = shared.lock();
         if queue.closed {
             return false;
@@ -101,7 +101,8 @@ pub(super) fn callback<'s>(a: &mut Scope<'s, '_>, function: JsValue<'s>) -> Call
         queue.calls.push_back((token, args));
         queue.wake();
         true
-    })
+    };
+    Callback::new(call, move || !alive.lock().closed)
 }
 
 enum Next {

@@ -48,15 +48,19 @@ impl Args for V8Args<'_, '_, '_> {
     fn callback(&mut self, i: usize) -> Option<Callback> {
         let function = v8::Local::<v8::Function>::try_from(self.args.get(Self::index(i))).ok()?;
         let token = CALLBACKS.with(|c| c.borrow_mut().add(v8::Global::new(self.scope, function)));
-        let tx = rt::current().sender();
-        Some(Callback::new(move |args| {
-            let deliver = move |scope: &mut v8::PinScope| {
-                let Some(function) = CALLBACKS.with(|c| c.borrow().get(&token).cloned()) else { return };
-                let args: Vec<v8::Local<v8::Value>> = args.into_iter().map(|arg| to_v8(scope, arg)).collect();
-                bind::call(scope, &function, &args);
-            };
-            tx.send(Msg::Task(Box::new(deliver))).is_ok()
-        }))
+        let lp = rt::current();
+        let (tx, open) = (lp.sender(), lp.open());
+        Some(Callback::new(
+            move |args| {
+                let deliver = move |scope: &mut v8::PinScope| {
+                    let Some(function) = CALLBACKS.with(|c| c.borrow().get(&token).cloned()) else { return };
+                    let args: Vec<v8::Local<v8::Value>> = args.into_iter().map(|arg| to_v8(scope, arg)).collect();
+                    bind::call(scope, &function, &args);
+                };
+                tx.send(Msg::Task(Box::new(deliver))).is_ok()
+            },
+            open,
+        ))
     }
 }
 

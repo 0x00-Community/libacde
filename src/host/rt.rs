@@ -50,6 +50,7 @@ type Rejection = (v8::Global<v8::Promise>, v8::Global<v8::Value>, Option<String>
 pub struct Loop {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
+    open: Arc<()>,
     local: RefCell<VecDeque<LocalTask>>,
     timers: RefCell<Timers>,
     ops: Arc<AtomicIsize>,
@@ -81,6 +82,11 @@ impl Loop {
 
     pub fn sender(&self) -> Sender<Msg> {
         self.tx.clone()
+    }
+
+    pub fn open(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let open = Arc::downgrade(&self.open);
+        move || open.strong_count() > 0
     }
 
     pub fn spawner(&self) -> crate::napi::V8CrossThreadTaskSpawner {
@@ -228,6 +234,7 @@ impl Runtime {
         let lp = Rc::new(Loop {
             tx,
             rx,
+            open: Arc::default(),
             local: Default::default(),
             timers: Default::default(),
             ops: Default::default(),

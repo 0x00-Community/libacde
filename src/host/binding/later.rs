@@ -40,14 +40,21 @@ impl Later {
 }
 
 #[derive(Clone)]
-pub(crate) struct Callback(Arc<dyn Fn(Vec<Value>) -> bool + Send + Sync>);
+pub(crate) struct Callback {
+    call: Arc<dyn Fn(Vec<Value>) -> bool + Send + Sync>,
+    alive: Arc<dyn Fn() -> bool + Send + Sync>,
+}
 
 impl Callback {
-    pub(crate) fn new(call: impl Fn(Vec<Value>) -> bool + Send + Sync + 'static) -> Self {
-        Self(Arc::new(call))
+    pub(crate) fn new(call: impl Fn(Vec<Value>) -> bool + Send + Sync + 'static, alive: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self { call: Arc::new(call), alive: Arc::new(alive) }
     }
 
     pub(crate) fn call(&self, args: Vec<Value>) -> bool {
-        (self.0)(args)
+        (self.call)(args)
+    }
+
+    pub(crate) fn alive(&self) -> bool {
+        (self.alive)()
     }
 }
