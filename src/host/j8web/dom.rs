@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, JsObject, Scope, Value as JsValue};
 
-use crate::host::binding::{Args, Callback, DEPTH, Error, ErrorKind, Input, Later, Native, Runner, Table, Value};
+use crate::host::binding::{Args, Buffer, Callback, DEPTH, Error, ErrorKind, Input, Later, Native, Runner, Store, Table, Value, View};
 
 pub(super) use crate::host::dom::{render_handle, with_dom};
 
@@ -88,6 +88,35 @@ impl Args for J8Args<'_, '_, '_> {
     fn json(&mut self, i: usize) -> Option<serde_json::Value> {
         let json = <j8::Json<serde_json::Value> as j8::FromJs>::from_js(self.a, self.at(i));
         self.settled(json).map(|j| j.0)
+    }
+
+    fn with_bytes(&mut self, i: usize, f: &mut dyn FnMut(&[u8])) -> bool {
+        self.with_bytes_mut(i, &mut |bytes| f(bytes))
+    }
+
+    fn with_bytes_mut(&mut self, i: usize, f: &mut dyn FnMut(&mut [u8])) -> bool {
+        let found = <j8::BufferRef as j8::FromJs>::from_js(self.a, self.at(i));
+        let Some(buffer) = self.settled(found) else { return false };
+        if buffer.with(self.a, |bytes| f(bytes)).is_none() {
+            f(&mut []);
+        }
+        true
+    }
+
+    fn take(&mut self, i: usize) -> Option<Store> {
+        let taken = <j8::Transfer as j8::FromJs>::from_js(self.a, self.at(i));
+        let j8::Transfer(backing) = self.settled(taken)?;
+        Some(match backing {
+            j8::Backing::Owned(bytes) => Store::Owned(bytes),
+            mut other => {
+                let (ptr, len) = (other.as_mut_ptr(), other.len());
+                unsafe { Store::from_raw(ptr, len, Box::new(other)) }
+            }
+        })
+    }
+
+    fn detach(&mut self, i: usize) -> bool {
+        self.take(i).is_some()
     }
 
     fn callback(&mut self, i: usize) -> Option<Callback> {
@@ -197,12 +226,30 @@ fn input<'s>(a: &mut Scope<'s, '_>, value: JsValue<'s>, depth: usize) -> Result<
     Ok(Input::Object(fields))
 }
 
-fn typed<'s>(a: &mut Scope<'s, '_>, kind: &str, items: Vec<JsValue<'s>>) -> Result<JsValue<'s>, JsError> {
-    let global: JsValue<'s> = a.context.global.into();
-    let ctor = a.get_named(global, kind)?;
-    let from = a.get_named(ctor, "from")?;
-    let list = a.array(items);
-    a.call(from, ctor, &[list.into()])
+fn buffer_value<'s>(a: &mut Scope<'s, '_>, buffer: Buffer) -> Result<JsValue<'s>, JsError> {
+    use j8::frame::{ElementKind, ObjectData, ObjectKind, ViewData};
+    let (count, view) = (buffer.count(), buffer.view);
+    let backing = match buffer.store {
+        Store::Owned(bytes) => j8::Backing::Owned(bytes),
+        Store::External(external) => {
+            let (ptr, len, owner) = external.into_parts();
+            j8::Backing::External(unsafe { j8::External::from_raw(ptr, len, owner) })
+        }
+    };
+    let array = j8::IntoJs::into_js(j8::ArrayBuffer(backing), a)?;
+    let kind = match view {
+        View::ArrayBuffer => return Ok(array),
+        View::Uint8 => ElementKind::Uint8,
+        View::Int32 => ElementKind::Int32,
+        View::Uint32 => ElementKind::Uint32,
+        View::Float32 => ElementKind::Float32,
+        View::Float64 => ElementKind::Float64,
+    };
+    let Some(buffer) = array.as_object() else { return Ok(JsValue::Undefined) };
+    let at = ElementKind::ALL.iter().position(|&k| k == kind).unwrap_or_default();
+    let view = ViewData { buffer, offset: 0, length: Some(count) };
+    let proto = Some(a.context.typed_protos[at]);
+    Ok(ObjectData { kind: ObjectKind::TypedArray(kind, view), proto, ..ObjectData::default() }.alloc(a.mc).into())
 }
 
 pub(super) fn to_j8<'s>(a: &mut Scope<'s, '_>, value: Value) -> Result<JsValue<'s>, JsError> {
@@ -213,9 +260,7 @@ pub(super) fn to_j8<'s>(a: &mut Scope<'s, '_>, value: Value) -> Result<JsValue<'
         Value::Number(n) => JsValue::Number(n),
         Value::String(s) => a.string(&s).into(),
         Value::Utf16(units) => a.string_units(&units).into(),
-        Value::Uint8(bytes) => j8::IntoJs::into_js(j8::Bytes(bytes), a)?,
-        Value::Uint32(list) => typed(a, "Uint32Array", list.into_iter().map(|n| JsValue::Number(f64::from(n))).collect())?,
-        Value::Float64(list) => typed(a, "Float64Array", list.into_iter().map(JsValue::Number).collect())?,
+        Value::Buffer(buffer) => buffer_value(a, buffer)?,
         Value::Array(items) => {
             let items = items.into_iter().map(|item| to_j8(a, item)).collect::<Result<Vec<_>, _>>()?;
             a.array(items).into()

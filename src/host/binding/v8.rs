@@ -1,7 +1,7 @@
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 
-use super::{Args, Callback, DEPTH, Delivery, Error, ErrorKind, Input, Later, Native, Runner, Table, Value};
+use super::{Args, Buffer, Callback, DEPTH, Delivery, Error, ErrorKind, Input, Later, Native, Runner, Store, Table, Value, View};
 
 struct V8Args<'a, 's, 'i> {
     scope: &'a mut v8::PinScope<'s, 'i>,
@@ -64,6 +64,42 @@ impl Args for V8Args<'_, '_, '_> {
         let value = self.args.get(Self::index(i));
         let text = v8::json::stringify(self.scope, value)?.to_rust_string_lossy(self.scope);
         serde_json::from_str(&text).ok()
+    }
+
+    fn with_bytes(&mut self, i: usize, f: &mut dyn FnMut(&[u8])) -> bool {
+        bind::with_bytes(self.args.get(Self::index(i)), |bytes| f(bytes)).is_some()
+    }
+
+    fn with_bytes_mut(&mut self, i: usize, f: &mut dyn FnMut(&mut [u8])) -> bool {
+        let value = self.args.get(Self::index(i));
+        let (buffer, offset, len) = if let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(value) {
+            (view.buffer(self.scope), view.byte_offset(), view.byte_length())
+        } else if let Ok(buffer) = v8::Local::<v8::ArrayBuffer>::try_from(value) {
+            (Some(buffer), 0, buffer.byte_length())
+        } else {
+            return false;
+        };
+        let Some(buffer) = buffer else { return false };
+        match buffer.data() {
+            Some(data) => f(unsafe { std::slice::from_raw_parts_mut(data.as_ptr().cast::<u8>().add(offset), len) }),
+            None => f(&mut []),
+        }
+        true
+    }
+
+    fn take(&mut self, i: usize) -> Option<Store> {
+        let buffer = v8::Local::<v8::ArrayBuffer>::try_from(self.args.get(Self::index(i))).ok().filter(|b| b.is_detachable())?;
+        let store = buffer.get_backing_store();
+        let (ptr, len) = (store.data().map_or(std::ptr::null_mut(), |p| p.as_ptr().cast::<u8>()), store.byte_length());
+        if buffer.detach(None) != Some(true) {
+            return None;
+        }
+        Some(unsafe { Store::from_raw(ptr, len, Box::new(store)) })
+    }
+
+    fn detach(&mut self, i: usize) -> bool {
+        let buffer = v8::Local::<v8::ArrayBuffer>::try_from(self.args.get(Self::index(i))).ok().filter(|b| b.is_detachable());
+        buffer.is_some_and(|buffer| buffer.detach(None) == Some(true))
     }
 
     fn callback(&mut self, i: usize) -> Option<Callback> {
@@ -150,9 +186,7 @@ pub(crate) fn to_v8<'s>(scope: &mut v8::PinScope<'s, '_>, value: Value) -> v8::L
         Value::Number(n) => v8::Number::new(scope, n).into(),
         Value::String(s) => bind::string(scope, &s).into(),
         Value::Utf16(units) => v8::String::new_from_two_byte(scope, &units, v8::NewStringType::Normal).map_or_else(|| v8::undefined(scope).into(), Into::into),
-        Value::Uint8(bytes) => bind::uint8_array(scope, bytes).into(),
-        Value::Uint32(list) => bind::uint32_array(scope, &list).into(),
-        Value::Float64(list) => bind::float64_array(scope, &list).into(),
+        Value::Buffer(buffer) => buffer_value(scope, buffer),
         Value::Array(items) => {
             let items: Vec<v8::Local<v8::Value>> = items.into_iter().map(|item| to_v8(scope, item)).collect();
             v8::Array::new_with_elements(scope, &items).into()
@@ -167,6 +201,40 @@ pub(crate) fn to_v8<'s>(scope: &mut v8::PinScope<'s, '_>, value: Value) -> v8::L
             v8::undefined(scope).into()
         }
     }
+}
+
+unsafe extern "C" fn drop_owner(_: *mut std::ffi::c_void, _: usize, owner: *mut std::ffi::c_void) {
+    drop(unsafe { Box::from_raw(owner.cast::<Box<dyn Send>>()) });
+}
+
+fn backing(store: Store) -> v8::SharedRef<v8::BackingStore> {
+    match store {
+        Store::Owned(bytes) => v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared(),
+        Store::External(external) => {
+            let (ptr, len, owner) = external.into_parts();
+            if len == 0 {
+                drop(owner);
+                return v8::ArrayBuffer::new_backing_store_from_vec(Vec::new()).make_shared();
+            }
+            let owner = Box::into_raw(Box::new(owner)).cast::<std::ffi::c_void>();
+            unsafe { v8::ArrayBuffer::new_backing_store_from_ptr(ptr.cast(), len, drop_owner, owner) }.make_shared()
+        }
+    }
+}
+
+fn buffer_value<'s>(scope: &mut v8::PinScope<'s, '_>, buffer: Buffer) -> v8::Local<'s, v8::Value> {
+    let (count, view) = (buffer.count(), buffer.view);
+    let store = backing(buffer.store);
+    let array = v8::ArrayBuffer::with_backing_store(scope, &store);
+    let typed: Option<v8::Local<v8::Value>> = match view {
+        View::ArrayBuffer => Some(array.into()),
+        View::Uint8 => v8::Uint8Array::new(scope, array, 0, count).map(Into::into),
+        View::Int32 => v8::Int32Array::new(scope, array, 0, count).map(Into::into),
+        View::Uint32 => v8::Uint32Array::new(scope, array, 0, count).map(Into::into),
+        View::Float32 => v8::Float32Array::new(scope, array, 0, count).map(Into::into),
+        View::Float64 => v8::Float64Array::new(scope, array, 0, count).map(Into::into),
+    };
+    typed.unwrap_or_else(|| v8::undefined(scope).into())
 }
 
 pub(crate) fn error_value<'s>(scope: &mut v8::PinScope<'s, '_>, error: &Error) -> v8::Local<'s, v8::Value> {

@@ -111,11 +111,11 @@ fn event_value(event: Event) -> Value {
             let headers = headers.into_iter().map(|(name, value)| Value::from(vec![name, value])).collect();
             vec![("type", "head".into()), ("status", status.into()), ("statusText", status_text.into()), ("headers", Value::Array(headers))]
         }
-        Event::Chunk(data) => vec![("type", "chunk".into()), ("data", Value::Uint8(data))],
+        Event::Chunk(data) => vec![("type", "chunk".into()), ("data", data.into())],
         Event::End => vec![("type", "end".into())],
         Event::Open { protocol, extensions } => vec![("type", "open".into()), ("protocol", protocol.into()), ("extensions", extensions.into())],
         Event::Text(text) => vec![("type", "message".into()), ("text", text.into())],
-        Event::Binary(data) => vec![("type", "message".into()), ("data", Value::Uint8(data))],
+        Event::Binary(data) => vec![("type", "message".into()), ("data", data.into())],
         Event::Close { code, reason, clean } => vec![("type", "close".into()), ("code", code.into()), ("reason", reason.into()), ("wasClean", clean.into())],
         Event::Error(message) => vec![("type", "error".into()), ("message", message.into())],
     };

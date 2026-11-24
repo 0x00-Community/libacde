@@ -7,9 +7,7 @@ pub(crate) enum Value {
     Number(f64),
     String(String),
     Utf16(Vec<u16>),
-    Uint8(Vec<u8>),
-    Uint32(Vec<u32>),
-    Float64(Vec<f64>),
+    Buffer(super::Buffer),
     Array(Vec<Value>),
     Object(Vec<(&'static str, Value)>),
     Json(serde_json::Value),
@@ -84,7 +82,13 @@ impl From<[String; 3]> for Value {
 
 impl From<Vec<u8>> for Value {
     fn from(bytes: Vec<u8>) -> Self {
-        Self::Uint8(bytes)
+        Self::Buffer(super::Buffer::bytes(bytes))
+    }
+}
+
+impl From<super::Buffer> for Value {
+    fn from(buffer: super::Buffer) -> Self {
+        Self::Buffer(buffer)
     }
 }
 
@@ -96,13 +100,13 @@ impl From<Id> for Value {
 
 impl From<Ids> for Value {
     fn from(Ids(ids): Ids) -> Self {
-        Self::Uint32(ids)
+        Self::Buffer(super::Buffer::elements(ids))
     }
 }
 
 impl From<Floats> for Value {
     fn from(Floats(list): Floats) -> Self {
-        Self::Float64(list)
+        Self::Buffer(super::Buffer::elements(list))
     }
 }
 

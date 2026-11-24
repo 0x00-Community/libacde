@@ -24,6 +24,14 @@ pub(crate) trait Args {
 
     fn callback(&mut self, i: usize) -> Option<super::Callback>;
 
+    fn with_bytes(&mut self, i: usize, f: &mut dyn FnMut(&[u8])) -> bool;
+
+    fn with_bytes_mut(&mut self, i: usize, f: &mut dyn FnMut(&mut [u8])) -> bool;
+
+    fn take(&mut self, i: usize) -> Option<super::Store>;
+
+    fn detach(&mut self, i: usize) -> bool;
+
     fn u32(&mut self, i: usize) -> u32 {
         let n = self.f64(i);
         if n.is_finite() && n >= 0.0 { n as u32 } else { 0 }
@@ -59,5 +67,24 @@ pub(crate) trait Args {
 
     fn given_json(&mut self, i: usize) -> Option<serde_json::Value> {
         if self.given(i) { self.json(i) } else { None }
+    }
+}
+
+#[allow(dead_code)]
+impl dyn Args + '_ {
+    pub(crate) fn read<R>(&mut self, i: usize, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+        let (mut f, mut out) = (Some(f), None);
+        self.with_bytes(i, &mut |bytes| out = f.take().map(|f| f(bytes)));
+        out
+    }
+
+    pub(crate) fn write<R>(&mut self, i: usize, f: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
+        let (mut f, mut out) = (Some(f), None);
+        self.with_bytes_mut(i, &mut |bytes| out = f.take().map(|f| f(bytes)));
+        out
+    }
+
+    pub(crate) fn read_elements<T: super::Element, R>(&mut self, i: usize, f: impl FnOnce(&[T]) -> R) -> Option<R> {
+        self.read(i, |bytes| super::buffer::read_elements(bytes, f))
     }
 }

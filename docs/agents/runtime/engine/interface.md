@@ -13,7 +13,7 @@
   `string` (undefined 是空串, 别的照 ToString)、`bytes` (ArrayBuffer、类型数组、DataView 的拷贝, 别的是 None)、`strings` (只收字符串数组)、
   `json` (经 JSON.stringify 读成 `serde_json::Value`)、`callback` (函数, 别的是 None)、`is_undefined`、`utf16` (ToString 后的 UTF-16, 保留孤立代理项, 给
   localStorage、IndexedDB、Cache 的名字用)、`input` (整个值读成 `Input` 树: 数组、对象的自有可枚举字段、二进制数据, 深 16 层; 给收结构化参数的模块用).
-- `Value` 是返回值: undefined、null、布尔、数、字符串 (`String`, 或保留孤立代理项的 `Utf16`)、`Uint8Array` / `Uint32Array` / `Float64Array`、数组、对象 (字段按写的顺序)、
+- `Value` 是返回值: undefined、null、布尔、数、字符串 (`String`, 或保留孤立代理项的 `Utf16`)、二进制 (`Buffer`, 见下「缓冲区」)、数组、对象 (字段按写的顺序)、
   JSON (`Json`, 由引擎的 JSON.parse 造)、待定结果 (`Later`). DOM 用到的类型 (`Id`、`Ids`、`Floats`、`render::Metrics` 等) 的转换都写在
   `value.rs` 一处. `Value::json_or_undefined` 把 `null` 变成 undefined (照旧 `settle_json::<true>` 的规矩).
 - `Error`: 种类 (`Error` / `TypeError` / `RangeError`) 加消息; 带 `code` (和可选的 `status`) 时是 `acde:` 模块约定的失败对象 (`Error` 带 `status`、`code` 字段,
@@ -32,6 +32,20 @@
   所以已经排队的调用照样送到), 所以后台丢掉回调 (比如请求结束后 `FetchClient` 丢掉 `Deliver`、取消监听) 时 JS 函数随之释放;
   页面结束时剩下的随 `binding::v8::clear()` 一起清掉. JS 函数总是在页面线程上释放.
 - 原生函数里不碰引擎, 也不碰 JS 值; 要页面线程上的状态 (文档、各模块的 `STATE`) 用线程局部量, 和以前一样.
+
+## 缓冲区 (`src/host/binding/buffer.rs`, 不拷贝的交接)
+
+- 借用 JS 的数据: `args.with_bytes(i, f)` 把 ArrayBuffer、类型数组或 DataView 的那段内存借给 `f`, `args.with_bytes_mut(i, f)` 借成可写的
+  (给 readPixels、getBufferSubData 这类往页面给的数组里写的方法). 只在这次同步调用里有效, 不能留到以后或带到别的线程; 要带走用 `bytes` (拷贝) 或 `take`.
+  `&mut dyn Args` 上的 `read` / `write` / `read_elements::<f32>` 是方便写法, `read_elements` 在对齐时直接把字节当成元素, 不对齐才拷一份.
+- 拿走 JS 的数据: `args.take(i)` 只收没共享的 ArrayBuffer, 把它的内存交给 Rust (`Store`), 页面上的 ArrayBuffer 随之 detach (规范要求 detach 的地方用,
+  比如 decodeAudioData 的输入). `args.detach(i)` 只 detach 不要内容.
+- 交给 JS: 返回 `Value::Buffer(Buffer { store, view })`. `Store::Owned(Vec<u8>)` 直接成为 ArrayBuffer 的内存; `Store::from_owner(x)` 收任何
+  `AsMut<[u8]> + Send` 的东西 (`Buffer::elements(Vec<f32>)` 就是这样不拷贝地交出浮点数组); `unsafe Store::from_raw(ptr, len, owner)` 给别处管着的内存
+  (比如 WebGPU 映射出来的那段), 页面的 ArrayBuffer 活着时 `owner` 不放. `view` 决定页面拿到的是 ArrayBuffer 本身还是 Uint8 / Int32 / Uint32 /
+  Float32 / Float64 数组 (整段). 内存最后由引擎在任意线程上随 `owner` 一起释放.
+- 用 `from_raw` 交出去的内存, 在它失效之前 (比如 unmap) 必须先把页面上的 ArrayBuffer `detach` 掉; 这是调用方的责任, 接口不替它记.
+- 没有的: SharedArrayBuffer 和跨线程长期共享的内存.
 
 ## 引擎适配
 

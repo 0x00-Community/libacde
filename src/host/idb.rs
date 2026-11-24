@@ -358,7 +358,7 @@ fn schema(schema: &Schema) -> Value {
 }
 
 fn bytes(data: Option<&Vec<u8>>) -> Value {
-    data.map_or(Value::Null, |data| Value::Uint8(data.clone()))
+    data.map_or(Value::Null, |data| data.clone().into())
 }
 
 fn records(records: &[Record]) -> Value {
