@@ -1,92 +1,102 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::{Value as Json, json};
 
 use crate::terminal::{OpenOptions, Refusal, TerminalEvent, TerminalHost};
 
-use crate::host::{bind, offload};
+use crate::host::bind;
+use crate::host::binding::{Args, Error, ErrorKind, Executor, Later, Value};
+use crate::host::offload::Queue;
+
+const NAME: &str = "acde.terminal";
+const NOT_GIVEN: &str = "acde.terminal: not given to this web";
+
+#[derive(Default)]
+struct State {
+    terminals: Option<Arc<dyn TerminalHost>>,
+    queue: Option<Arc<dyn Executor>>,
+}
 
 thread_local! {
-    static TERMINALS: RefCell<Option<Arc<dyn TerminalHost>>> = const { RefCell::new(None) };
+    static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, terminals: Arc<dyn TerminalHost>) {
-    TERMINALS.with(|t| *t.borrow_mut() = Some(terminals));
+    adopt(terminals);
     let terminal = v8::Object::new(scope);
-    crate::methods!(scope, terminal,
-        "open" => open,
-        "subscribe" => subscribe,
-        "input" => input,
-        "resize" => resize,
-        "close" => close,
-        "shells" => shells,
-        "limits" => limits,
-    );
+    crate::host::binding::v8::install(scope, terminal, TERMINAL);
     bind::set(scope, natives, "terminal", terminal.into());
 }
 
-fn with_terminals(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, f: impl FnOnce(&dyn TerminalHost) -> Result<Value, Refusal>) {
-    let Some(terminals) = TERMINALS.with(|t| t.borrow().clone()) else {
-        return bind::throw_error(scope, "acde.terminal: not given to this web");
-    };
-    let Some(resolver) = v8::PromiseResolver::new(scope) else { return };
-    offload::settle_json::<false>(scope, resolver, f(terminals.as_ref()).map_err(String::from));
-    rv.set(resolver.get_promise(scope).into());
+pub(crate) fn adopt(terminals: Arc<dyn TerminalHost>) {
+    STATE.with(|s| s.borrow_mut().terminals = Some(terminals));
 }
 
-fn given_options(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> Result<Option<Value>, Refusal> {
-    if value.is_null_or_undefined() {
+#[cfg(feature = "engine-j8")]
+pub fn clear() {
+    let state = STATE.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    drop(state);
+}
+
+fn queue(s: &mut State) -> Result<Arc<dyn Executor>, Error> {
+    if let Some(queue) = &s.queue {
+        return Ok(queue.clone());
+    }
+    let queue: Arc<dyn Executor> = Arc::new(Queue::new("acde-terminal").map_err(|e| Error::new(ErrorKind::Error, format!("{NAME}: {e}")))?);
+    s.queue = Some(queue.clone());
+    Ok(queue)
+}
+
+fn with_terminals(work: impl FnOnce(&dyn TerminalHost) -> Result<Json, Refusal> + Send + 'static) -> Result<Value, Error> {
+    let (terminals, queue) = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let terminals = s.terminals.clone().ok_or_else(|| Error::new(ErrorKind::Error, NOT_GIVEN))?;
+        Ok::<_, Error>((terminals, queue(&mut s)?))
+    })?;
+    Ok(Value::Later(Later::on(queue, move || work(terminals.as_ref()).map(Value::Json).map_err(|refused| Error::reply(String::from(refused))))))
+}
+
+fn given_options(args: &mut dyn Args, i: usize) -> Result<Option<Json>, Refusal> {
+    if !args.given(i) {
         return Ok(None);
     }
-    let refused = || Refusal::new(400, "invalid_request", "options must be an object of JSON values");
-    if !value.is_object() || value.is_function() {
-        return Err(refused());
+    match args.json(i) {
+        Some(options @ (Json::Object(_) | Json::Array(_))) => Ok(Some(options)),
+        _ => Err(Refusal::new(400, "invalid_request", "options must be an object of JSON values")),
     }
-    v8::tc_scope!(let tc, scope);
-    let text = v8::json::stringify(tc, value).map(|text| text.to_rust_string_lossy(tc));
-    text.and_then(|text| serde_json::from_str(&text).ok()).map(Some).ok_or_else(refused)
 }
 
-fn open(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (cols, rows) = (bind::arg_f64(scope, &args, 0), bind::arg_f64(scope, &args, 1));
-    let options = given_options(scope, args.get(2)).and_then(|given| OpenOptions::parse(cols, rows, given));
-    with_terminals(scope, &mut rv, |t| Ok(json!({"id": t.open(options?)?})));
-}
-
-fn input(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (id, data) = (bind::arg_string(scope, &args, 0), bind::arg_string(scope, &args, 1));
-    with_terminals(scope, &mut rv, |t| t.input(&id, data).map(|()| json!({"ok": true})));
-}
-
-fn resize(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    let (cols, rows) = (bind::arg_f64(scope, &args, 1), bind::arg_f64(scope, &args, 2));
-    with_terminals(scope, &mut rv, |t| t.resize(&id, cols, rows).map(|(cols, rows)| json!({"cols": cols, "rows": rows})));
-}
-
-fn close(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    with_terminals(scope, &mut rv, |t| {
-        t.close(&id);
-        Ok(json!({"closed": id}))
-    });
-}
-
-fn shells(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    with_terminals(scope, &mut rv, |t| Ok(json!(t.shells())));
-}
-
-fn limits(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    with_terminals(scope, &mut rv, |t| Ok(json!(t.limits())));
-}
-
-fn subscribe(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_string(scope, &args, 0);
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(1)) else {
-        return bind::throw_type_error(scope, "acde.terminal.subscribe: the callback is not a function");
-    };
-    let sink = offload::json_sink(scope, callback);
-    let sink = Box::new(move |events: Vec<TerminalEvent>| sink(json!(events)));
-    with_terminals(scope, &mut rv, move |t| t.listen(&id, sink).map(|()| Value::Null));
+crate::host::binding::natives! { pub(crate) TERMINAL:
+    "open" => fn open(args) {
+        let (cols, rows) = (args.f64(0), args.f64(1));
+        let options = given_options(args, 2).and_then(|given| OpenOptions::parse(cols, rows, given));
+        with_terminals(move |t| Ok(json!({"id": t.open(options?)?})))
+    }
+    "subscribe" => fn subscribe(args) {
+        let id = args.string(0);
+        let Some(callback) = args.callback(1) else {
+            return Err(Error::new(ErrorKind::Type, format!("{NAME}.subscribe: the callback is not a function")));
+        };
+        let sink = Box::new(move |events: Vec<TerminalEvent>| callback.call(vec![Value::Json(json!(events))]));
+        with_terminals(move |t| t.listen(&id, sink).map(|()| Json::Null))
+    }
+    "input" => fn input(args) {
+        let (id, data) = (args.string(0), args.string(1));
+        with_terminals(move |t| t.input(&id, data).map(|()| json!({"ok": true})))
+    }
+    "resize" => fn resize(args) {
+        let id = args.string(0);
+        let (cols, rows) = (args.f64(1), args.f64(2));
+        with_terminals(move |t| t.resize(&id, cols, rows).map(|(cols, rows)| json!({"cols": cols, "rows": rows})))
+    }
+    "close" => fn close(args) {
+        let id = args.string(0);
+        with_terminals(move |t| {
+            t.close(&id);
+            Ok(json!({"closed": id}))
+        })
+    }
+    "shells" => fn shells(args) { with_terminals(|t| Ok(json!(t.shells()))) }
+    "limits" => fn limits(args) { with_terminals(|t| Ok(json!(t.limits()))) }
 }

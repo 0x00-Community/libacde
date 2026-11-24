@@ -56,6 +56,10 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::office::adopt(office);
         add(a, natives, "office", crate::host::office::OFFICE);
     }
+    if let Some(terminals) = grants.terminal {
+        crate::host::terminal::adopt(terminals);
+        add(a, natives, "terminal", crate::host::terminal::TERMINAL);
+    }
 }
 
 pub(super) fn clear() {
@@ -74,4 +78,5 @@ pub(super) fn clear() {
     crate::host::network::clear();
     #[cfg(target_os = "linux")]
     crate::host::office::clear();
+    crate::host::terminal::clear();
 }

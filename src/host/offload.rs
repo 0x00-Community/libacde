@@ -168,19 +168,6 @@ fn coded(message: &str) -> Option<(String, String)> {
     Some((value.get("code")?.as_str()?.to_owned(), value.get("message")?.as_str()?.to_owned()))
 }
 
-pub fn json_sink(scope: &mut v8::PinScope, callback: v8::Local<v8::Function>) -> impl Fn(serde_json::Value) -> bool + Send + Sync + 'static {
-    let token = CALLBACKS.with(|c| c.borrow_mut().add(v8::Global::new(scope, callback)));
-    let tx = rt::current().sender();
-    move |value| {
-        let deliver = move |scope: &mut v8::PinScope| {
-            let Some(callback) = CALLBACKS.with(|c| c.borrow().get(&token).cloned()) else { return };
-            let value = json(scope, &value);
-            bind::call(scope, &callback, &[value]);
-        };
-        tx.send(Msg::Task(Box::new(deliver))).is_ok()
-    }
-}
-
 pub fn clear() {
     let callbacks = CALLBACKS.with(|c| std::mem::take(&mut *c.borrow_mut()));
     drop(callbacks);
