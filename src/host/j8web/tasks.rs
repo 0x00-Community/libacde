@@ -40,6 +40,21 @@ impl Queue {
             waker.wake();
         }
     }
+
+    fn plan(&mut self, now: Instant) -> Plan {
+        match self.earliest() {
+            Some(at) if at > now => Plan::Sleep(at - now),
+            Some(_) if self.waker.is_some() => Plan::Wake,
+            _ => Plan::Idle,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Plan {
+    Wake,
+    Sleep(Duration),
+    Idle,
 }
 
 #[derive(Default)]
@@ -54,19 +69,19 @@ impl Shared {
     }
 
     fn tick(self: Arc<Self>) {
+        self.tick_with(Instant::now);
+    }
+
+    fn tick_with(self: Arc<Self>, clock: impl Fn() -> Instant) {
         let mut queue = self.lock();
         while !queue.closed {
-            let wait = match queue.earliest() {
-                Some(at) if at <= Instant::now() && queue.waker.is_some() => {
-                    queue.wake();
-                    None
-                }
-                Some(at) if at > Instant::now() => Some(at - Instant::now()),
-                _ => None,
-            };
-            queue = match wait {
-                Some(wait) => self.changed.wait_timeout(queue, wait).map_or_else(|e| e.into_inner().0, |(q, _)| q),
-                None => self.changed.wait(queue).unwrap_or_else(std::sync::PoisonError::into_inner),
+            let plan = queue.plan(clock());
+            if plan == Plan::Wake {
+                queue.wake();
+            }
+            queue = match plan {
+                Plan::Sleep(wait) => self.changed.wait_timeout(queue, wait).map_or_else(|e| e.into_inner().0, |(q, _)| q),
+                Plan::Wake | Plan::Idle => self.changed.wait(queue).unwrap_or_else(std::sync::PoisonError::into_inner),
             };
         }
     }
@@ -250,5 +265,45 @@ impl TaskNatives {
 
     fn run_microtasks<'scope>(a: &mut Scope<'scope, '_>) -> Result<(), JsError> {
         a.run_jobs()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc::{Sender, channel};
+    use std::task::Wake;
+
+    use super::*;
+
+    struct Ping(Mutex<Sender<()>>);
+
+    impl Wake for Ping {
+        fn wake(self: Arc<Self>) {
+            let _ = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(());
+        }
+    }
+
+    #[test]
+    fn a_timer_that_falls_due_between_two_clock_reads_still_wakes_the_page() {
+        let start = Instant::now() + Duration::from_secs(1);
+        let due = start + Duration::from_nanos(1);
+        let shared = Arc::new(Shared::default());
+        let (tx, rx) = channel();
+        {
+            let mut queue = shared.lock();
+            queue.waker = Some(Waker::from(Arc::new(Ping(Mutex::new(tx)))));
+            queue.timers.push(Reverse((due, 1)));
+            queue.live.insert(1);
+        }
+        let reads = AtomicU32::new(0);
+        let clock = move || start + Duration::from_nanos(u64::from(reads.fetch_add(1, Ordering::SeqCst)));
+        let ticker = Arc::clone(&shared);
+        let thread = std::thread::spawn(move || ticker.tick_with(clock));
+        let woke = rx.recv_timeout(Duration::from_secs(1)).is_ok();
+        shared.lock().closed = true;
+        shared.changed.notify_all();
+        thread.join().expect("the ticker ends");
+        assert!(woke, "the timer fell due between two reads of the clock and the page was never woken");
     }
 }
