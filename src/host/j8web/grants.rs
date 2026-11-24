@@ -15,6 +15,10 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     let natives = j8::Glue::natives(a);
     crate::host::backend::adopt(grants.backend);
     add(a, natives, "backend", crate::host::backend::BACKEND);
+    if let Some(workspace) = grants.fs {
+        crate::host::fs::adopt(workspace);
+        add(a, natives, "fs", crate::host::fs::FS);
+    }
     #[cfg(target_os = "linux")]
     if let Some((display, power)) = grants.display {
         crate::host::display::adopt(display, power);

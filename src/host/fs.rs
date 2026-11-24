@@ -4,209 +4,192 @@ use std::sync::{Arc, OnceLock};
 
 use crate::runtime::{FsCall, FsError, FsReply, Workspace};
 
-use crate::host::bind::{self, Args};
+use crate::host::bind;
+use crate::host::binding::{Args, Error, ErrorKind, Executor, Later, Value};
 use crate::host::offload;
 
-type Method = fn(&mut Args) -> FsCall;
-
-const READ: bool = false;
-const CHANGE: bool = true;
 const READERS: usize = 4;
-
-const METHODS: [(&str, bool, Method); 20] = [
-    ("roots", READ, |_| FsCall::Roots),
-    ("list", READ, |a| FsCall::List { root: a.string(0), path: a.text(1), hidden: a.flag(2) }),
-    ("preview", READ, |a| FsCall::Preview { root: a.string(0), path: a.string(1) }),
-    ("download", READ, |a| FsCall::Download { root: a.string(0), path: a.string(1) }),
-    ("locate", READ, |a| FsCall::Locate { path: a.string(0) }),
-    ("openPath", READ, |a| FsCall::OpenPath { root: a.string(0), path: a.string(1) }),
-    ("mkdir", CHANGE, |a| FsCall::Mkdir { root: a.string(0), path: a.string(1), options: a.json(2) }),
-    ("copy", CHANGE, |a| FsCall::Copy { from_root: a.string(0), from_path: a.string(1), to_root: a.string(2), to_dir: a.string(3) }),
-    ("rename", CHANGE, |a| FsCall::Rename { root: a.string(0), from: a.string(1), to: a.string(2) }),
-    ("delete", CHANGE, |a| FsCall::Delete { root: a.string(0), path: a.string(1) }),
-    ("stat", READ, |a| FsCall::Stat { root: a.string(0), path: a.string(1) }),
-    ("readText", READ, |a| FsCall::ReadText { root: a.string(0), path: a.string(1) }),
-    ("readBytes", READ, |a| FsCall::ReadBytes { root: a.string(0), path: a.string(1) }),
-    ("writeFile", CHANGE, |a| FsCall::WriteFile { root: a.string(0), path: a.string(1), data: a.data(2), options: a.json(3) }),
-    ("readRange", READ, |a| FsCall::ReadRange { root: a.string(0), path: a.string(1), offset: a.count(2), length: a.count(3), options: a.json(4) }),
-    ("openWrite", CHANGE, |a| FsCall::OpenWrite { root: a.string(0), path: a.string(1), options: a.json(2) }),
-    ("writeChunk", CHANGE, |a| FsCall::WriteChunk { id: a.string(0), offset: a.count(1), data: a.data(2) }),
-    ("truncateWrite", CHANGE, |a| FsCall::TruncateWrite { id: a.string(0), size: a.count(1) }),
-    ("commitWrite", CHANGE, |a| FsCall::CommitWrite { id: a.string(0) }),
-    ("abortWrite", CHANGE, |a| FsCall::AbortWrite { id: a.string(0) }),
-];
+const NOT_GIVEN: &str = "acde.fs: not given to this web";
 
 struct Changes {
-    queue: offload::Queue,
+    queue: Arc<offload::Queue>,
     pending: Arc<AtomicUsize>,
 }
 
 #[cfg(target_os = "linux")]
-type Watching = (v8::Global<v8::Function>, Option<crate::runtime::fs::watch::Watch>);
+type Watches = Arc<std::sync::Mutex<bind::Slab<Option<crate::runtime::fs::watch::Watch>>>>;
 
 thread_local! {
     static WORKSPACE: RefCell<Option<Workspace>> = const { RefCell::new(None) };
     static CHANGES: RefCell<Option<Changes>> = const { RefCell::new(None) };
     #[cfg(target_os = "linux")]
-    static WATCHES: RefCell<bind::Slab<Watching>> = RefCell::default();
+    static WATCHES: Watches = Watches::default();
 }
 
-fn readers() -> &'static offload::Pool {
-    static POOL: OnceLock<offload::Pool> = OnceLock::new();
-    POOL.get_or_init(|| offload::Pool::new("acde-fs", READERS))
+fn readers() -> Arc<offload::Pool> {
+    static POOL: OnceLock<Arc<offload::Pool>> = OnceLock::new();
+    POOL.get_or_init(|| Arc::new(offload::Pool::new("acde-fs", READERS))).clone()
 }
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, workspace: Workspace) {
-    WORKSPACE.with(|w| *w.borrow_mut() = Some(workspace));
+    adopt(workspace);
     let fs = v8::Object::new(scope);
-    for (index, (name, ..)) in METHODS.iter().enumerate() {
-        let data = v8::Integer::new_from_unsigned(scope, index as u32).into();
-        bind::method_with(scope, fs, name, call, Some(data));
-    }
-    crate::methods!(scope, fs, "watch" => watch, "unwatch" => unwatch);
+    crate::host::binding::v8::install(scope, fs, FS);
     bind::set(scope, natives, "fs", fs.into());
 }
 
-fn call(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let Some((_, changes, method)) = args.data().uint32_value(scope).and_then(|i| METHODS.get(i as usize)) else { return };
-    let Some(workspace) = WORKSPACE.with(|w| w.borrow().clone()) else {
-        return bind::throw_error(scope, "acde.fs: not given to this web");
-    };
-    let request = method(&mut Args { scope: &mut *scope, args: &args });
+pub(crate) fn adopt(workspace: Workspace) {
+    WORKSPACE.with(|w| *w.borrow_mut() = Some(workspace));
+}
+
+fn workspace() -> Result<Workspace, Error> {
+    WORKSPACE.with(|w| w.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, NOT_GIVEN))
+}
+
+fn failure(FsError { status, code, message }: FsError) -> Error {
+    Error::failure(message, Some(i32::from(status)), code)
+}
+
+fn reply(reply: Result<FsReply, FsError>) -> Result<Value, Error> {
+    Ok(match reply.map_err(failure)? {
+        FsReply::Json(value) => Value::Json(value),
+        FsReply::File { name, data } => Value::Object(vec![("name", name.into()), ("data", data.into())]),
+        FsReply::Text { text, modified_ms, size, version } => {
+            Value::Object(vec![("text", text.into()), ("modifiedMs", modified_ms.into()), ("size", size.into()), ("version", version.into())])
+        }
+        FsReply::Done | FsReply::Dir(_) => Value::Undefined,
+        FsReply::Bytes { data, modified_ms, version } => {
+            let size = data.len();
+            Value::Object(vec![("data", data.into()), ("modifiedMs", modified_ms.into()), ("size", size.into()), ("version", version.into())])
+        }
+        FsReply::Range(range) => Value::Object(vec![
+            ("data", range.data.into()),
+            ("offset", range.offset.into()),
+            ("size", range.size.into()),
+            ("modifiedMs", range.modified_ms.into()),
+            ("version", range.version.into()),
+        ]),
+    })
+}
+
+fn read(request: impl FnOnce(&mut dyn Args) -> FsCall, args: &mut dyn Args) -> Result<Value, Error> {
+    let workspace = workspace()?;
+    let request = request(args);
     let pending = CHANGES.with(|c| c.borrow().as_ref().map_or(0, |c| c.pending.load(Ordering::Acquire)));
-    if !changes && pending == 0 {
-        return readers().run(scope, &mut rv, move || workspace.call(request), settle);
+    if pending == 0 {
+        return Ok(Value::Later(Later::on(readers(), move || reply(workspace.call(request)))));
     }
-    CHANGES.with(|c| {
+    queued(workspace, request)
+}
+
+fn change(request: impl FnOnce(&mut dyn Args) -> FsCall, args: &mut dyn Args) -> Result<Value, Error> {
+    let workspace = workspace()?;
+    let request = request(args);
+    queued(workspace, request)
+}
+
+fn queued(workspace: Workspace, request: FsCall) -> Result<Value, Error> {
+    let (queue, pending) = CHANGES.with(|c| {
         let mut c = c.borrow_mut();
         if c.is_none() {
-            match offload::Queue::new("acde-fs-changes") {
-                Ok(queue) => *c = Some(Changes { queue, pending: Arc::default() }),
-                Err(e) => return bind::throw_error(scope, &format!("acde.fs: {e}")),
+            let queue = offload::Queue::new("acde-fs-changes").map_err(|e| Error::new(ErrorKind::Error, format!("acde.fs: {e}")))?;
+            *c = Some(Changes { queue: Arc::new(queue), pending: Arc::default() });
+        }
+        let changes = c.as_ref().ok_or_else(|| Error::new(ErrorKind::Error, "acde.fs: no change queue"))?;
+        Ok::<_, Error>((changes.queue.clone(), changes.pending.clone()))
+    })?;
+    pending.fetch_add(1, Ordering::AcqRel);
+    let queue: Arc<dyn Executor> = queue;
+    Ok(Value::Later(Later::on(queue, move || {
+        let answer = workspace.call(request);
+        pending.fetch_sub(1, Ordering::AcqRel);
+        reply(answer)
+    })))
+}
+
+crate::host::binding::natives! { pub(crate) FS:
+    "roots" => fn roots(args) { read(|_| FsCall::Roots, args) }
+    "list" => fn list(args) { read(|a| FsCall::List { root: a.string(0), path: a.text(1), hidden: a.flag(2) }, args) }
+    "preview" => fn preview(args) { read(|a| FsCall::Preview { root: a.string(0), path: a.string(1) }, args) }
+    "download" => fn download(args) { read(|a| FsCall::Download { root: a.string(0), path: a.string(1) }, args) }
+    "locate" => fn locate(args) { read(|a| FsCall::Locate { path: a.string(0) }, args) }
+    "openPath" => fn open_path(args) { read(|a| FsCall::OpenPath { root: a.string(0), path: a.string(1) }, args) }
+    "mkdir" => fn mkdir(args) { change(|a| FsCall::Mkdir { root: a.string(0), path: a.string(1), options: a.given_json(2) }, args) }
+    "copy" => fn copy(args) {
+        change(|a| FsCall::Copy { from_root: a.string(0), from_path: a.string(1), to_root: a.string(2), to_dir: a.string(3) }, args)
+    }
+    "rename" => fn rename(args) { change(|a| FsCall::Rename { root: a.string(0), from: a.string(1), to: a.string(2) }, args) }
+    "delete" => fn delete(args) { change(|a| FsCall::Delete { root: a.string(0), path: a.string(1) }, args) }
+    "stat" => fn stat(args) { read(|a| FsCall::Stat { root: a.string(0), path: a.string(1) }, args) }
+    "readText" => fn read_text(args) { read(|a| FsCall::ReadText { root: a.string(0), path: a.string(1) }, args) }
+    "readBytes" => fn read_bytes(args) { read(|a| FsCall::ReadBytes { root: a.string(0), path: a.string(1) }, args) }
+    "writeFile" => fn write_file(args) {
+        change(|a| FsCall::WriteFile { root: a.string(0), path: a.string(1), data: a.data(2), options: a.given_json(3) }, args)
+    }
+    "readRange" => fn read_range(args) {
+        read(|a| FsCall::ReadRange { root: a.string(0), path: a.string(1), offset: a.count(2), length: a.count(3), options: a.given_json(4) }, args)
+    }
+    "openWrite" => fn open_write(args) { change(|a| FsCall::OpenWrite { root: a.string(0), path: a.string(1), options: a.given_json(2) }, args) }
+    "writeChunk" => fn write_chunk(args) { change(|a| FsCall::WriteChunk { id: a.string(0), offset: a.count(1), data: a.data(2) }, args) }
+    "truncateWrite" => fn truncate_write(args) { change(|a| FsCall::TruncateWrite { id: a.string(0), size: a.count(1) }, args) }
+    "commitWrite" => fn commit_write(args) { change(|a| FsCall::CommitWrite { id: a.string(0) }, args) }
+    "abortWrite" => fn abort_write(args) { change(|a| FsCall::AbortWrite { id: a.string(0) }, args) }
+    "watch" => fn watch(args) { watch_dir(args) }
+    "unwatch" => fn unwatch(args) { unwatch_dir(args) }
+}
+
+#[cfg(target_os = "linux")]
+fn watch_dir(args: &mut dyn Args) -> Result<Value, Error> {
+    let workspace = workspace()?;
+    let Some(callback) = args.callback(2) else {
+        return Err(Error::new(ErrorKind::Type, "acde.fs.watch: the handler is not a function"));
+    };
+    let (root, path) = (args.string(0), args.string(1));
+    let watches = WATCHES.with(Arc::clone);
+    let id = watches.lock().map_err(|_| Error::new(ErrorKind::Error, "acde.fs.watch: poisoned"))?.add(None);
+    Ok(Value::Later(Later::on(readers(), move || {
+        let started = match workspace.call(FsCall::Watch { root, path }) {
+            Ok(FsReply::Dir(dir)) => {
+                let live = Arc::downgrade(&watches);
+                let sink = move |changes: Vec<crate::runtime::fs::watch::Change>| {
+                    let watched = live.upgrade().is_some_and(|w| w.lock().is_ok_and(|w| w.get(&id).is_some()));
+                    watched && callback.call(vec![Value::Json(serde_json::to_value(&changes).unwrap_or_default())])
+                };
+                crate::runtime::fs::watch::watch(&dir, Box::new(sink)).map_err(|e| FsError { status: 500, code: "EIO", message: format!("watching: {e}") })
+            }
+            Ok(_) => Err(FsError { status: 500, code: "EIO", message: "watching: not a directory handle".into() }),
+            Err(e) => Err(e),
+        };
+        let mut watches = watches.lock().map_err(|_| Error::new(ErrorKind::Error, "acde.fs.watch: poisoned"))?;
+        match started {
+            Ok(handle) => {
+                if let Some(entry) = watches.get_mut(&id) {
+                    *entry = Some(handle);
+                }
+                Ok(Value::from(id))
+            }
+            Err(e) => {
+                watches.remove(&id);
+                Err(failure(e))
             }
         }
-        let Some(Changes { queue, pending }) = c.as_ref() else { return };
-        let pending = pending.clone();
-        pending.fetch_add(1, Ordering::AcqRel);
-        queue.run(
-            scope,
-            &mut rv,
-            move || {
-                let reply = workspace.call(request);
-                pending.fetch_sub(1, Ordering::AcqRel);
-                reply
-            },
-            settle,
-        );
-    });
-}
-
-fn settle(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, reply: Result<FsReply, FsError>) {
-    match reply {
-        Ok(FsReply::Json(value)) => {
-            let value = offload::json(scope, &value);
-            resolver.resolve(scope, value);
-        }
-        Ok(FsReply::File { name, data }) => {
-            let file = crate::js_object!(scope, {"name" => name, "data" => data});
-            resolver.resolve(scope, file.into());
-        }
-        Ok(FsReply::Text { text, modified_ms, size, version }) => {
-            let read = crate::js_object!(scope, {"text" => text, "modifiedMs" => modified_ms, "size" => size, "version" => version});
-            resolver.resolve(scope, read.into());
-        }
-        Ok(FsReply::Done | FsReply::Dir(_)) => {
-            let done = v8::undefined(scope).into();
-            resolver.resolve(scope, done);
-        }
-        Ok(FsReply::Bytes { data, modified_ms, version }) => {
-            let size = data.len();
-            let read = crate::js_object!(scope, {"data" => data, "modifiedMs" => modified_ms, "size" => size, "version" => version});
-            resolver.resolve(scope, read.into());
-        }
-        Ok(FsReply::Range(range)) => {
-            let read = crate::js_object!(scope, {
-                "data" => range.data, "offset" => range.offset, "size" => range.size, "modifiedMs" => range.modified_ms, "version" => range.version
-            });
-            resolver.resolve(scope, read.into());
-        }
-        Err(FsError { status, code, message }) => {
-            let thrown = offload::failure(scope, &message, Some(i32::from(status)), code);
-            resolver.reject(scope, thrown);
-        }
-    }
+    })))
 }
 
 #[cfg(target_os = "linux")]
-fn watch(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let Some(workspace) = WORKSPACE.with(|w| w.borrow().clone()) else {
-        return bind::throw_error(scope, "acde.fs: not given to this web");
-    };
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(2)) else {
-        return bind::throw_type_error(scope, "acde.fs.watch: the handler is not a function");
-    };
-    let (root, path) = (bind::arg_string(scope, &args, 0), bind::arg_string(scope, &args, 1));
-    let id = WATCHES.with(|w| w.borrow_mut().add((v8::Global::new(scope, callback), None)));
-    readers().run(scope, &mut rv, move || (id, workspace.call(crate::runtime::FsCall::Watch { root, path })), watched);
-}
-
-#[cfg(target_os = "linux")]
-fn watched(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, (id, reply): (u32, Result<FsReply, FsError>)) {
-    let started = match reply {
-        Ok(FsReply::Dir(dir)) => {
-            let tx = crate::host::rt::current().sender();
-            let sink = move |changes: Vec<crate::runtime::fs::watch::Change>| {
-                let deliver = move |scope: &mut v8::PinScope| {
-                    let Some(callback) = WATCHES.with(|w| w.borrow().get(&id).map(|(callback, _)| callback.clone())) else { return };
-                    let value = serde_json::to_value(&changes).unwrap_or_default();
-                    let value = offload::json(scope, &value);
-                    bind::call(scope, &callback, &[value]);
-                };
-                tx.send(crate::host::rt::Msg::Task(Box::new(deliver))).is_ok()
-            };
-            crate::runtime::fs::watch::watch(&dir, Box::new(sink)).map_err(|e| FsError { status: 500, code: "EIO", message: format!("watching: {e}") })
-        }
-        Ok(_) => Err(FsError { status: 500, code: "EIO", message: "watching: not a directory handle".into() }),
-        Err(e) => Err(e),
-    };
-    match started {
-        Ok(handle) if WATCHES.with(|w| w.borrow().get(&id).is_some()) => {
-            WATCHES.with(|w| {
-                if let Some(entry) = w.borrow_mut().get_mut(&id) {
-                    entry.1 = Some(handle);
-                }
-            });
-            let id = v8::Integer::new_from_unsigned(scope, id).into();
-            resolver.resolve(scope, id);
-        }
-        Ok(_) => {
-            let id = v8::Integer::new_from_unsigned(scope, id).into();
-            resolver.resolve(scope, id);
-        }
-        Err(FsError { status, code, message }) => {
-            WATCHES.with(|w| w.borrow_mut().remove(&id));
-            let thrown = offload::failure(scope, &message, Some(i32::from(status)), code);
-            resolver.reject(scope, thrown);
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn unwatch(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let id = bind::arg_u32(scope, &args, 0);
-    let entry = WATCHES.with(|w| w.borrow_mut().remove(&id));
+fn unwatch_dir(args: &mut dyn Args) -> Result<Value, Error> {
+    let id = args.u32(0);
+    let entry = WATCHES.with(|w| w.lock().ok().and_then(|mut w| w.remove(&id)));
     drop(entry);
+    Ok(Value::Undefined)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn watch(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let Some((token, promise)) = bind::promise(scope) else { return };
-    rv.set(promise.into());
-    if let Some(resolver) = bind::resolver(scope, token) {
-        let thrown = offload::failure(scope, "acde.fs.watch: not on this platform", Some(501), "ENOSYS");
-        resolver.reject(scope, thrown);
-    }
+fn watch_dir(_: &mut dyn Args) -> Result<Value, Error> {
+    Ok(Value::Later(Later::on(readers(), || Err(Error::failure("acde.fs.watch: not on this platform", Some(501), "ENOSYS")))))
 }
 
 #[cfg(not(target_os = "linux"))]
-fn unwatch(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, _: v8::ReturnValue) {}
+fn unwatch_dir(_: &mut dyn Args) -> Result<Value, Error> {
+    Ok(Value::Undefined)
+}

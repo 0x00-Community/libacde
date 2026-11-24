@@ -12,7 +12,6 @@ pub(crate) trait Executor: Send + Sync {
 
 pub(crate) enum Runner {
     Thread(&'static str),
-    #[allow(dead_code)]
     On(Arc<dyn Executor>),
 }
 
@@ -26,7 +25,6 @@ impl Later {
         Self { runner: Runner::Thread(thread), work: Box::new(work) }
     }
 
-    #[allow(dead_code)]
     pub(crate) fn on(executor: Arc<dyn Executor>, work: impl FnOnce() -> Result<Value, Error> + Send + 'static) -> Self {
         Self { runner: Runner::On(executor), work: Box::new(work) }
     }
