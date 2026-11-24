@@ -1,5 +1,5 @@
-import { install } from '@acde/dom'
-import type { DomNative, HostNative } from '@acde/dom'
+import { install, installBackendTransport } from '@acde/dom'
+import type { BackendTransport, DomNative, HostNative } from '@acde/dom'
 import type { WebInit } from '../contract'
 import { Frame } from '../frame'
 import { Host } from '../host'
@@ -63,6 +63,7 @@ interface J8Natives extends ModuleNatives {
   readonly tasks: J8Tasks
   readonly dom: DomNative
   readonly surface: J8Surface
+  readonly backend?: Omit<BackendTransport, 'port'>
 }
 
 class Tasks {
@@ -215,6 +216,7 @@ async function boot(n: J8Natives): Promise<void> {
   })
   for (const [name, value] of Object.entries(given)) host.defineModule(`acde:${name}`, { [name]: value, default: value })
   void tasks.run((error) => host.reportError(error))
+  if (n.backend) installBackendTransport({ ...n.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
   const web = new Host(page, dom, init.scale, undefined, windows)
   const entry = init.app?.entry ?? '/'
   const bytes = host.readAsset(`${PageSource.ORIGIN}${entry}`)

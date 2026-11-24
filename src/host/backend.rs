@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event};
 
-use crate::host::bind::{self, IntoJs};
-use crate::host::rt::{self, Msg};
+use crate::host::bind;
+use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Value};
+
+const NAME: &str = "acde.backend";
 
 struct Open {
     connection: u32,
-    on_event: v8::Global<v8::Function>,
     websocket: bool,
 }
 
@@ -55,21 +56,19 @@ pub fn config() -> Config {
     })
 }
 
-pub fn install_config(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, Config { sockets, app }: Config) {
+pub fn install_config(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, config: Config) {
+    adopt(config);
+    let backend = v8::Object::new(scope);
+    crate::host::binding::v8::install(scope, backend, BACKEND);
+    bind::set(scope, natives, "backend", backend.into());
+}
+
+pub(crate) fn adopt(Config { sockets, app }: Config) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.sockets = sockets;
         s.app = app;
     });
-    let backend = v8::Object::new(scope);
-    crate::methods!(scope, backend,
-        "request" => request,
-        "abort" => abort,
-        "websocket" => websocket,
-        "send" => send,
-        "close" => close,
-    );
-    bind::set(scope, natives, "backend", backend.into());
 }
 
 pub fn clear() {
@@ -77,169 +76,152 @@ pub fn clear() {
     drop(state);
 }
 
-fn dial(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, i: i32) -> Option<Dial> {
-    if args.get(i).is_string() {
-        return Some(Dial::Url(bind::arg_string(scope, args, i)));
+fn dial(args: &mut dyn Args, i: usize) -> Result<Dial, Error> {
+    if args.is_string(i) {
+        return Ok(Dial::Url(args.string(i)));
     }
-    let port = bind::arg_f64(scope, args, i);
+    let port = args.f64(i);
     if !(0.0..=65535.0).contains(&port) || port.fract() != 0.0 {
-        bind::throw_range_error(scope, "acde.backend: a port is 0 to 65535");
-        return None;
+        return Err(Error::new(ErrorKind::Range, format!("{NAME}: a port is 0 to 65535")));
     }
     if let Some(app) = STATE.with(|s| s.borrow().app.clone()) {
-        return Some(Dial::App { app, port: port as u16 });
+        return Ok(Dial::App { app, port: port as u16 });
     }
     let Some(sockets) = STATE.with(|s| s.borrow().sockets.clone()) else {
-        bind::throw_type_error(scope, "acde.backend: this app has no backend");
-        return None;
+        return Err(Error::new(ErrorKind::Type, format!("{NAME}: this app has no backend")));
     };
-    Some(Dial::Socket(sockets.join(format!("{port}.sock")).to_string_lossy().into_owned()))
+    Ok(Dial::Socket(sockets.join(format!("{port}.sock")).to_string_lossy().into_owned()))
 }
 
-fn headers(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> Option<Vec<Vec<String>>> {
-    let list = v8::Local::<v8::Array>::try_from(value).ok()?;
-    (0..list.length()).map(|i| list.get_index(scope, i).and_then(|pair| bind::strings(scope, pair))).collect()
+fn headers(args: &mut dyn Args, i: usize) -> Result<Vec<Vec<String>>, Error> {
+    let pair = |pair: &Input| match pair {
+        Input::Array(items) => items.iter().map(|item| item.as_str().map(String::from)).collect::<Option<Vec<String>>>(),
+        _ => None,
+    };
+    let list = match args.input(i) {
+        Input::Array(pairs) => pairs.iter().map(pair).collect::<Option<Vec<_>>>(),
+        _ => None,
+    };
+    list.ok_or_else(|| Error::new(ErrorKind::Type, format!("{NAME}: headers are [name, value] pairs")))
 }
 
-fn open(
-    scope: &mut v8::PinScope,
-    on_event: v8::Local<v8::Value>,
-    websocket: bool,
-    rv: &mut v8::ReturnValue,
-    start: impl FnOnce(&FetchClient, Deliver) -> Result<u32, String>,
-) {
-    let Ok(on_event) = v8::Local::<v8::Function>::try_from(on_event) else {
-        return bind::throw_type_error(scope, "acde.backend: onEvent is not a function");
+fn event_value(event: Event) -> Value {
+    let fields = match event {
+        Event::Head { status, status_text, headers } => {
+            let headers = headers.into_iter().map(|(name, value)| Value::from(vec![name, value])).collect();
+            vec![("type", "head".into()), ("status", status.into()), ("statusText", status_text.into()), ("headers", Value::Array(headers))]
+        }
+        Event::Chunk(data) => vec![("type", "chunk".into()), ("data", Value::Uint8(data))],
+        Event::End => vec![("type", "end".into())],
+        Event::Open { protocol, extensions } => vec![("type", "open".into()), ("protocol", protocol.into()), ("extensions", extensions.into())],
+        Event::Text(text) => vec![("type", "message".into()), ("text", text.into())],
+        Event::Binary(data) => vec![("type", "message".into()), ("data", Value::Uint8(data))],
+        Event::Close { code, reason, clean } => vec![("type", "close".into()), ("code", code.into()), ("reason", reason.into()), ("wasClean", clean.into())],
+        Event::Error(message) => vec![("type", "error".into()), ("message", message.into())],
+    };
+    Value::Object(fields)
+}
+
+fn arrived(id: u32, event: Event) -> Option<Vec<Value>> {
+    let (ends_request, ends_websocket) = (matches!(event, Event::End | Event::Error(_)), matches!(event, Event::Close { .. }));
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let open = s.open.get(&id)?;
+        if (open.websocket && ends_websocket) || (!open.websocket && ends_request) {
+            s.open.remove(&id);
+        }
+        Some(())
+    })?;
+    Some(vec![event_value(event)])
+}
+
+fn open(on_event: Option<Callback>, websocket: bool, start: impl FnOnce(&FetchClient, Deliver) -> Result<u32, String>) -> Result<Value, Error> {
+    let Some(on_event) = on_event else {
+        return Err(Error::new(ErrorKind::Type, format!("{NAME}: onEvent is not a function")));
     };
     let id = STATE.with(|s| s.borrow_mut().open.next_id());
-    let tx = rt::current().sender();
-    let deliver: Deliver = Arc::new(move |event, taken| {
-        tx.send(Msg::Task(Box::new(move |scope| {
-            dispatch(scope, id, event);
-            _ = taken.send(());
-        })))
-        .is_ok()
-    });
+    let deliver: Deliver = Arc::new(move |event, taken| on_event.call_with(move || arrived(id, event), move || _ = taken.send(())));
     let started = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let client = s.client.get_or_insert_with(FetchClient::default);
         start(client, deliver)
     });
-    match started {
-        Ok(connection) => {
-            let on_event = v8::Global::new(scope, on_event);
-            STATE.with(|s| s.borrow_mut().open.insert(id, Open { connection, on_event, websocket }));
-            rv.set_uint32(id);
-        }
-        Err(message) => bind::throw_type_error(scope, &format!("acde.backend: {message}")),
-    }
+    let connection = started.map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))?;
+    STATE.with(|s| s.borrow_mut().open.insert(id, Open { connection, websocket }));
+    Ok(id.into())
 }
 
-fn request(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let Some(to) = dial(scope, &args, 0) else { return };
-    let method = bind::arg_string(scope, &args, 1);
-    let path = bind::arg_string(scope, &args, 2);
-    let Some(headers) = headers(scope, args.get(3)) else {
-        return bind::throw_type_error(scope, "acde.backend: headers are [name, value] pairs");
-    };
-    let body = args.get(4);
-    let body = if body.is_null_or_undefined() {
-        None
-    } else {
-        match bind::with_bytes(body, ntex::util::Bytes::copy_from_slice) {
-            Some(bytes) => Some(bytes),
-            None => return bind::throw_type_error(scope, "acde.backend: the body is a Uint8Array or null"),
-        }
-    };
-    open(scope, args.get(5), false, &mut rv, |client, deliver| client.request(to, method, path, headers, body, deliver));
-}
-
-fn websocket(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let Some(to) = dial(scope, &args, 0) else { return };
-    let path = bind::arg_string(scope, &args, 1);
-    let Some(headers) = headers(scope, args.get(2)) else {
-        return bind::throw_type_error(scope, "acde.backend: headers are [name, value] pairs");
-    };
-    let Some(protocols) = bind::strings(scope, args.get(3)) else {
-        return bind::throw_type_error(scope, "acde.backend: protocols are strings");
-    };
-    open(scope, args.get(4), true, &mut rv, |client, deliver| client.websocket(to, path, headers, protocols, deliver));
-}
-
-fn connection(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, websocket: bool) -> Option<u32> {
-    let id = bind::arg_f64(scope, args, 0) as u32;
+fn connection(args: &mut dyn Args, websocket: bool) -> Option<u32> {
+    let id = args.f64(0) as u32;
     STATE.with(|s| s.borrow().open.get(&id).filter(|o| !websocket || o.websocket).map(|o| o.connection))
 }
 
-fn abort(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let id = bind::arg_f64(scope, &args, 0) as u32;
-    STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        if let (Some(open), Some(client)) = (s.open.remove(&id), s.client.as_ref()) {
-            client.abort(open.connection);
-        }
-    });
-}
-
-fn send(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let Some(connection) = connection(scope, &args, true) else { return };
-    let data = match bind::bytes(args.get(1)) {
-        Some(bytes) => Err(bytes),
-        None => Ok(bind::arg_string(scope, &args, 1)),
-    };
-    STATE.with(|s| {
-        let s = s.borrow();
-        let Some(client) = s.client.as_ref() else { return };
-        match data {
-            Ok(text) => client.send_text(connection, text),
-            Err(bytes) => client.send_binary(connection, bytes),
-        }
-    });
-}
-
-fn close(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let Some(connection) = connection(scope, &args, true) else { return };
-    let code = args.get(1);
-    let code = if code.is_null_or_undefined() { None } else { Some(bind::arg_f64(scope, &args, 1)) };
-    let code = match code {
-        None => None,
-        Some(code) if (0.0..=u32::MAX as f64).contains(&code) && code.fract() == 0.0 => Some(code as u32),
-        Some(code) => return bind::throw_range_error(scope, &format!("close code {code} may not be sent")),
-    };
-    let reason = args.get(2);
-    let reason = if reason.is_null_or_undefined() { None } else { Some(bind::arg_string(scope, &args, 2)) };
-    let closed = STATE.with(|s| s.borrow().client.as_ref().map(|client| client.close(connection, code, reason)));
-    if let Some(Err(message)) = closed {
-        bind::throw_range_error(scope, &format!("acde.backend: {message}"));
+crate::host::binding::natives! { pub(crate) BACKEND:
+    "request" => fn request(args) {
+        let to = dial(args, 0)?;
+        let method = args.string(1);
+        let path = args.string(2);
+        let headers = headers(args, 3)?;
+        let body = if args.given(4) {
+            match args.bytes(4) {
+                Some(bytes) => Some(ntex::util::Bytes::from(bytes)),
+                None => return Err(Error::new(ErrorKind::Type, format!("{NAME}: the body is a Uint8Array or null"))),
+            }
+        } else {
+            None
+        };
+        let on_event = args.callback(5);
+        open(on_event, false, |client, deliver| client.request(to, method, path, headers, body, deliver))
     }
-}
-
-fn dispatch(scope: &mut v8::PinScope, id: u32, event: Event) {
-    let (ends_request, ends_websocket) = (matches!(event, Event::End | Event::Error(_)), matches!(event, Event::Close { .. }));
-    let callback = STATE.with(|s| {
-        let mut s = s.borrow_mut();
-        let open = s.open.get(&id)?;
-        let callback = open.on_event.clone();
-        let last = if open.websocket { ends_websocket } else { ends_request };
-        if last {
-            s.open.remove(&id);
+    "websocket" => fn websocket(args) {
+        let to = dial(args, 0)?;
+        let path = args.string(1);
+        let headers = headers(args, 2)?;
+        let Some(protocols) = args.strings(3) else {
+            return Err(Error::new(ErrorKind::Type, format!("{NAME}: protocols are strings")));
+        };
+        let on_event = args.callback(4);
+        open(on_event, true, |client, deliver| client.websocket(to, path, headers, protocols, deliver))
+    }
+    "abort" => fn abort(args) {
+        let id = args.f64(0) as u32;
+        STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            if let (Some(open), Some(client)) = (s.open.remove(&id), s.client.as_ref()) {
+                client.abort(open.connection);
+            }
+        });
+        Ok(Value::Undefined)
+    }
+    "send" => fn send(args) {
+        let Some(connection) = connection(args, true) else { return Ok(Value::Undefined) };
+        let data = match args.bytes(1) {
+            Some(bytes) => Err(bytes),
+            None => Ok(args.string(1)),
+        };
+        STATE.with(|s| {
+            let s = s.borrow();
+            let Some(client) = s.client.as_ref() else { return };
+            match data {
+                Ok(text) => client.send_text(connection, text),
+                Err(bytes) => client.send_binary(connection, bytes),
+            }
+        });
+        Ok(Value::Undefined)
+    }
+    "close" => fn close(args) {
+        let Some(connection) = connection(args, true) else { return Ok(Value::Undefined) };
+        let code = if args.given(1) { Some(args.f64(1)) } else { None };
+        let code = match code {
+            None => None,
+            Some(code) if (0.0..=u32::MAX as f64).contains(&code) && code.fract() == 0.0 => Some(code as u32),
+            Some(code) => return Err(Error::new(ErrorKind::Range, format!("close code {code} may not be sent"))),
+        };
+        let reason = if args.given(2) { Some(args.string(2)) } else { None };
+        let closed = STATE.with(|s| s.borrow().client.as_ref().map(|client| client.close(connection, code, reason)));
+        match closed {
+            Some(Err(message)) => Err(Error::new(ErrorKind::Range, format!("{NAME}: {message}"))),
+            _ => Ok(Value::Undefined),
         }
-        Some(callback)
-    });
-    let Some(callback) = callback else { return };
-    let obj = match event {
-        Event::Head { status, status_text, headers } => {
-            let pairs: Vec<v8::Local<v8::Value>> = headers.into_iter().map(|(name, value)| vec![name, value].js(scope)).collect();
-            let headers = v8::Array::new_with_elements(scope, &pairs);
-            crate::js_object!(scope, {"type" => "head", "status" => status, "statusText" => status_text, "headers" => headers})
-        }
-        Event::Chunk(data) => crate::js_object!(scope, {"type" => "chunk", "data" => data}),
-        Event::End => crate::js_object!(scope, {"type" => "end"}),
-        Event::Open { protocol, extensions } => crate::js_object!(scope, {"type" => "open", "protocol" => protocol, "extensions" => extensions}),
-        Event::Text(text) => crate::js_object!(scope, {"type" => "message", "text" => text}),
-        Event::Binary(data) => crate::js_object!(scope, {"type" => "message", "data" => data}),
-        Event::Close { code, reason, clean } => crate::js_object!(scope, {"type" => "close", "code" => code, "reason" => reason, "wasClean" => clean}),
-        Event::Error(message) => crate::js_object!(scope, {"type" => "error", "message" => message}),
-    };
-    bind::call(scope, callback, &[obj.into()]);
+    }
 }

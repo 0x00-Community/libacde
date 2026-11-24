@@ -13,6 +13,8 @@ fn add<'s>(a: &mut Scope<'s, '_>, natives: JsObject<'s>, name: &str, table: &'st
 
 pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     let natives = j8::Glue::natives(a);
+    crate::host::backend::adopt(grants.backend);
+    add(a, natives, "backend", crate::host::backend::BACKEND);
     #[cfg(target_os = "linux")]
     if let Some((display, power)) = grants.display {
         crate::host::display::adopt(display, power);
@@ -63,6 +65,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
 }
 
 pub(super) fn clear() {
+    crate::host::backend::clear();
     #[cfg(target_os = "linux")]
     crate::host::display::clear();
     #[cfg(target_os = "linux")]
