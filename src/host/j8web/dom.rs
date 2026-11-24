@@ -186,7 +186,10 @@ impl std::future::Future for Off {
             self.done = Some(rx);
         }
         match self.done.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
-            Some(Ok(result)) => std::task::Poll::Ready(result),
+            Some(Ok(result)) => {
+                super::tasks::owe();
+                std::task::Poll::Ready(result)
+            }
             Some(Err(std::sync::mpsc::TryRecvError::Empty)) => std::task::Poll::Pending,
             _ => std::task::Poll::Ready(Done::Value(Err(Error::new(ErrorKind::Error, "the work's thread ended without a result")))),
         }
@@ -374,5 +377,42 @@ impl j8::Install for DomNatives {
             log::error!("j8: the dom natives could not be installed");
         }
         _ = a.set_named(target.into(), "dom", dom.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll, Wake, Waker};
+
+    use super::super::tasks::{Next, Waiting};
+    use super::Off;
+    use crate::host::binding::{Later, Value};
+
+    #[derive(Default)]
+    struct Count(AtomicUsize);
+
+    impl Wake for Count {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_settled_later_gives_the_waiting_page_an_end_of_task_turn() {
+        let count = Arc::new(Count::default());
+        let waker = Waker::from(Arc::clone(&count));
+        let mut page = Context::from_waker(&waker);
+        let mut waiting = Box::pin(Waiting::default());
+        assert!(waiting.as_mut().poll(&mut page).is_pending(), "nothing is queued yet");
+        let (later, settle) = Later::deferred();
+        settle.ok(Value::Undefined);
+        let mut off = Box::pin(Off::new(later));
+        assert!(off.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_ready(), "the result is there");
+        assert_eq!(count.0.load(Ordering::SeqCst), 1, "the page waiting for tasks is woken");
+        assert!(matches!(waiting.as_mut().poll(&mut page), Poll::Ready(Next::Idle)), "the page gets the end of its task");
+        super::super::tasks::clear();
     }
 }

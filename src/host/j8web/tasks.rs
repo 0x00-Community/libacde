@@ -124,6 +124,13 @@ fn enqueue(shared: &Shared, token: u32, delivery: Delivery) -> bool {
     true
 }
 
+pub(super) fn owe() {
+    let shared = shared();
+    let mut queue = shared.lock();
+    queue.owed = true;
+    queue.wake();
+}
+
 pub(super) fn post() -> Post {
     let shared = shared();
     Post::new(move |job| {
@@ -152,7 +159,7 @@ pub(super) fn callback<'s>(a: &mut Scope<'s, '_>, function: JsValue<'s>) -> Call
     Callback::new(call, move || !alive.lock().closed, release)
 }
 
-enum Next {
+pub(super) enum Next {
     Timer(u32),
     Call(u32, Delivery),
     Idle,
@@ -182,7 +189,13 @@ impl<'s> j8::IntoJs<'s> for Next {
     }
 }
 
-struct Waiting(Arc<Shared>);
+pub(super) struct Waiting(Arc<Shared>);
+
+impl Default for Waiting {
+    fn default() -> Self {
+        Self(shared())
+    }
+}
 
 impl Future for Waiting {
     type Output = Next;
@@ -259,7 +272,7 @@ impl TaskNatives {
 
     fn next<'scope>(a: &mut Scope<'scope, '_>) -> Result<JsValue<'scope>, JsError> {
         delivered();
-        let waiting = Waiting(shared());
+        let waiting = Waiting::default();
         Glue::spawn(a, async move { Glue::settle(waiting.await) })
     }
 
