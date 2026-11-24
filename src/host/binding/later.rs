@@ -100,7 +100,6 @@ impl Callback {
         (self.0.send)(Delivery { make: Box::new(move || Some(args)), after: Some(Box::new(after)) })
     }
 
-    #[allow(dead_code)]
     pub(crate) fn call_with(&self, make: impl FnOnce() -> Option<Vec<Value>> + Send + 'static, after: impl FnOnce() + Send + 'static) -> bool {
         (self.0.send)(Delivery { make: Box::new(make), after: Some(Box::new(after)) })
     }

@@ -139,6 +139,11 @@ crate::host::binding::natives! { pub(crate) FS:
 }
 
 #[cfg(target_os = "linux")]
+fn watching(watches: &std::sync::Weak<std::sync::Mutex<bind::Slab<Option<crate::runtime::fs::watch::Watch>>>>, id: u32) -> bool {
+    watches.upgrade().is_some_and(|w| w.lock().is_ok_and(|w| w.get(&id).is_some()))
+}
+
+#[cfg(target_os = "linux")]
 fn watch_dir(args: &mut dyn Args) -> Result<Value, Error> {
     let workspace = workspace()?;
     let Some(callback) = args.callback(2) else {
@@ -152,8 +157,11 @@ fn watch_dir(args: &mut dyn Args) -> Result<Value, Error> {
             Ok(FsReply::Dir(dir)) => {
                 let live = Arc::downgrade(&watches);
                 let sink = move |changes: Vec<crate::runtime::fs::watch::Change>| {
-                    let watched = live.upgrade().is_some_and(|w| w.lock().is_ok_and(|w| w.get(&id).is_some()));
-                    watched && callback.call(vec![Value::Json(serde_json::to_value(&changes).unwrap_or_default())])
+                    if !watching(&live, id) {
+                        return false;
+                    }
+                    let (live, args) = (live.clone(), vec![Value::Json(serde_json::to_value(&changes).unwrap_or_default())]);
+                    callback.call_with(move || watching(&live, id).then_some(args), || {})
                 };
                 crate::runtime::fs::watch::watch(&dir, Box::new(sink)).map_err(|e| FsError { status: 500, code: "EIO", message: format!("watching: {e}") })
             }
