@@ -29,5 +29,5 @@
 | 构建运行时、在 Windows 上编、升 v8 或改依赖镜像、设环境变量、跑运行时的命令和 doctor、看日志和 `perf::` 计时 | [agents/dev/build-run.md](agents/dev/build-run.md) |
 | 改 dev 的 IPC、调试请求 (eval / shot / route / clock / input …)、dev 日志或热重载 (运行时一侧) | [agents/dev/dev-ipc.md](agents/dev/dev-ipc.md) |
 | 改 DevTools 端点、页面一侧的 CDP 域 (DOM / CSS / Network / Overlay)、断点或重载不断开 | [agents/dev/devtools.md](agents/dev/devtools.md) |
-| 写运行时的回归测试、跑或更新 WPT 期望 (`scripts/wpt/`; CI 在 acdev 的 `.github/workflows/test.yaml`) | [agents/dev/testing.md](agents/dev/testing.md) |
-| 把 `libacde` 发到 cargo 源 ac, 或了解运行时怎么随 acdev 发版 | [agents/dev/release.md](agents/dev/release.md) |
+| 写运行时的回归测试、跑或更新 WPT 期望 (`scripts/wpt/`) | [agents/dev/testing.md](agents/dev/testing.md) |
+| 升版本号, 或改本仓库、blitz fork、acss 之间钉的提交号 | [agents/dev/release.md](agents/dev/release.md) |

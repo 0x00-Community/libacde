@@ -119,11 +119,11 @@ Rust 一律 `log` 的宏, `src/log` (`acde-log`) 装 env_logger: `RUST_LOG` 追�
 JS 热点: `ACDE_PROFILE_DIR=<目录>` 让每个 isolate 开 V8 采样 profiler (`profile.rs`, 250 µs), 每 `ACDE_PROFILE_SECONDS` (默认 30) 秒和结束时写
 `<名字>-<n>.cpuprofile`. 原生调用的时间多半记在调用它的 JS 函数上.
 
-## 构建不从外网取东西
+## 依赖从哪来
 
-构建不从外网取东西 : blitz 子模块在 Gitea `AC/blitz`; rusty_v8 的预编译库 (静态库 `.a.gz` / `.lib.gz` 和 `src_binding_*.rs`) 在公开组织
-`mirror` 的 generic 包 `rusty_v8/v<版本>` (`.cargo/config.toml` 的 `[env] RUSTY_V8_MIRROR`, 不回落 GitHub). 升 v8 时把新版本的 5 个目标
-(x86_64 / aarch64 Linux、两种 macOS、x86_64 Windows) 的这两种文件从 GitHub releases 下下来, `PUT` 到
-`http://gitea.dopamine/api/packages/mirror/generic/rusty_v8/v<版本>/<文件>`. CI 的 action 用 `mirror` 组织里的副本 (`uses: http://gitea.dopamine/mirror/<名字>@<提交>`).
-crates.io 和 npm 还是外网.
-Cargo.toml / package.json 里的仓库地址写 gitea (`http://gitea.dopamine/AC/acdev`); npm 发布用令牌 (`NPM_TOKEN`), 不用 trusted publishing (用户定).
+- crates.io 和 npm, 版本都写死 (Rust `=x.y.z`, npm 精确版本); `js/bun.lock`、`scripts/wpt/bun.lock` 进 git.
+- git 依赖一律钉完整提交号 (`rev`), 不跟分支: blitz fork 是子模块 `vendor/blitz` (`Akira-TL/blitz`, `.gitmodules` 写相对地址 `../blitz.git`),
+  它再以 git 依赖取 acss (`Akira-TL/acss`)、taffy (上游 DioxusLabs/taffy) 和本仓库的 `acde-scene`; 怎么一起升见 [release.md](release.md).
+- `Akira-TL/*` 是私有仓库, 用 ssh 取: `.cargo/config.toml` 设了 `net.git-fetch-with-cli = true`, cargo 用 git 命令行和本机的 ssh 密钥取.
+  检出时 `git clone --recurse-submodules`.
+- rusty_v8 的预编译库 (静态库和 `src_binding_*.rs`) 由 `v8` crate 的构建脚本从它在 GitHub releases 上的发布下载.

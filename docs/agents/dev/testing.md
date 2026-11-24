@@ -4,8 +4,8 @@
 
 | 层 | 什么时候 | 内容 |
 | --- | --- | --- |
-| 守门 | 每次改动 (acdev 的 `build.yaml` 构建后自动调 `.github/workflows/test.yaml` 的 `gate`, 也可手动选) | `js/` 的 typecheck 和 `bun run test`; WPT 里期望文件说能过、且三次结果一致的那些 (gate) |
-| 全量 | 每晚 / 发版前 (`full`) | 全部适用的 WPT (testharness、reftest、crashtest), 结果按目录出通过率; 并排克隆 AC/acde-demo 跑它全部应用的 e2e (含回归用例那一页) |
+| 守门 | 每次改动 (手动跑 `wpt.sh run --tests` 守门表) | `js/` 的 typecheck 和 `bun run test`; WPT 里期望文件说能过、且三次结果一致的那些 (gate) |
+| 全量 | 每晚 / 发版前 (`full`) | 全部适用的 WPT (testharness、reftest、crashtest), 结果按目录出通过率; 并排克隆 acde-demo 跑它全部应用的 e2e (含回归用例那一页) |
 | 回归 | 修每个 bug 时 | 网页接口的行为: 能用 WPT 表达的就是 WPT 的那一项 (期望文件里从 FAIL 变成通过); WPT 没有的, 照 WPT 的写法 (testharness 或 reftest) 写进 acde-dom 的 `test/` 或 `tests/`; `acde:` 模块、窗口、命令行这类 WPT 管不到的, 写 acde-demo `apps/regressions` 的一格或 acdev `npm/` 的 e2e |
 
 **WPT** (`scripts/wpt/`, `wpt.sh` 是入口; 状态目录 `logs/wpt/`, `WPT_STATE` / `WPT_DIR` 可改):
@@ -33,10 +33,6 @@
   `report fyi-servo`、`compare fyi-servo <标签>` 直接能用; `meta.json` 记 wpt.fyi 的 run id、原始报告地址和它的 sha256. Servo 的样式引擎是 stylo (servo 模式),
   Firefox 的是 stylo (gecko 模式), 所以 `css/` 里只测样式的那些 (解析、计算值、继承、层叠、选择器) 拿它们当 stylo 的参照; reftest 主要看排版, 不能这么比.
 - 期望文件 `scripts/wpt/expectations/<platform>/<目录>.json`: 每个测试一行, 全过的写状态, 否则 `{status, fail: [没过的子测试], flaky}`. 平台分开
-  (字体、GPU 不同, reftest 结果不同): `linux` 由 CI 的 `baseline` 生成 (跑全量, 再跑两遍 gate, 三次合并; 产物里的 `expectations/linux` 拷进来提交),
+  (字体、GPU 不同, reftest 结果不同): `linux` 在 Linux 上照样生成 (跑全量, 再跑两遍 gate, 三次合并, 写出的 `expectations/linux` 提交),
   `darwin` 在 Mac 上照样做. 修好东西后跑 `update` 把改进记下来, 一起提交.
-- CI (acdev 的 `.github/workflows/test.yaml`, 构建后自动跑 gate, `full` / `baseline` 手动, runner `x86_64-debian` (三台 ci-debian 执行机共有的标签, 谁空谁接), 直接跑在主机上, 没有 Docker): `web`; `wpt` 每个分片一个任务
-  (`gate` 一片, `full` / `baseline` 四片, 依次跑: Gitea 一个任务最多 3 小时, 全量一个任务跑不完; `run --shard i/n` 按分块的名字分);
-  `expectations` (只有 `baseline`: 合并各片结果, gate 再跑两遍, 写 `expectations/linux`, 作为产物 `wpt-expectations`, 拷进来提交);
-  `demo` (`full` / `baseline`: acde-demo 的 e2e). 准备环境的步骤在 acdev 的 `test.yaml` 里 (acdev 检出在 `acdev/`, 本仓库在旁边的 `libacde/`, 编 release, Mesa 的软件
-  Vulkan 无头跑, WPT 检出). 结果作为产物留 14 天. 稳定后改成每次推送跑 gate、每晚跑 full, 改之前先告诉基座的人.
+- 没有 CI: 守门和全量都手动跑; 全量可以用 `run --shard i/n` (按分块的名字分) 分到几台机器上跑, 再合并结果.

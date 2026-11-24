@@ -17,7 +17,7 @@ winman 是正在开发的独立窗口管理器, 还没接管; 会话里的合成
 (还没有, acdes 开 detour 加 wgpu: Xe3 上走 detour, 别的 GPU 走 wgpu); 以前的 acgpu / detour-gpu 0.1 不再用. feature `napi` 打开 model 的 `#[napi(object)]`. 测试在根 `tests/` (`<原模块>_<名字>.rs`, 夹具 `tests/fixtures`,
 runtime 的手动检查脚本 `tests/runtime/`), Wayland 协议在 `protocol/`. crate-type 是 rlib + cdylib, cdylib 即 `libacde.so`.
 
-C 接口见 `docs/agents/runtime/ffi.md`; 发布到 cargo 源 ac 见 `docs/agents/dev/release.md`「cargo 源 ac」.
+C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agents/dev/release.md`.
 
 外部 crate 用的绑定工具在 lib 根上平铺导出 (`acde::{string, get, set, offload, failure, current, Msg, methods!, …}`).
 会话里的合成器、窗口客户端与光栅化在 acdes; vendor (只剩 blitz 子模块) 仍在本仓库, 前端的 Cargo.toml 里不再 `[patch]` 它.
