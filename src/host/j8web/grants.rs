@@ -14,6 +14,11 @@ fn add<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, name: &str, table: &'sta
 
 pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     let natives = j8::Glue::natives(a);
+    let audio = add(a, natives, "audio", crate::host::audio::AUDIO);
+    if super::dom::set_values(a, audio, crate::host::audio::values()).is_err() {
+        _ = a.take_exception();
+        log::error!("j8: the audio constants could not be installed");
+    }
     crate::host::backend::adopt(grants.backend);
     add(a, natives, "backend", crate::host::backend::BACKEND);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -92,6 +97,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
 
 pub(super) fn clear() {
     crate::host::webgl::clear();
+    crate::host::audio::clear();
     crate::host::backend::clear();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     crate::host::webgpu::clear();

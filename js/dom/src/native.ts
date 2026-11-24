@@ -597,7 +597,7 @@ export interface AudioNative {
   start(node: number, when: number, offset: number, duration: number): void
   stop(node: number, when: number): void
   release(node: number): void
-  decode(buffer: number, bytes: Uint8Array, sampleRate: number): Promise<{ length: number; sampleRate: number; numberOfChannels: number }>
+  decode(buffer: number, bytes: ArrayBuffer, sampleRate: number): Promise<{ length: number; sampleRate: number; numberOfChannels: number }>
   createBuffer(buffer: number, sampleRate: number, channels: Float32Array[]): void
   channelData(buffer: number): Float32Array[]
   releaseBuffer(buffer: number): void

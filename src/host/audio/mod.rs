@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-use crate::host::bind::{self, arg_bool, arg_u32};
-use crate::host::binding::{Args, Callback, Error, ErrorKind, Value};
+use crate::host::bind;
+use crate::host::binding::{Args, Buffer, Callback, Error, ErrorKind, Executor, Input, Later, Runner, Store, Value, Values, View};
 use crate::host::{offload, rt};
 use budget::{Budget, MAX_SAMPLES, Ticket};
 use convolver::Convolver;
@@ -70,9 +70,9 @@ struct Offline {
 
 const RENDERERS: usize = 4;
 
-fn renderers() -> &'static offload::Pool {
-    static POOL: OnceLock<offload::Pool> = OnceLock::new();
-    POOL.get_or_init(|| offload::Pool::new("acde-offline-audio", RENDERERS))
+fn renderers() -> Arc<dyn Executor> {
+    static POOL: OnceLock<Arc<offload::Pool>> = OnceLock::new();
+    POOL.get_or_init(|| Arc::new(offload::Pool::new("acde-offline-audio", RENDERERS))).clone()
 }
 
 fn offline_cmd(s: &mut State, cmd: Cmd) -> Option<Cmd> {
@@ -157,29 +157,14 @@ fn send(cmd: Cmd) {
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
     let audio = v8::Object::new(scope);
-    let rate = v8::Number::new(scope, RATE);
-    bind::set(scope, audio, "sampleRate", rate.into());
-    let types = v8::Array::new(scope, crate::media::TYPES.len() as i32);
-    for (i, kind) in crate::media::TYPES.iter().enumerate() {
-        let kind = bind::string(scope, kind);
-        types.set_index(scope, i as u32, kind.into());
-    }
-    bind::set(scope, audio, "videoTypes", types.into());
     crate::host::binding::v8::install(scope, audio, AUDIO);
-    crate::methods!(scope, audio,
-        "setCurve" => set_curve,
-        "createPeriodicWave" => create_periodic_wave,
-        "automateCurve" => automate_curve,
-        "biquadResponse" => biquad_response,
-        "analyse" => analyse,
-        "startRendering" => start_rendering,
-        "decode" => decode,
-        "createBuffer" => create_buffer,
-        "channelData" => channel_data,
-        "openMedia" => open_media,
-        "openVideo" => open_video,
-    );
+    crate::host::binding::v8::set_values(scope, audio, values());
     bind::set(scope, natives, "audio", audio.into());
+}
+
+pub(crate) fn values() -> Values {
+    let types = crate::media::TYPES.iter().map(|kind| Value::from(*kind)).collect();
+    vec![("sampleRate", RATE.into()), ("videoTypes", Value::Array(types))]
 }
 
 pub fn clear() {
@@ -231,6 +216,175 @@ fn no_output() -> Error {
 }
 
 crate::host::binding::natives! { pub(crate) AUDIO:
+    "setCurve" => fn set_curve(args) {
+        let node = args.u32(0);
+        let curve = args.read_elements::<f32, _>(1, |v: &[f32]| Arc::<[f32]>::from(v));
+        sent(Cmd::Node { node, op: NodeOp::Curve(curve) })
+    }
+    "createPeriodicWave" => fn create_periodic_wave(args) {
+        let id = args.u32(0);
+        let (Some(real), Some(imag)) = (args.read_elements::<f32, _>(1, |v: &[f32]| v.to_vec()), args.read_elements::<f32, _>(2, |v: &[f32]| v.to_vec())) else {
+            return Err(Error::new(ErrorKind::Type, "audio.createPeriodicWave: real and imag must be Float32Arrays"));
+        };
+        let normalize = args.bool(3);
+        let rate = finite(args, 4);
+        let budget = with_state(|s| s.budget.clone());
+        let wave = (rate > 0.0).then(|| PeriodicWave::new(&real, &imag, normalize, rate, &budget)).flatten();
+        let made = wave.is_some();
+        if let Some(wave) = wave {
+            with_state(|s| s.waves.insert(id, Arc::new(wave)));
+        }
+        Ok(made.into())
+    }
+    "automateCurve" => fn automate_curve(args) {
+        let (node, param) = (args.u32(0), args.u32(1) as usize);
+        let Some(values) = args.read_elements::<f32, _>(2, |v: &[f32]| Arc::<[f32]>::from(v)) else {
+            return Err(Error::new(ErrorKind::Type, "audio.automateCurve: values must be a Float32Array"));
+        };
+        let (at, duration) = (args.f64(3), args.f64(4));
+        sent(Cmd::Node { node, op: NodeOp::Param(param, ParamOp::Curve(values, at, duration)) })
+    }
+    "biquadResponse" => fn biquad_response(args) {
+        let kind = biquad::FilterType::from_code(args.u32(0));
+        let [frequency, detune, q, gain] = [1, 2, 3, 4].map(|i| args.f64(i) as f32);
+        let rate = args.f64(5);
+        let c = biquad::Coefficients::of(kind, frequency, detune, q, gain, rate);
+        let Some(out) = args.read_elements::<f32, _>(6, |frequencies| response(&c, rate, frequencies)) else {
+            return Err(Error::new(ErrorKind::Type, "audio.biquadResponse: frequencies must be a Float32Array"));
+        };
+        Ok(Value::Buffer(Buffer::elements(out)))
+    }
+    "analyse" => fn analyse(args) {
+        let (node, what) = (args.u32(0), args.u32(1));
+        let fft_size = (args.u32(2) as usize).clamp(32, analyser::MAX_FFT);
+        let smoothing = args.f64(3).clamp(0.0, 1.0) as f32;
+        let (min, max) = (args.f64(4) as f32, args.f64(5) as f32);
+        let Some(shared) = with_state(|s| s.nodes.get(&node).cloned()) else { return Ok(Value::Undefined) };
+        let mut samples = vec![0.0; fft_size];
+        let written = {
+            let Some(tap) = shared.tap.as_ref().and_then(|t| t.lock().ok()) else { return Ok(Value::Undefined) };
+            tap.latest(fft_size, &mut samples);
+            tap.written
+        };
+        let values = if what < 2 { samples } else { with_state(|s| s.spectra.entry(node).or_default().decibels(samples, written, smoothing).to_vec()) };
+        Ok(Value::Buffer(match what {
+            0 | 2 => Buffer::elements(values),
+            1 => Buffer::new(Store::Owned(values.iter().map(|v| analyser::byte_time(*v)).collect()), View::Uint8),
+            _ => Buffer::new(Store::Owned(values.iter().map(|v| analyser::byte_frequency(*v, min, max)).collect()), View::Uint8),
+        }))
+    }
+    "startRendering" => fn start_rendering(args) {
+        let (ctx, buffer) = (args.u32(0), args.u32(1));
+        let taken = with_state(|s| {
+            let offline = s.offline_contexts.remove(&ctx)?;
+            let graph = s.offline.take_graph(ctx)?;
+            s.offline_nodes.retain(|_, c| *c != ctx);
+            Some((offline, graph, s.clocks.get(&ctx)?.clone()))
+        });
+        let Some((offline, graph, clock)) = taken else {
+            return Err(Error::new(ErrorKind::Error, "audio.startRendering: not an offline context that has yet to render"));
+        };
+        let budget = with_state(|s| s.budget.clone());
+        let ticket = Ticket::take(&budget, offline.length * offline.channels);
+        let work = move || {
+            let Some(ticket) = ticket else {
+                return Err(Error::new(ErrorKind::Range, "this page already holds too much audio (offline renders, delay lines, convolvers)"));
+            };
+            let rendered = render_offline(graph, offline, clock, &ticket.budget().cancelled).map_err(|message| Error::new(ErrorKind::Range, message))?;
+            Ok((rendered, ticket))
+        };
+        let finish = move |((data, ended), _ticket): ((AudioData, Vec<u32>), Ticket)| {
+            let fields = buffer_fields(&data);
+            with_state(|s| s.buffers.insert(buffer, Arc::new(data)));
+            let mut fields: Vec<(&'static str, Value)> = fields.into_iter().map(|(name, value)| (name, value.into())).collect();
+            fields.push(("ended", Value::Array(ended.into_iter().map(Value::from).collect())));
+            Ok(Value::Object(fields))
+        };
+        Ok(Value::Later(Later::then(Runner::On(renderers()), work, finish)))
+    }
+    "decode" => fn decode(args) {
+        let buffer = args.u32(0);
+        let Some(bytes) = args.take(1) else { return Err(Error::new(ErrorKind::Type, "audio.decode: not bytes")) };
+        let rate = args.f64(2);
+        let rate = if (3000.0..=768_000.0).contains(&rate) { rate } else { RATE };
+        let work = move || decode::decode_all(decode::Bytes::from(bytes), rate).map_err(|message| Error::new(ErrorKind::Error, message));
+        let finish = move |data: AudioData| {
+            let fields = buffer_fields(&data);
+            with_state(|s| s.buffers.insert(buffer, Arc::new(data)));
+            Ok(numbers(fields))
+        };
+        Ok(Value::Later(Later::then(Runner::Thread("acde-decode"), work, finish)))
+    }
+    "createBuffer" => fn create_buffer(args) {
+        let buffer = args.u32(0);
+        let rate = args.f64(1);
+        let Input::Array(list) = args.input(2) else { return Err(Error::new(ErrorKind::Type, "audio.createBuffer: channels must be an array")) };
+        let mut channels = Vec::with_capacity(list.len());
+        for channel in &list {
+            let Some(bytes) = channel.bytes() else { return Err(Error::new(ErrorKind::Type, "audio.createBuffer: a channel is not a Float32Array")) };
+            channels.push(bytes.as_chunks::<4>().0.iter().map(|b| f32::from_ne_bytes(*b)).collect());
+        }
+        if !(rate.is_finite() && rate > 0.0) {
+            return Err(Error::new(ErrorKind::Type, "audio.createBuffer: bad sample rate"));
+        }
+        with_state(|s| s.buffers.insert(buffer, Arc::new(AudioData { rate, channels })));
+        Ok(Value::Undefined)
+    }
+    "channelData" => fn channel_data(args) {
+        let buffer = args.u32(0);
+        let data = with_state(|s| s.buffers.get(&buffer).cloned());
+        let channels = data.as_ref().map_or(&[][..], |d| &d.channels[..]);
+        Ok(Value::Array(channels.iter().map(|channel| Value::Buffer(Buffer::elements(channel.clone()))).collect()))
+    }
+    "openMedia" => fn open_media(args) {
+        let media = args.u32(0);
+        let Some(bytes) = args.bytes(1) else { return Err(Error::new(ErrorKind::Type, "audio.openMedia: not bytes")) };
+        let Some(web) = web() else { return Err(no_output()) };
+        let time = Arc::new(AtomicU64::new(0f64.to_bits()));
+        with_state(|s| s.media.insert(media, time.clone()));
+        let bytes: Arc<[u8]> = bytes.into();
+        let work = move || {
+            let stream = decode::MediaStream::open(bytes).map_err(|message| Error::new(ErrorKind::Error, message))?;
+            let fields: Fields = [("duration", stream.duration), ("sampleRate", stream.rate), ("numberOfChannels", stream.channels as f64)];
+            output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(stream), time }));
+            Ok(fields)
+        };
+        let finish = move |fields: Fields| {
+            if !with_state(|s| s.media.contains_key(&media)) {
+                send(Cmd::CloseMedia { media });
+            }
+            Ok(numbers(fields))
+        };
+        Ok(Value::Later(Later::then(Runner::Thread("acde-decode"), work, finish)))
+    }
+    "openVideo" => fn open_video(args) {
+        let (media, node) = (args.u32(0), args.u32(1));
+        let source: crate::media::Source = match args.bytes(2) {
+            Some(bytes) => Arc::<[u8]>::from(bytes).into(),
+            None if args.is_string(2) => match crate::host::dom::open_asset(&args.string(2)) {
+                Some(file) => file.into(),
+                None => return Ok(Value::Null),
+            },
+            None => return Err(Error::new(ErrorKind::Type, "audio.openVideo: neither bytes nor a URL")),
+        };
+        let Some(web) = web() else { return Err(no_output()) };
+        let time = Arc::new(AtomicU64::new(0f64.to_bits()));
+        with_state(|s| s.media.insert(media, time.clone()));
+        let work = move || -> Result<Open, Error> {
+            let failed = |message: String| Error::new(ErrorKind::Error, message);
+            let player = Arc::new(crate::media::Player::open(source).map_err(failed)?);
+            let video = player.info().video;
+            let epoch = player.epoch();
+            let first = if video { player.first_frame(Duration::from_secs(10)) } else { None };
+            if let Some(e) = player.error() {
+                return Err(failed(e));
+            }
+            let gpu = if video { crate::gpu::Gpu::shared() } else { None };
+            output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(VideoSound::new(player.clone())), time }));
+            Ok(Open { media, node, player, gpu, first, epoch })
+        };
+        Ok(Value::Later(Later::then(Runner::Thread("acde-video"), work, |open| Ok(opened(open)))))
+    }
     "onEvent" => fn on_event(args) {
         let Some(callback) = args.callback(0) else { return Err(Error::new(ErrorKind::Type, "audio.onEvent: not a function")) };
         with_state(|s| s.notify.set(callback));
@@ -510,6 +664,51 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     }
 }
 
+type Fields = [(&'static str, f64); 3];
+
+fn numbers<const N: usize>(fields: [(&'static str, f64); N]) -> Value {
+    Value::Object(fields.into_iter().map(|(name, value)| (name, value.into())).collect())
+}
+
+fn buffer_fields(data: &AudioData) -> Fields {
+    [("length", data.len() as f64), ("sampleRate", data.rate), ("numberOfChannels", data.channels.len() as f64)]
+}
+
+fn response(c: &biquad::Coefficients, rate: f64, frequencies: &[f32]) -> Vec<f32> {
+    let n = frequencies.len();
+    let mut out = vec![f32::NAN; 2 * n];
+    for (i, f) in frequencies.iter().enumerate() {
+        let f = f64::from(*f);
+        if !(0.0..=rate / 2.0).contains(&f) {
+            continue;
+        }
+        let omega = -std::f64::consts::PI * f64::from((f / (rate / 2.0)) as f32);
+        let z = Complex64::new(omega.cos(), omega.sin());
+        let numerator = c.b0 + (c.b1 + c.b2 * z) * z;
+        let denominator = 1.0 + (c.a1 + c.a2 * z) * z;
+        let response = numerator / denominator;
+        out[i] = response.norm() as f32;
+        out[n + i] = response.im.atan2(response.re) as f32;
+    }
+    out
+}
+
+fn opened(open: Open) -> Value {
+    let info = open.player.info().clone();
+    let mut picture = Picture::new(open.node, open.gpu);
+    let live = with_state(|s| s.media.contains_key(&open.media));
+    if !live {
+        send(Cmd::CloseMedia { media: open.media });
+    } else if let Some(frame) = open.first {
+        picture.show(&frame);
+    }
+    let (width, height) = if info.video { picture.size.unwrap_or((info.width, info.height)) } else { (0, 0) };
+    if live {
+        with_state(|s| s.videos.insert(open.media, Video { feed: Feed::File { player: open.player, epoch: open.epoch }, picture }));
+    }
+    numbers([("duration", info.duration), ("width", f64::from(width)), ("height", f64::from(height)), ("audio", f64::from(u8::from(info.audio)))])
+}
+
 fn shown(media: u32) -> Option<bool> {
     with_state(|s| {
         let time = s.media.get(&media).map(|t| f64::from_bits(t.load(Ordering::Acquire)))?;
@@ -541,237 +740,6 @@ fn shown(media: u32) -> Option<bool> {
     })
 }
 
-fn set_curve(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    send(Cmd::Node { node: arg_u32(scope, &args, 0), op: NodeOp::Curve(floats(args.get(1)).map(Into::into)) });
-}
-
-fn floats(value: v8::Local<v8::Value>) -> Option<Vec<f32>> {
-    bind::with_bytes(value, |bytes| bytes.as_chunks::<4>().0.iter().map(|b| f32::from_ne_bytes(*b)).collect())
-}
-
-fn create_periodic_wave(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = arg_u32(scope, &args, 0);
-    let (Some(real), Some(imag)) = (floats(args.get(1)), floats(args.get(2))) else {
-        return bind::throw_type_error(scope, "audio.createPeriodicWave: real and imag must be Float32Arrays");
-    };
-    let normalize = arg_bool(scope, &args, 3);
-    let rate = bind::arg_f64(scope, &args, 4);
-    let rate = if rate.is_finite() { rate } else { 0.0 };
-    let budget = with_state(|s| s.budget.clone());
-    let wave = (rate > 0.0).then(|| PeriodicWave::new(&real, &imag, normalize, rate, &budget)).flatten();
-    rv.set_bool(wave.is_some());
-    if let Some(wave) = wave {
-        with_state(|s| s.waves.insert(id, Arc::new(wave)));
-    }
-}
-
-fn start_rendering(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (ctx, buffer) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-    let taken = with_state(|s| {
-        let offline = s.offline_contexts.remove(&ctx)?;
-        let graph = s.offline.take_graph(ctx)?;
-        s.offline_nodes.retain(|_, c| *c != ctx);
-        Some((offline, graph, s.clocks.get(&ctx)?.clone()))
-    });
-    let Some((offline, graph, clock)) = taken else {
-        return bind::throw_error(scope, "audio.startRendering: not an offline context that has yet to render");
-    };
-    let budget = with_state(|s| s.budget.clone());
-    let Some(ticket) = Ticket::take(&budget, offline.length * offline.channels) else {
-        let message = bind::string(scope, "this page already holds too much audio (offline renders, delay lines, convolvers)");
-        let error = v8::Exception::range_error(scope, message);
-        let resolver = v8::PromiseResolver::new(scope).expect("a promise resolver");
-        resolver.reject(scope, error);
-        return rv.set(resolver.get_promise(scope).into());
-    };
-    renderers().run(
-        scope,
-        &mut rv,
-        move || {
-            let rendered = render_offline(graph, offline, clock, &ticket.budget().cancelled);
-            (buffer, rendered, ticket)
-        },
-        |scope, resolver, (buffer, rendered, _ticket)| {
-            let (data, ended) = match rendered {
-                Ok(rendered) => rendered,
-                Err(message) => {
-                    let message = bind::string(scope, &message);
-                    let error = v8::Exception::range_error(scope, message);
-                    resolver.reject(scope, error);
-                    return;
-                }
-            };
-            let fields = [("length", data.len() as f64), ("sampleRate", data.rate), ("numberOfChannels", data.channels.len() as f64)];
-            with_state(|s| s.buffers.insert(buffer, Arc::new(data)));
-            let ended_list = v8::Array::new(scope, ended.len() as i32);
-            for (i, id) in ended.iter().enumerate() {
-                let id = v8::Integer::new_from_unsigned(scope, *id);
-                ended_list.set_index(scope, i as u32, id.into());
-            }
-            let mut values: Vec<(&str, v8::Local<v8::Value>)> = fields.iter().map(|(name, value)| (*name, v8::Number::new(scope, *value).into())).collect();
-            values.push(("ended", ended_list.into()));
-            let obj = bind::object(scope, &values);
-            resolver.resolve(scope, obj.into());
-        },
-    );
-}
-
-fn automate_curve(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let (node, param) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1) as usize);
-    let Some(values) = floats(args.get(2)) else {
-        return bind::throw_type_error(scope, "audio.automateCurve: values must be a Float32Array");
-    };
-    let (at, duration) = (bind::arg_f64(scope, &args, 3), bind::arg_f64(scope, &args, 4));
-    send(Cmd::Node { node, op: NodeOp::Param(param, ParamOp::Curve(values.into(), at, duration)) });
-}
-
-fn biquad_response(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let kind = biquad::FilterType::from_code(bind::arg_u32(scope, &args, 0));
-    let [frequency, detune, q, gain] = [1, 2, 3, 4].map(|i| bind::arg_f64(scope, &args, i) as f32);
-    let rate = bind::arg_f64(scope, &args, 5);
-    let Some(frequencies) = floats(args.get(6)) else {
-        return bind::throw_type_error(scope, "audio.biquadResponse: frequencies must be a Float32Array");
-    };
-    let c = biquad::Coefficients::of(kind, frequency, detune, q, gain, rate);
-    let n = frequencies.len();
-    let mut out = vec![f32::NAN; 2 * n];
-    for (i, f) in frequencies.iter().enumerate() {
-        let f = f64::from(*f);
-        if !(0.0..=rate / 2.0).contains(&f) {
-            continue;
-        }
-        let omega = -std::f64::consts::PI * f64::from((f / (rate / 2.0)) as f32);
-        let z = Complex64::new(omega.cos(), omega.sin());
-        let numerator = c.b0 + (c.b1 + c.b2 * z) * z;
-        let denominator = 1.0 + (c.a1 + c.a2 * z) * z;
-        let response = numerator / denominator;
-        out[i] = response.norm() as f32;
-        out[n + i] = response.im.atan2(response.re) as f32;
-    }
-    let array = bind::float32_array(scope, &out);
-    rv.set(array.into());
-}
-
-fn analyse(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (node, what) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-    let fft_size = (bind::arg_u32(scope, &args, 2) as usize).clamp(32, analyser::MAX_FFT);
-    let smoothing = bind::arg_f64(scope, &args, 3).clamp(0.0, 1.0) as f32;
-    let (min, max) = (bind::arg_f64(scope, &args, 4) as f32, bind::arg_f64(scope, &args, 5) as f32);
-    let Some(shared) = with_state(|s| s.nodes.get(&node).cloned()) else { return };
-    let mut samples = vec![0.0; fft_size];
-    let written = {
-        let Some(tap) = shared.tap.as_ref().and_then(|t| t.lock().ok()) else { return };
-        tap.latest(fft_size, &mut samples);
-        tap.written
-    };
-    let values = if what < 2 { samples } else { with_state(|s| s.spectra.entry(node).or_default().decibels(samples, written, smoothing).to_vec()) };
-    let array: v8::Local<v8::Value> = match what {
-        0 | 2 => bind::float32_array(scope, &values).into(),
-        1 => bind::uint8_array(scope, values.iter().map(|v| analyser::byte_time(*v)).collect()).into(),
-        _ => bind::uint8_array(scope, values.iter().map(|v| analyser::byte_frequency(*v, min, max)).collect()).into(),
-    };
-    rv.set(array);
-}
-
-type Fields = [(&'static str, f64); 3];
-
-fn settle(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, result: Result<Fields, String>) {
-    match result {
-        Ok(fields) => {
-            let fields: [(&str, v8::Local<v8::Value>); 3] = fields.map(|(name, value)| (name, v8::Number::new(scope, value).into()));
-            let obj = bind::object(scope, &fields);
-            resolver.resolve(scope, obj.into());
-        }
-        Err(message) => {
-            let message = bind::string(scope, &message);
-            let error = v8::Exception::error(scope, message);
-            resolver.reject(scope, error);
-        }
-    }
-}
-
-fn decode(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let buffer = bind::arg_u32(scope, &args, 0);
-    let Some(bytes) = bind::bytes(args.get(1)) else {
-        return bind::throw_type_error(scope, "audio.decode: not bytes");
-    };
-    let bytes: Arc<[u8]> = bytes.into();
-    let rate = bind::arg_f64(scope, &args, 2);
-    let rate = if (3000.0..=768_000.0).contains(&rate) { rate } else { RATE };
-    offload::run(
-        scope,
-        &mut rv,
-        "acde-decode",
-        move || (buffer, decode::decode_all(bytes, rate)),
-        |scope, resolver, (buffer, result)| {
-            let result = result.map(|data| {
-                let fields: Fields = [("length", data.len() as f64), ("sampleRate", data.rate), ("numberOfChannels", data.channels.len() as f64)];
-                with_state(|s| s.buffers.insert(buffer, Arc::new(data)));
-                fields
-            });
-            settle(scope, resolver, result);
-        },
-    );
-}
-
-fn create_buffer(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let buffer = bind::arg_u32(scope, &args, 0);
-    let rate = bind::arg_f64(scope, &args, 1);
-    let Ok(list) = v8::Local::<v8::Array>::try_from(args.get(2)) else {
-        return bind::throw_type_error(scope, "audio.createBuffer: channels must be an array");
-    };
-    let mut channels = Vec::new();
-    for i in 0..list.length() {
-        let Some(channel) = list.get_index(scope, i).and_then(floats) else {
-            return bind::throw_type_error(scope, "audio.createBuffer: a channel is not a Float32Array");
-        };
-        channels.push(channel);
-    }
-    if !(rate.is_finite() && rate > 0.0) {
-        return bind::throw_type_error(scope, "audio.createBuffer: bad sample rate");
-    }
-    with_state(|s| s.buffers.insert(buffer, Arc::new(AudioData { rate, channels })));
-}
-
-fn channel_data(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let buffer = bind::arg_u32(scope, &args, 0);
-    let data = with_state(|s| s.buffers.get(&buffer).cloned());
-    let channels = data.as_ref().map_or(&[][..], |d| &d.channels[..]);
-    let list = v8::Array::new(scope, channels.len() as i32);
-    for (i, channel) in channels.iter().enumerate() {
-        let array = bind::float32_array(scope, channel);
-        list.set_index(scope, i as u32, array.into());
-    }
-    rv.set(list.into());
-}
-
-fn open_media(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let media = bind::arg_u32(scope, &args, 0);
-    let Some(bytes) = bind::bytes(args.get(1)) else {
-        return bind::throw_type_error(scope, "audio.openMedia: not bytes");
-    };
-    let Some(web) = web() else {
-        return bind::throw_error(scope, "NotSupportedError: no audio output");
-    };
-    let time = Arc::new(AtomicU64::new(0f64.to_bits()));
-    with_state(|s| s.media.insert(media, time.clone()));
-    let bytes: Arc<[u8]> = bytes.into();
-    let open = move || -> (u32, Result<Fields, String>) {
-        let opened = decode::MediaStream::open(bytes).map(|stream| {
-            let fields: Fields = [("duration", stream.duration), ("sampleRate", stream.rate), ("numberOfChannels", stream.channels as f64)];
-            output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(stream), time }));
-            fields
-        });
-        (media, opened)
-    };
-    offload::run(scope, &mut rv, "acde-decode", open, |scope, resolver, (media, result)| {
-        if result.is_ok() && !with_state(|s| s.media.contains_key(&media)) {
-            send(Cmd::CloseMedia { media });
-        }
-        settle(scope, resolver, result);
-    });
-}
-
 struct Open {
     media: u32,
     node: u32,
@@ -779,66 +747,6 @@ struct Open {
     gpu: Option<Arc<crate::gpu::Gpu>>,
     first: Option<crate::media::Frame>,
     epoch: u64,
-}
-
-fn open_video(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let (media, node) = (bind::arg_u32(scope, &args, 0), bind::arg_u32(scope, &args, 1));
-    let source: crate::media::Source = match bind::bytes(args.get(2)) {
-        Some(bytes) => Arc::<[u8]>::from(bytes).into(),
-        None if args.get(2).is_string() => match crate::host::dom::open_asset(&bind::arg_string(scope, &args, 2)) {
-            Some(file) => file.into(),
-            None => return rv.set_null(),
-        },
-        None => return bind::throw_type_error(scope, "audio.openVideo: neither bytes nor a URL"),
-    };
-    let Some(web) = web() else {
-        return bind::throw_error(scope, "NotSupportedError: no audio output");
-    };
-    let time = Arc::new(AtomicU64::new(0f64.to_bits()));
-    with_state(|s| s.media.insert(media, time.clone()));
-    let open = move || -> Result<Open, String> {
-        let player = Arc::new(crate::media::Player::open(source)?);
-        let video = player.info().video;
-        let epoch = player.epoch();
-        let first = if video { player.first_frame(Duration::from_secs(10)) } else { None };
-        if let Some(e) = player.error() {
-            return Err(e);
-        }
-        let gpu = if video { crate::gpu::Gpu::shared() } else { None };
-        output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(VideoSound::new(player.clone())), time }));
-        Ok(Open { media, node, player, gpu, first, epoch })
-    };
-    offload::run(scope, &mut rv, "acde-video", open, opened);
-}
-
-fn opened(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, result: Result<Open, String>) {
-    let result = result.map(|open| {
-        let info = open.player.info().clone();
-        let mut picture = Picture::new(open.node, open.gpu);
-        let live = with_state(|s| s.media.contains_key(&open.media));
-        if !live {
-            send(Cmd::CloseMedia { media: open.media });
-        } else if let Some(frame) = open.first {
-            picture.show(&frame);
-        }
-        let (width, height) = if info.video { picture.size.unwrap_or((info.width, info.height)) } else { (0, 0) };
-        if live {
-            with_state(|s| s.videos.insert(open.media, Video { feed: Feed::File { player: open.player, epoch: open.epoch }, picture }));
-        }
-        [("duration", info.duration), ("width", f64::from(width)), ("height", f64::from(height)), ("audio", f64::from(u8::from(info.audio)))]
-    });
-    match result {
-        Ok(fields) => {
-            let fields: Vec<(&str, v8::Local<v8::Value>)> = fields.iter().map(|&(name, value)| (name, v8::Number::new(scope, value).into())).collect();
-            let obj = bind::object(scope, &fields);
-            resolver.resolve(scope, obj.into());
-        }
-        Err(message) => {
-            let message = bind::string(scope, &message);
-            let error = v8::Exception::error(scope, message);
-            resolver.reject(scope, error);
-        }
-    }
 }
 
 #[cfg(test)]

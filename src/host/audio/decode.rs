@@ -24,7 +24,7 @@ struct Opened {
     duration: Option<f64>,
 }
 
-fn open(bytes: Arc<[u8]>) -> Result<Opened, String> {
+fn open<B: AsRef<[u8]> + Send + Sync + 'static>(bytes: B) -> Result<Opened, String> {
     let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
     let format = symphonia::default::get_probe()
         .probe(&Hint::new(), source, FormatOptions::default(), MetadataOptions::default())
@@ -74,7 +74,38 @@ fn next(o: &mut Opened, out: &mut Vec<f32>, channels: &mut usize) -> Result<bool
     }
 }
 
-pub fn decode_all(bytes: Arc<[u8]>, rate: f64) -> Result<AudioData, String> {
+pub enum Bytes {
+    Owned(Vec<u8>),
+    Taken { ptr: *const u8, len: usize, _owner: Box<dyn Send> },
+}
+
+unsafe impl Send for Bytes {}
+
+unsafe impl Sync for Bytes {}
+
+impl From<crate::host::binding::Store> for Bytes {
+    fn from(store: crate::host::binding::Store) -> Self {
+        match store {
+            crate::host::binding::Store::Owned(bytes) => Self::Owned(bytes),
+            crate::host::binding::Store::External(external) => {
+                let (ptr, len, owner) = external.into_parts();
+                Self::Taken { ptr, len, _owner: owner }
+            }
+        }
+    }
+}
+
+impl AsRef<[u8]> for Bytes {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Taken { len: 0, .. } => &[],
+            Self::Taken { ptr, len, .. } => unsafe { std::slice::from_raw_parts(*ptr, *len) },
+        }
+    }
+}
+
+pub fn decode_all<B: AsRef<[u8]> + Send + Sync + 'static>(bytes: B, rate: f64) -> Result<AudioData, String> {
     let mut o = open(bytes)?;
     let mut channels = o.channels.max(1);
     let mut planar: Vec<Vec<f32>> = Vec::new();

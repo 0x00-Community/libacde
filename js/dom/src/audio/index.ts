@@ -1154,7 +1154,7 @@ export class BaseAudioContext extends EventTarget {
     }
     const view = ArrayBuffer.isView(audioData) ? new Uint8Array(audioData.buffer, audioData.byteOffset, audioData.byteLength) : new Uint8Array(audioData)
     const id = newId()
-    const decoding = native ? native.decode(id, view.slice(), this.sampleRate) : Promise.reject(new Error('audio is not available'))
+    const decoding = native ? native.decode(id, view.slice().buffer, this.sampleRate) : Promise.reject(new Error('audio is not available'))
     return decoding.then(
       (info) => {
         const buffer = new AudioBuffer({ length: info.length, sampleRate: info.sampleRate, numberOfChannels: info.numberOfChannels }, id)
