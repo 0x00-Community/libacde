@@ -229,7 +229,14 @@ pub(super) fn throw(a: &mut Scope<'_, '_>, error: &Error) -> JsError {
         ErrorKind::Type => JsErrorKind::Type,
         ErrorKind::Range => JsErrorKind::Range,
     };
-    a.throw(kind, &error.message)
+    let thrown = a.error(kind, &error.message);
+    for (name, value) in error.fields() {
+        let set = to_j8(a, value).and_then(|value| a.set_named(thrown.into(), name, value));
+        if let Err(e) = set {
+            return e;
+        }
+    }
+    a.throw_value(thrown.into())
 }
 
 thread_local! {

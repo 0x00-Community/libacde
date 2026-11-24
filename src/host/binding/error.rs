@@ -24,6 +24,12 @@ impl Error {
 }
 
 impl Error {
+    pub(crate) fn fields(&self) -> Vec<(&'static str, super::Value)> {
+        let Some(code) = &self.code else { return Vec::new() };
+        let status = self.status.map(|status| ("status", super::Value::from(status)));
+        status.into_iter().chain([("code", super::Value::String(code.clone()))]).collect()
+    }
+
     pub(crate) fn reply(message: String) -> Self {
         let coded: Option<(String, String)> = serde_json::from_str::<serde_json::Value>(&message)
             .ok()

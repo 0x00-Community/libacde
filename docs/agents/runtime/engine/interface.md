@@ -17,7 +17,7 @@
   JSON (`Json`, 由引擎的 JSON.parse 造)、待定结果 (`Later`). DOM 用到的类型 (`Id`、`Ids`、`Floats`、`render::Metrics` 等) 的转换都写在
   `value.rs` 一处. `Value::json_or_undefined` 把 `null` 变成 undefined (照旧 `settle_json::<true>` 的规矩).
 - `Error`: 种类 (`Error` / `TypeError` / `RangeError`) 加消息; 带 `code` (和可选的 `status`) 时是 `acde:` 模块约定的失败对象 (`Error` 带 `status`、`code` 字段,
-  同 `offload::failure`). `Error::reply` 把后台返回的错误串照旧规则解析 (`{"code", "message"}` 的 JSON 就取出来, 否则 `GenericFailure`).
+  字段由 `Error::fields` 一处给出, V8 的 `error_value` (也是 `offload::failure` 的实现) 和 j8 的 `throw` 都照它加在错误对象上). `Error::reply` 把后台返回的错误串照旧规则解析 (`{"code", "message"}` 的 JSON 就取出来, 否则 `GenericFailure`).
 - `Later` (待定结果): 原生函数返回 `Value::Later(Later::new("线程名", || …))`, 引擎在名为该线程的线程上跑这个闭包, 页面拿到一个 promise,
   闭包返回 `Ok` 时兑现、`Err` 时以对应的错误拒绝. 只能作为整个返回值, 嵌在数组或对象里的会被丢掉 (记一行 warn).
   要在指定的线程上跑 (比如 `acde:fs` 的有序改动队列和读线程池) 时用 `Later::on(executor, || …)`: `executor` 是实现了 `Executor` (`submit(job) -> bool`)

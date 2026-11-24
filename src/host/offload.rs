@@ -192,15 +192,5 @@ pub fn json<'s>(scope: &mut v8::PinScope<'s, '_>, value: &serde_json::Value) -> 
 }
 
 pub fn failure<'s>(scope: &mut v8::PinScope<'s, '_>, message: &str, status: Option<i32>, code: &str) -> v8::Local<'s, v8::Value> {
-    let text = bind::string(scope, message);
-    let thrown = v8::Exception::error(scope, text);
-    if let Ok(object) = v8::Local::<v8::Object>::try_from(thrown) {
-        if let Some(status) = status {
-            let status = v8::Integer::new(scope, status).into();
-            bind::set(scope, object, "status", status);
-        }
-        let code = bind::string(scope, code).into();
-        bind::set(scope, object, "code", code);
-    }
-    thrown
+    crate::host::binding::v8::error_value(scope, &crate::host::binding::Error::failure(message, status, code))
 }

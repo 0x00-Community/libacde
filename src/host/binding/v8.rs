@@ -171,15 +171,19 @@ pub(crate) fn to_v8<'s>(scope: &mut v8::PinScope<'s, '_>, value: Value) -> v8::L
 }
 
 pub(crate) fn error_value<'s>(scope: &mut v8::PinScope<'s, '_>, error: &Error) -> v8::Local<'s, v8::Value> {
-    if let Some(code) = &error.code {
-        return crate::host::failure(scope, &error.message, error.status, code);
-    }
     let message = bind::string(scope, &error.message);
-    match error.kind {
+    let thrown = match error.kind {
         ErrorKind::Error => v8::Exception::error(scope, message),
         ErrorKind::Type => v8::Exception::type_error(scope, message),
         ErrorKind::Range => v8::Exception::range_error(scope, message),
+    };
+    if let Ok(object) = v8::Local::<v8::Object>::try_from(thrown) {
+        for (name, value) in error.fields() {
+            let value = to_v8(scope, value);
+            bind::set(scope, object, name, value);
+        }
     }
+    thrown
 }
 
 pub(crate) fn throw(scope: &mut v8::PinScope, error: &Error) {
