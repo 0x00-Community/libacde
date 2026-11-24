@@ -1,6 +1,5 @@
 //! Tells a page when the shared GPU device is lost and when the host window has published a new one, so canvases that
-//! lost their context (WebGL after webglcontextlost was cancelled) can restore it. Ported from Lang Tan's Akira/feat/webgl
-//! (6fa672b, acdev #54 / #59).
+//! lost their context (WebGL after webglcontextlost was cancelled) can restore it.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
