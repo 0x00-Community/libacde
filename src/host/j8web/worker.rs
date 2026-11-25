@@ -1,0 +1,335 @@
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, IsolateHandle, ObjectKind, Scope, ScriptKind, Source, Value as JsValue};
+
+use super::spawn::{Inbox, Mailbox};
+use crate::host::binding::{Callback, Error, ErrorKind, Post, Value};
+
+const STACK: usize = 8 << 20;
+
+#[derive(Default)]
+struct Stop {
+    stopping: AtomicBool,
+    isolate: Mutex<Option<IsolateHandle>>,
+}
+
+impl Stop {
+    fn now(&self, mailbox: &Mailbox) {
+        self.stopping.store(true, Ordering::SeqCst);
+        if let Ok(isolate) = self.isolate.lock()
+            && let Some(isolate) = isolate.as_ref()
+        {
+            isolate.terminate();
+        }
+        Inbox::close(mailbox);
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+}
+
+struct Entry {
+    mailbox: Mailbox,
+    stop: Arc<Stop>,
+    waiting: Option<String>,
+}
+
+#[derive(Default)]
+struct Page {
+    workers: HashMap<u32, Entry>,
+    queue: VecDeque<u32>,
+    live: usize,
+    events: Option<Callback>,
+}
+
+struct Inside {
+    id: u32,
+    events: Callback,
+    mailbox: Mailbox,
+    stop: Arc<Stop>,
+}
+
+thread_local! {
+    static PAGE: RefCell<Page> = RefCell::default();
+    static INSIDE: RefCell<Option<Inside>> = const { RefCell::new(None) };
+}
+
+struct Start {
+    id: u32,
+    name: String,
+    mailbox: Mailbox,
+    stop: Arc<Stop>,
+    events: Callback,
+    done: Post,
+    resources: Vec<crate::render::Resource>,
+    backend: crate::host::backend::Config,
+}
+
+j8::runtime! {
+    J8Worker {
+        natives: [super::natives::HostNatives, super::tasks::TaskNatives],
+    }
+}
+
+fn refuse(a: &mut Scope<'_, '_>, message: &str) -> JsError {
+    a.throw(JsErrorKind::Error, &format!("DataCloneError: {message}"))
+}
+
+fn seal<'s>(a: &mut Scope<'s, '_>, serialized: JsValue<'s>, transfer: JsValue<'s>) -> Result<Vec<u8>, JsError> {
+    let items = if transfer.is_nullish() { Vec::new() } else { a.to_list(transfer)? };
+    let mut buffers: Vec<JsValue<'s>> = Vec::with_capacity(items.len());
+    for (i, item) in items.into_iter().enumerate() {
+        let state = item.as_object().and_then(|o| match &o.borrow().kind {
+            ObjectKind::ArrayBuffer(b) if !b.shared => Some(b.bytes.is_some()),
+            _ => None,
+        });
+        match state {
+            None => return Err(refuse(a, &format!("Value at index {i} does not have a transferable type."))),
+            Some(false) => return Err(refuse(a, &format!("ArrayBuffer at index {i} is already detached."))),
+            Some(true) if buffers.contains(&item) => return Err(refuse(a, &format!("ArrayBuffer at index {i} is a duplicate of an earlier ArrayBuffer."))),
+            Some(true) => buffers.push(item),
+        }
+    }
+    let j8::Bytes(bytes) = j8::FromJs::from_js(a, serialized)?;
+    for buffer in buffers {
+        drop(<j8::Transfer as j8::FromJs>::from_js(a, buffer)?);
+    }
+    Ok(bytes)
+}
+
+fn arg<'s>(args: &[JsValue<'s>], i: usize) -> JsValue<'s> {
+    args.get(i).copied().unwrap_or(JsValue::Undefined)
+}
+
+fn post_in<'s>(a: &mut Scope<'s, '_>, _: JsValue<'s>, args: &[JsValue<'s>]) -> Result<JsValue<'s>, JsError> {
+    let id = a.to_number(arg(args, 0))?;
+    let mailbox = PAGE.with(|p| p.borrow().workers.get(&(id as u32)).map(|entry| entry.mailbox.clone()));
+    let Some(mailbox) = mailbox else { return Ok(JsValue::Undefined) };
+    let message = seal(a, arg(args, 1), arg(args, 2))?;
+    Inbox::deliver(&mailbox, vec![Value::from("message"), Value::from(message)]);
+    Ok(JsValue::Undefined)
+}
+
+fn post_out<'s>(a: &mut Scope<'s, '_>, _: JsValue<'s>, args: &[JsValue<'s>]) -> Result<JsValue<'s>, JsError> {
+    let Some((id, events)) = INSIDE.with(|i| i.borrow().as_ref().map(|i| (i.id, i.events.clone()))) else { return Ok(JsValue::Undefined) };
+    let message = seal(a, arg(args, 0), arg(args, 1))?;
+    events.call(vec![Value::from(id), Value::from("message"), Value::from(message)]);
+    Ok(JsValue::Undefined)
+}
+
+fn spawn(id: u32, name: String) {
+    let stop = Arc::new(Stop::default());
+    PAGE.with(|p| {
+        let mut p = p.borrow_mut();
+        p.workers.insert(id, Entry { mailbox: Mailbox::default(), stop, waiting: Some(name) });
+        p.queue.push_back(id);
+    });
+    start_waiting();
+}
+
+fn next_waiting() -> Option<(u32, String, Mailbox, Arc<Stop>, Callback)> {
+    PAGE.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.live >= crate::host::worker::MAX_LIVE {
+            return None;
+        }
+        let events = p.events.clone()?;
+        while let Some(id) = p.queue.pop_front() {
+            let Some(entry) = p.workers.get_mut(&id) else { continue };
+            let Some(name) = entry.waiting.take() else { continue };
+            let parts = (id, name, entry.mailbox.clone(), entry.stop.clone(), events);
+            p.live += 1;
+            return Some(parts);
+        }
+        None
+    })
+}
+
+fn start_waiting() {
+    while let Some((id, name, mailbox, stop, events)) = next_waiting() {
+        let label = if name.is_empty() { String::new() } else { format!(":{name}") };
+        let start = Start {
+            id,
+            name: format!("{}/worker-{id}{label}", crate::host::rt::web_name()),
+            mailbox,
+            stop,
+            events,
+            done: super::tasks::post(),
+            resources: crate::host::dom::resources(),
+            backend: crate::host::backend::config(),
+        };
+        if let Err(e) = std::thread::Builder::new().name("acde-worker".into()).stack_size(STACK).spawn(move || start.run()) {
+            log::error!("worker: {e}");
+            finished(id);
+        }
+    }
+}
+
+fn finished(id: u32) {
+    PAGE.with(|p| {
+        let mut p = p.borrow_mut();
+        p.live = p.live.saturating_sub(1);
+        p.workers.remove(&id);
+    });
+    start_waiting();
+}
+
+fn load(id: u32, url: String, source: String, module: bool, env: String) {
+    let Some(mailbox) = PAGE.with(|p| p.borrow().workers.get(&id).map(|entry| entry.mailbox.clone())) else { return };
+    let payload = Value::Object(vec![("url", url.into()), ("source", source.into()), ("module", module.into()), ("env", env.into())]);
+    Inbox::deliver(&mailbox, vec![Value::from("load"), payload]);
+}
+
+fn terminate(id: u32) {
+    let entry = PAGE.with(|p| {
+        let mut p = p.borrow_mut();
+        p.queue.retain(|q| *q != id);
+        p.workers.remove(&id)
+    });
+    if let Some(entry) = entry {
+        entry.stop.now(&entry.mailbox);
+    }
+}
+
+pub(super) fn clear() {
+    let page = PAGE.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    for entry in page.workers.values() {
+        entry.stop.now(&entry.mailbox);
+    }
+}
+
+fn reported(id: u32, message: String, filename: String, line: u32, column: u32) -> Vec<Value> {
+    let fields = vec![("message", message.into()), ("filename", filename.into()), ("lineno", line.into()), ("colno", column.into())];
+    vec![Value::from(id), Value::from("error"), Value::Object(fields)]
+}
+
+crate::host::binding::natives! { PAGE_SIDE:
+    "spawn" => fn spawn_native(args) {
+        spawn(args.u32(0), args.string(1));
+        Ok(Value::Undefined)
+    }
+    "load" => fn load_native(args) {
+        load(args.u32(0), args.string(1), args.string(2), args.bool(3), args.string(4));
+        Ok(Value::Undefined)
+    }
+    "terminate" => fn terminate_native(args) {
+        terminate(args.u32(0));
+        Ok(Value::Undefined)
+    }
+    "onEvent" => fn on_event_native(args) {
+        PAGE.with(|p| p.borrow_mut().events = args.callback(0));
+        start_waiting();
+        Ok(Value::Undefined)
+    }
+}
+
+crate::host::binding::natives! { WORKER_SIDE:
+    "onEvent" => fn on_inside_event(args) {
+        let Some(callback) = args.callback(0) else { return Err(Error::new(ErrorKind::Type, "worker.onEvent: not a function")) };
+        if let Some(mailbox) = INSIDE.with(|i| i.borrow().as_ref().map(|i| i.mailbox.clone())) {
+            Inbox::listen(&mailbox, callback);
+        }
+        Ok(Value::Undefined)
+    }
+    "close" => fn close(args) {
+        if let Some((stop, mailbox)) = INSIDE.with(|i| i.borrow().as_ref().map(|i| (i.stop.clone(), i.mailbox.clone()))) {
+            stop.stopping.store(true, Ordering::SeqCst);
+            Inbox::close(&mailbox);
+        }
+        Ok(Value::Undefined)
+    }
+    "error" => fn error_out(args) {
+        if let Some((id, events)) = INSIDE.with(|i| i.borrow().as_ref().map(|i| (i.id, i.events.clone()))) {
+            events.call(reported(id, args.string(0), args.string(1), args.u32(2), args.u32(3)));
+        }
+        Ok(Value::Undefined)
+    }
+}
+
+fn install_object<'s>(a: &mut Scope<'s, '_>, name: &str, table: &'static crate::host::binding::Table, post: j8::frame::NativeFn) {
+    let natives = j8::Glue::natives(a);
+    let object = a.object();
+    j8::Glue::function(a, object, "post", post, 2);
+    let installed = super::dom::install(a, object, table).and_then(|()| a.set_named(natives.into(), name, object.into()));
+    if installed.is_err() {
+        _ = a.take_exception();
+        log::error!("j8: the {name} natives could not be installed");
+    }
+}
+
+pub(super) fn install(a: &mut Scope<'_, '_>) {
+    install_object(a, "workers", PAGE_SIDE, post_in);
+}
+
+impl Start {
+    fn run(self) {
+        let (id, events, done) = (self.id, self.events.clone(), self.done.clone());
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.work()));
+        let failure = match ran {
+            Ok(Ok(())) => None,
+            Ok(Err(reason)) => Some(reason),
+            Err(_) => Some("the worker stopped: panic on the worker thread".to_owned()),
+        };
+        if let Some(reason) = failure {
+            log::error!("[worker {id}] {reason}");
+            events.call(reported(id, reason, String::new(), 0, 0));
+        }
+        done.post(move || finished(id));
+        events.call(vec![Value::from(id), Value::from("exit"), Value::Undefined]);
+    }
+
+    fn work(self) -> Result<(), String> {
+        let Start { id, name, mailbox, stop, events, done: _, resources, backend } = self;
+        if stop.stopping() {
+            return Ok(());
+        }
+        let platform = J8Worker::platform(super::modules::WebPlatform::default());
+        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            if let Ok(mut isolate) = stop.isolate.lock() {
+                *isolate = Some(js.handle());
+            }
+            let inside = Inside { id, events, mailbox: mailbox.clone(), stop: stop.clone() };
+            js.enter(move |a| {
+                <J8Worker as j8::Host>::install(a);
+                crate::host::rt::name_page(Some(name));
+                crate::host::dom::adopt_resources(resources);
+                crate::host::backend::adopt(backend);
+                let natives = j8::Glue::natives(a);
+                let object = a.object();
+                let installed =
+                    super::dom::install(a, object, crate::host::backend::BACKEND).and_then(|()| a.set_named(natives.into(), "backend", object.into()));
+                if installed.is_err() {
+                    _ = a.take_exception();
+                    log::error!("j8: the worker's backend natives could not be installed");
+                }
+                install_object(a, "worker", WORKER_SIDE, post_out);
+                Inbox::adopt(&inside.mailbox);
+                INSIDE.with(|i| *i.borrow_mut() = Some(inside));
+            });
+            if stop.stopping() {
+                Inbox::close(&mailbox);
+            }
+            let source = crate::host::bundle::source(crate::host::bundle::J8_WORKER_URL).unwrap_or_default();
+            let ran = js.eval(&Source { text: &source, file: crate::host::bundle::J8_WORKER_URL }, ScriptKind::Module).and_then(|_| js.run());
+            let ended = match ran {
+                Ok(()) | Err(JsError::Terminated) => Ok(()),
+                Err(_) if stop.stopping() => Ok(()),
+                Err(e) => Err(format!("the worker stopped: {e}")),
+            };
+            js.enter(|_| {
+                INSIDE.with(|i| i.borrow_mut().take());
+                super::tasks::clear();
+                crate::host::backend::clear();
+                crate::host::dom::adopt_resources(Vec::new());
+                crate::host::rt::name_page(None);
+            });
+            ended
+        })
+    }
+}

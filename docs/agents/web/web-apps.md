@@ -273,6 +273,7 @@
     `resizeMode: crop-and-scale`、轨道的 `mute` / `unmute` (系统暂停时).
 - **Web Worker** (专用 worker; src/host `worker.rs`、`envelope.rs`, acde-dom `core/worker.ts` (页面一侧的 `Worker`) 和 `worker/` (worker 的全局),
   页面胶水 `page/src/webworker.ts` 打成 `acde-runtime:/webworker.js`):
+  - 这里写的是 V8 页面; j8 页面上的 worker 在 j8 上跑, 实现和差异见 `docs/agents/runtime/engine/j8.md`「Web Worker」.
   - 每个 worker 一条线程 (`acde-worker`, 8 MiB 栈) 一个 isolate; 名字 `<web>/worker-<n>[:<name>]` 进日志和 `perf::task`. 线程不阻塞页面地
     起: 消息通道先建好 (`rt::Runtime::with_channel`), 脚本还没到时发的消息在 worker 里排着, 脚本跑完 (模块是开始求值后) 再按顺序派发.
   - 顶层脚本由页面取 (`scriptSource`: 应用的文件、`blob:`、`data:`、后端), 只许同源、`blob:`、`data:` (别的 `SecurityError`); 取不到时 `Worker` 上发

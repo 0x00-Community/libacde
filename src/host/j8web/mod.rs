@@ -4,6 +4,7 @@ mod modules;
 mod natives;
 mod spawn;
 mod tasks;
+mod worker;
 
 use std::cell::RefCell;
 use std::num::NonZeroUsize;
@@ -43,6 +44,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
             let grants = start.grants.take();
             spawn::adopt(start.mailbox.clone(), start.upstream.take());
             spawn::install(a);
+            worker::install(a);
             crate::host::rt::name_page(Some(start.name.clone()));
             START.with(|s| *s.borrow_mut() = Some(start));
             if let Some(grants) = grants {
@@ -57,6 +59,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
             Err(e) => Err(format!("j8: {e}")),
         };
         rt.enter(|_| {
+            worker::clear();
             dom::clear();
             modules::clear();
             spawn::clear();

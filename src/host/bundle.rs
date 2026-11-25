@@ -5,12 +5,16 @@ pub const LAUNCHER_URL: &str = "acde-runtime:/launcher.js";
 pub const WORKER_URL: &str = "acde-runtime:/webworker.js";
 #[cfg(feature = "engine-j8")]
 pub const J8_URL: &str = "acde-runtime:/j8.js";
+#[cfg(feature = "engine-j8")]
+pub const J8_WORKER_URL: &str = "acde-runtime:/j8worker.js";
 
 const PAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/page.js"));
 const LAUNCHER: &str = include_str!(concat!(env!("OUT_DIR"), "/launcher.js"));
 const WORKER: &str = include_str!(concat!(env!("OUT_DIR"), "/webworker.js"));
 #[cfg(feature = "engine-j8")]
 const J8: &str = include_str!(concat!(env!("OUT_DIR"), "/j8.js"));
+#[cfg(feature = "engine-j8")]
+const J8_WORKER: &str = include_str!(concat!(env!("OUT_DIR"), "/j8worker.js"));
 
 fn file_name(url: &str) -> Option<&'static str> {
     match url {
@@ -19,6 +23,8 @@ fn file_name(url: &str) -> Option<&'static str> {
         WORKER_URL => Some("webworker.js"),
         #[cfg(feature = "engine-j8")]
         J8_URL => Some("j8.js"),
+        #[cfg(feature = "engine-j8")]
+        J8_WORKER_URL => Some("j8worker.js"),
         _ => None,
     }
 }
@@ -29,6 +35,8 @@ fn embedded(name: &str) -> &'static str {
         "webworker.js" => WORKER,
         #[cfg(feature = "engine-j8")]
         "j8.js" => J8,
+        #[cfg(feature = "engine-j8")]
+        "j8worker.js" => J8_WORKER,
         _ => LAUNCHER,
     }
 }
