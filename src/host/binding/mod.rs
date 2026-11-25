@@ -16,7 +16,7 @@ pub(crate) use later::After;
 pub(crate) use later::Settle;
 #[cfg(feature = "engine-j8")]
 pub(crate) use later::Slot;
-pub(crate) use later::{Callback, Delivery, Done, Executor, Later, Post, Runner};
+pub(crate) use later::{Callback, Delivery, Done, Executor, Hold, Later, Post, Runner};
 pub(crate) use value::{Floats, Id, Ids, Value};
 
 pub(crate) type Native = fn(&mut dyn Args) -> Result<Value, Error>;

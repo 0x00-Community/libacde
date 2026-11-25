@@ -42,6 +42,11 @@
 - `Post` (页面线程投递口): `args.post()` 在同步调用里拿到, 可以克隆、交给别的线程; `post(|| …)` 把一段不调 JS 的 Rust 代码排到页面线程上跑
   (比如 GPU 提交完成后回页面线程更新 DOM 的画布), 返回页面是否还在. V8 走事件循环的发送端, j8 走任务队列 (和 `Callback` 同一个队列, 先后照投的顺序).
   要调 JS 函数的用 `Callback` (`call_with` 的 `make` 同样在页面线程上跑, 可以先改状态再给参数).
+- `Hold` (撑住事件循环): `args.hold()` 在同步调用里拿到, 能跨线程; 拿着时这个运行时的事件循环不会因为「没事可做」而结束, 丢掉 (任意线程上) 时放开.
+  给子进程这类「外面还有事没完」的情况用 (启动器的 `spawn`、Windows 的 `spawnBackend`: 起进程时 `hold`, 退出回调之后丢掉). V8 上是 `rt::Loop::keep_alive`
+  的计数, 丢掉时经事件循环投一件把计数减一的事; j8 页面的寿命靠显式关队列, 现在 `hold` 什么都不撑, 启动器换到 j8 时 (#13 B2) 由任务队列计数.
+- `args.exit(code)`: 结束这个运行时, 原生函数返回后 JS 不再往下跑 (启动器的 `sys.exit`). V8 上记下退出码 (`rt::Loop::exit`) 再
+  `terminate_execution`; j8 上请求终止 (`Scope::stop`) 并关掉任务队列, 页面随之结束, 退出码现在不用 (启动器换到 j8 时由它的运行时取).
 - 常量 (原生对象上的数据属性, 比如 `natives.audio` 的 `sampleRate`、`videoTypes`): 模块给一个返回 `Values` (`Vec<(&str, Value)>`) 的函数,
   V8 的 `install` 在装表之后调 `binding::v8::set_values(scope, object, values)`, j8 的授予里调 `dom::set_values(a, object, values)`. 值在装的时候算一次.
 

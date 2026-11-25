@@ -1,7 +1,7 @@
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 
-use super::{Args, Buffer, Callback, DEPTH, Delivery, Done, Error, ErrorKind, Input, Later, Native, Post, Runner, Store, Table, Value, View};
+use super::{Args, Buffer, Callback, DEPTH, Delivery, Done, Error, ErrorKind, Hold, Input, Later, Native, Post, Runner, Store, Table, Value, View};
 
 struct V8Args<'a, 's, 'i> {
     scope: &'a mut v8::PinScope<'s, 'i>,
@@ -105,6 +105,18 @@ impl Args for V8Args<'_, '_, '_> {
     fn post(&mut self) -> Post {
         let tx = rt::current().sender();
         Post::new(move |job| tx.send(Msg::Task(Box::new(move |_| job()))).is_ok())
+    }
+
+    fn hold(&mut self) -> Hold {
+        let lp = rt::current();
+        lp.keep_alive(true);
+        let tx = lp.sender();
+        Hold::new(move || _ = tx.send(Msg::Task(Box::new(|_| rt::current().keep_alive(false)))))
+    }
+
+    fn exit(&mut self, code: i32) {
+        rt::current().exit(code);
+        self.scope.terminate_execution();
     }
 
     fn callback(&mut self, i: usize) -> Option<Callback> {

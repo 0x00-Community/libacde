@@ -185,6 +185,22 @@ impl Post {
     }
 }
 
+pub(crate) struct Hold(Option<Box<dyn FnOnce() + Send>>);
+
+impl Hold {
+    pub(crate) fn new(release: impl FnOnce() + Send + 'static) -> Self {
+        Self(Some(Box::new(release)))
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.take() {
+            release();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Callback(Arc<Shared>);
 

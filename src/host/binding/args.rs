@@ -26,6 +26,10 @@ pub(crate) trait Args {
 
     fn post(&mut self) -> super::Post;
 
+    fn hold(&mut self) -> super::Hold;
+
+    fn exit(&mut self, code: i32);
+
     fn with_bytes(&mut self, i: usize, f: &mut dyn FnMut(&[u8])) -> bool;
 
     fn with_bytes_mut(&mut self, i: usize, f: &mut dyn FnMut(&mut [u8])) -> bool;

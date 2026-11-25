@@ -123,6 +123,15 @@ impl Args for J8Args<'_, '_, '_> {
         super::tasks::post()
     }
 
+    fn hold(&mut self) -> crate::host::binding::Hold {
+        crate::host::binding::Hold::new(|| ())
+    }
+
+    fn exit(&mut self, _: i32) {
+        self.a.stop.request();
+        super::tasks::closer()();
+    }
+
     fn callback(&mut self, i: usize) -> Option<Callback> {
         let value = self.at(i);
         self.a.is_callable(value).then(|| super::tasks::callback(self.a, value))
