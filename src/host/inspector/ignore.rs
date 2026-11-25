@@ -1,6 +1,10 @@
 use base64::Engine;
 
 pub(super) fn map_for(url: &str, source: &str, lines: usize) -> Option<String> {
+    map_url(url, source, lines).map(|map| format!("\n//# sourceMappingURL={map}"))
+}
+
+pub(super) fn map_url(url: &str, source: &str, lines: usize) -> Option<String> {
     if !crate::host::bundle::is_bundle(url) {
         return None;
     }
@@ -22,7 +26,7 @@ fn inline(lines: usize) -> String {
         "x_google_ignoreList": [0],
     });
     let encoded = base64::engine::general_purpose::STANDARD.encode(map.to_string());
-    format!("\n//# sourceMappingURL=data:application/json;base64,{encoded}")
+    format!("data:application/json;base64,{encoded}")
 }
 
 #[cfg(test)]
@@ -31,8 +35,8 @@ mod tests {
 
     #[test]
     fn the_inline_map_ignore_lists_one_source_covering_every_line() {
-        let comment = inline(3);
-        let encoded = comment.strip_prefix("\n//# sourceMappingURL=data:application/json;base64,").expect("a data URL");
+        let url = inline(3);
+        let encoded = url.strip_prefix("data:application/json;base64,").expect("a data URL");
         let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).expect("base64");
         let map: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
         assert_eq!(map["mappings"], "AAAA;AACA;AACA");

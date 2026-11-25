@@ -14,6 +14,8 @@ use crate::host::rt;
 
 mod devtools;
 mod ignore;
+#[cfg(feature = "engine-j8")]
+pub(crate) mod j8side;
 mod page;
 mod remote;
 

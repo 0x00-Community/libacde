@@ -113,6 +113,7 @@ impl Platform for WebPlatform {
             log::warn!(target: "js", "j8: module {url} (from {referrer}) is not a file of this app");
             None
         })?;
+        crate::host::inspector::j8side::script(url.as_str(), &text);
         Some((url.into(), text))
     }
 

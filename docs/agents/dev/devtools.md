@@ -40,6 +40,28 @@ acdev dev 的 IPC 和调试请求见 `docs/agents/dev/dev-ipc.md`.
   在 JS 里插进去 (`interrupted` 只从队列里取出 `Debugger.pause` 交给 V8). 暂停时窗口停在最后一帧. 现在 V8 只答 Runtime、Debugger、Console、Profiler、HeapProfiler 等它自己的
   域. 没人接的页面错误 (`host.reportError`) 也经 `inspector::thrown` 报给 inspector (`Runtime.exceptionThrown`, 带 Error 本身, 栈在它的
   `description` 里).
+  **j8 引擎的页面** (`engine-j8`, `inspector/j8side/`): 开发模式下 `j8web::run` 用 `Executor::with_debugger(&j8side::Hook)` 建执行器
+  (调试器借用 `Hook`, 执行器因此关掉 JIT, 按调试信息编译), 在页面线程上 `j8side::start` 按 web 名登记一个 `Remote` (`devtools::opened`,
+  页面结束时 `stop` 里 `closed`), 和 V8 页面一样出现在 `/json/list` 里. 消息管道和 V8 共用 `inspector/remote.rs` (`Remote` / `Pending` /
+  `Engine`): j8 的 `Engine` 是 `j8side::Bell`, 全局的 `Remote` 只拿着它 (`Arc`), `wake` 和 `interrupt` 只是按一下铃. 事件循环的
+  `Interrupter` 借着页面的平台, 只留在页面这一侧: `j8web::run` 在平台的作用域里起一条线程 `acde-j8-devtools` (`std::thread::scope`),
+  它等铃响, 响一次就 `interrupter.interrupt(dispatch)`; 页面结束时 `Bell::close` 让它退出, 作用域等它结束. 中断在页面空闲时于下一轮开头、
+  JS 正在跑时于下一次检查 (每 1024 条指令) 把队列里的消息取出来答, 所以 `Debugger.pause` 能停住忙循环; 别的消息也在那时答, 包括在 JS
+  中途做的 `Runtime.evaluate`. 页面结束后再到的消息没人答. 答的方法 (`j8side/mod.rs` `answer`): `Runtime.enable`
+  (发 `executionContextCreated`, 上下文 id 1, `frameId` 是 web 名)、`Debugger.enable` (对这个客户端补发已加载脚本的 `scriptParsed`)、
+  `Debugger.setBreakpointByUrl` (只认 `url`, 行列从 0 换成 j8 的从 1; 落点 `locations`, 脚本还没加载时为空, 加载后也不发
+  `breakpointResolved`)、`removeBreakpoint`、`setPauseOnExceptions` (`caught` 按 `all`)、`setSkipAllPauses`、`setBreakpointsActive`、
+  `pause`、`resume`、`stepInto` / `stepOver` / `stepOut`、`getScriptSource`、`evaluateOnCallFrame`、`Runtime.evaluate` (全局的间接 eval)、
+  `callFunctionOn`、`getProperties`、`releaseObject(Group)`, 几个只记开关的 (`setAsyncCallStackDepth` 等) 回 `{}`, 别的 (含页面域, j8 页面
+  还没有 `host.devtoolsHandler`) 答 -32601. 脚本表: 页面线程上 `j8side::script(url, 源码)` 登记, 来源是 j8 的运行时包 (`J8_URL`) 和
+  `WebPlatform::load_module` 读到的模块; `scriptId` 是登记序号, 运行时包带 `ignore::map_url` 的 sourceMappingURL, 前端把它列进忽略. 暂停:
+  j8 停下时调 `Hook::paused`, 有开了 Debugger 的客户端、没 `setSkipAllPauses`、不是在断点停用时撞上断点、没 `release_pauses` 才停;
+  发 `Debugger.paused` (帧来自 `Paused::frames`, 作用域链的每层是一个远程对象: 寄存器局部变量和上下文变量存成一张变量表, `with` 和全局是
+  对象本身; `callFrameId` 是帧的序号; 原因: 断点带 `hitBreakpoints`, 异常是 `exception` 并在 `data` 里带 `uncaught`), 然后同 V8 一样
+  每 100 ms 醒一次取消息答, 直到 resume / 单步、最后一个开了 Debugger 的客户端断开或 `release_pauses`, 发 `Debugger.resumed`; 暂停期间
+  经中断进来的 `dispatch` 什么也不做, 消息由暂停循环取. 远程对象表 (`j8side/objects.rs` `Objects`): 值存成全局句柄, 按组释放, 暂停的帧
+  和作用域放在 `backtrace` 组里, 继续时释放; Proxy 只给 `[[Handler]]` / `[[Target]]`, 不跑陷阱; `returnByValue` 递归拷贝可枚举的数据属性
+  (深 16 层为止). 还没有: 条件断点、`urlRegex`、`breakpointResolved`、修改变量、异步调用栈、Console / Profiler 域.
   **重载不断开**: Broker 让同一个 web 重来前 (`Web.terminate` 时 `reloading` 为真: `location.reload` 的 `window.reload`、单应用
   acdev dev 的 `devReload`、桌面的 `devReload`) 先调 napi `DevTools.reloading(web 名)`, 端点记 10 秒 (`RELOAD_WAIT`); 期间目标留在
   `/json/list` 里, 它的客户端不因列表变化被关. 旧页面 `closed` 时 `Pages` 见到这个记号就不发 detached, 把会话挂起 (记着客户端开过的域和
