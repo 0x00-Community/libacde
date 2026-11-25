@@ -143,6 +143,9 @@
 - **声音**: `Audio` / `AudioContext` (acde-dom `src/audio/`, src/host `audio/`): 解码 (symphonia) 和混音 (每个 web 一个 48 kHz 立体声 f32
   `Mixer`, 线程 `acde-audio`) 到处一样. 输出: Linux PipeWire (`output.rs`; libacde 的三处 PipeWire 连接, 即这里、`acde:audio` 的 runtime `sound.rs` 和语音输入 `voice/mic.rs`, 都经 `runtime::pw_context` 建, 带 `module.rt = "false"` 不加载 module-rt: 没有 RTKit 时它把整个进程的 RLIMIT_RTTIME 设成 0 且收不回来, 之后任何实时线程一次没睡满就被内核 SIGKILL (daily-run3 桌面被杀); 512 帧的延迟不靠实时调度也够); macOS / Windows cpal 默认设备 (`output_cpal.rs`, 用设备当前的采样率,
   Hermite 重采样, 设备要 f32). 3 秒没声音关流; 没有设备 (或 `ACDE_AUDIO=null`) 按墙上时间渲染丢掉.
+  - **`AudioContext` 的状态**: 照标准构造完是 `suspended` (`currentTime` 为 0), 下一个任务变 `running` 并发 `statechange`; 不要求用户激活
+    (标准允许浏览器要求粘性激活, 我们总是允许开始, 和 WPT 给浏览器的设置一样). 混音器里的 context 建好就在跑. 开始前页面先 `suspend()` 的,
+    不再自己变 `running`, 等 `resume()`. `state` 在 `suspend()` / `resume()` / `close()` 里同步改, `statechange` 在下一个任务发.
   - **`OfflineAudioContext`** : 两种构造写法, 采样率 3000–768000 Hz 照给的 (`sampleRate` 是 context 自己的, `decodeAudioData` 也重采样到它),
     声道 1 或 2 (3–32 以 `NotSupportedError` 拒绝, 还没有), 状态从 `suspended` 开始. 它的图不进混音器: 建节点、连线、参数都落在页面线程上一个只给
     离线 context 的 `Mixer` 里 (src/host `audio/mod.rs` `offline_cmd`), 不开声音设备; `startRendering()` 把整张图交给 `acde-offline-audio` 线程池 (4 条)

@@ -112,10 +112,29 @@ function web(): { web: Web; audio: ReturnType<typeof fakeAudio> } {
 
 const WAV = 'data:audio/wav;base64,' + Buffer.from('RIFF....WAVEfmt ').toString('base64')
 
-test('a beep: the graph, its automation, start and stop go to the audio thread', () => {
+test('a new AudioContext starts suspended, then runs with statechange unless suspended first', async () => {
   const { web: w, audio } = web()
   w.run(`
-    const ctx = new AudioContext()
+    globalThis.log = []
+    globalThis.a = new AudioContext()
+    globalThis.b = new AudioContext()
+    a.onstatechange = () => log.push('a ' + a.state)
+    b.onstatechange = () => log.push('b ' + b.state)
+    log.push('a ' + a.state + ' ' + a.currentTime, 'b ' + b.state)
+    b.suspend()
+  `)
+  await w.wait(5)
+  assert.deepEqual(w.json('log'), ['a suspended 0', 'b suspended', 'a running'])
+  assert.deepEqual(w.json('[a.state, a.currentTime, b.state]'), ['running', 1.5, 'suspended'])
+  assert.deepEqual(audio.named('setRunning').map((c) => c[1]), [false])
+  w.close()
+})
+
+test('a beep: the graph, its automation, start and stop go to the audio thread', async () => {
+  const { web: w, audio } = web()
+  w.run('globalThis.ctx = new AudioContext()')
+  await w.wait(5)
+  w.run(`
     const osc = ctx.createOscillator()
     const gain = ctx.createGain()
     osc.type = 'square'
@@ -193,6 +212,9 @@ test('suspend freezes currentTime, resume and close change state with statechang
   w.run(`
     globalThis.states = []
     globalThis.ctx = new AudioContext()
+  `)
+  await w.wait(5)
+  w.run(`
     ctx.onstatechange = () => states.push(ctx.state)
     ctx.suspend()
   `)

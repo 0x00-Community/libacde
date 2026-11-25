@@ -49,7 +49,7 @@ export class BaseAudioContext extends EventTarget {
     else native.createContext(this[ID], destination)
     this.#rate = offline ? offline.rate : native.sampleRate
     this.#offline = !!offline
-    this.#state = offline ? 'suspended' : 'running'
+    this.#state = 'suspended'
     this.#destination = new AudioDestinationNode(KEY, this, offline ? offline.channels : 2, destination)
   }
 
@@ -159,8 +159,13 @@ defineHandlers(BaseAudioContext.prototype, ['statechange'])
 tag(BaseAudioContext)
 
 export class AudioContext extends BaseAudioContext {
+  #suspendedByUser = false
+
   constructor(_options?: { latencyHint?: unknown; sampleRate?: number; sinkId?: unknown }) {
     super(KEY)
+    host.setTimer(0, () => {
+      if (this.state === 'suspended' && !this.#suspendedByUser) this[SET_STATE]('running')
+    })
   }
 
   get baseLatency(): number {
@@ -172,6 +177,7 @@ export class AudioContext extends BaseAudioContext {
 
   resume(): Promise<void> {
     if (this.state === 'closed') return Promise.reject(new DOMException('Cannot resume a closed AudioContext.', 'InvalidStateError'))
+    this.#suspendedByUser = false
     if (this.state === 'suspended') {
       native?.setRunning(this[ID], true)
       this[SET_STATE]('running')
@@ -181,10 +187,9 @@ export class AudioContext extends BaseAudioContext {
 
   suspend(): Promise<void> {
     if (this.state === 'closed') return Promise.reject(new DOMException('Cannot suspend a closed AudioContext.', 'InvalidStateError'))
-    if (this.state === 'running') {
-      this[SET_STATE]('suspended')
-      native?.setRunning(this[ID], false)
-    }
+    this.#suspendedByUser = true
+    this[SET_STATE]('suspended')
+    native?.setRunning(this[ID], false)
     return Promise.resolve()
   }
 
