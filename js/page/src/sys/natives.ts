@@ -120,7 +120,7 @@ export interface WebGrants {
 
 export interface Natives {
   readonly host: HostNative
-  readonly sys: SysNative
+  readonly sys?: SysNative
   readonly native?: Readonly<Record<string, unknown>>
 }
 
@@ -135,4 +135,10 @@ export function natives(): Natives {
   return current
 }
 
-export const sys = (): SysNative => natives().sys
+export function sys(): SysNative {
+  const given = natives().sys
+  if (!given) throw new Error('acde-host: this page has no system natives (files, processes)')
+  return given
+}
+
+export const hasSys = (): boolean => natives().sys !== undefined

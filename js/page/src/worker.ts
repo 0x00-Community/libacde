@@ -40,7 +40,7 @@ import { WebAppPage } from './webapp'
 import { LaunchPort } from './launchport'
 import { SourceMaps } from './devlog'
 
-interface WebNatives extends Natives, ModuleNatives {
+export interface WebNatives extends Natives, ModuleNatives {
   readonly host: HostNative & {
     onTaskEnd(fn: () => void): void
     setReporter(fn: (error: unknown, promise?: Promise<unknown>) => void): void
@@ -67,6 +67,7 @@ interface WebNatives extends Natives, ModuleNatives {
   readonly storage?: StorageNative
   readonly backend?: Omit<BackendTransport, 'port'>
   readonly picker?: FolderPicker
+  readonly beforeWait?: () => void
 }
 
 export default async function boot(natives: WebNatives): Promise<void> {
@@ -80,7 +81,8 @@ export default async function boot(natives: WebNatives): Promise<void> {
   if (init.glass) dom.setGlass?.(init.glass.level, init.glass.reducedTransparency)
   if (init.accent) dom.setAccent?.(init.accent)
   if (init.reducedMotion) dom.setReducedMotion?.(true)
-  const surface = claimSurface(natives.surface, init.token, init.kind === 'window' ? Frame.height(init.app, init.titlebar) : 0, host)
+  const files = natives.sys !== undefined
+  const surface = claimSurface(natives.surface, init.token, init.kind === 'window' ? Frame.height(init.app, init.titlebar) : 0, host, natives.beforeWait)
   const title = (text: string) => surface.setTitle(text || (init.app?.label ?? init.name))
   title('')
   host.requestFrame = () => surface.requestFrame()
@@ -322,7 +324,8 @@ export default async function boot(natives: WebNatives): Promise<void> {
   const app = self ? new WebAppPage(page, rpc, init.name) : null
   if (init.kind === 'desktop') WebAppPage.reloadable(page, rpc, init.name)
   StartupTimeline.mark('page load started')
-  const htmlPage = htmlEntry ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null
+  const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null
+  const asset = htmlEntry && !files ? host.readAsset(`${PageSource.ORIGIN}${init.app!.entry}`) : null
   const served = htmlEntry && PageSource.isServer(init.app!.entry)
   const fetched = served ? await PageSource.served(page.window as never, init.url ?? `${PageSource.ORIGIN}/`) : null
   const html =
@@ -334,7 +337,9 @@ export default async function boot(natives: WebNatives): Promise<void> {
         ? fetched.text
         : htmlPage
           ? PageSource.html(htmlPage, init.resources)
-          : PageSource.window(init.app!, init.theme ?? '')
+          : asset
+            ? host.decode(asset, 'utf-8', false, false)
+            : PageSource.window(init.app!, init.theme ?? '')
   if (natives.env['ACDE_DEV']) {
     for (const code of init.devInit ?? []) {
       try {
@@ -352,7 +357,7 @@ export default async function boot(natives: WebNatives): Promise<void> {
       Log.write(Level.Info, 'acde_host', `[${init.name}] acde dev: state restored (${restored} kept${missed ? `, ${missed} not found` : ''})`),
     )
   }
-  const reread = !natives.env['ACDE_DEV']
+  const reread = !natives.env['ACDE_DEV'] || !files
     ? null
     : init.kind === 'desktop'
       ? init.standalone
@@ -389,7 +394,7 @@ export default async function boot(natives: WebNatives): Promise<void> {
   StartupTimeline.mark(init.kind === 'desktop' ? 'desktop loaded' : 'loaded')
   await web.run(surface)
   web.close()
-  process.exit(0)
+  if (files) process.exit(0)
 }
 
 function standalone(app: string): string {

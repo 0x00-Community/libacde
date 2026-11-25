@@ -1,6 +1,6 @@
 import { Level, Log } from './log'
 import { readTextOr } from './sys/fs'
-import { sys } from './sys/natives'
+import { hasSys, sys } from './sys/natives'
 import { xdgDirs } from './sys/os'
 import { join } from './sys/path'
 
@@ -160,9 +160,9 @@ export class FileTypes {
 
   static system(): FileTypes {
     if (FileTypes.#system) return FileTypes.#system
-    const contentType = sys().contentType
+    const contentType = hasSys() ? sys().contentType : undefined
     let db: MimeDb | null | undefined
-    const database = () => (db === undefined ? (db = FileTypes.#sharedMimeInfo()) : db)
+    const database = () => (db === undefined ? (db = hasSys() ? FileTypes.#sharedMimeInfo() : null) : db)
     FileTypes.#system = new FileTypes({ registered: contentType ? (ext) => contentType(ext) : null, database })
     return FileTypes.#system
   }

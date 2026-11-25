@@ -1,19 +1,13 @@
-import { install, installBackendTransport } from '@acde/dom'
 import type { AudioNative, BackendTransport, DomNative, GpuNative, HostNative, StorageNative, WebglNative } from '@acde/dom'
 import type { WebInit } from '../contract'
-import { Frame } from '../frame'
-import { Host } from '../host'
-import { nativeModules, type ModuleNatives } from '../modules/index'
-import { Notices } from '../notices'
-import { imeOf, type ImeNatives } from '../ime'
-import { claimSurface, type SurfaceNatives } from '../native'
-import { PageSource } from '../page'
-import type { WindowList } from '../remote'
-import { bindNatives, type Natives } from '../sys/natives'
-import { WatchFeed } from '../watched'
+import type { ModuleNatives } from '../modules/index'
+import type { ImeNatives } from '../ime'
+import type { SurfaceNatives } from '../native'
+import boot, { type WebNatives } from '../worker'
 
 interface J8Host {
   init(): WebInit
+  env?(): Record<string, string>
   createDocument(width: number, height: number, scale: number, look: { resources: WebInit['resources']; dark: boolean }): void
   now(): number
   timeOrigin(): number
@@ -52,11 +46,13 @@ interface J8Natives extends ModuleNatives {
   readonly surface: SurfaceNatives
   readonly ime?: ImeNatives
   readonly backend?: Omit<BackendTransport, 'port'>
+  readonly port?: WebNatives['port']
 }
 
 class Tasks {
   readonly #timers = new Map<number, () => void>()
   ended: () => void = () => {}
+  report: (error: unknown) => void = () => {}
 
   constructor(readonly n: J8Tasks) {}
 
@@ -71,14 +67,14 @@ class Tasks {
     this.n.clearTimer(id)
   }
 
-  async run(report: (error: unknown) => void): Promise<void> {
+  async run(): Promise<void> {
     for (;;) {
       const next = await this.n.next()
       if (next[0] === 3) return
       try {
         this.#one(next)
       } catch (error) {
-        report(error)
+        this.report(error)
       }
     }
   }
@@ -149,54 +145,41 @@ function own<T extends object>(natives: T): T {
   return Object.fromEntries(methods.map(([name, f]) => [name, typeof f === 'function' ? f.bind(natives) : f])) as T
 }
 
-const windows = { notices: { emit: () => {} }, deliver: () => {} } as unknown as WindowList
+const unconnected: WebNatives['port'] = { post: () => {}, onMessage: () => {} }
 
-async function boot(n: J8Natives): Promise<void> {
-  const tasks = new Tasks(n.tasks)
+function webNatives(n: J8Natives, tasks: Tasks): WebNatives {
   const modules: Record<string, object> = {}
   Object.assign(n, { modules })
-  const host = hostOf(n.host, tasks, modules)
-  bindNatives({ host } as unknown as Natives)
-  const init = n.host.init()
-  Host.label = init.name
-  n.host.createDocument(init.width, init.height, init.scale, { resources: init.resources, dark: init.dark === true })
-  const dom = own(n.dom)
-  const surface = claimSurface(n.surface, init.token, Frame.height(init.app, init.titlebar), n.host, () => n.tasks.ran())
-  host.requestFrame = () => surface.requestFrame()
-  const options = {
-    url: init.url ?? `${PageSource.ORIGIN}/`,
-    ...init.languages,
-    ...init.navigator,
-    ...(init.screen && { screen: init.screen }),
-    ...(n.storage && { storage: n.storage }),
-    ...(n.webgl && { webgl: n.webgl }),
-    ...(n.gpu && { gpu: n.gpu }),
-    ...(n.audio && { audio: n.audio }),
+  let reporter: ((error: unknown, promise?: Promise<unknown>) => void) | null = null
+  const host = {
+    ...hostOf(n.host, tasks, modules),
+    onTaskEnd: (fn: () => void) => {
+      tasks.ended = fn
+    },
+    setReporter: (fn: (error: unknown, promise?: Promise<unknown>) => void) => {
+      reporter = fn
+    },
   }
-  const page = install(globalThis, dom, host, options)
-  tasks.ended = () => page.endTask()
-  const given = nativeModules(n, {
-    language: () => init.languages?.language,
-    power: new WatchFeed(),
-    roots: new Notices(),
-    unlend: () => Promise.reject(new Error('acde:fs revoke is not available on j8 yet')),
-    lentFile: () => null,
-  })
-  for (const [name, value] of Object.entries(given)) host.defineModule(`acde:${name}`, { [name]: value, default: value })
-  void tasks.run((error) => host.reportError(error))
-  if (n.backend) installBackendTransport({ ...n.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
-  const web = new Host(page, dom, init.scale, n.ime && imeOf(n.ime), windows)
-  const entry = init.app?.entry ?? '/'
-  const bytes = host.readAsset(`${PageSource.ORIGIN}${entry}`)
-  const html = bytes ? host.decode(bytes, 'utf-8', false, false) : PageSource.window(init.app!, init.theme ?? '')
-  await page.loadPage(html)
-  surface.setTitle(page.window.document.title || (init.app?.label ?? init.name))
-  await web.run(surface)
-  web.close()
+  tasks.report = (error) => (reporter ? reporter(error) : host.reportError(error))
+  return {
+    ...n,
+    host,
+    port: n.port ?? unconnected,
+    init: n.host.init(),
+    env: n.host.env?.() ?? {},
+    createDocument: (width, height, scale, look) => {
+      n.host.createDocument(width, height, scale, look)
+      return own(n.dom)
+    },
+    beforeWait: () => n.tasks.ran(),
+  }
 }
 
 const natives = (globalThis as unknown as { __j8_native: J8Natives }).__j8_native
-boot(natives)
+const tasks = new Tasks(natives.tasks)
+const web = webNatives(natives, tasks)
+void tasks.run()
+boot(web)
   .catch((error: unknown) => {
     const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
     natives.host.print(2, `j8 page: ${text}`)
