@@ -138,6 +138,12 @@ export class MockDom extends MockTree implements DomNative {
   styleSet(text: string, name: string, value: string, important: number): string | null {
     const declarations = parseStyle(text)
     const written = value.trim()
+    if (name === 'font') {
+      const family = /(?:^|\s)\d[\d.]*(?:px|pt|em|rem|%)(?:\/\S+)?\s+(.+)$/.exec(written)?.[1]
+      if (!family) return null
+      declarations.set('font-family', { value: family, important: important !== 0 })
+      return serializeStyle(declarations)
+    }
     if (written === '') declarations.delete(name)
     else declarations.set(name, { value: written, important: important !== 0 })
     return serializeStyle(declarations)

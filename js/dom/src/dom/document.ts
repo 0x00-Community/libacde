@@ -680,6 +680,44 @@ function faceOfRule(text: string): FontFace | null {
   return new FontFace(family, FROM_CSS, descriptors)
 }
 
+function unquoted(name: string): string {
+  return name.trim().replace(/^(['"])(.*)\1$/, '$2')
+}
+
+/** The lower-cased family names of CSS `font` text (parsed as the `font` shorthand), or null when it is no font */
+function fontFamilies(font: string): string[] | null {
+  const block = dom.styleSet('', 'font', font, 0)
+  const list = block === null ? '' : dom.styleGet(block, 'font-family')
+  if (!list) return null
+  const names: string[] = []
+  let current = ''
+  let quote = ''
+  for (const c of list) {
+    if (quote) {
+      if (c === quote) quote = ''
+      else current += c
+    } else if (c === '"' || c === "'") quote = c
+    else if (c === ',') {
+      names.push(current)
+      current = ''
+    } else current += c
+  }
+  names.push(current)
+  return names.map((name) => name.trim().replace(/\s+/g, ' ').toLowerCase()).filter(Boolean)
+}
+
+/** Whether a `unicode-range` descriptor covers one of `points` (wildcards like U+4?? included) */
+function covers(range: string, points: number[]): boolean {
+  const spans = range.split(',').map((part) => {
+    const m = /^\s*u\+([0-9a-f?]{1,6})(?:-([0-9a-f]{1,6}))?\s*$/i.exec(part)
+    if (!m) return null
+    const low = parseInt(m[1]!.replace(/\?/g, '0'), 16)
+    const high = m[2] ? parseInt(m[2], 16) : parseInt(m[1]!.replace(/\?/g, 'f'), 16)
+    return [low, high] as const
+  }).filter((span): span is readonly [number, number] => span !== null)
+  return spans.length === 0 || points.some((p) => spans.some(([low, high]) => p >= low && p <= high))
+}
+
 export class FontFaceSet extends EventTarget {
   readonly #faces = new Set<FontFace>()
   readonly #fromCss = new Map<string, FontFace>()
@@ -731,12 +769,23 @@ export class FontFaceSet extends EventTarget {
   clear(): void {
     for (const face of [...this.#faces]) this.delete(face)
   }
-  check(_font: string, _text?: string): boolean {
-    return true
+  /** CSS Font Loading "find the matching font faces": the set's faces of `font`'s families that cover a character of `text` */
+  #matching(font: string, text: string): FontFace[] {
+    const families = fontFamilies(String(font))
+    if (!families) throw new DOMException(`'${font}' is not a valid font`, 'SyntaxError')
+    const points = [...String(text)].map((c) => c.codePointAt(0)!)
+    const faces = this.#all()
+    return families.flatMap((family) => faces.filter((face) => unquoted(face.family).toLowerCase() === family && covers(face.unicodeRange, points)))
   }
-  load(font: string, _text?: string): Promise<FontFace[]> {
-    const wanted = String(font).toLowerCase()
-    return Promise.all(this.#all().filter((face) => wanted.includes(face.family.toLowerCase())).map((face) => face.load()))
+  check(font: string, text = ' '): boolean {
+    return this.#matching(font, text).every((face) => face.status === 'loaded')
+  }
+  load(font: string, text = ' '): Promise<FontFace[]> {
+    try {
+      return Promise.all(this.#matching(font, text).map((face) => face.load()))
+    } catch (error) {
+      return Promise.reject(error)
+    }
   }
   forEach(callback: (face: FontFace, key: FontFace, set: FontFaceSet) => void, thisArg?: unknown): void {
     for (const face of this.#all()) callback.call(thisArg, face, face, this)

@@ -178,6 +178,37 @@ test('document.fonts hands a loaded FontFace to render under its family and desc
   assert.equal(web.run('document.fonts.has(later)'), false)
 })
 
+test('document.fonts.check and load find the faces of a font\'s families that cover the text, as Chrome does', async () => {
+  using web = await page()
+  web.run(FAKE)
+  const out = web.run(`const r = {}
+    r.none = document.fonts.check('12px NoSuchFamily')
+    const lazy = new FontFace('Lazy', 'url(https://fonts.example.com/open.woff2)')
+    document.fonts.add(lazy)
+    r.lazy = document.fonts.check('12px "Lazy", serif')
+    r.lazyCjk = document.fonts.check('bold 12px/1.5 Lazy, serif', '\u4e00')
+    const ranged = new FontFace('Ranged', 'url(https://fonts.example.com/closed.woff2)', { unicodeRange: 'U+4E00-9FFF, U+30??' })
+    document.fonts.add(ranged)
+    r.rangedLatin = document.fonts.check('12px Ranged', 'abc')
+    r.rangedCjk = document.fonts.check('12px Ranged', '\u4e00')
+    r.rangedKana = document.fonts.check('12px Ranged', '\u30a2')
+    try { document.fonts.check('nonsense') } catch (e) { r.bad = e.name }
+    r.statuses = [lazy.status, ranged.status]
+    JSON.stringify(r)`)
+  assert.deepEqual(JSON.parse(out as string), {
+    none: true, lazy: false, lazyCjk: false, rangedLatin: true, rangedCjk: false, rangedKana: false, bad: 'SyntaxError', statuses: ['unloaded', 'unloaded'],
+  })
+  web.run(`globalThis.got = null
+    document.fonts.load('12px Lazy').then((faces) => { got = [faces.length, faces[0].status, document.fonts.check('12px Lazy')] })
+    document.fonts.load('12px Ranged', 'abc').then((faces) => { globalThis.latin = faces.length })
+    document.fonts.load('nonsense').catch((e) => { globalThis.badLoad = e.name })`)
+  for (let i = 0; i < 50 && web.json('got') === null; i++) await web.wait(2)
+  assert.deepEqual(web.json('got'), [1, 'loaded', true])
+  assert.equal(web.json('latin'), 0)
+  assert.equal(web.json('badLoad'), 'SyntaxError')
+  assert.equal(web.run('JSON.stringify([...document.fonts].find((f) => f.family === "Ranged").status)'), '"unloaded"')
+})
+
 test('images: a clone of a loaded image fires load once when it is inserted, even when no frame follows', async () => {
   using web = await page('<!doctype html><html><body><img id=a src="/a.png"></body></html>')
   await web.wait(5)
