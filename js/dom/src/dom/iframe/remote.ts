@@ -16,7 +16,7 @@ export interface PostOptions {
 }
 
 export function ownOrigin(): string {
-  return host.parseUrl(env.url, null)?.origin ?? 'null'
+  return env.opaqueOrigin ? 'null' : (host.parseUrl(env.url, null)?.origin ?? 'null')
 }
 
 export function deliver(target: EventTarget, origin: string, data: Uint8Array | null, source: unknown): void {

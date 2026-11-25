@@ -13,6 +13,7 @@ export interface FrameSource {
   readonly url: string
   readonly srcdoc: string | null
   readonly parentOrigin: string
+  readonly sandbox: readonly string[] | null
 }
 
 type Letter = [kind: string, origin: string, data: Uint8Array | null]
@@ -57,6 +58,7 @@ const SANDBOX = Symbol('sandbox')
 const FRAME = Symbol('frame')
 const WINDOW = Symbol('window')
 const ORIGIN = Symbol('origin')
+const SANDBOXED = Symbol('sandboxed')
 const SANDBOX_TOKENS = [
   'allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups',
   'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-top-navigation',
@@ -67,7 +69,8 @@ const STRINGS = ['srcdoc', 'name', 'allow', 'width', 'height', 'loading', 'refer
 export class HTMLIFrameElement extends HTMLElement {
   [FRAME]: number | null = null;
   [WINDOW]: RemoteWindow | null = null;
-  [ORIGIN] = 'null'
+  [ORIGIN] = 'null';
+  [SANDBOXED]: readonly string[] | null = null
 
   get contentWindow(): RemoteWindow | null {
     return this[FRAME] === null ? null : this[WINDOW]
@@ -91,6 +94,10 @@ for (const name of STRINGS) string(HTMLIFrameElement.prototype, name, name.toLow
 bool(HTMLIFrameElement.prototype, 'allowFullscreen', 'allowfullscreen')
 register(HTMLIFrameElement, 'iframe')
 
+export function allows(sandbox: readonly string[] | null, token: string): boolean {
+  return sandbox === null || sandbox.includes(token)
+}
+
 export function frameOf(element: unknown): number | null {
   return element instanceof HTMLIFrameElement ? element[FRAME] : null
 }
@@ -104,16 +111,23 @@ function source(frame: HTMLIFrameElement): FrameSource {
   const srcdoc = frame.getAttribute('srcdoc')
   const src = frame.getAttribute('src')
   const parentOrigin = ownOrigin()
-  if (srcdoc === null && src) return { url: resolveUrl(src), srcdoc: null, parentOrigin }
-  return { url: env.url, srcdoc: srcdoc ?? '', parentOrigin }
+  const sandbox = frame.hasAttribute('sandbox') ? [...frame.sandbox] : null
+  if (srcdoc === null && src) return { url: resolveUrl(src), srcdoc: null, parentOrigin, sandbox }
+  return { url: env.url, srcdoc: srcdoc ?? '', parentOrigin, sandbox }
 }
 
 function arrived(global: EventTarget, element: HTMLIFrameElement, kind: string, origin: string, data: Uint8Array | null): void {
   const url = () => (data ? host.decode(data, 'utf-8', false, false) : '')
   if (kind === 'message') deliver(global, origin, data, element[WINDOW])
   else if (kind === 'load') fire(element, new Event('load'))
-  else if (kind === 'navigate') navigate(element, { url: url(), srcdoc: null, parentOrigin: ownOrigin() })
-  else if (kind === 'open') env.navigate(url(), '_blank')
+  else if (kind === 'navigate') navigate(element, { ...source(element), url: url(), srcdoc: null })
+  else if (kind === 'open' && allows(element[SANDBOXED], 'allow-popups')) env.navigate(url(), '_blank')
+}
+
+function originOf(given: FrameSource): string {
+  if (!allows(given.sandbox, 'allow-same-origin')) return 'null'
+  if (given.srcdoc !== null) return given.parentOrigin
+  return host.parseUrl(given.url, null)?.origin ?? 'null'
 }
 
 function remote(frame: HTMLIFrameElement, own: IframesNative): RemoteWindow {
@@ -133,7 +147,8 @@ function start(frame: HTMLIFrameElement, given: FrameSource): void {
   const id = iframes.open(frame[ID], given)
   if (id === null) return
   frame[FRAME] = id
-  frame[ORIGIN] = given.srcdoc === null ? (host.parseUrl(given.url, null)?.origin ?? 'null') : given.parentOrigin
+  frame[SANDBOXED] = given.sandbox
+  frame[ORIGIN] = originOf(given)
   frame[WINDOW] ??= remote(frame, iframes)
   opened.set(id, frame)
 }

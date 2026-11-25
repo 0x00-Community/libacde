@@ -619,7 +619,7 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     frameElement: () => null,
     closed: () => false,
     length: () => 0,
-    origin: () => here().origin,
+    origin: () => (env.opaqueOrigin ? 'null' : here().origin),
     isSecureContext: () => true,
     crossOriginIsolated: () => false,
     devicePixelRatio: () => viewport.scale,

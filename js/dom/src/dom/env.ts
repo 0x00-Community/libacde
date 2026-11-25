@@ -14,6 +14,8 @@ export const env = {
     documentUrl = href
     documentUrlWatch.changed(href)
   },
+  scripting: true,
+  opaqueOrigin: false,
   navigate: (_url: string, _target: string) => {},
   reload: () => {},
   close: () => {},

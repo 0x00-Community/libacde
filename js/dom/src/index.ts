@@ -114,7 +114,7 @@ export type {
 } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
-export { frameOf, type FrameSource, type IframesNative } from './dom/iframe/element'
+export { allows, frameOf, type FrameSource, type IframesNative } from './dom/iframe/element'
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
 export { NO_NETWORK } from './core/net'
 export { linePort, PORT_LIMIT, type LinePort, type PortLine } from './core/message'
@@ -146,6 +146,8 @@ export interface InstallOptions extends CoreOptions, NavigatorOptions {
   readonly workers?: WorkersNative
   readonly iframes?: IframesNative
   readonly parentOrigin?: string
+  readonly scripting?: boolean
+  readonly opaqueOrigin?: boolean
 }
 
 export interface WebInternals {
@@ -205,6 +207,8 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   documentUrlWatch.changed = (href) => domNative.setBaseUrl(href)
   domNative.setBaseUrl(env.url)
   env.url = hostNative.parseUrl(options.url, null)?.href ?? options.url
+  env.scripting = options.scripting ?? true
+  env.opaqueOrigin = options.opaqueOrigin ?? false
   objectUrlOrigin.value = new URL(env.url).origin
   net.base = () => env.url
   net.log = options.logNetwork ?? true

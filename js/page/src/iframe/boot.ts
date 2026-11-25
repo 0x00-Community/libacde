@@ -1,4 +1,4 @@
-import { install, type IframesNative, type WebInternals } from '@acde/dom'
+import { allows, install, type IframesNative, type WebInternals } from '@acde/dom'
 import type { FrameInit } from '../contract'
 import { Host } from '../host'
 import { imeOf } from '../ime'
@@ -55,6 +55,8 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
     workers: natives.workers,
     iframes: natives.iframes && frameOpener(natives.iframes, init),
     parentOrigin: init.parentOrigin,
+    scripting: allows(init.sandbox, 'allow-scripts'),
+    opaqueOrigin: !allows(init.sandbox, 'allow-same-origin'),
   })
   Host.hook(host, page)
   if (natives.iframes) followInParent(page, natives.iframes, host)

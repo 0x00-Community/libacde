@@ -24,6 +24,7 @@ function documentType(contentType: string): string {
 }
 
 function kind(script: Element): 'classic' | 'module' | 'importmap' | null {
+  if (!env.scripting) return null
   const type = dom.getAttribute(script[ID], 'type')
   if (type === null || type === '' || JS_TYPE.test(type.trim())) return dom.hasAttribute(script[ID], 'nomodule') ? null : 'classic'
   const lower = type.trim().toLowerCase()
