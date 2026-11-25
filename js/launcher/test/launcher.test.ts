@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { bindNatives } from '../../page/src/sys/natives.ts'
-import { AppLookup, webInit } from '../src/app/app.ts'
+import { AppLookup, hostNavigator, webInit } from '../src/app/app.ts'
 import { LaunchArgs } from '../src/args.ts'
 import { route, unsupported } from '../src/app/calls.ts'
 import { nativeArgs, rejectingCalls, sessionOf, windowGrant, windowSize, withCallbacks, withoutUndefined, type Welcome } from '../src/manager/manager.ts'
@@ -41,7 +41,7 @@ describe('the single-app launcher', () => {
 
   test('the web gets one window for the app, sized by the scale, with no services and the lowest tier', () => {
     const found = lookup({ '/w/package.json': pkg([app('hello')]) }).find('/w', [], '/')
-    const navigator = { userAgent: '', platform: 'Linux x86_64' }
+    const navigator = hostNavigator('linux')
     const glass = { level: 1, reducedTransparency: false }
     const look = { dark: true, accent: '#ffd60a', wallTone: 'light' as const, glass, reducedMotion: false, titlebar: 32 }
     const place = { width: 800, height: 600, scale: 2, languages: { language: 'en-US' }, navigator, ...look }
@@ -49,6 +49,11 @@ describe('the single-app launcher', () => {
     assert.deepEqual([init.kind, init.name, init.token, init.window, init.width, init.height], ['window', 'hello#1', 7n, 1, 1600, 1200])
     assert.deepEqual([init.dark, init.accent, init.wallTone, init.glass], [true, '#ffd60a', 'light', { level: 1, reducedTransparency: false }])
     assert.deepEqual([init.services, init.tier.shell, init.app?.id], [{}, [], 'hello'])
+  })
+
+  test('the host navigator names the platform and leaves the user agent to the page', () => {
+    assert.deepEqual(['darwin', 'win32', 'linux'].map(hostNavigator), [{ platform: 'MacIntel' }, { platform: 'Win32' }, { platform: 'Linux x86_64' }])
+    assert.equal('userAgent' in hostNavigator('darwin'), false)
   })
 
   test('arguments: app with an id or folder, or desktop; the size, scale, seconds and a screenshot; other commands are refused', () => {

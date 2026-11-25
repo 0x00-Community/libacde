@@ -8,7 +8,7 @@ import { onceSignal, process } from '../../page/src/sys/process'
 import { Rpc } from '../../page/src/rpc'
 import { SessionLanguage } from '../../page/src/language'
 import { PageSource } from '../../page/src/page'
-import { desktopInit, webInit, type Place } from './app/app'
+import { desktopInit, hostNavigator, webInit, type Place } from './app/app'
 import { FakeLock } from './app/lock'
 import { AppMenus } from './app/menus'
 import { PageCalls } from './app/page'
@@ -247,7 +247,7 @@ class Launcher {
       height: this.args.height,
       scale: this.args.scale,
       languages: SessionLanguage.of(process.env, sys().languages()),
-      navigator: { userAgent: '', platform: process.platform === 'darwin' ? 'MacIntel' : process.platform === 'win32' ? 'Win32' : 'Linux x86_64' },
+      navigator: hostNavigator(process.platform),
       ...this.#look,
     }
   }

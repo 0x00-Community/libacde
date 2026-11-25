@@ -399,3 +399,11 @@ test('Path2D strings go to render as they are, with addPath transforms composed'
   const m = [0, 1, 2, 3, 4, 5].map((i) => bytes.readFloatLE(at + d.length + i * 4))
   assert.deepEqual(m, [2, 0, 0, 2, 6, 3])
 })
+
+test('a page given only its platform reports the default user agent, and appVersion follows it', () => {
+  using web = createWeb({ platform: 'MacIntel' })
+  const [ua, appVersion, platform] = web.json<[string, string, string]>('[navigator.userAgent, navigator.appVersion, navigator.platform]')
+  assert.match(ua, /^Mozilla\/5\.0 \(X11; Linux x86_64\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) acde\/\d+\.\d+\.\d+/)
+  assert.equal(appVersion, ua.replace(/^Mozilla\//, ''))
+  assert.equal(platform, 'MacIntel')
+})

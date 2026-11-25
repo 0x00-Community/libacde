@@ -16,12 +16,20 @@ export interface Files {
   readDir(path: string): string[]
 }
 
+export interface HostNavigator {
+  readonly platform: string
+}
+
+export function hostNavigator(platform: string): HostNavigator {
+  return { platform: platform === 'darwin' ? 'MacIntel' : platform === 'win32' ? 'Win32' : 'Linux x86_64' }
+}
+
 export interface Place {
   readonly width: number
   readonly height: number
   readonly scale: number
   readonly languages: Languages
-  readonly navigator: { readonly userAgent: string; readonly platform: string }
+  readonly navigator: HostNavigator
   readonly dark: boolean
   readonly accent: string | null
   readonly wallTone: WallTone

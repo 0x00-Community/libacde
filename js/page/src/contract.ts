@@ -58,6 +58,12 @@ export interface NativeAccessibility {
   act(node: string, action: string, text?: string | null): Promise<boolean>
 }
 
+/** The host's navigator facts; without userAgent the page's default user agent applies. An iframe inherits its parent's. */
+export interface PageNavigator {
+  readonly userAgent?: string
+  readonly platform: string
+}
+
 export interface WebInit {
   readonly kind: 'desktop' | 'window'
   readonly name: string
@@ -74,7 +80,7 @@ export interface WebInit {
   readonly reducedMotion?: boolean
   readonly titlebar?: number
   readonly languages: Languages
-  readonly navigator: { readonly userAgent: string; readonly platform: string }
+  readonly navigator: PageNavigator
   readonly services: Readonly<Record<string, ServiceShape>>
   readonly resources: { prefix: string; dirs: string[] }[]
   readonly page?: string
@@ -105,7 +111,7 @@ export interface FrameInit {
   readonly dark: boolean
   readonly resources: { prefix: string; dirs: string[] }[]
   readonly languages: Languages
-  readonly navigator: { readonly userAgent: string; readonly platform: string }
+  readonly navigator: PageNavigator
   readonly url: string
   readonly srcdoc: string | null
   readonly parentOrigin: string
