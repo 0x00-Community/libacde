@@ -1,6 +1,6 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use j8::frame::{Error, ErrorKind, Scope};
+use j8::frame::{CodeKind, Error, ErrorKind, Scope, Value};
 use j8::{Bytes, Json};
 
 #[derive(serde::Deserialize)]
@@ -96,6 +96,11 @@ impl HostNatives {
         let mut bytes = vec![0u8; if len.is_finite() && len > 0.0 { len as usize } else { 0 }];
         _ = getrandom::fill(&mut bytes);
         Bytes(bytes)
+    }
+
+    fn run_script<'scope>(a: &mut Scope<'scope, '_>, source: String, url: String) -> Result<Value<'scope>, Error> {
+        let named = if url.is_empty() || source.contains("//# sourceURL=") { source } else { format!("{source}\n//# sourceURL={url}") };
+        a.eval_code(&named, CodeKind::Script)
     }
 
     fn module_source(url: String, source: String) {

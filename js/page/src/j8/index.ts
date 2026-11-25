@@ -22,6 +22,7 @@ interface J8Host {
   random(length: number): Uint8Array
   randomUuid(): string
   moduleSource(url: string, source: string): void
+  runScript(source: string, url: string): unknown
 }
 
 type Next = [0, number] | [1, ((...args: unknown[]) => unknown) | undefined, ...unknown[]] | [2] | [3]
@@ -123,7 +124,7 @@ function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>): HostN
       n.moduleSource(url, source)
       return import(url)
     },
-    runScript: (source) => (0, eval)(source),
+    runScript: (source, url) => n.runScript(source, url),
     readAsset: (url) => n.readAsset(url) ?? null,
     encodeUtf8: (text) => n.encodeUtf8(text),
     decode: (bytes, label, fatal, ignoreBom) => n.decode(bytes, label, fatal, ignoreBom),
