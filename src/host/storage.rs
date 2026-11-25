@@ -17,16 +17,11 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-pub fn place(scope: &mut v8::PinScope, wanted: v8::Local<v8::Object>) -> Option<Place> {
-    let storage = bind::get(scope, wanted, "storage")?;
-    let storage = v8::Local::<v8::Object>::try_from(storage).ok()?;
-    let key = bind::get_string(scope, storage, "key")?;
-    let path = |scope: &mut v8::PinScope, name: &str| {
-        bind::get(scope, storage, name).filter(|v| v.is_string()).map(|v| PathBuf::from(v.to_rust_string_lossy(scope))).filter(|p| p.is_absolute())
-    };
-    let dir = path(scope, "dir");
-    let legacy = path(scope, "legacy");
-    Some(Place { key, dir, legacy })
+pub fn place(wanted: &serde_json::Value) -> Option<Place> {
+    let storage = wanted.get("storage")?;
+    let key = storage.get("key")?.as_str()?.to_owned();
+    let path = |name: &str| storage.get(name).and_then(serde_json::Value::as_str).map(PathBuf::from).filter(|p| p.is_absolute());
+    Some(Place { key, dir: path("dir"), legacy: path("legacy") })
 }
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, place: Place) {

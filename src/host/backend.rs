@@ -26,20 +26,17 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-fn by_app(scope: &mut v8::PinScope, init: v8::Local<v8::Object>, sockets: bool) -> Option<String> {
-    let channel = bind::get(scope, init, "channel").is_some_and(|value| value.is_true());
+fn by_app(init: &serde_json::Value, sockets: bool) -> Option<String> {
+    let channel = init.get("channel").and_then(serde_json::Value::as_bool) == Some(true);
     if !cfg!(windows) || !(channel || sockets) {
         return None;
     }
-    let app = bind::get(scope, init, "app").and_then(|app| v8::Local::<v8::Object>::try_from(app).ok())?;
-    bind::get_string(scope, app, "id").filter(|id| !id.is_empty())
+    init.get("app")?.get("id")?.as_str().filter(|id| !id.is_empty()).map(str::to_owned)
 }
 
-pub(crate) fn config_of(scope: &mut v8::PinScope, init: v8::Local<v8::Value>) -> Config {
-    let init = v8::Local::<v8::Object>::try_from(init).ok();
-    let sockets = init.and_then(|init| bind::get_string(scope, init, "sockets"));
-    let sockets = sockets.map(PathBuf::from).filter(|dir| dir.is_absolute());
-    let app = init.and_then(|init| by_app(scope, init, sockets.is_some()));
+pub(crate) fn config_of(init: &serde_json::Value) -> Config {
+    let sockets = init.get("sockets").and_then(serde_json::Value::as_str).map(PathBuf::from).filter(|dir| dir.is_absolute());
+    let app = by_app(init, sockets.is_some());
     Config { sockets, app }
 }
 

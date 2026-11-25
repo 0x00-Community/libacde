@@ -23,16 +23,6 @@ fn token(scope: &mut v8::PinScope, init: v8::Local<v8::Object>) -> Option<u64> {
     lossless.then_some(token)
 }
 
-fn init_json(scope: &mut v8::PinScope, init: v8::Local<v8::Object>, decimal: u64) -> Option<String> {
-    let key = bind::string(scope, "token");
-    let token = init.get(scope, key.into())?;
-    let decimal = bind::string(scope, &decimal.to_string());
-    init.set(scope, key.into(), decimal.into());
-    let json = v8::json::stringify(scope, init.into()).map(|json| json.to_rust_string_lossy(scope));
-    init.set(scope, key.into(), token);
-    json
-}
-
 #[derive(Default)]
 pub(crate) struct Stats {
     busy: OnceLock<super::tasks::Busy>,
@@ -116,13 +106,16 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
     if !app_window(scope, init) {
         return false;
     }
-    let Some(token) = token(scope, init) else { return false };
-    let (Some(json), Ok(on_exit)) = (init_json(scope, init, token), v8::Local::<v8::Function>::try_from(args.get(5))) else {
+    if token(scope, init).is_none() {
+        return false;
+    }
+    let json = crate::host::web::init_json(scope, init.into()).map(|json| json.to_string());
+    let (Some(json), Ok(on_exit)) = (json, v8::Local::<v8::Function>::try_from(args.get(5))) else {
         return false;
     };
     let on_exit = bind::SendFunction(v8::Global::new(scope, on_exit));
     let name = bind::arg_string(scope, args, 0);
-    let grants = crate::host::web::grants_of(scope, args);
+    let grants = crate::host::web::v8_grants_of(scope, args);
     let broker = rt::current();
     let env = bind::own_string_pairs(scope, args.get(3));
     let on_message = v8::Local::<v8::Function>::try_from(args.get(4)).ok().map(|f| Arc::new(bind::SendFunction(v8::Global::new(scope, f))));

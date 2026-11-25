@@ -116,68 +116,38 @@ pub(crate) struct Grants {
 }
 
 impl Webs {
-    fn grants(&mut self, scope: &mut v8::PinScope, wanted: v8::Local<v8::Value>) -> Grants {
-        let Ok(wanted) = v8::Local::<v8::Object>::try_from(wanted) else {
-            return Grants {
-                app: None,
-                backend: Default::default(),
-                storage: None,
-                fs: None,
-                picker: crate::host::picker::Picker::new(None),
-                capture: Default::default(),
-                terminal: None,
-                #[cfg(target_os = "linux")]
-                network: None,
-                #[cfg(target_os = "linux")]
-                office: None,
-                #[cfg(target_os = "linux")]
-                system: false,
-                #[cfg(target_os = "linux")]
-                bluetooth: None,
-                #[cfg(target_os = "linux")]
-                audio: None,
-                #[cfg(target_os = "linux")]
-                devices: None,
-                #[cfg(target_os = "linux")]
-                power: None,
-                input: None,
-                #[cfg(target_os = "linux")]
-                display: None,
-            };
+    fn grants(&mut self, wanted: &serde_json::Value) -> Grants {
+        let on = |name: &str| wanted.get(name).and_then(serde_json::Value::as_bool) == Some(true);
+        let strings = |value: &serde_json::Value| -> Option<Vec<String>> { value.as_array()?.iter().map(|v| v.as_str().map(str::to_owned)).collect() };
+        let fs = match wanted.get("fs") {
+            Some(serde_json::Value::Bool(true)) => Some(Err(None)),
+            Some(v @ serde_json::Value::Array(_)) => Some(Err(Some(strings(v).unwrap_or_default()))),
+            Some(files @ serde_json::Value::Object(_)) => {
+                let places = files.get("places").and_then(strings).unwrap_or_default();
+                Some(Ok(crate::runtime::Files::new(&places, files.get("paths").and_then(serde_json::Value::as_bool) == Some(true))))
+            }
+            _ => None,
         };
-        let fs = match bind::get(scope, wanted, "fs") {
-            Some(v) if v.is_true() => Some(Err(None)),
-            Some(v) if v.is_array() => Some(Err(Some(bind::strings(scope, v).unwrap_or_default()))),
-            Some(v) => v8::Local::<v8::Object>::try_from(v).ok().map(|files| {
-                let places = bind::get(scope, files, "places").and_then(|places| bind::strings(scope, places)).unwrap_or_default();
-                let paths = bind::get(scope, files, "paths").is_some_and(|paths| paths.is_true());
-                Ok(crate::runtime::Files::new(&places, paths))
-            }),
-            None => None,
-        };
-        let app = bind::get_string(scope, wanted, "app");
-        let capture = crate::host::capture::Allowed {
-            camera: bind::get(scope, wanted, "camera").is_some_and(|v| v.is_true()),
-            microphone: bind::get(scope, wanted, "microphone").is_some_and(|v| v.is_true()),
-        };
-        let terminal = bind::get(scope, wanted, "terminal").is_some_and(|v| v.is_true());
+        let app = wanted.get("app").and_then(serde_json::Value::as_str).map(str::to_owned);
+        let capture = crate::host::capture::Allowed { camera: on("camera"), microphone: on("microphone") };
+        let terminal = on("terminal");
         #[cfg(target_os = "linux")]
-        let network = bind::get(scope, wanted, "network").is_some_and(|v| v.is_true());
+        let network = on("network");
         #[cfg(target_os = "linux")]
-        let office = bind::get(scope, wanted, "office").is_some_and(|v| v.is_true());
+        let office = on("office");
         #[cfg(target_os = "linux")]
-        let computer = bind::get(scope, wanted, "system").is_some_and(|v| v.is_true());
+        let computer = on("system");
         #[cfg(target_os = "linux")]
-        let bluetooth = bind::get(scope, wanted, "bluetooth").is_some_and(|v| v.is_true());
+        let bluetooth = on("bluetooth");
         #[cfg(target_os = "linux")]
-        let audio = bind::get(scope, wanted, "audio").is_some_and(|v| v.is_true());
+        let audio = on("audio");
         #[cfg(target_os = "linux")]
-        let devices = bind::get(scope, wanted, "devices").is_some_and(|v| v.is_true());
+        let devices = on("devices");
         #[cfg(target_os = "linux")]
-        let power = bind::get(scope, wanted, "power").is_some_and(|v| v.is_true());
-        let input = bind::get(scope, wanted, "input").is_some_and(|v| v.is_true());
+        let power = on("power");
+        let input = on("input");
         #[cfg(target_os = "linux")]
-        let display = bind::get(scope, wanted, "display").is_some_and(|v| v.is_true());
+        let display = on("display");
         let system = &mut self.system;
         let workspace = system.workspace.get_or_insert_with(crate::runtime::Workspace::new);
         let picker = crate::host::picker::Picker::new(app.as_deref().map(|app| workspace.scoped(Some(Vec::new()), Some(app))));
@@ -187,7 +157,7 @@ impl Webs {
         });
         Grants {
             backend: Default::default(),
-            storage: crate::host::storage::place(scope, wanted),
+            storage: crate::host::storage::place(wanted),
             #[cfg(target_os = "linux")]
             office: system.office.as_ref().filter(|_| office).map(|service| service.for_web(fs.clone())),
             fs,
@@ -214,10 +184,29 @@ impl Webs {
     }
 }
 
-pub(crate) fn grants_of(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments) -> Grants {
-    let mut grants = WEBS.with(|w| w.borrow_mut().grants(scope, args.get(6)));
-    grants.backend = crate::host::backend::config_of(scope, args.get(1));
+pub(crate) fn grants_of(init: &serde_json::Value, wanted: &serde_json::Value) -> Grants {
+    let mut grants = WEBS.with(|w| w.borrow_mut().grants(wanted));
+    grants.backend = crate::host::backend::config_of(init);
     grants
+}
+
+pub(crate) fn init_json(scope: &mut v8::PinScope, init: v8::Local<v8::Value>) -> Option<serde_json::Value> {
+    let init = v8::Local::<v8::Object>::try_from(init).ok()?;
+    let key = bind::string(scope, "token");
+    let token = init.get(scope, key.into())?;
+    if let Ok(big) = v8::Local::<v8::BigInt>::try_from(token) {
+        let decimal = bind::string(scope, &big.u64_value().0.to_string());
+        init.set(scope, key.into(), decimal.into());
+    }
+    let json = v8::json::stringify(scope, init.into()).map(|json| json.to_rust_string_lossy(scope));
+    init.set(scope, key.into(), token);
+    serde_json::from_str(&json?).ok()
+}
+
+pub(crate) fn v8_grants_of(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments) -> Grants {
+    let wanted = v8::json::stringify(scope, args.get(6)).map(|json| json.to_rust_string_lossy(scope));
+    let wanted = wanted.and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
+    grants_of(&init_json(scope, args.get(1)).unwrap_or_default(), &wanted)
 }
 
 #[cfg(unix)]
@@ -556,7 +545,7 @@ pub fn spawn_web(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, 
     let on_message = Arc::new(bind::SendFunction(v8::Global::new(scope, on_message)));
     let on_exit = bind::SendFunction(v8::Global::new(scope, on_exit));
     let broker = rt::current();
-    let grants = grants_of(scope, &args);
+    let grants = v8_grants_of(scope, &args);
     let id = WEBS.with(|w| w.borrow_mut().live.next_id());
     let handle = match (Spec { name, init, heap_mb, env, grants }).spawn(id, on_message, on_exit, broker.sender()) {
         Ok(handle) => handle,
