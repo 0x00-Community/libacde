@@ -108,4 +108,5 @@ export interface FrameInit {
   readonly navigator: { readonly userAgent: string; readonly platform: string }
   readonly url: string
   readonly srcdoc: string | null
+  readonly parentOrigin: string
 }

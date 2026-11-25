@@ -17,12 +17,11 @@ type Inherited = Pick<FrameInit, 'dark' | 'languages' | 'navigator'>
 export function frameOpener(native: IframesNative, from: Inherited): IframesNative {
   const { dark, languages, navigator } = from
   return {
+    ...native,
     open: (element, source) => {
       const given = { ...source, dark, languages, navigator }
       return native.open(element, given)
     },
-    close: (frame) => native.close(frame),
-    input: (frame, event) => native.input(frame, event),
   }
 }
 
@@ -49,6 +48,7 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
     audio: natives.audio,
     workers: natives.workers,
     iframes: natives.iframes && frameOpener(natives.iframes, init),
+    parentOrigin: init.parentOrigin,
   })
   Host.hook(host, page)
   const rpc = new Rpc((message) => port.post(message))

@@ -338,7 +338,14 @@
     焦点在 `<iframe>` 上时键盘事件给子页面 (父页面照样记修饰键). 子页面起来时不活动; `<iframe>` 是活动窗口里的焦点时子页面收到 `activate`, 否则
     `deactivate` (acde-dom `dom/focus.ts` 的 `activeHooks`), 所以子页面的 `focus` / `blur` 事件和 `document.hasFocus()` 跟着走. 悬停、光标和滚动在渲染一层
     转给子文档, 见 `docs/agents/graphics/render.md`「嵌套文档」.
-  - 还没有: 输入法的提交和预编辑、拖放、指针锁定转给子页面; `postMessage` / `contentWindow` (现在是 null)、`load` 事件、子文档里的导航、`sandbox`; 子文档的图层 (毛玻璃等) 压平成一张图;
+  - 父子之间 (src/host `iframe/link.rs`, acde-dom `dom/iframe/remote.ts`): `iframe.contentWindow` 和子页面的 `window.parent` / `top` 是
+    `RemoteWindow` (只有跨源 `WindowProxy` 那几样: `postMessage`、`focus`、`blur`、`closed`、`window` / `self` / `frames`、`parent` / `top`、`length`).
+    `postMessage(消息, targetOrigin 或 {targetOrigin})` 当场用宿主的结构化克隆 (`host.serialize`) 写成字节, 目标的源和 `targetOrigin` 不符
+    (`/` 是自己的源, `*` 不限) 就丢掉, 再经 Rust 投到对方线程 (父到子经 `iframes.post`, 子到父经 `iframes.postParent`; 子页面 `onParent`
+    之前到的先排着), 对方在全局上发 `message` (`origin` 是发送方的源, `source` 是对方的 `RemoteWindow`), 读不回来发 `messageerror`.
+    子文档的 `load` 事件之后父页面的 `<iframe>` 上发 `load`. 子文档的源: `src` 的源, `srcdoc` 和空文档继承父页面的源.
+  - 还没有: 输入法的提交和预编辑、拖放、指针锁定转给子页面; `postMessage` 的转移列表 (照常克隆, 不分离)、`MessagePort`;
+    嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; 子文档里的导航、`sandbox`; 子文档的图层 (毛玻璃等) 压平成一张图;
     `contentDocument` 一直是 null (同源同步访问不做, 子文档在另一个 isolate); `srcdoc` 和空文档的 `location` 是父页面的地址 (规范是
     `about:srcdoc` / `about:blank`, 基准地址和源继承父页面).
 - **MessageChannel / MessagePort** (acde-dom `core/message.ts`): 同一个页面里两端互发, `postMessage` 当场结构化克隆; 没有 `start()` 也没设

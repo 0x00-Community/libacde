@@ -572,6 +572,7 @@ interface WindowParts {
   readonly sessionStorage: Storage
   readonly customElements: object
   readonly getSelection: () => unknown
+  readonly parent: unknown
 }
 
 function namedProperties(): object {
@@ -601,8 +602,8 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     window: self,
     self,
     frames: self,
-    parent: self,
-    top: self,
+    parent: () => parts.parent ?? global,
+    top: () => parts.parent ?? global,
     document: () => parts.document,
     location: () => parts.location,
     history: () => parts.history,

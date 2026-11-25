@@ -167,6 +167,8 @@ function parsePage(source: string, contentType: string): Script[] {
   }
 }
 
+export const loadedHooks: (() => void)[] = []
+
 export async function loadPage(source: string, contentType = 'text/html'): Promise<void> {
   const old = strongIds().filter((id) => id !== documentId)
   if (old.length) detach(old)
@@ -187,6 +189,7 @@ export async function loadPage(source: string, contentType = 'text/html'): Promi
   fire(document, new Event('readystatechange'))
   fire(G as unknown as EventTarget, new Event('load'))
   fire(G as unknown as EventTarget, new Event('pageshow'))
+  for (const hook of loadedHooks) hook()
 }
 
 lifecycle.connected.push((node: Wrapper) => {

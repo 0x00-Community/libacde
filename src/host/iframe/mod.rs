@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::host::bind::Slab;
@@ -8,6 +8,7 @@ use crate::model::{Event, Inbox};
 #[cfg_attr(feature = "engine-j8", path = "j8.rs")]
 #[cfg_attr(not(feature = "engine-j8"), path = "v8.rs")]
 mod engine;
+mod link;
 mod window;
 
 const MAX_DEPTH: u32 = 8;
@@ -16,15 +17,11 @@ struct Frame {
     _running: engine::Running,
     element: u32,
     page: Arc<Inbox>,
+    link: Arc<link::Link>,
 }
 
 thread_local! {
     static FRAMES: RefCell<Slab<Frame>> = RefCell::default();
-    static DEPTH: Cell<u32> = const { Cell::new(0) };
-}
-
-fn enter(depth: u32) {
-    DEPTH.set(depth);
 }
 
 fn failed(message: impl std::fmt::Display) -> Error {
@@ -49,7 +46,7 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let Some(serde_json::Value::Object(init)) = args.json(1) else {
         return Err(Error::new(ErrorKind::Type, "iframes.open(element, init)"));
     };
-    let depth = DEPTH.get() + 1;
+    let depth = link::depth() + 1;
     if depth > MAX_DEPTH {
         log::warn!("{}: an <iframe> deeper than {MAX_DEPTH} frames is not loaded", crate::host::rt::web_name());
         return Ok(Value::Null);
@@ -61,10 +58,11 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let none = serde_json::Value::Object(Default::default());
     let grants = crate::host::web::grants_of(&none, &none);
     let page = Arc::<Inbox>::default();
-    let platform = Arc::new(window::Embedding { parent, element, page: page.clone(), size, depth });
+    let link = link::Link::new(id, depth);
+    let platform = Arc::new(window::Embedding { parent, element, page: page.clone(), size, link: link.clone() });
     match engine::start(name.clone(), described(init, &name, size), grants, platform) {
         Ok(running) => {
-            FRAMES.with(|f| f.borrow_mut().insert(id, Frame { _running: running, element, page }));
+            FRAMES.with(|f| f.borrow_mut().insert(id, Frame { _running: running, element, page, link }));
             Ok(id.into())
         }
         Err(error) => {
@@ -109,6 +107,27 @@ crate::host::binding::natives! { pub(crate) IFRAMES:
         drop(closed);
         Ok(Value::Undefined)
     }
+    "onEvent" => fn on_event_native(args) {
+        link::listen_frames(args.callback(0));
+        Ok(Value::Undefined)
+    }
+    "post" => fn post_native(args) {
+        let frame = args.u32(0);
+        let letter = link::letter(args, 1);
+        if let Some(link) = FRAMES.with(|f| f.borrow().get(&frame).map(|f| f.link.clone())) {
+            link.to_child(letter);
+        }
+        Ok(Value::Undefined)
+    }
+    "postParent" => fn post_parent_native(args) {
+        link::to_parent(link::letter(args, 0));
+        Ok(Value::Undefined)
+    }
+    "onParent" => fn on_parent_native(args) {
+        let Some(listener) = args.callback(0) else { return Err(Error::new(ErrorKind::Type, "iframes.onParent(listener)")) };
+        link::listen_parent(listener);
+        Ok(Value::Undefined)
+    }
     "input" => fn input_native(args) {
         let frame = args.u32(0);
         input(frame, &args.json(1).unwrap_or_default());
@@ -119,4 +138,5 @@ crate::host::binding::natives! { pub(crate) IFRAMES:
 pub(crate) fn clear() {
     let frames = FRAMES.with(|f| std::mem::take(&mut *f.borrow_mut()));
     drop(frames);
+    link::clear();
 }

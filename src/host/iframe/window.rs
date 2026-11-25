@@ -9,12 +9,12 @@ pub(super) struct Embedding {
     pub(super) element: u32,
     pub(super) page: Arc<Inbox>,
     pub(super) size: (u32, u32, f64),
-    pub(super) depth: u32,
+    pub(super) link: Arc<super::link::Link>,
 }
 
 impl Platform for Embedding {
     fn claim(&self, _: u64, render: RenderHandle, _: u32, _: Option<String>) -> Result<Box<dyn Window>, String> {
-        super::enter(self.depth);
+        super::link::enter(self.link.clone());
         let nesting = self.parent.nest(self.element, render, self.page.clone(), self.size).map_err(|e| e.to_string())?;
         Ok(Box::new(FrameWindow { inbox: self.page.clone(), nesting, size: self.size }))
     }

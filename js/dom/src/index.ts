@@ -145,6 +145,7 @@ export interface InstallOptions extends CoreOptions, NavigatorOptions {
   readonly screen?: { width: number; height: number }
   readonly workers?: WorkersNative
   readonly iframes?: IframesNative
+  readonly parentOrigin?: string
 }
 
 export interface WebInternals {
@@ -245,6 +246,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
     sessionStorage: session,
     customElements: registry,
     getSelection,
+    parent: installIframes(global as unknown as EventTarget, options.iframes, options.parentOrigin ?? null),
   })
   globals(global, interfaces())
   globals(global, legacyFactories())
@@ -257,7 +259,6 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   if (options.audio) globals(global, installAudio(options.audio))
   installCapture(options.capture)
   installWorkers(options.workers)
-  installIframes(options.iframes)
   globals(global, { Worker })
   installDevice(global, options.device)
   globals(global, { MediaStream, MediaStreamTrack, MediaDeviceInfo, InputDeviceInfo, OverconstrainedError, Permissions, PermissionStatus })
