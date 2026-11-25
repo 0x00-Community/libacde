@@ -1,6 +1,6 @@
 import { Event, fire, type EventTarget } from '../../core/event'
 import { G, getters, host } from '../../core/host'
-import { parsedHooks, tokenList, type DOMTokenList } from '../element'
+import { ATTRIBUTE_CHANGED, parsedHooks, tokenList, type DOMTokenList } from '../element'
 import { env, resolveUrl } from '../env'
 import { activeHooks } from '../focus'
 import { HTMLElement, register } from '../html'
@@ -36,8 +36,7 @@ export function installIframes(global: EventTarget, native: IframesNative | unde
   const own = iframes
   own.onEvent((frame, kind, origin, data) => {
     const element = opened.get(frame)
-    if (element && kind === 'message') deliver(global, origin, data, element[WINDOW])
-    else if (element && kind === 'load') fire(element, new Event('load'))
+    if (element) arrived(global, element, kind, origin, data)
   })
   if (parentOrigin === null) return null
   const parent: RemoteWindow = new RemoteWindow({
@@ -74,6 +73,11 @@ export class HTMLIFrameElement extends HTMLElement {
     return this[FRAME] === null ? null : this[WINDOW]
   }
 
+  override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
+    super[ATTRIBUTE_CHANGED](name, value)
+    if ((name === 'src' || name === 'srcdoc') && this[FRAME] !== null) navigate(this, source(this))
+  }
+
   get sandbox(): DOMTokenList {
     return tokenList(this, SANDBOX, 'sandbox', SANDBOX_TOKENS)
   }
@@ -104,32 +108,55 @@ function source(frame: HTMLIFrameElement): FrameSource {
   return { url: env.url, srcdoc: srcdoc ?? '', parentOrigin }
 }
 
-function remote(frame: HTMLIFrameElement, id: number, own: IframesNative): RemoteWindow {
+function arrived(global: EventTarget, element: HTMLIFrameElement, kind: string, origin: string, data: Uint8Array | null): void {
+  const url = () => (data ? host.decode(data, 'utf-8', false, false) : '')
+  if (kind === 'message') deliver(global, origin, data, element[WINDOW])
+  else if (kind === 'load') fire(element, new Event('load'))
+  else if (kind === 'navigate') navigate(element, { url: url(), srcdoc: null, parentOrigin: ownOrigin() })
+  else if (kind === 'open') env.navigate(url(), '_blank')
+}
+
+function remote(frame: HTMLIFrameElement, own: IframesNative): RemoteWindow {
   return new RemoteWindow({
-    send: (data) => own.post(id, 'message', ownOrigin(), data),
+    send: (data) => {
+      if (frame[FRAME] !== null) own.post(frame[FRAME], 'message', ownOrigin(), data)
+    },
     origin: () => frame[ORIGIN],
-    open: () => frame[FRAME] === id,
+    open: () => frame[FRAME] !== null,
     focus: () => frame.focus(),
     up: () => G,
   })
 }
 
-function open(frame: HTMLIFrameElement): void {
-  if (frame[FRAME] !== null || !iframes) return
-  const given = source(frame)
+function start(frame: HTMLIFrameElement, given: FrameSource): void {
+  if (!iframes) return
   const id = iframes.open(frame[ID], given)
   if (id === null) return
   frame[FRAME] = id
   frame[ORIGIN] = given.srcdoc === null ? (host.parseUrl(given.url, null)?.origin ?? 'null') : given.parentOrigin
-  frame[WINDOW] = remote(frame, id, iframes)
+  frame[WINDOW] ??= remote(frame, iframes)
   opened.set(id, frame)
 }
 
-function close(frame: HTMLIFrameElement): void {
+function stop(frame: HTMLIFrameElement): void {
   if (frame[FRAME] === null) return
   iframes?.close(frame[FRAME])
   opened.delete(frame[FRAME])
   frame[FRAME] = null
+}
+
+function open(frame: HTMLIFrameElement): void {
+  if (frame[FRAME] === null) start(frame, source(frame))
+}
+
+function close(frame: HTMLIFrameElement): void {
+  stop(frame)
+  frame[WINDOW] = null
+}
+
+function navigate(frame: HTMLIFrameElement, given: FrameSource): void {
+  stop(frame)
+  start(frame, given)
 }
 
 lifecycle.connected.push((node) => {

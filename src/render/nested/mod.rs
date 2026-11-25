@@ -12,13 +12,14 @@ use crate::render::{Cmd, RenderHandle, Shared};
 
 pub struct Nesting {
     id: u32,
+    serial: u64,
     parent: Weak<Shared>,
     wake: Sender<()>,
 }
 
 impl Nesting {
-    pub(super) fn new(id: u32, parent: &Arc<Shared>, wake: Sender<()>) -> Self {
-        Self { id, parent: Arc::downgrade(parent), wake }
+    pub(super) fn new(id: u32, serial: u64, parent: &Arc<Shared>, wake: Sender<()>) -> Self {
+        Self { id, serial, parent: Arc::downgrade(parent), wake }
     }
 
     fn send(&self, cmd: Cmd) {
@@ -52,11 +53,12 @@ impl Nesting {
 
 impl Drop for Nesting {
     fn drop(&mut self) {
-        self.send(Cmd::Unnest(self.id));
+        self.send(Cmd::Unnest(self.id, self.serial));
     }
 }
 
 struct Child {
+    serial: u64,
     render: RenderHandle,
     page: Arc<Inbox>,
     pacer: Pacer,
@@ -68,17 +70,23 @@ struct Child {
 #[derive(Default)]
 pub(crate) struct Nested {
     children: HashMap<u32, Child>,
+    serial: u64,
 }
 
 impl Nested {
-    pub(crate) fn add(&mut self, id: u32, render: RenderHandle, page: Arc<Inbox>, size: (u32, u32, f64)) {
-        self.children.insert(id, Child { render, page, pacer: Pacer::new(None), size, hovered: false, cursor: "default" });
+    pub(crate) fn add(&mut self, id: u32, render: RenderHandle, page: Arc<Inbox>, size: (u32, u32, f64)) -> u64 {
+        self.serial += 1;
+        let serial = self.serial;
+        self.children.insert(id, Child { serial, render, page, pacer: Pacer::new(None), size, hovered: false, cursor: "default" });
+        serial
     }
 
-    pub(crate) fn remove(&mut self, id: u32, doc: &mut BaseDocument, ids: &Ids) {
-        if self.children.remove(&id).is_some()
-            && let Ok(node) = ids.node(id)
-        {
+    pub(crate) fn remove(&mut self, id: u32, serial: u64, doc: &mut BaseDocument, ids: &Ids) {
+        if self.children.get(&id).is_none_or(|child| child.serial != serial) {
+            return;
+        }
+        self.children.remove(&id);
+        if let Ok(node) = ids.node(id) {
             doc.set_canvas_picture(node, None);
         }
     }

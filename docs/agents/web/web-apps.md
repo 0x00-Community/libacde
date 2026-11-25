@@ -344,8 +344,12 @@
     (`/` 是自己的源, `*` 不限) 就丢掉, 再经 Rust 投到对方线程 (父到子经 `iframes.post`, 子到父经 `iframes.postParent`; 子页面 `onParent`
     之前到的先排着), 对方在全局上发 `message` (`origin` 是发送方的源, `source` 是对方的 `RemoteWindow`), 读不回来发 `messageerror`.
     子文档的 `load` 事件之后父页面的 `<iframe>` 上发 `load`. 子文档的源: `src` 的源, `srcdoc` 和空文档继承父页面的源.
+  - 导航: 连着的 `<iframe>` 改了 `src` / `srcdoc` 就换子文档 (旧线程停掉, 同一个 `<iframe>` 起新的, `contentWindow` 还是那个对象). 子页面自己导航
+    (`location` 赋值、`reload()`、链接) 交给父页面 (`postParent('navigate')`), 父页面照新地址给这个 `<iframe>` 换子文档 (`src` 属性不变),
+    新文档加载完同样发 `load`; 链接要开到别处 (`target` 是 `_blank` 这类) 交给父页面的 `navigate`. 嵌套文档在父文档的 render 里按挂上的先后编号,
+    旧子文档摘下时不会摘掉同一个 `<iframe>` 上的新子文档 (`Cmd::Unnest` 带编号).
   - 还没有: 输入法的提交和预编辑、拖放、指针锁定转给子页面; `postMessage` 的转移列表 (照常克隆, 不分离)、`MessagePort`;
-    嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; 子文档里的导航、`sandbox`; 子文档的图层 (毛玻璃等) 压平成一张图;
+    嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; `contentWindow.location`; 子文档的历史 (`history` 只记它自己的, 父页面的后退不经过它)、`beforeunload`; `sandbox`; 子文档的图层 (毛玻璃等) 压平成一张图;
     `contentDocument` 一直是 null (同源同步访问不做, 子文档在另一个 isolate); `srcdoc` 和空文档的 `location` 是父页面的地址 (规范是
     `about:srcdoc` / `about:blank`, 基准地址和源继承父页面).
 - **MessageChannel / MessagePort** (acde-dom `core/message.ts`): 同一个页面里两端互发, `postMessage` 当场结构化克隆; 没有 `start()` 也没设

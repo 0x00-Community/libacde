@@ -421,8 +421,8 @@ impl Engine {
         self.dirty |= self.nested.pull(&mut self.doc, &self.ids);
     }
 
-    pub(crate) fn unnest(&mut self, id: u32) {
-        self.nested.remove(id, &mut self.doc, &self.ids);
+    pub(crate) fn unnest(&mut self, id: u32, serial: u64) {
+        self.nested.remove(id, serial, &mut self.doc, &self.ids);
         self.dirty = true;
     }
 

@@ -290,7 +290,7 @@ pub(crate) enum Cmd {
     Nested,
     NestedFrame(u32),
     NestedCursor(u32, &'static str),
-    Unnest(u32),
+    Unnest(u32, u64),
 }
 
 struct Shared {
@@ -630,7 +630,7 @@ impl Engine {
             Cmd::Nested => self.show_nested(),
             Cmd::NestedFrame(id) => self.nested.want_frame(id),
             Cmd::NestedCursor(id, cursor) => self.nested_cursor(id, cursor),
-            Cmd::Unnest(id) => self.unnest(id),
+            Cmd::Unnest(id, serial) => self.unnest(id, serial),
         }));
         if applied.is_err() {
             log::error!("panicked, command dropped");

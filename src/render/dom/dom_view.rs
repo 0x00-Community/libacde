@@ -151,12 +151,11 @@ impl Dom {
 
     pub fn nest(&self, id: u32, render: crate::render::RenderHandle, page: Arc<crate::model::Inbox>, size: (u32, u32, f64)) -> Result<crate::render::Nesting> {
         let shown = render.clone();
-        self.shared.call(&self.wake, |e| {
+        let serial = self.shared.call(&self.wake, |e| {
             e.n(id)?;
-            e.nested.add(id, render, page, size);
-            Ok(())
+            Ok(e.nested.add(id, render, page, size))
         })?;
-        let nesting = crate::render::Nesting::new(id, &self.shared, self.wake.clone());
+        let nesting = crate::render::Nesting::new(id, serial, &self.shared, self.wake.clone());
         shown.set_waker(nesting.waker());
         shown.on_cursor(nesting.cursor_listener());
         Ok(nesting)

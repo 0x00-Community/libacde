@@ -25,6 +25,12 @@ export function frameOpener(native: IframesNative, from: Inherited): IframesNati
   }
 }
 
+function followInParent(page: WebInternals, native: IframesNative, host: FrameNatives['host']): void {
+  const send = (kind: string, url: string) => native.postParent(kind, page.window.location.origin, host.encodeUtf8(url))
+  page.env.navigate = (url, target) => send(target === '_self' ? 'navigate' : 'open', url)
+  page.env.reload = () => send('navigate', page.env.url)
+}
+
 async function documentOf(init: FrameInit, host: FrameNatives['host'], page: WebInternals): Promise<{ text: string; type?: string }> {
   if (init.srcdoc !== null) return { text: init.srcdoc }
   const asset = host.readAsset(init.url)
@@ -51,6 +57,7 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
     parentOrigin: init.parentOrigin,
   })
   Host.hook(host, page)
+  if (natives.iframes) followInParent(page, natives.iframes, host)
   const rpc = new Rpc((message) => port.post(message))
   port.onMessage((message) => void rpc.receive(message))
   const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), new WindowList(rpc), FrameInput.of(page, natives.iframes))

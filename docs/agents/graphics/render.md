@@ -66,7 +66,7 @@
   `Curve::css(n)` 把曲线按 n 段采样成 CSS 的 `linear(…)` 缓动, 时长取 `length()`:
   页面要和合成器的动画同步时 (桌面切换时滑动桌面层) 从 `acde:desktop` 拿这两个值, 不在页面里另存一份 (用户选 B).
 - 嵌套文档 (`nested/`, `<iframe>` 用): 子文档在自己的线程上有自己的 `Document`; `Dom::nest(元素, 子文档的 RenderHandle, 子页面的 Inbox, 尺寸)`
-  把它挂到父文档的 `<iframe>` 上, 返回 `Nesting` (子文档一侧拿着, 放下时摘掉, 画面一起清掉). 父文档的 render 当子文档的出帧方:
+  把它挂到父文档的 `<iframe>` 上, 返回 `Nesting` (子文档一侧拿着, 放下时摘掉, 画面一起清掉; 每次挂上有个编号, 摘的时候核对, 同一个 `<iframe>` 换了新子文档后旧的摘不掉新的). 父文档的 render 当子文档的出帧方:
   子文档出了新帧 (它的 waker 给父文档投 `Cmd::Nested`) 时取走, 整帧 (`Frame::whole`) 缩成 CSS 像素后当 `<iframe>` 的图 (`set_canvas_picture`,
   blitz 画在内容盒里); 父文档的 `tick` 也给子文档走钟 (子页面要帧时 (`Nesting::request_frame`) 往它的 `Inbox` 投 `frame`, 子文档在动画时转给它的
   `RenderHandle::tick`), 子文档要帧或在动画时父文档的帧也报 `animating`, 宿主就一直给父文档走钟; 父文档排版后内容盒变了就往子页面投 `resize`.
