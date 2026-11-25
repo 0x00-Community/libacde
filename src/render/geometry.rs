@@ -70,6 +70,12 @@ impl Geometry<'_> {
         Some(self.map(node, self.doc.get_client_bounding_rect(node)?.into()))
     }
 
+    pub(crate) fn frame_size(&self, node: NodeId) -> (u32, u32, f64) {
+        let size = self.doc.get_node(node).map(|n| n.final_layout().content_box_size());
+        let side = |length: f32| length.round().max(1.0) as u32;
+        (size.map_or(1, |s| side(s.width)), size.map_or(1, |s| side(s.height)), self.doc.viewport().scale_f64())
+    }
+
     pub(crate) fn hidden(&self, n: &Node) -> bool {
         let mut current = Some(n);
         while let Some(a) = current.filter(|a| a.is_element()) {

@@ -1,9 +1,11 @@
 import { Notices } from './notices'
 import { install, installBackendTransport, linePort, observe } from '@acde/dom'
 import type {
-  AudioNative, BackendTransport, CaptureNative, DeviceNative, DomNative, GpuNative, HostNative, Reporter, StorageNative, WebglNative, WorkersNative,
+  AudioNative, BackendTransport, CaptureNative, DeviceNative, DomNative, GpuNative, HostNative, IframesNative, Reporter, StorageNative, WebglNative,
+  WorkersNative,
 } from '@acde/dom'
-import type { ServiceShape, WebInit } from './contract'
+import type { FrameInit, ServiceShape, WebInit } from './contract'
+import { bootFrame, frameOpener } from './iframe/boot'
 import { Frame } from './frame'
 import { WatchFeed } from './watched'
 import { nativeModules, type ModuleNatives } from './modules/index'
@@ -70,9 +72,17 @@ export interface WebNatives extends Natives, ModuleNatives {
   readonly backend?: Omit<BackendTransport, 'port'>
   readonly picker?: FolderPicker
   readonly beforeWait?: () => void
+  readonly iframes?: IframesNative
 }
 
-export default async function boot(natives: WebNatives): Promise<void> {
+export type PageNatives = Omit<WebNatives, 'init'> & { readonly init: WebInit | FrameInit }
+
+export default function start(natives: PageNatives): Promise<void> {
+  const { init } = natives
+  return init.kind === 'frame' ? bootFrame({ ...natives, init }) : boot({ ...natives, init })
+}
+
+async function boot(natives: WebNatives): Promise<void> {
   bindNatives(natives)
   const { host, port, init } = natives
   Host.label = init.name
@@ -124,6 +134,7 @@ export default async function boot(natives: WebNatives): Promise<void> {
     webgl: natives.webgl,
     audio: natives.audio,
     workers: natives.workers,
+    iframes: natives.iframes && frameOpener(natives.iframes, init),
     ...(natives.capture && { capture: permits.capture(natives.capture, access) }),
     ...(natives.device && { device: permits.device(natives.device, access) }),
     ...(init.screen && { screen: init.screen }),
@@ -149,11 +160,7 @@ export default async function boot(natives: WebNatives): Promise<void> {
       route: (_kind, method, url) => routes.match(method, url),
     })
   }
-  host.onTaskEnd(() => page.endTask())
-  host.setReporter((error, promise, at) => {
-    if (promise) page.unhandledRejection(promise, error)
-    else page.reportError(error, at)
-  })
+  Host.hook(host, page)
 
   const output = WindowSelf.output(init.screen?.width ?? 0, init.screen?.height ?? 0, init.scale, init.screen?.workArea)
   const self = init.kind === 'window' && init.app ? new WindowSelf(rpc, surface, globalThis as never, init.request ?? null, output) : null

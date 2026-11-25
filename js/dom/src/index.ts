@@ -7,6 +7,7 @@ import { EventSource } from './core/net/eventsource'
 import { Headers } from './core/net/headers'
 import { fetch, moduleSource, net, Request, Response } from './core/net'
 import { installWorkers, Worker, type WorkersNative } from './core/worker'
+import { installIframes, type IframesNative } from './dom/iframe/element'
 import { WebSocket } from './core/net/websocket'
 import { XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload } from './core/net/xhr'
 import { loadResource, reportServed } from './core/resources'
@@ -113,6 +114,7 @@ export type {
 } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
+export type { FrameSource, IframesNative } from './dom/iframe/element'
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
 export { NO_NETWORK } from './core/net'
 export { linePort, PORT_LIMIT, type LinePort, type PortLine } from './core/message'
@@ -142,6 +144,7 @@ export interface InstallOptions extends CoreOptions, NavigatorOptions {
   readonly device?: DeviceNative
   readonly screen?: { width: number; height: number }
   readonly workers?: WorkersNative
+  readonly iframes?: IframesNative
 }
 
 export interface WebInternals {
@@ -254,6 +257,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   if (options.audio) globals(global, installAudio(options.audio))
   installCapture(options.capture)
   installWorkers(options.workers)
+  installIframes(options.iframes)
   globals(global, { Worker })
   installDevice(global, options.device)
   globals(global, { MediaStream, MediaStreamTrack, MediaDeviceInfo, InputDeviceInfo, OverconstrainedError, Permissions, PermissionStatus })

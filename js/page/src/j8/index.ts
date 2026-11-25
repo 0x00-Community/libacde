@@ -1,8 +1,8 @@
-import type { AudioNative, BackendTransport, DomNative, GpuNative, StorageNative, WebglNative, WorkersNative } from '@acde/dom'
+import type { AudioNative, BackendTransport, DomNative, GpuNative, IframesNative, StorageNative, WebglNative, WorkersNative } from '@acde/dom'
 import type { ModuleNatives } from '../modules/index'
 import type { ImeNatives } from '../ime'
 import type { SurfaceNatives } from '../native'
-import boot, { type WebNatives } from '../worker'
+import start, { type PageNatives, type WebNatives } from '../worker'
 import { StructuredClone } from './clone'
 import { reportingHost, type J8Host, type J8Tasks, Tasks } from './host'
 import { pageWorkers } from './workers'
@@ -20,6 +20,7 @@ interface J8Natives extends ModuleNatives {
   readonly backend?: Omit<BackendTransport, 'port'>
   readonly port?: J8Port
   readonly workers?: WorkersNative
+  readonly iframes?: IframesNative
 }
 
 function own<T extends object>(natives: T): T {
@@ -41,7 +42,7 @@ function cloningPort(port: J8Port): WebNatives['port'] {
   }
 }
 
-function webNatives(n: J8Natives, tasks: Tasks): WebNatives {
+function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
   const modules: Record<string, object> = {}
   Object.assign(n, { modules })
   const host = {
@@ -69,7 +70,7 @@ const natives = (globalThis as unknown as { __j8_native: J8Natives }).__j8_nativ
 const tasks = new Tasks(natives.tasks)
 const web = webNatives(natives, tasks)
 void tasks.run()
-boot(web)
+start(web)
   .catch((error: unknown) => {
     const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
     natives.host.print(2, `j8 page: ${text}`)

@@ -1,0 +1,59 @@
+import { install, type IframesNative, type WebInternals } from '@acde/dom'
+import type { FrameInit } from '../contract'
+import { Host } from '../host'
+import { imeOf } from '../ime'
+import { claimSurface } from '../native'
+import { PageSource } from '../page'
+import { WindowList } from '../remote'
+import { Rpc } from '../rpc'
+import { bindNatives } from '../sys/natives'
+import type { WebNatives } from '../worker'
+
+export type FrameNatives = Omit<WebNatives, 'init'> & { readonly init: FrameInit }
+
+type Inherited = Pick<FrameInit, 'dark' | 'languages' | 'navigator'>
+
+export function frameOpener(native: IframesNative, from: Inherited): IframesNative {
+  const { dark, languages, navigator } = from
+  return {
+    open: (element, source) => {
+      const given = { ...source, dark, languages, navigator }
+      return native.open(element, given)
+    },
+    close: (frame) => native.close(frame),
+  }
+}
+
+async function documentOf(init: FrameInit, host: FrameNatives['host'], page: WebInternals): Promise<{ text: string; type?: string }> {
+  if (init.srcdoc !== null) return { text: init.srcdoc }
+  const asset = host.readAsset(init.url)
+  if (asset) return { text: host.decode(asset, 'utf-8', false, false) }
+  return PageSource.served(page.window as never, init.url)
+}
+
+export async function bootFrame(natives: FrameNatives): Promise<void> {
+  bindNatives(natives)
+  const { host, init, port } = natives
+  Host.label = init.name
+  const dom = natives.createDocument(init.width, init.height, init.scale, { resources: init.resources, dark: init.dark })
+  const surface = claimSurface(natives.surface, '0', 0, host, natives.beforeWait)
+  host.requestFrame = () => surface.requestFrame()
+  const page = install(globalThis, dom, host, {
+    url: init.url,
+    ...init.languages,
+    ...init.navigator,
+    gpu: natives.gpu,
+    webgl: natives.webgl,
+    audio: natives.audio,
+    workers: natives.workers,
+    iframes: natives.iframes && frameOpener(natives.iframes, init),
+  })
+  Host.hook(host, page)
+  const rpc = new Rpc((message) => port.post(message))
+  port.onMessage((message) => void rpc.receive(message))
+  const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), new WindowList(rpc))
+  const source = await documentOf(init, host, page)
+  await page.loadPage(source.text, source.type)
+  await web.run(surface)
+  web.close()
+}

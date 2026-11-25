@@ -95,3 +95,17 @@ export interface WebInit {
   readonly anchors?: boolean
   readonly port?: { readonly data: unknown }
 }
+
+export interface FrameInit {
+  readonly kind: 'frame'
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  readonly scale: number
+  readonly dark: boolean
+  readonly resources: { prefix: string; dirs: string[] }[]
+  readonly languages: Languages
+  readonly navigator: { readonly userAgent: string; readonly platform: string }
+  readonly url: string
+  readonly srcdoc: string | null
+}

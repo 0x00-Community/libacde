@@ -104,9 +104,11 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         add(a, natives, "terminal", crate::host::terminal::TERMINAL);
     }
     add(a, natives, "webgl", crate::host::webgl::WEBGL);
+    add(a, natives, "iframes", crate::host::iframe::IFRAMES);
 }
 
 pub(super) fn clear() {
+    crate::host::iframe::clear();
     crate::host::webnative::clear();
     crate::host::webgl::clear();
     crate::host::audio::clear();

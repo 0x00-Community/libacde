@@ -145,6 +145,10 @@ impl Dom {
         self.on(id, Engine::dom_metrics)
     }
 
+    pub fn frame_size(&self, id: u32) -> Result<(u32, u32, f64)> {
+        self.on(id, |e, node| Geometry { doc: e.laid_out() }.frame_size(node))
+    }
+
     pub fn hit_test(&self, x: f64, y: f64) -> Option<u32> {
         self.read(|e| {
             let hit = e.laid_out().element_from_point(x as f32, y as f32);

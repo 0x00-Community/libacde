@@ -22,6 +22,7 @@ pub(crate) struct Start {
     pub stats: std::sync::Arc<spawn::Stats>,
     pub stop: std::sync::Arc<spawn::Stop>,
     pub heap_mb: Option<usize>,
+    pub sys: bool,
 }
 
 thread_local! {
@@ -30,6 +31,10 @@ thread_local! {
 
 fn with_start<R>(f: impl FnOnce(&Start) -> R) -> Option<R> {
     START.with(|s| s.borrow().as_ref().map(f))
+}
+
+pub(crate) fn heap_mb() -> Option<usize> {
+    with_start(|s| s.heap_mb).flatten()
 }
 
 j8::runtime! {
@@ -110,7 +115,9 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                 spawn::install(a);
                 worker::install(a);
                 natives::install_tables(a);
-                if install_sys(a, start.platform.clone(), &[], &[]).is_err() {
+                if !start.sys {
+                    crate::host::sys::adopt(start.platform.clone());
+                } else if install_sys(a, start.platform.clone(), &[], &[]).is_err() {
                     _ = a.take_exception();
                     log::error!("j8: the sys natives could not be installed");
                 }

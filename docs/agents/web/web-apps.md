@@ -322,6 +322,17 @@
   - 还没有: 把 `MessagePort` 转给 worker (抛 `DataCloneError`)、`SharedArrayBuffer`、克隆 `WebAssembly.Module`、worker 里的
     `requestAnimationFrame` / OffscreenCanvas / IndexedDB / Cache API / cookie、嵌套 worker、`importScripts` 后端的脚本和页面建的 `blob:` URL
     (`NetworkError`)、worker 里的同步 XHR; DevTools 看不到 worker (没有 worker 目标, Network 面板不记它的请求), dev 的 console 记录不含 worker 的输出.
+- **iframe** (src/host `iframe/`, acde-dom `dom/iframe/`, 页面胶水 `page/src/iframe/`):
+  - 每个连进文档的 `<iframe>` 一个子文档, 跑在父页面起的自己的线程上 (V8 `acde-frame`, 8 MiB 栈; j8 构建里是 j8 页面线程), 自己的 isolate、
+    事件循环和渲染文档; 名字 `<web>/iframe-<n>` 进日志. 元素连进文档 (插入或解析出来) 时 `iframes.open(元素, {url, srcdoc})` 起, 断开时 `close` 停,
+    父页面结束时全部停. 最多嵌套 8 层, 再深的不加载 (日志里记一条).
+  - 子文档和父页面用同一个页面胶水 (`worker.ts` 的入口按 `init.kind` 分到 `bootFrame`), 它的 `Platform` 是 `iframe/window.rs` 的 `Embedding`:
+    认领到的窗口不是宿主窗口, 尺寸是 `<iframe>` 内容盒的大小 (CSS 像素取整, 缩放同父页面), 事件从一个 `Inbox` 来.
+  - 来源: 有 `srcdoc` 用它; 否则 `src` 按父页面地址解析, 应用自己的文件直接读, 别的地址 `fetch`; 都没有是空文档.
+    子文档没有 `sys`, 也不注入 `acde:` 模块和后端; 主题、语言、`navigator` 取父页面启动时的值.
+  - 还没有: 子文档的画面嵌进父页面、输入转发、`postMessage` / `contentWindow` (现在是 null)、`load` 事件、子文档里的导航、尺寸变化、`sandbox`;
+    `contentDocument` 一直是 null (同源同步访问不做, 子文档在另一个 isolate); `srcdoc` 和空文档的 `location` 是父页面的地址 (规范是
+    `about:srcdoc` / `about:blank`, 基准地址和源继承父页面).
 - **MessageChannel / MessagePort** (acde-dom `core/message.ts`): 同一个页面里两端互发, `postMessage` 当场结构化克隆; 没有 `start()` 也没设
   `onmessage` 之前消息在收端排队, `start()` 后按顺序派发. 关闭 (全局行为变化, 照 HTML 规范和 Chrome 123 起的做法): 一端
   `close()` 后, 另一端在下一个任务里收到一次 `close` 事件 (`onclose` 也有), 之后两端互发都静默丢弃; 关的那一端自己不收 `close`, 再关一次什么也不做.

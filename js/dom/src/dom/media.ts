@@ -12,7 +12,7 @@ import { contexts as gpuContexts, type GPUCanvasContext } from '../gpu/index'
 import { webglContexts, type WebGLContextBase } from '../webgl/index'
 import { base64 } from '../core/encoding'
 import { canvases, type CanvasContext2d, type CanvasElement } from './canvas'
-import { ATTRIBUTE_CHANGED, parsedHooks, setAttribute, tokenList, type DOMTokenList, type Element } from './element'
+import { ATTRIBUTE_CHANGED, parsedHooks, setAttribute, type Element } from './element'
 import { clonedHooks, type Node } from './node'
 import { frames, loads, resolveUrl } from './env'
 import { deliverSheet, HTMLElement, register } from './html'
@@ -205,21 +205,7 @@ export class HTMLCanvasElement extends HTMLElement {
 }
 register(HTMLCanvasElement, 'canvas')
 
-const SANDBOX = Symbol('sandbox')
-
-export class HTMLIFrameElement extends HTMLElement {
-  get sandbox(): DOMTokenList {
-    return tokenList(this, SANDBOX, 'sandbox', ['allow-downloads', 'allow-forms', 'allow-modals', 'allow-orientation-lock', 'allow-pointer-lock', 'allow-popups', 'allow-popups-to-escape-sandbox', 'allow-presentation', 'allow-same-origin', 'allow-scripts', 'allow-top-navigation', 'allow-top-navigation-by-user-activation'])
-  }
-  getSVGDocument(): null {
-    return null
-  }
-}
-getters(HTMLIFrameElement.prototype, { contentWindow: null, contentDocument: null })
-string(HTMLIFrameElement.prototype, 'src')
-for (const name of ['srcdoc', 'name', 'allow', 'width', 'height', 'loading', 'referrerPolicy', 'align', 'scrolling', 'frameBorder']) string(HTMLIFrameElement.prototype, name, name.toLowerCase())
-bool(HTMLIFrameElement.prototype, 'allowFullscreen', 'allowfullscreen')
-register(HTMLIFrameElement, 'iframe')
+export { HTMLIFrameElement } from './iframe/element'
 
 export class MediaError {
   constructor(readonly code: number, readonly message: string) {}

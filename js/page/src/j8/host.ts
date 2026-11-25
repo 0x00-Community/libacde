@@ -1,9 +1,9 @@
 import type { CompressionNative, HostNative, Reporter } from '@acde/dom'
-import type { WebInit } from '../contract'
+import type { FrameInit, WebInit } from '../contract'
 import { StructuredClone } from './clone'
 
 export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'openDecoder' | 'decodeChunk' | 'closeDecoder'> {
-  init(): WebInit
+  init(): WebInit | FrameInit
   env?(): Record<string, string>
   createDocument(width: number, height: number, scale: number, look: { resources: WebInit['resources']; dark: boolean }): void
   now(): number

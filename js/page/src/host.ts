@@ -1,5 +1,5 @@
 import type { ScreenshotEvent, WindowGrabEvent, WindowGrabLostEvent } from '@acde/api'
-import type { DomNative, WebInternals } from '@acde/dom'
+import type { DomNative, Reporter, WebInternals } from '@acde/dom'
 import { DragDrop, DragSource } from './dnd'
 import type { HandOver } from './pagecalls'
 import { InputMethod, type ImeEvent } from './ime'
@@ -348,6 +348,14 @@ export class Host {
 
   close(): void {
     this.#ime?.close()
+  }
+
+  static hook(host: { onTaskEnd(fn: () => void): void; setReporter(fn: Reporter): void }, page: WebInternals): void {
+    host.onTaskEnd(() => page.endTask())
+    host.setReporter((error, promise, at) => {
+      if (promise) page.unhandledRejection(promise, error)
+      else page.reportError(error, at)
+    })
   }
 
   static lost(reason: string | undefined): WindowGrabLostEvent['reason'] {

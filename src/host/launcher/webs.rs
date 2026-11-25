@@ -50,6 +50,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
         stats: stats.clone(),
         stop: stop.clone(),
         heap_mb,
+        sys: true,
     };
     let ended = move |code: i32, reason: Option<String>| {
         let gone = move || {

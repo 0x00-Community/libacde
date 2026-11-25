@@ -25,6 +25,7 @@ mod fs;
 mod gpuwatch;
 mod host;
 mod idb;
+mod iframe;
 mod input;
 mod inspector;
 #[cfg(feature = "engine-j8")]

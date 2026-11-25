@@ -431,41 +431,45 @@ impl Spec {
         let threads = Arc::new(Threads::default());
         THREADS.with(|t| *t.borrow_mut() = Some(threads.clone()));
         _ = ready.send(Handle { tx: runtime.lp.sender(), isolate, stopping: stopping.clone(), killed, busy: runtime.lp.busy(), tid, threads });
-        let code = run_web(&mut runtime, self.init, &self.env, self.grants, &stopping);
-        ON_MESSAGE.with(|m| *m.borrow_mut() = None);
-        crate::host::worker::clear();
-        crate::host::webnative::clear();
-        crate::host::backend::clear();
-        crate::host::dom::clear_loads();
-        crate::host::offload::clear();
-        crate::host::binding::v8::clear();
-        crate::host::idb::clear();
-        crate::host::caches::clear();
-        crate::host::storage::clear();
-        crate::host::host::clear();
-        crate::host::audio::clear();
-        crate::host::capture::clear();
-        crate::host::device::clear();
-        crate::host::webgl::clear();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        crate::host::webgpu::clear();
-        #[cfg(target_os = "linux")]
-        crate::host::bluetooth::clear();
-        #[cfg(target_os = "linux")]
-        crate::host::sound::clear();
-        #[cfg(target_os = "linux")]
-        crate::host::devices::clear();
-        #[cfg(target_os = "linux")]
-        crate::host::power::clear();
-        crate::host::input::clear();
-        #[cfg(target_os = "linux")]
-        crate::host::display::clear();
-        bind::clear_promises();
+        let code = run_page(&mut runtime, Init::Page(self.init), &self.env, self.grants, &stopping);
         drop(runtime);
         drop(guard);
         let reason = reason.lock().ok().and_then(|r| r.clone());
         (if reason.is_some() { Self::KILLED } else { code }, reason)
     }
+}
+
+fn clear_page() {
+    ON_MESSAGE.with(|m| *m.borrow_mut() = None);
+    crate::host::worker::clear();
+    crate::host::iframe::clear();
+    crate::host::webnative::clear();
+    crate::host::backend::clear();
+    crate::host::dom::clear_loads();
+    crate::host::offload::clear();
+    crate::host::binding::v8::clear();
+    crate::host::idb::clear();
+    crate::host::caches::clear();
+    crate::host::storage::clear();
+    crate::host::host::clear();
+    crate::host::audio::clear();
+    crate::host::capture::clear();
+    crate::host::device::clear();
+    crate::host::webgl::clear();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    crate::host::webgpu::clear();
+    #[cfg(target_os = "linux")]
+    crate::host::bluetooth::clear();
+    #[cfg(target_os = "linux")]
+    crate::host::sound::clear();
+    #[cfg(target_os = "linux")]
+    crate::host::devices::clear();
+    #[cfg(target_os = "linux")]
+    crate::host::power::clear();
+    crate::host::input::clear();
+    #[cfg(target_os = "linux")]
+    crate::host::display::clear();
+    bind::clear_promises();
 }
 
 #[cfg(target_os = "linux")]
@@ -636,15 +640,36 @@ impl HeapGuard {
     }
 }
 
-fn run_web(runtime: &mut rt::Runtime, init: Vec<u8>, env: &[(String, String)], grants: Grants, stopping: &Arc<AtomicBool>) -> i32 {
+pub(crate) enum Init {
+    Page(Vec<u8>),
+    Frame(String),
+}
+
+impl Init {
+    fn value<'s>(&self, scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Value>> {
+        match self {
+            Init::Page(bytes) => crate::host::host::deserialize_bytes(scope, bytes),
+            Init::Frame(text) => {
+                let text = bind::string(scope, text);
+                v8::json::parse(scope, text)
+            }
+        }
+    }
+}
+
+pub(crate) fn run_page(runtime: &mut rt::Runtime, init: Init, env: &[(String, String)], grants: Grants, stopping: &Arc<AtomicBool>) -> i32 {
+    let code = run_web(runtime, init, env, grants, stopping);
+    clear_page();
+    code
+}
+
+fn run_web(runtime: &mut rt::Runtime, init: Init, env: &[(String, String)], grants: Grants, stopping: &Arc<AtomicBool>) -> i32 {
     crate::host::modules::set_loader(std::rc::Rc::new(crate::host::dom::WebLoader));
     let env = env.to_vec();
     runtime.task(move |scope| {
         let natives = v8::Object::new(scope);
         let host = crate::host::host::object(scope);
         bind::set(scope, natives, "host", host.into());
-        let sys = crate::host::sys::object(scope, &[]);
-        bind::set(scope, natives, "sys", sys.into());
         let create = v8::Function::new(scope, crate::host::dom::create_document).unwrap();
         bind::set(scope, natives, "createDocument", create.into());
         crate::host::webnative::install(scope, natives);
@@ -654,20 +679,30 @@ fn run_web(runtime: &mut rt::Runtime, init: Vec<u8>, env: &[(String, String)], g
         crate::host::webgpu::install(scope, natives);
         crate::host::audio::install(scope, natives);
         crate::host::worker::install(scope, natives);
+        let iframes = v8::Object::new(scope);
+        crate::host::binding::v8::install(scope, iframes, crate::host::iframe::IFRAMES);
+        bind::set(scope, natives, "iframes", iframes.into());
         let port = v8::Object::new(scope);
         crate::methods!(scope, port,
             "post" => post_to_broker,
             "onMessage" => set_on_message,
         );
         bind::set(scope, natives, "port", port.into());
-        if let Some(init) = crate::host::host::deserialize_bytes(scope, &init) {
+        if let Some(init) = init.value(scope) {
             bind::set(scope, natives, "init", init);
         }
         let env: Vec<(&str, v8::Local<v8::Value>)> = env.iter().map(|(key, value)| (key.as_str(), bind::string(scope, value).into())).collect();
         let env = bind::object(scope, &env);
         bind::set(scope, natives, "env", env.into());
-        if let Some(own) = v8::Function::builder(own_env).data(env.into()).build(scope) {
-            bind::set(scope, sys, "env", own.into());
+        match init {
+            Init::Page(_) => {
+                let sys = crate::host::sys::object(scope, &[]);
+                bind::set(scope, natives, "sys", sys.into());
+                if let Some(own) = v8::Function::builder(own_env).data(env.into()).build(scope) {
+                    bind::set(scope, sys, "env", own.into());
+                }
+            }
+            Init::Frame(_) => crate::host::sys::adopt(rt::current().platform()),
         }
         crate::host::sys::boot_module(scope, crate::host::bundle::PAGE_URL, natives.into());
     });
