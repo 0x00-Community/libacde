@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 
 use crate::host::bind;
+use crate::host::binding::{Callback, Error, ErrorKind, Later, Value};
 #[cfg(target_os = "linux")]
-use crate::host::binding::Runner;
-use crate::host::binding::{Callback, Error, ErrorKind, Later, Post, Value};
+use crate::host::binding::{Post, Runner};
 
 #[derive(Default)]
 struct State {
+    #[cfg(target_os = "linux")]
     battery: Option<Callback>,
     #[cfg(target_os = "linux")]
     idle: Option<Callback>,
@@ -39,21 +40,13 @@ fn plugged() -> serde_json::Value {
     serde_json::json!({ "charging": true, "level": 1.0, "chargingTime": 0, "dischargingTime": null })
 }
 
+#[cfg(target_os = "linux")]
 fn deliver(pick: fn(&State) -> Option<&Callback>, status: serde_json::Value) {
     let Some(callback) = STATE.with(|s| pick(&s.borrow()).cloned()) else { return };
     callback.call(vec![Value::Json(status)]);
 }
 
-fn watch_battery_status(sink: &dyn Fn(serde_json::Value) -> bool) -> Result<(), String> {
-    cfg_select! {
-        target_os = "linux" => crate::runtime::Battery::open().and_then(|b| b.watch(sink)),
-        _ => {
-            _ = sink;
-            Ok(())
-        }
-    }
-}
-
+#[cfg(target_os = "linux")]
 fn watching(
     thread: &'static str,
     post: Post,
@@ -79,12 +72,17 @@ crate::host::binding::natives! { pub(crate) DEVICE:
     "battery" => fn battery(args) {
         Ok(Value::Later(Later::new("acde-battery", || Ok(Value::Json(status())))))
     }
+    #[cfg(target_os = "linux")]
     "watchBattery" => fn watch_battery(args) {
         let callback = callback_arg(args, "watchBattery")?;
-        let fresh = STATE.with(|s| s.borrow_mut().battery.replace(callback).is_none());
-        if fresh && cfg!(target_os = "linux") {
-            watching("acde-battery", args.post(), |s| s.battery.as_ref(), watch_battery_status);
+        if STATE.with(|s| s.borrow_mut().battery.replace(callback).is_none()) {
+            watching("acde-battery", args.post(), |s| s.battery.as_ref(), |sink| crate::runtime::Battery::open().and_then(|b| b.watch(sink)));
         }
+        Ok(Value::Undefined)
+    }
+    #[cfg(not(target_os = "linux"))]
+    "watchBattery" => fn watch_battery(args) {
+        callback_arg(args, "watchBattery")?;
         Ok(Value::Undefined)
     }
     #[cfg(target_os = "linux")]
