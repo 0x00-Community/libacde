@@ -295,7 +295,10 @@
     isolate 没了也照样能读). 反序列化失败发 `messageerror`.
   - 错误: worker 里没捕获的异常先在 worker 的全局上发可取消的 `ErrorEvent`, 没取消就到页面的 `Worker` 上再发一次 (`message`、`filename`、
     `lineno`、`colno`), 还没取消就按页面的未捕获错误报告. 位置取异常 `stack` 里第一个带脚本地址的帧 (`worker/index.ts` 的 `location`; 地址到行列号前
-    不含空白为止, 所以带括号的 `data:` 地址也认得). 未处理的 rejection 在 worker 里发 `unhandledrejection`, 不转给页面.
+    不含空白为止, 所以带括号的 `data:` 地址也认得). 缺口: 抛出的不是 Error 对象 (`throw 1`、`throw "x"`) 时没有 `stack`, `lineno`、`colno` 是 0、
+    `filename` 是 worker 的地址. 监听函数、定时器回调里的异常由 acde-dom 的 JS 接住 (`core/event.ts` 的派发、`core/host.ts` 的 `guarded`) 再上报, 接住之后两个引擎
+    都拿不到这种值的抛出位置 (V8 只在原生 `TryCatch` 的 `v8::Message` 里有, j8 的嵌入接口没有); 浏览器能给出这个位置.
+    未处理的 rejection 在 worker 里发 `unhandledrejection`, 不转给页面.
   - `terminate()` 立刻停 (正在跑的 JS, 包括 wasm 死循环, 用 `terminate_execution` 打断), 之后的消息丢掉; `close()` 让当前任务跑完, 已排队的
     任务和定时器都不再跑 (`rt` 的循环在 `exit` 后不再取任务). 页面没了时它的 worker 都停. `Worker` 对象在 worker 结束前由页面一侧持有, 不会因为
     没人引用被回收.
