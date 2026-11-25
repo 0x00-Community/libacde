@@ -141,3 +141,141 @@ fn tiny_tiles_of_a_complex_svg_stay_bounded() {
     let commands = page.doc.scene().commands.len();
     assert!(commands < 20_000, "{commands} commands for 2400 tiles of 50 rects");
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Seen {
+    Red,
+    Half,
+    White,
+}
+use Seen::{Half, Red, White};
+
+impl Seen {
+    fn matches(self, p: [u8; 4]) -> bool {
+        match self {
+            Self::Red => red(p),
+            Self::Half => p[0] > 200 && (100..160).contains(&p[1]) && (100..160).contains(&p[2]),
+            Self::White => white(p),
+        }
+    }
+}
+
+#[test]
+fn pattern_fills_tile_as_in_chrome() {
+    let cases: &[(&str, &str, &[(u32, u32, Seen)])] = &[
+        (
+            "user",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            &[(2, 2, Red), (7, 7, White), (12, 12, Red)],
+        ),
+        (
+            "bbox",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width=".25" height=".25"><rect width="4" height="4" fill="#f00"/></pattern></defs><rect x="8" y="8" width="32" height="32" fill="url(#p)"/></svg>"##,
+            &[(10, 10, Red), (14, 14, White), (18, 10, Red), (4, 4, White)],
+        ),
+        (
+            "viewbox",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="20" height="20" patternUnits="userSpaceOnUse" viewBox="0 0 2 2"><rect width="1" height="1" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            &[(5, 5, Red), (15, 15, White), (25, 5, Red)],
+        ),
+        (
+            "offset",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" x="5" y="5" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            &[(7, 7, Red), (2, 2, White), (12, 12, White), (17, 17, Red)],
+        ),
+        (
+            "transform",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="translate(3 0)"><rect width="5" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            &[(4, 2, Red), (1, 2, White), (14, 2, Red)],
+        ),
+        (
+            "opacity",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)" fill-opacity=".5"/></svg>"##,
+            &[(2, 2, Half), (7, 7, White)],
+        ),
+        (
+            "stroke",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="#f00"/></pattern></defs><path d="M0 20H40" stroke="url(#p)" stroke-width="10"/></svg>"##,
+            &[(20, 20, Red), (20, 10, White), (20, 26, White)],
+        ),
+        (
+            "overflow",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="5" width="10" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            &[(7, 2, Red), (2, 2, White), (12, 2, White)],
+        ),
+        (
+            "issue",
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0L0 0 0 40" fill="none" stroke="red"/></pattern></defs><rect width="100%" height="100%" fill="url(#p)"/></svg>"##,
+            &[(20, 0, Half), (0, 20, Half), (20, 20, White), (20, 1, White)],
+        ),
+    ];
+    let page = Page::new("img { position: absolute; width: 40px; height: 40px }");
+    let place = |i: usize| (10 + (i as u32 % 4) * 60, 10 + (i as u32 / 4) * 50);
+    for (i, (_, svg, _)) in cases.iter().enumerate() {
+        let (x, y) = place(i);
+        page.element("img", &[("src", &data_url(svg)), ("style", &format!("left: {x}px; top: {y}px"))]);
+    }
+    let rgba = page.settled(|_, rgba| {
+        (0..cases.len()).all(|i| {
+            let (x, y) = place(i);
+            (0..40).any(|dy| (0..40).any(|dx| !white(at(rgba, x + dx, y + dy))))
+        })
+    });
+    for (i, (name, _, points)) in cases.iter().enumerate() {
+        let (x, y) = place(i);
+        for &(dx, dy, seen) in *points {
+            let p = at(&rgba, x + dx, y + dy);
+            assert!(seen.matches(p), "{name} at {dx},{dy}: {p:?}, Chrome paints {seen:?}");
+        }
+    }
+}
+
+const SENTINEL: &str = r##"<rect x="30" y="30" width="10" height="10" fill="#0f0"/>"##;
+
+fn pattern_svg(pattern: &str, body: &str) -> String {
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs>{pattern}</defs>{body}</svg>"#)
+}
+
+#[test]
+fn patterns_with_extreme_geometry_end() {
+    let solid = r##"<rect width="40" height="40" fill="#f00"/>"##;
+    let extreme = [
+        pattern_svg(
+            &format!(r#"<pattern id="p" width="1" height="1" patternUnits="userSpaceOnUse" patternTransform="translate(-2e16 0)">{solid}</pattern>"#),
+            &format!(r#"<rect width="40" height="40" fill="url(#p)"/>{SENTINEL}"#),
+        ),
+        pattern_svg(
+            &format!(r#"<pattern id="p" width="1e-30" height="1e-30" patternUnits="userSpaceOnUse">{solid}</pattern>"#),
+            &format!(r#"<rect width="40" height="40" fill="url(#p)"/>{SENTINEL}"#),
+        ),
+        pattern_svg(
+            &format!(r#"<pattern id="p" x="-3e38" y="-3e38" width="1e38" height="1e38" patternUnits="userSpaceOnUse">{solid}</pattern>"#),
+            &format!(r#"<rect width="40" height="40" fill="url(#p)"/>{SENTINEL}"#),
+        ),
+    ];
+    let page = Page::new("img { position: absolute; width: 40px; height: 40px }");
+    for (i, svg) in extreme.iter().enumerate() {
+        page.element("img", &[("src", &data_url(svg)), ("style", &format!("left: {}px; top: 0", 50 * i))]);
+    }
+    let painted = |rgba: &[u8]| (0..extreme.len() as u32).all(|i| green(at(rgba, 50 * i + 35, 35)));
+    let rgba = page.settled(|_, rgba| painted(rgba));
+    assert!(painted(&rgba), "the images were not painted");
+}
+
+#[test]
+fn nested_patterns_share_one_budget() {
+    let mut defs = String::from(r##"<pattern id="p7" width="2" height="2" patternUnits="userSpaceOnUse"><rect width="1" height="1" fill="#f00"/></pattern>"##);
+    for level in 0..7 {
+        let rects: String = (0..8).map(|i| format!(r#"<rect x="{}" width="5" height="40" fill="url(#p{})"/>"#, i * 5, level + 1)).collect();
+        defs.push_str(&format!(r#"<pattern id="p{level}" width="40" height="40" patternUnits="userSpaceOnUse">{rects}</pattern>"#));
+    }
+    let svg = pattern_svg(&defs, &format!(r#"<rect width="40" height="40" fill="url(#p0)"/>{SENTINEL}"#));
+    let page = Page::new("img { position: absolute; width: 40px; height: 40px }");
+    let start = Instant::now();
+    page.element("img", &[("src", &data_url(&svg)), ("style", "left: 0; top: 0")]);
+    let rgba = page.settled(|_, rgba| green(at(rgba, 35, 35)));
+    assert!(green(at(&rgba, 35, 35)), "the image was not painted");
+    let commands = page.doc.scene().commands.len();
+    assert!(commands < 300_000, "{commands} commands");
+    assert!(start.elapsed() < Duration::from_secs(20), "took {:?}", start.elapsed());
+}
