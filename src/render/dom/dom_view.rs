@@ -149,6 +149,18 @@ impl Dom {
         self.on(id, |e, node| Geometry { doc: e.laid_out() }.frame_size(node))
     }
 
+    pub fn nest(&self, id: u32, render: crate::render::RenderHandle, page: Arc<crate::model::Inbox>, size: (u32, u32, f64)) -> Result<crate::render::Nesting> {
+        let shown = render.clone();
+        self.shared.call(&self.wake, |e| {
+            e.n(id)?;
+            e.nested.add(id, render, page, size);
+            Ok(())
+        })?;
+        let nesting = crate::render::Nesting::new(id, &self.shared, self.wake.clone());
+        shown.set_waker(nesting.waker());
+        Ok(nesting)
+    }
+
     pub fn hit_test(&self, x: f64, y: f64) -> Option<u32> {
         self.read(|e| {
             let hit = e.laid_out().element_from_point(x as f32, y as f32);

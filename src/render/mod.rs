@@ -12,6 +12,7 @@ mod geometry;
 pub mod gpu;
 mod hud;
 mod layers;
+mod nested;
 mod net;
 mod parse;
 mod region;
@@ -35,6 +36,7 @@ pub use error::{Error, Result};
 pub use geometry::Metrics;
 pub use hud::{Hud, HudStats};
 pub use layers::{Backdrop, Drawing, Layer, LayerFilter};
+pub use nested::Nesting;
 pub use net::{Load, Loader};
 pub(crate) use net::{resource_file, system_file};
 pub use surface::{
@@ -285,6 +287,9 @@ pub(crate) enum Cmd {
     Pointer(f32, f32),
     Commit(u64),
     Invalidate,
+    Nested,
+    NestedFrame(u32),
+    Unnest(u32),
 }
 
 struct Shared {
@@ -621,6 +626,9 @@ impl Engine {
             Cmd::Pointer(x, y) => self.pointer(x, y),
             Cmd::Commit(seq) => self.committed = self.committed.max(seq),
             Cmd::Invalidate => self.invalidate(),
+            Cmd::Nested => self.show_nested(),
+            Cmd::NestedFrame(id) => self.nested.want_frame(id),
+            Cmd::Unnest(id) => self.unnest(id),
         }));
         if applied.is_err() {
             log::error!("panicked, command dropped");

@@ -2,22 +2,27 @@ use std::sync::Arc;
 
 use crate::host::platform::{Platform, Window};
 use crate::model::{Event, Inbox, Waker};
-use crate::render::{RenderHandle, SurfaceCommand};
+use crate::render::{Dom, Nesting, RenderHandle, SurfaceCommand};
 
 pub(super) struct Embedding {
+    pub(super) parent: Dom,
+    pub(super) element: u32,
     pub(super) size: (u32, u32, f64),
     pub(super) depth: u32,
 }
 
 impl Platform for Embedding {
-    fn claim(&self, _: u64, _: RenderHandle, _: u32, _: Option<String>) -> Result<Box<dyn Window>, String> {
+    fn claim(&self, _: u64, render: RenderHandle, _: u32, _: Option<String>) -> Result<Box<dyn Window>, String> {
         super::enter(self.depth);
-        Ok(Box::new(FrameWindow { inbox: Arc::default(), size: self.size }))
+        let inbox = Arc::<Inbox>::default();
+        let nesting = self.parent.nest(self.element, render, inbox.clone(), self.size).map_err(|e| e.to_string())?;
+        Ok(Box::new(FrameWindow { inbox, nesting, size: self.size }))
     }
 }
 
 struct FrameWindow {
     inbox: Arc<Inbox>,
+    nesting: Nesting,
     size: (u32, u32, f64),
 }
 
@@ -42,7 +47,11 @@ impl Window for FrameWindow {
         self.inbox.set_waker(waker);
     }
 
-    fn send(&self, _: SurfaceCommand) {}
+    fn send(&self, command: SurfaceCommand) {
+        if let SurfaceCommand::RequestFrame = command {
+            self.nesting.request_frame();
+        }
+    }
 
     fn size(&self) -> Option<(u32, u32, f64)> {
         Some(self.size)

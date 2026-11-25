@@ -63,6 +63,7 @@ pub(crate) struct Engine {
     pub(crate) cursor: &'static str,
     pub(crate) animation_events: Vec<blitz_dom::AnimationEvent>,
     pub(crate) animation_waker: Option<Box<dyn Fn() + Send>>,
+    pub(crate) nested: crate::render::nested::Nested,
 }
 
 unsafe impl Send for Engine {}
@@ -133,6 +134,7 @@ impl Engine {
             cursor: "default",
             animation_events: Vec::new(),
             animation_waker: None,
+            nested: Default::default(),
         };
         let document = this.doc.root_node().id;
         {
@@ -393,7 +395,7 @@ impl Engine {
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
-        self.dirty || self.stale || self.doc.is_animating() || self.glass_moving
+        self.dirty || self.stale || self.doc.is_animating() || self.glass_moving || self.nested.wants()
     }
 
     pub(crate) fn invalidate(&mut self) {
@@ -408,10 +410,20 @@ impl Engine {
 
     pub(crate) fn tick(&mut self, now_ms: f64) {
         self.clock.tick(now_ms);
+        self.nested.tick();
         if self.doc.is_animating() {
             self.touch();
         }
         self.dirty |= self.glass_moving;
+    }
+
+    pub(crate) fn show_nested(&mut self) {
+        self.dirty |= self.nested.pull(&mut self.doc, &self.ids);
+    }
+
+    pub(crate) fn unnest(&mut self, id: u32) {
+        self.nested.remove(id, &mut self.doc, &self.ids);
+        self.dirty = true;
     }
 
     pub(crate) fn scroll_at(&mut self, x: f32, y: f32, dx: f64, dy: f64, at: f64) {
@@ -456,7 +468,15 @@ impl Engine {
         let (commands, panels) = self.paint();
         let scale = self.doc.viewport().scale_f64();
         let sequence = self.framer.lock().paint_cache.sequence();
-        Painted { commands, panels, scale, size: self.doc.viewport().window_size, animating: self.doc.is_animating(), commit: self.committed, sequence }
+        Painted {
+            commands,
+            panels,
+            scale,
+            size: self.doc.viewport().window_size,
+            animating: self.doc.is_animating() || self.nested.wants(),
+            commit: self.committed,
+            sequence,
+        }
     }
 
     pub(crate) fn finish_job(&mut self, painted: Painted) -> Finish {
@@ -545,6 +565,7 @@ impl Engine {
             self.stats.resolve.add(self.stats.resolve_ms);
             self.stats.resolves += 1;
             self.stale = false;
+            self.nested.lay_out(&self.doc, &self.ids);
             if self.arrived.swap(false, Ordering::AcqRel) {
                 self.stale = true;
                 self.dirty = true;

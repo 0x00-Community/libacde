@@ -65,6 +65,11 @@
   两者的线上编号 (`to_wire` / `from_wire`, 按名字查 `Ease::wire_of`) 供 acdes 的合成器协议用; 弹簧落到 0.1% 内的时刻按常量算, 不在每帧求解.
   `Curve::css(n)` 把曲线按 n 段采样成 CSS 的 `linear(…)` 缓动, 时长取 `length()`:
   页面要和合成器的动画同步时 (桌面切换时滑动桌面层) 从 `acde:desktop` 拿这两个值, 不在页面里另存一份 (用户选 B).
+- 嵌套文档 (`nested/`, `<iframe>` 用): 子文档在自己的线程上有自己的 `Document`; `Dom::nest(元素, 子文档的 RenderHandle, 子页面的 Inbox, 尺寸)`
+  把它挂到父文档的 `<iframe>` 上, 返回 `Nesting` (子文档一侧拿着, 放下时摘掉, 画面一起清掉). 父文档的 render 当子文档的出帧方:
+  子文档出了新帧 (它的 waker 给父文档投 `Cmd::Nested`) 时取走, 整帧 (`Frame::whole`) 缩成 CSS 像素后当 `<iframe>` 的图 (`set_canvas_picture`,
+  blitz 画在内容盒里); 父文档的 `tick` 也给子文档走钟 (子页面要帧时 (`Nesting::request_frame`) 往它的 `Inbox` 投 `frame`, 子文档在动画时转给它的
+  `RenderHandle::tick`), 子文档要帧或在动画时父文档的帧也报 `animating`, 宿主就一直给父文档走钟; 父文档排版后内容盒变了就往子页面投 `resize`.
 - `Dom::capture(id, scale)`: 单独录一个元素 (拖动图标), 单边超过 2048 缩小; JS 拿 `picture` 编号 (`dom.rs`, 每个 web 留最后一个).
 - canvas 2D (acde-dom `dom/canvas.ts` 编成命令流, `Dom::canvas`): 要像素的都在 GPU 上 (render `gpu.rs`, 用 `acde::gpu::Gpu::publish` 登记的设备):
   超过 20000 条命令 (`ACDE_CANVAS_MAX_COMMANDS`) 画成纹理再接着记, canvas 当图片源是 `GpuImage`, `shadowBlur` 用 `blur.wgsl`,
@@ -82,8 +87,8 @@
   `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源报 `NotSupportedError`. 2D `drawImage` 和 WebGPU 外部拷贝收它.
 - 选项 `default_lang` (默认 zh-Hans)、`dark` (事后用 `set_dark` 改, 都只改
   viewport, 媒体查询和 `matchMedia` 跟着变). 页面能用的偏好类媒体查询: `prefers-color-scheme` (`dark` / `set_dark`)、`prefers-reduced-transparency`
-  (`set_glass` 的减少透明度, 见 `docs/agents/dev/build-run.md` 的玻璃通透度)、`prefers-reduced-motion` (acss 现在恒为 `no-preference`, 还没接系统的值). 系统颜色 `AccentColor` / `AccentColorText` 跟 `set_accent` (`Option<[u8; 3]>`, 见 `docs/agents/dev/build-run.md` 的强调色). `semantics(root, limit, offscreen, invisible)`: offscreen 时不按可见范围剪, invisible 见 `docs/agents/web/inspect.md`「看和操作桌面」. `<iframe>` 不加载
-  (`skip_iframe_content`), 只是空盒子. 增量录制见 vendor/blitz; `ACDE_PAINT_VERIFY=1` 每帧再整页录一次比对 (测试用). 图片缓存最多 256 张 /
+  (`set_glass` 的减少透明度, 见 `docs/agents/dev/build-run.md` 的玻璃通透度)、`prefers-reduced-motion` (acss 现在恒为 `no-preference`, 还没接系统的值). 系统颜色 `AccentColor` / `AccentColorText` 跟 `set_accent` (`Option<[u8; 3]>`, 见 `docs/agents/dev/build-run.md` 的强调色). `semantics(root, limit, offscreen, invisible)`: offscreen 时不按可见范围剪, invisible 见 `docs/agents/web/inspect.md`「看和操作桌面」. `<iframe>` 不由 blitz 加载
+  (`skip_iframe_content`): 子文档另有自己的 `Document`, 经 `Dom::nest` 嵌进来, 见下「嵌套文档」一条. 增量录制见 vendor/blitz; `ACDE_PAINT_VERIFY=1` 每帧再整页录一次比对 (测试用). 图片缓存最多 256 张 /
   64 MB. 所有入口 `catch_unwind`.
 - 窗框 (`decoration.rs`): `Decoration::scene(&Bar {title, width, height, scale, style, fullscreen})` → 物理像素的场景 (背景 #f4f2f7; `FrameStyle::Mac`:
   左边三个 12 px 圆点 (关闭 / 最小化 / 全屏), 标题居中截断; `FrameStyle::Windows`: 右边三个 46 px 宽的按钮 (最小化 / 最大化 / 关闭, 1 px 线画的图标,

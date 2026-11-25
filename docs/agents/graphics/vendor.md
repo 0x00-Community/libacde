@@ -30,7 +30,7 @@ blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ev
 | `lib.rs` `paint_element` | 只画一个元素和子树, 不带祖先的变换 / 透明 / 裁剪 (拖动图标) |
 | `lib.rs`, `render.rs` `flatten` / `render_element`, `cache.rs` `reuse` | `pinned` 元素 (面板) 不进帧, 单独展开返回 |
 | `render.rs` `draw_canvas_background`, `render/background.rs` | 根 (或 body) 的整个背景铺满画布 |
-| `render.rs` `draw_canvas_picture`, `cache.rs` `is_boundary` | `<canvas>` 画 2D 图, canvas 是绘制边界 |
+| `render.rs` `draw_canvas_picture`, `cache.rs` `is_boundary` | `<canvas>` 画 2D 图, canvas 是绘制边界; `<video>` 画当前帧, `<iframe>` 画子文档的画面 (CSS 像素, 和内容盒一样大) |
 | `render.rs`, `text.rs` | 行内元素按行画 padding / border / 圆角背景 |
 | `render.rs` `draw_text_input_text` | 空输入框画 placeholder |
 | `render/form_controls.rs` `draw_input` | 复选框和单选框: `appearance: none` 时不画控件 (元素自己的边框、背景、`::before` 照常); 选中时填文字颜色 (原版 stylo 没有 `accent-color`), 勾按和白色的对比度 (低于 3 用深色); 没选中的复选框边框是文字颜色 |
@@ -91,7 +91,7 @@ blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ev
 | `document.rs` `flush_pending_device_changes` | 设备变了只在 acss `set_device` 说生效的规则可能变了 (视口以外的项变了, 或有媒体查询翻转) 时才把各表的 `@font-face` 重读一遍; 以前每次都读, 拖窗口边改大小时每帧都重新解析每个字体的 `src` (内嵌 `data:` 字体的页面一帧几毫秒). 要 acss 0.0.17 |
 | `node/node.rs` `hit_inner` | transform 不可逆的元素命中不到 |
 | `document.rs` `hover_is_text`, `refresh_hover` | 不给 shell 发光标 (上游 `get_cursor` / `set_cursor` 去掉了); 公开 hover 是不是命中在文字上, render (`src/render/cursor.rs`) 据此定 `cursor: auto` |
-| `config.rs` `skip_iframe_content`, `mutator.rs` `load_iframe` | `<iframe>` 不加载 |
+| `config.rs` `skip_iframe_content`, `mutator.rs` `load_iframe` | `<iframe>` 不由 blitz 加载 (子文档在自己的线程上, 见 `docs/agents/web/web-apps.md`「iframe」) |
 | `document.rs` `set_canvas_picture` / `layout_canvas_text` | 存 `<canvas>` 的 2D 图; canvas 的文字排版 |
 | `node/element.rs` `paint_epoch` / `repaint`, `node/text.rs` `generation`, `layout/list.rs` | 绘制缓存用的代数 |
 | `document.rs` `cache_image` | 图片缓存 256 张 / 64 MB 淘汰最旧 |

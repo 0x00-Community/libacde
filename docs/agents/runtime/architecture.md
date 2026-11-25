@@ -69,7 +69,7 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   设 `array_buffer_allocator_shared`), 所以交给别的线程安全; `envelope.rs` 的测试覆盖发送方 isolate 先没了的情况.
 - **iframe** (src/host `iframe/`, 见 `docs/agents/web/web-apps.md`「iframe」): web 线程为每个连进文档的 `<iframe>` 起一条线程 (V8 上是
   `acde-frame`, j8 构建里是 j8 页面线程), 自己的 isolate (堆上限沿用父页面的 `heapMb`)、事件循环和渲染文档, 不经 Broker; 子文档没有
-  `sys` 和任何 `acde:` 模块. `<iframe>` 断开或父页面结束时停掉它.
+  `sys` 和任何 `acde:` 模块, 画面由父文档的 render 取走嵌进 `<iframe>`. `<iframe>` 断开或父页面结束时停掉它.
 - **一个 V8, 每个窗口一个 isolate**: 内存 (各自的堆上限)、生死 (一个死了只掉它的窗口)、CPU (每个 isolate 一个线程, 同一优先级) 各管各的.
 - **注入的系统能力** (`spawnWeb` 第 7 个参数 `{app, fs, terminal, network, system, office}`, Broker `#grants`: 桌面全给, 应用按清单): fs、terminal、
   network、office 和选文件夹在各 web 里绑定同一份 Rust 对象 (src/host `fs.rs` / `terminal.rs` / `network.rs` / `office.rs` /

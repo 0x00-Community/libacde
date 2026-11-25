@@ -47,12 +47,13 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
         log::warn!("{}: an <iframe> deeper than {MAX_DEPTH} frames is not loaded", crate::host::rt::web_name());
         return Ok(Value::Null);
     }
-    let size = crate::host::dom::with_dom(|dom| dom.frame_size(element)).ok_or_else(|| failed("no document"))?.map_err(failed)?;
+    let parent = crate::host::dom::with_dom(<crate::render::Dom as Clone>::clone).ok_or_else(|| failed("no document"))?;
+    let size = parent.frame_size(element).map_err(failed)?;
     let id = FRAMES.with(|f| f.borrow_mut().next_id());
     let name = format!("{}/iframe-{id}", crate::host::rt::web_name());
     let none = serde_json::Value::Object(Default::default());
     let grants = crate::host::web::grants_of(&none, &none);
-    let platform = Arc::new(window::Embedding { size, depth });
+    let platform = Arc::new(window::Embedding { parent, element, size, depth });
     match engine::start(name.clone(), described(init, &name, size), grants, platform) {
         Ok(running) => {
             FRAMES.with(|f| f.borrow_mut().insert(id, running));
