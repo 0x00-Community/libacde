@@ -71,6 +71,10 @@ impl HostNatives {
         crate::host::dom::read_asset(&url).map(Bytes)
     }
 
+    fn read_source_map(url: String) -> Option<Bytes> {
+        crate::host::dom::read_source_map(&url).map(Bytes)
+    }
+
     fn parse_url(input: String, base: Option<String>) -> Json<serde_json::Value> {
         let fields = crate::host::host::url_fields(&input, base.as_deref());
         Json(

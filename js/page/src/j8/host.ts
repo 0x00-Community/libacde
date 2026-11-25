@@ -13,6 +13,7 @@ export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'op
   log(level: number, target: string, text: string): void
   logEnabled(level: number, target: string): boolean
   readAsset(url: string): Uint8Array | undefined
+  readSourceMap(url: string): Uint8Array | undefined
   parseUrl(input: string, base: string | null): ReturnType<HostNative['parseUrl']>
   encodeUtf8(text: string): Uint8Array
   random(length: number): Uint8Array
