@@ -1,77 +1,48 @@
 use std::cell::RefCell;
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use j8::Glue;
-use j8::frame::{Error as JsError, JsObject, Scope, ScopeGlobal, Value as JsValue, ValueBrand};
+use j8::frame::{AsyncJob, Error as JsError, JsObject, Scope, ScopeGlobal, Settle, Value as JsValue, ValueBrand};
 
 use crate::host::binding::{After, Callback, Delivery, Hold, Post};
 
 #[derive(Default)]
 struct Queue {
-    timers: BinaryHeap<Reverse<(Instant, u32)>>,
-    live: HashSet<u32>,
-    next_id: u32,
+    timers: VecDeque<u32>,
     calls: VecDeque<(u32, Delivery)>,
     owed: bool,
     rejected: bool,
     waker: Option<Waker>,
-    ticking: bool,
     closed: bool,
-    unref: HashSet<u32>,
-    holds: usize,
-    ends_idle: bool,
     exit: Option<i32>,
 }
 
 impl Queue {
-    fn idle(&self) -> bool {
-        self.ends_idle && self.holds == 0 && self.calls.is_empty() && self.live.iter().all(|id| self.unref.contains(id))
-    }
-
-    fn earliest(&mut self) -> Option<Instant> {
-        while let Some(&Reverse((at, id))) = self.timers.peek() {
-            if self.live.contains(&id) {
-                return Some(at);
-            }
-            self.timers.pop();
-        }
-        None
-    }
-
     fn wake(&mut self) {
         if let Some(waker) = self.waker.take() {
             waker.wake();
         }
     }
-
-    fn plan(&mut self, now: Instant) -> Plan {
-        match self.earliest() {
-            Some(at) if at > now => Plan::Sleep(at - now),
-            Some(_) if self.waker.is_some() => Plan::Wake,
-            _ => Plan::Idle,
-        }
-    }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Plan {
-    Wake,
-    Sleep(Duration),
-    Idle,
-}
-
-#[derive(Default)]
 struct Shared {
     queue: Mutex<Queue>,
-    changed: Condvar,
     busy: AtomicU64,
+    closing: async_channel::Sender<()>,
+    closed: async_channel::Receiver<()>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        let (closing, closed) = async_channel::bounded(1);
+        Self { queue: Mutex::default(), busy: AtomicU64::default(), closing, closed }
+    }
 }
 
 impl Shared {
@@ -87,25 +58,7 @@ impl Shared {
         queue.closed = true;
         queue.wake();
         drop(queue);
-        self.changed.notify_all();
-    }
-
-    fn tick(self: Arc<Self>) {
-        self.tick_with(Instant::now);
-    }
-
-    fn tick_with(self: Arc<Self>, clock: impl Fn() -> Instant) {
-        let mut queue = self.lock();
-        while !queue.closed {
-            let plan = queue.plan(clock());
-            if plan == Plan::Wake {
-                queue.wake();
-            }
-            queue = match plan {
-                Plan::Sleep(wait) => self.changed.wait_timeout(queue, wait).map_or_else(|e| e.into_inner().0, |(q, _)| q),
-                Plan::Wake | Plan::Idle => self.changed.wait(queue).unwrap_or_else(std::sync::PoisonError::into_inner),
-            };
-        }
+        self.closing.close();
     }
 }
 
@@ -176,20 +129,27 @@ pub(super) fn busy() -> Busy {
     Busy(shared())
 }
 
-pub(crate) fn end_when_idle() {
-    shared().lock().ends_idle = true;
+pub(crate) fn hold(a: &mut Scope<'_, '_>) -> Hold {
+    let (release, released) = futures_channel::oneshot::channel::<()>();
+    let closed = shared().closed.clone();
+    let held = futures_lite::future::or(async move { _ = released.await }, async move { _ = closed.recv().await });
+    if Glue::spawn(a, async move { Glue::settle(held.await) }).is_err() {
+        _ = a.take_exception();
+    }
+    Hold::new(move || drop(release))
 }
 
-pub(crate) fn hold() -> Hold {
-    let shared = shared();
-    shared.lock().holds += 1;
-    Hold::new(move || {
-        let mut queue = shared.lock();
-        queue.holds -= 1;
-        queue.wake();
-        drop(queue);
-        shared.changed.notify_all();
-    })
+fn spawn<'s>(a: &mut Scope<'s, '_>, refed: bool, future: impl Future<Output = Settle> + Send + 'static) -> Result<JsValue<'s>, JsError> {
+    if refed {
+        return Glue::spawn(a, future);
+    }
+    let promise = a.new_promise();
+    let (resolve, reject) = a.promise_resolvers(promise);
+    let job = AsyncJob::new(a.global(resolve.into()), a.global(reject.into()), Box::pin(future)).unref();
+    match a.spawn(job) {
+        Ok(()) => Ok(promise.into()),
+        Err(_) => Err(a.throw(j8::frame::ErrorKind::Type, "tasks: no event loop")),
+    }
 }
 
 pub(super) fn exit(code: i32) {
@@ -309,11 +269,7 @@ impl Shared {
             queue.owed = false;
             return Poll::Ready(Next::Idle);
         }
-        if queue.earliest().is_some_and(|at| at <= Instant::now())
-            && let Some(Reverse((_, id))) = queue.timers.pop()
-        {
-            queue.live.remove(&id);
-            queue.unref.remove(&id);
+        if let Some(id) = queue.timers.pop_front() {
             queue.owed = true;
             return Poll::Ready(Next::Timer(id));
         }
@@ -321,13 +277,7 @@ impl Shared {
             queue.owed = true;
             return Poll::Ready(Next::Call(token, args));
         }
-        if queue.idle() {
-            queue.closed = true;
-            return Poll::Ready(Next::Closed);
-        }
         queue.waker = Some(cx.waker().clone());
-        drop(queue);
-        self.changed.notify_all();
         Poll::Pending
     }
 }
@@ -336,53 +286,25 @@ pub(crate) struct TaskNatives;
 
 #[j8::object("tasks")]
 impl TaskNatives {
-    fn set_timer(ms: f64) -> u32 {
-        let shared = shared();
-        let mut queue = shared.lock();
-        queue.next_id = queue.next_id.wrapping_add(1).max(1);
-        let id = queue.next_id;
+    fn after<'scope>(a: &mut Scope<'scope, '_>, ms: f64, refed: bool) -> Result<JsValue<'scope>, JsError> {
         let wait = Duration::from_secs_f64(if ms.is_finite() { ms.max(0.0) } else { 0.0 } / 1000.0);
-        queue.timers.push(Reverse((Instant::now() + wait, id)));
-        queue.live.insert(id);
-        if !queue.ticking {
-            queue.ticking = true;
-            let ticker = Arc::clone(&shared);
-            if let Err(e) = std::thread::Builder::new().name("acde-j8-timers".into()).spawn(move || ticker.tick()) {
-                log::error!("j8: the timer thread did not start: {e}");
-            }
-        }
-        drop(queue);
-        shared.changed.notify_all();
-        id
+        let (promise, id) = a.after(wait, refed)?;
+        Ok(a.array(vec![promise.into(), JsValue::Number(id as f64)]).into())
     }
 
-    fn clear_timer(id: f64) {
+    fn cancel(a: &mut Scope<'_, '_>, id: f64) {
+        if id.is_finite() && id >= 0.0 {
+            a.cancel_after(id as u64);
+        }
+    }
+
+    fn fired(id: f64) {
         if id.is_finite() && id >= 0.0 {
             let shared = shared();
             let mut queue = shared.lock();
-            queue.live.remove(&(id as u32));
-            queue.unref.remove(&(id as u32));
+            queue.timers.push_back(id as u32);
+            queue.wake();
         }
-    }
-
-    fn ref_timer(id: f64, refed: bool) {
-        if !id.is_finite() || id < 0.0 {
-            return;
-        }
-        let shared = shared();
-        let mut queue = shared.lock();
-        let id = id as u32;
-        if !queue.live.contains(&id) {
-            return;
-        }
-        if refed {
-            queue.unref.remove(&id);
-        } else {
-            queue.unref.insert(id);
-        }
-        queue.wake();
-        drop(queue);
-        shared.changed.notify_all();
     }
 
     fn ran() {
@@ -390,18 +312,13 @@ impl TaskNatives {
     }
 
     fn close() {
-        let shared = shared();
-        let mut queue = shared.lock();
-        queue.closed = true;
-        queue.wake();
-        drop(queue);
-        shared.changed.notify_all();
+        shared().close(None);
     }
 
-    fn next<'scope>(a: &mut Scope<'scope, '_>) -> Result<JsValue<'scope>, JsError> {
+    fn next<'scope>(a: &mut Scope<'scope, '_>, refed: bool) -> Result<JsValue<'scope>, JsError> {
         delivered();
         let waiting = Waiting::default();
-        Glue::spawn(a, async move { Glue::settle(waiting.await) })
+        spawn(a, refed, async move { Glue::settle(waiting.await) })
     }
 
     fn run_microtasks<'scope>(a: &mut Scope<'scope, '_>) -> Result<(), JsError> {
@@ -411,49 +328,38 @@ impl TaskNatives {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc::{Sender, channel};
-    use std::task::Wake;
-
     use super::*;
 
-    struct Ping(Mutex<Sender<()>>);
-
-    impl Wake for Ping {
-        fn wake(self: Arc<Self>) {
-            let _ = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(());
-        }
+    fn call(shared: &Shared) {
+        assert!(enqueue(shared, u32::MAX, Delivery { make: Box::new(|| None), after: None }));
     }
 
     #[test]
     fn every_task_ends_before_the_next_one_starts() {
         clear();
+        TaskNatives::fired(7.0);
+        TaskNatives::fired(8.0);
+        call(&shared());
         let waker = std::task::Waker::noop();
         let mut page = Context::from_waker(waker);
-        let first = TaskNatives::set_timer(0.0);
-        let second = TaskNatives::set_timer(0.0);
         let mut next = || Pin::new(&mut Waiting::default()).poll(&mut page);
-        assert!(matches!(next(), Poll::Ready(Next::Timer(id)) if id == first), "the first due timer");
+        assert!(matches!(next(), Poll::Ready(Next::Timer(7))), "the first fired timer");
         assert!(matches!(next(), Poll::Ready(Next::Idle)), "its task ends before the second timer runs");
-        assert!(matches!(next(), Poll::Ready(Next::Timer(id)) if id == second), "then the second due timer");
+        assert!(matches!(next(), Poll::Ready(Next::Timer(8))), "then the second fired timer");
         assert!(matches!(next(), Poll::Ready(Next::Idle)), "and its task ends too");
+        assert!(matches!(next(), Poll::Ready(Next::Call(..))), "then the call");
+        assert!(matches!(next(), Poll::Ready(Next::Idle)), "which ends too");
+        assert!(next().is_pending(), "then the page waits");
         clear();
     }
 
     #[test]
-    fn a_queue_that_ends_when_idle_waits_for_holds_and_refed_timers() {
+    fn closing_ends_the_wait_for_holds() {
         clear();
-        end_when_idle();
-        let waker = std::task::Waker::noop();
-        let mut cx = Context::from_waker(waker);
-        let mut next = || Pin::new(&mut Waiting::default()).poll(&mut cx);
-        let held = hold();
-        assert!(next().is_pending(), "a hold keeps the queue open");
-        let timer = TaskNatives::set_timer(60_000.0);
-        drop(held);
-        assert!(next().is_pending(), "so does a refed timer");
-        TaskNatives::ref_timer(f64::from(timer), false);
-        assert!(matches!(next(), Poll::Ready(Next::Closed)), "an unrefed timer does not");
+        let closed = shared().closed.clone();
+        assert!(closed.try_recv().is_err() && !closed.is_closed(), "open while the page runs");
+        shared().close(None);
+        assert!(closed.is_closed(), "a hold waits on this, so closing the page releases every hold");
         clear();
     }
 
@@ -471,28 +377,5 @@ mod tests {
         clear();
         owe();
         assert!(SHARED.with(|s| s.borrow().is_none()));
-    }
-
-    #[test]
-    fn a_timer_that_falls_due_between_two_clock_reads_still_wakes_the_page() {
-        let start = Instant::now() + Duration::from_secs(1);
-        let due = start + Duration::from_nanos(1);
-        let shared = Arc::new(Shared::default());
-        let (tx, rx) = channel();
-        {
-            let mut queue = shared.lock();
-            queue.waker = Some(Waker::from(Arc::new(Ping(Mutex::new(tx)))));
-            queue.timers.push(Reverse((due, 1)));
-            queue.live.insert(1);
-        }
-        let reads = AtomicU32::new(0);
-        let clock = move || start + Duration::from_nanos(u64::from(reads.fetch_add(1, Ordering::SeqCst)));
-        let ticker = Arc::clone(&shared);
-        let thread = std::thread::spawn(move || ticker.tick_with(clock));
-        let woke = rx.recv_timeout(Duration::from_secs(1)).is_ok();
-        shared.lock().closed = true;
-        shared.changed.notify_all();
-        thread.join().expect("the ticker ends");
-        assert!(woke, "the timer fell due between two reads of the clock and the page was never woken");
     }
 }

@@ -124,7 +124,7 @@ impl Args for J8Args<'_, '_, '_> {
     }
 
     fn hold(&mut self) -> crate::host::binding::Hold {
-        super::tasks::hold()
+        super::tasks::hold(self.a)
     }
 
     fn exit(&mut self, code: i32) {
@@ -155,12 +155,11 @@ struct Off {
     later: Option<Later>,
     done: Option<std::sync::mpsc::Receiver<Done>>,
     waker: LatestWaker,
-    _hold: crate::host::binding::Hold,
 }
 
 impl Off {
     fn new(later: Later) -> Self {
-        Self { later: Some(later), done: None, waker: LatestWaker::default(), _hold: super::tasks::hold() }
+        Self { later: Some(later), done: None, waker: LatestWaker::default() }
     }
 }
 

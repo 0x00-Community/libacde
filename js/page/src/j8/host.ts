@@ -25,44 +25,78 @@ export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'op
 export type Next = [0, number] | [1, ((...args: unknown[]) => unknown) | undefined, ...unknown[]] | [2] | [3] | [4, ...unknown[]]
 
 export interface J8Tasks {
-  setTimer(ms: number): number
-  clearTimer(id: number): void
-  refTimer(id: number, refed: boolean): void
+  after(ms: number, refed: boolean): [Promise<unknown>, number]
+  cancel(timer: number): void
+  fired(id: number): void
   ran(): void
-  next(): Promise<Next>
+  next(refed: boolean): Promise<Next>
   runMicrotasks(): void
   close(): void
 }
 
+interface Timer {
+  readonly callback: () => void
+  readonly due: number
+  refed: boolean
+  wait: number
+}
+
 export class Tasks {
-  readonly #timers = new Map<number, () => void>()
+  readonly #timers = new Map<number, Timer>()
+  #last = 0
   ended: () => void = () => {}
   report: (error: unknown) => void = () => {}
   rejected: (reason: unknown, promise: Promise<unknown>) => void = () => {}
 
-  constructor(readonly n: J8Tasks) {}
+  constructor(
+    readonly n: J8Tasks,
+    readonly now: () => number,
+    readonly keepsAlive = true,
+  ) {}
 
-  set(ms: number, callback: () => void): number {
-    const id = this.n.setTimer(ms)
-    this.#timers.set(id, callback)
+  set(ms: number, callback: () => void, refed = true): number {
+    const id = ++this.#last
+    const timer = { callback, due: this.now() + Math.max(0, ms), refed, wait: 0 }
+    this.#timers.set(id, timer)
+    this.#arm(id, timer)
     return id
   }
 
   clear(id: number): void {
+    const timer = this.#timers.get(id)
+    if (!timer) return
     this.#timers.delete(id)
-    this.n.clearTimer(id)
+    this.n.cancel(timer.wait)
+  }
+
+  ref(id: number, refed: boolean): void {
+    const timer = this.#timers.get(id)
+    if (!timer || timer.refed === refed) return
+    timer.refed = refed
+    this.n.cancel(timer.wait)
+    this.#arm(id, timer)
+  }
+
+  #arm(id: number, timer: Timer): void {
+    const [fired, wait] = this.n.after(timer.due - this.now(), timer.refed)
+    timer.wait = wait
+    void fired.then(() => {
+      if (this.#timers.get(id)?.wait === wait) this.n.fired(id)
+    })
   }
 
   async run(): Promise<void> {
     for (;;) {
-      const next = await this.n.next()
-      if (next[0] === 3) return
+      const next = await this.n.next(this.keepsAlive)
+      if (next[0] === 3) break
       try {
         this.#one(next)
       } catch (error) {
         this.report(error)
       }
     }
+    for (const timer of this.#timers.values()) this.n.cancel(timer.wait)
+    this.#timers.clear()
   }
 
   #one(next: Next): void {
@@ -74,7 +108,6 @@ export class Tasks {
       this.ended()
       return
     }
-    if (next[0] === 3) return
     if (next[0] === 4) {
       for (let i = 1; i + 1 < next.length; i += 2) {
         try {
@@ -85,9 +118,11 @@ export class Tasks {
       }
       return
     }
-    const callback = this.#timers.get(next[1])
-    this.#timers.delete(next[1])
-    callback?.()
+    if (next[0] === 0) {
+      const timer = this.#timers.get(next[1])
+      this.#timers.delete(next[1])
+      timer?.callback()
+    }
   }
 }
 
@@ -95,9 +130,9 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>,
   return {
     now: () => n.now(),
     timeOrigin: () => n.timeOrigin(),
-    setTimer: (ms, callback) => tasks.set(ms, callback),
+    setTimer: (ms, callback, refed) => tasks.set(ms, callback, refed),
     clearTimer: (id) => tasks.clear(id),
-    refTimer: (id, refed) => tasks.n.refTimer(id, refed),
+    refTimer: (id, refed) => tasks.ref(id, refed),
     queueMicrotask: (callback) => void Promise.resolve().then(callback),
     runMicrotasks: () => tasks.n.runMicrotasks(),
     requestFrame: () => {},

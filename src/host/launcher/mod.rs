@@ -60,7 +60,6 @@ fn script_url(file: &str) -> Result<String, String> {
 }
 
 fn install(a: &mut Scope<'_, '_>, argv: &[String], platform: crate::host::platform::Shared, script: Option<String>) -> Result<(), JsError> {
-    tasks::end_when_idle();
     let more: Vec<_> = sys::launcher_tables().into_iter().chain([webs::WEBS]).collect();
     j8web::install_sys(a, platform.clone(), &more, argv)?;
     j8web::natives::install_tables(a);

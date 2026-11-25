@@ -11,6 +11,6 @@ interface J8WorkerNatives {
 }
 
 const natives = (globalThis as unknown as { __j8_native: J8WorkerNatives }).__j8_native
-const tasks = new Tasks(natives.tasks)
+const tasks = new Tasks(natives.tasks, () => natives.host.now())
 void tasks.run().finally(() => natives.tasks.close())
 installWorkerScope(globalThis, reportingHost(natives.host, tasks, {}), workerSide(natives.worker), natives.backend)

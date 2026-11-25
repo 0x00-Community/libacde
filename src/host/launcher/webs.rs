@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use crate::host::bind::Slab;
 use crate::host::binding::{Args, Error, ErrorKind, Hold, Value};
+use crate::host::j8web;
 use crate::host::j8web::spawn::{Inbox, Mailbox, Stats, Stop};
-use crate::host::j8web::{self, tasks};
 
 struct Page {
     mailbox: Mailbox,
@@ -61,7 +61,8 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
         on_exit.call_with(gone, || ());
     };
     j8web::spawn::start(start, ended).map_err(|e| Error::new(ErrorKind::Error, format!("spawnWeb: {e}")))?;
-    PAGES.with(|p| p.borrow_mut().insert(id, Page { mailbox, stats, stop, _hold: tasks::hold() }));
+    let hold = args.hold();
+    PAGES.with(|p| p.borrow_mut().insert(id, Page { mailbox, stats, stop, _hold: hold }));
     Ok(id.into())
 }
 

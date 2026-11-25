@@ -51,7 +51,7 @@ function webs(n: J8Webs) {
 }
 
 const n = (globalThis as unknown as { __j8_native: J8LauncherNatives }).__j8_native
-const tasks = new Tasks(n.tasks)
+const tasks = new Tasks(n.tasks, () => n.host.now(), false)
 const host = reportingHost(n.host, tasks, {}, 'launcher')
 const sys: SysNative = { ...n.sys, spawnWeb: webs(n.sys) }
 void tasks.run()

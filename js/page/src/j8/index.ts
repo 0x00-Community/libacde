@@ -67,7 +67,7 @@ function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
 }
 
 const natives = (globalThis as unknown as { __j8_native: J8Natives }).__j8_native
-const tasks = new Tasks(natives.tasks)
+const tasks = new Tasks(natives.tasks, () => natives.host.now())
 const web = webNatives(natives, tasks)
 void tasks.run()
 start(web)
