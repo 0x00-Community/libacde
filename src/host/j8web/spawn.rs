@@ -48,7 +48,7 @@ fn mailbox(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments) -> Op
 fn post_to_page(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
     let Some(mailbox) = mailbox(scope, &args) else { return };
     let message = crate::host::binding::v8::input(scope, args.get(0), crate::host::binding::DEPTH);
-    Inbox::deliver(&mailbox, crate::host::binding::Value::from(message));
+    Inbox::deliver(&mailbox, vec![crate::host::binding::Value::from(message)]);
 }
 
 fn terminate(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
@@ -127,7 +127,7 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
 #[derive(Default)]
 pub(crate) struct Inbox {
     callback: Option<Callback>,
-    queued: Vec<Value>,
+    queued: Vec<Vec<Value>>,
     close: Option<Box<dyn Fn() + Send>>,
     closed: bool,
 }
@@ -140,16 +140,30 @@ pub(crate) struct Upstream {
 }
 
 impl Inbox {
-    pub(crate) fn deliver(mailbox: &Mailbox, message: Value) {
+    pub(crate) fn deliver(mailbox: &Mailbox, args: Vec<Value>) {
         let Ok(mut inbox) = mailbox.lock() else { return };
         if inbox.closed {
             return;
         }
         match &inbox.callback {
             Some(callback) => {
-                callback.call(vec![message]);
+                callback.call(args);
             }
-            None => inbox.queued.push(message),
+            None => inbox.queued.push(args),
+        }
+    }
+
+    pub(crate) fn listen(mailbox: &Mailbox, callback: Callback) {
+        let Ok(mut inbox) = mailbox.lock() else { return };
+        for args in std::mem::take(&mut inbox.queued) {
+            callback.call(args);
+        }
+        inbox.callback = Some(callback);
+    }
+
+    pub(super) fn adopt(mailbox: &Mailbox) {
+        if let Ok(mut inbox) = mailbox.lock() {
+            inbox.close = Some(Box::new(super::tasks::closer()));
         }
     }
 
@@ -169,9 +183,7 @@ thread_local! {
 }
 
 pub(super) fn adopt(mailbox: Mailbox, upstream: Option<Upstream>) {
-    if let Ok(mut inbox) = mailbox.lock() {
-        inbox.close = Some(Box::new(super::tasks::closer()));
-    }
+    Inbox::adopt(&mailbox);
     PORT.with(|p| *p.borrow_mut() = Some((mailbox, upstream)));
 }
 
@@ -208,12 +220,9 @@ fn post(message: Value) -> Result<Value, Error> {
 
 fn on_message(callback: Option<Callback>) -> Result<Value, Error> {
     let Some(callback) = callback else { return Err(Error::new(ErrorKind::Type, "port.onMessage: not a function")) };
-    let Some(mailbox) = PORT.with(|p| p.borrow().as_ref().map(|(mailbox, _)| mailbox.clone())) else { return Ok(Value::Undefined) };
-    let Ok(mut inbox) = mailbox.lock() else { return Ok(Value::Undefined) };
-    for message in std::mem::take(&mut inbox.queued) {
-        callback.call(vec![message]);
+    if let Some(mailbox) = PORT.with(|p| p.borrow().as_ref().map(|(mailbox, _)| mailbox.clone())) {
+        Inbox::listen(&mailbox, callback);
     }
-    inbox.callback = Some(callback);
     Ok(Value::Undefined)
 }
 
