@@ -1,6 +1,6 @@
 import * as clock from './clock'
 import type { ClockTimer } from './clock'
-import { host, report } from './host'
+import { G, host, report } from './host'
 
 interface Timer extends ClockTimer {
   readonly callback: unknown
@@ -39,7 +39,7 @@ function invoke(timer: Timer): void {
   if (!timer.repeat) timers.delete(timer.id)
   try {
     const callback = timer.callback
-    if (typeof callback === 'function') callback(...timer.args)
+    if (typeof callback === 'function') callback.apply(G, timer.args)
     else host.runScript(String(callback), 'timer')
   } catch (error) {
     report(error)

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { page } from './harness.ts'
+import vm from 'node:vm'
+import { bundle, page } from './harness.ts'
+import { MockHost } from './mock/host.ts'
 
 test('timers, microtasks and animation frames run in browser order', async () => {
   using web = await page()
@@ -32,6 +34,33 @@ test('timers, microtasks and animation frames run in browser order', async () =>
   assert.ok(log.indexOf('raf next frame') > log.indexOf('raf 2'))
   assert.ok(log.includes('timeout 10') && log.includes('interval 2') && !log.includes('interval 3'))
   assert.ok(!log.includes('cancelled') && !log.includes('dropped'))
+})
+
+const STRICT_THIS = `
+  globalThis.seen = []
+  setTimeout(function () { 'use strict'; seen.push(this === globalThis) }, 0)
+  const every = setInterval(function () { 'use strict'; seen.push(this === globalThis); clearInterval(every) }, 0)
+`
+
+test('setTimeout and setInterval call a strict callback with the window as this', async () => {
+  using web = await page()
+  web.run(STRICT_THIS)
+  await web.wait(5)
+  assert.deepEqual(web.json<boolean[]>('seen'), [true, true])
+  assert.equal(web.run('window === globalThis'), true)
+})
+
+test('without a window (a worker, the Broker isolate) a timer callback gets the global object as this', async () => {
+  const host = new MockHost()
+  const context = vm.createContext({})
+  host.context = context
+  vm.runInContext(bundle('src/core/index.ts', '__acdeCore'), context)
+  context['__host'] = host
+  vm.runInContext('__acdeCore.installCore(globalThis, __host)', context)
+  vm.runInContext(STRICT_THIS, context)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(vm.runInContext('JSON.stringify(seen)', context), '[true,true]')
+  host.dispose()
 })
 
 test('rAF timestamps share the page time origin with performance.now(), whatever time the host reports', async () => {
