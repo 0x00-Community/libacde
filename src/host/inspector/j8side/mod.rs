@@ -14,6 +14,7 @@ use objects::{BACKTRACE, Objects};
 const CONTEXT: u32 = 1;
 const NOT_FOUND: i64 = -32601;
 const FAILED: i64 = -32000;
+const SOURCE_MAP: &str = "//# sourceMappingURL=";
 
 type Answer = Result<Value, (i64, String)>;
 
@@ -143,13 +144,18 @@ pub(crate) fn script(url: &str, source: &str) {
 fn parsed(s: &State, index: usize) -> Value {
     let script = &s.scripts[index];
     let lines = script.source.lines().count();
-    let map = super::ignore::map_url(&script.url, &script.source, lines).unwrap_or_default();
+    let map = super::ignore::map_url(&script.url, &script.source, lines).or_else(|| source_map(&script.source)).unwrap_or_default();
     let end = script.source.rsplit('\n').next().map_or(0, |l| l.encode_utf16().count());
     json!({
         "scriptId": (index + 1).to_string(), "url": script.url, "startLine": 0, "startColumn": 0,
         "endLine": lines.saturating_sub(1), "endColumn": end, "executionContextId": CONTEXT, "hash": "", "isModule": true,
         "sourceMapURL": map,
     })
+}
+
+fn source_map(source: &str) -> Option<String> {
+    let at = source.rfind(SOURCE_MAP)? + SOURCE_MAP.len();
+    source[at..].split_whitespace().next().map(str::to_owned)
 }
 
 fn script_id(s: &State, url: &str) -> String {
