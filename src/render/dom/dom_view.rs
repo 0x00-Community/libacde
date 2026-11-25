@@ -123,6 +123,13 @@ impl Dom {
         })
     }
 
+    pub fn svg_bbox(&self, id: u32) -> Result<Option<Quad>> {
+        self.on(id, |e, n| {
+            e.resolved();
+            e.doc.svg_bbox(n).map(|b| b.map(f64::from))
+        })
+    }
+
     pub fn client_rects(&self, id: u32) -> Result<Vec<Quad>> {
         self.on(id, |e, node| {
             e.resolved();

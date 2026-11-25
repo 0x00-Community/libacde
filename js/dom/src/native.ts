@@ -147,6 +147,7 @@ export interface DomNative {
   setSelection(anchorNode: number, anchorOffset: number, focusNode: number, focusOffset: number): void
 
   rect(id: number): Float64Array
+  svgBBox(id: number): Float64Array | null
   clientRects(id: number): Float64Array
   metrics(id: number): Metrics | null
   hitTest(x: number, y: number): number

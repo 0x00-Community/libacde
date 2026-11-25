@@ -259,6 +259,7 @@ dom_table! {
         dom.set_selection(a, ao, b, bo)
     }
     "rect" => fn rect(args, dom) { let id = args.id(0); dom.rect(id).map(|q| Floats(q.to_vec())) }
+    "svgBBox" => fn svg_bbox(args, dom) { let id = args.id(0); dom.svg_bbox(id).map(|b| b.map(|b| Floats(b.to_vec()))) }
     "clientRects" => fn client_rects(args, dom) { let id = args.id(0); dom.client_rects(id).map(quads) }
     "metrics" => fn metrics(args, dom) { let id = args.id(0); dom.metrics(id) }
     "hitTest" => fn hit_test(args, dom) {

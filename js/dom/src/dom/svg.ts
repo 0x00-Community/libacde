@@ -2,7 +2,7 @@ import { defineHandlers } from '../core/event'
 import { constants, getters, tag } from '../core/host'
 import { NONE, NodeType } from '../native'
 import { Element, HANDLER_TYPES, setAttribute } from './element'
-import { DOMMatrix, DOMPoint, DOMQuad, DOMRect, svgTransform } from './geometry'
+import { DOMMatrix, DOMPoint, DOMRect, svgTransform } from './geometry'
 import { HTMLOrSVGElementMixin, svgClasses, svgFallback } from './html'
 import { computedStyleOf, metricsOf, rectOf } from './layout'
 import { DOMException } from '../core/exception'
@@ -168,13 +168,9 @@ function screenCTM(id: number): DOMMatrix {
   return m
 }
 
-function drawnBox(id: number): [number, number, number, number] | null {
-  const r = rectOf(id)
-  if (!r[2] && !r[3]) return null
-  const inverse = screenCTM(id).inverse()
-  const p = (x: number, y: number) => new DOMPoint(x, y).matrixTransform(inverse)
-  const b = new DOMQuad(p(r[0]!, r[1]!), p(r[0]! + r[2]!, r[1]!), p(r[0]! + r[2]!, r[1]! + r[3]!), p(r[0]!, r[1]! + r[3]!)).getBounds()
-  return [b.x, b.y, b.x + b.width, b.y + b.height]
+function userBox(id: number): [number, number, number, number] | null {
+  const b = dom.svgBBox(id)
+  return b ? [b[0]!, b[1]!, b[0]! + b[2]!, b[1]! + b[3]!] : null
 }
 
 export class SVGGraphicsElement extends SVGElement {
@@ -194,11 +190,8 @@ export class SVGGraphicsElement extends SVGElement {
   }
 
   getBBox(): DOMRect {
-    const box = shapeBox(this[ID], ownTransform, drawnBox)
-    if (box) return new DOMRect(box[0], box[1], box[2] - box[0], box[3] - box[1])
-    if (this instanceof SVGGeometryElement) return new DOMRect()
-    const drawn = drawnBox(this[ID])
-    return drawn ? new DOMRect(drawn[0], drawn[1], drawn[2] - drawn[0], drawn[3] - drawn[1]) : new DOMRect()
+    const box = shapeBox(this[ID], ownTransform, userBox) ?? (this instanceof SVGGeometryElement ? null : userBox(this[ID]))
+    return box ? new DOMRect(box[0], box[1], box[2] - box[0], box[3] - box[1]) : new DOMRect()
   }
 
   get farthestViewportElement(): SVGElement | null {

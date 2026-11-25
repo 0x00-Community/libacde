@@ -256,7 +256,7 @@
   (css-animations-2, 以前丢掉, acss 构建里 `add` 没有叠到底值上; 取值不对的抛 TypeError); 近似: easing 作用在每段关键帧上、endDelay 只算进结束时间、
   没有 `iterationComposite`.
   SVG 几何 (`dom/svg.ts`, `dom/svgbox.ts`): `getBBox` 的基本图形和容器按属性在 JS 里算, 文字、图片、use 这类没有几何的子元素取 render
-  画出来的框 (`rect` 经 `svg_box`) 换回元素的用户坐标; `SVGTextContentElement` 的 `getComputedTextLength` / `getSubStringLength` /
+  的 `svgBBox` (`svg_bbox`, usvg 在元素自己用户坐标里的框, 和 `<svg>` 的大小无关); `SVGTextContentElement` 的 `getComputedTextLength` / `getSubStringLength` /
   `getNumberOfChars` 按 xml:space 默认规则整理文字, 用计算出的字体 `measureText` 量前进宽度, 加上 letter-spacing.
   popover 和模态 dialog (`dom/popover.ts`): `showPopover` / `hidePopover` / `togglePopover` 按 HTML 发 `beforetoggle` (打开时可取消) 和排队的
   `toggle`, auto / hint popover 打开时关掉栈里不是它祖先的 auto popover, manual 不动; 文档上按下 (pointerdown, capture) 关掉不含落点的 auto
