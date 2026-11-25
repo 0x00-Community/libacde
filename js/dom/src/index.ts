@@ -187,7 +187,7 @@ function errorText(error: unknown): string {
 
 export function install(global: typeof globalThis, domNative: DomNative, hostNative: HostNative, options: InstallOptions): WebInternals {
   if (installed) throw new Error('acde-dom is installed in this context already')
-  installCore(global, hostNative, options)
+  installCore(global, hostNative, { ...options, window: true })
   bindDom(domNative)
   domNative.setLoader((id, url, destination, cors, served, cached) => {
     if (served) return reportServed(url, destination, cached === true)

@@ -25,8 +25,41 @@ tag(PerformanceMeasure)
 
 const MAX = 1000
 
+type MeasureOptions = { start?: number | string; end?: number | string; duration?: number; detail?: unknown }
+
+const MEASURE_FIELDS = ['start', 'end', 'duration', 'detail'] as const
+
+const MARK = "Failed to execute 'mark' on 'Performance': "
+const MEASURE = "Failed to execute 'measure' on 'Performance': "
+const NON_EMPTY = `${MEASURE}If a non-empty PerformanceMeasureOptions object was passed, `
+
+function measureOptions(startOrOptions: string | MeasureOptions | undefined, endMark: string | undefined): MeasureOptions | null {
+  const options = typeof startOrOptions === 'object' && startOrOptions !== null ? startOrOptions : null
+  if (!options || !MEASURE_FIELDS.some((field) => options[field] !== undefined)) return null
+  if (endMark !== undefined) throw new TypeError(`${NON_EMPTY}|end_mark| must not be passed.`)
+  if (options.start === undefined && options.end === undefined) {
+    throw new TypeError(`${NON_EMPTY}at least one of its 'start' or 'end' properties must be present.`)
+  }
+  if (options.start !== undefined && options.end !== undefined && options.duration !== undefined) {
+    throw new TypeError(`${NON_EMPTY}it must not have all of its 'start', 'duration', and 'end' properties defined`)
+  }
+  return options
+}
+
+const TIMING = new Set([
+  'navigationStart', 'unloadEventStart', 'unloadEventEnd', 'redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupStart', 'domainLookupEnd',
+  'connectStart', 'connectEnd', 'secureConnectionStart', 'requestStart', 'responseStart', 'responseEnd', 'domLoading', 'domInteractive',
+  'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd',
+])
+
 export class Performance extends EventTarget {
   #entries: PerformanceEntry[] = []
+  readonly #window: boolean
+
+  constructor(window = false) {
+    super()
+    this.#window = window
+  }
 
   now(): number {
     return clockNow()
@@ -37,31 +70,51 @@ export class Performance extends EventTarget {
   }
 
   mark(name: string, options?: { startTime?: number; detail?: unknown }): PerformanceMark {
-    const entry = new PerformanceMark(String(name), 'mark', options?.startTime ?? clockNow(), 0, options?.detail ?? null)
+    const text = String(name)
+    if (this.#window && TIMING.has(text)) {
+      throw new DOMException(`${MARK}'${text}' is part of the PerformanceTiming interface, and cannot be used as a mark name.`, 'SyntaxError')
+    }
+    const startTime = options?.startTime ?? clockNow()
+    if (startTime < 0) throw new TypeError(`${MARK}'${text}' cannot have a negative start time.`)
+    const entry = new PerformanceMark(text, 'mark', startTime, 0, options?.detail ?? null)
     this.#add(entry)
     return entry
   }
 
-  measure(name: string, start?: string | { start?: number | string; end?: number | string; duration?: number; detail?: unknown }, end?: string): PerformanceMeasure {
-    const time = (at: number | string | undefined, fallback: number) => {
-      if (at === undefined) return fallback
-      if (typeof at === 'number') return at
-      const mark = this.#entries.findLast((e) => e.name === at && e.entryType === 'mark')
-      if (!mark) throw new DOMException(`The mark '${at}' does not exist.`, 'SyntaxError')
-      return mark.startTime
-    }
-    let from: number, to: number, detail: unknown = null
-    if (typeof start === 'object' && start !== null) {
-      detail = start.detail ?? null
-      to = time(start.end, start.duration !== undefined && start.start !== undefined ? time(start.start, 0) + start.duration : clockNow())
-      from = time(start.start, start.duration !== undefined ? to - start.duration : 0)
-    } else {
-      from = time(start, 0)
-      to = time(end, clockNow())
-    }
-    const entry = new PerformanceMeasure(String(name), 'measure', from, to - from, detail)
+  measure(name: string, startOrOptions?: string | MeasureOptions, endMark?: string): PerformanceMeasure {
+    const given = measureOptions(startOrOptions, endMark)
+    const end = this.#end(given, endMark)
+    let start: number
+    if (given?.start !== undefined) start = this.#timestamp(given.start)
+    else if (given?.duration !== undefined && given.end !== undefined) start = end - this.#timestamp(given.duration)
+    else if (typeof startOrOptions === 'string') start = this.#timestamp(startOrOptions)
+    else start = 0
+    const entry = new PerformanceMeasure(String(name), 'measure', start, end - start, given?.detail ?? null)
     this.#add(entry)
     return entry
+  }
+
+  #end(given: MeasureOptions | null, endMark: string | undefined): number {
+    if (endMark !== undefined) return this.#timestamp(endMark)
+    if (given?.end !== undefined) return this.#timestamp(given.end)
+    if (given?.start !== undefined && given.duration !== undefined) return this.#timestamp(given.start) + this.#timestamp(given.duration)
+    return clockNow()
+  }
+
+  #timestamp(at: number | string): number {
+    if (typeof at === 'number') {
+      if (at < 0) throw new TypeError(`${MEASURE}'${at}' is a negative time.`)
+      return at
+    }
+    const name = String(at)
+    if (this.#window && TIMING.has(name)) {
+      if (name === 'navigationStart') return 0
+      const why = "either the event hasn't happened yet, or it would provide cross-origin timing information."
+      throw new DOMException(`${MEASURE}'${name}' is empty: ${why}`, 'InvalidAccessError')
+    }
+    const mark = this.#entries.findLast((e) => e.name === name && e.entryType === 'mark')
+    if (!mark) throw new DOMException(`${MEASURE}The mark '${name}' does not exist.`, 'SyntaxError')
+    return mark.startTime
   }
 
   #add(entry: PerformanceEntry): void {

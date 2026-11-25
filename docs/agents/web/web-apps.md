@@ -320,6 +320,10 @@
     (`this port carries JSON only (…)`); 编成 JSON 后超过 262144 字节也抛 `DataCloneError` (`message is N bytes, over the 262144-byte limit of this port`).
     收到的消息不是 JSON 或超长时发 `messageerror`, 端口不关.
   - 全局对象上没有任何私有字段, 也没有额外的 `acde:` 模块.
+- **User Timing** (acde-dom `core/performance.ts`, 页面和 worker 共用): `performance.mark` / `measure` 照 User Timing 3 换算时刻: 数原样用 (负数是
+  `TypeError`), 字符串取最近一个同名的 mark, 没有就是 `SyntaxError` (和浏览器一样). 只在页面 (`installCore` 的 `window`) 上, PerformanceTiming 的属性名
+  另算: `navigationStart` 是 0, 别的我们不记导航时刻, 按规范对取值为 0 的处理报 `InvalidAccessError`; 这些名字不能拿来 `mark` (`SyntaxError`).
+  `measure` 的选项对象照规范校验 (同时给了第三个参数、`start` 和 `end` 都没有、三项都有, 都是 `TypeError`), 结束和开始时刻按规范的先后取.
 - **`crypto.subtle`** (acde-dom `core/crypto.ts` `SubtleCrypto`, src/host `crypto.rs`): 只有 `digest(algorithm, data)`, SHA-1 / SHA-256 / SHA-384 /
   SHA-512. 照 WebCrypto: `algorithm` 是字符串或 `{name}`, 名字按 ASCII 不分大小写规范化, 不认识的 reject `NotSupportedError`, `{}` (没有 `name`)、
   `data` 不是 `ArrayBuffer` / 视图 (共享或可变长的也不行)、参数不够、`this` 不是 `SubtleCrypto` 都 reject `TypeError`, 不同步抛.

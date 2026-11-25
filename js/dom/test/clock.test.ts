@@ -103,3 +103,30 @@ test('lifecycle: a suspended page runs no animation frames until it resumes', as
   web.frame()
   assert.equal(web.run('__frames'), 1)
 })
+
+test('performance.measure: marks and options as User Timing converts them, with its errors', async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  const seen = web.json(`(() => {
+    const error = (f) => { try { f(); return 'none' } catch (e) { return e.name } }
+    performance.mark('a', { startTime: 10 })
+    performance.mark('b', { startTime: 30 })
+    const pick = (m) => [m.startTime, m.duration]
+    return {
+      marks: pick(performance.measure('m1', 'a', 'b')),
+      options: pick(performance.measure('m2', { start: 'a', duration: 5 })),
+      fromEnd: pick(performance.measure('m3', { end: 'b', duration: 5 })),
+      navigation: performance.measure('m4', 'navigationStart', 'a').startTime,
+      unknown: error(() => performance.measure('m5', 'nope')),
+      timing: error(() => performance.measure('m6', 'domComplete')),
+      markTiming: error(() => performance.mark('fetchStart')),
+      negative: error(() => performance.mark('c', { startTime: -1 })),
+      endMark: error(() => performance.measure('m7', { start: 'a' }, 'b')),
+      noEnds: error(() => performance.measure('m8', { duration: 5 })),
+      allThree: error(() => performance.measure('m9', { start: 'a', end: 'b', duration: 5 })),
+    }
+  })()`)
+  assert.deepEqual(seen, {
+    marks: [10, 20], options: [10, 5], fromEnd: [25, 5], navigation: 0, unknown: 'SyntaxError', timing: 'InvalidAccessError',
+    markTiming: 'SyntaxError', negative: 'TypeError', endMark: 'TypeError', noEnds: 'TypeError', allThree: 'TypeError',
+  })
+})

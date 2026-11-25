@@ -15,13 +15,14 @@ import { URL, URLSearchParams } from './url'
 
 export interface CoreOptions {
   readonly nodeTimers?: boolean
+  readonly window?: boolean
 }
 
 export function installCore(global: typeof globalThis, native: HostNative, options: CoreOptions = {}): void {
   bindHost(global, native)
   installClone()
   globals(global, {
-    console: createConsole(), performance: new Performance(), crypto: new Crypto(),
+    console: createConsole(), performance: new Performance(!!options.window), crypto: new Crypto(),
     ...timerGlobals(!!options.nodeTimers),
     structuredClone,
     reportError: (error: unknown) => report(error),
