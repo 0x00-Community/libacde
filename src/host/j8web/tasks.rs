@@ -131,6 +131,17 @@ pub(super) fn owe() {
     queue.wake();
 }
 
+pub(super) fn closer() -> impl Fn() + Send + 'static {
+    let shared = shared();
+    move || {
+        let mut queue = shared.lock();
+        queue.closed = true;
+        queue.wake();
+        drop(queue);
+        shared.changed.notify_all();
+    }
+}
+
 pub(super) fn post() -> Post {
     let shared = shared();
     Post::new(move |job| {

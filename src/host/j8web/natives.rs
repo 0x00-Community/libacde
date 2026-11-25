@@ -31,6 +31,11 @@ impl HostNatives {
         init.map(Json).map_err(|e| a.throw(ErrorKind::Error, &format!("init: {e}")))
     }
 
+    fn env() -> Json<serde_json::Map<String, serde_json::Value>> {
+        let env = super::with_start(|start| start.env.iter().map(|(key, value)| (key.clone(), value.clone().into())).collect()).unwrap_or_default();
+        Json(env)
+    }
+
     fn create_document<'scope>(a: &mut Scope<'scope, '_>, width: f64, height: f64, scale: f64, look: Json<Look>) -> Result<(), Error> {
         let resources = look.0.resources.into_iter().map(|r| crate::render::Resource { prefix: r.prefix, dirs: r.dirs }).collect();
         super::dom::create(width.max(1.0) as u32, height.max(1.0) as u32, scale as f32, resources, look.0.dark).map_err(|e| a.throw(ErrorKind::Error, &e))

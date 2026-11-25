@@ -1,4 +1,11 @@
+use std::cell::RefCell;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+
+use j8::frame::Scope;
+
 use crate::host::bind;
+use crate::host::binding::{Callback, Error, ErrorKind, Value};
 use crate::host::rt::{self, Msg};
 
 const KILLED: i32 = 137;
@@ -29,10 +36,31 @@ fn idle(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::Retu
     rv.set_double(0.0);
 }
 
-fn ignored(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, _: v8::ReturnValue) {}
+thread_local! {
+    static PAGES: RefCell<bind::Slab<(Mailbox, Option<Arc<bind::SendFunction>>)>> = RefCell::default();
+}
 
-fn ended(on_exit: bind::SendFunction, code: i32, reason: Option<String>) -> Msg {
+fn mailbox(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments) -> Option<Mailbox> {
+    let id = args.data().uint32_value(scope)?;
+    PAGES.with(|p| p.borrow().get(&id).map(|(mailbox, _)| mailbox.clone()))
+}
+
+fn post_to_page(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
+    let Some(mailbox) = mailbox(scope, &args) else { return };
+    let message = crate::host::binding::v8::input(scope, args.get(0), crate::host::binding::DEPTH);
+    Inbox::deliver(&mailbox, crate::host::binding::Value::from(message));
+}
+
+fn terminate(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
+    if let Some(mailbox) = mailbox(scope, &args) {
+        Inbox::close(&mailbox);
+    }
+}
+
+fn ended(page: u32, on_exit: bind::SendFunction, code: i32, reason: Option<String>) -> Msg {
     Msg::Task(Box::new(move |scope| {
+        let gone = PAGES.with(|p| p.borrow_mut().remove(&page));
+        drop(gone);
         let code = v8::Integer::new(scope, code).into();
         let reason: v8::Local<v8::Value> = match &reason {
             Some(reason) => bind::string(scope, reason).into(),
@@ -56,7 +84,13 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
     let name = bind::arg_string(scope, args, 0);
     let grants = crate::host::web::grants_of(scope, args);
     let broker = rt::current();
-    let start = super::Start { name: name.clone(), init: json, platform: broker.platform(), grants: Some(grants) };
+    let env = bind::own_string_pairs(scope, args.get(3));
+    let on_message = v8::Local::<v8::Function>::try_from(args.get(4)).ok().map(|f| Arc::new(bind::SendFunction(v8::Global::new(scope, f))));
+    let mailbox = Mailbox::default();
+    let page = PAGES.with(|p| p.borrow_mut().next_id());
+    let upstream = on_message.as_ref().map(|on_message| Upstream { tx: broker.sender(), on_message: on_message.clone() });
+    PAGES.with(|p| p.borrow_mut().insert(page, (mailbox.clone(), on_message)));
+    let start = super::Start { name: name.clone(), init: json, env, mailbox, upstream, platform: broker.platform(), grants: Some(grants) };
     let tx = broker.sender();
     let spawned = std::thread::Builder::new().name("acde-j8".into()).spawn(move || {
         log::info!("[{name}] the page runs on j8");
@@ -69,7 +103,7 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
         if let Some(reason) = &reason {
             log::error!("[{name}] {reason}");
         }
-        _ = tx.send(ended(on_exit, code, reason));
+        _ = tx.send(ended(page, on_exit, code, reason));
     });
     if let Err(e) = spawned {
         bind::throw_error(scope, &format!("spawnWeb: {e}"));
@@ -77,12 +111,123 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
     }
     broker.keep_alive(true);
     let handle = v8::Object::new(scope);
+    let data: v8::Local<v8::Value> = v8::Integer::new_from_unsigned(scope, page).into();
+    crate::methods!(scope, handle, data = data;
+        "post" => post_to_page,
+        "terminate" => terminate,
+    );
     crate::methods!(scope, handle,
-        "post" => ignored,
-        "terminate" => ignored,
         "busyMs" => idle,
         "cpuMs" => idle,
     );
     rv.set(handle.into());
     true
+}
+
+#[derive(Default)]
+pub(crate) struct Inbox {
+    callback: Option<Callback>,
+    queued: Vec<Value>,
+    close: Option<Box<dyn Fn() + Send>>,
+    closed: bool,
+}
+
+pub(crate) type Mailbox = Arc<Mutex<Inbox>>;
+
+pub(crate) struct Upstream {
+    pub tx: Sender<Msg>,
+    pub on_message: Arc<bind::SendFunction>,
+}
+
+impl Inbox {
+    pub(crate) fn deliver(mailbox: &Mailbox, message: Value) {
+        let Ok(mut inbox) = mailbox.lock() else { return };
+        if inbox.closed {
+            return;
+        }
+        match &inbox.callback {
+            Some(callback) => {
+                callback.call(vec![message]);
+            }
+            None => inbox.queued.push(message),
+        }
+    }
+
+    pub(crate) fn close(mailbox: &Mailbox) {
+        let Ok(mut inbox) = mailbox.lock() else { return };
+        inbox.closed = true;
+        inbox.callback = None;
+        inbox.queued.clear();
+        if let Some(close) = &inbox.close {
+            close();
+        }
+    }
+}
+
+thread_local! {
+    static PORT: RefCell<Option<(Mailbox, Option<Upstream>)>> = const { RefCell::new(None) };
+}
+
+pub(super) fn adopt(mailbox: Mailbox, upstream: Option<Upstream>) {
+    if let Ok(mut inbox) = mailbox.lock() {
+        inbox.close = Some(Box::new(super::tasks::closer()));
+    }
+    PORT.with(|p| *p.borrow_mut() = Some((mailbox, upstream)));
+}
+
+pub(super) fn clear() {
+    let port = PORT.with(|p| p.borrow_mut().take());
+    if let Some((mailbox, _)) = &port
+        && let Ok(mut inbox) = mailbox.lock()
+    {
+        inbox.closed = true;
+        inbox.callback = None;
+        inbox.close = None;
+    }
+    drop(port);
+}
+
+fn post(message: Value) -> Result<Value, Error> {
+    let sent = PORT.with(|p| {
+        let port = p.borrow();
+        let Some((_, Some(upstream))) = port.as_ref() else { return false };
+        let on_message = upstream.on_message.clone();
+        upstream
+            .tx
+            .send(Msg::Task(Box::new(move |scope| {
+                let message = crate::host::binding::v8::to_v8(scope, message);
+                bind::call(scope, &on_message.0, &[message]);
+            })))
+            .is_ok()
+    });
+    if !sent {
+        log::debug!("j8: a message to the broker was dropped (no broker)");
+    }
+    Ok(Value::Undefined)
+}
+
+fn on_message(callback: Option<Callback>) -> Result<Value, Error> {
+    let Some(callback) = callback else { return Err(Error::new(ErrorKind::Type, "port.onMessage: not a function")) };
+    let Some(mailbox) = PORT.with(|p| p.borrow().as_ref().map(|(mailbox, _)| mailbox.clone())) else { return Ok(Value::Undefined) };
+    let Ok(mut inbox) = mailbox.lock() else { return Ok(Value::Undefined) };
+    for message in std::mem::take(&mut inbox.queued) {
+        callback.call(vec![message]);
+    }
+    inbox.callback = Some(callback);
+    Ok(Value::Undefined)
+}
+
+crate::host::binding::natives! { pub(super) PORT_NATIVES:
+    "post" => fn post_native(args) { post(Value::from(args.input(0))) }
+    "onMessage" => fn on_message_native(args) { on_message(args.callback(0)) }
+}
+
+pub(super) fn install(a: &mut Scope<'_, '_>) {
+    let natives = j8::Glue::natives(a);
+    let port = a.object();
+    let installed = super::dom::install(a, port, PORT_NATIVES).and_then(|()| a.set_named(natives.into(), "port", port.into()));
+    if installed.is_err() {
+        _ = a.take_exception();
+        log::error!("j8: the port natives could not be installed");
+    }
 }

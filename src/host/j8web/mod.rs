@@ -14,6 +14,9 @@ pub(crate) use spawn::spawn_web;
 pub(crate) struct Start {
     pub name: String,
     pub init: String,
+    pub env: Vec<(String, String)>,
+    pub mailbox: spawn::Mailbox,
+    pub upstream: Option<spawn::Upstream>,
     pub platform: crate::host::platform::Shared,
     pub grants: Option<crate::host::web::Grants>,
 }
@@ -39,6 +42,8 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
         rt.enter(move |a| {
             let mut start = start;
             let grants = start.grants.take();
+            spawn::adopt(start.mailbox.clone(), start.upstream.take());
+            spawn::install(a);
             crate::host::rt::name_page(Some(start.name.clone()));
             START.with(|s| *s.borrow_mut() = Some(start));
             if let Some(grants) = grants {
@@ -55,6 +60,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
         rt.enter(|_| {
             dom::clear();
             modules::clear();
+            spawn::clear();
             tasks::clear();
             grants::clear();
             START.with(|s| s.borrow_mut().take());
