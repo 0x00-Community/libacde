@@ -128,7 +128,7 @@
   页面胶水 `js/page/src/sysmodules.ts` 的 `checkedModule` 统一换: 原错误的消息是 `{"code", "message"}` 的 JSON (runtime `failure()` 和 `bad_request()`
   这样编) 时先拆开, 消息用里面的原文. 归类顺序:
   1. 显式带的代码是下面五种之一就照用 (Rust 一侧参数校验用 `crate::runtime::bad_request` 带上 `bad_request`, 如主机名、时区、电源设置、亮度、
-     蓝牙 / 声音设备号、输入法; offload 的 `settle_json` 把这种 JSON 拆成消息加 `code`);
+     蓝牙 / 声音设备号、输入法; `binding::Error::reply` 把这种 JSON 拆成消息加 `code`);
   2. `forbidden` (403): 消息含 `not given to` / `not in the capabilities` (没授予);
   3. `unsupported` (501): 这个运行时或平台做不了; `service_not_running` (503): 系统服务或总线不在 (NetworkManager、BlueZ、UPower、fcitx5 等);
   4. `bad_request` (400): 原错误是 `TypeError` (宿主一侧的参数检查);

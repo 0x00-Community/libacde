@@ -22,6 +22,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::capture::adopt(grants.capture, grants.app.as_deref());
         add(a, natives, "capture", crate::host::capture::CAPTURE);
     }
+    add(a, natives, "device", crate::host::device::DEVICE);
     #[cfg(target_os = "linux")]
     add(a, natives, "ime", crate::host::webnative::IME);
     let audio = add(a, natives, "audio", crate::host::audio::AUDIO);
@@ -110,6 +111,7 @@ pub(super) fn clear() {
     crate::host::webgl::clear();
     crate::host::audio::clear();
     crate::host::capture::clear();
+    crate::host::device::clear();
     crate::host::backend::clear();
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     crate::host::webgpu::clear();

@@ -131,35 +131,6 @@ impl Queue {
     }
 }
 
-pub fn settle_json<const NULL_IS_UNDEFINED: bool>(
-    scope: &mut v8::PinScope,
-    resolver: v8::Local<v8::PromiseResolver>,
-    reply: Result<serde_json::Value, String>,
-) {
-    match reply {
-        Ok(serde_json::Value::Null) if NULL_IS_UNDEFINED => {
-            let undefined = v8::undefined(scope).into();
-            resolver.resolve(scope, undefined);
-        }
-        Ok(value) => {
-            let value = json(scope, &value);
-            resolver.resolve(scope, value);
-        }
-        Err(message) => {
-            let thrown = match coded(&message) {
-                Some((code, text)) => failure(scope, &text, None, &code),
-                None => failure(scope, &message, None, "GenericFailure"),
-            };
-            resolver.reject(scope, thrown);
-        }
-    };
-}
-
-fn coded(message: &str) -> Option<(String, String)> {
-    let value: serde_json::Value = serde_json::from_str(message).ok()?;
-    Some((value.get("code")?.as_str()?.to_owned(), value.get("message")?.as_str()?.to_owned()))
-}
-
 pub fn clear() {
     let callbacks = CALLBACKS.with(|c| std::mem::take(&mut *c.borrow_mut()));
     drop(callbacks);
