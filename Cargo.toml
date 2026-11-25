@@ -121,7 +121,7 @@ signal-hook = "=0.4.6"
 symphonia = { version = "=0.6.1", default-features = false, features = ["wav", "pcm", "mp3", "ogg", "vorbis", "flac", "aac", "isomp4"] }
 # engine-j8: the experimental j8 engine for app pages (docs/agents/runtime/engine/j8.md), pinned to a commit of the public
 # repository: the head of PR #75 (stacks, unhandled rejections), which GitHub keeps as refs/pull/75/head
-j8 = { git = "https://github.com/0x00-Community/j8", rev = "883ef089e25907d242c1675012a2c4cbf8e72733", optional = true, features = ["json"] }
+j8 = { git = "https://github.com/0x00-Community/j8", rev = "2aa64da882500c5772333935256751cb3aa71665", optional = true, features = ["json"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 wgpu = { version = "=30.0.2", default-features = false, features = ["vulkan", "gles"] }
