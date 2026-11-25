@@ -46,8 +46,9 @@ interface SysNative {
   onSignal(callback: (name: 'SIGINT' | 'SIGTERM' | 'SIGHUP') => void): void
   spawn?(
     argv: readonly string[],
-    options: { cwd?: string; env: Record<string, string>; prefix: string; stdin?: boolean; onStdout?: (line: string) => void },
+    options: { cwd?: string; env: Record<string, string>; prefix: string; stdin?: boolean },
     onExit: (code: number | null, signal: number | null) => void,
+    onStdout?: (line: string) => void,
   ): number
   spawnBackend?(
     argv: readonly string[],

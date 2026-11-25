@@ -211,11 +211,10 @@ export class ServiceHost {
       env: { ...options.env },
       prefix: `[${this.name}] `,
       stdin: true,
-      onStdout: options.onLine ? (line) => options.onLine!(line) : undefined,
     }, (code, signal) => {
       processes.delete(pid)
       options.onExit?.(code, signal)
-    })
+    }, options.onLine ? (line) => options.onLine!(line) : undefined)
     processes.add(pid)
     return { pid, write: (text) => native.write!(pid, text), end: () => native.endInput!(pid), kill: (signal = 'SIGTERM') => native.kill(-pid, signal) }
   }
