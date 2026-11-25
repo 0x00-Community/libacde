@@ -79,6 +79,17 @@ impl Shared {
         self.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn close(&self, exit: Option<i32>) {
+        let mut queue = self.lock();
+        if let Some(code) = exit {
+            queue.exit.get_or_insert(code);
+        }
+        queue.closed = true;
+        queue.wake();
+        drop(queue);
+        self.changed.notify_all();
+    }
+
     fn tick(self: Arc<Self>) {
         self.tick_with(Instant::now);
     }
@@ -111,8 +122,7 @@ fn shared() -> Arc<Shared> {
 
 pub(crate) fn clear() {
     if let Some(shared) = SHARED.with(|s| s.borrow_mut().take()) {
-        shared.lock().closed = true;
-        shared.changed.notify_all();
+        shared.close(None);
     }
     let functions = FUNCTIONS.with(|f| std::mem::take(&mut *f.borrow_mut()));
     drop(functions);
@@ -183,13 +193,7 @@ pub(crate) fn hold() -> Hold {
 }
 
 pub(super) fn exit(code: i32) {
-    let shared = shared();
-    let mut queue = shared.lock();
-    queue.exit.get_or_insert(code);
-    queue.closed = true;
-    queue.wake();
-    drop(queue);
-    shared.changed.notify_all();
+    shared().close(Some(code));
 }
 
 pub(crate) fn exit_code() -> Option<i32> {
@@ -198,13 +202,7 @@ pub(crate) fn exit_code() -> Option<i32> {
 
 pub(super) fn closer() -> impl Fn() + Send + 'static {
     let shared = shared();
-    move || {
-        let mut queue = shared.lock();
-        queue.closed = true;
-        queue.wake();
-        drop(queue);
-        shared.changed.notify_all();
-    }
+    move || shared.close(None)
 }
 
 pub(super) fn post() -> Post {
