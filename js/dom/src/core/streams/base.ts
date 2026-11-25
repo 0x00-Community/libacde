@@ -1,6 +1,6 @@
-import { AbortController, type AbortSignal } from './abort'
-import { bytesOf, concat, TextDecoder, TextEncoder } from './encoding'
-import { getters, illegal, KEY, tag } from './host'
+import { AbortController, type AbortSignal } from '../abort'
+import { bytesOf, concat, TextEncoder } from '../encoding'
+import { illegal, KEY, tag } from '../host'
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -35,7 +35,7 @@ function attempt(fn: (() => unknown) | undefined): Promise<unknown> {
   }
 }
 
-interface Strategy<T> {
+export interface Strategy<T> {
   readonly highWaterMark?: number
   readonly size?: (chunk: T) => number
 }
@@ -323,7 +323,7 @@ export class ReadableStream<R = unknown> {
     return [branch(0), branch(1)]
   }
 
-  async pipeTo(destination: WritableStream<R>, options: { preventClose?: boolean; preventAbort?: boolean; preventCancel?: boolean; signal?: AbortSignalLike } = {}): Promise<void> {
+  async pipeTo(destination: WritableStream<R>, options: PipeOptions = {}): Promise<void> {
     if (this.locked) throw new TypeError("Failed to execute 'pipeTo' on 'ReadableStream': Cannot pipe a locked stream")
     if (destination.locked) throw new TypeError("Failed to execute 'pipeTo' on 'ReadableStream': Cannot pipe to a locked stream")
     const reader = this.getReader()
@@ -363,7 +363,7 @@ export class ReadableStream<R = unknown> {
     }
   }
 
-  pipeThrough<T>(transform: { writable: WritableStream<R>; readable: ReadableStream<T> }, options?: { preventClose?: boolean; preventAbort?: boolean; preventCancel?: boolean; signal?: AbortSignalLike }): ReadableStream<T> {
+  pipeThrough<T>(transform: { writable: WritableStream<R>; readable: ReadableStream<T> }, options?: PipeOptions): ReadableStream<T> {
     if (this.locked) throw new TypeError("Failed to execute 'pipeThrough' on 'ReadableStream': Cannot pipe a locked stream")
     this.pipeTo(transform.writable, options).catch(() => undefined)
     return transform.readable
@@ -415,7 +415,14 @@ export class ReadableStream<R = unknown> {
 }
 tag(ReadableStream)
 
-type AbortSignalLike = { readonly aborted: boolean; readonly reason: unknown; addEventListener?(type: 'abort', fn: () => void): void; removeEventListener?(type: 'abort', fn: () => void): void }
+type AbortSignalLike = {
+  readonly aborted: boolean
+  readonly reason: unknown
+  addEventListener?(type: 'abort', fn: () => void): void
+  removeEventListener?(type: 'abort', fn: () => void): void
+}
+
+type PipeOptions = { preventClose?: boolean; preventAbort?: boolean; preventCancel?: boolean; signal?: AbortSignalLike }
 
 export function isDisturbed(stream: ReadableStream<any>): boolean {
   return rs(stream).disturbed
@@ -672,143 +679,3 @@ export class WritableStream<W = unknown> {
   }
 }
 tag(WritableStream)
-
-interface Transformer<I, O> {
-  start?(controller: TransformStreamDefaultController<O>): unknown
-  transform?(chunk: I, controller: TransformStreamDefaultController<O>): unknown
-  flush?(controller: TransformStreamDefaultController<O>): unknown
-  cancel?(reason: unknown): unknown
-}
-
-export class TransformStreamDefaultController<O = unknown> {
-  readonly #readable: ReadableStreamDefaultController<O>
-  readonly #writable: () => WritableStreamDefaultController
-
-  constructor(token: unknown, readable: ReadableStreamDefaultController<O>, writable: () => WritableStreamDefaultController) {
-    illegal(token)
-    this.#readable = readable
-    this.#writable = writable
-  }
-
-  get desiredSize(): number | null {
-    return this.#readable.desiredSize
-  }
-
-  enqueue(chunk: O): void {
-    this.#readable.enqueue(chunk)
-  }
-
-  error(reason?: unknown): void {
-    this.#readable.error(reason)
-    this.#writable().error(reason)
-  }
-
-  terminate(): void {
-    try {
-      this.#readable.close()
-    } catch {
-    }
-    this.#writable().error(new TypeError('The transform stream was terminated'))
-  }
-}
-tag(TransformStreamDefaultController)
-
-export class TransformStream<I = unknown, O = unknown> {
-  readonly readable: ReadableStream<O>
-  readonly writable: WritableStream<I>
-
-  constructor(transformer: Transformer<I, O> | null = null, writableStrategy?: Strategy<I>, readableStrategy?: Strategy<O>) {
-    const t = transformer ?? {}
-    let rc!: ReadableStreamDefaultController<O>
-    let wc!: WritableStreamDefaultController
-    this.readable = new ReadableStream<O>({
-      start: (c) => void (rc = c),
-      cancel: (reason) => {
-        wc.error(reason)
-        return t.cancel?.call(t, reason)
-      },
-    }, readableStrategy ?? { highWaterMark: 0 })
-    const tc = new TransformStreamDefaultController<O>(KEY, rc, () => wc)
-    this.writable = new WritableStream<I>({
-      start: (c) => {
-        wc = c
-        return t.start?.call(t, tc)
-      },
-      write: (chunk) => (t.transform ? t.transform.call(t, chunk, tc) : tc.enqueue(chunk as unknown as O)),
-      close: async () => {
-        await t.flush?.call(t, tc)
-        try {
-          rc.close()
-        } catch {
-        }
-      },
-      abort: (reason) => {
-        rc.error(reason)
-        return t.cancel?.call(t, reason)
-      },
-    }, writableStrategy ?? { highWaterMark: 1 })
-  }
-}
-tag(TransformStream)
-
-export class TextDecoderStream {
-  readonly readable: ReadableStream<string>
-  readonly writable: WritableStream<ArrayBuffer | ArrayBufferView>
-  readonly #decoder: TextDecoder
-
-  constructor(label = 'utf-8', options?: { fatal?: boolean; ignoreBOM?: boolean }) {
-    const decoder = (this.#decoder = new TextDecoder(label, options))
-    const t = new TransformStream<ArrayBuffer | ArrayBufferView, string>({
-      transform(chunk, controller) {
-        const text = decoder.decode(chunk, { stream: true })
-        if (text) controller.enqueue(text)
-      },
-      flush(controller) {
-        const text = decoder.decode()
-        if (text) controller.enqueue(text)
-      },
-    })
-    this.readable = t.readable
-    this.writable = t.writable
-  }
-
-  get encoding(): string {
-    return this.#decoder.encoding
-  }
-  get fatal(): boolean {
-    return this.#decoder.fatal
-  }
-  get ignoreBOM(): boolean {
-    return this.#decoder.ignoreBOM
-  }
-}
-tag(TextDecoderStream)
-
-export class TextEncoderStream {
-  readonly readable: ReadableStream<Uint8Array>
-  readonly writable: WritableStream<string>
-
-  constructor() {
-    const encoder = new TextEncoder()
-    let lead = ''
-    const t = new TransformStream<string, Uint8Array>({
-      transform(chunk, controller) {
-        let text = lead + String(chunk)
-        lead = ''
-        const last = text.charCodeAt(text.length - 1)
-        if (last >= 0xd800 && last <= 0xdbff) {
-          lead = text.slice(-1)
-          text = text.slice(0, -1)
-        }
-        if (text) controller.enqueue(encoder.encode(text))
-      },
-      flush(controller) {
-        if (lead) controller.enqueue(encoder.encode('\uFFFD'))
-      },
-    })
-    this.readable = t.readable
-    this.writable = t.writable
-  }
-}
-getters(TextEncoderStream.prototype, { encoding: 'utf-8' })
-tag(TextEncoderStream)
