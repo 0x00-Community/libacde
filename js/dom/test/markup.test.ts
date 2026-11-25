@@ -149,3 +149,26 @@ test('a page served with an XML MIME type is an XML document; text/html and para
     assert.deepEqual(read(web), { type: 'text/html', tag: 'DIV', made: 'SPAN', ns: 'http://www.w3.org/1999/xhtml', attr: '1' })
   }
 })
+
+test('scripts a page inserts run, also while it is loading; parsed and innerHTML scripts run once or not at all', async () => {
+  using web = createWeb()
+  web.host.assets.set('/dyn.js', "log.push('dyn src')")
+  web.host.assets.set('/late.js', "log.push('late src')")
+  await web.internals.loadPage(`<!doctype html><html><head><script>window.log = ['parsed']</script></head><body><script>
+    const add = (src, text) => {
+      const s = document.createElement('script')
+      if (src) s.src = src; else s.textContent = text
+      s.onload = () => log.push('load ' + src)
+      document.body.append(s)
+    }
+    add(null, "log.push('dyn inline')")
+    add('/dyn.js')
+    document.body.insertAdjacentHTML('beforeend', '<script>log.push("innerHTML")<\\/script>')
+    document.body.append(document.querySelector('script'))
+    log.push('end of parsed')
+  </script></body></html>`)
+  await web.wait(5)
+  web.run(`add('/late.js'); add(null, "log.push('late inline')")`)
+  await web.wait(5)
+  assert.deepEqual(web.json('log'), ['parsed', 'dyn inline', 'end of parsed', 'dyn src', 'load /dyn.js', 'late inline', 'late src', 'load /late.js'])
+})

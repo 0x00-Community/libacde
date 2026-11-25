@@ -11,6 +11,7 @@ import { HTMLScriptElement } from './html'
 import { detach, documentId, dom, ID, lifecycle, roots, strongIds, treeChanged, wrap, type Wrapper } from './realm'
 
 const STARTED = Symbol('started')
+let parsing = false
 type Script = HTMLScriptElement & { [STARTED]?: boolean }
 
 const JS_TYPE = /^(text|application)\/(x-)?(java|ecma)script$/i
@@ -108,23 +109,33 @@ async function runModule(script: Script): Promise<void> {
   }
 }
 
+function parsePage(source: string, contentType: string): Script[] {
+  parsing = true
+  try {
+    noteMarkup(source)
+    const type = documentType(contentType)
+    if (type === 'text/html') dom.parseDocument(source)
+    else {
+      documents.xml = true
+      dom.parseXmlDocument(source, type)
+    }
+    documentState.kind = dom.documentInfo(documentId)
+    treeChanged()
+    roots()
+    parsed(wrap<Node>(documentId)!)
+    const scripts = [...dom.querySelectorAll(documentId, 'script')].map((id) => wrap<Script>(id)!)
+    for (const script of scripts) script[STARTED] = true
+    return scripts
+  } finally {
+    parsing = false
+  }
+}
+
 export async function loadPage(source: string, contentType = 'text/html'): Promise<void> {
   const old = strongIds().filter((id) => id !== documentId)
   if (old.length) detach(old)
   documentState.readyState = 'loading'
-  noteMarkup(source)
-  const type = documentType(contentType)
-  if (type === 'text/html') dom.parseDocument(source)
-  else {
-    documents.xml = true
-    dom.parseXmlDocument(source, type)
-  }
-  documentState.kind = dom.documentInfo(documentId)
-  treeChanged()
-  roots()
-  parsed(wrap<Node>(documentId)!)
-  const scripts = [...dom.querySelectorAll(documentId, 'script')].map((id) => wrap<Script>(id)!)
-  for (const script of scripts) script[STARTED] = true
+  const scripts = parsePage(source, contentType)
   for (const script of scripts) if (kind(script) === 'importmap') runImportMap(script)
   for (const script of scripts) {
     if (kind(script) !== 'classic') continue
@@ -145,7 +156,7 @@ export async function loadPage(source: string, contentType = 'text/html'): Promi
 lifecycle.connected.push((node: Wrapper) => {
   if (!(node instanceof HTMLScriptElement)) return
   const script = node as Script
-  if (script[STARTED] || documentState.readyState === 'loading') return
+  if (script[STARTED] || parsing) return
   const type = kind(script)
   if (!type) return
   if (!dom.hasAttribute(script[ID], 'src') && dom.textContent(script[ID]) === '') return
