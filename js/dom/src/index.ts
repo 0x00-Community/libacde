@@ -38,9 +38,10 @@ import { installWebgl, webglContexts, type WebglNative } from './webgl/index'
 import { installAudio } from './audio/index'
 import { NodeType } from './native'
 import { Animation, AnimationEffect, AnimationPlaybackEvent, AnimationTimeline, animate, animationsOf, DocumentTimeline, KeyframeEffect } from './dom/animation'
-import { CanvasContext2d, CanvasGradient, CanvasPattern, canvases, Path2D, TextMetrics } from './dom/canvas'
+import { CanvasContext2d, CanvasGradient, CanvasPattern, canvases, OffscreenContext2d, Path2D, TextMetrics, type CanvasElement } from './dom/canvas'
 import { ImageData } from './core/imagedata'
-import { bitmaps, ImageBitmap } from './dom/bitmap'
+import { bitmaps, ImageBitmap, OffscreenCanvas } from './dom/bitmap'
+import { useElementSurfaces } from './dom/canvas/element'
 import { VideoColorSpace, VideoFrame, videoFrames } from './dom/videoframe'
 import { CustomElementRegistry } from './dom/custom'
 import * as editing from './dom/editing'
@@ -197,6 +198,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   if (installed) throw new Error('acde-dom is installed in this context already')
   installCore(global, hostNative, { ...options, window: true })
   bindDom(domNative)
+  useElementSurfaces()
   domNative.setLoader((id, url, destination, cors, served, cached) => {
     if (served) return reportServed(url, destination, cached === true)
     loadResource(url, destination, cors, (bytes, opaque) => {
@@ -397,8 +399,18 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   return installed
 }
 
-function externalPixels(source: unknown): { width: number; height: number; rgba: Uint8Array } | null {
+type Pixels = { width: number; height: number; rgba: Uint8Array }
+
+function contextPixels(canvas: CanvasElement): Pixels | null {
+  const { width, height } = canvas
+  if (!width || !height || !canvases.has(canvas)) return null
+  const rgba = canvases.pixels(canvas, 0, 0, width, height)
+  return rgba && { width, height, rgba }
+}
+
+function externalPixels(source: unknown): Pixels | null {
   if (source instanceof ImageBitmap) return externalPixels(bitmaps.canvas(source))
+  if (source instanceof OffscreenCanvas) return contextPixels(source)
   if (source instanceof VideoFrame) return externalPixels(videoFrames.canvas(source))
   if (source instanceof ImageData) {
     return { width: source.width, height: source.height, rgba: new Uint8Array(source.data.buffer, source.data.byteOffset, source.data.byteLength) }
@@ -408,10 +420,7 @@ function externalPixels(source: unknown): { width: number; height: number; rgba:
     if (webgl !== undefined) return webgl
     const gpu = gpuContexts.pixels(source)
     if (gpu !== undefined) return gpu
-    const { width, height } = source
-    if (!width || !height || !canvases.has(source as never)) return null
-    const rgba = canvases.pixels(source as never, 0, 0, width, height)
-    return rgba && { width, height, rgba }
+    return contextPixels(source as never)
   }
   if (source instanceof media.HTMLImageElement) {
     const { naturalWidth: width, naturalHeight: height } = source as unknown as { naturalWidth: number; naturalHeight: number }
@@ -422,8 +431,7 @@ function externalPixels(source: unknown): { width: number; height: number; rgba:
     const context = canvas.getContext('2d') as CanvasContext2d | null
     if (!context) return null
     context.drawImage(source as never, 0, 0)
-    const rgba = canvases.pixels(canvas as never, 0, 0, width, height)
-    return rgba && { width, height, rgba }
+    return contextPixels(canvas as never)
   }
   return null
 }
@@ -504,6 +512,7 @@ function interfaces(): Record<string, unknown> {
     DOMRect, DOMRectReadOnly, DOMRectList, DOMPoint, DOMPointReadOnly, DOMMatrix, DOMMatrixReadOnly, DOMQuad,
     SVGMatrix: DOMMatrix, SVGPoint: DOMPoint, SVGRect: DOMRect,
     CanvasRenderingContext2D: CanvasContext2d, CanvasGradient, CanvasPattern, Path2D, ImageData, TextMetrics, ImageBitmap, VideoFrame, VideoColorSpace,
+    OffscreenCanvas, OffscreenCanvasRenderingContext2D: OffscreenContext2d,
     Animation, AnimationEffect, KeyframeEffect, AnimationTimeline, DocumentTimeline, AnimationPlaybackEvent,
     CustomElementRegistry, Location, History, Navigator, UserActivation, Screen, ScreenOrientation, VisualViewport, Storage, MediaQueryList, Clipboard,
     ClipboardItem, MediaDevices,

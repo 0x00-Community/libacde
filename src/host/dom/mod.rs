@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use crate::render::Dom;
 
 pub(crate) mod natives;
+pub(crate) mod offscreen;
 
 use crate::host::bind;
 use crate::host::binding::{Callback, Error, ErrorKind, Value};

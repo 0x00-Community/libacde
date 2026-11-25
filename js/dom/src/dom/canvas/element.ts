@@ -2,12 +2,14 @@ import { Blob } from '../../core/blob'
 import { base64, unbase64 } from '../../core/encoding'
 import { DOMException } from '../../core/exception'
 import { host } from '../../core/host'
+import { URL } from '../../core/url'
 import { contexts as gpuContexts, type GPUCanvasContext } from '../../gpu/index'
 import { webglContexts, type WebGLContextBase } from '../../webgl/index'
 import { ATTRIBUTE_CHANGED, setAttribute } from '../element'
-import { HTMLElement, register } from '../html'
+import { createHtml, HTMLElement, register } from '../html'
 import { dom, ID } from '../realm'
-import { canvases, type CanvasContext2d, type CanvasElement } from '../canvas'
+import { offscreen } from '../bitmap'
+import { CanvasContext2d, canvases, SURFACE, type CanvasElement, type Surface } from '../canvas'
 
 export class HTMLCanvasElement extends HTMLElement {
   get width(): number {
@@ -26,6 +28,10 @@ export class HTMLCanvasElement extends HTMLElement {
     setAttribute(this, 'height', String(Math.max(0, Math.trunc(Number(value)) || 0)))
   }
 
+  get [SURFACE](): Surface {
+    return { id: this[ID], native: dom }
+  }
+
   override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
     super[ATTRIBUTE_CHANGED](name, value)
     if (name === 'width' || name === 'height') {
@@ -37,7 +43,7 @@ export class HTMLCanvasElement extends HTMLElement {
   getContext(type: string, options?: unknown): CanvasContext2d | GPUCanvasContext | WebGLContextBase | null {
     const kind = String(type)
     const webgl = webglContexts.has(this)
-    if (kind === '2d') return gpuContexts.has(this) || webgl ? null : canvases.context(this as unknown as CanvasElement)
+    if (kind === '2d') return gpuContexts.has(this) || webgl ? null : canvases.context(this as unknown as CanvasElement, CanvasContext2d)
     if (kind === 'webgpu') return canvases.has(this as unknown as CanvasElement) || webgl ? null : gpuContexts.of(this, this[ID])
     if (kind === 'webgl' || kind === 'experimental-webgl' || kind === 'webgl2') {
       if (canvases.has(this as unknown as CanvasElement) || gpuContexts.has(this)) return null
@@ -83,3 +89,28 @@ export class HTMLCanvasElement extends HTMLElement {
   }
 }
 register(HTMLCanvasElement, 'canvas')
+
+export function useElementSurfaces(): void {
+  offscreen.surface = (width, height) => {
+    const canvas = createHtml('canvas') as unknown as HTMLCanvasElement
+    const resize = (w: number, h: number): void => {
+      canvas.width = w
+      canvas.height = h
+    }
+    resize(width, height)
+    return { ...canvas[SURFACE], resize }
+  }
+  offscreen.decode = async (blob) => {
+    const url = URL.createObjectURL(blob)
+    try {
+      const img = createHtml('img') as unknown as { src: string; decode(): Promise<void>; naturalWidth: number; naturalHeight: number }
+      img.src = url
+      await img.decode().catch(() => {
+        throw new DOMException('The source image could not be decoded', 'InvalidStateError')
+      })
+      return [img, img.naturalWidth, img.naturalHeight]
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  }
+}

@@ -22,25 +22,62 @@ export function transferList(options: unknown): unknown[] {
   return items
 }
 
+interface Transferable {
+  check(item: object): void
+  detach(item: object): void
+}
+
+const transferables = new Map<object, Transferable>()
+let moving: ReadonlySet<object> = new Set()
+
+export function transferable<T extends object>(cls: { prototype: T }, ways: { check(item: T): void; detach(item: T): void }): void {
+  transferables.set(cls.prototype, ways as Transferable)
+}
+
+export function inTransfer(item: object): boolean {
+  return moving.has(item)
+}
+
+function waysOf(item: unknown): Transferable | undefined {
+  return item !== null && typeof item === 'object' ? transferables.get(Object.getPrototypeOf(item)) : undefined
+}
+
+export function transferring(transfer: unknown[], send: (rest: unknown[]) => void): void {
+  const own = transfer.filter(waysOf) as object[]
+  own.forEach((item, i) => {
+    if (own.indexOf(item) !== i) throw new DOMException(`Value at index ${transfer.lastIndexOf(item)} is a duplicate of an earlier value.`, 'DataCloneError')
+    waysOf(item)!.check(item)
+  })
+  moving = new Set(own)
+  try {
+    send(transfer.filter((item) => !waysOf(item)))
+  } finally {
+    moving = new Set()
+  }
+  for (const item of own) waysOf(item)!.detach(item)
+}
+
 export function structuredClone<T>(value: T, options?: { transfer?: unknown }): T {
   if (arguments.length < 1) throw new TypeError("Failed to execute 'structuredClone' on 'Window': 1 argument required, but only 0 present.")
   const list = options?.transfer === undefined ? [] : Array.from(options.transfer as Iterable<unknown>)
   const buffers: ArrayBuffer[] = []
   for (const item of list) {
-    if (item instanceof MessagePort) continue
+    if (item instanceof MessagePort || waysOf(item)) continue
     if (!(item instanceof ArrayBuffer)) throw new DOMException('Value at index ' + list.indexOf(item) + ' does not have a transferable type.', 'DataCloneError')
     if (buffers.includes(item)) throw new DOMException('ArrayBuffer at index ' + list.indexOf(item) + ' is a duplicate of an earlier ArrayBuffer.', 'DataCloneError')
     if ((item as { detached?: boolean }).detached) throw new DOMException('An ArrayBuffer is detached and could not be cloned.', 'DataCloneError')
     buffers.push(item)
   }
-  let result: T
+  let result: T | undefined
   try {
-    result = host.deserialize(host.serialize(value)) as T
+    transferring(list, () => {
+      result = host.deserialize(host.serialize(value)) as T
+    })
   } catch (error) {
     throw cloneFailure(error)
   }
   for (const buffer of buffers) (buffer as ArrayBuffer & { transfer(): ArrayBuffer }).transfer()
-  return result
+  return result as T
 }
 
 const UNREADABLE = Symbol('unreadable')

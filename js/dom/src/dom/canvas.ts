@@ -6,17 +6,13 @@ import { parseFilter } from './canvas/filter'
 import { COMMANDS, Path2D } from './canvas/path'
 import { CommandWriter } from './canvas/writer'
 import { DOMMatrix } from './geometry'
-import type { Element } from './element'
-import { dom, ID } from './realm'
+import { canvasRealm, drawable, SURFACE, type CanvasElement, type Drawable } from './canvas/surface'
 
 export { Path2D }
 
 const finite = Number.isFinite
 
-export interface CanvasElement extends Element {
-  width: number
-  height: number
-}
+export { canvasSources, SURFACE, type CanvasElement, type CanvasNative, type Surface } from './canvas/surface'
 
 export class TextMetrics {
   readonly width: number
@@ -54,13 +50,6 @@ function aligned(m: ArrayLike<number> | undefined, s: { align: string, baseline:
   return [w, l - dx, r + dx, a - dy, d + dy, fa - dy, fd + dy]
 }
 
-export const canvasSources = {
-  present(_canvas: Element): void {},
-  resolve(image: unknown): unknown {
-    return image
-  },
-}
-
 const PAINT = Symbol('paint')
 
 interface GradientPaint {
@@ -93,7 +82,7 @@ const REPEATS = ['repeat', 'repeat-x', 'repeat-y', 'no-repeat']
 
 interface PatternPaint {
   version: number
-  readonly source: Element
+  readonly source: Drawable
   readonly repetition: number
   m: Matrix
 }
@@ -101,7 +90,7 @@ interface PatternPaint {
 export class CanvasPattern {
   readonly [PAINT]: PatternPaint
 
-  constructor(source: Element, repetition: number) {
+  constructor(source: Drawable, repetition: number) {
     this[PAINT] = { version: 0, source, repetition, m: [1, 0, 0, 1, 0, 0] }
   }
 
@@ -181,7 +170,7 @@ const Sub = {
   Save: 1, Restore: 2, SetTransform: 3, FillStyle: 4, StrokeStyle: 5, LineWidth: 6, Line: 7, Dash: 8, Alpha: 9, Composite: 10, Font: 11, Text: 12, Shadow: 13, Filter: 14, Spacing: 15,
   Smoothing: 16,
   BeginPath: 20, MoveTo: 21, LineTo: 22, Quadratic: 23, Bezier: 24, Arc: 25, ArcTo: 26, Ellipse: 27, Rect: 28, RoundRect: 29, ClosePath: 30, SvgPath: 31,
-  Fill: 40, Stroke: 41, Clip: 42, Rects: 43, DrawText: 44, DrawImage: 45, PutImageData: 46,
+  Fill: 40, Stroke: 41, Clip: 42, Rects: 43, DrawText: 44, DrawImage: 45, PutImageData: 46, Wipe: 47,
 } as const
 
 const CAPS = ['butt', 'round', 'square'], JOINS = ['miter', 'round', 'bevel']
@@ -192,11 +181,12 @@ const COMPOSITES = ['source-over', 'source-in', 'source-out', 'source-atop', 'de
   'lighter', 'copy', 'xor', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light',
   'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity']
 
-let takeCommands: (context: CanvasContext2d) => Uint8Array
-let hasCommands: (context: CanvasContext2d) => boolean
+let takeCommands: (context: Context2d) => Uint8Array
+let hasCommands: (context: Context2d) => boolean
+let wipeCommand: (context: Context2d) => void
 
-export class CanvasContext2d {
-  #state: State = CanvasContext2d.#initial()
+class Context2d {
+  #state: State = Context2d.#initial()
   #stack: State[] = []
   #sent: Sent = { dirty: ALL, fill: -1, stroke: -1 }
   #sentStack: Sent[] = []
@@ -210,6 +200,7 @@ export class CanvasContext2d {
   static {
     takeCommands = (context) => context.#out.take()
     hasCommands = (context) => context.#out.len > 0
+    wipeCommand = (context) => void context.#cmd().u8(Sub.Wipe)
   }
 
   static #initial(): State {
@@ -416,7 +407,7 @@ export class CanvasContext2d {
   reset(): void {
     this.#check()
     while (this.#stack.length) this.restore()
-    this.#state = CanvasContext2d.#initial()
+    this.#state = Context2d.#initial()
     this.#changed(ALL)
     this.#sync(M)
     this.#cmd().u8(Sub.Rects).u8(2).f32(0, 0, this.canvas.width, this.canvas.height)
@@ -537,22 +528,19 @@ export class CanvasContext2d {
   }
   measureText(text: string): TextMetrics {
     const sp = this.#state.spacing
-    return new TextMetrics(aligned(dom.measureText(this.canvas[ID], this.#state.font, String(text), sp.letter, sp.word, sp.units), this.#state))
+    const { id, native } = this.canvas[SURFACE]
+    return new TextMetrics(aligned(native.measureText(id, this.#state.font, String(text), sp.letter, sp.word, sp.units), this.#state))
   }
-  drawImage(source: Element, ...a: number[]): void {
+  drawImage(source: unknown, ...a: number[]): void {
     this.#check()
-    const image = canvasSources.resolve(source) as Element
-    const tag = (image as Element | null)?.localName
-    if (tag !== 'img' && tag !== 'canvas') return
-    const id = image[ID]
-    const iw = tag === 'canvas' ? (image as unknown as CanvasElement).width : (image as unknown as { naturalWidth: number }).naturalWidth || NaN
-    const ih = tag === 'canvas' ? (image as unknown as CanvasElement).height : (image as unknown as { naturalHeight: number }).naturalHeight || NaN
+    const image = drawable(source)
+    if (!image) return
+    const { width: iw, height: ih } = image
     const [sx, sy, sw, sh, dx, dy, dw, dh] =
       a.length >= 8 ? a : a.length >= 4 ? [0, 0, iw, ih, a[0]!, a[1]!, a[2]!, a[3]!] : [0, 0, iw, ih, a[0]!, a[1]!, iw, ih]
     if (![sx, sy, dx, dy].every(Number.isFinite)) return
-    if (tag === 'canvas') canvasSources.present(image)
     this.#sync(NEEDS_IMAGE)
-    this.#cmd().u8(Sub.DrawImage).u8(tag === 'img' ? 0 : 1).u32(id).f32(sx!, sy!, sw!, sh!, dx!, dy!, dw!, dh!)
+    this.#cmd().u8(Sub.DrawImage).u8(image.kind).u32(image.id).f32(sx!, sy!, sw!, sh!, dx!, dy!, dw!, dh!)
   }
 
   createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradient {
@@ -564,14 +552,14 @@ export class CanvasContext2d {
   createConicGradient(): CanvasGradient {
     return new CanvasGradient(1, [0, 0, 0, 0])
   }
-  createPattern(image: Element, repetition: string | null = 'repeat'): CanvasPattern | null {
-    const tag = image?.localName
-    if (tag !== 'img' && tag !== 'canvas') throw new TypeError('createPattern: an <img> or <canvas>')
+  createPattern(image: unknown, repetition: string | null = 'repeat'): CanvasPattern | null {
+    const source = drawable(image)
+    if (!source) throw new TypeError('createPattern: an <img>, a canvas or an ImageBitmap')
     const rep = repetition === null || repetition === '' ? 0 : REPEATS.indexOf(String(repetition))
     if (rep < 0) throw new DOMException(`createPattern repetition ${repetition}`, 'SyntaxError')
-    if (tag === 'canvas' && (!(image as unknown as CanvasElement).width || !(image as unknown as CanvasElement).height)) throw new DOMException('createPattern of an empty canvas', 'InvalidStateError')
-    if (tag === 'img' && !(image as unknown as { complete: boolean }).complete) return null
-    return new CanvasPattern(image, rep)
+    if (source.kind === 1 && (!source.width || !source.height)) throw new DOMException('createPattern of an empty canvas', 'InvalidStateError')
+    if (source.kind === 0 && !(image as { complete: boolean }).complete) return null
+    return new CanvasPattern(source, rep)
   }
   getImageData(sx: number, sy: number, sw: number, sh: number): ImageData {
     if (![sx, sy, sw, sh].every(Number.isFinite)) throw new TypeError('getImageData: non-finite argument')
@@ -617,7 +605,6 @@ export class CanvasContext2d {
   getContextAttributes(): { alpha: boolean; desynchronized: boolean } {
     return { alpha: true, desynchronized: false }
   }
-  drawFocusIfNeeded(): void {}
 
   #check(): void {
     const { width, height } = this.canvas
@@ -628,7 +615,7 @@ export class CanvasContext2d {
   resized(): void {
     this.#size = [this.canvas.width, this.canvas.height]
     if (!canvasFits(this.canvas)) tooLarge(this.canvas)
-    this.#state = CanvasContext2d.#initial()
+    this.#state = Context2d.#initial()
     this.#stack = []
     this.#sent = { dirty: ALL, fill: -1, stroke: -1 }
     this.#sentStack = []
@@ -700,7 +687,7 @@ export class CanvasContext2d {
   #paint(out: CommandWriter, style: Style): void {
     if (style instanceof CanvasPattern) {
       const { source, repetition, m } = style[PAINT]
-      return void out.u8(3).u8(source.localName === 'img' ? 0 : 1).u32(source[ID]).u8(repetition).f32(...m)
+      return void out.u8(3).u8(source.kind).u32(source.id).u8(repetition).f32(...m)
     }
     if (style instanceof CanvasGradient) {
       const { kind, coords, stops } = style[PAINT]
@@ -712,19 +699,28 @@ export class CanvasContext2d {
   }
 }
 
-class CanvasContexts {
-  readonly #contexts = new WeakMap<object, CanvasContext2d>()
-  readonly #dirty = new Set<CanvasContext2d>()
-  #writer: CanvasContext2d | null = null
+export class CanvasContext2d extends Context2d {
+  drawFocusIfNeeded(): void {}
+}
+tag(CanvasContext2d, 'CanvasRenderingContext2D')
 
-  context(canvas: CanvasElement): CanvasContext2d | null {
-    let context = this.#contexts.get(canvas)
-    if (context) return context
+export class OffscreenContext2d extends Context2d {}
+tag(OffscreenContext2d, 'OffscreenCanvasRenderingContext2D')
+
+class CanvasContexts {
+  readonly #contexts = new WeakMap<object, Context2d>()
+  readonly #dirty = new Set<Context2d>()
+  #writer: Context2d | null = null
+
+  context<T extends Context2d>(canvas: CanvasElement, Kind: new (canvas: CanvasElement) => T): T | null {
+    const known = this.#contexts.get(canvas)
+    if (known) return known as T
     if (!canvasFits(canvas)) {
       tooLarge(canvas)
       return null
     }
-    this.#contexts.set(canvas, (context = new CanvasContext2d(canvas)))
+    const context = new Kind(canvas)
+    this.#contexts.set(canvas, context)
     return context
   }
 
@@ -736,7 +732,7 @@ class CanvasContexts {
     this.#contexts.get(canvas)?.resized()
   }
 
-  writing(context: CanvasContext2d): void {
+  writing(context: Context2d): void {
     if (this.#writer !== context) {
       const last = this.#writer
       if (last && hasCommands(last)) this.#send(last)
@@ -745,9 +741,10 @@ class CanvasContexts {
     this.#dirty.add(context)
   }
 
-  #send(context: CanvasContext2d): void {
+  #send(context: Context2d): void {
     const bytes = takeCommands(context)
-    if (bytes.length) dom.canvas(context.canvas[ID], bytes)
+    const { id, native } = context.canvas[SURFACE]
+    if (bytes.length) native.canvas(id, bytes)
   }
 
   flush(): void {
@@ -759,19 +756,26 @@ class CanvasContexts {
 
   pixels(canvas: CanvasElement, sx: number, sy: number, sw: number, sh: number): Uint8Array | null {
     this.flush()
-    return dom.getImageData(canvas[ID], sx, sy, sw, sh)
+    const { id, native } = canvas[SURFACE]
+    return native.getImageData(id, sx, sy, sw, sh)
   }
 
   toDataURL(canvas: CanvasElement, type: string): string {
     this.flush()
-    return dom.toDataURL(canvas[ID], type)
+    const { id, native } = canvas[SURFACE]
+    return native.toDataURL(id, type)
+  }
+
+  wipe(canvas: CanvasElement): void {
+    const context = this.#contexts.get(canvas)
+    if (context) wipeCommand(context)
   }
 }
 
 export const canvases = new CanvasContexts()
 
 function canvasLimits(): [number, number] {
-  const [side = 0, area = 0] = dom.canvasLimits()
+  const [side = 0, area = 0] = Array.from(canvasRealm.limits())
   return [side, area]
 }
 

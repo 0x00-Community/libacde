@@ -2,7 +2,7 @@ import { DOMException } from '../core/exception'
 import { bitmaps, ImageBitmap } from '../dom/bitmap'
 import { VideoFrame, videoFrames } from '../dom/videoframe'
 import { ImageData } from '../core/imagedata'
-import { canvases } from '../dom/canvas'
+import { canvases, SURFACE } from '../dom/canvas'
 import { ID } from '../dom/realm'
 import { WEBGL1, WEBGL2 } from './constants'
 import type { WebGLContextBase } from './context'
@@ -64,7 +64,7 @@ export function webglSource(source: unknown): [number, number, number, Uint8Arra
   if (source instanceof ImageBitmap) {
     const canvas = bitmaps.canvas(source)
     if (!canvas) throw new DOMException('The image bitmap is closed', 'InvalidStateError')
-    return [bitmaps.premultiplied(source) ? 3 : 2, (canvas as unknown as Record<symbol, number>)[ID] ?? 0, 0, null]
+    return [bitmaps.premultiplied(source) ? 3 : 2, canvas[SURFACE].id, 0, null]
   }
   if (source instanceof ImageData) return [1, source.width, source.height, new Uint8Array(source.data.buffer, source.data.byteOffset, source.data.byteLength)]
   if (source instanceof VideoFrame) {

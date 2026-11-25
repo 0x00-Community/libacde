@@ -92,9 +92,16 @@
   `shadowBlur` 的范围仍限 4096² 像素, 更大时这次绘制的滤镜 / 阴影不画.
   画布本身不认文档: 命令流里的文字经 `canvas::Shaper` 排版, `drawImage` 和图案按种类与编号经 `canvas::Env::source` 找来源; 文档里的画布用 `tree.rs` 的
   `CanvasEnv` (文档的字体, 来源是文档里的 `<img>` 和 `<canvas>`).
-- `createImageBitmap` / `ImageBitmap` (acde-dom `dom/bitmap.ts`): 把 `<img>`、`Blob`、`ImageData`、canvas、`ImageBitmap` 画进一个不挂在文档上的
-  2D 画布, 支持裁剪矩形、`resizeWidth` / `resizeHeight`、`imageOrientation: 'flipY'`、`premultiplyAlpha` (WebGL 上传时按它, 不看
+- `createImageBitmap` / `ImageBitmap` (acde-dom `dom/bitmap.ts`): 把 `<img>`、`Blob`、`ImageData`、canvas、`OffscreenCanvas`、`ImageBitmap` 画进一个
+  `OffscreenCanvas`, 支持裁剪矩形、`resizeWidth` / `resizeHeight`、`imageOrientation: 'flipY'`、`premultiplyAlpha` (WebGL 上传时按它, 不看
   `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源报 `NotSupportedError`. 2D `drawImage` 和 WebGPU 外部拷贝收它.
+  `ImageBitmap` 可以克隆 (按像素), 也可以经 `postMessage` / `structuredClone` 转移 (照样按像素复制, 原来的随后关闭).
+- `OffscreenCanvas` (`dom/bitmap.ts`, 现在只有 2D, 别的种类 `getContext` 给 `null`): 页面和 Worker 用同一份 2D 上下文代码 (`dom/canvas.ts` 的
+  `Context2d`, 对外是 `CanvasRenderingContext2D` 和 `OffscreenCanvasRenderingContext2D`), 区别只在画布背后的「面」(`SURFACE`: 编号加原生接口).
+  页面上的面是一个不挂在文档上的 `<canvas>` (经文档那条路, 能 `drawImage` 页面上的图); Worker 里是 `offscreen` 原生表 (`src/host/dom/offscreen.rs`,
+  V8 和 j8 的 Worker 都装), 画布放在本线程的 `render::OffscreenCanvases` 里, 图片来源只有本线程的画布, 文字用起 Worker 时传进来的页面字体
+  (blitz `CanvasTextShaper`, 共用页面文档的 `FontContext`). `transferToImageBitmap` 复制一份再清空 (命令 47); `convertToBlob` 经 `toDataURL`.
+  没有上下文的 `OffscreenCanvas` 可以转移给 Worker (只带宽高); Worker 里 `createImageBitmap` 还不能解码 `Blob`.
 - 选项 `default_lang` (默认 zh-Hans)、`dark` (事后用 `set_dark` 改, 都只改
   viewport, 媒体查询和 `matchMedia` 跟着变). 页面能用的偏好类媒体查询: `prefers-color-scheme` (`dark` / `set_dark`)、`prefers-reduced-transparency`
   (`set_glass` 的减少透明度, 见 `docs/agents/dev/build-run.md` 的玻璃通透度)、`prefers-reduced-motion` (acss 现在恒为 `no-preference`, 还没接系统的值). 系统颜色 `AccentColor` / `AccentColorText` 跟 `set_accent` (`Option<[u8; 3]>`, 见 `docs/agents/dev/build-run.md` 的强调色). `semantics(root, limit, offscreen, invisible)`: offscreen 时不按可见范围剪, invisible 见 `docs/agents/web/inspect.md`「看和操作桌面」. `<iframe>` 不由 blitz 加载

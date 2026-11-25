@@ -1,52 +1,170 @@
 import { Blob } from '../core/blob'
+import { serializable } from '../core/clone'
+import { unbase64 } from '../core/encoding'
+import { defineHandlers, EventTarget } from '../core/event'
 import { DOMException } from '../core/exception'
 import { tag } from '../core/host'
-import { URL } from '../core/url'
 import { ImageData } from '../core/imagedata'
-import { canvasSources } from './canvas'
-import { createHtml } from './html'
+import { inTransfer, transferable } from '../core/message'
+import { canvases, canvasSources, OffscreenContext2d, SURFACE, type CanvasNative, type Surface } from './canvas'
+import { canvasRealm } from './canvas/surface'
 
 const TOKEN = Symbol('token')
 
-interface Canvas {
-  width: number
-  height: number
-  readonly localName: string
-  getContext(kind: '2d'): Context2d | null
+export interface OwnSurface extends Surface {
+  resize(width: number, height: number): void
 }
 
-interface Context2d {
-  translate(x: number, y: number): void
-  scale(x: number, y: number): void
-  drawImage(image: unknown, ...a: number[]): void
-  putImageData(image: ImageData, x: number, y: number): void
+export const offscreen = {
+  surface(_width: number, _height: number): OwnSurface {
+    throw new DOMException('OffscreenCanvas is not available here', 'NotSupportedError')
+  },
+  async decode(_blob: Blob): Promise<[unknown, number, number]> {
+    throw new DOMException('The source image could not be decoded', 'InvalidStateError')
+  },
 }
+
+export interface OffscreenNative extends CanvasNative {
+  resize(id: number, width: number, height: number): void
+  release(id: number): void
+  parseColor(text: string): ArrayLike<number> | null
+  canvasLimits(): ArrayLike<number>
+}
+
+export function useOffscreenNative(native: OffscreenNative): void {
+  canvasRealm.parseColor = (text) => native.parseColor(text)
+  canvasRealm.limits = () => native.canvasLimits()
+  let next = 0
+  const released = new FinalizationRegistry<number>((id) => native.release(id))
+  offscreen.surface = (width, height) => {
+    const id = next++
+    native.resize(id, width, height)
+    const surface = { id, native, resize: (w: number, h: number) => native.resize(id, w, h) }
+    released.register(surface, id)
+    return surface
+  }
+}
+
+function dimension(value: unknown): number {
+  const n = Math.trunc(Number(value))
+  if (!Number.isFinite(n) || n < 0 || n > Number.MAX_SAFE_INTEGER) {
+    throw new TypeError(`The size ${String(value)} is outside the range of an unsigned long long.`)
+  }
+  return n
+}
+
+export class OffscreenCanvas extends EventTarget {
+  #width: number
+  #height: number
+  #surface: OwnSurface | null
+  #context: OffscreenContext2d | null = null
+
+  constructor(width: number, height: number) {
+    super()
+    this.#width = dimension(width)
+    this.#height = dimension(height)
+    this.#surface = offscreen.surface(this.#width, this.#height)
+  }
+
+  get [SURFACE](): Surface {
+    return this.#live()
+  }
+
+  get width(): number {
+    return this.#width
+  }
+  set width(value: number) {
+    this.#width = dimension(value)
+    this.#resized()
+  }
+
+  get height(): number {
+    return this.#height
+  }
+  set height(value: number) {
+    this.#height = dimension(value)
+    this.#resized()
+  }
+
+  getContext(type: string, _options?: unknown): OffscreenContext2d | null {
+    const kind = String(type)
+    if (!['2d', 'bitmaprenderer', 'webgl', 'webgl2', 'webgpu'].includes(kind)) throw new TypeError(`'${kind}' is not a valid offscreen rendering context type`)
+    this.#live()
+    if (kind !== '2d') return null
+    if (!this.#context) this.#context = canvases.context(this, OffscreenContext2d)
+    return this.#context
+  }
+
+  transferToImageBitmap(): ImageBitmap {
+    this.#live()
+    if (!this.#context) throw new DOMException('The OffscreenCanvas has no rendering context', 'InvalidStateError')
+    const bitmap = copyOf(this, [0, 0, this.#width, this.#height])
+    canvases.wipe(this)
+    return bitmap
+  }
+
+  async convertToBlob(options: { type?: string; quality?: number } = {}): Promise<Blob> {
+    this.#live()
+    if (!this.#width || !this.#height) throw new DOMException('The OffscreenCanvas has no pixels', 'IndexSizeError')
+    const url = canvases.toDataURL(this, String(options.type ?? 'image/png'))
+    const mime = /^data:([^;,]*)/.exec(url)?.[1] || 'image/png'
+    const bytes = unbase64(url.slice(url.indexOf(',') + 1))
+    if (!bytes) throw new DOMException('The OffscreenCanvas could not be encoded', 'EncodingError')
+    return new Blob([bytes], { type: mime })
+  }
+
+  #live(): OwnSurface {
+    if (!this.#surface) throw new DOMException('The OffscreenCanvas has been transferred', 'InvalidStateError')
+    return this.#surface
+  }
+
+  #resized(): void {
+    this.#live().resize(this.#width, this.#height)
+    canvases.resized(this)
+  }
+
+  static {
+    const write = (canvas: OffscreenCanvas): unknown[] => {
+      if (!inTransfer(canvas)) throw new DOMException('An OffscreenCanvas could not be cloned because it was not transferred.', 'DataCloneError')
+      return [canvas.#width, canvas.#height]
+    }
+    serializable(OffscreenCanvas, 'OffscreenCanvas', write, ([width, height]) => new OffscreenCanvas(width as number, height as number))
+    transferable(OffscreenCanvas, {
+      check(canvas) {
+        if (!canvas.#surface) throw new DOMException('An OffscreenCanvas could not be transferred because it was detached.', 'DataCloneError')
+        if (canvas.#context) throw new DOMException('An OffscreenCanvas could not be transferred because it had a rendering context.', 'InvalidStateError')
+      },
+      detach(canvas) {
+        canvas.#surface = null
+        canvas.#width = canvas.#height = 0
+      },
+    })
+  }
+}
+defineHandlers(OffscreenCanvas.prototype, ['contextlost', 'contextrestored'])
+tag(OffscreenCanvas)
 
 export const bitmaps = {} as {
-  canvas(bitmap: ImageBitmap): Canvas | null
+  canvas(bitmap: ImageBitmap): OffscreenCanvas | null
   premultiplied(bitmap: ImageBitmap): boolean
 }
 
 export class ImageBitmap {
-  #canvas: Canvas | null
-  #width: number
-  #height: number
+  #canvas: OffscreenCanvas | null
   readonly #premultiplied: boolean
 
-  constructor(token: symbol, canvas: Canvas, premultiplied: boolean) {
+  constructor(token: symbol, canvas: OffscreenCanvas, premultiplied: boolean) {
     if (token !== TOKEN) throw new TypeError('Illegal constructor')
     this.#canvas = canvas
-    this.#width = canvas.width
-    this.#height = canvas.height
     this.#premultiplied = premultiplied
   }
 
   get width(): number {
-    return this.#canvas ? this.#width : 0
+    return this.#canvas?.width ?? 0
   }
 
   get height(): number {
-    return this.#canvas ? this.#height : 0
+    return this.#canvas?.height ?? 0
   }
 
   close(): void {
@@ -56,9 +174,49 @@ export class ImageBitmap {
   static {
     bitmaps.canvas = (b) => b.#canvas
     bitmaps.premultiplied = (b) => b.#premultiplied
+    const open = (b: ImageBitmap): OffscreenCanvas => {
+      if (!b.#canvas) throw new DOMException('An ImageBitmap could not be cloned because it was closed.', 'DataCloneError')
+      return b.#canvas
+    }
+    const write = (b: ImageBitmap): unknown[] => {
+      const { width, height } = open(b)
+      return [width, height, canvases.pixels(open(b), 0, 0, width, height), b.#premultiplied]
+    }
+    const revive = ([width, height, rgba, premultiplied]: readonly unknown[]): ImageBitmap => {
+      const canvas = new OffscreenCanvas(width as number, height as number)
+      const pixels = rgba as Uint8Array
+      const data = new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length)
+      context2d(canvas).putImageData(new ImageData(data, canvas.width, canvas.height), 0, 0)
+      return new ImageBitmap(TOKEN, canvas, premultiplied as boolean)
+    }
+    serializable(ImageBitmap, 'ImageBitmap', write, revive)
+    transferable(ImageBitmap, { check: open, detach: (b) => b.close() })
   }
 }
 tag(ImageBitmap)
+
+function context2d(canvas: OffscreenCanvas): OffscreenContext2d {
+  const context = canvas.getContext('2d')
+  if (!context) throw new DOMException(`A ${canvas.width}x${canvas.height} bitmap is larger than a canvas can be`, 'InvalidStateError')
+  return context
+}
+
+interface Copy {
+  readonly flip?: boolean
+  readonly size?: readonly [number, number]
+  readonly premultiplied?: boolean
+}
+
+function copyOf(image: unknown, [x, y, w, h]: readonly number[], { flip = false, size = [w!, h!], premultiplied = false }: Copy = {}): ImageBitmap {
+  const canvas = new OffscreenCanvas(Math.max(1, size[0]), Math.max(1, size[1]))
+  const context = context2d(canvas)
+  if (flip) {
+    context.translate(0, canvas.height)
+    context.scale(1, -1)
+  }
+  context.drawImage(image, x!, y!, w!, h!, 0, 0, canvas.width, canvas.height)
+  return new ImageBitmap(TOKEN, canvas, premultiplied)
+}
 
 interface Options {
   imageOrientation?: string
@@ -69,6 +227,11 @@ interface Options {
   resizeQuality?: string
 }
 
+interface Sized {
+  readonly width: number
+  readonly height: number
+}
+
 async function drawable(source: unknown): Promise<[unknown, number, number]> {
   if (source instanceof ImageBitmap) {
     const canvas = bitmaps.canvas(source)
@@ -76,27 +239,11 @@ async function drawable(source: unknown): Promise<[unknown, number, number]> {
     return [canvas, canvas.width, canvas.height]
   }
   if (source instanceof ImageData) {
-    const canvas = createHtml('canvas') as unknown as Canvas
-    canvas.width = source.width
-    canvas.height = source.height
-    const context = canvas.getContext('2d')
-    if (!context) throw new DOMException('createImageBitmap: the image is larger than a canvas can be', 'InvalidStateError')
-    context.putImageData(source, 0, 0)
+    const canvas = new OffscreenCanvas(source.width, source.height)
+    context2d(canvas).putImageData(source, 0, 0)
     return [canvas, source.width, source.height]
   }
-  if (source instanceof Blob) {
-    const url = URL.createObjectURL(source)
-    try {
-      const img = createHtml('img') as unknown as { src: string; decode(): Promise<void>; naturalWidth: number; naturalHeight: number }
-      img.src = url
-      await img.decode().catch(() => {
-        throw new DOMException('The source image could not be decoded', 'InvalidStateError')
-      })
-      return [img, img.naturalWidth, img.naturalHeight]
-    } finally {
-      URL.revokeObjectURL(url)
-    }
-  }
+  if (source instanceof Blob) return offscreen.decode(source)
   const local = (source as { localName?: string } | null)?.localName
   if (local === 'img') {
     const img = source as { complete: boolean; decode(): Promise<void>; naturalWidth: number; naturalHeight: number }
@@ -104,10 +251,10 @@ async function drawable(source: unknown): Promise<[unknown, number, number]> {
     if (!img.naturalWidth || !img.naturalHeight) throw new DOMException('The source image is not decoded', 'InvalidStateError')
     return [source, img.naturalWidth, img.naturalHeight]
   }
-  if (local === 'canvas') {
-    const canvas = source as Canvas
-    if (!canvas.width || !canvas.height) throw new DOMException('The source canvas is empty', 'InvalidStateError')
-    return [source, canvas.width, canvas.height]
+  if (local === 'canvas' || source instanceof OffscreenCanvas) {
+    const { width, height } = source as Sized
+    if (!width || !height) throw new DOMException('The source canvas is empty', 'InvalidStateError')
+    return [source, width, height]
   }
   if (local === 'video') throw new DOMException('createImageBitmap of a <video> is not supported', 'NotSupportedError')
   // other sources that stand for a canvas (a VideoFrame)
@@ -124,20 +271,10 @@ export async function createImageBitmap(source: unknown, ...args: unknown[]): Pr
   if (options.resizeWidth === 0 || options.resizeHeight === 0) throw new DOMException('createImageBitmap: a resize size is 0', 'InvalidStateError')
   const [image, width, height] = await drawable(source)
   const rect = cropped ? [sw! < 0 ? sx! + sw! : sx!, sh! < 0 ? sy! + sh! : sy!, Math.abs(sw!), Math.abs(sh!)] : [0, 0, width, height]
-  const [x, y, w, h] = rect as [number, number, number, number]
+  const [, , w, h] = rect as [number, number, number, number]
   const outW = Math.round(options.resizeWidth ?? (options.resizeHeight ? (w * options.resizeHeight) / h : w))
   const outH = Math.round(options.resizeHeight ?? (options.resizeWidth ? (h * options.resizeWidth) / w : h))
-  const canvas = createHtml('canvas') as unknown as Canvas
-  canvas.width = Math.max(1, outW)
-  canvas.height = Math.max(1, outH)
-  const context = canvas.getContext('2d')
-  if (!context) throw new DOMException('createImageBitmap: the bitmap is larger than a canvas can be', 'InvalidStateError')
-  if (options.imageOrientation === 'flipY') {
-    context.translate(0, canvas.height)
-    context.scale(1, -1)
-  }
-  context.drawImage(image, x, y, w, h, 0, 0, canvas.width, canvas.height)
-  return new ImageBitmap(TOKEN, canvas, options.premultiplyAlpha === 'premultiply')
+  return copyOf(image, rect, { flip: options.imageOrientation === 'flipY', size: [outW, outH], premultiplied: options.premultiplyAlpha === 'premultiply' })
 }
 
 canvasSources.resolve = (image) => (image instanceof ImageBitmap ? (bitmaps.canvas(image) as unknown) : image)

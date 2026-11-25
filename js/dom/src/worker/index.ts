@@ -6,7 +6,7 @@ import { DOMException } from '../core/exception'
 import { globals, host, illegal, KEY, setReport, tag } from '../core/host'
 import { unserializable } from '../core/clone'
 import { ImageData } from '../core/imagedata'
-import { cloneFailure, MessagePort, transferList } from '../core/message'
+import { cloneFailure, MessagePort, transferList, transferring } from '../core/message'
 import { fetch, moduleSource, net, Request, Response, route, unreachable } from '../core/net'
 import { EventSource } from '../core/net/eventsource'
 import { Headers } from '../core/net/headers'
@@ -27,7 +27,12 @@ import {
   WritableStreamDefaultWriter,
 } from '../core/streams'
 import { objectUrlOrigin, URL } from '../core/url'
+import { createImageBitmap, ImageBitmap, OffscreenCanvas, useOffscreenNative, type OffscreenNative } from '../dom/bitmap'
+import { CanvasGradient, CanvasPattern, OffscreenContext2d, Path2D, TextMetrics } from '../dom/canvas'
+import { DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, DOMQuad, DOMRect, DOMRectReadOnly } from '../dom/geometry'
 import type { WorkerEnv } from '../core/worker'
+
+export type { OffscreenNative }
 
 export interface WorkerSideNative {
   post(message: unknown, transfer: unknown[]): void
@@ -147,8 +152,10 @@ export function installWorkerScope(
   hostNative: HostNative,
   worker: WorkerSideNative,
   backend: Omit<BackendTransport, 'port'> | undefined,
+  offscreen: OffscreenNative,
 ): WorkerScope {
   installCore(global, hostNative)
+  useOffscreenNative(offscreen)
   Object.setPrototypeOf(global, DedicatedWorkerGlobalScope.prototype)
   let env: ScopeEnv | null = null
   let workerLocation: WorkerLocation | null = null
@@ -169,6 +176,8 @@ export function installWorkerScope(
     ReadableStream, ReadableStreamDefaultReader, ReadableStreamDefaultController, WritableStream, WritableStreamDefaultWriter,
     WritableStreamDefaultController, TransformStream, TransformStreamDefaultController, TextDecoderStream, TextEncoderStream,
     CompressionStream, DecompressionStream, ImageData,
+    OffscreenCanvas, OffscreenCanvasRenderingContext2D: OffscreenContext2d, ImageBitmap, createImageBitmap, CanvasGradient, CanvasPattern, Path2D, TextMetrics,
+    DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, DOMQuad, DOMRect, DOMRectReadOnly,
     postMessage(message: unknown, options?: unknown): void {
       if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present.")
       const transfer = transferList(options)
@@ -176,7 +185,7 @@ export function installWorkerScope(
         throw new DOMException("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': transferring a MessagePort is not supported yet.", 'DataCloneError')
       }
       try {
-        worker.post(message, transfer)
+        transferring(transfer, (rest) => worker.post(message, rest))
       } catch (error) {
         throw cloneFailure(error)
       }

@@ -1,0 +1,51 @@
+import { dom, ID } from '../realm'
+
+export const canvasRealm = {
+  parseColor: (text: string): ArrayLike<number> | null => dom.parseColor(text),
+  limits: (): ArrayLike<number> => dom.canvasLimits(),
+}
+
+export const canvasSources = {
+  present(_canvas: CanvasElement): void {},
+  resolve(image: unknown): unknown {
+    return image
+  },
+}
+
+export interface CanvasNative {
+  canvas(id: number, commands: Uint8Array): void
+  measureText(id: number, font: string, text: string, letterSpacing: number, wordSpacing: number, spacingUnits: number): ArrayLike<number>
+  toDataURL(id: number, type: string): string
+  getImageData(id: number, x: number, y: number, width: number, height: number): Uint8Array | null
+}
+
+export interface Surface {
+  readonly id: number
+  readonly native: CanvasNative
+}
+
+export const SURFACE = Symbol('surface')
+
+export interface CanvasElement {
+  width: number
+  height: number
+  readonly [SURFACE]: Surface
+}
+
+export interface Drawable {
+  readonly kind: 0 | 1
+  readonly id: number
+  readonly width: number
+  readonly height: number
+}
+
+export function drawable(source: unknown): Drawable | null {
+  const image = canvasSources.resolve(source) as { localName?: string, [ID]?: number, naturalWidth?: number, naturalHeight?: number } | null
+  if (image && typeof image === 'object' && SURFACE in image) {
+    const canvas = image as unknown as CanvasElement
+    canvasSources.present(canvas)
+    return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height }
+  }
+  if (image?.localName !== 'img') return null
+  return { kind: 0, id: image[ID]!, width: image.naturalWidth || NaN, height: image.naturalHeight || NaN }
+}

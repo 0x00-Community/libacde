@@ -9,7 +9,10 @@ use crate::render::error::Result;
 use crate::render::gpu;
 
 mod commands;
+mod offscreen;
 mod path;
+
+pub use offscreen::OffscreenCanvases;
 
 const MAX_COMMANDS: usize = 20_000;
 pub(crate) const MAX_AREA: u64 = 1 << 28;
@@ -49,6 +52,13 @@ pub(crate) trait Shaper {
 impl Shaper for BaseDocument {
     fn shape(&mut self, text: &str, font: &Font, letter: f32, word: f32) -> TextLayout {
         self.layout_canvas_text(text, &font.family, font.size, font.weight, font.italic, letter, word)
+    }
+}
+
+impl Shaper for blitz_dom::CanvasTextShaper {
+    fn shape(&mut self, text: &str, font: &Font, letter: f32, word: f32) -> TextLayout {
+        let (family, size, weight, italic) = (font.family.as_str(), font.size, font.weight, font.italic);
+        self.layout(text, &blitz_dom::CanvasFont { family, size, weight, italic, letter_spacing: letter, word_spacing: word })
     }
 }
 
@@ -463,10 +473,17 @@ impl Canvas {
         if x1 > x0 && y1 > y0 {
             gpu::write(&image, data, (w, h), [x0 as u32, y0 as u32], [(x0 + dx) as u32, (y0 + dy) as u32, (x1 - x0) as u32, (y1 - y0) as u32]);
         }
-        self.restart(image);
+        self.restart(Some(image));
     }
 
-    pub(crate) fn image_data(&self, area: Rect) -> Vec<u8> {
+    pub(crate) fn read(&self, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>> {
+        if ![x, y, width, height].iter().all(|v| v.is_finite()) || (width * height).abs() > MAX_AREA as f64 {
+            return Err(crate::render::error::Error::new("IndexSizeError: getImageData: bad rectangle"));
+        }
+        Ok(self.image_data(Rect::new(x, y, x + width, y + height)))
+    }
+
+    fn image_data(&self, area: Rect) -> Vec<u8> {
         let area = area.abs().round();
         let (w, h) = (area.width() as usize, area.height() as usize);
         let mut out = vec![0u8; w * h * 4];
@@ -587,18 +604,23 @@ impl Canvas {
 
     fn flatten(&mut self) {
         if let Some(image) = self.render() {
-            self.restart(image);
+            self.restart(Some(image));
         }
     }
 
-    fn restart(&mut self, image: Arc<GpuImage>) {
+    fn restart(&mut self, image: Option<Arc<GpuImage>>) {
         let mut scene = Scene::new();
-        scene.draw_image(image.brush().as_ref(), Affine::IDENTITY);
+        if let Some(image) = &image {
+            scene.draw_image(image.brush().as_ref(), Affine::IDENTITY);
+        }
         for (path, rule) in &self.state.clips {
             scene.push_clip_layer(*rule, Affine::IDENTITY, path);
         }
         self.scene = Arc::new(scene);
-        self.bitmap = if self.state.clips.is_empty() { std::cell::OnceCell::from(Some(image)) } else { Default::default() };
+        self.bitmap = match image {
+            Some(image) if self.state.clips.is_empty() => std::cell::OnceCell::from(Some(image)),
+            _ => Default::default(),
+        };
     }
 
     fn extents(line: &blitz_dom::parley::Line<blitz_dom::node::TextBrush>) -> (f64, f64) {

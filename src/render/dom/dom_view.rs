@@ -450,18 +450,16 @@ impl Dom {
         self.on(id, |e, _| Canvas::measure(&mut e.doc, font, text, spacing))
     }
 
+    pub(crate) fn font_context(&self) -> Option<std::sync::Arc<std::sync::Mutex<blitz_dom::FontContext>>> {
+        self.read(|e| Ok(e.doc.font_context())).ok()
+    }
+
     pub fn to_data_url(&self, id: u32, _type: &str) -> Result<String> {
         self.on(id, |e, node| e.with_canvas(id, node, |c| c.data_url().unwrap_or_else(|| "data:,".into())))
     }
 
     pub fn get_image_data(&self, id: u32, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>> {
-        self.on(id, |e, node| {
-            if ![x, y, width, height].iter().all(|v| v.is_finite()) || (width * height).abs() > crate::render::canvas::MAX_AREA as f64 {
-                return Err(fail("IndexSizeError", "getImageData: bad rectangle"));
-            }
-            Ok(e.with_canvas(id, node, |c| c.image_data(kurbo::Rect::new(x, y, x + width, y + height))))
-        })
-        .flatten()
+        self.on(id, |e, node| e.with_canvas(id, node, |c| c.read(x, y, width, height))).flatten()
     }
 
     pub fn capture(&self, id: u32, scale: f64) -> Result<Option<Capture>> {

@@ -70,6 +70,7 @@ struct Start {
     events: Callback,
     done: Post,
     resources: Vec<crate::render::Resource>,
+    fonts: Option<crate::host::dom::offscreen::Fonts>,
     backend: crate::host::backend::Config,
     threads: Option<Arc<crate::host::web::Threads>>,
     heap: Option<Arc<AtomicUsize>>,
@@ -166,6 +167,7 @@ fn start_waiting() {
             events,
             done: super::tasks::post(),
             resources: crate::host::dom::resources(),
+            fonts: crate::host::dom::offscreen::fonts(),
             backend: crate::host::backend::config(),
             threads: super::spawn::threads(),
             heap: PAGE.with(|p| p.borrow().heap.clone()),
@@ -269,6 +271,15 @@ fn install_object<'s>(a: &mut Scope<'s, '_>, name: &str, table: &'static crate::
     }
 }
 
+fn install_table(a: &mut Scope<'_, '_>, name: &str, table: &'static crate::host::binding::Table) {
+    let natives = j8::Glue::natives(a);
+    let object = a.object();
+    if super::dom::install(a, object, table).and_then(|()| a.set_named(natives.into(), name, object.into())).is_err() {
+        _ = a.take_exception();
+        log::error!("j8: the worker's {name} natives could not be installed");
+    }
+}
+
 pub(super) fn install(a: &mut Scope<'_, '_>, heap_mb: Option<usize>) {
     PAGE.with(|p| p.borrow_mut().heap = heap_mb.map(HeapShare::budget));
     install_object(a, "workers", PAGE_SIDE, post_in);
@@ -309,7 +320,7 @@ impl Start {
     }
 
     fn work(self) -> Result<(), String> {
-        let Start { id, name, mailbox, stop, events, done: _, resources, backend, threads: _, heap } = self;
+        let Start { id, name, mailbox, stop, events, done: _, resources, fonts, backend, threads: _, heap } = self;
         if stop.stopping() {
             return Ok(());
         }
@@ -335,14 +346,9 @@ impl Start {
                 super::modules::adopt(sources);
                 crate::host::dom::adopt_resources(resources);
                 crate::host::backend::adopt(backend);
-                let natives = j8::Glue::natives(a);
-                let object = a.object();
-                let installed =
-                    super::dom::install(a, object, crate::host::backend::BACKEND).and_then(|()| a.set_named(natives.into(), "backend", object.into()));
-                if installed.is_err() {
-                    _ = a.take_exception();
-                    log::error!("j8: the worker's backend natives could not be installed");
-                }
+                crate::host::dom::offscreen::adopt(fonts);
+                install_table(a, "backend", crate::host::backend::BACKEND);
+                install_table(a, "offscreen", crate::host::dom::offscreen::OFFSCREEN_CANVAS);
                 install_object(a, "worker", WORKER_SIDE, post_out);
                 Inbox::adopt(&inside.mailbox);
                 INSIDE.with(|i| *i.borrow_mut() = Some(inside));
@@ -359,6 +365,7 @@ impl Start {
                 super::tasks::clear();
                 super::modules::clear();
                 crate::host::backend::clear();
+                crate::host::dom::offscreen::clear();
                 crate::host::dom::adopt_resources(Vec::new());
                 crate::host::rt::name_page(None);
             });

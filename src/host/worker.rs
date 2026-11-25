@@ -264,6 +264,7 @@ fn start_waiting() {
             heap: heap_budget(),
             threads: crate::host::web::worker_threads(),
             resources: crate::host::dom::resources(),
+            fonts: crate::host::dom::offscreen::fonts(),
             backend: crate::host::backend::config(),
             platform: rt::current().platform(),
         };
@@ -367,6 +368,7 @@ struct Start {
     heap: Option<Arc<AtomicUsize>>,
     threads: Option<Arc<crate::host::web::Threads>>,
     resources: Vec<crate::render::Resource>,
+    fonts: Option<crate::host::dom::offscreen::Fonts>,
     backend: crate::host::backend::Config,
     platform: crate::host::platform::Shared,
 }
@@ -404,7 +406,7 @@ impl Start {
     }
 
     fn work(self) {
-        let Start { id, name, page, tx, rx, stop, in_flight, heap, threads: _, resources, backend, platform } = self;
+        let Start { id, name, page, tx, rx, stop, in_flight, heap, threads: _, resources, fonts, backend, platform } = self;
         if stop.stopping.load(Ordering::SeqCst) {
             return;
         }
@@ -437,6 +439,7 @@ impl Start {
         };
         crate::host::modules::set_loader(std::rc::Rc::new(crate::host::dom::WebLoader));
         crate::host::dom::adopt_resources(resources);
+        crate::host::dom::offscreen::adopt(fonts);
         SELF.with(|s| *s.borrow_mut() = Some(Inside { id, page: page.clone(), stopping: stop.stopping.clone(), in_flight, on_event: None, early: Vec::new() }));
         runtime.task(|scope| {
             let natives = v8::Object::new(scope);
@@ -451,6 +454,9 @@ impl Start {
                 "error" => error_out,
             );
             bind::set(scope, natives, "worker", worker.into());
+            let offscreen = v8::Object::new(scope);
+            crate::host::binding::v8::install(scope, offscreen, crate::host::dom::offscreen::OFFSCREEN_CANVAS);
+            bind::set(scope, natives, "offscreen", offscreen.into());
             crate::host::sys::boot_module(scope, crate::host::bundle::WORKER_URL, natives.into());
         });
         runtime.lp.keep_alive(true);
@@ -464,6 +470,7 @@ impl Start {
         SELF.with(|s| s.borrow_mut().take());
         crate::host::backend::clear();
         crate::host::offload::clear();
+        crate::host::dom::offscreen::clear();
         crate::host::host::clear();
         bind::clear_promises();
         drop(runtime);

@@ -2,7 +2,7 @@ import { defineHandlers, ErrorEvent, Event, EventTarget, fire, MessageEvent } fr
 import { backendPort } from './backend'
 import { DOMException } from './exception'
 import { G, host, report, tag } from './host'
-import { cloneFailure, MessagePort, transferList } from './message'
+import { cloneFailure, MessagePort, transferList, transferring } from './message'
 import { moduleSource, net, scriptSource } from './net'
 import { URL } from './url'
 
@@ -105,7 +105,7 @@ export class Worker extends EventTarget {
     }
     if (this.#terminated) return
     try {
-      native!.post(this.#id, message, transfer)
+      transferring(transfer, (rest) => native!.post(this.#id, message, rest))
     } catch (error) {
       throw cloneFailure(error)
     }

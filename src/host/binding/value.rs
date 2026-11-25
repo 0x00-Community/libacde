@@ -128,6 +128,13 @@ impl From<Floats> for Value {
     }
 }
 
+impl From<crate::render::TextMetrics> for Value {
+    fn from(m: crate::render::TextMetrics) -> Self {
+        let parts = [m.actual_bounding_box_left, m.actual_bounding_box_right, m.actual_bounding_box_ascent, m.actual_bounding_box_descent];
+        Floats([m.width].into_iter().chain(parts).chain([m.font_bounding_box_ascent, m.font_bounding_box_descent]).collect()).into()
+    }
+}
+
 impl From<(crate::render::NodeType, crate::render::Ns, bool, String)> for Value {
     fn from((kind, ns, flag, name): (crate::render::NodeType, crate::render::Ns, bool, String)) -> Self {
         Self::Array(vec![(kind as i32).into(), (ns as i32).into(), flag.into(), name.into()])

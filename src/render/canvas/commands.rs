@@ -265,6 +265,7 @@ impl Canvas {
                     let data = r.take(width as usize * height as usize * 4)?;
                     self.put_image_data(data, (width, height), Point::new(dx, dy), Rect::new(x, y, x + w, y + h));
                 }
+                47 => self.restart(None),
                 op => return Err(Error::new(format!("canvas: unknown command {op}"))),
             }
         }

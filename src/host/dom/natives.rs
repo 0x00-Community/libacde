@@ -6,6 +6,11 @@ pub(crate) fn pinned(dom: &Dom, id: u32) -> Result<Id, crate::render::Error> {
     Ok(Id(id))
 }
 
+pub(crate) fn canvas_limits_floats() -> Floats {
+    let (side, area) = crate::render::canvas_limits();
+    Floats(vec![f64::from(side), area as f64])
+}
+
 pub(crate) fn quads(list: Vec<[f64; 4]>) -> Floats {
     Floats(list.into_iter().flatten().collect())
 }
@@ -395,15 +400,7 @@ dom_table! {
     "measureText" => fn measure_text(args, dom) {
         let id = args.id(0); let font = args.string(1); let text = args.string(2);
         let (letter, word, units) = (args.f64(3), args.f64(4), args.u32(5) as u8);
-        dom.measure_text_spaced(id, &font, &text, letter, word, units).map(|m| Floats(vec![
-            m.width,
-            m.actual_bounding_box_left,
-            m.actual_bounding_box_right,
-            m.actual_bounding_box_ascent,
-            m.actual_bounding_box_descent,
-            m.font_bounding_box_ascent,
-            m.font_bounding_box_descent,
-        ]))
+        dom.measure_text_spaced(id, &font, &text, letter, word, units)
     }
     "toDataURL" => fn to_data_url(args, dom) {
         let id = args.id(0); let kind = args.string(1);
@@ -413,10 +410,7 @@ dom_table! {
         let (id, x, y, w, h) = (args.id(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));
         dom.get_image_data(id, x, y, w, h)
     }
-    "canvasLimits" => fn canvas_limits(args, dom) {
-        let (side, area) = crate::render::canvas_limits();
-        Ok(Floats(vec![f64::from(side), area as f64]))
-    }
+    "canvasLimits" => fn canvas_limits(args, dom) { Ok(canvas_limits_floats()) }
     "capture" => fn capture(args, dom) {
         let id = args.id(0);
         let scale = args.f64(1);
