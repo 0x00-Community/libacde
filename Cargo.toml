@@ -120,9 +120,9 @@ getrandom = "=0.4.3"
 signal-hook = "=0.4.6"
 symphonia = { version = "=0.6.1", default-features = false, features = ["wav", "pcm", "mp3", "ogg", "vorbis", "flac", "aac", "isomp4"] }
 # engine-j8: the experimental j8 engine for app pages (docs/agents/runtime/engine/j8.md), pinned to a commit of the public
-# repository: the head of PR #79 (top-level await), on #77, #95, #86, #93 and #75, with #90; GitHub keeps it as
-# refs/pull/79/head
-j8 = { git = "https://github.com/0x00-Community/j8", rev = "ab16089ec833d3b4a9e497c80735bdf90c26bf49", optional = true, features = ["json"] }
+# repository: the head of PR #87 (var in try and with blocks), on #79, #77, #95, #86, #93 and #75, with #90; GitHub
+# keeps it as refs/pull/87/head
+j8 = { git = "https://github.com/0x00-Community/j8", rev = "186223151239fd12b5b29b9ba99c60de57590a7f", optional = true, features = ["json"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 wgpu = { version = "=30.0.2", default-features = false, features = ["vulkan", "gles"] }
