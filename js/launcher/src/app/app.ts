@@ -147,7 +147,7 @@ export function webInit(found: Found, token: bigint | string, place: Place, give
     app,
     theme: '',
     request: given.request ?? null,
-    url: null,
+    url: PageSource.isHtml(app.entry) && !PageSource.isServer(app.entry) ? PageSource.pageUrl(app.entry, found.resources) : null,
     tier: given.tier ?? { level: API_LEVEL, shell: [], refused: {} },
   }
 }

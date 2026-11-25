@@ -51,6 +51,16 @@ describe('the single-app launcher', () => {
     assert.deepEqual([init.services, init.tier.shell, init.app?.id], [{}, [], 'hello'])
   })
 
+  test('a page has the address of its entry in the app, with the app folder at /: index.html as its folder, the root as /', () => {
+    const files = { '/w/package.json': pkg([app('ed', '/app/ed/editor/index.html'), app('root', '/app/root/index.html'), app('about', '/app/about/about.html')], { assets: { '/app/ed/': ['web'], '/app/root/': ['web'], '/app/about/': ['web'] } }) }
+    const place = { width: 800, height: 600, scale: 1, languages: { language: 'en-US' }, navigator: hostNavigator('linux'), dark: false, accent: null, wallTone: 'light' as const, glass: { level: 1, reducedTransparency: false }, reducedMotion: false, titlebar: 32 }
+    const init = (id: string) => webInit(lookup(files).find(id, ['/w'], '/'), 1n, place)
+    assert.equal(init('ed').url, 'http://acde.local/editor/')
+    assert.deepEqual(init('ed').resources.find((r) => r.prefix === '/')?.dirs, ['/w/web/', '/w/'])
+    assert.equal(init('root').url, 'http://acde.local/')
+    assert.equal(init('about').url, 'http://acde.local/about.html')
+  })
+
   test('the host navigator names the platform and leaves the user agent to the page', () => {
     assert.deepEqual(['darwin', 'win32', 'linux'].map(hostNavigator), [{ platform: 'MacIntel' }, { platform: 'Win32' }, { platform: 'Linux x86_64' }])
     assert.equal('userAgent' in hostNavigator('darwin'), false)

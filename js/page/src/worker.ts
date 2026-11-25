@@ -104,7 +104,8 @@ async function boot(natives: WebNatives): Promise<void> {
   if (htmlEntry) {
     const read = host.readAsset.bind(host)
     const entry = `${PageSource.ORIGIN}${init.app!.entry}`
-    host.readAsset = (url) => read(url) ?? (/^http:\/\/acde\.local\/(?:[?#].*)?$/.test(url) ? read(entry) : null)
+    const own = (init.url ?? `${PageSource.ORIGIN}/`).split(/[?#]/)[0]
+    host.readAsset = (url) => read(url) ?? (url.split(/[?#]/)[0] === own ? read(entry) : null)
   }
   const maps = new SourceMaps(
     (url) => host.readAsset(url),

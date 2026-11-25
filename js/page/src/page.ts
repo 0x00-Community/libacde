@@ -60,10 +60,16 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     const dir = PageSource.isServer(path) ? path : `${dirname(normalize(path))}/`.replace(/\/+$/, '/')
     const match = PageSource.#longest(dir, resources)
     if (!match || match.prefix === '/') return [...resources]
-    const rest = dir.slice(match.prefix.length)
-    const dirs = match.dirs.map((d) => (rest ? join(d, rest.replace(/\/+$/, '')) : d))
     const root = resources.find((r) => r.prefix === '/')
-    return [{ prefix: '/', dirs: [...dirs, ...(root?.dirs ?? [])] }, ...resources.filter((r) => r.prefix !== '/')]
+    return [{ prefix: '/', dirs: [...match.dirs, ...(root?.dirs ?? [])] }, ...resources.filter((r) => r.prefix !== '/')]
+  }
+
+  static pageUrl(entry: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
+    const path = normalize(entry.split(/[?#]/)[0]!)
+    const match = PageSource.isServer(entry) ? undefined : PageSource.#longest(path, resources)
+    if (!match || match.prefix === '/') return `${PageSource.ORIGIN}/`
+    const inside = `/${path.slice(match.prefix.length)}`.replace(/(^|\/)index\.html?$/i, '$1')
+    return `${PageSource.ORIGIN}${inside}`
   }
 
   static htmlFor(entry: string, url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
