@@ -7,6 +7,7 @@ pub(super) enum Control {
     Editor(bool),
     Value,
     Range,
+    Color,
     Checkable,
     Select,
     Default,
@@ -15,6 +16,16 @@ pub(super) enum Control {
 
 pub(super) fn collapse_whitespace(text: &str) -> String {
     text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub(super) fn simple_color(text: Option<&str>) -> [u8; 3] {
+    let hex = text.and_then(|t| t.strip_prefix('#')).filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    let byte = |i: usize| hex.map_or(0, |h| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0));
+    [byte(0), byte(2), byte(4)]
+}
+
+pub(super) fn color_string([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 pub(super) enum Piece {

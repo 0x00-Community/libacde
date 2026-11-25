@@ -15,6 +15,7 @@ impl Engine {
                     None | Some("text" | "password" | "email" | "number" | "search" | "tel" | "url") => Control::Editor(false),
                     Some("checkbox" | "radio") => Control::Checkable,
                     Some("range") => Control::Range,
+                    Some("color") => Control::Color,
                     Some("hidden" | "submit" | "reset" | "button" | "image") => Control::Default,
                     Some(_) => Control::Value,
                 }
@@ -41,6 +42,7 @@ impl Engine {
                 );
                 number_string(range.value)
             }
+            Control::Color => color_string(simple_color(dirty.or_else(|| attr(blitz_dom::local_name!("value"))).as_deref())),
             Control::Checkable => attr(blitz_dom::local_name!("value")).unwrap_or_else(|| "on".into()),
             Control::Select => self.options(node).into_iter().find(|&o| self.selectedness(o)).map(|o| self.value(o)).unwrap_or_default(),
             Control::Default if n.data.is_element_with_tag_name(&blitz_dom::local_name!("option")) => {
@@ -61,6 +63,10 @@ impl Engine {
                 self.show_form_state(node);
             }
             Control::Value => self.ids.forms.entry(node).or_default().value = Some(value.to_owned()),
+            Control::Color => {
+                self.ids.forms.entry(node).or_default().value = Some(color_string(simple_color(Some(value))));
+                self.show_form_state(node);
+            }
             Control::Range => {
                 let sanitized = self.range_of(node, Some(value)).map(|r| number_string(r.value)).unwrap_or_default();
                 self.ids.forms.entry(node).or_default().value = Some(sanitized);
@@ -131,9 +137,13 @@ impl Engine {
 
     pub(in crate::render::dom) fn show_form_state(&mut self, node: NodeId) {
         let control = self.control(node);
-        if !matches!(control, Control::Range)
-            && let Some(e) = self.doc.get_node_mut(node).and_then(|n| n.element_data_mut())
-            && matches!(e.special_data, SpecialElementData::RangeInput(_))
+        let stale = |data: &SpecialElementData| match data {
+            SpecialElementData::RangeInput(_) => control != Control::Range,
+            SpecialElementData::ColorInput(_) => control != Control::Color,
+            _ => false,
+        };
+        if let Some(e) = self.doc.get_node_mut(node).and_then(|n| n.element_data_mut())
+            && stale(&e.special_data)
         {
             e.special_data = SpecialElementData::None;
             e.repaint();
@@ -149,6 +159,14 @@ impl Engine {
                 let Some(e) = self.doc.get_node_mut(node).and_then(|n| n.element_data_mut()) else { return };
                 if e.range_input_fraction() != Some(fraction) {
                     e.special_data = SpecialElementData::RangeInput(fraction);
+                    e.repaint();
+                }
+            }
+            Control::Color => {
+                let rgb = simple_color(Some(&self.value(node)));
+                let Some(e) = self.doc.get_node_mut(node).and_then(|n| n.element_data_mut()) else { return };
+                if e.color_input_value() != Some(rgb) {
+                    e.special_data = SpecialElementData::ColorInput(rgb);
                     e.repaint();
                 }
             }

@@ -85,6 +85,7 @@
   圆形滑块用文字颜色 (和复选框、单选框同一个 `accent_color`), 默认 `appearance: auto` (render 的 UA 样式表),
   `appearance: none` 时不画; 默认 129 × 16. 交互 (acde-dom `dom/rangeinput.ts`): 按下 (没被取消) 按指针位置设值并跟着拖, 每次变发 `input`, 松开时和按下时不同发 `change`;
   有焦点时 左 / 下 减一档、右 / 上 加一档、PageUp / PageDown 十分之一、Home / End 到两头, 各发 `input` 和 `change`.
+- **`<input type=color>`** (https://html.spec.whatwg.org/#color-state-(type=color)): 值的净化在 render (`dom/values.rs` `simple_color` / `color_string`, `value` 和 `set_value` 都过它; acde-dom 不再自己净化): 合法的简单颜色 `#rrggbb` 转成小写, 别的一律 `#000000`. 画 (blitz-paint `draw_color_swatch`, `SpecialElementData::ColorInput(sRGB)`): 照 Chrome, UA 样式给 50 × 27 的灰底按钮 (1px `#767676` 边框、内边距 1px 2px), 内容框里左右缩 2px、上下缩 4px 是填值颜色的色块, 带 1px `#777777` 的边; `appearance: none` 也画色块 (Chrome 一样). 还没有取色器: 点它不弹窗, 只能由页面设值.
 - **XML 文档和命名空间** (render `xml.rs` / `serialize.rs` 的 `XmlSerializer`, acde-dom `dom/namespaces.ts`): `DOMParser` 的 `application/xml`、
   `text/xml`、`application/xhtml+xml`、`image/svg+xml` 用自己的 XML 解析器 (XML 1.0 + Namespaces 1.0): 良构检查 (标签配对、只有一个根、属性
   不重复 (按原名和按命名空间 + 本地名)、名字字符、`--` / `]]>`、未声明的前缀、`xml` / `xmlns` 前缀的约束), 实体 (五个预定义的、字符引用、

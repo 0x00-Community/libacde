@@ -213,3 +213,23 @@ fn appearance_none_draws_the_element_s_own_boxes() {
     let shown = control(before, "checkbox", true);
     assert!(shown > 350, "::before of an appearance: none checkbox: {shown} red px");
 }
+
+#[test]
+fn a_color_input_shows_its_value_in_a_swatch() {
+    let doc = Doc::new(W, H, 1.0, &Options::default()).unwrap();
+    doc.add_stylesheet("body { margin: 0; }").unwrap();
+    let body = doc.create_element("body").unwrap();
+    doc.append_child(0, body).unwrap();
+    let input = doc.create_element("input").unwrap();
+    doc.set_attribute(input, "type", "color").unwrap();
+    doc.set_attribute(input, "value", "#FF0000").unwrap();
+    doc.append_child(body, input).unwrap();
+    assert_eq!(doc.dom.value(input).unwrap(), "#ff0000");
+    let r = doc.rect(input).unwrap();
+    assert_eq!((r.width, r.height), (50.0, 27.0));
+    let red = red_pixels(&doc);
+    assert!((450..=600).contains(&red), "a 40 x 15 swatch with a grey edge: {red} red px");
+    doc.dom.set_value(input, "red").unwrap();
+    assert_eq!(doc.dom.value(input).unwrap(), "#000000");
+    assert_eq!(red_pixels(&doc), 0);
+}

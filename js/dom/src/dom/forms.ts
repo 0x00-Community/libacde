@@ -309,7 +309,6 @@ function sanitize(type: string, value: string): string {
     case 'url':
     case 'email': return value.replace(/[\r\n]/g, '').trim()
     case 'number': return value === '' || Number.isFinite(Number(value)) ? value : ''
-    case 'color': return /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : '#000000'
     default: return value
   }
 }

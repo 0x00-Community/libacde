@@ -553,7 +553,7 @@ impl<'a> Walk<'a> {
                 let v = self.e.value(id);
                 Some(if v.is_empty() { String::new() } else { "•••".into() })
             }
-            Control::Editor(_) | Control::Value => Some(collapse(&self.e.value(id), VALUE_MAX)),
+            Control::Editor(_) | Control::Value | Control::Color => Some(collapse(&self.e.value(id), VALUE_MAX)),
             Control::Select => {
                 let option = self.e.options(id).into_iter().find(|&o| self.e.selectedness(o))?;
                 Some(collapse(&option_label(self.e, option), VALUE_MAX))

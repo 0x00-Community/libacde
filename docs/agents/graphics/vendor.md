@@ -51,6 +51,7 @@ blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ev
 
 | 文件 | 改了什么 |
 | --- | --- |
+| `node/element.rs` `SpecialElementData::ColorInput`, blitz-paint `render/form_controls.rs` `draw_color_swatch`, `assets/default.css` | `<input type=color>`: 50 × 27 的按钮 (UA 样式, 照 Chrome), 内容框缩进 2px / 4px 画值的颜色, 1px `#777777` 的边; 不看 `appearance` (Chrome 在 `appearance: none` 时也画色块); 值由 render 净化后放进 `ColorInput` |
 | `node/element.rs` `SpecialElementData::RangeInput`, blitz-paint `render/form_controls.rs` `draw_range` / `accent_color` | `<input type=range>` 画轨道和滑块 (`appearance: none` 时不画); 复选框、单选框和滑块都用 `accent_color` (文字颜色) |
 | `mutator.rs` `set_attribute` | 不在文档里的 `<img>` 设 `src` 也取图 (HTML 的 update the image data; `new Image()` 预加载): 上游在文档外不做任何特殊处理, 图一直不来; render 的 `image_state` 也不再把文档外的图一律当作加载中, 取不到就报失败 |
 | `layout/mod.rs` textarea / 文本类 `<input>` 的叶子布局, `document.rs` `with_text_input` | textarea 排完版把文字的高度 (加上下内边距) 算进 `scrollable_overflow_rect`, `scrollHeight` 是整段文字 (聊天输入框按它长高; 上游只有 rows 那么高) |
