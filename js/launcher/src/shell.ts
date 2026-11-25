@@ -5,7 +5,7 @@ import type { InspectShell } from './dev/inspect'
 
 export interface Grant {
   readonly window: number
-  readonly token: bigint
+  readonly token: bigint | string
 }
 
 export interface GrantOptions {

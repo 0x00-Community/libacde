@@ -353,7 +353,7 @@ export class Pinned {
     this.#rpc.call('panel', 'open', wire ? [rect, wire] : [rect]).then(
       (granted) => {
         panel.opening = false
-        const { window, token } = granted as { window: number; token: bigint }
+        const { window, token } = granted as { window: number; token: bigint | string }
         if (this.#panels.get(panel.element) !== panel) return void this.#rpc.call('panel', 'close', [window]).catch(() => undefined)
         panel.window = window
         const popped = this.#surface.openPanel(panel.id, token, ...rect, panel.exclusive, panel.userOnly, panel.popup, panel.parent, panel.kind)

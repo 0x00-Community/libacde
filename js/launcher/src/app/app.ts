@@ -110,7 +110,7 @@ export interface Given {
   readonly services?: WebInit['services']
 }
 
-function common(token: bigint, window: number, place: Place, services: WebInit['services'] = {}) {
+function common(token: bigint | string, window: number, place: Place, services: WebInit['services'] = {}) {
   return {
     token,
     window,
@@ -129,7 +129,7 @@ function common(token: bigint, window: number, place: Place, services: WebInit['
   }
 }
 
-export function webInit(found: Found, token: bigint, place: Place, given: Given = {}, window = 1): WebInit {
+export function webInit(found: Found, token: bigint | string, place: Place, given: Given = {}, window = 1): WebInit {
   const { app } = found
   return {
     kind: 'window',
@@ -145,7 +145,7 @@ export function webInit(found: Found, token: bigint, place: Place, given: Given 
 }
 
 export function desktopInit(
-  page: string, resources: Found['resources'], token: bigint, place: Place, tier: WebTier, services: WebInit['services'] = {},
+  page: string, resources: Found['resources'], token: bigint | string, place: Place, tier: WebTier, services: WebInit['services'] = {},
 ): WebInit {
   return { kind: 'desktop', name: 'desktop', ...common(token, 0, place, services), resources, page, tier }
 }
