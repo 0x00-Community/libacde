@@ -308,3 +308,37 @@ fn the_url_fragment_is_the_sprite_s_target() {
     let (c, k) = look(3);
     assert!(red(c) && white(k), "mask #c (CDATA sheet): center {c:?}, corner {k:?}");
 }
+
+fn line(root: &str, stroke: &str) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" {root} width="40" height="40"><style>.s{{stroke:light-dark(#f00,#0f0)}}</style><path d="M0 20H40" stroke-width="8" fill="none" stroke="#00f" {stroke}/></svg>"##
+    )
+}
+
+fn green(p: [u8; 4]) -> bool {
+    p[1] > 200 && p[0] < 80 && p[2] < 80
+}
+
+#[test]
+fn light_dark_in_an_svg_image_follows_its_color_scheme() {
+    let both = r#"style="color-scheme: light dark""#;
+    let inline = r##"style="stroke: light-dark(#f00, #0f0)""##;
+    let cases = [
+        (line(both, inline), [red as fn([u8; 4]) -> bool, green]),
+        (line(r#"style="color-scheme: dark""#, inline), [green, green]),
+        (line("", inline), [red, red]),
+        (line(both, r#"class="s""#), [red, green]),
+        (line(both, r##"stroke="light-dark(#f00, #0f0)""##).replace(r##"stroke="#00f" "##, ""), [red, green]),
+    ];
+    for (scheme, dark) in [("light", false), ("dark", true)] {
+        let page = Page::with("img { position: absolute; top: 0; width: 40px; height: 40px }", &Options { dark, ..Options::default() });
+        for (i, (svg, _)) in cases.iter().enumerate() {
+            page.element("img", &[("src", &data_url(svg)), ("style", &format!("left: {}px", i * 45))]);
+        }
+        let rgba = page.settled(|_, rgba| (0..cases.len() as u32).all(|i| !white(at(rgba, i * 45 + 20, 20))));
+        for (i, (svg, expected)) in cases.iter().enumerate() {
+            let p = at(&rgba, i as u32 * 45 + 20, 20);
+            assert!(expected[usize::from(dark)](p), "{scheme} scheme, {svg}: {p:?}");
+        }
+    }
+}
