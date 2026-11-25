@@ -122,8 +122,7 @@ pub(crate) fn resource_file(dirs: &[String], rest: &str) -> Option<PathBuf> {
 }
 
 fn decoded(rest: &str) -> Option<PathBuf> {
-    let path = Url::parse(&format!("file:///{}", rest.trim_start_matches('/'))).ok()?.to_file_path().ok()?;
-    let rest = path.strip_prefix("/").ok()?.to_path_buf();
+    let rest = PathBuf::from(&*percent_encoding::percent_decode_str(rest.trim_start_matches('/')).decode_utf8().ok()?);
     (rest.components().next().is_some() && rest.components().all(|c| matches!(c, Component::Normal(_)))).then_some(rest)
 }
 
