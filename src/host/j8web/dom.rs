@@ -223,7 +223,8 @@ fn input<'s>(a: &mut Scope<'s, '_>, value: JsValue<'s>, depth: usize) -> Result<
     let buffer =
         matches!(object.borrow().kind, j8::frame::ObjectKind::ArrayBuffer(_) | j8::frame::ObjectKind::TypedArray(..) | j8::frame::ObjectKind::DataView(_));
     if buffer {
-        return Ok(<j8::Bytes as j8::FromJs>::from_js(a, value).map_or(Input::Other, |b| Input::Bytes(b.0)));
+        let view = <j8::BufferRef as j8::FromJs>::from_js(a, value)?;
+        return Ok(Input::Bytes(view.with(a, |bytes| bytes.to_vec()).unwrap_or_default()));
     }
     if depth == 0 || a.is_callable(value) {
         return Ok(Input::Other);
