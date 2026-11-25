@@ -36,6 +36,22 @@ j8::runtime! {
     }
 }
 
+pub(crate) fn install_sys(
+    a: &mut j8::frame::Scope<'_, '_>,
+    platform: crate::host::platform::Shared,
+    more: &[&'static crate::host::binding::Table],
+    argv: &[String],
+) -> Result<(), j8::frame::Error> {
+    crate::host::sys::adopt(platform);
+    let natives = j8::Glue::natives(a);
+    let sys = a.object();
+    for table in crate::host::sys::tables().into_iter().chain(more.iter().copied()) {
+        dom::install(a, sys, table)?;
+    }
+    dom::set_values(a, sys, crate::host::sys::values(argv))?;
+    a.set_named(natives.into(), "sys", sys.into())
+}
+
 pub(crate) fn run(start: Start) -> Result<(), String> {
     let sources = modules::Sources::of(Vec::new());
     let platform = J8Web::platform(modules::WebPlatform::new(sources.clone()));
@@ -66,6 +82,10 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                 spawn::install(a);
                 worker::install(a);
                 natives::install_tables(a);
+                if install_sys(a, start.platform.clone(), &[], &[]).is_err() {
+                    _ = a.take_exception();
+                    log::error!("j8: the sys natives could not be installed");
+                }
                 crate::host::rt::name_page(Some(start.name.clone()));
                 START.with(|s| *s.borrow_mut() = Some(start));
                 if let Some(grants) = grants {

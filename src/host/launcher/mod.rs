@@ -7,9 +7,9 @@ use j8::frame::{Error as JsError, JsObject, Platform, Pool, Scope, Task, Value};
 use j8::platform::DefaultPlatform;
 
 use crate::host::bundle::J8_LAUNCHER_URL;
-use crate::host::j8web::dom;
 use crate::host::j8web::natives::HostNatives;
 use crate::host::j8web::tasks::{self, TaskNatives};
+use crate::host::j8web::{self, dom};
 use crate::host::modules::Loader;
 use crate::host::sys::{self, Entry, FileLoader};
 
@@ -61,14 +61,9 @@ fn script_url(file: &str) -> Result<String, String> {
 
 fn install(a: &mut Scope<'_, '_>, argv: &[String], platform: crate::host::platform::Shared, script: Option<String>) -> Result<(), JsError> {
     tasks::end_when_idle();
-    sys::adopt(platform.clone());
+    let more: Vec<_> = sys::launcher_tables().into_iter().chain([webs::WEBS]).collect();
+    j8web::install_sys(a, platform.clone(), &more, argv)?;
     let natives = j8::Glue::natives(a);
-    let system = a.object();
-    for table in sys::tables().into_iter().chain(sys::launcher_tables()).chain([webs::WEBS]) {
-        dom::install(a, system, table)?;
-    }
-    dom::set_values(a, system, sys::values(argv))?;
-    a.set_named(natives.into(), "sys", system.into())?;
     let native = crate::napi::open(a)?;
     if let Some(object) = native.as_object() {
         dom::set_values(a, object, platform.exports())?;
