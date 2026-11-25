@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use j8::frame::{Platform, Pool, Task};
+use j8::frame::{JsObject, Platform, Pool, Scope, Task, Value};
 use j8::platform::DefaultPlatform;
 
 #[derive(Default)]
@@ -94,5 +94,9 @@ impl Platform for WebPlatform {
 
     fn print(&self, line: &str) {
         log::info!(target: "js", "{line}");
+    }
+
+    fn unhandled_rejection<'scope>(&self, scope: &mut Scope<'scope, '_>, promise: JsObject<'scope>, reason: Value<'scope>) {
+        super::tasks::rejected(scope, promise, reason);
     }
 }

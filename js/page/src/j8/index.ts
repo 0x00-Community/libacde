@@ -32,7 +32,7 @@ function webNatives(n: J8Natives, tasks: Tasks): WebNatives {
   const modules: Record<string, object> = {}
   Object.assign(n, { modules })
   const host = {
-    ...reportingHost(n.host, tasks, modules),
+    ...reportingHost(n.host, tasks, modules, n.host.init().name),
     onTaskEnd: (fn: () => void) => {
       tasks.ended = fn
     },

@@ -8,7 +8,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use j8::Glue;
-use j8::frame::{Error as JsError, Scope, ScopeGlobal, Value as JsValue, ValueBrand};
+use j8::frame::{Error as JsError, JsObject, Scope, ScopeGlobal, Value as JsValue, ValueBrand};
 
 use crate::host::binding::{After, Callback, Delivery, Post};
 
@@ -19,6 +19,7 @@ struct Queue {
     next_id: u32,
     calls: VecDeque<(u32, Delivery)>,
     owed: bool,
+    rejected: bool,
     waker: Option<Waker>,
     ticking: bool,
     closed: bool,
@@ -91,6 +92,7 @@ thread_local! {
     static SHARED: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) };
     static FUNCTIONS: RefCell<crate::host::bind::Slab<ScopeGlobal<'static, ValueBrand>>> = RefCell::default();
     static AFTER: RefCell<Vec<After>> = RefCell::default();
+    static REJECTED: RefCell<Vec<[ScopeGlobal<'static, ValueBrand>; 2]>> = RefCell::default();
 }
 
 fn shared() -> Arc<Shared> {
@@ -106,6 +108,8 @@ pub(super) fn clear() {
     drop(functions);
     let after = AFTER.with(|a| std::mem::take(&mut *a.borrow_mut()));
     drop(after);
+    let rejected = REJECTED.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    drop(rejected);
 }
 
 fn delivered() {
@@ -128,6 +132,14 @@ pub(super) fn owe() {
     let Some(shared) = SHARED.with(|s| s.borrow().clone()) else { return };
     let mut queue = shared.lock();
     queue.owed = true;
+    queue.wake();
+}
+
+pub(super) fn rejected<'s>(a: &mut Scope<'s, '_>, promise: JsObject<'s>, reason: JsValue<'s>) {
+    let Some(shared) = SHARED.with(|s| s.borrow().clone()) else { return };
+    REJECTED.with(|r| r.borrow_mut().push([a.global(reason), a.global(promise.into())]));
+    let mut queue = shared.lock();
+    queue.rejected = true;
     queue.wake();
 }
 
@@ -178,6 +190,7 @@ pub(super) fn callback<'s>(a: &mut Scope<'s, '_>, function: JsValue<'s>) -> Call
 pub(super) enum Next {
     Timer(u32),
     Call(u32, Delivery),
+    Rejected,
     Idle,
     Closed,
 }
@@ -187,6 +200,12 @@ impl<'s> j8::IntoJs<'s> for Next {
         let items = match self {
             Next::Timer(id) => vec![JsValue::Number(0.0), JsValue::Number(f64::from(id))],
             Next::Idle => vec![JsValue::Number(2.0)],
+            Next::Rejected => {
+                let rejected = REJECTED.with(|r| std::mem::take(&mut *r.borrow_mut()));
+                let mut items = vec![JsValue::Number(4.0)];
+                items.extend(rejected.iter().flatten().map(|g| a.local(g)));
+                items
+            }
             Next::Closed => vec![JsValue::Number(3.0)],
             Next::Call(token, Delivery { make, after }) => {
                 let args = make();
@@ -220,6 +239,11 @@ impl Future for Waiting {
         let mut queue = self.0.lock();
         if queue.closed {
             return Poll::Ready(Next::Closed);
+        }
+        if queue.rejected {
+            queue.rejected = false;
+            queue.owed = true;
+            return Poll::Ready(Next::Rejected);
         }
         if queue.owed {
             queue.owed = false;

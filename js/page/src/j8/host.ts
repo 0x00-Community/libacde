@@ -22,7 +22,7 @@ export interface J8Host {
   runScript(source: string, url: string): unknown
 }
 
-export type Next = [0, number] | [1, ((...args: unknown[]) => unknown) | undefined, ...unknown[]] | [2] | [3]
+export type Next = [0, number] | [1, ((...args: unknown[]) => unknown) | undefined, ...unknown[]] | [2] | [3] | [4, ...unknown[]]
 
 export interface J8Tasks {
   setTimer(ms: number): number
@@ -37,6 +37,7 @@ export class Tasks {
   readonly #timers = new Map<number, () => void>()
   ended: () => void = () => {}
   report: (error: unknown) => void = () => {}
+  rejected: (reason: unknown, promise: Promise<unknown>) => void = () => {}
 
   constructor(readonly n: J8Tasks) {}
 
@@ -73,6 +74,16 @@ export class Tasks {
       return
     }
     if (next[0] === 3) return
+    if (next[0] === 4) {
+      for (let i = 1; i + 1 < next.length; i += 2) {
+        try {
+          this.rejected(next[i], next[i + 1] as Promise<unknown>)
+        } catch (error) {
+          this.report(error)
+        }
+      }
+      return
+    }
     const callback = this.#timers.get(next[1])
     this.#timers.delete(next[1])
     callback?.()
@@ -83,7 +94,7 @@ function unsupported(what: string): never {
   throw new Error(`${what} is not available on j8 yet`)
 }
 
-export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>): HostNative {
+export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>, label = ''): HostNative {
   return {
     now: () => n.now(),
     timeOrigin: () => n.timeOrigin(),
@@ -93,7 +104,7 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>)
     queueMicrotask: (callback) => void Promise.resolve().then(callback),
     runMicrotasks: () => tasks.n.runMicrotasks(),
     requestFrame: () => {},
-    reportError: (error) => n.print(2, `page error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`),
+    reportError: (error) => n.print(2, logLine(label, 'page error', error)),
     print: (level, text) => n.print(level, text),
     log: (level, target, text) => n.log(level, target, text),
     logEnabled: (level, target) => n.logEnabled(level, target),
@@ -127,14 +138,20 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>)
 
 type Reporter = (error: unknown, promise?: Promise<unknown>) => void
 
-export function reportingHost(n: J8Host, tasks: Tasks, modules: Record<string, object>): HostNative & { setReporter(fn: Reporter): void } {
+export function reportingHost(n: J8Host, tasks: Tasks, modules: Record<string, object>, label = ''): HostNative & { setReporter(fn: Reporter): void } {
   let reporter: Reporter | null = null
   const host = {
-    ...hostOf(n, tasks, modules),
+    ...hostOf(n, tasks, modules, label),
     setReporter: (fn: Reporter) => {
       reporter = fn
     },
   }
   tasks.report = (error) => (reporter ? reporter(error) : host.reportError(error))
+  tasks.rejected = (reason, promise) => (reporter ? reporter(reason, promise) : n.print(2, logLine(label, 'unhandled rejection', reason)))
   return host
+}
+
+function logLine(label: string, kind: string, error: unknown): string {
+  const text = error instanceof Error ? (error.stack ?? `${error.name}: ${error.message}`) : String(error)
+  return `${label ? `[${label}] ` : ''}${kind}: ${text.split('\n').slice(0, 10).join('\n  ')}`
 }
