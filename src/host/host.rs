@@ -30,11 +30,6 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
         "devtoolsSend" => crate::host::inspector::page_reply,
         "addImportMap" => add_import_map,
         "encodeUtf8" => encode_utf8,
-        "decode" => crate::host::encoding::decode,
-        "encodingName" => crate::host::encoding::name,
-        "openDecoder" => crate::host::encoding::open,
-        "decodeChunk" => crate::host::encoding::chunk,
-        "closeDecoder" => crate::host::encoding::close,
         "parseUrl" => parse_url,
         "serialize" => serialize,
         "deserialize" => deserialize,
@@ -48,6 +43,7 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
         "onTaskEnd" => on_task_end,
         "setReporter" => set_reporter,
     );
+    crate::host::binding::v8::install(scope, obj, crate::host::encoding::ENCODING);
     let compression = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, compression, crate::host::compression::COMPRESSION);
     bind::set(scope, obj, "compression", compression.into());

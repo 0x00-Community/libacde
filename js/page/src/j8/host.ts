@@ -2,7 +2,7 @@ import type { CompressionNative, HostNative, Reporter } from '@acde/dom'
 import type { WebInit } from '../contract'
 import { StructuredClone } from './clone'
 
-export interface J8Host {
+export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'openDecoder' | 'decodeChunk' | 'closeDecoder'> {
   init(): WebInit
   env?(): Record<string, string>
   createDocument(width: number, height: number, scale: number, look: { resources: WebInit['resources']; dark: boolean }): void
@@ -15,7 +15,6 @@ export interface J8Host {
   readAsset(url: string): Uint8Array | undefined
   parseUrl(input: string, base: string | null): ReturnType<HostNative['parseUrl']>
   encodeUtf8(text: string): Uint8Array
-  decode(bytes: Uint8Array, label: string, fatal: boolean, ignoreBom: boolean): string
   random(length: number): Uint8Array
   compression: CompressionNative
   randomUuid(): string
@@ -92,10 +91,6 @@ export class Tasks {
   }
 }
 
-function unsupported(what: string): never {
-  throw new Error(`${what} is not available on j8 yet`)
-}
-
 export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>, label = ''): HostNative {
   return {
     now: () => n.now(),
@@ -124,10 +119,10 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>,
     readAsset: (url) => n.readAsset(url) ?? null,
     encodeUtf8: (text) => n.encodeUtf8(text),
     decode: (bytes, label, fatal, ignoreBom) => n.decode(bytes, label, fatal, ignoreBom),
-    encodingName: (label) => (/^\s*utf-?8\s*$/i.test(label) ? 'utf-8' : null),
-    openDecoder: () => unsupported('streaming TextDecoder'),
-    decodeChunk: () => unsupported('streaming TextDecoder'),
-    closeDecoder: () => {},
+    encodingName: (label) => n.encodingName(label),
+    openDecoder: (encoding, fatal, ignoreBom) => n.openDecoder(encoding, fatal, ignoreBom),
+    decodeChunk: (id, bytes, last) => n.decodeChunk(id, bytes, last),
+    closeDecoder: (id) => n.closeDecoder(id),
     parseUrl: (input, base) => n.parseUrl(input, base),
     serialize: (value) => StructuredClone.serialize(value),
     deserialize: (bytes) => StructuredClone.deserialize(bytes),

@@ -2,7 +2,8 @@ use std::cell::RefCell;
 
 use encoding_rs::{CoderResult, Decoder, DecoderResult, Encoding};
 
-use crate::host::bind;
+use crate::host::bind::Slab;
+use crate::host::binding::{Error, ErrorKind, Value};
 
 struct Stream {
     decoder: Decoder,
@@ -10,10 +11,10 @@ struct Stream {
 }
 
 thread_local! {
-    static STREAMS: RefCell<bind::Slab<Stream>> = RefCell::new(bind::Slab::default());
+    static STREAMS: RefCell<Slab<Stream>> = RefCell::new(Slab::default());
 }
 
-pub fn encoding_name(label: &str) -> Option<String> {
+fn encoding_name(label: &str) -> Option<String> {
     Encoding::for_label_no_replacement(label.as_bytes()).map(|encoding| encoding.name().to_ascii_lowercase())
 }
 
@@ -52,71 +53,70 @@ fn room(decoder: &Decoder, len: usize, fatal: bool) -> usize {
     room.unwrap_or(len)
 }
 
-pub fn decode_once(label: &str, bytes: &[u8], fatal: bool, ignore_bom: bool) -> Option<Option<String>> {
+fn decode_once(label: &str, bytes: &[u8], fatal: bool, ignore_bom: bool) -> Option<Option<String>> {
     let encoding = Encoding::for_label(if label.is_empty() { b"utf-8" } else { label.as_bytes() })?;
     Some(feed(&mut new_decoder(encoding, ignore_bom), bytes, true, fatal))
 }
 
-fn invalid_label(scope: &mut v8::PinScope, label: &str) {
-    bind::throw_range_error(scope, &format!("The encoding label provided ('{label}') is invalid."));
+fn invalid_label(label: &str) -> Error {
+    Error::new(ErrorKind::Range, format!("The encoding label provided ('{label}') is invalid."))
 }
 
-fn invalid_data(scope: &mut v8::PinScope) {
-    bind::throw_type_error(scope, "The encoded data was not valid.");
+fn invalid_data() -> Error {
+    Error::new(ErrorKind::Type, "The encoded data was not valid.")
 }
 
-pub fn name(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    match encoding_name(&bind::arg_string(scope, &args, 0)) {
-        Some(name) => rv.set(bind::string(scope, &name).into()),
-        None => rv.set_null(),
+fn not_bytes(what: &str) -> Error {
+    Error::new(ErrorKind::Type, format!("{what}: not an ArrayBuffer or a view"))
+}
+
+fn decode(label: &str, bytes: &[u8], fatal: bool, ignore_bom: bool) -> Result<String, Error> {
+    match decode_once(label, bytes, fatal, ignore_bom) {
+        None => Err(invalid_label(label)),
+        Some(None) => Err(invalid_data()),
+        Some(Some(text)) => Ok(text),
     }
 }
 
-pub fn decode(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let label = bind::arg_string(scope, &args, 1);
-    let fatal = bind::arg_bool(scope, &args, 2);
-    let ignore_bom = bind::arg_bool(scope, &args, 3);
-    let Some(decoded) = bind::with_bytes(args.get(0), |bytes| decode_once(&label, bytes, fatal, ignore_bom)) else {
-        return bind::throw_type_error(scope, "decode: not an ArrayBuffer or a view");
-    };
-    match decoded {
-        None => invalid_label(scope, &label),
-        Some(None) => invalid_data(scope),
-        Some(Some(out)) => rv.set(bind::string(scope, &out).into()),
-    }
+fn open(label: &str, fatal: bool, ignore_bom: bool) -> Result<u32, Error> {
+    let encoding = Encoding::for_label_no_replacement(label.as_bytes()).ok_or_else(|| invalid_label(label))?;
+    let stream = Stream { decoder: new_decoder(encoding, ignore_bom), fatal };
+    Ok(STREAMS.with(|s| s.borrow_mut().add(stream)))
 }
 
-pub fn open(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let label = bind::arg_string(scope, &args, 0);
-    let Some(encoding) = Encoding::for_label_no_replacement(label.as_bytes()) else {
-        return invalid_label(scope, &label);
-    };
-    let stream = Stream { decoder: new_decoder(encoding, bind::arg_bool(scope, &args, 2)), fatal: bind::arg_bool(scope, &args, 1) };
-    rv.set_uint32(STREAMS.with(|s| s.borrow_mut().add(stream)));
-}
-
-pub fn chunk(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_u32(scope, &args, 0);
-    let last = bind::arg_bool(scope, &args, 2);
-    let Some(mut stream) = STREAMS.with(|s| s.borrow_mut().remove(&id)) else {
-        return bind::throw_type_error(scope, "decodeChunk: no such decoder");
-    };
-    let Some(decoded) = bind::with_bytes(args.get(1), |bytes| feed(&mut stream.decoder, bytes, last, stream.fatal)) else {
-        STREAMS.with(|s| s.borrow_mut().insert(id, stream));
-        return bind::throw_type_error(scope, "decodeChunk: not an ArrayBuffer or a view");
-    };
-    let Some(out) = decoded else {
-        return invalid_data(scope);
-    };
+fn chunk(id: u32, bytes: &[u8], last: bool) -> Result<String, Error> {
+    let mut stream = STREAMS.with(|s| s.borrow_mut().remove(&id)).ok_or_else(|| Error::new(ErrorKind::Type, "decodeChunk: no such decoder"))?;
+    let out = feed(&mut stream.decoder, bytes, last, stream.fatal).ok_or_else(invalid_data)?;
     if !last {
         STREAMS.with(|s| s.borrow_mut().insert(id, stream));
     }
-    rv.set(bind::string(scope, &out).into());
+    Ok(out)
 }
 
-pub fn close(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let id = bind::arg_u32(scope, &args, 0);
-    STREAMS.with(|s| s.borrow_mut().remove(&id));
+fn close(id: u32) {
+    let stream = STREAMS.with(|s| s.borrow_mut().remove(&id));
+    drop(stream);
+}
+
+crate::host::binding::natives! { pub(crate) ENCODING:
+    "encodingName" => fn name_native(args) { Ok(encoding_name(&args.string(0)).map_or(Value::Null, Value::from)) }
+    "decode" => fn decode_native(args) {
+        let (label, fatal, ignore_bom) = (args.string(1), args.bool(2), args.bool(3));
+        let mut decoded = None;
+        args.with_bytes(0, &mut |bytes| decoded = Some(decode(&label, bytes, fatal, ignore_bom)));
+        decoded.unwrap_or_else(|| Err(not_bytes("decode"))).map(Value::from)
+    }
+    "openDecoder" => fn open_native(args) { open(&args.string(0), args.bool(1), args.bool(2)).map(Value::from) }
+    "decodeChunk" => fn chunk_native(args) {
+        let (id, last) = (args.u32(0), args.bool(2));
+        let mut decoded = None;
+        args.with_bytes(1, &mut |bytes| decoded = Some(chunk(id, bytes, last)));
+        decoded.unwrap_or_else(|| Err(not_bytes("decodeChunk"))).map(Value::from)
+    }
+    "closeDecoder" => fn close_native(args) {
+        close(args.u32(0));
+        Ok(Value::Undefined)
+    }
 }
 
 pub fn clear() {
@@ -174,6 +174,15 @@ mod tests {
                 assert_eq!(head + &tail, text, "{label} cut at {cut}");
             }
         }
+    }
+
+    #[test]
+    fn an_opened_decoder_streams_until_the_last_chunk() {
+        let id = open("gbk", true, false).expect("opens");
+        assert_eq!(chunk(id, &[0xc4, 0xe3, 0xba], false).expect("head"), "你");
+        assert_eq!(chunk(id, &[0xc3], true).expect("tail"), "好");
+        assert!(chunk(id, &[], true).is_err(), "the last chunk closes it");
+        assert!(open("replacement", false, false).is_err());
     }
 
     #[test]

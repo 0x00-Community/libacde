@@ -84,14 +84,6 @@ impl HostNatives {
         Bytes(text.into_bytes())
     }
 
-    fn decode<'scope>(a: &mut Scope<'scope, '_>, bytes: Bytes, label: String, fatal: bool, ignore_bom: bool) -> Result<String, Error> {
-        match crate::host::encoding::decode_once(&label, &bytes.0, fatal, ignore_bom) {
-            Some(Some(text)) => Ok(text),
-            Some(None) => Err(a.throw(ErrorKind::Type, "The encoded data was not valid")),
-            None => Err(a.throw(ErrorKind::Range, &format!("The encoding label provided ('{label}') is invalid"))),
-        }
-    }
-
     fn random(len: f64) -> Bytes {
         let mut bytes = vec![0u8; if len.is_finite() && len > 0.0 { len as usize } else { 0 }];
         _ = getrandom::fill(&mut bytes);
@@ -117,12 +109,13 @@ pub(crate) fn install_tables(a: &mut Scope<'_, '_>) {
     let host = a.get_named(natives.into(), "host").ok().and_then(Value::as_object);
     let installed = host.ok_or(()).and_then(|host| {
         let compression = a.object();
-        super::dom::install(a, compression, crate::host::compression::COMPRESSION)
+        super::dom::install(a, host, crate::host::encoding::ENCODING)
+            .and_then(|()| super::dom::install(a, compression, crate::host::compression::COMPRESSION))
             .and_then(|()| a.set_named(host.into(), "compression", compression.into()))
             .map_err(drop)
     });
     if installed.is_err() {
         _ = a.take_exception();
-        log::error!("j8: the host's compression natives could not be installed");
+        log::error!("j8: the host's encoding and compression natives could not be installed");
     }
 }
