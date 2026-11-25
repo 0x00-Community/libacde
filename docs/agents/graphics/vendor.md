@@ -82,6 +82,7 @@ blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ev
 | `layout/construct.rs` `flush_inline_pseudos_recursive` | 按子元素自己的 display 决定是否往下走 |
 | `resolve.rs` `needs_layout` / `resolve_layout_children`, `layout/damage.rs` | 没有布局损伤不跑 taffy; 只走有构造损伤的子树; hover 有变化才刷新 |
 | `layout/inline/layout.rs` | min / max-content 宽度缓存; shrink-to-fit 断行宽度放宽 0.01 |
+| `layout/inline/layout.rs` 末基线, `layout/inline/boxes.rs` (新, 从 `layout.rs` 拆出行内盒的定尺寸) | 末基线取最后一条有内容的行 (CSS2 §9.4.2 空行框视为不存在): parley 0.12 在行首放不下的行内盒后立即断行, 它是最后的内容时后面多出一条空行, 原来拿那条空行的基线, 只装一个更宽行内块的行内块被顶到文字上方 |
 | `stylo.rs` `resolve_stylist` | 被取消的动画 / 过渡, 元素再遍历一次 |
 | `stylo.rs`, `layout/construct.rs`, `node/text.rs` | placeholder 排版, `::placeholder` 按需计算 |
 | `config.rs` `default_lang`, `tree.rs`, `document.rs`, `iframe.rs`, `stylo.rs` | 根没有 lang 时用默认语言 (-x-lang 继承, 传给 parley) |
