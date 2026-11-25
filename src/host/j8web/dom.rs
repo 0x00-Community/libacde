@@ -8,12 +8,14 @@ pub(super) fn create(width: u32, height: u32, scale: f32, resources: Vec<crate::
     crate::host::dom::adopt_resources(resources.clone());
     super::modules::set_resources(resources.clone());
     let name = super::with_start(|start| start.name.clone());
-    let options = crate::render::Options { base_url: Some("http://acde.local/".into()), resources: Some(resources), dark, name, ..Default::default() };
+    let loader = Some(crate::host::dom::loader());
+    let options = crate::render::Options { base_url: Some("http://acde.local/".into()), resources: Some(resources), dark, name, loader, ..Default::default() };
     crate::host::dom::open_document(width, height, scale, &options)
 }
 
 pub(super) fn clear() {
     crate::host::dom::close_document();
+    crate::host::dom::clear_loads();
 }
 
 struct J8Args<'a, 's, 'x> {
@@ -375,8 +377,6 @@ crate::host::binding::natives! { J8_DOM:
     "wantAnimationEvents" => fn want_animation_events(args) {
         crate::host::dom::with_document(|dom| dom.wake_on_animation_events(super::surface::frame_waker()).map(Value::from).map_err(Error::from))
     }
-    "setLoader" => fn set_loader(args) { crate::host::dom::with_document(|_| Ok(Value::Undefined)) }
-    "loaded" => fn loaded(args) { crate::host::dom::with_document(|_| Ok(Value::Undefined)) }
 }
 
 pub(super) struct DomNatives;
@@ -384,7 +384,8 @@ pub(super) struct DomNatives;
 impl j8::Install for DomNatives {
     fn install_into<'scope>(a: &mut Scope<'scope, '_>, target: JsObject<'scope>) {
         let dom = a.object();
-        let installed = install(a, dom, crate::host::dom::natives::DOM).and_then(|()| install(a, dom, J8_DOM));
+        let installed =
+            install(a, dom, crate::host::dom::natives::DOM).and_then(|()| install(a, dom, crate::host::dom::LOADER)).and_then(|()| install(a, dom, J8_DOM));
         if installed.is_err() {
             _ = a.take_exception();
             log::error!("j8: the dom natives could not be installed");

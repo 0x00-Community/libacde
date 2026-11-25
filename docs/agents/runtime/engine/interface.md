@@ -66,7 +66,8 @@
   `set_result` 把结果交回: `Later` 走 `crate::host::offload` (每次一条线程, 照旧), 其余经 `to_v8` 转换; 错误按种类抛出. `error_value` 造错误对象.
 - j8 (`src/host/j8web/dom.rs`): 一个公共的原生函数 `dispatch`, 按表项 `bind` 出带「表号 << 16 | 下标」的函数, 用普通赋值装上 (所以方法可枚举,
   和 V8 一致). `Later` 用 `Glue::spawn` 加一条线程跑闭包; `callback` 经页面的任务队列 (见 [j8.md](j8.md)「任务队列」).
-- 引擎专有的少数几个原生函数 (DOM 的 `setLoader`、`loaded`、`wantAnimationEvents`: 要存 JS 函数或往本引擎的事件循环投任务) 各引擎自己写, 装在共用表之后.
+- 引擎专有的原生函数只剩 DOM 的 `wantAnimationEvents` (往本引擎的事件循环投任务), 各引擎自己写, 装在共用表之后. 外链资源的加载是共用表 `LOADER` (`src/host/dom`):
+  `setLoader` 存一个 `Callback`, 文档的 `Loader` (`dom::loader()`, 两个引擎建文档时都用它) 在渲染线程上经它的 `call_with` 回到页面线程登记这次加载并调页面的加载函数, 页面取完调 `loaded`.
 - Node-API 不经这层接口: V8 上是 `src/napi`, j8 上是 j8napi, 见 [j8.md](j8.md)「Node-API」.
 
 ## 迁一个模块

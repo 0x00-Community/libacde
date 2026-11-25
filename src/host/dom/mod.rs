@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::render::Dom;
 
 pub(crate) mod natives;
 
-use crate::host::bind::{self, IntoJs};
-use crate::host::binding::{Error, ErrorKind, Value};
+use crate::host::bind;
+use crate::host::binding::{Callback, Error, ErrorKind, Value};
 use crate::host::modules::Loader;
 
 const ORIGIN: &str = "http://acde.local";
@@ -129,13 +130,7 @@ pub fn create_document<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionC
     }
     ASSETS.with(|a| *a.borrow_mut() = Assets(resources.clone()));
     let name = Some(crate::host::rt::web_name());
-    let tasks = crate::host::rt::current().sender();
-    let reported = crate::runtime::dev_mode();
-    let loader = crate::render::Loader::new(move |load| {
-        if reported || !load.served {
-            _ = tasks.send(crate::host::rt::Msg::Task(Box::new(move |scope| start_load(scope, load))));
-        }
-    });
+    let loader = loader();
     let options =
         crate::render::Options { base_url: Some(format!("{ORIGIN}/")), resources: Some(resources), dark, name, loader: Some(loader), ..Default::default() };
     if let Err(e) = open_document(width, height, scale, &options) {
@@ -157,9 +152,11 @@ pub(crate) fn close_document() {
     drop(doc);
 }
 
+type LoaderSlot = Arc<Mutex<Option<Callback>>>;
+
 #[derive(Default)]
 struct Loads {
-    callback: Option<v8::Global<v8::Function>>,
+    callback: LoaderSlot,
     pending: bind::Slab<crate::render::Load>,
 }
 
@@ -167,19 +164,46 @@ thread_local! {
     static LOADS: RefCell<Loads> = RefCell::default();
 }
 
-fn start_load(scope: &mut v8::PinScope, load: crate::render::Load) {
-    let Some(callback) = LOADS.with(|l| l.borrow().callback.clone()) else { return };
+fn slot(slot: &LoaderSlot) -> MutexGuard<'_, Option<Callback>> {
+    slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(crate) fn loader() -> crate::render::Loader {
+    let callback = LOADS.with(|l| l.borrow().callback.clone());
+    let reported = crate::runtime::dev_mode();
+    crate::render::Loader::new(move |load| {
+        if !reported && load.served {
+            return;
+        }
+        if let Some(callback) = slot(&callback).clone() {
+            callback.call_with(move || Some(start_load(load)), || {});
+        }
+    })
+}
+
+fn start_load(load: crate::render::Load) -> Vec<Value> {
     let (url, destination, cors) = (load.url.clone(), load.destination, load.cors);
     if load.served {
-        let args = [(-1.0_f64).js(scope), url.js(scope), destination.js(scope), cors.js(scope), true.js(scope), load.cached.js(scope)];
-        bind::call(scope, callback, &args);
-        return;
+        return vec![(-1.0).into(), url.into(), destination.into(), cors.into(), true.into(), load.cached.into()];
     }
     let id = LOADS.with(|l| l.borrow_mut().pending.add(load));
-    let args = [id.js(scope), url.js(scope), destination.js(scope), cors.js(scope)];
-    if bind::call(scope, callback, &args).is_none() {
-        let failed = LOADS.with(|l| l.borrow_mut().pending.remove(&id));
-        drop(failed);
+    vec![id.into(), url.into(), destination.into(), cors.into()]
+}
+
+crate::host::binding::natives! { pub(crate) LOADER:
+    "setLoader" => fn set_loader(args) {
+        let callback = args.callback(0);
+        with_document(|_| {
+            LOADS.with(|l| *slot(&l.borrow().callback) = callback);
+            Ok(Value::Undefined)
+        })
+    }
+    "loaded" => fn loaded(args) {
+        let (id, bytes, opaque) = (args.f64(0) as u32, args.bytes(1), args.bool(2));
+        with_document(|_| {
+            finish_load(id, bytes, opaque);
+            Ok(Value::Undefined)
+        })
     }
 }
 
@@ -234,10 +258,9 @@ pub(crate) fn with_document(f: impl FnOnce(&Dom) -> Result<Value, Error>) -> Res
 fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
     let obj = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, obj, natives::DOM);
+    crate::host::binding::v8::install(scope, obj, LOADER);
     crate::methods!(scope, obj,
         "wantAnimationEvents" => want_animation_events,
-        "setLoader" => set_loader,
-        "loaded" => loaded,
     );
     obj
 }
@@ -255,23 +278,6 @@ fn want_animation_events(scope: &mut v8::PinScope, _: v8::FunctionCallbackArgume
         dom.wake_on_animation_events(Box::new(move || {
             _ = tasks.send(crate::host::rt::Msg::Task(Box::new(|_| crate::host::webnative::request_frame_now())));
         }))
-    });
-}
-
-fn set_loader(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let callback = v8::Local::<v8::Function>::try_from(args.get(0)).ok().map(|f| v8::Global::new(scope, f));
-    with_document_v8(scope, &mut rv, |_| {
-        LOADS.with(|l| l.borrow_mut().callback = callback);
-        Ok(())
-    });
-}
-
-fn loaded(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let id = bind::arg_f64(scope, &args, 0) as u32;
-    let (bytes, opaque) = (bind::bytes(args.get(1)), bind::arg_bool(scope, &args, 2));
-    with_document_v8(scope, &mut rv, |_| {
-        finish_load(id, bytes, opaque);
-        Ok(())
     });
 }
 
