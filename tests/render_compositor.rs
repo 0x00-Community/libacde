@@ -103,6 +103,9 @@ fn scroll_and_hover_from_compositor() {
     let list = page.div(page.body, "list");
     let items: Vec<u32> = (0..4).map(|_| page.div(list, "item")).collect();
     let hover = page.div(page.body, "h");
+    let woken = Arc::new(AtomicUsize::new(0));
+    let counter = woken.clone();
+    page.doc.wake_page_with(Box::new(move || _ = counter.fetch_add(1, Ordering::SeqCst))).unwrap();
     let handle = page.doc.handle();
     handle.commit();
     assert_eq!(page.doc.rect(items[1]).unwrap().y, 50.0);
@@ -110,11 +113,14 @@ fn scroll_and_hover_from_compositor() {
     handle.scroll_at(500.0, 50.0, 0.0, 30.0);
     handle.wait_frame();
     assert_eq!(page.doc.rect(items[1]).unwrap().y, 35.0);
+    assert_eq!(woken.load(Ordering::SeqCst), 1, "a scroll asks the page for a frame, where the scroll event is fired");
 
     assert_eq!(page.doc.rect(hover).unwrap().width, 20.0);
+    handle.scroll_at(500.0, 50.0, 30.0, 0.0);
     handle.pointer(20.0, 420.0);
     handle.wait_frame();
     assert_eq!(page.doc.rect(hover).unwrap().width, 60.0);
+    assert_eq!(woken.load(Ordering::SeqCst), 1, "nothing scrolled, no frame asked for");
 }
 
 #[test]

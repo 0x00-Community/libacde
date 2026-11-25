@@ -344,14 +344,14 @@ impl Dom {
     pub fn want_animation_events(&self) -> Result<()> {
         self.read(|e| {
             e.doc.want_animation_events();
+            e.animation_events_wanted = true;
             Ok(())
         })
     }
 
-    pub fn wake_on_animation_events(&self, wake: Box<dyn Fn() + Send>) -> Result<()> {
+    pub fn wake_page_with(&self, wake: Box<dyn Fn() + Send>) -> Result<()> {
         self.read(|e| {
-            e.doc.want_animation_events();
-            e.animation_waker = Some(wake);
+            e.page_waker = Some(wake);
             Ok(())
         })
     }

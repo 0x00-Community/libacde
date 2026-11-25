@@ -19,7 +19,7 @@
 - 光标: `RenderHandle::on_cursor(listener)` (`CursorListener`, `Fn(&'static str)`): 指针下的光标变了时在 render 线程上调, 值是 CSS 的关键字
   (`auto` 已经定成 `default` / `text` / `pointer`, 见 `docs/agents/web/web-apps.md`「光标」); 装上时已经有值就先调一次. `Engine` 在每次 `pointer`
   和每次重算 (`resolved` 里真的 resolve 了) 之后取一次, 出帧线程每轮末尾比较, 变了才调.
-- 出帧 (物理像素): `RenderHandle {tick(now_ms), frame(), scroll_at, pointer, commit, invalidate, set_waker, on_cursor}`. CSS 动画的时钟是单调墙上时间,
+- 出帧 (物理像素): `RenderHandle {tick(now_ms), frame(), scroll_at, pointer, commit, invalidate, set_waker, on_cursor}`. `scroll_at` 真的滚动了时记下滚过的节点, 并经页面的唤醒回调 (建文档时 `Dom::wake_page_with` 挂上, 往页面线程投任务调 `webnative::request_frame_now`) 给页面要一帧, 页面在那一帧开头 `takeFrame` 取到并发 `scroll` (照规范在下一次更新渲染时发; 不等页面自己要帧). CSS 动画的时钟是单调墙上时间,
   tick 只对齐到 vblank. 脚本的一个任务里 (从任务里第一次经 `Dom` 读写引擎到任务末的 `Dom::commit`) 动画时钟不走: 任务里第一次重算记下当时的时间,
   之后这个任务里的重算都用它 (照 HTML, 文档时间线只在「更新渲染」时前进; 不然一个任务里先起的动画到后面读 `getComputedStyle` 时已经多走了几十毫秒,
   WPT 插值测试的「100s 时长、-50s 延迟」会差 0.01px). 出帧线程的重算不在任务里, 照旧用墙上时间; 时间只进不退. `Frame {plane, panels, size, scale, animating, commit, trace}` (size 是物理像素, scale 是画这一帧时的缩放: 前端靠这两个认出改尺寸或缩放之前画、晚到的帧): plane 是整页 (含画布背景, 不含面板); `panels` 是
@@ -70,7 +70,7 @@
   子文档出了新帧 (它的 waker 给父文档投 `Cmd::Nested`) 时取走, 整帧 (`Frame::whole`) 缩成 CSS 像素后当 `<iframe>` 的图 (`set_canvas_picture`,
   blitz 画在内容盒里); 父文档的 `tick` 也给子文档走钟 (子页面要帧时 (`Nesting::request_frame`) 往它的 `Inbox` 投 `frame`, 子文档在动画时转给它的
   `RenderHandle::tick`), 子文档要帧或在动画时父文档的帧也报 `animating`, 宿主就一直给父文档走钟; 父文档排版后内容盒变了就往子页面投 `resize`.
-  宿主给父文档的 `pointer` / `scroll_at` 落在 `<iframe>` 内容盒里时换成子文档的坐标转给它 (父文档不滚), 移出时给子文档 `pointer(-1, -1)`;
+  宿主给父文档的 `pointer` / `scroll_at` 落在 `<iframe>` 内容盒里时换成子文档的坐标转给它 (父文档不滚, 子文档滚了由它自己的唤醒回调给子页面要帧), 移出时给子文档 `pointer(-1, -1)`;
   子文档的光标 (`on_cursor`, 经 `Cmd::NestedCursor`) 在指针悬在它上面时就是父文档的光标.
 - `Dom::capture(id, scale)`: 单独录一个元素 (拖动图标), 单边超过 2048 缩小; JS 拿 `picture` 编号 (`dom.rs`, 每个 web 留最后一个).
 - canvas 2D (acde-dom `dom/canvas.ts` 编成命令流, `Dom::canvas`): 要像素的都在 GPU 上 (render `gpu.rs`, 用 `acde::gpu::Gpu::publish` 登记的设备):

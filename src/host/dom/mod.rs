@@ -133,15 +133,16 @@ pub fn create_document<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionC
     let loader = loader();
     let options =
         crate::render::Options { base_url: Some(format!("{ORIGIN}/")), resources: Some(resources), dark, name, loader: Some(loader), ..Default::default() };
-    if let Err(e) = open_document(width, height, scale, &options) {
+    if let Err(e) = open_document(width, height, scale, &options, frame_waker()) {
         return bind::throw_error(scope, &e);
     }
     rv.set(object(scope).into());
 }
 
-pub(crate) fn open_document(width: u32, height: u32, scale: f32, options: &crate::render::Options) -> Result<(), String> {
+pub(crate) fn open_document(width: u32, height: u32, scale: f32, options: &crate::render::Options, wake: Box<dyn Fn() + Send>) -> Result<(), String> {
     let document = crate::render::Document::new(width, height, scale, options).map_err(|e| format!("createDocument: {e}"))?;
     let dom = document.dom();
+    dom.wake_page_with(wake).map_err(|e| format!("createDocument: {e}"))?;
     DOC.with(|d| *d.borrow_mut() = Some((document, dom)));
     Ok(())
 }
@@ -259,26 +260,12 @@ fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
     let obj = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, obj, natives::DOM);
     crate::host::binding::v8::install(scope, obj, LOADER);
-    crate::methods!(scope, obj,
-        "wantAnimationEvents" => want_animation_events,
-    );
     obj
 }
 
-fn with_document_v8(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, f: impl FnOnce(&Dom) -> Result<(), crate::render::Error>) {
-    match with_document(|dom| f(dom).map(Value::from).map_err(Error::from)) {
-        Ok(value) => rv.set(crate::host::binding::v8::to_v8(scope, value)),
-        Err(error) => crate::host::binding::v8::throw(scope, &error),
-    }
-}
-
-fn want_animation_events(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+fn frame_waker() -> Box<dyn Fn() + Send> {
     let tasks = crate::host::rt::current().sender();
-    with_document_v8(scope, &mut rv, |dom| {
-        dom.wake_on_animation_events(Box::new(move || {
-            _ = tasks.send(crate::host::rt::Msg::Task(Box::new(|_| crate::host::webnative::request_frame_now())));
-        }))
-    });
+    Box::new(move || _ = tasks.send(crate::host::rt::Msg::Task(Box::new(|_| crate::host::webnative::request_frame_now()))))
 }
 
 #[cfg(test)]

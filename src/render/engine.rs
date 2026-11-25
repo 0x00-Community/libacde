@@ -62,7 +62,8 @@ pub(crate) struct Engine {
     pub(crate) held: Vec<crate::render::Cmd>,
     pub(crate) cursor: &'static str,
     pub(crate) animation_events: Vec<blitz_dom::AnimationEvent>,
-    pub(crate) animation_waker: Option<Box<dyn Fn() + Send>>,
+    pub(crate) animation_events_wanted: bool,
+    pub(crate) page_waker: Option<Box<dyn Fn() + Send>>,
     pub(crate) nested: crate::render::nested::Nested,
 }
 
@@ -133,7 +134,8 @@ impl Engine {
             held: Vec::new(),
             cursor: "default",
             animation_events: Vec::new(),
-            animation_waker: None,
+            animation_events_wanted: false,
+            page_waker: None,
             nested: Default::default(),
         };
         let document = this.doc.root_node().id;
@@ -455,6 +457,7 @@ impl Engine {
             for node in scrolled.into_iter().filter(|&n| Some(n) != root) {
                 self.ids.scrolls.entry(node).or_insert((f64::NAN, f64::NAN));
             }
+            self.wake_page();
         }
     }
 
@@ -520,6 +523,12 @@ impl Engine {
         self.dirty = true;
     }
 
+    fn wake_page(&self) {
+        if let Some(wake) = &self.page_waker {
+            wake();
+        }
+    }
+
     pub(crate) fn take_arrived(&mut self) -> bool {
         let arrived = self.arrived.swap(false, Ordering::AcqRel);
         if arrived {
@@ -567,10 +576,10 @@ impl Engine {
             let start = Instant::now();
             self.resolved_at = now;
             self.doc.resolve(self.resolved_at);
-            if let Some(wake) = &self.animation_waker {
+            if self.animation_events_wanted {
                 let fresh = self.doc.take_animation_events();
                 if !fresh.is_empty() && self.in_task.is_none() {
-                    wake();
+                    self.wake_page();
                 }
                 self.animation_events.extend(fresh);
             }

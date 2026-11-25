@@ -43,6 +43,7 @@ dom_table! {
         dom.parse_xml_document(&text, &content_type)
     }
     "viewport" => fn viewport(args, dom) { Ok(dom.viewport()) }
+    "wantAnimationEvents" => fn want_animation_events(args, dom) { dom.want_animation_events() }
     "nodeType" => fn node_type(args, dom) { let id = args.id(0); dom.node_type(id).map(|t| t as u8 as u32) }
     "parent" => fn parent(args, dom) { let id = args.id(0); dom.parent(id).map(Id) }
     "ancestors" => fn ancestors(args, dom) { let id = args.id(0); dom.ancestors(id).map(Ids) }
