@@ -113,7 +113,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                 modules::adopt(sources);
                 spawn::adopt(start.mailbox.clone(), start.upstream.take());
                 spawn::install(a);
-                worker::install(a);
+                worker::install(a, start.heap_mb);
                 natives::install_tables(a);
                 if !start.sys {
                     crate::host::sys::adopt(start.platform.clone());

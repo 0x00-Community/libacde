@@ -1,19 +1,21 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, IsolateHandle, ObjectKind, Scope, ScriptKind, Source, Value as JsValue};
 
 use super::spawn::{Inbox, Mailbox};
 use crate::host::binding::{Callback, Error, ErrorKind, Post, Value};
+use crate::host::worker::{HeapShare, NO_HEAP_LEFT, ran_out_of};
 
 const STACK: usize = 8 << 20;
 
 #[derive(Default)]
 struct Stop {
     stopping: AtomicBool,
+    out_of_memory: AtomicBool,
     isolate: Mutex<Option<IsolateHandle>>,
 }
 
@@ -45,6 +47,7 @@ struct Page {
     queue: VecDeque<u32>,
     live: usize,
     events: Option<Callback>,
+    heap: Option<Arc<AtomicUsize>>,
 }
 
 struct Inside {
@@ -69,6 +72,7 @@ struct Start {
     resources: Vec<crate::render::Resource>,
     backend: crate::host::backend::Config,
     threads: Option<Arc<crate::host::web::Threads>>,
+    heap: Option<Arc<AtomicUsize>>,
 }
 
 j8::runtime! {
@@ -164,6 +168,7 @@ fn start_waiting() {
             resources: crate::host::dom::resources(),
             backend: crate::host::backend::config(),
             threads: super::spawn::threads(),
+            heap: PAGE.with(|p| p.borrow().heap.clone()),
         };
         if let Err(e) = std::thread::Builder::new().name("acde-worker".into()).stack_size(STACK).spawn(move || start.run()) {
             log::error!("worker: {e}");
@@ -264,8 +269,21 @@ fn install_object<'s>(a: &mut Scope<'s, '_>, name: &str, table: &'static crate::
     }
 }
 
-pub(super) fn install(a: &mut Scope<'_, '_>) {
+pub(super) fn install(a: &mut Scope<'_, '_>, heap_mb: Option<usize>) {
+    PAGE.with(|p| p.borrow_mut().heap = heap_mb.map(HeapShare::budget));
     install_object(a, "workers", PAGE_SIDE, post_in);
+}
+
+fn limit_heap(js: &j8::EventLoop<'_>, share: HeapShare, stop: Arc<Stop>, mailbox: Mailbox) {
+    let first = NonZeroUsize::new(share.bytes());
+    let over = move |current: usize, _initial: usize| {
+        share.grow(current).unwrap_or_else(|| {
+            stop.out_of_memory.store(true, Ordering::SeqCst);
+            stop.now(&mailbox);
+            current
+        })
+    };
+    js.set_heap_limit(first, Some(Box::new(over)));
 }
 
 impl Start {
@@ -291,16 +309,23 @@ impl Start {
     }
 
     fn work(self) -> Result<(), String> {
-        let Start { id, name, mailbox, stop, events, done: _, resources, backend, threads: _ } = self;
+        let Start { id, name, mailbox, stop, events, done: _, resources, backend, threads: _, heap } = self;
         if stop.stopping() {
             return Ok(());
         }
+        let share = match &heap {
+            Some(budget) => Some(HeapShare::reserve(budget).ok_or(NO_HEAP_LEFT)?),
+            None => None,
+        };
         let sources = super::modules::Sources::of(resources.clone());
         let platform = J8Worker::platform(super::modules::WebPlatform::new(sources.clone()));
         j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
             let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
             if let Ok(mut isolate) = stop.isolate.lock() {
                 *isolate = Some(js.handle());
+            }
+            if let Some(share) = share {
+                limit_heap(&js, share, stop.clone(), mailbox.clone());
             }
             let inside = Inside { id, events, mailbox, stop: stop.clone() };
             js.enter(move |a| {
@@ -337,6 +362,9 @@ impl Start {
                 crate::host::dom::adopt_resources(Vec::new());
                 crate::host::rt::name_page(None);
             });
+            if stop.out_of_memory.load(Ordering::SeqCst) {
+                return Err(ran_out_of("memory"));
+            }
             ended
         })
     }

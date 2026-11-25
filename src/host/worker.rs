@@ -24,9 +24,46 @@ fn take(budget: &AtomicUsize, want: usize, least: usize) -> Option<usize> {
     Some(got)
 }
 
-struct Grant {
+pub(crate) const NO_HEAP_LEFT: &str = "the page's workers already use all of its memory";
+
+pub(crate) fn ran_out_of(reason: &str) -> String {
+    format!("the worker ran out of {reason}")
+}
+
+pub(crate) struct HeapShare {
     budget: Arc<AtomicUsize>,
     granted: AtomicUsize,
+}
+
+impl HeapShare {
+    pub(crate) fn budget(mb: usize) -> Arc<AtomicUsize> {
+        Arc::new(AtomicUsize::new(mb << 20))
+    }
+
+    pub(crate) fn reserve(budget: &Arc<AtomicUsize>) -> Option<HeapShare> {
+        let first = take(budget, FIRST_HEAP, SMALLEST_HEAP)?;
+        Some(HeapShare { budget: budget.clone(), granted: AtomicUsize::new(first) })
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        self.granted.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn grow(&self, current: usize) -> Option<usize> {
+        let more = take(&self.budget, (current / 2).max(SMALLEST_HEAP), SMALLEST_HEAP.min(current / 4).max(1))?;
+        self.granted.fetch_add(more, Ordering::AcqRel);
+        Some(current + more)
+    }
+}
+
+impl Drop for HeapShare {
+    fn drop(&mut self) {
+        self.budget.fetch_add(self.granted.load(Ordering::Acquire), Ordering::AcqRel);
+    }
+}
+
+struct Grant {
+    share: HeapShare,
     isolate: std::sync::OnceLock<v8::IsolateHandle>,
     reason: Arc<Mutex<Option<String>>>,
     stopping: Arc<AtomicBool>,
@@ -34,12 +71,12 @@ struct Grant {
 
 impl Grant {
     fn reserve(budget: &Arc<AtomicUsize>, reason: Arc<Mutex<Option<String>>>, stopping: Arc<AtomicBool>) -> Option<Box<Grant>> {
-        let first = take(budget, FIRST_HEAP, SMALLEST_HEAP)?;
-        Some(Box::new(Grant { budget: budget.clone(), granted: AtomicUsize::new(first), isolate: std::sync::OnceLock::new(), reason, stopping }))
+        let share = HeapShare::reserve(budget)?;
+        Some(Box::new(Grant { share, isolate: std::sync::OnceLock::new(), reason, stopping }))
     }
 
     fn mb(&self) -> usize {
-        self.granted.load(Ordering::Acquire) >> 20
+        self.share.bytes() >> 20
     }
 
     fn attach(self: &Box<Self>, runtime: &mut rt::Runtime, isolate: v8::IsolateHandle) {
@@ -50,9 +87,8 @@ impl Grant {
 
     extern "C" fn near_limit(data: *mut std::ffi::c_void, current: usize, _initial: usize) -> usize {
         let grant = unsafe { &*(data as *const Self) };
-        if let Some(more) = take(&grant.budget, (current / 2).max(SMALLEST_HEAP), SMALLEST_HEAP.min(current / 4).max(1)) {
-            grant.granted.fetch_add(more, Ordering::AcqRel);
-            return current + more;
+        if let Some(limit) = grant.share.grow(current) {
+            return limit;
         }
         if let Ok(mut reason) = grant.reason.lock() {
             reason.get_or_insert_with(|| "memory".to_owned());
@@ -65,11 +101,6 @@ impl Grant {
     }
 }
 
-impl Drop for Grant {
-    fn drop(&mut self) {
-        self.budget.fetch_add(self.granted.load(Ordering::Acquire), Ordering::AcqRel);
-    }
-}
 const STACK: usize = 8 << 20;
 
 struct InFlight {
@@ -198,7 +229,7 @@ fn spawn(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::R
 }
 
 fn heap_budget() -> Option<Arc<AtomicUsize>> {
-    PAGE.with(|p| p.borrow_mut().heap.get_or_insert_with(|| crate::host::web::heap_mb().map(|mb| Arc::new(AtomicUsize::new(mb << 20)))).clone())
+    PAGE.with(|p| p.borrow_mut().heap.get_or_insert_with(|| crate::host::web::heap_mb().map(HeapShare::budget)).clone())
 }
 
 fn next_waiting() -> Option<(u32, Waiting, Sender<Msg>, Arc<Stop>, Arc<AtomicUsize>)> {
@@ -382,8 +413,7 @@ impl Start {
             Some(budget) => match Grant::reserve(budget, reason.clone(), stop.stopping.clone()) {
                 Some(grant) => Some(grant),
                 None => {
-                    let report =
-                        Report::Error { message: "the page's workers already use all of its memory".into(), filename: String::new(), line: 0, column: 0 };
+                    let report = Report::Error { message: NO_HEAP_LEFT.into(), filename: String::new(), line: 0, column: 0 };
                     _ = page.send(Msg::Task(Box::new(move |scope| outside(scope, id, report))));
                     return;
                 }
@@ -428,7 +458,7 @@ impl Start {
         runtime.run_until(|| stopping.load(Ordering::SeqCst));
         if let Some(reason) = reason.lock().ok().and_then(|r| r.clone()) {
             log::warn!("[{name}] stopped: {reason}");
-            let report = Report::Error { message: format!("the worker ran out of {reason}"), filename: String::new(), line: 0, column: 0 };
+            let report = Report::Error { message: ran_out_of(&reason), filename: String::new(), line: 0, column: 0 };
             _ = page.send(Msg::Task(Box::new(move |scope| outside(scope, id, report))));
         }
         SELF.with(|s| s.borrow_mut().take());
@@ -529,19 +559,29 @@ mod tests {
 
     #[test]
     fn workers_share_the_page_heap_budget() {
-        let budget = Arc::new(AtomicUsize::new(25 << 20));
-        let stop = || Arc::new(AtomicBool::new(false));
-        let reason = || Arc::new(Mutex::new(None));
-        let a = Grant::reserve(&budget, reason(), stop()).unwrap();
-        assert_eq!(a.mb(), 16);
-        let b = Grant::reserve(&budget, reason(), stop()).unwrap();
-        assert_eq!(b.mb(), 9, "the second gets what is left");
-        assert!(Grant::reserve(&budget, reason(), stop()).is_none(), "nothing left for a third");
+        let budget = HeapShare::budget(25);
+        let a = HeapShare::reserve(&budget).unwrap();
+        assert_eq!(a.bytes(), 16 << 20);
+        let b = HeapShare::reserve(&budget).unwrap();
+        assert_eq!(b.bytes(), 9 << 20, "the second gets what is left");
+        assert!(HeapShare::reserve(&budget).is_none(), "nothing left for a third");
         assert_eq!(take(&budget, 1, 1), None);
         drop(a);
         assert_eq!(budget.load(Ordering::Acquire), 16 << 20, "a worker's heap comes back when it ends");
         drop(b);
         assert_eq!(budget.load(Ordering::Acquire), 25 << 20);
+    }
+
+    #[test]
+    fn a_growing_worker_takes_more_until_the_budget_is_gone() {
+        let budget = HeapShare::budget(40);
+        let share = HeapShare::reserve(&budget).unwrap();
+        assert_eq!(share.grow(16 << 20), Some(24 << 20), "half of the heap, at least 8 MB");
+        assert_eq!(share.grow(24 << 20), Some(36 << 20));
+        assert_eq!(share.grow(36 << 20), None, "4 MB left is less than the 8 MB it would need");
+        assert_eq!(share.bytes(), 36 << 20);
+        drop(share);
+        assert_eq!(budget.load(Ordering::Acquire), 40 << 20);
     }
 
     #[test]
