@@ -376,7 +376,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, table: &'
 
 crate::host::binding::natives! { J8_DOM:
     "wantAnimationEvents" => fn want_animation_events(args) {
-        crate::host::dom::with_document(|dom| dom.wake_on_animation_events(super::surface::frame_waker()).map(Value::from).map_err(Error::from))
+        crate::host::dom::with_document(|dom| dom.wake_on_animation_events(super::tasks::frame_waker()).map(Value::from).map_err(Error::from))
     }
 }
 

@@ -3,7 +3,6 @@ mod grants;
 mod modules;
 mod natives;
 mod spawn;
-mod surface;
 mod tasks;
 
 use std::cell::RefCell;
