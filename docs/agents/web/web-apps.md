@@ -332,7 +332,13 @@
     子文档没有 `sys`, 也不注入 `acde:` 模块和后端; 主题、语言、`navigator` 取父页面启动时的值.
   - 画面: 子文档出的帧由父文档的 render 取走, 画在 `<iframe>` 的内容盒里; `requestAnimationFrame` 和 CSS 动画跟父页面的帧走, `<iframe>`
     内容盒变了时子页面收到 `resize` (见 `docs/agents/graphics/render.md`「嵌套文档」).
-  - 还没有: 输入转发、`postMessage` / `contentWindow` (现在是 null)、`load` 事件、子文档里的导航、`sandbox`; 子文档的图层 (毛玻璃等) 压平成一张图;
+  - 输入: 父页面的页面胶水 (`page/src/iframe/input.ts` 的 `FrameInput`, `Host` 每批事件先过它) 把落在 `<iframe>` 上的指针事件 (移动、按下、
+    抬起、滚轮) 换成子文档内容盒里的坐标 (`iframes.input`, Rust 按父文档的排版换算, 含 CSS 变换), 投进子页面的 `Inbox`, 父页面不再派发; 在子文档里按下后
+    抬起之前的事件都给它 (隐式捕获). 指针移进 `<iframe>` 时父页面收到一次离开, 移出时子页面收到 `pointerleave`. 按下时父页面把焦点给 `<iframe>` 元素,
+    焦点在 `<iframe>` 上时键盘事件给子页面 (父页面照样记修饰键). 子页面起来时不活动; `<iframe>` 是活动窗口里的焦点时子页面收到 `activate`, 否则
+    `deactivate` (acde-dom `dom/focus.ts` 的 `activeHooks`), 所以子页面的 `focus` / `blur` 事件和 `document.hasFocus()` 跟着走. 悬停、光标和滚动在渲染一层
+    转给子文档, 见 `docs/agents/graphics/render.md`「嵌套文档」.
+  - 还没有: 输入法的提交和预编辑、拖放、指针锁定转给子页面; `postMessage` / `contentWindow` (现在是 null)、`load` 事件、子文档里的导航、`sandbox`; 子文档的图层 (毛玻璃等) 压平成一张图;
     `contentDocument` 一直是 null (同源同步访问不做, 子文档在另一个 isolate); `srcdoc` 和空文档的 `location` 是父页面的地址 (规范是
     `about:srcdoc` / `about:blank`, 基准地址和源继承父页面).
 - **MessageChannel / MessagePort** (acde-dom `core/message.ts`): 同一个页面里两端互发, `postMessage` 当场结构化克隆; 没有 `start()` 也没设

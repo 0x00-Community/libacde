@@ -31,6 +31,15 @@ impl Nesting {
         self.send(Cmd::NestedFrame(self.id));
     }
 
+    pub(super) fn cursor_listener(&self) -> crate::render::CursorListener {
+        let (parent, wake, id) = (self.parent.clone(), self.wake.clone(), self.id);
+        Box::new(move |cursor| {
+            if let Some(parent) = parent.upgrade() {
+                parent.push(Cmd::NestedCursor(id, cursor), &wake);
+            }
+        })
+    }
+
     pub(super) fn waker(&self) -> crate::render::Waker {
         let (parent, wake) = (self.parent.clone(), self.wake.clone());
         Box::new(move || {
@@ -52,6 +61,8 @@ struct Child {
     page: Arc<Inbox>,
     pacer: Pacer,
     size: (u32, u32, f64),
+    hovered: bool,
+    cursor: &'static str,
 }
 
 #[derive(Default)]
@@ -61,7 +72,7 @@ pub(crate) struct Nested {
 
 impl Nested {
     pub(crate) fn add(&mut self, id: u32, render: RenderHandle, page: Arc<Inbox>, size: (u32, u32, f64)) {
-        self.children.insert(id, Child { render, page, pacer: Pacer::new(None), size });
+        self.children.insert(id, Child { render, page, pacer: Pacer::new(None), size, hovered: false, cursor: "default" });
     }
 
     pub(crate) fn remove(&mut self, id: u32, doc: &mut BaseDocument, ids: &Ids) {
@@ -102,6 +113,46 @@ impl Nested {
             shown = true;
         }
         shown
+    }
+
+    pub(crate) fn at(&self, doc: &BaseDocument, ids: &Ids, x: f64, y: f64) -> Option<(u32, f64, f64)> {
+        let node = doc.hit(x as f32, y as f32)?.node_id;
+        let id = ids.handle(node).filter(|id| self.children.contains_key(id))?;
+        let geometry = Geometry { doc };
+        let (x, y) = geometry.frame_point(node, x, y)?;
+        let (width, height, _) = geometry.frame_size(node);
+        ((0.0..f64::from(width)).contains(&x) && (0.0..f64::from(height)).contains(&y)).then_some((id, x, y))
+    }
+
+    pub(crate) fn hover(&mut self, over: Option<(u32, f64, f64)>, scale: f64) -> Option<&'static str> {
+        let mut cursor = None;
+        for (id, child) in &mut self.children {
+            match over {
+                Some((at, x, y)) if at == *id => {
+                    child.hovered = true;
+                    child.render.pointer((x * scale) as f32, (y * scale) as f32);
+                    cursor = Some(child.cursor);
+                }
+                _ if child.hovered => {
+                    child.hovered = false;
+                    child.render.pointer(-1.0, -1.0);
+                }
+                _ => {}
+            }
+        }
+        cursor
+    }
+
+    pub(crate) fn scroll(&self, (id, x, y): (u32, f64, f64), scale: f64, dx: f64, dy: f64) {
+        if let Some(child) = self.children.get(&id) {
+            child.render.scroll_at((x * scale) as f32, (y * scale) as f32, dx, dy);
+        }
+    }
+
+    pub(crate) fn set_cursor(&mut self, id: u32, cursor: &'static str) -> Option<&'static str> {
+        let child = self.children.get_mut(&id)?;
+        child.cursor = cursor;
+        child.hovered.then_some(cursor)
     }
 
     pub(crate) fn lay_out(&mut self, doc: &BaseDocument, ids: &Ids) {

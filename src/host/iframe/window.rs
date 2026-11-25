@@ -7,6 +7,7 @@ use crate::render::{Dom, Nesting, RenderHandle, SurfaceCommand};
 pub(super) struct Embedding {
     pub(super) parent: Dom,
     pub(super) element: u32,
+    pub(super) page: Arc<Inbox>,
     pub(super) size: (u32, u32, f64),
     pub(super) depth: u32,
 }
@@ -14,9 +15,8 @@ pub(super) struct Embedding {
 impl Platform for Embedding {
     fn claim(&self, _: u64, render: RenderHandle, _: u32, _: Option<String>) -> Result<Box<dyn Window>, String> {
         super::enter(self.depth);
-        let inbox = Arc::<Inbox>::default();
-        let nesting = self.parent.nest(self.element, render, inbox.clone(), self.size).map_err(|e| e.to_string())?;
-        Ok(Box::new(FrameWindow { inbox, nesting, size: self.size }))
+        let nesting = self.parent.nest(self.element, render, self.page.clone(), self.size).map_err(|e| e.to_string())?;
+        Ok(Box::new(FrameWindow { inbox: self.page.clone(), nesting, size: self.size }))
     }
 }
 

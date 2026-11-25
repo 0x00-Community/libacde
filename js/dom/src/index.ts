@@ -48,7 +48,7 @@ import { Document, DOMImplementation, DOMParser, documentState, FontFace, FontFa
 import { Attr, DOMStringMap, DOMTokenList, Element, flags, LOCAL, NamedNodeMap } from './dom/element'
 import { documentUrlWatch, env, frames, loads } from './dom/env'
 import * as events from './dom/events'
-import { focus } from './dom/focus'
+import { activeHooks, focus } from './dom/focus'
 import * as forms from './dom/forms'
 import { DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, DOMQuad, DOMRect, DOMRectList, DOMRectReadOnly } from './dom/geometry'
 import * as html from './dom/html'
@@ -114,7 +114,7 @@ export type {
 } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
-export type { FrameSource, IframesNative } from './dom/iframe/element'
+export { frameOf, type FrameSource, type IframesNative } from './dom/iframe/element'
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
 export { NO_NETWORK } from './core/net'
 export { linePort, PORT_LIMIT, type LinePort, type PortLine } from './core/message'
@@ -371,6 +371,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       if (focus.windowActive === active) return
       if (!active) input.selects.close()
       focus.windowActive = active
+      for (const hook of activeHooks) hook(focus.id, active)
       focus.revision++
       fire(global as unknown as EventTarget, new events.FocusEvent(active ? 'focus' : 'blur'))
     },

@@ -86,6 +86,13 @@ export class ShellInput {
     this.#scale = scale
   }
 
+  track(raw: RawShellEvent): void {
+    if (raw.type !== 'keydown' && raw.type !== 'keyup') return
+    const named = KEYS[raw.code ?? -1]?.[1]
+    const mod = named ? MODIFIER[named] : undefined
+    if (mod) this.#mods[mod] = raw.type === 'keydown'
+  }
+
   normalize(raw: RawShellEvent): ShellEvent | null {
     switch (raw.type) {
       case 'frame': return { type: 'frame', time: raw.time ?? performance.now() }
@@ -119,8 +126,7 @@ export class ShellInput {
       case 'keydown':
       case 'keyup': {
         const [code, named] = KEYS[raw.code ?? -1] ?? [`Unidentified${raw.code}`]
-        const mod = named ? MODIFIER[named] : undefined
-        if (mod) this.#mods[mod] = raw.type === 'keydown'
+        this.track(raw)
         const char = raw.key && raw.key >= ' ' && raw.key !== '\x7f' ? raw.key : null
         const key = named && named.length > 1 ? named : (char ?? named ?? ShellInput.#fallback(code, this.#mods.shift))
         return { type: raw.type, key, code, keycode: raw.code ?? 0, modifiers: { ...this.#mods } }

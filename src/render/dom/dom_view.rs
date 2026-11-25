@@ -158,7 +158,12 @@ impl Dom {
         })?;
         let nesting = crate::render::Nesting::new(id, &self.shared, self.wake.clone());
         shown.set_waker(nesting.waker());
+        shown.on_cursor(nesting.cursor_listener());
         Ok(nesting)
+    }
+
+    pub fn frame_point(&self, id: u32, x: f64, y: f64) -> Result<Option<(f64, f64)>> {
+        self.on(id, |e, node| Geometry { doc: e.laid_out() }.frame_point(node, x, y))
     }
 
     pub fn hit_test(&self, x: f64, y: f64) -> Option<u32> {

@@ -2,6 +2,7 @@ import { install, type IframesNative, type WebInternals } from '@acde/dom'
 import type { FrameInit } from '../contract'
 import { Host } from '../host'
 import { imeOf } from '../ime'
+import { FrameInput } from './input'
 import { claimSurface } from '../native'
 import { PageSource } from '../page'
 import { WindowList } from '../remote'
@@ -21,6 +22,7 @@ export function frameOpener(native: IframesNative, from: Inherited): IframesNati
       return native.open(element, given)
     },
     close: (frame) => native.close(frame),
+    input: (frame, event) => native.input(frame, event),
   }
 }
 
@@ -51,7 +53,8 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
   Host.hook(host, page)
   const rpc = new Rpc((message) => port.post(message))
   port.onMessage((message) => void rpc.receive(message))
-  const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), new WindowList(rpc))
+  const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), new WindowList(rpc), FrameInput.of(page, natives.iframes))
+  web.setActive(false)
   const source = await documentOf(init, host, page)
   await page.loadPage(source.text, source.type)
   await web.run(surface)

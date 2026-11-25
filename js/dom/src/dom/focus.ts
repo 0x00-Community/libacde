@@ -12,6 +12,8 @@ export const focus = {
   windowActive: true,
 }
 
+export const activeHooks: ((id: number, active: boolean) => void)[] = []
+
 const ALWAYS = new Set(['button', 'select', 'textarea', 'iframe', 'summary'])
 const TEXT_TYPES = new Set(['', 'text', 'search', 'url', 'email', 'password', 'tel', 'number', 'date', 'datetime-local', 'month', 'time', 'week'])
 
@@ -62,6 +64,12 @@ export function setFocus(element: Element | null, visible?: boolean): void {
   if (picker >= 0 && picker !== next) dom.closePicker()
   focus.id = next
   focus.revision++
+  if (focus.windowActive) {
+    for (const hook of activeHooks) {
+      hook(previous, false)
+      hook(next, true)
+    }
+  }
   dom.setFocus(next, next === NONE ? false : (visible ?? (focus.modality === 'keyboard' || isTextField(next))))
   if (old?.[CONNECTED]) {
     fire(old, new FocusEvent('blur', { relatedTarget: element }))

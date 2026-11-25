@@ -6,6 +6,7 @@ import type {
 } from '@acde/dom'
 import type { FrameInit, ServiceShape, WebInit } from './contract'
 import { bootFrame, frameOpener } from './iframe/boot'
+import { FrameInput } from './iframe/input'
 import { Frame } from './frame'
 import { WatchFeed } from './watched'
 import { nativeModules, type ModuleNatives } from './modules/index'
@@ -172,7 +173,7 @@ async function boot(natives: WebNatives): Promise<void> {
   const actions = self && init.app ? new Actions(init.app.actions ?? [], (event) => void rpc.call('actions', 'event', [event]).catch(() => undefined)) : null
   if (actions) bridge.value['actions'] = actions.api
   if (natives.backend) installBackendTransport({ ...natives.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
-  const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), windows)
+  const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), windows, FrameInput.of(page, natives.iframes))
   const debug = !!natives.env['ACDE_DEBUG_DIR'] || !!natives.env['ACDE_DEV']
   const inspect = new PageInspect(page, dom, web, surface.contentOffset)
   const rendering = new PageRenderReport(dom, surface.contentOffset, surface.hosted === true)

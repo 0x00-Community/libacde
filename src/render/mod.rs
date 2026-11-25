@@ -289,6 +289,7 @@ pub(crate) enum Cmd {
     Invalidate,
     Nested,
     NestedFrame(u32),
+    NestedCursor(u32, &'static str),
     Unnest(u32),
 }
 
@@ -628,6 +629,7 @@ impl Engine {
             Cmd::Invalidate => self.invalidate(),
             Cmd::Nested => self.show_nested(),
             Cmd::NestedFrame(id) => self.nested.want_frame(id),
+            Cmd::NestedCursor(id, cursor) => self.nested_cursor(id, cursor),
             Cmd::Unnest(id) => self.unnest(id),
         }));
         if applied.is_err() {

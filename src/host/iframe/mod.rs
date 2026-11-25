@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::host::bind::Slab;
 use crate::host::binding::{Args, Error, ErrorKind, Value};
+use crate::model::{Event, Inbox};
 
 #[cfg_attr(feature = "engine-j8", path = "j8.rs")]
 #[cfg_attr(not(feature = "engine-j8"), path = "v8.rs")]
@@ -11,8 +12,14 @@ mod window;
 
 const MAX_DEPTH: u32 = 8;
 
+struct Frame {
+    _running: engine::Running,
+    element: u32,
+    page: Arc<Inbox>,
+}
+
 thread_local! {
-    static FRAMES: RefCell<Slab<engine::Running>> = RefCell::default();
+    static FRAMES: RefCell<Slab<Frame>> = RefCell::default();
     static DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -53,10 +60,11 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let name = format!("{}/iframe-{id}", crate::host::rt::web_name());
     let none = serde_json::Value::Object(Default::default());
     let grants = crate::host::web::grants_of(&none, &none);
-    let platform = Arc::new(window::Embedding { parent, element, size, depth });
+    let page = Arc::<Inbox>::default();
+    let platform = Arc::new(window::Embedding { parent, element, page: page.clone(), size, depth });
     match engine::start(name.clone(), described(init, &name, size), grants, platform) {
         Ok(running) => {
-            FRAMES.with(|f| f.borrow_mut().insert(id, running));
+            FRAMES.with(|f| f.borrow_mut().insert(id, Frame { _running: running, element, page }));
             Ok(id.into())
         }
         Err(error) => {
@@ -66,12 +74,44 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     }
 }
 
+fn event_of(given: &serde_json::Value) -> Event {
+    let number = |name: &str| given.get(name).and_then(serde_json::Value::as_f64);
+    let text = |name: &str| given.get(name).and_then(serde_json::Value::as_str).map(str::to_owned);
+    Event {
+        kind: text("type").unwrap_or_default().into(),
+        x: number("x"),
+        y: number("y"),
+        button: number("button").map(|button| button as u32),
+        delta_x: number("deltaX"),
+        delta_y: number("deltaY"),
+        code: number("code").map(|code| code as u32),
+        key: text("key"),
+        ..Default::default()
+    }
+}
+
+fn input(frame: u32, given: &serde_json::Value) {
+    let Some((element, page)) = FRAMES.with(|f| f.borrow().get(&frame).map(|f| (f.element, f.page.clone()))) else { return };
+    let mut event = event_of(given);
+    if let (Some(x), Some(y)) = (event.x, event.y)
+        && let Some(Ok(Some((x, y)))) = crate::host::dom::with_dom(|dom| dom.frame_point(element, x, y))
+    {
+        (event.x, event.y) = (Some(x), Some(y));
+    }
+    page.push(event);
+}
+
 crate::host::binding::natives! { pub(crate) IFRAMES:
     "open" => fn open_native(args) { open(args) }
     "close" => fn close_native(args) {
         let id = args.u32(0);
-        let running = FRAMES.with(|f| f.borrow_mut().remove(&id));
-        drop(running);
+        let closed = FRAMES.with(|f| f.borrow_mut().remove(&id));
+        drop(closed);
+        Ok(Value::Undefined)
+    }
+    "input" => fn input_native(args) {
+        let frame = args.u32(0);
+        input(frame, &args.json(1).unwrap_or_default());
         Ok(Value::Undefined)
     }
 }

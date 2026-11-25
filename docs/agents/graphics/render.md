@@ -70,6 +70,8 @@
   子文档出了新帧 (它的 waker 给父文档投 `Cmd::Nested`) 时取走, 整帧 (`Frame::whole`) 缩成 CSS 像素后当 `<iframe>` 的图 (`set_canvas_picture`,
   blitz 画在内容盒里); 父文档的 `tick` 也给子文档走钟 (子页面要帧时 (`Nesting::request_frame`) 往它的 `Inbox` 投 `frame`, 子文档在动画时转给它的
   `RenderHandle::tick`), 子文档要帧或在动画时父文档的帧也报 `animating`, 宿主就一直给父文档走钟; 父文档排版后内容盒变了就往子页面投 `resize`.
+  宿主给父文档的 `pointer` / `scroll_at` 落在 `<iframe>` 内容盒里时换成子文档的坐标转给它 (父文档不滚), 移出时给子文档 `pointer(-1, -1)`;
+  子文档的光标 (`on_cursor`, 经 `Cmd::NestedCursor`) 在指针悬在它上面时就是父文档的光标.
 - `Dom::capture(id, scale)`: 单独录一个元素 (拖动图标), 单边超过 2048 缩小; JS 拿 `picture` 编号 (`dom.rs`, 每个 web 留最后一个).
 - canvas 2D (acde-dom `dom/canvas.ts` 编成命令流, `Dom::canvas`): 要像素的都在 GPU 上 (render `gpu.rs`, 用 `acde::gpu::Gpu::publish` 登记的设备):
   超过 20000 条命令 (`ACDE_CANVAS_MAX_COMMANDS`) 画成纹理再接着记, canvas 当图片源是 `GpuImage`, `shadowBlur` 用 `blur.wgsl`,

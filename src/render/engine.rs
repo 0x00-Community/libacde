@@ -435,7 +435,11 @@ impl Engine {
             }
         }
         let (x, y) = (x / scale as f32, y / scale as f32);
-        let hit = self.laid_out().hit(x, y).map(|h| h.node_id);
+        self.laid_out();
+        if let Some(over) = self.nested.at(&self.doc, &self.ids, f64::from(x), f64::from(y)) {
+            return self.nested.scroll(over, scale, dx, dy);
+        }
+        let hit = self.doc.hit(x, y).map(|h| h.node_id);
         let viewport = self.doc.viewport_scroll();
         let mut scrolled = Vec::new();
         let changed = match hit {
@@ -461,6 +465,16 @@ impl Engine {
             self.touch();
         }
         self.cursor = crate::render::cursor::of(&self.doc);
+        let over = self.nested.at(&self.doc, &self.ids, f64::from(x / scale), f64::from(y / scale));
+        if let Some(cursor) = self.nested.hover(over, f64::from(scale)) {
+            self.cursor = cursor;
+        }
+    }
+
+    pub(crate) fn nested_cursor(&mut self, id: u32, cursor: &'static str) {
+        if let Some(cursor) = self.nested.set_cursor(id, cursor) {
+            self.cursor = cursor;
+        }
     }
 
     pub(crate) fn paint_frame(&mut self) -> Painted {

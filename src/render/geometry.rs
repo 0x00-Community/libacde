@@ -76,6 +76,13 @@ impl Geometry<'_> {
         (size.map_or(1, |s| side(s.width)), size.map_or(1, |s| side(s.height)), self.doc.viewport().scale_f64())
     }
 
+    pub(crate) fn frame_point(&self, node: NodeId, x: f64, y: f64) -> Option<(f64, f64)> {
+        let (x, y) = self.unmap(node, x, y)?;
+        let rect = self.doc.get_client_bounding_rect(node)?;
+        let l = self.doc.get_node(node)?.final_layout();
+        Some((x - rect.x - f64::from(l.border.left + l.padding.left), y - rect.y - f64::from(l.border.top + l.padding.top)))
+    }
+
     pub(crate) fn hidden(&self, n: &Node) -> bool {
         let mut current = Some(n);
         while let Some(a) = current.filter(|a| a.is_element()) {

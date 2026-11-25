@@ -1,9 +1,10 @@
 import { getters } from '../../core/host'
 import { parsedHooks, tokenList, type DOMTokenList } from '../element'
 import { env, resolveUrl } from '../env'
+import { activeHooks } from '../focus'
 import { HTMLElement, register } from '../html'
 import { bool, string } from '../reflect'
-import { dom, ID, lifecycle, wrap } from '../realm'
+import { dom, existing, ID, lifecycle, wrap } from '../realm'
 
 export interface FrameSource {
   readonly url: string
@@ -13,6 +14,7 @@ export interface FrameSource {
 export interface IframesNative {
   open(element: number, source: FrameSource): number | null
   close(frame: number): void
+  input(frame: number, event: { readonly type: string }): void
 }
 
 let iframes: IframesNative | null = null
@@ -46,6 +48,15 @@ for (const name of STRINGS) string(HTMLIFrameElement.prototype, name, name.toLow
 bool(HTMLIFrameElement.prototype, 'allowFullscreen', 'allowfullscreen')
 register(HTMLIFrameElement, 'iframe')
 
+export function frameOf(element: unknown): number | null {
+  return element instanceof HTMLIFrameElement ? element[FRAME] : null
+}
+
+function activate(id: number, active: boolean): void {
+  const frame = frameOf(existing(id))
+  if (frame !== null) iframes?.input(frame, { type: active ? 'activate' : 'deactivate' })
+}
+
 function source(frame: HTMLIFrameElement): FrameSource {
   const srcdoc = frame.getAttribute('srcdoc')
   const src = frame.getAttribute('src')
@@ -68,6 +79,7 @@ lifecycle.connected.push((node) => {
 lifecycle.disconnected.push((node) => {
   if (node instanceof HTMLIFrameElement) close(node)
 })
+activeHooks.push(activate)
 parsedHooks.push((container) => {
   for (const id of dom.querySelectorAll(container[ID], 'iframe')) {
     const frame = wrap<HTMLIFrameElement>(id)

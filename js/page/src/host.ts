@@ -2,6 +2,7 @@ import type { ScreenshotEvent, WindowGrabEvent, WindowGrabLostEvent } from '@acd
 import type { DomNative, Reporter, WebInternals } from '@acde/dom'
 import { DragDrop, DragSource } from './dnd'
 import type { HandOver } from './pagecalls'
+import type { FrameInput } from './iframe/input'
 import { InputMethod, type ImeEvent } from './ime'
 import { ShellInput, chordMatches } from './keys'
 import { WINDOW_EVENTS, type Modifiers, type Native, type NativeSurface, type PanelEnd, type RawShellEvent, type ShellEvent, type WindowEvent } from './native'
@@ -35,6 +36,7 @@ export class Host {
   readonly #drag: DragSource
   readonly #ime: InputMethod | null
   readonly #windows: WindowList
+  readonly #frames: FrameInput | null
   #surface: NativeSurface | null = null
   #closed = false
   #buttons = 0
@@ -55,10 +57,11 @@ export class Host {
   }
   #framed = false
 
-  constructor(page: WebInternals, dom: DomNative, scale: number, Ime: Native['Ime'], windows: WindowList) {
+  constructor(page: WebInternals, dom: DomNative, scale: number, Ime: Native['Ime'], windows: WindowList, frames: FrameInput | null) {
     this.#page = page
     this.#dom = dom
     this.#windows = windows
+    this.#frames = frames
     this.#shellInput = new ShellInput((x, y) => {
       const id = dom.hitTest(x, y)
       return id === -1 ? null : id
@@ -103,11 +106,14 @@ export class Host {
 
   #activation(raw: RawShellEvent): boolean {
     if (raw.type !== 'activate' && raw.type !== 'deactivate') return false
-    const active = raw.type === 'activate'
+    this.setActive(raw.type === 'activate')
+    return true
+  }
+
+  setActive(active: boolean): void {
     this.#text.surfaceActive = active
     this.#page.setActive(active)
     this.onActivation(active)
-    return true
   }
 
   #handle(events: readonly ShellEvent[]): void {
@@ -282,6 +288,10 @@ export class Host {
     {
       const events: ShellEvent[] = []
       for (const raw of surface.pump()) {
+        if (this.#frames?.take(raw)) {
+          this.#shellInput.track(raw)
+          continue
+        }
         if (this.#activation(raw)) continue
         if (raw.type === 'grab') {
           this.onGrab({ kind: raw.key === 'keyboard' ? 'keyboard' : 'pointer', granted: raw.code === 1 })
