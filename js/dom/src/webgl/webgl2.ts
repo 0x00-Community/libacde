@@ -1,8 +1,10 @@
 import { constants, tag } from '../core/host'
 import { WEBGL1, WEBGL2 } from './constants'
 import { WebGLContextBase } from './context'
+import { webglVertexArrays } from './vertexarrays'
 import {
   WebGLBuffer, type WebGLObject, WebGLProgram, WebGLQuery, WebGLSampler, WebGLSync, WebGLTexture, WebGLTransformFeedback, type WebGLUniformLocation,
+  WebGLVertexArrayObject,
 } from './objects'
 import {
   contextHooks, type Uniform, type View, webglBytes as bytesOf, webglContextId as CONTEXT, webglEnums as C, webglEpoch as epoch, webglHooks,
@@ -381,6 +383,44 @@ export class WebGL2RenderingContext extends WebGLContextBase {
     return out
   }
 
+  createVertexArray(): WebGLVertexArrayObject | null {
+    return webglVertexArrays.create(this, WebGLVertexArrayObject)
+  }
+  deleteVertexArray(vao: WebGLVertexArrayObject | null): void {
+    webglVertexArrays.delete(this, vao)
+  }
+  isVertexArray(vao: WebGLVertexArrayObject | null): boolean {
+    return webglVertexArrays.is(this, vao)
+  }
+  bindVertexArray(vao: WebGLVertexArrayObject | null): void {
+    webglVertexArrays.bind(this, vao)
+  }
+  drawArraysInstanced(mode: number, first: number, count: number, instances: number): void {
+    webglHooks.draw(this, mode, first, count, instances, 0, 0)
+  }
+  drawElementsInstanced(mode: number, count: number, type: number, offset: number, instances: number): void {
+    if (!type) return void this.#error(C.INVALID_ENUM)
+    webglHooks.draw(this, mode, 0, count, instances, type, offset)
+  }
+  vertexAttribIPointer(index: number, size: number, type: number, stride: number, offset: number): void {
+    if (this[CONTEXT] >= 0) native.vertexAttribPointer!(this[CONTEXT], index, size, type, false, stride, offset, true)
+  }
+  vertexAttribDivisor(index: number, divisor: number): void {
+    if (this[CONTEXT] >= 0) native.vertexAttribDivisor!(this[CONTEXT], index, divisor)
+  }
+  vertexAttribI4i(i: number, x: number, y: number, z: number, w: number): void {
+    if (this[CONTEXT] >= 0) native.vertexAttrib!(this[CONTEXT], i, 1, x, y, z, w)
+  }
+  vertexAttribI4ui(i: number, x: number, y: number, z: number, w: number): void {
+    if (this[CONTEXT] >= 0) native.vertexAttrib!(this[CONTEXT], i, 2, x, y, z, w)
+  }
+  vertexAttribI4iv(i: number, v: ArrayLike<number>): void {
+    if (this[CONTEXT] >= 0) native.vertexAttrib!(this[CONTEXT], i, 1, v[0], v[1], v[2], v[3])
+  }
+  vertexAttribI4uiv(i: number, v: ArrayLike<number>): void {
+    if (this[CONTEXT] >= 0) native.vertexAttrib!(this[CONTEXT], i, 2, v[0], v[1], v[2], v[3])
+  }
+
   vertexAttribDivisorANGLE(index: number, divisor: number): void {
     this.vertexAttribDivisor(index, divisor)
   }
@@ -388,20 +428,23 @@ export class WebGL2RenderingContext extends WebGLContextBase {
 constants(WebGL2RenderingContext, { ...WEBGL1, ...WEBGL2 })
 tag(WebGL2RenderingContext)
 
-const proto = WebGLContextBase.prototype as unknown as Record<string, unknown>
+const proto = (Kind: typeof WebGLContextBase) => Kind.prototype as unknown as Record<string, unknown>
 for (const [suffix, kind, Kind] of [['f', 0, Float32Array], ['i', 1, Int32Array], ['ui', 2, Uint32Array]] as const) {
+  const on = proto(suffix === 'ui' ? WebGL2RenderingContext : WebGLContextBase)
   for (let n = 1; n <= 4; n++) {
-    proto[`uniform${n}${suffix}`] = function (this: WebGLContextBase, location: WebGLUniformLocation | null, ...values: number[]) {
+    on[`uniform${n}${suffix}`] = function (this: WebGLContextBase, location: WebGLUniformLocation | null, ...values: number[]) {
       this._uniform(location, kind, n, 0, false, new Kind(values.slice(0, n)))
     }
-    proto[`uniform${n}${suffix}v`] = function (this: WebGLContextBase, location: WebGLUniformLocation | null, data: Uniform, srcOffset = 0, srcLength = 0) {
+    on[`uniform${n}${suffix}v`] = function (this: WebGLContextBase, location: WebGLUniformLocation | null, data: Uniform, srcOffset = 0, srcLength = 0) {
       this._uniform(location, kind, n, 0, false, typed(Kind as never, data, srcOffset, srcLength))
     }
   }
 }
 for (const [c, r] of [[2, 2], [3, 3], [4, 4], [2, 3], [2, 4], [3, 2], [3, 4], [4, 2], [4, 3]] as const) {
   const name = c === r ? `uniformMatrix${c}fv` : `uniformMatrix${c}x${r}fv`
-  proto[name] = function (this: WebGLContextBase, location: WebGLUniformLocation | null, transpose: boolean, data: Uniform, srcOffset = 0, srcLength = 0) {
+  proto(c === r ? WebGLContextBase : WebGL2RenderingContext)[name] = function (
+    this: WebGLContextBase, location: WebGLUniformLocation | null, transpose: boolean, data: Uniform, srcOffset = 0, srcLength = 0,
+  ) {
     this._uniform(location, 3, c, r, !!transpose, typed(Float32Array, data, srcOffset, srcLength))
   }
 }

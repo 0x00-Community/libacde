@@ -1,6 +1,7 @@
 import { host } from '../core/host'
 import type { WebGLContextBase } from './context'
-import type { WebGLObject } from './objects'
+import { type WebGLObject, WebGLVertexArrayObjectOES } from './objects'
+import { webglVertexArrays } from './vertexarrays'
 import { contextHooks, webglContextId as CONTEXT, webglEnums as C, webglHooks, webglNative as native } from './shared'
 
 function plain(name: string, table: Record<string, number> = {}): object {
@@ -20,10 +21,10 @@ export function webglExtension(gl: WebGLContextBase, name: string): object {
       })
     case 'OES_vertex_array_object':
       return Object.assign(plain('OESVertexArrayObject', { VERTEX_ARRAY_BINDING_OES: 0x85b5 }), {
-        createVertexArrayOES: () => (gl as unknown as { _createVertexArrayOES(): unknown })._createVertexArrayOES(),
-        deleteVertexArrayOES: (v: WebGLObject | null) => gl.deleteVertexArray(v),
-        isVertexArrayOES: (v: WebGLObject | null) => gl.isVertexArray(v),
-        bindVertexArrayOES: (v: WebGLObject | null) => gl.bindVertexArray(v),
+        createVertexArrayOES: () => webglVertexArrays.create(gl, WebGLVertexArrayObjectOES),
+        deleteVertexArrayOES: (v: WebGLObject | null) => webglVertexArrays.delete(gl, v),
+        isVertexArrayOES: (v: WebGLObject | null) => webglVertexArrays.is(gl, v),
+        bindVertexArrayOES: (v: WebGLObject | null) => webglVertexArrays.bind(gl, v),
       })
     case 'WEBGL_draw_buffers': {
       const table: Record<string, number> = { MAX_COLOR_ATTACHMENTS_WEBGL: 0x8cdf, MAX_DRAW_BUFFERS_WEBGL: 0x8824 }

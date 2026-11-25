@@ -4,8 +4,8 @@ import { constants, tag } from '../core/host'
 import { WEBGL1 } from './constants'
 import { webglExtension as extension } from './extensions'
 import {
-  WebGLActiveInfo, WebGLBuffer, WebGLContextEvent, WebGLFramebuffer, WebGLObject, WebGLProgram, WebGLRenderbuffer, WebGLShader, WebGLShaderPrecisionFormat,
-  WebGLTexture, WebGLUniformLocation, WebGLVertexArrayObject, WebGLVertexArrayObjectOES,
+  WebGLActiveInfo, WebGLBuffer, WebGLContextEvent, WebGLFramebuffer, type WebGLObject, WebGLProgram, WebGLRenderbuffer, WebGLShader, WebGLShaderPrecisionFormat,
+  WebGLTexture, WebGLUniformLocation,
 } from './objects'
 import {
   type Base, type CanvasLike, contextHooks, isWebglSampler as isSampler, type View, webglBytes as bytesOf, webglContextId as CONTEXT,
@@ -632,25 +632,6 @@ export class WebGLContextBase {
     )
   }
 
-  createVertexArray(): WebGLVertexArrayObject | null {
-    return this.#wrap(WebGLVertexArrayObject, (this.#lost ? null : native.createVertexArray!(this.#c)))
-  }
-  _createVertexArrayOES(): WebGLVertexArrayObjectOES | null {
-    return this.#wrap(WebGLVertexArrayObjectOES, (this.#lost ? null : native.createVertexArray!(this.#c)))
-  }
-  deleteVertexArray(vao: WebGLObject | null): void {
-    if (vao == null || vao.deleted || vao[OWNER] !== this) return
-    vao.deleted = true
-    if (!this.#lost) native.deleteVertexArray!(this.#c, vao[OBJECT])
-  }
-  isVertexArray(vao: WebGLObject | null): boolean {
-    return vao instanceof WebGLObject && vao[OWNER] === this && !vao.deleted && !!(this.#lost ? null : native.isVertexArray!(this.#c, vao[OBJECT]))
-  }
-  bindVertexArray(vao: WebGLObject | null): void {
-    if (vao != null && (vao[OWNER] !== this || vao.deleted)) return void native.error(this.#c, C.INVALID_OPERATION)
-    if (!this.#lost) native.bindVertexArray!(this.#c, vao ? vao[OBJECT] : 0)
-  }
-
   enableVertexAttribArray(index: number): void {
     if (!this.#lost) native.enableVertexAttrib!(this.#c, index, true)
   }
@@ -659,12 +640,6 @@ export class WebGLContextBase {
   }
   vertexAttribPointer(index: number, size: number, type: number, normalized: boolean, stride: number, offset: number): void {
     if (!this.#lost) native.vertexAttribPointer!(this.#c, index, size, type, !!normalized, stride, offset, false)
-  }
-  vertexAttribIPointer(index: number, size: number, type: number, stride: number, offset: number): void {
-    if (!this.#lost) native.vertexAttribPointer!(this.#c, index, size, type, false, stride, offset, true)
-  }
-  vertexAttribDivisor(index: number, divisor: number): void {
-    if (!this.#lost) native.vertexAttribDivisor!(this.#c, index, divisor)
   }
   vertexAttrib1f(i: number, x: number): void {
     if (!this.#lost) native.vertexAttrib!(this.#c, i, 0, x, 0, 0, 1)
@@ -689,18 +664,6 @@ export class WebGLContextBase {
   }
   vertexAttrib4fv(i: number, v: ArrayLike<number>): void {
     if (!this.#lost) native.vertexAttrib!(this.#c, i, 0, v[0], v[1], v[2], v[3])
-  }
-  vertexAttribI4i(i: number, x: number, y: number, z: number, w: number): void {
-    if (!this.#lost) native.vertexAttrib!(this.#c, i, 1, x, y, z, w)
-  }
-  vertexAttribI4ui(i: number, x: number, y: number, z: number, w: number): void {
-    if (!this.#lost) native.vertexAttrib!(this.#c, i, 2, x, y, z, w)
-  }
-  vertexAttribI4iv(i: number, v: ArrayLike<number>): void {
-    if (!this.#lost) native.vertexAttrib!(this.#c, i, 1, v[0], v[1], v[2], v[3])
-  }
-  vertexAttribI4uiv(i: number, v: ArrayLike<number>): void {
-    if (!this.#lost) native.vertexAttrib!(this.#c, i, 2, v[0], v[1], v[2], v[3])
   }
   getVertexAttrib(index: number, name: number): unknown {
     const s = (this.#lost ? null : native.vertexAttribState!(this.#c, index)) as Record<string, unknown> | null
@@ -751,13 +714,6 @@ export class WebGLContextBase {
   drawElements(mode: number, count: number, type: number, offset: number): void {
     if (!type) return void native.error(this.#c, C.INVALID_ENUM)
     this.#draw(mode, 0, count, 1, type, offset)
-  }
-  drawArraysInstanced(mode: number, first: number, count: number, instances: number): void {
-    this.#draw(mode, first, count, instances, 0, 0)
-  }
-  drawElementsInstanced(mode: number, count: number, type: number, offset: number, instances: number): void {
-    if (!type) return void native.error(this.#c, C.INVALID_ENUM)
-    this.#draw(mode, 0, count, instances, type, offset)
   }
   clear(mask: number): void {
     if (this.#lost) return
