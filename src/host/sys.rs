@@ -3,7 +3,8 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use crate::host::bind::{self, IntoJs};
+use crate::host::bind;
+use crate::host::binding::{self, Error, ErrorKind};
 use crate::host::modules::Loader;
 use crate::host::rt;
 
@@ -162,33 +163,25 @@ fn launcher<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<
     obj
 }
 
+thread_local! {
+    static PLATFORM: std::cell::RefCell<Option<crate::host::platform::Shared>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn adopt(platform: crate::host::platform::Shared) {
+    PLATFORM.with(|p| *p.borrow_mut() = Some(platform));
+}
+
+#[cfg(windows)]
+pub(crate) fn platform() -> Result<crate::host::platform::Shared, Error> {
+    PLATFORM.with(|p| p.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, "sys: no platform on this thread"))
+}
+
 pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<'s, v8::Object> {
+    adopt(rt::current().platform());
     let obj = v8::Object::new(scope);
-    crate::methods!(scope, obj,
-        "env" => env,
-        "proxyEnv" => proxy_env,
-        "exit" => exit,
-        "cwd" => cwd,
-        "homedir" => homedir,
-        "languages" => languages,
-        "readFile" => read_file,
-        "readText" => read_text,
-        "writeFile" => write_file,
-        "exists" => exists,
-        "stat" => stat,
-        "readDir" => read_dir,
-        "mkdir" => mkdir,
-        "rename" => rename,
-        "remove" => remove,
-        "chmod" => chmod,
-        "realpath" => realpath,
-        "stdout" => stdout,
-        "stderr" => stderr,
-        "kill" => kill,
-        "run" => run,
-        "onSignal" => on_signal,
-        "spawnWeb" => crate::host::web::spawn_web,
-    );
+    binding::v8::install(scope, obj, SYS);
+    bind::method(scope, obj, "exit", exit);
+    bind::method(scope, obj, "spawnWeb", crate::host::web::spawn_web);
     #[cfg(target_os = "linux")]
     crate::methods!(scope, obj,
         "openOffice" => crate::host::web::open_office,
@@ -198,47 +191,33 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Loca
         "closeOffice" => crate::host::web::close_office,
     );
     #[cfg(unix)]
-    bind::method(scope, obj, "getuid", getuid);
+    binding::v8::install(scope, obj, UNIX);
     bind::method(scope, obj, "spawn", crate::host::child::spawn);
     #[cfg(windows)]
     bind::method(scope, obj, "spawnBackend", crate::host::backends::spawn);
     #[cfg(windows)]
     bind::method(scope, obj, "stopBackend", crate::host::backends::stop);
     #[cfg(windows)]
-    bind::method(scope, obj, "contentType", content_type);
+    binding::v8::install(scope, obj, WINDOWS);
     bind::method(scope, obj, "write", crate::host::child::write);
     bind::method(scope, obj, "endInput", crate::host::child::end_input);
-    let argv = argv.to_vec().js(scope);
-    bind::set(scope, obj, "argv", argv);
-    let platform = bind::string(
-        scope,
-        match std::env::consts::OS {
-            "macos" => "darwin",
-            "windows" => "win32",
-            os => os,
-        },
-    );
-    bind::set(scope, obj, "platform", platform.into());
-    let pid = v8::Number::new(scope, f64::from(std::process::id()));
-    bind::set(scope, obj, "pid", pid.into());
+    binding::v8::set_values(scope, obj, values(argv));
     obj
 }
 
-fn env(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let obj = v8::Object::new(scope);
-    for (key, value) in std::env::vars_os() {
-        let (Some(key), Some(value)) = (key.to_str(), value.to_str()) else { continue };
-        if key == DEV || (key == DEBUG_DIR && crate::runtime::managed() && !crate::runtime::dev_mode()) {
-            continue;
-        }
-        let value = bind::string(scope, value);
-        bind::set(scope, obj, key, value.into());
-    }
-    if let Some(dev) = dev_value(crate::runtime::dev_mode(), std::env::var(DEV).ok()) {
-        let dev = bind::string(scope, &dev);
-        bind::set(scope, obj, DEV, dev.into());
-    }
-    rv.set(obj.into());
+fn values(argv: &[String]) -> binding::Values {
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os => os,
+    };
+    vec![("argv", argv.to_vec().into()), ("platform", platform.into()), ("pid", std::process::id().into())]
+}
+
+fn exit(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
+    let code = args.get(0).int32_value(scope).unwrap_or(0);
+    rt::current().exit(code);
+    scope.terminate_execution();
 }
 
 const DEV: &str = "ACDE_DEV";
@@ -248,96 +227,43 @@ fn dev_value(dev: bool, given: Option<String>) -> Option<String> {
     dev.then(|| given.filter(|v| !v.is_empty()).unwrap_or_else(|| "guest".into()))
 }
 
-fn proxy_env(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let obj = v8::Object::new(scope);
-    for (key, value) in crate::runtime::backend_proxy_variables() {
-        let value = bind::string(scope, &value);
-        bind::set(scope, obj, &key, value.into());
+fn env_fields() -> binding::Value {
+    let mut fields = Vec::new();
+    for (key, value) in std::env::vars_os() {
+        let (Some(key), Some(value)) = (key.to_str(), value.to_str()) else { continue };
+        if key == DEV || (key == DEBUG_DIR && crate::runtime::managed() && !crate::runtime::dev_mode()) {
+            continue;
+        }
+        fields.push((key.to_owned(), value.into()));
     }
-    rv.set(obj.into());
+    if let Some(dev) = dev_value(crate::runtime::dev_mode(), std::env::var(DEV).ok()) {
+        fields.push((DEV.to_owned(), dev.into()));
+    }
+    binding::Value::Fields(fields)
 }
 
-fn exit(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let code = args.get(0).int32_value(scope).unwrap_or(0);
-    rt::current().exit(code);
-    scope.terminate_execution();
-}
-
-fn cwd(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let dir = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_else(|_| "/".into());
-    rv.set(bind::string(scope, &dir).into());
-}
-
-fn homedir(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let home = std::env::home_dir().map_or_else(|| "/".into(), |h| h.to_string_lossy().into_owned());
-    rv.set(bind::string(scope, &home).into());
-}
-
-fn languages(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let tags = crate::host::languages::preferred().js(scope);
-    rv.set(tags);
-}
-
-#[cfg(windows)]
-fn content_type(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let extension = bind::arg_string(scope, &args, 0);
-    match crate::host::rt::current().platform().content_type(&extension) {
-        Some(mime) => rv.set(bind::string(scope, &mime).into()),
-        None => rv.set_null(),
+fn io_code(e: &std::io::Error) -> &'static str {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "ENOENT",
+        std::io::ErrorKind::PermissionDenied => "EACCES",
+        std::io::ErrorKind::AlreadyExists => "EEXIST",
+        std::io::ErrorKind::DirectoryNotEmpty => "ENOTEMPTY",
+        std::io::ErrorKind::NotADirectory => "ENOTDIR",
+        std::io::ErrorKind::IsADirectory => "EISDIR",
+        _ => "EIO",
     }
 }
 
-fn with_path(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, f: impl FnOnce(&mut v8::PinScope, &Path) -> std::io::Result<()>) {
-    let path = bind::arg_string(scope, args, 0);
-    if let Err(e) = f(scope, Path::new(&path)) {
-        let code = match e.kind() {
-            std::io::ErrorKind::NotFound => "ENOENT",
-            std::io::ErrorKind::PermissionDenied => "EACCES",
-            std::io::ErrorKind::AlreadyExists => "EEXIST",
-            std::io::ErrorKind::DirectoryNotEmpty => "ENOTEMPTY",
-            std::io::ErrorKind::NotADirectory => "ENOTDIR",
-            std::io::ErrorKind::IsADirectory => "EISDIR",
-            _ => "EIO",
-        };
-        let error = crate::host::offload::failure(scope, &format!("{code}: {path}: {e}"), None, code);
-        scope.throw_exception(error);
-    }
+fn at_path<T: Into<binding::Value>>(path: &str, f: impl FnOnce(&Path) -> std::io::Result<T>) -> Result<binding::Value, Error> {
+    f(Path::new(path)).map(Into::into).map_err(|e| {
+        let code = io_code(&e);
+        Error::failure(format!("{code}: {path}: {e}"), None, code)
+    })
 }
 
-fn read_file(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    with_path(scope, &args, |scope, path| {
-        let bytes = std::fs::read(path)?;
-        rv.set(bind::uint8_array(scope, bytes).into());
-        Ok(())
-    });
-}
-
-fn read_text(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    with_path(scope, &args, |scope, path| {
-        let bytes = std::fs::read(path)?;
-        rv.set(bind::string(scope, &String::from_utf8_lossy(&bytes)).into());
-        Ok(())
-    });
-}
-
-fn write_file(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    with_path(scope, &args, |scope, path| match bind::with_bytes(args.get(1), |data| std::fs::write(path, data)) {
-        Some(written) => written,
-        None => std::fs::write(path, bind::arg_string(scope, &args, 1)),
-    });
-}
-
-fn exists(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let path = bind::arg_string(scope, &args, 0);
-    rv.set_bool(Path::new(&path).exists());
-}
-
-fn stat(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let path = bind::arg_string(scope, &args, 0);
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return rv.set_null();
-    };
-    let link = std::fs::symlink_metadata(&path).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+fn stat_of(path: &str) -> binding::Value {
+    let Ok(meta) = std::fs::metadata(path) else { return binding::Value::Null };
+    let link = std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false);
     let mode = cfg_select! {
         unix => {{
             use std::os::unix::fs::PermissionsExt;
@@ -346,119 +272,78 @@ fn stat(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v
         _ => if meta.permissions().readonly() { 0o444 } else { 0o666 },
     };
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
-    let stat = crate::js_object!(scope, {
-        "isFile" => meta.is_file(),
-        "isDirectory" => meta.is_dir(),
-        "isSymbolicLink" => link,
-        "size" => meta.len(),
-        "mtimeMs" => mtime,
-        "mode" => mode,
-    });
-    rv.set(stat.into());
+    binding::Value::Object(vec![
+        ("isFile", meta.is_file().into()),
+        ("isDirectory", meta.is_dir().into()),
+        ("isSymbolicLink", link.into()),
+        ("size", meta.len().into()),
+        ("mtimeMs", mtime.into()),
+        ("mode", mode.into()),
+    ])
 }
 
-fn read_dir(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    with_path(scope, &args, |scope, path| {
-        let mut names: Vec<String> = std::fs::read_dir(path)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        names.sort();
-        rv.set(names.js(scope));
-        Ok(())
-    });
+fn remove_path(path: &Path, recursive: bool) -> std::io::Result<()> {
+    let result = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => match recursive {
+            true => std::fs::remove_dir_all(path),
+            false => std::fs::remove_dir(path),
+        },
+        Ok(_) => std::fs::remove_file(path),
+        Err(e) => Err(e),
+    };
+    match result {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
-fn mkdir(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let recursive = args.get(1).is_undefined() || args.get(1).boolean_value(scope);
-    with_path(scope, &args, |_, path| match recursive {
-        true => std::fs::create_dir_all(path),
-        false => std::fs::create_dir(path),
-    });
-}
-
-fn rename(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let to = bind::arg_string(scope, &args, 1);
-    with_path(scope, &args, |_, path| std::fs::rename(path, &to));
-}
-
-fn remove(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let recursive = bind::arg_bool(scope, &args, 1);
-    with_path(scope, &args, |_, path| {
-        let result = match std::fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_dir() => match recursive {
-                true => std::fs::remove_dir_all(path),
-                false => std::fs::remove_dir(path),
-            },
-            Ok(_) => std::fs::remove_file(path),
-            Err(e) => Err(e),
-        };
-        match result {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            other => other,
+fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    cfg_select! {
+        unix => {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         }
-    });
-}
-
-fn chmod(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let mode = bind::arg_f64(scope, &args, 1) as u32;
-    with_path(scope, &args, |_, path| {
-        cfg_select! {
-            unix => {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-            }
-            _ => {
-                let mut permissions = std::fs::metadata(path)?.permissions();
-                permissions.set_readonly(mode & 0o200 == 0);
-                std::fs::set_permissions(path, permissions)
-            }
+        _ => {
+            let mut permissions = std::fs::metadata(path)?.permissions();
+            permissions.set_readonly(mode & 0o200 == 0);
+            std::fs::set_permissions(path, permissions)
         }
-    });
+    }
 }
 
-fn realpath(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    with_path(scope, &args, |scope, path| {
-        let real = std::fs::canonicalize(path)?;
-        rv.set(bind::string(scope, &real.display().to_string()).into());
-        Ok(())
-    });
-}
-
-fn stdout(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    use std::io::Write;
-    let text = bind::arg_string(scope, &args, 0);
-    _ = std::io::stdout().write_all(text.as_bytes());
-    _ = std::io::stdout().flush();
-}
-
-fn stderr(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    use std::io::Write;
-    let text = bind::arg_string(scope, &args, 0);
-    _ = std::io::stderr().write_all(text.as_bytes());
+fn write_given(args: &mut dyn binding::Args, path: &str) -> std::io::Result<()> {
+    let mut written = None;
+    args.with_bytes(1, &mut |data| written = Some(std::fs::write(path, data)));
+    match written {
+        Some(written) => written,
+        None => std::fs::write(path, args.string(1)),
+    }
 }
 
 #[cfg(windows)]
-fn kill(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+fn kill_process(raw: f64, signal: &str) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
     use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess};
-    let raw = bind::arg_f64(scope, &args, 0) as i64;
-    let test = bind::arg_string(scope, &args, 1) == "0";
+    let raw = raw as i64;
+    let test = signal == "0";
     let pid = u32::try_from(raw.unsigned_abs()).unwrap_or(0);
     let access = if test { PROCESS_QUERY_LIMITED_INFORMATION } else { PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE };
     let handle = if pid == 0 || raw == -1 { std::ptr::null_mut() } else { unsafe { OpenProcess(access, 0, pid) } };
     if handle.is_null() {
-        return rv.set_bool(false);
+        return false;
     }
     let mut code = 0;
     let alive = unsafe { GetExitCodeProcess(handle, &mut code) } != 0 && code == STILL_ACTIVE as u32;
     let sent = alive && (test || unsafe { TerminateProcess(handle, 1) } != 0);
     unsafe { CloseHandle(handle) };
-    rv.set_bool(sent);
+    sent
 }
 
 #[cfg(unix)]
-fn kill(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+fn kill_process(raw: f64, signal: &str) -> bool {
     use rustix::process::{Pid, Signal, kill_process, kill_process_group, test_kill_process, test_kill_process_group};
-    let raw = bind::arg_f64(scope, &args, 0) as i32;
-    let signal = match bind::arg_string(scope, &args, 1).as_str() {
+    let raw = raw as i32;
+    let signal = match signal {
         "" | "SIGTERM" => Some(Signal::TERM),
         "SIGKILL" => Some(Signal::KILL),
         "SIGINT" => Some(Signal::INT),
@@ -467,23 +352,18 @@ fn kill(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v
         other => Some(other.parse().ok().and_then(Signal::from_named_raw).unwrap_or(Signal::TERM)),
     };
     let target = raw.checked_abs().and_then(Pid::from_raw).filter(|_| raw != -1);
-    let sent = match (target, signal) {
+    match (target, signal) {
         (None, _) => false,
         (Some(pid), Some(signal)) if raw > 0 => kill_process(pid, signal).is_ok(),
         (Some(pid), None) if raw > 0 => test_kill_process(pid).is_ok(),
         (Some(group), Some(signal)) => kill_process_group(group, signal).is_ok(),
         (Some(group), None) => test_kill_process_group(group).is_ok(),
-    };
-    rv.set_bool(sent);
+    }
 }
 
-fn run(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let Some(argv) = bind::strings(scope, args.get(0)) else {
-        return bind::throw_type_error(scope, "run: argv is not an array of strings");
-    };
-    let timeout = bind::arg_f64(scope, &args, 1);
+fn run_argv(argv: &[String], timeout: f64) -> Result<binding::Value, Error> {
     let Some((program, rest)) = argv.split_first() else {
-        return bind::throw_type_error(scope, "run: empty argv");
+        return Err(Error::new(ErrorKind::Type, "run: empty argv"));
     };
     let child = std::process::Command::new(program)
         .args(rest)
@@ -495,7 +375,104 @@ fn run(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8
         Ok(child) => wait_output(child, timeout),
         Err(e) => (None, String::new(), e.to_string()),
     };
-    rv.set(crate::js_object!(scope, {"status" => status, "stdout" => stdout, "stderr" => stderr}).into());
+    Ok(binding::Value::Object(vec![("status", status.into()), ("stdout", stdout.into()), ("stderr", stderr.into())]))
+}
+
+binding::natives! { SYS:
+    "env" => fn env(args) { Ok(env_fields()) }
+    "proxyEnv" => fn proxy_env(args) {
+        Ok(binding::Value::Fields(crate::runtime::backend_proxy_variables().into_iter().map(|(key, value)| (key, value.into())).collect()))
+    }
+    "cwd" => fn cwd(args) {
+        Ok(std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_else(|_| "/".into()).into())
+    }
+    "homedir" => fn homedir(args) {
+        Ok(std::env::home_dir().map_or_else(|| "/".into(), |h| h.to_string_lossy().into_owned()).into())
+    }
+    "languages" => fn languages(args) { Ok(crate::host::languages::preferred().into()) }
+    "readFile" => fn read_file(args) { at_path(&args.string(0), |path| std::fs::read(path)) }
+    "readText" => fn read_text(args) {
+        at_path(&args.string(0), |path| std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+    }
+    "writeFile" => fn write_file(args) {
+        let path = args.string(0);
+        at_path(&path, |_| write_given(args, &path))
+    }
+    "exists" => fn exists(args) { Ok(Path::new(&args.string(0)).exists().into()) }
+    "stat" => fn stat(args) { Ok(stat_of(&args.string(0))) }
+    "readDir" => fn read_dir(args) {
+        at_path(&args.string(0), |path| {
+            let mut names: Vec<String> = std::fs::read_dir(path)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            Ok(names)
+        })
+    }
+    "mkdir" => fn mkdir(args) {
+        let recursive = args.is_undefined(1) || args.bool(1);
+        at_path(&args.string(0), |path| match recursive {
+            true => std::fs::create_dir_all(path),
+            false => std::fs::create_dir(path),
+        })
+    }
+    "rename" => fn rename(args) {
+        let to = args.string(1);
+        at_path(&args.string(0), |path| std::fs::rename(path, &to))
+    }
+    "remove" => fn remove(args) {
+        let recursive = args.bool(1);
+        at_path(&args.string(0), |path| remove_path(path, recursive))
+    }
+    "chmod" => fn chmod(args) {
+        let mode = args.f64(1) as u32;
+        at_path(&args.string(0), |path| set_mode(path, mode))
+    }
+    "realpath" => fn realpath(args) {
+        at_path(&args.string(0), |path| std::fs::canonicalize(path).map(|real| real.display().to_string()))
+    }
+    "stdout" => fn stdout(args) {
+        use std::io::Write;
+        let text = args.string(0);
+        _ = std::io::stdout().write_all(text.as_bytes());
+        _ = std::io::stdout().flush();
+        Ok(binding::Value::Undefined)
+    }
+    "stderr" => fn stderr(args) {
+        use std::io::Write;
+        let text = args.string(0);
+        _ = std::io::stderr().write_all(text.as_bytes());
+        Ok(binding::Value::Undefined)
+    }
+    "kill" => fn kill(args) {
+        let raw = args.f64(0);
+        Ok(kill_process(raw, &args.string(1)).into())
+    }
+    "run" => fn run(args) {
+        let Some(argv) = args.strings(0) else {
+            return Err(Error::new(ErrorKind::Type, "run: argv is not an array of strings"));
+        };
+        let timeout = args.f64(1);
+        run_argv(&argv, timeout)
+    }
+    "onSignal" => fn on_signal(args) {
+        let Some(callback) = args.callback(0) else {
+            return Err(Error::new(ErrorKind::Type, "onSignal: not a function"));
+        };
+        signals::listen(callback);
+        Ok(binding::Value::Undefined)
+    }
+}
+
+#[cfg(unix)]
+binding::natives! { UNIX:
+    "getuid" => fn getuid(args) { Ok(rustix::process::getuid().as_raw().into()) }
+}
+
+#[cfg(windows)]
+binding::natives! { WINDOWS:
+    "contentType" => fn content_type(args) {
+        let extension = args.string(0);
+        Ok(platform()?.content_type(&extension).into())
+    }
 }
 
 fn wait_output(mut child: std::process::Child, timeout_ms: f64) -> (Option<i32>, String, String) {
@@ -527,47 +504,24 @@ fn wait_output(mut child: std::process::Child, timeout_ms: f64) -> (Option<i32>,
     let (o, e) = reader.join().unwrap_or_default();
     (status, String::from_utf8_lossy(&o).into_owned(), String::from_utf8_lossy(&e).into_owned())
 }
-
-#[cfg(unix)]
-fn getuid(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    rv.set_uint32(rustix::process::getuid().as_raw());
-}
-
-fn on_signal(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
-        return bind::throw_type_error(scope, "onSignal: not a function");
-    };
-    let callback = v8::Global::new(scope, callback);
-    signals::listen(rt::current().sender(), callback);
-}
-
-fn signalled(callback: std::sync::Arc<bind::SendFunction>, name: &'static str) -> rt::Msg {
-    rt::Msg::Task(Box::new(move |scope| {
-        let name = bind::string(scope, name);
-        bind::call(scope, &callback.0, &[name.into()]);
-    }))
-}
-
 #[cfg(unix)]
 mod signals {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc::Sender;
 
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
     use signal_hook::iterator::Signals;
 
-    use crate::host::rt::Msg;
+    use crate::host::binding::Callback;
 
     static LISTENING: AtomicBool = AtomicBool::new(false);
 
-    pub fn listen(loop_tx: Sender<Msg>, callback: v8::Global<v8::Function>) {
+    pub fn listen(callback: Callback) {
         if LISTENING.swap(true, Ordering::AcqRel) {
             return;
         }
         let Ok(mut signals) = Signals::new([SIGINT, SIGTERM, SIGHUP]) else {
             return;
         };
-        let callback = std::sync::Arc::new(crate::host::bind::SendFunction(callback));
         _ = std::thread::Builder::new().name("acde-signals".into()).spawn(move || {
             for signal in signals.forever() {
                 let name = match signal {
@@ -576,7 +530,7 @@ mod signals {
                     _ => "SIGTERM",
                 };
                 crate::host::inspector::release_pauses();
-                _ = loop_tx.send(super::signalled(callback.clone(), name));
+                callback.call(vec![name.into()]);
             }
         });
     }
@@ -584,21 +538,20 @@ mod signals {
 
 #[cfg(windows)]
 mod signals {
-    use std::sync::mpsc::Sender;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler};
 
-    use crate::host::rt::Msg;
+    use crate::host::binding::Callback;
 
-    static LISTENER: Mutex<Option<(Sender<Msg>, Arc<crate::host::bind::SendFunction>)>> = Mutex::new(None);
+    static LISTENER: Mutex<Option<Callback>> = Mutex::new(None);
 
-    pub fn listen(loop_tx: Sender<Msg>, callback: v8::Global<v8::Function>) {
+    pub fn listen(callback: Callback) {
         let mut listener = LISTENER.lock().unwrap_or_else(|e| e.into_inner());
         if listener.is_some() {
             return;
         }
-        *listener = Some((loop_tx, Arc::new(crate::host::bind::SendFunction(callback))));
+        *listener = Some(callback);
         unsafe { SetConsoleCtrlHandler(Some(handler), 1) };
     }
 
@@ -609,11 +562,11 @@ mod signals {
             CTRL_CLOSE_EVENT => "SIGHUP",
             _ => return 0,
         };
-        let Some((loop_tx, callback)) = LISTENER.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        let Some(callback) = LISTENER.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
             return 0;
         };
         crate::host::inspector::release_pauses();
-        i32::from(loop_tx.send(super::signalled(callback, name)).is_ok())
+        i32::from(callback.call(vec![name.into()]))
     }
 }
 
