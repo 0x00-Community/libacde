@@ -85,7 +85,7 @@ function viewName(value: ArrayBufferView): (typeof VIEWS)[number] | null {
   return value instanceof DataView ? 'DataView' : null
 }
 
-class Writer {
+class CloneWriter {
   #bytes = new Uint8Array(256)
   #view = new DataView(this.#bytes.buffer)
   #length = 0
@@ -136,7 +136,7 @@ class Writer {
   }
 }
 
-class Reader {
+class CloneReader {
   readonly #bytes: Uint8Array
   readonly #view: DataView
   #at = 0
@@ -191,7 +191,7 @@ class Reader {
   }
 }
 
-function write(out: Writer, value: unknown, memory: Map<object, number>): void {
+function write(out: CloneWriter, value: unknown, memory: Map<object, number>): void {
   if (value === undefined) return out.byte(Tag.Undefined)
   if (value === null) return out.byte(Tag.Null)
   if (value === true) return out.byte(Tag.True)
@@ -220,7 +220,7 @@ function write(out: Writer, value: unknown, memory: Map<object, number>): void {
   writeObject(out, object, memory)
 }
 
-function writeObject(out: Writer, object: object, memory: Map<object, number>): void {
+function writeObject(out: CloneWriter, object: object, memory: Map<object, number>): void {
   if (branded(Boolean.prototype.valueOf, object)) {
     out.byte(Tag.BooleanObject)
     return out.byte(Boolean.prototype.valueOf.call(object) ? 1 : 0)
@@ -286,7 +286,7 @@ function isUncloneable(object: object): boolean {
   return object instanceof Promise || object instanceof WeakMap || object instanceof WeakSet || (typeof WeakRef === 'function' && object instanceof WeakRef)
 }
 
-function writeProperties(out: Writer, object: object, memory: Map<object, number>): void {
+function writeProperties(out: CloneWriter, object: object, memory: Map<object, number>): void {
   const keys = Object.keys(object)
   out.u32(keys.length)
   for (const key of keys) {
@@ -295,7 +295,7 @@ function writeProperties(out: Writer, object: object, memory: Map<object, number
   }
 }
 
-function writeBuffer(out: Writer, buffer: ArrayBuffer): void {
+function writeBuffer(out: CloneWriter, buffer: ArrayBuffer): void {
   const resizable = buffer as ArrayBuffer & { detached?: boolean; resizable?: boolean; maxByteLength?: number }
   if (resizable.detached) throw failure('An ArrayBuffer is detached and could not be cloned.')
   if (resizable.resizable) {
@@ -307,7 +307,7 @@ function writeBuffer(out: Writer, buffer: ArrayBuffer): void {
   out.raw(new Uint8Array(buffer))
 }
 
-function writeView(out: Writer, view: ArrayBufferView, memory: Map<object, number>): void {
+function writeView(out: CloneWriter, view: ArrayBufferView, memory: Map<object, number>): void {
   const name = viewName(view)
   if (name === null) throw failure('An ArrayBufferView of an unknown kind could not be cloned.')
   out.byte(Tag.View)
@@ -318,7 +318,7 @@ function writeView(out: Writer, view: ArrayBufferView, memory: Map<object, numbe
   out.f64(tracking ? -1 : name === 'DataView' ? view.byteLength : (view as unknown as { length: number }).length)
 }
 
-function writeError(out: Writer, error: Error): void {
+function writeError(out: CloneWriter, error: Error): void {
   out.byte(Tag.Error)
   const name = String((error as { name?: unknown }).name)
   out.string((ERRORS as readonly string[]).includes(name) ? name : 'Error')
@@ -331,7 +331,7 @@ function writeError(out: Writer, error: Error): void {
   }
 }
 
-function read(input: Reader, memory: unknown[], hosts: [object, unknown][]): unknown {
+function read(input: CloneReader, memory: unknown[], hosts: [object, unknown][]): unknown {
   const tag = input.byte()
   switch (tag) {
     case Tag.Undefined:
@@ -358,7 +358,7 @@ function read(input: Reader, memory: unknown[], hosts: [object, unknown][]): unk
   }
 }
 
-function readObject(tag: number, input: Reader, memory: unknown[], hosts: [object, unknown][]): unknown {
+function readObject(tag: number, input: CloneReader, memory: unknown[], hosts: [object, unknown][]): unknown {
   const at = memory.length
   memory.push(undefined)
   const keep = <T>(value: T): T => {
@@ -438,7 +438,7 @@ function readObject(tag: number, input: Reader, memory: unknown[], hosts: [objec
   }
 }
 
-function readProperties(input: Reader, target: object, memory: unknown[], hosts: [object, unknown][]): object {
+function readProperties(input: CloneReader, target: object, memory: unknown[], hosts: [object, unknown][]): object {
   const count = input.u32()
   for (let i = 0; i < count; i++) {
     const key = input.string()
@@ -454,14 +454,14 @@ export const StructuredClone = {
   },
 
   serialize(value: unknown): Uint8Array {
-    const out = new Writer()
+    const out = new CloneWriter()
     out.byte(VERSION)
     write(out, value, new Map())
     return out.done()
   },
 
   deserialize(bytes: Uint8Array): unknown {
-    const input = new Reader(bytes)
+    const input = new CloneReader(bytes)
     if (input.byte() !== VERSION) throw failure('The serialized data is of an unknown version.')
     const hosts: [object, unknown][] = []
     const root = read(input, [], hosts)
