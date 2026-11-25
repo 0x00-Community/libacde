@@ -3,12 +3,13 @@ use std::sync::Arc;
 
 use crate::host::bind::Slab;
 use crate::host::binding::{Args, Error, ErrorKind, Hold, Value};
-use crate::host::j8web::spawn::{Inbox, Mailbox, Stats};
+use crate::host::j8web::spawn::{Inbox, Mailbox, Stats, Stop};
 use crate::host::j8web::{self, tasks};
 
 struct Page {
     mailbox: Mailbox,
     stats: Arc<Stats>,
+    stop: Arc<Stop>,
     _hold: Hold,
 }
 
@@ -29,13 +30,14 @@ fn env_of(env: Option<serde_json::Value>) -> Vec<(String, String)> {
 fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
     let name = args.string(0);
     let init = args.json(1).filter(serde_json::Value::is_object).ok_or_else(|| Error::new(ErrorKind::Type, "spawnWeb: init is not an object"))?;
+    let heap_mb = Some(args.f64(2)).filter(|mb| mb.is_finite() && *mb >= 1.0).map(|mb| mb as usize);
     let env = env_of(args.json(3));
     let (Some(on_message), Some(on_exit)) = (args.callback(4), args.callback(5)) else {
         return Err(Error::new(ErrorKind::Type, "spawnWeb: onMessage and onExit must be functions"));
     };
     let grants = crate::host::web::grants_of(&init, &args.json(6).unwrap_or_default());
     let platform = crate::host::sys::platform()?;
-    let (mailbox, stats) = (Mailbox::default(), Arc::new(Stats::default()));
+    let (mailbox, stats, stop) = (Mailbox::default(), Arc::new(Stats::default()), Arc::new(Stop::default()));
     let id = PAGES.with(|p| p.borrow_mut().next_id());
     let start = j8web::Start {
         name,
@@ -46,6 +48,8 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
         platform,
         grants: Some(grants),
         stats: stats.clone(),
+        stop: stop.clone(),
+        heap_mb,
     };
     let ended = move |code: i32, reason: Option<String>| {
         let gone = move || {
@@ -56,7 +60,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
         on_exit.call_with(gone, || ());
     };
     j8web::spawn::start(start, ended).map_err(|e| Error::new(ErrorKind::Error, format!("spawnWeb: {e}")))?;
-    PAGES.with(|p| p.borrow_mut().insert(id, Page { mailbox, stats, _hold: tasks::hold() }));
+    PAGES.with(|p| p.borrow_mut().insert(id, Page { mailbox, stats, stop, _hold: tasks::hold() }));
     Ok(id.into())
 }
 
@@ -75,7 +79,7 @@ crate::host::binding::natives! { pub(super) WEBS:
         Ok(Value::Undefined)
     }
     "terminateWeb" => fn terminate_web(args) {
-        page(args, |p| Inbox::close(&p.mailbox));
+        page(args, |p| p.stop.kill(&p.mailbox));
         Ok(Value::Undefined)
     }
     "webBusyMs" => fn web_busy_ms(args) { Ok(page(args, |p| p.stats.busy_ms()).unwrap_or(0.0).into()) }

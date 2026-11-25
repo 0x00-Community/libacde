@@ -20,6 +20,8 @@ pub(crate) struct Start {
     pub platform: crate::host::platform::Shared,
     pub grants: Option<crate::host::web::Grants>,
     pub stats: std::sync::Arc<spawn::Stats>,
+    pub stop: std::sync::Arc<spawn::Stop>,
+    pub heap_mb: Option<usize>,
 }
 
 thread_local! {
@@ -52,6 +54,29 @@ pub(crate) fn install_sys(
     a.set_named(natives.into(), "sys", sys.into())
 }
 
+fn uncaught(js: &j8::EventLoop<'_>) -> String {
+    js.enter(|a| {
+        let thrown = a.take_exception();
+        let text = a.stack_text(thrown).map(|text| String::from(&**text));
+        text.unwrap_or_else(|_| {
+            _ = a.take_exception();
+            "<ToString threw>".to_owned()
+        })
+    })
+}
+
+fn limit_heap(js: &j8::EventLoop<'_>, start: &Start) {
+    let Some(mb) = start.heap_mb else { return };
+    let (name, stop, mailbox) = (start.name.clone(), start.stop.clone(), start.mailbox.clone());
+    let over = move |current: usize, _initial: usize| {
+        if stop.out_of_memory(&mailbox) {
+            log::error!("[{name}] the page went over its {mb} MB heap and is stopped");
+        }
+        current
+    };
+    js.set_heap_limit(NonZeroUsize::new(mb.saturating_mul(1 << 20)), Some(Box::new(over)));
+}
+
 pub(crate) fn run(start: Start) -> Result<(), String> {
     let sources = modules::Sources::of(Vec::new());
     let platform = J8Web::platform(modules::WebPlatform::new(sources.clone()));
@@ -59,17 +84,20 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
     let bell = crate::runtime::dev_mode().then(j8side::Bell::new);
     j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
         let executor = j8::executor::Executor::default();
-        let rt = J8Web::runtime(set, if bell.is_some() { executor.with_debugger(&hook) } else { executor }).map_err(|e| format!("j8: {e}"))?;
+        let js = set.spawn(if bell.is_some() { executor.with_debugger(&hook) } else { executor }, &j8::builtins::Builtins);
         let source = crate::host::bundle::source(crate::host::bundle::J8_URL).unwrap_or_default();
+        let (stop, mailbox) = (start.stop.clone(), start.mailbox.clone());
+        limit_heap(&js, &start);
         std::thread::scope(|threads| {
             if let Some(bell) = &bell {
-                let interrupter = rt.interrupter();
+                let interrupter = js.interrupter();
                 let forward = std::thread::Builder::new().name("acde-j8-devtools".into()).spawn_scoped(threads, move || bell.forward(&interrupter));
                 if let Err(e) = forward {
                     log::error!("j8: the devtools thread did not start: {e}");
                 }
             }
-            rt.enter(|a| {
+            js.enter(|a| {
+                <J8Web as j8::Host>::install(a);
                 let mut start = start;
                 start.stats.adopt();
                 if let Some(bell) = &bell {
@@ -92,13 +120,15 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                     grants::install(a, grants);
                 }
             });
-            let ran = rt.eval_module(&source, crate::host::bundle::J8_URL).and_then(|_| rt.run_until_idle());
+            stop.adopt(js.handle(), &mailbox);
+            let page = j8::frame::Source { text: &source, file: crate::host::bundle::J8_URL };
+            let ran = js.eval(&page, j8::frame::ScriptKind::Module).and_then(|_| js.run());
             let ended = match ran {
                 Ok(()) => Ok(()),
-                Err(j8::frame::Error::Exception | j8::frame::Error::Parked(_)) => Err(format!("j8: uncaught {}", rt.exception_text())),
+                Err(j8::frame::Error::Exception | j8::frame::Error::Parked(_)) => Err(format!("j8: uncaught {}", uncaught(&js))),
                 Err(e) => Err(format!("j8: {e}")),
             };
-            rt.enter(|_| {
+            js.enter(|_| {
                 j8side::stop();
                 worker::clear();
                 dom::clear();

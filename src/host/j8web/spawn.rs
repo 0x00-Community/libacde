@@ -1,8 +1,8 @@
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use j8::frame::Scope;
+use j8::frame::{IsolateHandle, Scope};
 
 use crate::host::binding::{Callback, Error, ErrorKind, Value};
 
@@ -34,6 +34,53 @@ impl Stats {
     }
 }
 
+#[derive(Default)]
+struct Halt {
+    isolate: Option<IsolateHandle>,
+    killed: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Stop {
+    halt: Mutex<Halt>,
+    memory: AtomicBool,
+}
+
+impl Stop {
+    pub(crate) fn kill(&self, mailbox: &Mailbox) {
+        if let Ok(mut halt) = self.halt.lock() {
+            halt.killed = true;
+            if let Some(isolate) = &halt.isolate {
+                isolate.terminate();
+            }
+        }
+        Inbox::close(mailbox);
+    }
+
+    pub(super) fn adopt(&self, isolate: IsolateHandle, mailbox: &Mailbox) {
+        let killed = self.halt.lock().is_ok_and(|mut halt| {
+            halt.isolate = Some(isolate);
+            halt.killed
+        });
+        if killed {
+            self.kill(mailbox);
+        }
+    }
+
+    pub(super) fn out_of_memory(&self, mailbox: &Mailbox) -> bool {
+        let first = !self.memory.swap(true, Ordering::SeqCst);
+        Inbox::close(mailbox);
+        first
+    }
+
+    fn stopped(&self) -> Option<(i32, Option<String>)> {
+        if self.memory.load(Ordering::SeqCst) {
+            return Some((KILLED, Some("memory".to_owned())));
+        }
+        self.halt.lock().is_ok_and(|halt| halt.killed).then_some((KILLED, None))
+    }
+}
+
 thread_local! {
     static THREADS: RefCell<Option<Arc<crate::host::web::Threads>>> = const { RefCell::new(None) };
 }
@@ -43,18 +90,21 @@ pub(super) fn threads() -> Option<Arc<crate::host::web::Threads>> {
 }
 
 pub(crate) fn start(start: super::Start, ended: impl FnOnce(i32, Option<String>) + Send + 'static) -> std::io::Result<()> {
-    let name = start.name.clone();
+    let (name, stop) = (start.name.clone(), start.stop.clone());
     std::thread::Builder::new().name("acde-j8".into()).spawn(move || {
         log::info!("[{name}] the page runs on j8");
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::run(start)));
-        let (code, reason) = match outcome {
-            Ok(Ok(())) => (0, None),
-            Ok(Err(reason)) => (FAILED, Some(reason)),
-            Err(_) => (KILLED, Some("panic on the j8 thread".to_owned())),
-        };
-        if let Some(reason) = &reason {
-            log::error!("[{name}] {reason}");
-        }
+        let (code, reason) = stop.stopped().unwrap_or_else(|| {
+            let (code, reason) = match outcome {
+                Ok(Ok(())) => (0, None),
+                Ok(Err(reason)) => (FAILED, Some(reason)),
+                Err(_) => (KILLED, Some("panic on the j8 thread".to_owned())),
+            };
+            if let Some(reason) = &reason {
+                log::error!("[{name}] {reason}");
+            }
+            (code, reason)
+        });
         ended(code, reason);
     })?;
     Ok(())
