@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use blitz_dom::BaseDocument;
 use kurbo::{Affine, BezPath, Cap, Join, Point, Rect, RoundedRect, RoundedRectRadii, Shape, Stroke, Vec2};
-use peniko::{BlendMode, Color, Compose, Fill, Gradient, Mix};
+use peniko::{BlendMode, Color, Compose, Fill, Gradient, ImageQuality, Mix};
 
 use super::{Canvas, Font, Pattern, Shadow, Source, Spacing, Style};
 use crate::gpu::{PaintScene, Scene};
@@ -151,6 +151,7 @@ impl Canvas {
                     }
                 }
                 15 => self.state.font.spacing = Spacing::new(r.f()?, r.f()?, r.u8()?),
+                16 => self.state.smoothing = Self::smoothing(r.u8()?),
                 14 => self.state.filter = Self::filter(&mut r)?,
                 12 => {
                     self.state.align = r.u8()?;
@@ -272,6 +273,10 @@ impl Canvas {
             self.flatten();
         }
         Ok(())
+    }
+
+    fn smoothing(quality: u8) -> ImageQuality {
+        [ImageQuality::Low, ImageQuality::Medium, ImageQuality::Medium, ImageQuality::High].get(quality as usize).copied().unwrap_or_default()
     }
 
     fn rule(rule: u8) -> Fill {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::gpu::{GpuImage, PaintScene, Scene};
 use blitz_dom::BaseDocument;
 use kurbo::{Affine, BezPath, Point, Rect, Shape, Stroke, Vec2};
-use peniko::{BlendMode, Color, Compose, Fill, Mix, StyleRef};
+use peniko::{BlendMode, Color, Compose, Fill, ImageQuality, Mix, StyleRef};
 
 use crate::render::error::Result;
 use crate::render::gpu;
@@ -126,6 +126,7 @@ struct State {
     clips: Vec<(BezPath, Fill)>,
     own: usize,
     filter: Option<Arc<crate::gpu::Filter>>,
+    smoothing: ImageQuality,
 }
 
 impl Default for State {
@@ -145,6 +146,7 @@ impl Default for State {
             clips: Vec::new(),
             own: 0,
             filter: None,
+            smoothing: ImageQuality::Medium,
         }
     }
 }
@@ -378,8 +380,16 @@ impl Canvas {
         Some((tile, Affine::translate(area.origin().to_vec2()) * Affine::scale(k)))
     }
 
+    fn sampled(&self, style: &Style) -> Style {
+        let mut style = style.clone();
+        if let crate::gpu::Paint::Image(brush) = &mut style.paint {
+            brush.sampler.quality = self.state.smoothing;
+        }
+        style
+    }
+
     fn fill(&mut self, path: &BezPath, rule: Fill) {
-        let style = self.state.fill.clone();
+        let style = self.sampled(&self.state.fill);
         let t = self.state.transform;
         let (brush, clip) = (style.brush(t), style.clip(t));
         self.layered(path.bounding_box(), |s| Self::clipped(s, clip.as_ref(), |s| s.fill(rule, Affine::IDENTITY, &style.paint, brush, path)));
@@ -392,7 +402,7 @@ impl Canvas {
         }
         let mut user = path.clone();
         user.apply_affine(t.inverse());
-        let (style, stroke) = (self.state.stroke_paint.clone(), self.state.stroke.clone());
+        let (style, stroke) = (self.sampled(&self.state.stroke_paint), self.state.stroke.clone());
         let (brush, clip) = (style.brush(Affine::IDENTITY), style.clip(t));
         let reach = stroke.width * t.as_coeffs().iter().take(4).map(|c| c.abs()).fold(0.0, f64::max) * stroke.miter_limit.max(1.0);
         self.layered(path.bounding_box().inflate(reach, reach), |s| Self::clipped(s, clip.as_ref(), |s| s.stroke(&stroke, t, &style.paint, brush, &user)));
@@ -500,7 +510,7 @@ impl Canvas {
         let squeeze = if max.is_finite() && max > 0.0 && width > max { max / width } else { 1.0 };
         let transform =
             self.state.transform * Affine::translate((at.x, at.y)) * Affine::scale_non_uniform(squeeze, 1.0) * Affine::translate((dx, dy - baseline));
-        let paint = if stroke { self.state.stroke_paint.clone() } else { self.state.fill.clone() };
+        let paint = self.sampled(if stroke { &self.state.stroke_paint } else { &self.state.fill });
         let (brush, clip) = (paint.brush(Affine::IDENTITY), paint.clip(self.state.transform));
         let paint = paint.paint;
         let style = self.state.stroke.clone();
@@ -530,13 +540,13 @@ impl Canvas {
         if sw == 0.0 || sh == 0.0 || ![sx, sy, sw, sh, to.x0, to.y0, dw, dh].iter().all(|v| v.is_finite()) {
             return;
         }
-        let t = self.state.transform;
+        let (t, quality) = (self.state.transform, self.state.smoothing);
         let dst = Rect::new(to.x0, to.y0, to.x0 + dw, to.y0 + dh);
         let place = t * Affine::translate((to.x0, to.y0)) * Affine::scale_non_uniform(dw / sw, dh / sh) * Affine::translate((-sx, -sy));
         self.layered(t.transform_rect_bbox(dst), |s| {
             s.push_clip_layer(Fill::NonZero, t, &dst);
             match src {
-                Source::Raster(brush) => s.draw_image(brush.as_ref(), place),
+                Source::Raster(brush) => s.draw_image(brush.clone().with_quality(quality).as_ref(), place),
                 Source::Picture(picture, _) => s.append_scene((**picture).clone(), place),
             }
             s.pop_layer();

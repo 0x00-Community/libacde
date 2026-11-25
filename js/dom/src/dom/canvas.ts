@@ -155,14 +155,17 @@ interface State {
   shadow: { color: string; rgba: Rgba; blur: number; x: number; y: number }
   filter: string
   filters: number[][]
+  smoothing: boolean
+  smoothingQuality: string
 }
 
 const M = 1, FILL = 2, STROKE = 4, LINE_WIDTH = 8, LINE = 16, DASH = 32, ALPHA = 64, GCO = 128, FONT = 256, TEXT = 512, SHADOW = 1024, FILTER = 2048
-const ALL = 4095
+const SMOOTHING = 4096
+const ALL = 8191
 const LINES = LINE_WIDTH | LINE | DASH
-const NEEDS_FILL = M | FILL | ALPHA | GCO | SHADOW | FILTER
-const NEEDS_STROKE = M | STROKE | LINES | ALPHA | GCO | SHADOW | FILTER
-const NEEDS_IMAGE = M | ALPHA | GCO | SHADOW | FILTER
+const NEEDS_FILL = M | FILL | ALPHA | GCO | SHADOW | FILTER | SMOOTHING
+const NEEDS_STROKE = M | STROKE | LINES | ALPHA | GCO | SHADOW | FILTER | SMOOTHING
+const NEEDS_IMAGE = M | ALPHA | GCO | SHADOW | FILTER | SMOOTHING
 
 interface Sent {
   dirty: number
@@ -176,6 +179,7 @@ function styleVersion(style: Style): number {
 
 const Sub = {
   Save: 1, Restore: 2, SetTransform: 3, FillStyle: 4, StrokeStyle: 5, LineWidth: 6, Line: 7, Dash: 8, Alpha: 9, Composite: 10, Font: 11, Text: 12, Shadow: 13, Filter: 14, Spacing: 15,
+  Smoothing: 16,
   BeginPath: 20, MoveTo: 21, LineTo: 22, Quadratic: 23, Bezier: 24, Arc: 25, ArcTo: 26, Ellipse: 27, Rect: 28, RoundRect: 29, ClosePath: 30, SvgPath: 31,
   Fill: 40, Stroke: 41, Clip: 42, Rects: 43, DrawText: 44, DrawImage: 45, PutImageData: 46,
 } as const
@@ -183,6 +187,7 @@ const Sub = {
 const CAPS = ['butt', 'round', 'square'], JOINS = ['miter', 'round', 'bevel']
 const ALIGNS = ['start', 'end', 'left', 'right', 'center'], BASELINES = ['alphabetic', 'top', 'hanging', 'middle', 'ideographic', 'bottom']
 const DIRECTIONS = ['inherit', 'ltr', 'rtl']
+const SMOOTHING_QUALITIES = ['low', 'medium', 'high']
 const COMPOSITES = ['source-over', 'source-in', 'source-out', 'source-atop', 'destination-over', 'destination-in', 'destination-out', 'destination-atop',
   'lighter', 'copy', 'xor', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light',
   'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity']
@@ -197,8 +202,6 @@ export class CanvasContext2d {
   #sentStack: Sent[] = []
   readonly #out = new CommandWriter()
   #size: [number, number]
-  imageSmoothingEnabled = true
-  imageSmoothingQuality = 'low'
 
   constructor(readonly canvas: CanvasElement) {
     this.#size = [canvas.width, canvas.height]
@@ -210,7 +213,12 @@ export class CanvasContext2d {
   }
 
   static #initial(): State {
-    return { m: [1, 0, 0, 1, 0, 0], fill: '#000000', stroke: '#000000', lineWidth: 1, cap: 'butt', join: 'miter', miter: 10, dash: [], dashOffset: 0, alpha: 1, gco: 'source-over', font: '10px sans-serif', letterSpacing: '0px', wordSpacing: '0px', spacing: { letter: 0, word: 0, units: 0 }, align: 'start', baseline: 'alphabetic', direction: 'inherit', shadow: { color: 'rgba(0, 0, 0, 0)', rgba: [0, 0, 0, 0], blur: 0, x: 0, y: 0 }, filter: 'none', filters: [] }
+    return {
+      m: [1, 0, 0, 1, 0, 0], fill: '#000000', stroke: '#000000', lineWidth: 1, cap: 'butt', join: 'miter', miter: 10, dash: [], dashOffset: 0, alpha: 1,
+      gco: 'source-over', font: '10px sans-serif', letterSpacing: '0px', wordSpacing: '0px', spacing: { letter: 0, word: 0, units: 0 }, align: 'start',
+      baseline: 'alphabetic', direction: 'inherit', shadow: { color: 'rgba(0, 0, 0, 0)', rgba: [0, 0, 0, 0], blur: 0, x: 0, y: 0 }, filter: 'none', filters: [],
+      smoothing: true, smoothingQuality: 'low',
+    }
   }
 
   #changed(bits: number): void {
@@ -319,6 +327,18 @@ export class CanvasContext2d {
   }
   getLineDash(): number[] {
     return [...this.#state.dash]
+  }
+  get imageSmoothingEnabled(): boolean {
+    return this.#state.smoothing
+  }
+  set imageSmoothingEnabled(v: boolean) {
+    this.#set('smoothing', !!v, SMOOTHING, () => true)
+  }
+  get imageSmoothingQuality(): string {
+    return this.#state.smoothingQuality
+  }
+  set imageSmoothingQuality(v: string) {
+    this.#set('smoothingQuality', v, SMOOTHING, () => SMOOTHING_QUALITIES.includes(v))
   }
   get globalAlpha(): number {
     return this.#state.alpha
@@ -672,6 +692,7 @@ export class CanvasContext2d {
       for (const [kind, ...values] of s.filters) out.u8(kind!).f32(...values)
     }
     if (send & TEXT) out.u8(Sub.Text).u8(ALIGNS.indexOf(s.align)).u8(BASELINES.indexOf(s.baseline)).u8(DIRECTIONS.indexOf(s.direction))
+    if (send & SMOOTHING) out.u8(Sub.Smoothing).u8(s.smoothing ? SMOOTHING_QUALITIES.indexOf(s.smoothingQuality) + 1 : 0)
   }
 
   #paint(out: CommandWriter, style: Style): void {

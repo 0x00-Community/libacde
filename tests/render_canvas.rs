@@ -556,3 +556,22 @@ fn close_path_with_no_subpath_does_nothing() {
     assert!(Page::red(&px, 35, 10) && Page::red(&px, 60, 25) && Page::red(&px, 35, 25), "the triangle is stroked, closed");
     assert!(!Page::red(&px, 50, 15));
 }
+
+#[test]
+fn image_smoothing_off_scales_an_image_up_in_blocks() {
+    let page = Page::new();
+    let doc = &page.doc;
+    let source = doc.create_element("canvas").unwrap();
+    doc.set_attribute(source, "width", "2").unwrap();
+    doc.set_attribute(source, "height", "1").unwrap();
+    Ops::default().fill_style(RED).fill_rect(0.0, 0.0, 1.0, 1.0).fill_style([0.0, 0.0, 1.0, 1.0]).fill_rect(1.0, 0.0, 1.0, 1.0).apply(doc, source);
+    let near_the_seam = |smoothing: u8| {
+        let mut ops = Ops::default().op(16, &[]).u8(smoothing).op(45, &[]).u8(1);
+        ops.0.extend(source.to_le_bytes());
+        ops.op_args(&[0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 40.0, 20.0]).apply(doc, page.canvas);
+        Page::at(&page.pixels(), 18, 10)
+    };
+    assert_eq!(near_the_seam(0), [255, 0, 0, 255]);
+    let [r, _, b, _] = near_the_seam(1);
+    assert!(r < 250 && b > 5, "smoothed: {r} {b}");
+}

@@ -21,6 +21,7 @@ A page asks for a frame (`requestAnimationFrame`, a style change, an animation) 
 - `getImageData`, `toDataURL` and `toBlob` read back synchronously. Without a GPU device, a CPU rasteriser registered by the front end draws the canvas for these calls; if none is registered they return transparent pixels and an empty image.
 - `ctx.filter` supports `blur`, `brightness`, `contrast`, `grayscale`, `hue-rotate`, `invert`, `opacity`, `saturate`, `sepia` and `drop-shadow` (not `url()`); `shadowBlur` uses the same GPU blur.
 - `drawImage` of an SVG `<img>` draws the SVG at its natural size, as `<img>` does.
+- `imageSmoothingEnabled = false` scales images and patterns up as sharp blocks (nearest neighbour); `imageSmoothingQuality = "high"` samples bicubically. SVG images, and canvases drawn without a GPU device, are not affected.
 - `createImageBitmap` accepts `<img>`, `Blob`, `ImageData`, canvases and other bitmaps, with crop rectangles, resizing, `imageOrientation: 'flipY'` and `premultiplyAlpha`; `<video>` is not accepted yet.
 - Known gap: `createPattern` takes its picture at first use rather than at creation; canvases are never marked "tainted" by cross-origin images.
 
