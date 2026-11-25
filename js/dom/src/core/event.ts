@@ -1,6 +1,7 @@
 import { DOMException } from './exception'
 import { constants, G, host, report, tag } from './host'
 import { now as clockNow } from './clock'
+import type { ErrorPlace } from '../native'
 
 const enum Phase {
   None = 0,
@@ -464,12 +465,6 @@ export class ErrorEvent extends Event {
   }
 }
 tag(ErrorEvent)
-
-export interface ErrorPlace {
-  readonly filename: string
-  readonly lineno: number
-  readonly colno: number
-}
 
 function placeOf(error: unknown): ErrorPlace | null {
   const stack = (error as { stack?: unknown } | null)?.stack

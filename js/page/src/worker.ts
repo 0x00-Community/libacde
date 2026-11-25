@@ -1,7 +1,7 @@
 import { Notices } from './notices'
 import { install, installBackendTransport, linePort, observe } from '@acde/dom'
 import type {
-  AudioNative, BackendTransport, CaptureNative, DeviceNative, DomNative, ErrorPlace, GpuNative, HostNative, StorageNative, WebglNative, WorkersNative,
+  AudioNative, BackendTransport, CaptureNative, DeviceNative, DomNative, GpuNative, HostNative, Reporter, StorageNative, WebglNative, WorkersNative,
 } from '@acde/dom'
 import type { ServiceShape, WebInit } from './contract'
 import { Frame } from './frame'
@@ -45,7 +45,7 @@ import { SourceMaps } from './devlog'
 export interface WebNatives extends Natives, ModuleNatives {
   readonly host: HostNative & {
     onTaskEnd(fn: () => void): void
-    setReporter(fn: (error: unknown, promise?: Promise<unknown>, at?: ErrorPlace) => void): void
+    setReporter(fn: Reporter): void
     requestFrame(): void
     readSourceMap?(url: string): Uint8Array | null
   }

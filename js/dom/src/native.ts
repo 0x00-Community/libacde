@@ -263,6 +263,14 @@ export interface CompressionNative {
   close(id: number): void
 }
 
+export interface ErrorPlace {
+  readonly filename: string
+  readonly lineno: number
+  readonly colno: number
+}
+
+export type Reporter = (error: unknown, promise?: Promise<unknown>, at?: ErrorPlace) => void
+
 export interface HostNative {
   now(): number
   timeOrigin(): number
@@ -272,6 +280,7 @@ export interface HostNative {
   queueMicrotask(callback: () => void): void
   requestFrame(): void
   reportError(error: unknown, thrown?: unknown): void
+  setReporter?(fn: Reporter): void
   print(level: number, text: string): void
   log(level: number, target: string, text: string): void
   logEnabled(level: number, target: string): boolean

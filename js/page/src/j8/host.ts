@@ -1,4 +1,4 @@
-import type { CompressionNative, HostNative } from '@acde/dom'
+import type { CompressionNative, HostNative, Reporter } from '@acde/dom'
 import type { WebInit } from '../contract'
 import { StructuredClone } from './clone'
 
@@ -138,8 +138,6 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>,
     compression: n.compression,
   }
 }
-
-type Reporter = (error: unknown, promise?: Promise<unknown>) => void
 
 export function reportingHost(n: J8Host, tasks: Tasks, modules: Record<string, object>, label = ''): HostNative & { setReporter(fn: Reporter): void } {
   let reporter: Reporter | null = null

@@ -1,7 +1,7 @@
-import type { HostNative } from '../native'
+import type { ErrorPlace, HostNative } from '../native'
 import { installCore } from '../core'
 import { installBackendTransport, type BackendTransport } from '../core/backend'
-import { defineHandlers, type ErrorEvent, type ErrorPlace, EventTarget, fire, MessageEvent, PromiseRejectionEvent, uncaughtError } from '../core/event'
+import { defineHandlers, type ErrorEvent, EventTarget, fire, MessageEvent, PromiseRejectionEvent, uncaughtError } from '../core/event'
 import { DOMException } from '../core/exception'
 import { globals, host, illegal, KEY, setReport, tag } from '../core/host'
 import { unserializable } from '../core/clone'
@@ -226,8 +226,7 @@ export function installWorkerScope(
     }
   }
   setReport((error) => uncaught(error))
-  type Reporter = (error: unknown, promise?: Promise<unknown>, at?: ErrorPlace) => void
-  ;(hostNative as HostNative & { setReporter?(fn: Reporter): void }).setReporter?.((error, promise, at) => {
+  hostNative.setReporter?.((error, promise, at) => {
     if (!promise) return uncaught(error, at)
     const event = new PromiseRejectionEvent('unhandledrejection', { promise, reason: error, cancelable: true })
     if (fire(global as unknown as EventTarget, event)) hostNative.reportError(error)
