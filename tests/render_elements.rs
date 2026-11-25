@@ -202,6 +202,12 @@ fn noscript_takes_no_room_because_scripts_run() {
 }
 
 #[test]
+fn a_noscript_outside_the_html_namespace_is_displayed() {
+    let doc = page("<!doctype html><style>body { margin: 0; font: 16px/20px monospace; }</style><math><noscript>x</noscript></math><div id='after'></div>");
+    assert!(rect(&doc, "after").y > 0.0, "the UA rule hides only the HTML <noscript>, as browsers do");
+}
+
+#[test]
 fn element_from_point_follows_the_viewport_scroll() {
     let doc = page(
         "<!doctype html><style>body { margin: 0; } #sp { height: 1000px; } button { display: block; width: 100px; height: 40px; }</style>
