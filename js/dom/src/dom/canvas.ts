@@ -1,9 +1,15 @@
 import { DOMException } from '../core/exception'
-import { host, tag } from '../core/host'
+import { tag } from '../core/host'
 import { ImageData } from '../core/imagedata'
+import { parseColor, type Rgba } from './canvas/color'
+import { parseFilter } from './canvas/filter'
+import { COMMANDS, Path2D } from './canvas/path'
+import { CommandWriter } from './canvas/writer'
 import { DOMMatrix } from './geometry'
 import type { Element } from './element'
 import { dom, ID } from './realm'
+
+export { Path2D }
 
 const finite = Number.isFinite
 
@@ -55,100 +61,7 @@ export const canvasSources = {
   },
 }
 
-type Rgba = [number, number, number, number]
-
-const colors = new Map<string, Rgba | null>()
-
-const FILTERS: Record<string, number> = {
-  blur: 0, brightness: 1, contrast: 2, grayscale: 3, 'hue-rotate': 4, invert: 5, opacity: 6, saturate: 7, sepia: 8, 'drop-shadow': 9,
-}
-
-function parseFilter(text: string): number[][] | null {
-  let rest = text.trim()
-  if (rest.toLowerCase() === 'none') return []
-  const out: number[][] = []
-  while (rest) {
-    const open = /^([a-z-]+)\(/i.exec(rest)
-    if (!open) return null
-    const kind = FILTERS[open[1]!.toLowerCase()]
-    if (kind === undefined) return null
-    let depth = 0
-    let end = -1
-    for (let i = open[0].length - 1; i < rest.length && end < 0; i++) {
-      if (rest[i] === '(') depth++
-      else if (rest[i] === ')' && --depth === 0) end = i
-    }
-    if (end < 0) return null
-    const op = filterOp(kind, rest.slice(open[0].length, end).trim())
-    if (!op) return null
-    out.push(op)
-    rest = rest.slice(end + 1).trim()
-  }
-  return out.length ? out : null
-}
-
-function filterLength(text: string): number | null {
-  const m = /^(-?[\d.]+(?:e-?\d+)?)(px)?$/i.exec(text)
-  if (!m || (!m[2] && Number(m[1]) !== 0)) return null
-  const v = Number(m[1])
-  return Number.isFinite(v) ? v : null
-}
-
-function filterOp(kind: number, args: string): number[] | null {
-  if (kind === 9) {
-    const tokens = args.match(/[^\s(]+(?:\([^)]*\))?|\([^)]*\)/g) ?? []
-    const lengths: number[] = []
-    let rgba: Rgba | null = null
-    let closed = false
-    for (const token of tokens) {
-      const length = filterLength(token)
-      if (length === null) {
-        if (rgba) return null
-        rgba = parseColor(token)
-        if (!rgba) return null
-        closed = lengths.length > 0
-      } else {
-        if (closed) return null
-        lengths.push(length)
-      }
-    }
-    if (lengths.length < 2 || lengths.length > 3 || (lengths[2] ?? 0) < 0) return null
-    return [9, lengths[0]!, lengths[1]!, lengths[2] ?? 0, ...(rgba ?? [0, 0, 0, 1])]
-  }
-  if (kind === 0) {
-    const sigma = args ? filterLength(args) : 0
-    return sigma === null || sigma < 0 ? null : [0, sigma]
-  }
-  if (kind === 4) {
-    if (!args) return [4, 0]
-    const m = /^(-?[\d.]+)(deg|grad|rad|turn)?$/i.exec(args)
-    if (!m || (!m[2] && Number(m[1]) !== 0)) return null
-    const turns = { deg: 1 / 360, grad: 1 / 400, rad: 1 / (2 * Math.PI), turn: 1 }[(m[2] ?? 'deg').toLowerCase() as 'deg']
-    return [4, Number(m[1]) * turns * 2 * Math.PI]
-  }
-  let amount = 1
-  if (args) {
-    const m = /^([\d.]+(?:e-?\d+)?)(%)?$/.exec(args)
-    if (!m || !Number.isFinite(Number(m[1]))) return null
-    amount = Number(m[1]) / (m[2] ? 100 : 1)
-  }
-  if (kind === 3 || kind === 5 || kind === 6 || kind === 8) amount = Math.min(amount, 1)
-  return [kind, amount]
-}
-
-function parseColor(text: string): Rgba | null {
-  let rgba = colors.get(text)
-  if (rgba === undefined) {
-    const parsed = dom.parseColor(text)
-    rgba = parsed ? [parsed[0]!, parsed[1]!, parsed[2]!, parsed[3]!] : null
-    if (colors.size > 1024) colors.clear()
-    colors.set(text, rgba)
-  }
-  return rgba
-}
-
 const PAINT = Symbol('paint')
-const COMMANDS = Symbol('commands')
 
 interface GradientPaint {
   version: number
@@ -171,64 +84,6 @@ export class CanvasGradient {
     paint.stops.push([offset, rgba])
     paint.stops.sort((a, b) => a[0] - b[0])
     paint.version++
-  }
-}
-
-class CommandWriter {
-  #buf = new Uint8Array(1024)
-  #view = new DataView(this.#buf.buffer)
-  len = 0
-
-  u8(v: number): this {
-    this.#reserve(1)
-    this.#buf[this.len++] = v
-    return this
-  }
-  u32(v: number): this {
-    this.#reserve(4)
-    this.#view.setUint32(this.len, v, true)
-    this.len += 4
-    return this
-  }
-  f(v: number): this {
-    this.#reserve(4)
-    this.#view.setFloat32(this.len, v, true)
-    this.len += 4
-    return this
-  }
-  f32(...vs: number[]): this {
-    this.#reserve(4 * vs.length)
-    for (const v of vs) {
-      this.#view.setFloat32(this.len, v, true)
-      this.len += 4
-    }
-    return this
-  }
-  str(s: string): this {
-    const bytes = host.encodeUtf8(s)
-    this.#reserve(4 + bytes.length)
-    this.#view.setUint32(this.len, bytes.length, true)
-    this.#buf.set(bytes, this.len + 4)
-    this.len += 4 + bytes.length
-    return this
-  }
-  bytes(b: Uint8Array): this {
-    this.#reserve(b.length)
-    this.#buf.set(b, this.len)
-    this.len += b.length
-    return this
-  }
-  take(): Uint8Array {
-    const out = this.#buf.slice(0, this.len)
-    this.len = 0
-    return out
-  }
-  #reserve(n: number): void {
-    if (this.len + n <= this.#buf.length) return
-    const grown = new Uint8Array(Math.max(this.#buf.length * 2, this.len + n))
-    grown.set(this.#buf.subarray(0, this.len))
-    this.#buf = grown
-    this.#view = new DataView(grown.buffer)
   }
 }
 
@@ -886,45 +741,3 @@ class CanvasContexts {
 }
 
 export const canvases = new CanvasContexts()
-
-type PathCommand = [string, ...unknown[]]
-
-export class Path2D {
-  readonly [COMMANDS]: PathCommand[] = []
-
-  constructor(init?: Path2D | string) {
-    if (init instanceof Path2D) this[COMMANDS].push(...init[COMMANDS].map((c) => [...c] as PathCommand))
-    else if (typeof init === 'string') this[COMMANDS].push(['svg', init, 1, 0, 0, 1, 0, 0])
-  }
-
-  addPath(path: Path2D, transform?: { a?: number; b?: number; c?: number; d?: number; e?: number; f?: number }): void {
-    if (!transform) {
-      this[COMMANDS].push(...path[COMMANDS])
-      return
-    }
-    const m = DOMMatrix.fromMatrix(transform)
-    const p = (x: number, y: number) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]
-    for (const command of path[COMMANDS]) {
-      if (command[0] === 'svg') {
-        const [, d, a, b, c, dd, e, f] = command as [string, string, number, number, number, number, number, number]
-        const t = m.multiply({ a, b, c, d: dd, e, f })
-        this[COMMANDS].push(['svg', d, t.a, t.b, t.c, t.d, t.e, t.f])
-        continue
-      }
-      const [op, ...a] = command as [string, ...number[]]
-      if (op === 'moveTo' || op === 'lineTo') this[COMMANDS].push([op, ...p(a[0]!, a[1]!)])
-      else if (op === 'quadraticCurveTo') this[COMMANDS].push([op, ...p(a[0]!, a[1]!), ...p(a[2]!, a[3]!)])
-      else if (op === 'bezierCurveTo') this[COMMANDS].push([op, ...p(a[0]!, a[1]!), ...p(a[2]!, a[3]!), ...p(a[4]!, a[5]!)])
-      else this[COMMANDS].push([op, ...a])
-    }
-  }
-
-  roundRect(x: number, y: number, w: number, h: number, radii: unknown = 0): void {
-    this[COMMANDS].push(['roundRect', x, y, w, h, Array.isArray(radii) ? [...radii] : radii])
-  }
-}
-for (const op of ['closePath', 'moveTo', 'lineTo', 'quadraticCurveTo', 'bezierCurveTo', 'arc', 'arcTo', 'ellipse', 'rect']) {
-  Object.defineProperty(Path2D.prototype, op, { value(this: Path2D, ...args: unknown[]) { this[COMMANDS].push([op, ...args]) }, writable: true, enumerable: true, configurable: true })
-}
-tag(Path2D)
-
