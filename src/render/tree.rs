@@ -245,45 +245,60 @@ impl Tree<'_> {
     }
 
     pub(crate) fn canvas(&mut self, id: u32, ops: &[u8]) -> Result<()> {
-        use crate::render::canvas::{Canvas, Source};
+        use crate::render::canvas::Canvas;
         let node = self.canvas_node(id)?;
         let size = Canvas::size_of(self.m.doc, node);
         let mut canvas = self.ids.canvases.remove(&id).filter(|c| c.size() == size).unwrap_or_else(|| Canvas::new(size));
-        let ids = &*self.ids;
-        let source = |doc: &blitz_dom::BaseDocument, kind: u8, source: u32| -> Option<Source> {
-            match kind {
-                0 => {
-                    let element = doc.get_node(ids.node(source).ok()?)?.element_data()?;
-                    if let Some(blitz_dom::node::ImageData::Svg(svg)) = element.image_data() {
-                        let size = svg.tree.size();
-                        let picture = blitz_paint::svg_picture(svg, size.width(), size.height());
-                        return Some(Source::Picture(std::sync::Arc::new(picture), (f64::from(size.width()), f64::from(size.height()))));
-                    }
-                    let image = element.raster_image_data()?;
-                    Some(Source::Raster(peniko::ImageBrush {
-                        image: peniko::ImageData {
-                            data: image.data.clone(),
-                            format: peniko::ImageFormat::Rgba8,
-                            width: image.width,
-                            height: image.height,
-                            alpha_type: peniko::ImageAlphaType::Alpha,
-                        },
-                        sampler: peniko::ImageSampler::default(),
-                    }))
-                }
-                _ => ids.canvases.get(&source).map(Canvas::source).or_else(|| {
-                    let node = ids.node(source).ok()?;
-                    let picture = doc.canvas_picture(node)?.clone();
-                    let (w, h) = Canvas::size_of(doc, node);
-                    Some(Source::Picture(picture, (w, h)))
-                }),
-            }
-        };
         self.m.doc.set_canvas_picture(node, None);
-        let result = canvas.run(self.m.doc, ops, &source);
+        let result = canvas.run(&mut CanvasEnv { doc: self.m.doc, ids: &*self.ids }, ops);
         let picture = canvas.picture();
         self.ids.canvases.insert(id, canvas);
         self.m.doc.set_canvas_picture(node, Some(picture));
         result
+    }
+}
+
+struct CanvasEnv<'a> {
+    doc: &'a mut blitz_dom::BaseDocument,
+    ids: &'a Ids,
+}
+
+impl crate::render::canvas::Shaper for CanvasEnv<'_> {
+    fn shape(&mut self, text: &str, font: &crate::render::canvas::Font, letter: f32, word: f32) -> crate::render::canvas::TextLayout {
+        self.doc.shape(text, font, letter, word)
+    }
+}
+
+impl crate::render::canvas::Env for CanvasEnv<'_> {
+    fn source(&self, kind: u8, source: u32) -> Option<crate::render::canvas::Source> {
+        use crate::render::canvas::{Canvas, Source};
+        let (doc, ids) = (&*self.doc, self.ids);
+        match kind {
+            0 => {
+                let element = doc.get_node(ids.node(source).ok()?)?.element_data()?;
+                if let Some(blitz_dom::node::ImageData::Svg(svg)) = element.image_data() {
+                    let size = svg.tree.size();
+                    let picture = blitz_paint::svg_picture(svg, size.width(), size.height());
+                    return Some(Source::Picture(std::sync::Arc::new(picture), (f64::from(size.width()), f64::from(size.height()))));
+                }
+                let image = element.raster_image_data()?;
+                Some(Source::Raster(peniko::ImageBrush {
+                    image: peniko::ImageData {
+                        data: image.data.clone(),
+                        format: peniko::ImageFormat::Rgba8,
+                        width: image.width,
+                        height: image.height,
+                        alpha_type: peniko::ImageAlphaType::Alpha,
+                    },
+                    sampler: peniko::ImageSampler::default(),
+                }))
+            }
+            _ => ids.canvases.get(&source).map(Canvas::source).or_else(|| {
+                let node = ids.node(source).ok()?;
+                let picture = doc.canvas_picture(node)?.clone();
+                let (w, h) = Canvas::size_of(doc, node);
+                Some(Source::Picture(picture, (w, h)))
+            }),
+        }
     }
 }

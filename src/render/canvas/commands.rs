@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
-use blitz_dom::BaseDocument;
 use kurbo::{Affine, BezPath, Cap, Join, Point, Rect, RoundedRect, RoundedRectRadii, Shape, Stroke, Vec2};
 use peniko::{BlendMode, Color, Compose, Fill, Gradient, ImageQuality, Mix};
 
-use super::{Canvas, Font, Pattern, Shadow, Source, Spacing, Style};
+use super::{Canvas, Env, Font, Pattern, Shadow, Source, Spacing, Style};
 use crate::gpu::{PaintScene, Scene};
 use crate::render::error::{Error, Result};
 
@@ -85,7 +84,7 @@ enum Painted {
 }
 
 impl Canvas {
-    pub(super) fn record(&mut self, doc: &mut BaseDocument, ops: &[u8], source: &dyn Fn(&BaseDocument, u8, u32) -> Option<Source>) -> Result<()> {
+    pub(super) fn record(&mut self, env: &mut dyn Env, ops: &[u8]) -> Result<()> {
         let mut r = Reader { buf: ops, pos: 0 };
         while r.pos < ops.len() {
             match r.u8()? {
@@ -96,12 +95,12 @@ impl Canvas {
                     self.state.transform = Affine::new([a, b, c, d, e, f]);
                 }
                 4 => {
-                    if let Some(style) = Self::style(r.paint()?, doc, source) {
+                    if let Some(style) = Self::style(r.paint()?, env) {
                         self.state.fill = style;
                     }
                 }
                 5 => {
-                    if let Some(style) = Self::style(r.paint()?, doc, source) {
+                    if let Some(style) = Self::style(r.paint()?, env) {
                         self.state.stroke_paint = style;
                     }
                 }
@@ -251,12 +250,12 @@ impl Canvas {
                     let kind = r.u8()?;
                     let text = r.str()?;
                     let [x, y, max] = r.fs::<3>()?;
-                    self.text(doc, text, Point::new(x, y), max, kind == 1);
+                    self.text(env, text, Point::new(x, y), max, kind == 1);
                 }
                 45 => {
                     let (kind, id) = (r.u8()?, r.u32()?);
                     let [sx, sy, sw, sh, dx, dy, dw, dh] = r.fs::<8>()?;
-                    if let Some(src) = source(doc, kind, id) {
+                    if let Some(src) = env.source(kind, id) {
                         self.draw_image(&src, Rect::new(sx, sy, sw, sh), Rect::new(dx, dy, dw, dh));
                     }
                 }
@@ -351,12 +350,12 @@ impl Canvas {
         Ok((!effects.is_empty()).then(|| Arc::new(effects.into_iter().collect())))
     }
 
-    fn style(painted: Painted, doc: &BaseDocument, source: &dyn Fn(&BaseDocument, u8, u32) -> Option<Source>) -> Option<Style> {
+    fn style(painted: Painted, env: &dyn Env) -> Option<Style> {
         let (kind, id, repeat, matrix) = match painted {
             Painted::Paint(paint) => return Some(Style { paint, pattern: None }),
             Painted::Pattern { kind, id, repeat, matrix } => (kind, id, repeat, matrix),
         };
-        let Source::Raster(mut brush) = source(doc, kind, id)? else { return None };
+        let Source::Raster(mut brush) = env.source(kind, id)? else { return None };
         let size = (f64::from(brush.image.width), f64::from(brush.image.height));
         let extend = |on: bool| if on { peniko::Extend::Repeat } else { peniko::Extend::Pad };
         brush.sampler.x_extend = extend(matches!(repeat, 0 | 1));

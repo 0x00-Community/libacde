@@ -40,6 +40,22 @@ fn crop(rgba: &[u8], width: u32, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
     (y as usize..(y + h) as usize).flat_map(|line| &rgba[line * stride + x as usize * 4..][..row]).copied().collect()
 }
 
+pub(crate) type TextLayout = blitz_dom::parley::Layout<blitz_dom::node::TextBrush>;
+
+pub(crate) trait Shaper {
+    fn shape(&mut self, text: &str, font: &Font, letter: f32, word: f32) -> TextLayout;
+}
+
+impl Shaper for BaseDocument {
+    fn shape(&mut self, text: &str, font: &Font, letter: f32, word: f32) -> TextLayout {
+        self.layout_canvas_text(text, &font.family, font.size, font.weight, font.italic, letter, word)
+    }
+}
+
+pub(crate) trait Env: Shaper {
+    fn source(&self, kind: u8, id: u32) -> Option<Source>;
+}
+
 pub(crate) enum Source {
     Raster(peniko::ImageBrush),
     Picture(Arc<Scene>, (f64, f64)),
@@ -304,7 +320,7 @@ impl Canvas {
         }
     }
 
-    pub(crate) fn run(&mut self, doc: &mut BaseDocument, ops: &[u8], source: &dyn Fn(&BaseDocument, u8, u32) -> Option<Source>) -> Result<()> {
+    pub(crate) fn run(&mut self, env: &mut dyn Env, ops: &[u8]) -> Result<()> {
         if self.pixel_size().is_none() {
             self.drop_commands();
             return Ok(());
@@ -314,7 +330,7 @@ impl Canvas {
             let commands = &mut self.scene().commands;
             commands.truncate(commands.len() - closed);
         }
-        let result = self.record(doc, ops, source);
+        let result = self.record(env, ops);
         let open = self.state.clips.len();
         if open > 0 {
             self.scene().commands.extend((0..open).map(|_| crate::gpu::RenderCommand::PopLayer));
@@ -502,10 +518,10 @@ impl Canvas {
         scene.pop_layer();
     }
 
-    fn text(&mut self, doc: &mut BaseDocument, text: &str, at: Point, max: f64, stroke: bool) {
+    fn text(&mut self, shaper: &mut dyn Shaper, text: &str, at: Point, max: f64, stroke: bool) {
         let font = self.state.font.clone();
         let (letter, word) = font.spacing.px(font.size);
-        let layout = doc.layout_canvas_text(text, &font.family, font.size, font.weight, font.italic, letter, word);
+        let layout = shaper.shape(text, &font, letter, word);
         let width = f64::from(layout.width());
         let Some(line) = layout.lines().next() else { return };
         let (ascent, descent) = Self::extents(&line);
@@ -619,10 +635,10 @@ impl Canvas {
         ink
     }
 
-    pub(crate) fn measure(doc: &mut BaseDocument, font: &str, text: &str, spacing: Spacing) -> crate::render::TextMetrics {
+    pub(crate) fn measure(shaper: &mut dyn Shaper, font: &str, text: &str, spacing: Spacing) -> crate::render::TextMetrics {
         let font = Font::parse(font).unwrap_or_default();
         let (letter, word) = spacing.px(font.size);
-        let layout = doc.layout_canvas_text(text, &font.family, font.size, font.weight, font.italic, letter, word);
+        let layout = shaper.shape(text, &font, letter, word);
         let width = f64::from(layout.width());
         let line = layout.lines().next();
         let (ascent, descent) = line.as_ref().map_or((0.0, 0.0), Self::extents);

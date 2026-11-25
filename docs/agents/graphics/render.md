@@ -90,6 +90,8 @@
   回 null 并在控制台警告 (同 Safari), 已有的上下文改到超限时只警告 (之后同上); `getImageData` 的区域比面积上限还大时抛 RangeError (同 Chromium
   分配 ImageData 失败). 边长超过 4096 的位图由 src/vello `Offscreen::draw` 分块画 (见 gpu.md「大画布」), 读回按 64 MiB 一段. `filter` 和
   `shadowBlur` 的范围仍限 4096² 像素, 更大时这次绘制的滤镜 / 阴影不画.
+  画布本身不认文档: 命令流里的文字经 `canvas::Shaper` 排版, `drawImage` 和图案按种类与编号经 `canvas::Env::source` 找来源; 文档里的画布用 `tree.rs` 的
+  `CanvasEnv` (文档的字体, 来源是文档里的 `<img>` 和 `<canvas>`).
 - `createImageBitmap` / `ImageBitmap` (acde-dom `dom/bitmap.ts`): 把 `<img>`、`Blob`、`ImageData`、canvas、`ImageBitmap` 画进一个不挂在文档上的
   2D 画布, 支持裁剪矩形、`resizeWidth` / `resizeHeight`、`imageOrientation: 'flipY'`、`premultiplyAlpha` (WebGL 上传时按它, 不看
   `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源报 `NotSupportedError`. 2D `drawImage` 和 WebGPU 外部拷贝收它.
