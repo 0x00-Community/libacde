@@ -216,6 +216,10 @@ impl Future for Waiting {
         if queue.closed {
             return Poll::Ready(Next::Closed);
         }
+        if queue.owed {
+            queue.owed = false;
+            return Poll::Ready(Next::Idle);
+        }
         if queue.earliest().is_some_and(|at| at <= Instant::now())
             && let Some(Reverse((_, id))) = queue.timers.pop()
         {
@@ -226,10 +230,6 @@ impl Future for Waiting {
         if let Some((token, args)) = queue.calls.pop_front() {
             queue.owed = true;
             return Poll::Ready(Next::Call(token, args));
-        }
-        if queue.owed {
-            queue.owed = false;
-            return Poll::Ready(Next::Idle);
         }
         queue.waker = Some(cx.waker().clone());
         drop(queue);
@@ -306,6 +306,21 @@ mod tests {
         fn wake(self: Arc<Self>) {
             let _ = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).send(());
         }
+    }
+
+    #[test]
+    fn every_task_ends_before_the_next_one_starts() {
+        clear();
+        let waker = std::task::Waker::noop();
+        let mut page = Context::from_waker(waker);
+        let first = TaskNatives::set_timer(0.0);
+        let second = TaskNatives::set_timer(0.0);
+        let mut next = || Pin::new(&mut Waiting::default()).poll(&mut page);
+        assert!(matches!(next(), Poll::Ready(Next::Timer(id)) if id == first), "the first due timer");
+        assert!(matches!(next(), Poll::Ready(Next::Idle)), "its task ends before the second timer runs");
+        assert!(matches!(next(), Poll::Ready(Next::Timer(id)) if id == second), "then the second due timer");
+        assert!(matches!(next(), Poll::Ready(Next::Idle)), "and its task ends too");
+        clear();
     }
 
     #[test]
