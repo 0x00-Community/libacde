@@ -316,6 +316,24 @@ dom_table! {
         let text = args.string(0); let name = args.string(1); let value = args.string(2);
         Ok(dom.style_set(&text, &name, &value, args.f64(3) != 0.0))
     }
+    "fontFaceValid" => fn font_face_valid(args, dom) { Ok(dom.font_face_valid(&args.bytes(0).unwrap_or_default())) }
+    "fontFaceAdd" => fn font_face_add(args, dom) {
+        let key = args.u32(0); let bytes = args.bytes(1).unwrap_or_default(); let family = args.string(2);
+        let (weight, style, stretch) = (args.f64(3), args.u32(4), args.f64(5));
+        let style = match style {
+            1 => Some(blitz_dom::parley::fontique::FontStyle::Italic),
+            2 => Some(blitz_dom::parley::fontique::FontStyle::Oblique(None)),
+            3 => Some(blitz_dom::parley::fontique::FontStyle::Normal),
+            _ => None,
+        };
+        let descriptors = blitz_dom::FaceDescriptors {
+            weight: (weight > 0.0).then_some(weight as f32),
+            style,
+            width: (stretch > 0.0).then_some(stretch as f32),
+        };
+        dom.font_face_add(key, &bytes, &family, descriptors)
+    }
+    "fontFaceRemove" => fn font_face_remove(args, dom) { let key = args.u32(0); dom.font_face_remove(key) }
     "cssRegisterProperty" => fn css_register_property(args, dom) {
         let name = args.string(0); let syntax = args.string(1);
         let (inherits, has_initial) = (args.f64(2) != 0.0, args.f64(3) != 0.0);

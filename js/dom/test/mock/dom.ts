@@ -149,6 +149,19 @@ export class MockDom extends MockTree implements DomNative {
     this.supported.push([property, value])
     return property === 'display' && value === 'grid'
   }
+  /** CSS Font Loading: bytes starting with "BAD" are no font; added faces by key */
+  readonly fontFaces = new Map<number, [string, number, number, number, number]>()
+  fontFaceValid(bytes: Uint8Array): boolean {
+    return !(bytes[0] === 66 && bytes[1] === 65 && bytes[2] === 68)
+  }
+  fontFaceAdd(key: number, bytes: Uint8Array, family: string, weight: number, style: number, stretch: number): boolean {
+    if (!this.fontFaceValid(bytes)) return false
+    this.fontFaces.set(key, [family, bytes.length, weight, style, stretch])
+    return true
+  }
+  fontFaceRemove(key: number): void {
+    this.fontFaces.delete(key)
+  }
   readonly registered: [string, string, number, number, string][] = []
   cssRegisterProperty(name: string, syntax: string, inherits: number, hasInitial: number, initial: string): number {
     if (!name.startsWith('--')) return 1

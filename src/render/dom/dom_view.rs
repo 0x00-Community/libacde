@@ -289,6 +289,25 @@ impl Dom {
         })
     }
 
+    /// CSS Font Loading: whether `bytes` hold a font (the `FontFace` constructor's parse)
+    pub fn font_face_valid(&self, bytes: &[u8]) -> bool {
+        blitz_dom::font_face_bytes_valid(bytes)
+    }
+
+    /// CSS Font Loading: the face `key` of `family` from `bytes` joins the document's fonts
+    /// (`document.fonts.add`); false when `bytes` hold no font
+    pub fn font_face_add(&self, key: u32, bytes: &[u8], family: &str, descriptors: blitz_dom::FaceDescriptors) -> Result<bool> {
+        self.write(|e| Ok(e.doc.register_font_face(u64::from(key), bytes, family, descriptors)))
+    }
+
+    /// CSS Font Loading: the face `key` leaves the document's fonts (`document.fonts.delete` / `clear`)
+    pub fn font_face_remove(&self, key: u32) -> Result<()> {
+        self.write(|e| {
+            e.doc.unregister_font_face(u64::from(key));
+            Ok(())
+        })
+    }
+
     pub fn computed_style_all(&self, id: u32, pseudo: &str) -> Result<Vec<String>> {
         self.on(id, |e, node| {
             e.resolved();

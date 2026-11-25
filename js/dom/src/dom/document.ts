@@ -550,12 +550,50 @@ export class XMLSerializer {
 tag(XMLSerializer)
 
 const FROM_CSS = Symbol('css')
+const FACE_BYTES = Symbol('bytes')
+const FACE_KEY = Symbol('key')
+const ON_LOADED = Symbol('onLoaded')
 const FACE_KEYS = ['style', 'weight', 'stretch', 'unicodeRange', 'display'] as const
 
 function sourceUrls(source: string): string[] {
   return [...source.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/g)].map((m) => resolveUrl(m[1] ?? m[2] ?? m[3] ?? ''))
 }
 
+/** The weight descriptor's lower bound (`bold` is 700), or 0 for `normal` / unparsable (the face's own) */
+function faceWeight(text: string): number {
+  const first = text.trim().toLowerCase().split(/\s+/)[0] ?? ''
+  if (first === 'bold' || first === 'bolder') return 700
+  if (first === 'normal' || first === 'lighter') return first === 'normal' ? 400 : 100
+  const n = Number(first)
+  return Number.isFinite(n) && n >= 1 && n <= 1000 ? n : 0
+}
+
+/** The style descriptor for fontFaceAdd: 1 italic, 2 oblique, 3 normal, 0 unparsable */
+function faceStyle(text: string): number {
+  const first = text.trim().toLowerCase().split(/\s+/)[0]
+  return first === 'italic' ? 1 : first === 'oblique' ? 2 : first === 'normal' ? 3 : 0
+}
+
+const STRETCH: Record<string, number> = {
+  'ultra-condensed': 50, 'extra-condensed': 62.5, condensed: 75, 'semi-condensed': 87.5, normal: 100,
+  'semi-expanded': 112.5, expanded: 125, 'extra-expanded': 150, 'ultra-expanded': 200,
+}
+
+/** The stretch descriptor as a percentage, or 0 when unparsable */
+function faceStretch(text: string): number {
+  const first = text.trim().toLowerCase().split(/\s+/)[0] ?? ''
+  if (first in STRETCH) return STRETCH[first]!
+  const percent = /^(\d+(?:\.\d+)?)%$/.exec(first)
+  return percent ? Number(percent[1]) : 0
+}
+
+let faceKeys = 0
+
+/**
+ * CSS Font Loading `FontFace`. Its font (the bytes given, or fetched from its first `url()` that holds
+ * a font) is used by text and canvas text once the face is in `document.fonts`; faces from
+ * `@font-face` rules (FROM_CSS) are the document's own and only mirrored here.
+ */
 export class FontFace {
   readonly family: string
   style = 'normal'
@@ -564,27 +602,54 @@ export class FontFace {
   unicodeRange = 'U+0-10FFFF'
   display = 'auto'
   readonly loaded: Promise<FontFace>
+  readonly [FACE_KEY] = ++faceKeys
   #status: 'unloaded' | 'loading' | 'loaded' | 'error' = 'unloaded'
   #urls: string[] = []
-  #settle!: (ok: boolean) => void
+  #bytes: Uint8Array | null = null
+  #settle!: (ok: boolean, error?: DOMException) => void
+  #onLoaded: (() => void)[] = []
 
   constructor(family: string, source: unknown, descriptors?: Record<string, string>) {
     this.family = String(family)
     for (const key of FACE_KEYS) if (descriptors?.[key] !== undefined) this[key] = String(descriptors[key])
     this.loaded = new Promise<FontFace>((resolve, reject) => {
-      this.#settle = (ok) => {
+      this.#settle = (ok, error) => {
         this.#status = ok ? 'loaded' : 'error'
-        if (ok) resolve(this)
-        else reject(new DOMException('A network error occurred.', 'NetworkError'))
+        if (ok) {
+          resolve(this)
+          for (const callback of this.#onLoaded.splice(0)) callback()
+        } else reject(error ?? new DOMException('A network error occurred.', 'NetworkError'))
       }
     })
     this.loaded.catch(() => {})
-    if (source === FROM_CSS || source instanceof ArrayBuffer || ArrayBuffer.isView(source)) this.#settle(true)
-    else this.#urls = sourceUrls(String(source))
+    if (source === FROM_CSS) this.#settle(true)
+    else if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) {
+      const view = source instanceof ArrayBuffer ? new Uint8Array(source) : new Uint8Array(source.buffer, source.byteOffset, source.byteLength)
+      this.#status = 'loading'
+      this.#accept(view.slice(), () => this.#settle(false, new DOMException('The font data is not a font.', 'SyntaxError')))
+    } else this.#urls = sourceUrls(String(source))
+  }
+
+  /** Takes `bytes` as the face's font when they hold one, else calls `refuse` */
+  #accept(bytes: Uint8Array, refuse: () => void): void {
+    if (!dom.fontFaceValid(bytes)) return refuse()
+    this.#bytes = bytes
+    this.#settle(true)
   }
 
   get status(): string {
     return this.#status
+  }
+
+  /** The face's font, once it has loaded; null for an `@font-face` face (the document has it already) */
+  get [FACE_BYTES](): Uint8Array | null {
+    return this.#bytes
+  }
+
+  /** Calls `callback` when the face has loaded (now, if it has) */
+  [ON_LOADED](callback: () => void): void {
+    if (this.#status === 'loaded') callback()
+    else this.#onLoaded.push(callback)
   }
 
   load(): Promise<FontFace> {
@@ -592,10 +657,9 @@ export class FontFace {
     this.#status = 'loading'
     const next = (urls: string[]): void => {
       if (!urls.length) return this.#settle(false)
-      loadResource(urls[0]!, 'font', '', (bytes) => (bytes ? this.#settle(true) : next(urls.slice(1))))
+      loadResource(urls[0]!, 'font', '', (bytes) => (bytes ? this.#accept(bytes, () => next(urls.slice(1))) : next(urls.slice(1))))
     }
-    if (this.#urls.length) next(this.#urls)
-    else this.#settle(true)
+    next(this.#urls)
     return this.loaded
   }
 }
@@ -646,17 +710,26 @@ export class FontFaceSet extends EventTarget {
     return this.#all().length
   }
   add(face: FontFace): this {
+    if (this.#faces.has(face)) return this
     this.#faces.add(face)
+    face[ON_LOADED](() => {
+      const bytes = face[FACE_BYTES]
+      if (bytes && this.#faces.has(face)) {
+        dom.fontFaceAdd(face[FACE_KEY], bytes, face.family, faceWeight(face.weight), faceStyle(face.style), faceStretch(face.stretch))
+      }
+    })
     return this
   }
   delete(face: FontFace): boolean {
-    return this.#faces.delete(face)
+    if (!this.#faces.delete(face)) return false
+    if (face[FACE_BYTES]) dom.fontFaceRemove(face[FACE_KEY])
+    return true
   }
   has(face: FontFace): boolean {
     return this.#all().includes(face)
   }
   clear(): void {
-    this.#faces.clear()
+    for (const face of [...this.#faces]) this.delete(face)
   }
   check(_font: string, _text?: string): boolean {
     return true

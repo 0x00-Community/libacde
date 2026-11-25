@@ -158,6 +158,11 @@ export interface DomNative {
   cssSupports(condition: string): boolean
   cssSupportsDeclaration(property: string, value: string): boolean
   cssRegisterProperty(name: string, syntax: string, inherits: number, hasInitial: number, initial: string): number
+  /** CSS Font Loading: whether the bytes hold a font */
+  fontFaceValid(bytes: Uint8Array): boolean
+  /** CSS Font Loading: face `key` joins the document's fonts; weight and stretch 0 when unset, style 0 unset / 1 italic / 2 oblique / 3 normal */
+  fontFaceAdd(key: number, bytes: Uint8Array, family: string, weight: number, style: number, stretch: number): boolean
+  fontFaceRemove(key: number): void
   cssPropertySupported(name: string): boolean
   inlineStyleEdit(id: number, edits: string[]): string | null
   inlineStyleText(id: number, text: string): string | null

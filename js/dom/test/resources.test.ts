@@ -154,6 +154,30 @@ test('FontFace.load fetches its url sources as fonts in order and reports the ou
   assert.deepEqual(fonts, ['https://fonts.example.com/closed.woff2', 'https://fonts.example.com/closed.woff2', 'https://fonts.example.com/open.woff2'])
 })
 
+test('document.fonts hands a loaded FontFace to render under its family and descriptors, and takes it back', async () => {
+  using web = await page()
+  web.run(FAKE)
+  web.run(`
+    globalThis.out = []
+    globalThis.bytes = new FontFace('Bytes', new Uint8Array([0, 1, 2]), { weight: 'bold', style: 'italic', stretch: 'condensed' })
+    globalThis.bad = new FontFace('Bad', new Uint8Array([66, 65, 68, 0]))
+    globalThis.later = new FontFace('Later', 'url(https://fonts.example.com/open.woff2)', { weight: '300 500' })
+    out.push(bytes.status, bad.status)
+    bad.loaded.catch((e) => out.push(e.name))
+    document.fonts.add(bytes).add(bad).add(later).add(bytes)
+    later.load().then(() => out.push(later.status))
+  `)
+  for (let i = 0; i < 50 && web.json<unknown[]>('out').length < 4; i++) await web.wait(2)
+  assert.deepEqual(web.json('out'), ['loaded', 'error', 'SyntaxError', 'loaded'])
+  const faces = () => [...web.dom.fontFaces.values()].map(([family, size, weight, style, stretch]) => [family, size, weight, style, stretch])
+  assert.deepEqual(faces(), [['Bytes', 3, 700, 1, 75], ['Later', faces()[1]![1], 300, 3, 100]])
+  web.run('document.fonts.delete(bytes)')
+  assert.deepEqual(faces().map(([family]) => family), ['Later'])
+  web.run('document.fonts.clear()')
+  assert.deepEqual(faces(), [])
+  assert.equal(web.run('document.fonts.has(later)'), false)
+})
+
 test('images: a clone of a loaded image fires load once when it is inserted, even when no frame follows', async () => {
   using web = await page('<!doctype html><html><body><img id=a src="/a.png"></body></html>')
   await web.wait(5)
