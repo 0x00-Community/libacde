@@ -551,6 +551,26 @@ impl Engine {
         };
         Some(geometry.map(svg, rect))
     }
+
+    pub(in crate::render::dom) fn svg_target(&mut self, svg: NodeId, x: f64, y: f64) -> Option<NodeId> {
+        let doc = self.resolved();
+        let node = doc.get_node(svg)?;
+        if !node.element_data().is_some_and(|e| e.name.ns == ns!(svg) && &*e.name.local == "svg") {
+            return None;
+        }
+        let (ux, uy) = Geometry { doc }.unmap(svg, x, y)?;
+        let border_box = doc.get_client_bounding_rect(svg)?;
+        let l = node.final_layout();
+        let (left, top) = (f64::from(l.border.left + l.padding.left), f64::from(l.border.top + l.padding.top));
+        let width = f64::from(l.size.width - l.border.left - l.border.right - l.padding.left - l.padding.right);
+        let height = f64::from(l.size.height - l.border.top - l.border.bottom - l.padding.top - l.padding.bottom);
+        let fx = (ux - border_box.x - left) / width;
+        let fy = (uy - border_box.y - top) / height;
+        if !self.svg_hits.as_ref().is_some_and(|hits| hits.is_for(&self.doc, svg)) {
+            self.svg_hits = self.doc.svg_hits(svg);
+        }
+        self.svg_hits.as_ref()?.hit(&self.doc, fx as f32, fy as f32)
+    }
 }
 
 fn mask(value: &str) -> String {

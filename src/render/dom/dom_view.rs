@@ -141,7 +141,9 @@ impl Dom {
     pub fn hit_test(&self, x: f64, y: f64) -> Option<u32> {
         self.read(|e| {
             let hit = e.laid_out().element_from_point(x as f32, y as f32);
-            Ok(hit.and_then(|n| e.element_of(n)).map(|node| e.hit_option(node, x, y)).map(|node| e.ids.id_of(node)))
+            let Some(node) = hit.and_then(|n| e.element_of(n)) else { return Ok(None) };
+            let node = e.svg_target(node, x, y).unwrap_or_else(|| e.hit_option(node, x, y));
+            Ok(Some(e.ids.id_of(node)))
         })
         .ok()
         .flatten()
@@ -173,6 +175,9 @@ impl Dom {
                 if let Some(node) = e.element_of(hit)
                     && !nodes.contains(&node)
                 {
+                    if let Some(inner) = e.svg_target(node, x, y) {
+                        nodes.extend(e.ancestors(inner).into_iter().take_while(|&n| n != node));
+                    }
                     let option = e.hit_option(node, x, y);
                     if option != node {
                         nodes.push(option);
