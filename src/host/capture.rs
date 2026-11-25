@@ -6,8 +6,7 @@ use std::time::Duration;
 use crate::media::capture::{self, Capture, Device, Kind, Mode, Permission};
 
 use crate::host::bind;
-use crate::host::offload;
-use crate::host::rt::{self, Msg};
+use crate::host::binding::{Args, Callback, Error, ErrorKind, Later, Post, Runner, Value};
 
 #[derive(Clone, Copy, Default)]
 pub struct Allowed {
@@ -22,6 +21,10 @@ impl Allowed {
             Kind::Microphone => self.microphone,
         }
     }
+
+    pub(crate) fn any(self) -> bool {
+        self.camera || self.microphone
+    }
 }
 
 #[derive(Default)]
@@ -30,7 +33,7 @@ struct State {
     salt: String,
     sources: HashMap<u32, Arc<Capture>>,
     next: u32,
-    on_ended: Option<v8::Global<v8::Function>>,
+    on_ended: Option<Callback>,
 }
 
 thread_local! {
@@ -42,22 +45,20 @@ fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
 }
 
 pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, allowed: Allowed, app: Option<&str>) {
-    if !allowed.camera && !allowed.microphone {
+    if !allowed.any() {
         return;
     }
+    adopt(allowed, app);
+    let object = v8::Object::new(scope);
+    crate::host::binding::v8::install(scope, object, CAPTURE);
+    bind::set(scope, natives, "capture", object.into());
+}
+
+pub(crate) fn adopt(allowed: Allowed, app: Option<&str>) {
     with_state(|s| {
         s.allowed = allowed;
         s.salt = app.unwrap_or("desktop").to_owned();
     });
-    let object = v8::Object::new(scope);
-    crate::methods!(scope, object,
-        "devices" => devices,
-        "permission" => permission,
-        "open" => open,
-        "close" => close,
-        "onEnded" => on_ended,
-    );
-    bind::set(scope, natives, "capture", object.into());
 }
 
 pub fn clear() {
@@ -102,77 +103,40 @@ fn permission_name(allowed: bool, kind: Kind) -> &'static str {
     }
 }
 
-fn permission(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let name = bind::arg_string(scope, &args, 0);
-    let Some(kind) = kind_of(&name) else {
-        return bind::throw_type_error(scope, "capture.permission: unknown kind");
-    };
-    let allowed = with_state(|s| s.allowed.kind(kind));
-    let state = bind::string(scope, permission_name(allowed, kind));
-    rv.set(state.into());
-}
-
 struct Listed {
     device: Device,
     exposed: bool,
 }
 
-fn devices(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let full = bind::arg_bool(scope, &args, 0);
-    let (allowed, salt) = with_state(|s| (s.allowed, s.salt.clone()));
-    let list = move || -> (String, Vec<Listed>) {
-        let mut listed = Vec::new();
-        for kind in [Kind::Microphone, Kind::Camera] {
-            if !allowed.kind(kind) {
-                continue;
-            }
-            let exposed = full || capture::permission(kind) == Permission::Granted;
-            let found = capture::devices().into_iter().filter(|d| d.kind == kind);
-            if exposed {
-                listed.extend(found.map(|device| Listed { device, exposed }));
-            } else if let Some(device) = found.into_iter().next() {
-                listed.push(Listed { device, exposed });
-            }
+fn list(allowed: Allowed, full: bool) -> Vec<Listed> {
+    let mut listed = Vec::new();
+    for kind in [Kind::Microphone, Kind::Camera] {
+        if !allowed.kind(kind) {
+            continue;
         }
-        (salt, listed)
-    };
-    offload::run(scope, &mut rv, "acde-capture", list, |scope, resolver, (salt, listed)| {
-        let array = v8::Array::new(scope, listed.len() as i32);
-        for (i, Listed { device, exposed }) in listed.iter().enumerate() {
-            let value = describe(scope, &salt, device, *exposed);
-            array.set_index(scope, i as u32, value.into());
+        let exposed = full || capture::permission(kind) == Permission::Granted;
+        let found = capture::devices().into_iter().filter(|d| d.kind == kind);
+        if exposed {
+            listed.extend(found.map(|device| Listed { device, exposed }));
+        } else if let Some(device) = found.into_iter().next() {
+            listed.push(Listed { device, exposed });
         }
-        resolver.resolve(scope, array.into());
-    });
+    }
+    listed
 }
 
-fn describe<'s>(scope: &mut v8::PinScope<'s, '_>, salt: &str, device: &Device, exposed: bool) -> v8::Local<'s, v8::Object> {
-    let text = |scope: &mut v8::PinScope<'s, '_>, value: &str| -> v8::Local<'s, v8::Value> { bind::string(scope, value).into() };
-    let modes = v8::Array::new(scope, device.modes.len() as i32);
-    for (i, mode) in device.modes.iter().enumerate() {
-        let triple = v8::Array::new(scope, 3);
-        for (j, value) in [f64::from(mode.width), f64::from(mode.height), mode.frame_rate].into_iter().enumerate() {
-            let number = v8::Number::new(scope, value);
-            triple.set_index(scope, j as u32, number.into());
-        }
-        modes.set_index(scope, i as u32, triple.into());
-    }
-    let fields: Vec<(&str, v8::Local<v8::Value>)> = vec![
-        ("deviceId", if exposed { text(scope, &page_id(salt, &device.id)) } else { text(scope, "") }),
-        ("kind", text(scope, kind_name(device.kind))),
-        ("label", if exposed { text(scope, &device.label) } else { text(scope, "") }),
-        ("groupId", if exposed { text(scope, &page_id(salt, &device.group)) } else { text(scope, "") }),
-        (
-            "facingMode",
-            match device.facing {
-                Some(facing) if exposed => text(scope, facing),
-                _ => v8::null(scope).into(),
-            },
-        ),
-        ("modes", modes.into()),
-        ("channelCount", v8::Number::new(scope, f64::from(device.channels)).into()),
-    ];
-    bind::object(scope, &fields)
+fn describe(salt: &str, device: &Device, exposed: bool) -> Vec<(&'static str, Value)> {
+    let shown = |value: String| if exposed { Value::from(value) } else { Value::from("") };
+    let modes = device.modes.iter().map(|mode| Value::Array(vec![mode.width.into(), mode.height.into(), mode.frame_rate.into()])).collect();
+    vec![
+        ("deviceId", shown(page_id(salt, &device.id))),
+        ("kind", kind_name(device.kind).into()),
+        ("label", shown(device.label.clone())),
+        ("groupId", shown(page_id(salt, &device.group))),
+        ("facingMode", device.facing.filter(|_| exposed).map_or(Value::Null, Value::from)),
+        ("modes", Value::Array(modes)),
+        ("channelCount", device.channels.into()),
+    ]
 }
 
 struct Opened {
@@ -180,89 +144,90 @@ struct Opened {
     capture: Capture,
 }
 
-fn open(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let name = bind::arg_string(scope, &args, 0);
-    let Some(kind) = kind_of(&name) else {
-        return bind::throw_type_error(scope, "capture.open: unknown kind");
-    };
-    let wanted = bind::arg_string(scope, &args, 1);
-    let number = |scope: &mut v8::PinScope, i: i32| Some(bind::arg_f64(scope, &args, i)).filter(|n| n.is_finite() && *n > 0.0);
-    let (width, height, frame_rate) = (number(scope, 2), number(scope, 3), number(scope, 4));
-    let (allowed, salt) = with_state(|s| (s.allowed.kind(kind), s.salt.clone()));
-    let work = move || -> Result<Opened, String> {
-        if !allowed {
-            return Err("NotAllowedError: this app's manifest does not ask for this device".into());
+fn open(kind: Kind, wanted: &str, mode: Option<Mode>, allowed: bool, salt: String) -> Result<Opened, Error> {
+    let failed = |message: String| Error::new(ErrorKind::Error, message);
+    if !allowed {
+        return Err(failed("NotAllowedError: this app's manifest does not ask for this device".into()));
+    }
+    capture::authorize(kind).map_err(|e| failed(e.to_string()))?;
+    let candidates: Vec<Device> = capture::devices().into_iter().filter(|d| d.kind == kind).collect();
+    let device = if wanted.is_empty() { candidates.first() } else { candidates.iter().find(|d| page_id(&salt, &d.id) == wanted) };
+    let device = device.ok_or_else(|| failed("NotFoundError: the requested device is not there".into()))?;
+    let capture = Capture::open(device, mode).map_err(|e| failed(e.to_string()))?;
+    if kind == Kind::Camera {
+        if capture.first_frame(Duration::from_secs(5)).is_none() {
+            return Err(failed(format!("NotReadableError: {} gives no picture", device.label)));
         }
-        capture::authorize(kind).map_err(|e| e.to_string())?;
-        let candidates: Vec<Device> = capture::devices().into_iter().filter(|d| d.kind == kind).collect();
-        let device = if wanted.is_empty() { candidates.first() } else { candidates.iter().find(|d| page_id(&salt, &d.id) == wanted) };
-        let device = device.ok_or_else(|| "NotFoundError: the requested device is not there".to_string())?;
-        let mode = match (width, height) {
-            (Some(width), Some(height)) => Some(Mode { width: width as u32, height: height as u32, frame_rate: frame_rate.unwrap_or(30.0) }),
-            _ => None,
-        };
-        let capture = Capture::open(device, mode).map_err(|e| e.to_string())?;
-        if kind == Kind::Camera {
-            if capture.first_frame(Duration::from_secs(5)).is_none() {
-                return Err(format!("NotReadableError: {} gives no picture", device.label));
-            }
-            _ = crate::gpu::Gpu::shared();
-        }
-        Ok(Opened { salt, capture })
-    };
-    offload::run(scope, &mut rv, "acde-capture", work, opened);
+        _ = crate::gpu::Gpu::shared();
+    }
+    Ok(Opened { salt, capture })
 }
 
-fn opened(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, result: Result<Opened, String>) {
-    let Opened { salt, capture } = match result {
-        Ok(opened) => opened,
-        Err(message) => {
-            let message = bind::string(scope, &message);
-            let error = v8::Exception::error(scope, message);
-            resolver.reject(scope, error);
-            return;
-        }
-    };
+fn opened(Opened { salt, capture }: Opened, post: Post) -> Value {
     let capture = Arc::new(capture);
     let id = with_state(|s| {
         s.next += 1;
         s.sources.insert(s.next, capture.clone());
         s.next
     });
-    let tx = rt::current().sender();
-    capture.on_end(move |reason| {
-        _ = tx.send(Msg::Task(Box::new(move |scope| ended(scope, id, &reason))));
-    });
-    let device = capture.device();
+    capture.on_end(move |reason| _ = post.post(move || ended(id, reason)));
     let frame = capture.frame().map(|(_, f)| (f.width, f.height));
     let (width, height) = frame.or(capture.mode().map(|m| (m.width, m.height))).unwrap_or((0, 0));
     let frame_rate = capture.mode().map_or(0.0, |m| m.frame_rate);
-    let summary = describe(scope, &salt, device, true);
-    let extra: [(&str, f64); 4] = [("source", f64::from(id)), ("width", f64::from(width)), ("height", f64::from(height)), ("frameRate", frame_rate)];
-    for (name, value) in extra {
-        let value = v8::Number::new(scope, value);
-        bind::set(scope, summary, name, value.into());
-    }
-    resolver.resolve(scope, summary.into());
+    let mut summary = describe(&salt, capture.device(), true);
+    summary.extend([("source", id.into()), ("width", width.into()), ("height", height.into()), ("frameRate", frame_rate.into())]);
+    Value::Object(summary)
 }
 
-fn ended(scope: &mut v8::PinScope, id: u32, reason: &str) {
+fn ended(id: u32, reason: String) {
     let Some(callback) = with_state(|s| s.sources.contains_key(&id).then(|| s.on_ended.clone()).flatten()) else { return };
-    let callback = v8::Local::new(scope, callback);
-    let id = v8::Integer::new_from_unsigned(scope, id).into();
-    let reason = bind::string(scope, reason).into();
-    bind::call(scope, callback, &[id, reason]);
+    callback.call(vec![id.into(), reason.into()]);
 }
 
-fn close(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let id = bind::arg_u32(scope, &args, 0);
-    with_state(|s| s.sources.remove(&id));
+fn positive(args: &mut dyn Args, i: usize) -> Option<f64> {
+    Some(args.f64(i)).filter(|n| n.is_finite() && *n > 0.0)
 }
 
-fn on_ended(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
-        return bind::throw_type_error(scope, "capture.onEnded: not a function");
-    };
-    let callback = v8::Global::new(scope, callback);
-    with_state(|s| s.on_ended = Some(callback));
+fn kind_arg(args: &mut dyn Args, what: &str) -> Result<Kind, Error> {
+    kind_of(&args.string(0)).ok_or_else(|| Error::new(ErrorKind::Type, format!("capture.{what}: unknown kind")))
+}
+
+crate::host::binding::natives! { pub(crate) CAPTURE:
+    "devices" => fn devices(args) {
+        let full = args.bool(0);
+        let (allowed, salt) = with_state(|s| (s.allowed, s.salt.clone()));
+        let described = move |listed: Vec<Listed>| {
+            let devices = listed.iter().map(|Listed { device, exposed }| Value::Object(describe(&salt, device, *exposed)));
+            Ok(Value::Array(devices.collect()))
+        };
+        Ok(Value::Later(Later::then(Runner::Thread("acde-capture"), move || Ok(list(allowed, full)), described)))
+    }
+    "permission" => fn permission(args) {
+        let kind = kind_arg(args, "permission")?;
+        let allowed = with_state(|s| s.allowed.kind(kind));
+        Ok(permission_name(allowed, kind).into())
+    }
+    "open" => fn open_native(args) {
+        let kind = kind_arg(args, "open")?;
+        let wanted = args.string(1);
+        let (width, height, frame_rate) = (positive(args, 2), positive(args, 3), positive(args, 4));
+        let mode = match (width, height) {
+            (Some(width), Some(height)) => Some(Mode { width: width as u32, height: height as u32, frame_rate: frame_rate.unwrap_or(30.0) }),
+            _ => None,
+        };
+        let (allowed, salt) = with_state(|s| (s.allowed.kind(kind), s.salt.clone()));
+        let post = args.post();
+        let work = move || open(kind, &wanted, mode, allowed, salt);
+        Ok(Value::Later(Later::then(Runner::Thread("acde-capture"), work, move |made| Ok(opened(made, post)))))
+    }
+    "close" => fn close(args) {
+        let id = args.u32(0);
+        with_state(|s| s.sources.remove(&id));
+        Ok(Value::Undefined)
+    }
+    "onEnded" => fn on_ended(args) {
+        let Some(callback) = args.callback(0) else { return Err(Error::new(ErrorKind::Type, "capture.onEnded: not a function")) };
+        with_state(|s| s.on_ended = Some(callback));
+        Ok(Value::Undefined)
+    }
 }
