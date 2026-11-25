@@ -3,6 +3,7 @@ extern crate alloc;
 mod ffi;
 pub mod gpu;
 pub mod icons;
+#[cfg_attr(feature = "engine-j8", allow(dead_code))]
 mod host;
 pub mod log;
 pub mod media;

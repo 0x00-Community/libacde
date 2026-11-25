@@ -29,8 +29,11 @@ mod input;
 mod inspector;
 #[cfg(feature = "engine-j8")]
 mod j8web;
+#[cfg(feature = "engine-j8")]
+mod launcher;
 mod languages;
 mod modules;
+#[cfg(not(feature = "engine-j8"))]
 mod napi;
 #[cfg(target_os = "linux")]
 mod network;

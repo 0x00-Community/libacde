@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use serde_json::Value;
 
@@ -149,13 +148,32 @@ impl Loader for FileLoader {
     }
 }
 
+#[cfg(not(feature = "engine-j8"))]
 fn launcher<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<'s, v8::Object> {
     let obj = object(scope, argv);
-    binding::v8::install(scope, obj, crate::host::web::LEND);
-    binding::v8::install(scope, obj, crate::host::picker::PICK);
-    #[cfg(unix)]
-    binding::v8::install(scope, obj, crate::host::web::ADOPT);
+    for table in launcher_tables() {
+        binding::v8::install(scope, obj, table);
+    }
     obj
+}
+
+pub(crate) fn launcher_tables() -> Vec<&'static binding::Table> {
+    let mut tables = vec![crate::host::web::LEND, crate::host::picker::PICK];
+    #[cfg(unix)]
+    tables.push(crate::host::web::ADOPT);
+    tables
+}
+
+pub(crate) fn tables() -> Vec<&'static binding::Table> {
+    let mut tables = vec![SYS];
+    #[cfg(target_os = "linux")]
+    tables.push(crate::host::web::SESSION);
+    #[cfg(unix)]
+    tables.push(UNIX);
+    tables.push(crate::host::child::CHILD);
+    #[cfg(windows)]
+    tables.extend([crate::host::backends::BACKENDS, WINDOWS]);
+    tables
 }
 
 thread_local! {
@@ -173,22 +191,15 @@ pub(crate) fn platform() -> Result<crate::host::platform::Shared, Error> {
 pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<'s, v8::Object> {
     adopt(rt::current().platform());
     let obj = v8::Object::new(scope);
-    binding::v8::install(scope, obj, SYS);
+    for table in tables() {
+        binding::v8::install(scope, obj, table);
+    }
     bind::method(scope, obj, "spawnWeb", crate::host::web::spawn_web);
-    #[cfg(target_os = "linux")]
-    binding::v8::install(scope, obj, crate::host::web::SESSION);
-    #[cfg(unix)]
-    binding::v8::install(scope, obj, UNIX);
-    binding::v8::install(scope, obj, crate::host::child::CHILD);
-    #[cfg(windows)]
-    binding::v8::install(scope, obj, crate::host::backends::BACKENDS);
-    #[cfg(windows)]
-    binding::v8::install(scope, obj, WINDOWS);
     binding::v8::set_values(scope, obj, values(argv));
     obj
 }
 
-fn values(argv: &[String]) -> binding::Values {
+pub(crate) fn values(argv: &[String]) -> binding::Values {
     let platform = match std::env::consts::OS {
         "macos" => "darwin",
         "windows" => "win32",
@@ -561,6 +572,12 @@ pub enum Entry {
     Broker,
 }
 
+#[cfg(feature = "engine-j8")]
+pub fn start(entry: Entry, args: &[String], platform: crate::host::platform::Shared) -> i32 {
+    crate::host::launcher::run(entry, args, platform)
+}
+
+#[cfg(not(feature = "engine-j8"))]
 pub fn start(entry: Entry, args: &[String], platform: crate::host::platform::Shared) -> i32 {
     let (url, globals) = match entry {
         Entry::Script(file) => match std::fs::canonicalize(&file) {
@@ -573,7 +590,7 @@ pub fn start(entry: Entry, args: &[String], platform: crate::host::platform::Sha
         Entry::Broker => (crate::host::bundle::LAUNCHER_URL.to_owned(), false),
     };
     let mut runtime = rt::Runtime::new(None, "broker", platform);
-    crate::host::modules::set_loader(Rc::new(FileLoader));
+    crate::host::modules::set_loader(std::rc::Rc::new(FileLoader));
     runtime.task(|scope| {
         let mut fields: Vec<(&str, v8::Local<v8::Value>)> = vec![("host", crate::host::host::object(scope).into()), ("sys", launcher(scope, args).into())];
         let native = crate::host::napi::exports(scope);

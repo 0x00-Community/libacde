@@ -17,10 +17,10 @@
 | `src/log` | `acde-log`: 日志和计时 |
 | `src/media` | `acde-media`: 解码音视频, 读摄像头和麦克风 (Linux GStreamer, macOS AVFoundation; 见 `docs/agents/web/web-apps.md`「视频」「摄像头和麦克风」). 检查: `cargo test --release -p libacde media` (`tests/fixtures` 是 ffmpeg 命令行生成的 1 秒小片段; `tests/media_capture.rs` 用假设备; `tests/media_devices.rs` 里 `--ignored` 的列出 / 读真设备、在 macOS 上问权限) |
 | `src/storage` | `acde-storage`: 网页存储的分区和 SQLite (见 `docs/agents/web/storage.md`「网页存储」). 检查: `cargo test --release -p libacde storage` |
-| `src/napi` | rusty_v8 实现的 Node-API (napi8), 让 `#[napi]` 导出在 Broker 里可用. 改自 Deno `ext/napi` 0.191.0 (MIT, LICENSE-MIT), 去掉了用不到的入口. 特性 `napi-j8` 下只留 `mod.rs` 里 Broker 循环用的任务类型, Node-API 改由 j8napi 提供, 见 [engine/j8.md](engine/j8.md)「Node-API」 |
+| `src/napi` | rusty_v8 实现的 Node-API (napi8), 让 `#[napi]` 导出在 Broker 里可用. 改自 Deno `ext/napi` 0.191.0 (MIT, LICENSE-MIT), 去掉了用不到的入口. 特性 `engine-j8` 下只留 `mod.rs` 里 V8 启动器循环用的任务类型, Node-API 改由 j8napi 提供, 见 [engine/j8.md](engine/j8.md)「Node-API」 |
 | `js/dom` | 网页接口层: web 里的浏览器全局对象和 DOM (原 acde-dom) |
 | `js/page` | 页面一侧的胶水: 在 web 里起页面、`acde:` 模块、和启动方的 rpc、输入与窗框 (原 acde-host 的 `worker.ts` 及其依赖) |
-| `js/launcher` | 启动器: 一个进程开一个应用一个窗口, 或 (没有管家时) 一个桌面连同它的应用和服务 (临时代替原管理中枢, 见下). `src/` 下按职责分: 根上是入口 `main.ts`、`args.ts` 和窗口系统的类型 `shell.ts`; `local/` 宿主上的本地会话; `app/` 找应用、拼页面初始化数据、本进程回答的调用 (`calls.ts`) 和事件 (`events.ts`); `manager/` 与管家的连接和服务模式; `dev/` 调试通道、DevTools、语义树与操作; `backend/` 应用后端 |
+| `js/launcher` | 启动器: 一个进程开一个应用一个窗口, 或 (没有管家时) 一个桌面连同它的应用和服务 (临时代替原管理中枢, 见下). `src/` 下按职责分: 根上是入口 `main.ts` (j8 构建的入口 `j8.ts` 拼好原生对象再调它, 见 `engine/j8.md`)、`args.ts` 和窗口系统的类型 `shell.ts`; `local/` 宿主上的本地会话; `app/` 找应用、拼页面初始化数据、本进程回答的调用 (`calls.ts`) 和事件 (`events.ts`); `manager/` 与管家的连接和服务模式; `dev/` 调试通道、DevTools、语义树与操作; `backend/` 应用后端 |
 
 ## js: 运行时自带的 JS
 

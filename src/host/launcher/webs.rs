@@ -1,0 +1,83 @@
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use crate::host::bind::Slab;
+use crate::host::binding::{Args, Error, ErrorKind, Hold, Value};
+use crate::host::j8web::spawn::{Inbox, Mailbox, Stats};
+use crate::host::j8web::{self, tasks};
+
+struct Page {
+    mailbox: Mailbox,
+    stats: Arc<Stats>,
+    _hold: Hold,
+}
+
+thread_local! {
+    static PAGES: RefCell<Slab<Page>> = RefCell::default();
+}
+
+fn page<R>(args: &mut dyn Args, f: impl FnOnce(&Page) -> R) -> Option<R> {
+    let id = args.u32(0);
+    PAGES.with(|p| p.borrow().get(&id).map(f))
+}
+
+fn env_of(env: Option<serde_json::Value>) -> Vec<(String, String)> {
+    let Some(serde_json::Value::Object(fields)) = env else { return Vec::new() };
+    fields.into_iter().filter_map(|(key, value)| value.as_str().map(|value| (key, value.to_owned()))).collect()
+}
+
+fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
+    let name = args.string(0);
+    let init = args.json(1).filter(serde_json::Value::is_object).ok_or_else(|| Error::new(ErrorKind::Type, "spawnWeb: init is not an object"))?;
+    let env = env_of(args.json(3));
+    let (Some(on_message), Some(on_exit)) = (args.callback(4), args.callback(5)) else {
+        return Err(Error::new(ErrorKind::Type, "spawnWeb: onMessage and onExit must be functions"));
+    };
+    let grants = crate::host::web::grants_of(&init, &args.json(6).unwrap_or_default());
+    let platform = crate::host::sys::platform()?;
+    let (mailbox, stats) = (Mailbox::default(), Arc::new(Stats::default()));
+    let id = PAGES.with(|p| p.borrow_mut().next_id());
+    let start = j8web::Start {
+        name,
+        init: init.to_string(),
+        env,
+        mailbox: mailbox.clone(),
+        upstream: Some(on_message),
+        platform,
+        grants: Some(grants),
+        stats: stats.clone(),
+    };
+    let ended = move |code: i32, reason: Option<String>| {
+        let gone = move || {
+            let page = PAGES.with(|p| p.borrow_mut().remove(&id));
+            drop(page);
+            Some(vec![code.into(), reason.map_or(Value::Null, Value::from)])
+        };
+        on_exit.call_with(gone, || ());
+    };
+    j8web::spawn::start(start, ended).map_err(|e| Error::new(ErrorKind::Error, format!("spawnWeb: {e}")))?;
+    PAGES.with(|p| p.borrow_mut().insert(id, Page { mailbox, stats, _hold: tasks::hold() }));
+    Ok(id.into())
+}
+
+pub(super) fn clear() {
+    let pages = PAGES.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    for page in pages.values() {
+        Inbox::close(&page.mailbox);
+    }
+}
+
+crate::host::binding::natives! { pub(super) WEBS:
+    "spawnWeb" => fn spawn_web(args) { spawn(args) }
+    "postWeb" => fn post_web(args) {
+        let message = args.bytes(1).unwrap_or_default();
+        page(args, |p| Inbox::deliver(&p.mailbox, vec![message.into()]));
+        Ok(Value::Undefined)
+    }
+    "terminateWeb" => fn terminate_web(args) {
+        page(args, |p| Inbox::close(&p.mailbox));
+        Ok(Value::Undefined)
+    }
+    "webBusyMs" => fn web_busy_ms(args) { Ok(page(args, |p| p.stats.busy_ms()).unwrap_or(0.0).into()) }
+    "webCpuMs" => fn web_cpu_ms(args) { Ok(page(args, |p| p.stats.cpu_ms()).unwrap_or(0.0).into()) }
+}

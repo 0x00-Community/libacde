@@ -465,7 +465,7 @@ fn after_task(scope: &mut v8::PinScope) {
     }
 }
 
-#[cfg(not(feature = "napi-j8"))]
+#[cfg(not(feature = "engine-j8"))]
 pub fn report(scope: &mut v8::PinScope, error: v8::Local<v8::Value>) {
     report_to(scope, error, None, None, None);
 }

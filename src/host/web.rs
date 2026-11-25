@@ -177,9 +177,9 @@ impl Webs {
             devices: devices.then(|| system.devices.clone()),
             #[cfg(target_os = "linux")]
             power: power.then(|| system.power.clone()),
-            input: input.then(|| rt::current().platform().input()),
+            input: input.then(|| crate::host::sys::platform().ok().and_then(|platform| platform.input())),
             #[cfg(target_os = "linux")]
-            display: display.then(|| (rt::current().platform().display(), system.power.clone())),
+            display: display.then(|| (crate::host::sys::platform().ok().and_then(|platform| platform.display()), system.power.clone())),
         }
     }
 }
@@ -531,10 +531,6 @@ crate::host::binding::natives! { pub(crate) SESSION:
 }
 
 pub fn spawn_web(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    #[cfg(feature = "engine-j8")]
-    if crate::host::j8web::spawn_web(scope, &args, &mut rv) {
-        return;
-    }
     let name = bind::arg_string(scope, &args, 0);
     let Some(init) = crate::host::host::serialize_value(scope, args.get(1)) else { return };
     let heap_mb = bind::arg_f64(scope, &args, 2);

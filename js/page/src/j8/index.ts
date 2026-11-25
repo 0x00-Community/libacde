@@ -3,6 +3,7 @@ import type { ModuleNatives } from '../modules/index'
 import type { ImeNatives } from '../ime'
 import type { SurfaceNatives } from '../native'
 import boot, { type WebNatives } from '../worker'
+import { StructuredClone } from './clone'
 import { reportingHost, type J8Host, type J8Tasks, Tasks } from './host'
 import { pageWorkers } from './workers'
 
@@ -17,7 +18,7 @@ interface J8Natives extends ModuleNatives {
   readonly surface: SurfaceNatives
   readonly ime?: ImeNatives
   readonly backend?: Omit<BackendTransport, 'port'>
-  readonly port?: WebNatives['port']
+  readonly port?: J8Port
   readonly workers?: WorkersNative
 }
 
@@ -27,6 +28,18 @@ function own<T extends object>(natives: T): T {
 }
 
 const unconnected: WebNatives['port'] = { post: () => {}, onMessage: () => {} }
+
+interface J8Port {
+  post(bytes: Uint8Array): void
+  onMessage(fn: (bytes: Uint8Array) => void): void
+}
+
+function cloningPort(port: J8Port): WebNatives['port'] {
+  return {
+    post: (message) => port.post(StructuredClone.serialize(message)),
+    onMessage: (fn) => port.onMessage((bytes) => fn(StructuredClone.deserialize(bytes))),
+  }
+}
 
 function webNatives(n: J8Natives, tasks: Tasks): WebNatives {
   const modules: Record<string, object> = {}
@@ -40,7 +53,7 @@ function webNatives(n: J8Natives, tasks: Tasks): WebNatives {
   return {
     ...n,
     host,
-    port: n.port ?? unconnected,
+    port: n.port ? cloningPort(n.port) : unconnected,
     workers: n.workers && pageWorkers(n.workers),
     init: n.host.init(),
     env: n.host.env?.() ?? {},

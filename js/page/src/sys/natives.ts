@@ -17,7 +17,7 @@ export interface WebThreadHandle {
   cpuMs(): number
 }
 
-interface SysNative {
+export interface SysNative {
   readonly argv: readonly string[]
   readonly platform: string
   readonly pid: number

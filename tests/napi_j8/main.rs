@@ -1,4 +1,4 @@
-#![cfg(feature = "napi-j8")]
+#![cfg(feature = "engine-j8")]
 
 use std::io::{BufRead, BufReader};
 use std::num::NonZeroUsize;

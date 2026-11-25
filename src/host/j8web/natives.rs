@@ -22,7 +22,7 @@ thread_local! {
     static STARTED: (Instant, f64) = (Instant::now(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0));
 }
 
-pub(super) struct HostNatives;
+pub(crate) struct HostNatives;
 
 #[j8::object("host")]
 impl HostNatives {

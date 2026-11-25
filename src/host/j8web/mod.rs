@@ -1,9 +1,9 @@
-mod dom;
+pub(crate) mod dom;
 mod grants;
 mod modules;
-mod natives;
-mod spawn;
-mod tasks;
+pub(crate) mod natives;
+pub(crate) mod spawn;
+pub(crate) mod tasks;
 mod worker;
 
 use std::cell::RefCell;
@@ -11,14 +11,12 @@ use std::num::NonZeroUsize;
 
 use crate::host::inspector::j8side;
 
-pub(crate) use spawn::spawn_web;
-
 pub(crate) struct Start {
     pub name: String,
     pub init: String,
     pub env: Vec<(String, String)>,
     pub mailbox: spawn::Mailbox,
-    pub upstream: Option<spawn::Upstream>,
+    pub upstream: Option<crate::host::binding::Callback>,
     pub platform: crate::host::platform::Shared,
     pub grants: Option<crate::host::web::Grants>,
     pub stats: std::sync::Arc<spawn::Stats>,
