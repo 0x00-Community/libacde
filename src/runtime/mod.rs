@@ -69,7 +69,7 @@ pub use idle::Idle;
 #[cfg(target_os = "linux")]
 pub use ime::{Ime, ImeCapability};
 #[cfg(target_os = "linux")]
-pub use machine::{Battery, SysCall, system_call};
+pub use machine::{Battery, ProcCall, Processes, SysCall, system_call};
 #[cfg(target_os = "linux")]
 pub use network::{NetCall, Networks};
 #[cfg(target_os = "linux")]

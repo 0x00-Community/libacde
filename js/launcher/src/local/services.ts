@@ -5,8 +5,8 @@ import { forbidden, refusal, type LocalLink, type Peer } from './link'
 
 export const RESERVED = new Set(['lock', 'supervisor', 'windows', 'apps', 'window', 'open', 'desktop', 'desktops', 'session', 'debug', 'inspect',
   'packages', 'launch', 'openPath', 'handlers', 'setDefault', 'capabilities', 'permissions', 'icons', 'sounds', 'dev'])
-export const SYSTEM_CAPABILITIES = new Set(['fs', 'terminal', 'network', 'system', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'office',
-  'launch', 'slots', 'open', 'openFiles', 'camera', 'microphone', 'idleDetection'])
+export const SYSTEM_CAPABILITIES = new Set(['fs', 'terminal', 'network', 'system', 'processes', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display',
+  'office', 'launch', 'slots', 'open', 'openFiles', 'camera', 'microphone', 'idleDetection'])
 const SERVICE_ANSWER_MS = 30000
 
 export interface DesktopService {

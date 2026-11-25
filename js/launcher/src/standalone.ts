@@ -21,8 +21,8 @@ function grantsFor(found: Found): WebGrants {
   const { app } = found
   const root = process.env['ACDE_STORAGE'] ?? join(xdgHome('data'), 'acde', 'storage')
   return {
-    app: app.id, fs: filesFor(found), terminal: false, network: !!app.capabilities.network, system: false, bluetooth: false, audio: !!app.capabilities.audio,
-    devices: false, power: false, input: false, display: false, office: false, camera: false, microphone: false,
+    app: app.id, fs: filesFor(found), terminal: false, network: !!app.capabilities.network, system: false, processes: null, bluetooth: false,
+    audio: !!app.capabilities.audio, devices: false, power: false, input: false, display: false, office: false, camera: false, microphone: false,
     storage: { key: `app-${app.id}`, dir: root ? join(root, `app-${app.id}`) : null, legacy: null },
   }
 }
@@ -46,7 +46,7 @@ function lockPreview(args: LaunchArgs): Session {
   const entry = found.desktop.lock
   if (!entry) throw new Error(`desktop ${found.desktop.id} has no lock page (lock in its package.json)`)
   const grants: WebGrants = {
-    app: null, fs: null, terminal: false, network: false, system: false, bluetooth: false, audio: false, devices: false, power: false,
+    app: null, fs: null, terminal: false, network: false, system: false, processes: null, bluetooth: false, audio: false, devices: false, power: false,
     input: false, display: false, office: false, camera: false, microphone: false, storage: { key: 'lock', dir: null, legacy: null },
   }
   return {

@@ -33,6 +33,7 @@ export class LocalGrants {
     const fs = app === null || declares(app, 'fs') ? { places: sandbox ? places : [], paths: false } : null
     return {
       app: app?.app.id ?? null, fs, network: has('network'), audio: has('audio'),
+      processes: trusted && has('processes') ? { signal: app !== null && Manifest.signals(app.app.capabilities) } : null,
       ...Object.fromEntries(PRIVILEGED.map((capability) => [capability, privileged(capability)])),
       camera: app !== null && has('camera'), microphone: app !== null && has('microphone'),
       storage: { key, dir: join(root, key), legacy: null },

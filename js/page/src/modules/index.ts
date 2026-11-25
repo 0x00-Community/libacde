@@ -13,6 +13,7 @@ export interface ModuleNatives {
   readonly terminal?: object
   readonly network?: object
   readonly system?: object
+  readonly processes?: object
   readonly bluetooth?: BluetoothNatives
   readonly sound?: WatchNatives
   readonly devices?: DevicesNatives
@@ -94,6 +95,7 @@ export function nativeModules(natives: ModuleNatives, setup: ModuleSetup): Modul
     checked('network', { ...Watched.module('network', network), watch: network.watch })
   }
   if (natives.system) checked('system', systemModule(natives.system))
+  if (natives.processes) checked('processes', natives.processes)
   if (natives.bluetooth) checked('bluetooth', BluetoothModule.wrap(natives.bluetooth))
   if (natives.sound) checked('audio', Watched.module('audio', natives.sound))
   if (natives.devices) checked('devices', DevicesModule.wrap(natives.devices))

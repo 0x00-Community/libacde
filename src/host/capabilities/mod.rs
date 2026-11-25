@@ -5,5 +5,7 @@ pub(crate) mod network;
 #[cfg(target_os = "linux")]
 pub(crate) mod office;
 #[cfg(target_os = "linux")]
+pub(crate) mod processes;
+#[cfg(target_os = "linux")]
 pub(crate) mod system;
 pub(crate) mod terminal;

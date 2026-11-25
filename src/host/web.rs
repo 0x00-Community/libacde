@@ -104,6 +104,8 @@ pub(crate) struct Grants {
     #[cfg(target_os = "linux")]
     pub(crate) system: bool,
     #[cfg(target_os = "linux")]
+    pub(crate) processes: Option<crate::runtime::Processes>,
+    #[cfg(target_os = "linux")]
     pub(crate) bluetooth: Option<crate::runtime::Bluetooths>,
     #[cfg(target_os = "linux")]
     pub(crate) audio: Option<crate::runtime::Sounds>,
@@ -139,6 +141,13 @@ impl Webs {
         #[cfg(target_os = "linux")]
         let computer = on("system");
         #[cfg(target_os = "linux")]
+        let processes = match wanted.get("processes") {
+            Some(serde_json::Value::Bool(true)) => Some(false),
+            Some(grant @ serde_json::Value::Object(_)) => Some(grant.get("signal").and_then(serde_json::Value::as_bool) == Some(true)),
+            _ => None,
+        }
+        .map(crate::runtime::Processes::new);
+        #[cfg(target_os = "linux")]
         let bluetooth = on("bluetooth");
         #[cfg(target_os = "linux")]
         let audio = on("audio");
@@ -170,6 +179,8 @@ impl Webs {
             network: network.then(|| system.networks.clone()),
             #[cfg(target_os = "linux")]
             system: computer,
+            #[cfg(target_os = "linux")]
+            processes,
             #[cfg(target_os = "linux")]
             bluetooth: bluetooth.then(|| system.bluetooth.clone()),
             #[cfg(target_os = "linux")]
@@ -329,6 +340,10 @@ impl Grants {
             capabilities::system::install(scope, natives);
         }
         #[cfg(target_os = "linux")]
+        if let Some(processes) = self.processes {
+            capabilities::processes::install(scope, natives, processes);
+        }
+        #[cfg(target_os = "linux")]
         if let Some(bluetooth) = self.bluetooth {
             hardware::bluetooth::install(scope, natives, bluetooth);
         }
@@ -467,6 +482,8 @@ fn clear_page() {
     hardware::devices::clear();
     #[cfg(target_os = "linux")]
     hardware::power::clear();
+    #[cfg(target_os = "linux")]
+    capabilities::processes::clear();
     hardware::input::clear();
     #[cfg(target_os = "linux")]
     hardware::display::clear();
