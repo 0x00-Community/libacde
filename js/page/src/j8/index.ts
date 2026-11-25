@@ -4,6 +4,7 @@ import type { ModuleNatives } from '../modules/index'
 import type { ImeNatives } from '../ime'
 import type { SurfaceNatives } from '../native'
 import boot, { type WebNatives } from '../worker'
+import { StructuredClone } from './clone'
 
 interface J8Host {
   init(): WebInit
@@ -133,8 +134,9 @@ function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>): HostN
     decodeChunk: () => unsupported('streaming TextDecoder'),
     closeDecoder: () => {},
     parseUrl: (input, base) => n.parseUrl(input, base),
-    serialize: (value) => n.encodeUtf8(JSON.stringify(value) ?? 'null'),
-    deserialize: (bytes) => JSON.parse(n.decode(bytes, 'utf-8', false, false)),
+    serialize: (value) => StructuredClone.serialize(value),
+    deserialize: (bytes) => StructuredClone.deserialize(bytes),
+    cloneHooks: (brand, revive) => StructuredClone.hooks(brand, revive),
     randomBytes: (buffer) => buffer.set(n.random(buffer.length)),
     randomUUID: () => n.randomUuid(),
     digest: () => Promise.reject(new Error('crypto.subtle.digest is not available on j8 yet')),
