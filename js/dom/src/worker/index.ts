@@ -139,7 +139,7 @@ defineHandlers(DedicatedWorkerGlobalScope.prototype, ['message', 'messageerror']
 tag(DedicatedWorkerGlobalScope)
 
 function location(stack: string | undefined): { filename: string; lineno: number; colno: number } {
-  const at = /\(?((?:https?|blob|data|file|acde-runtime):[^\s)]*?):(\d+):(\d+)\)?\s*$/m.exec(stack ?? '')
+  const at = /((?:https?|blob|data|file|acde-runtime):\S*):(\d+):(\d+)\)?\s*$/m.exec(stack ?? '')
   return at ? { filename: at[1]!, lineno: Number(at[2]), colno: Number(at[3]) } : { filename: '', lineno: 0, colno: 0 }
 }
 

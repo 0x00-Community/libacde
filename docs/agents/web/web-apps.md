@@ -294,7 +294,8 @@
     类型都是 `DataCloneError`, 这时什么都不分离), 写完才分离; 转移的 ArrayBuffer 把 backing store 原样交给对方 isolate, 不复制 (发送方的
     isolate 没了也照样能读). 反序列化失败发 `messageerror`.
   - 错误: worker 里没捕获的异常先在 worker 的全局上发可取消的 `ErrorEvent`, 没取消就到页面的 `Worker` 上再发一次 (`message`、`filename`、
-    `lineno`、`colno`), 还没取消就按页面的未捕获错误报告. 未处理的 rejection 在 worker 里发 `unhandledrejection`, 不转给页面.
+    `lineno`、`colno`), 还没取消就按页面的未捕获错误报告. 位置取异常 `stack` 里第一个带脚本地址的帧 (`worker/index.ts` 的 `location`; 地址到行列号前
+    不含空白为止, 所以带括号的 `data:` 地址也认得). 未处理的 rejection 在 worker 里发 `unhandledrejection`, 不转给页面.
   - `terminate()` 立刻停 (正在跑的 JS, 包括 wasm 死循环, 用 `terminate_execution` 打断), 之后的消息丢掉; `close()` 让当前任务跑完, 已排队的
     任务和定时器都不再跑 (`rt` 的循环在 `exit` 后不再取任务). 页面没了时它的 worker 都停. `Worker` 对象在 worker 结束前由页面一侧持有, 不会因为
     没人引用被回收.
