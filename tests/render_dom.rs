@@ -368,6 +368,20 @@ fn selectors() {
 }
 
 #[test]
+fn dir_matches_the_html_directionality() {
+    let (_doc, dom) = page(
+        "<body><div id=r dir=rtl><span id=s>x</span><p id=a dir=auto>abc</p>\
+         <bdi id=b>\u{5e9}\u{5dc}\u{5d5}\u{5dd}</bdi></div></body>",
+    );
+    let [r, s, a, b] = ["r", "s", "a", "b"].map(|id| by_id(&dom, id));
+    assert!(dom.matches(r, ":dir(rtl)").unwrap());
+    assert!(dom.matches(s, ":dir(rtl)").unwrap(), "inherited from the div");
+    assert!(dom.matches(a, ":dir(ltr)").unwrap(), "dir=auto takes the first strong character of its text");
+    assert!(dom.matches(b, ":dir(rtl)").unwrap(), "<bdi> is dir=auto, its text is Hebrew");
+    assert!(!dom.matches(s, ":dir(ltr)").unwrap() && !dom.matches(s, ":dir(foo)").unwrap());
+}
+
+#[test]
 fn form_state() {
     let (_doc, dom) = page(
         "<body style='margin:0'><input id=i value=default style='width:300px;font:16px sans-serif'>\
