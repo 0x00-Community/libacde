@@ -81,6 +81,37 @@ fn a_drop_down_box_draws_its_selected_label_and_an_arrow() {
     assert!(dark_in(&px, arrow) > 4, "the arrow is drawn");
 }
 
+fn crop(pixels: &[u8], r: Rect) -> Vec<u8> {
+    let (x, w) = (r.x as usize * 4, r.width as usize * 4);
+    (r.y as usize..(r.y + r.height) as usize).flat_map(|y| &pixels[y * W as usize * 4 + x..][..w]).copied().collect()
+}
+
+#[test]
+fn a_drop_down_box_transforms_its_labels_like_text() {
+    let doc = page(
+        "<style>div { height: 32px; }</style>\
+         <div><select id=upper style='text-transform: uppercase'><option>Camera view</option></select></div>\
+         <div><select id=upper_ref><option>CAMERA VIEW</option></select></div>\
+         <div><select id=cap style='text-transform: capitalize'><option>camera view</option></select></div>\
+         <div><select id=cap_ref><option>Camera View</option></select></div>\
+         <div><select id=later><option>Camera view</option></select></div>",
+    );
+    let px = pixels(&doc);
+    for (name, reference) in [("upper", "upper_ref"), ("cap", "cap_ref")] {
+        let (a, b) = (rect(&doc, name), rect(&doc, reference));
+        assert!((a.width - b.width).abs() < 0.01, "sized by the transformed label: {name} {a:?} {b:?}");
+        let (drawn, expected) = (crop(&px, a), crop(&px, b));
+        let differ = drawn.iter().zip(&expected).filter(|(x, y)| x != y).count();
+        assert_eq!(differ, 0, "{name} draws as {reference}: {a:?} {b:?}");
+    }
+    let before = rect(&doc, "later");
+    doc.set_attribute(id(&doc, "later"), "style", "text-transform: uppercase").unwrap();
+    doc.commit();
+    let after = rect(&doc, "later");
+    assert!(after.width > before.width + 10.0, "a new text-transform rebuilds the labels: {before:?} {after:?}");
+    assert!((after.width - rect(&doc, "upper_ref").width).abs() < 0.01, "{after:?}");
+}
+
 #[test]
 fn changing_the_selection_or_a_label_rebuilds_the_box() {
     let doc = page("<select id=s><option>short</option><option id=o>tiny</option></select>");
