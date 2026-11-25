@@ -27,13 +27,14 @@ pub type Values = Vec<(&'static str, Value)>;
 
 #[macro_export]
 macro_rules! natives {
-    ($vis:vis $table:ident: $($name:literal => fn $f:ident($args:ident) $body:block)*) => {
+    ($vis:vis $table:ident: $($(#[$attr:meta])* $name:literal => fn $f:ident($args:ident) $body:block)*) => {
         $(
+            $(#[$attr])*
             #[allow(unused_variables)]
             fn $f($args: &mut dyn $crate::binding::Args) -> Result<$crate::binding::Value, $crate::binding::Error> $body
         )*
 
-        $vis static $table: &$crate::binding::Table = &[$(($name, $f)),*];
+        $vis static $table: &$crate::binding::Table = &[$($(#[$attr])* ($name, $f)),*];
     };
 }
 

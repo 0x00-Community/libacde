@@ -11,6 +11,7 @@
 
 - `natives!` 宏声明一张表: `natives! { pub(crate) NAME: "jsName" => fn rust_name(args) { … } … }`. 每一项是
   `fn(&mut dyn Args) -> Result<Value, Error>`, 表是 `&'static Table` (`[(&str, Native)]`). 同一张表在 V8 和 j8 上都装.
+  一项前面可以写属性 (如 `#[cfg(windows)]`), 函数和表里的那一项一起按它取舍, 只在某些平台有的方法不必另开一张表.
 - `Args` 读参数, 语义照现有的 V8 写法: `given` (既不是 null 也不是 undefined; 原来遇到 null 时 `bind::Args` 的 `text` / `count` 回空或 None,
   新接口的 `string` 回 "null"、`f64` 回 0, 要保持旧行为的地方先问 `given`)、`is_string`, 以及照旧 `bind::Args` 写法的 `text` / `flag` / `count` / `data` / `given_json` (null 和 undefined 都是 None; `data` 收字符串的 UTF-8 或二进制)、`f64` (转不成数是 NaN)、`u32` (非有限或负数是 0)、`id` (超出范围是 `NONE`)、`bool` (ToBoolean)、
   `string` (undefined 是空串, 别的照 ToString)、`bytes` (ArrayBuffer、类型数组、DataView 的拷贝, 别的是 None)、`strings` (只收字符串数组)、
