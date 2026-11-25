@@ -57,14 +57,12 @@ impl Stop {
         Inbox::close(mailbox);
     }
 
-    pub(super) fn adopt(&self, isolate: IsolateHandle, mailbox: &Mailbox) {
-        let killed = self.halt.lock().is_ok_and(|mut halt| {
-            halt.isolate = Some(isolate);
-            halt.killed
-        });
-        if killed {
-            self.kill(mailbox);
+    pub(super) fn adopt(&self, isolate: IsolateHandle) {
+        let Ok(mut halt) = self.halt.lock() else { return };
+        if halt.killed {
+            isolate.terminate();
         }
+        halt.isolate = Some(isolate);
     }
 
     pub(super) fn out_of_memory(&self, mailbox: &Mailbox) -> bool {
@@ -143,9 +141,12 @@ impl Inbox {
     }
 
     pub(super) fn adopt(mailbox: &Mailbox) {
-        if let Ok(mut inbox) = mailbox.lock() {
-            inbox.close = Some(Box::new(super::tasks::closer()));
+        let Ok(mut inbox) = mailbox.lock() else { return };
+        let close = super::tasks::closer();
+        if inbox.closed {
+            close();
         }
+        inbox.close = Some(Box::new(close));
     }
 
     pub(crate) fn close(mailbox: &Mailbox) {

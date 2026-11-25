@@ -86,7 +86,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
         let executor = j8::executor::Executor::default();
         let js = set.spawn(if bell.is_some() { executor.with_debugger(&hook) } else { executor }, &j8::builtins::Builtins);
         let source = crate::host::bundle::source(crate::host::bundle::J8_URL).unwrap_or_default();
-        let (stop, mailbox) = (start.stop.clone(), start.mailbox.clone());
+        start.stop.adopt(js.handle());
         limit_heap(&js, &start);
         std::thread::scope(|threads| {
             if let Some(bell) = &bell {
@@ -120,7 +120,6 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                     grants::install(a, grants);
                 }
             });
-            stop.adopt(js.handle(), &mailbox);
             let page = j8::frame::Source { text: &source, file: crate::host::bundle::J8_URL };
             let ran = js.eval(&page, j8::frame::ScriptKind::Module).and_then(|_| js.run());
             let ended = match ran {

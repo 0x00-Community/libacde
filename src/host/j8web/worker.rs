@@ -302,7 +302,7 @@ impl Start {
             if let Ok(mut isolate) = stop.isolate.lock() {
                 *isolate = Some(js.handle());
             }
-            let inside = Inside { id, events, mailbox: mailbox.clone(), stop: stop.clone() };
+            let inside = Inside { id, events, mailbox, stop: stop.clone() };
             js.enter(move |a| {
                 <J8Worker as j8::Host>::install(a);
                 super::natives::install_tables(a);
@@ -322,9 +322,6 @@ impl Start {
                 Inbox::adopt(&inside.mailbox);
                 INSIDE.with(|i| *i.borrow_mut() = Some(inside));
             });
-            if stop.stopping() {
-                Inbox::close(&mailbox);
-            }
             let source = crate::host::bundle::source(crate::host::bundle::J8_WORKER_URL).unwrap_or_default();
             let ran = js.eval(&Source { text: &source, file: crate::host::bundle::J8_WORKER_URL }, ScriptKind::Module).and_then(|_| js.run());
             let ended = match ran {
