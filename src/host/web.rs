@@ -464,7 +464,7 @@ impl Spec {
         drop(runtime);
         drop(guard);
         let reason = reason.lock().ok().and_then(|r| r.clone());
-        (code, reason)
+        (if reason.is_some() { Self::KILLED } else { code }, reason)
     }
 }
 
