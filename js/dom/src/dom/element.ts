@@ -6,7 +6,7 @@ import { loads } from './env'
 import { DOMRect, rectList, type DOMRectList } from './geometry'
 import { computedStyleOf, metricGetters, metricsOf, rectOf } from './layout'
 import { attributeObservers, observing, recordAttribute } from './mutation'
-import { ChildNodeMixin, insert, mixin, Node, ParentNodeMixin, remove, replaceAll, Text, type DocumentFragment } from './node'
+import { ChildNodeMixin, insert, mixin, Node, nodeKind, ParentNodeMixin, remove, replaceAll, Text, type DocumentFragment } from './node'
 import { bodyId, changed, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved, wrap, inner } from './realm'
 import { requestPointerLock, type PointerLockOptions } from './pointerlock'
 import { string } from './reflect'
@@ -131,14 +131,6 @@ export class Element extends Node {
     pendingElement.local = null
     this[LOCAL] = local ?? dom.localName(this[ID])
     this[NS] = local !== null ? pendingElement.ns : dom.namespace(this[ID])
-  }
-
-  override get nodeType(): number {
-    return NodeType.Element
-  }
-
-  override get nodeName(): string {
-    return inner(this, 'tagName')
   }
 
   get localName(): string {
@@ -424,6 +416,7 @@ string(Element.prototype, 'slot')
 mixin(Element, ParentNodeMixin)
 mixin(Element, ChildNodeMixin)
 metricGetters(Element.prototype, { clientTop: 'clientTop', clientLeft: 'clientLeft', clientWidth: 'clientWidth', clientHeight: 'clientHeight', scrollWidth: 'scrollWidth', scrollHeight: 'scrollHeight' })
+nodeKind(Element, NodeType.Element)
 tag(Element)
 export interface Element extends ParentNodeMixin, ChildNodeMixin {}
 

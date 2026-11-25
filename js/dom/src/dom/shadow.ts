@@ -32,10 +32,6 @@ export class ShadowRoot extends DocumentFragment {
   override get parentNode(): null {
     return null
   }
-  override get nodeName(): string {
-    return '#document-fragment'
-  }
-
   get activeElement(): Element | null {
     const focused = focusedElement()
     return focused && focused !== this[HOST] && this[HOST].contains(focused) ? focused : null

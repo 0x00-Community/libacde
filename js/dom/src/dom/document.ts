@@ -12,7 +12,10 @@ import { ClipboardEvent, CompositionEvent, DragEvent, FocusEvent, InputEvent, Ke
 import * as editing from './editing'
 import { focus, focusedElement } from './focus'
 import { createHtml, documentClass, type HTMLElement } from './html'
-import { CDATASection, Comment, cssString, DocumentFragment, elementById, DocumentType, Node, ParentNodeMixin, ProcessingInstruction, baseHooks, HTMLCollection, liveCollection, mixin, type NodeList, staticNodeListOfIds, Text, cloneOf, remove } from './node'
+import {
+  CDATASection, Comment, cssString, DocumentFragment, elementById, DocumentType, Node, nodeKind, ParentNodeMixin,
+  ProcessingInstruction, baseHooks, HTMLCollection, liveCollection, mixin, type NodeList, staticNodeListOfIds, Text, cloneOf, remove,
+} from './node'
 import { HTML_NS, KNOWN, SVG_NS, validateAndExtract, validElementLocalName, documents } from './namespaces'
 import { CaretPosition, getSelection, Range, type Selection } from './range'
 import { bodyId, classes, CONNECTED, construct, constructing, documentElementOf, documentId, dom, headId, ID, inner, nodeConstructing, rootElementId, wrap } from './realm'
@@ -71,12 +74,6 @@ export class Document extends Node {
     return html && html.namespaceURI === HTML_NS && html.localName === 'html' ? html : null
   }
 
-  override get nodeType(): number {
-    return NodeType.Document
-  }
-  override get nodeName(): string {
-    return '#document'
-  }
   override get textContent(): null {
     return null
   }
@@ -471,6 +468,7 @@ export class Document extends Node {
 getters(Document.prototype, { referrer: '', characterSet: 'UTF-8', charset: 'UTF-8', inputEncoding: 'UTF-8', fullscreenElement: null, fullscreenEnabled: false, fullscreen: false, pictureInPictureElement: null, pictureInPictureEnabled: false })
 mixin(Document, ParentNodeMixin)
 defineHandlers(Document.prototype, [...HANDLER_TYPES, 'readystatechange', 'visibilitychange', 'fullscreenchange', 'fullscreenerror', 'pointerlockchange', 'pointerlockerror', 'freeze', 'resume'])
+nodeKind(Document, NodeType.Document)
 tag(Document)
 export interface Document extends ParentNodeMixin {}
 documentClass.cls = Document as never

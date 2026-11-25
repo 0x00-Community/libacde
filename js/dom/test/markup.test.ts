@@ -74,6 +74,29 @@ test('element.attributes is live: emptying it with removeAttributeNode(attribute
   assert.deepEqual(result, { removed: ['class', 'data-x', 'lang'], left: 0, gone: null, added: [3, 'title', 'x:k'], after: [2, 'title', null] })
 })
 
+test('nodeName and nodeType live on Node.prototype only, and read right for every kind of node, as DOMPurify reads them', async () => {
+  using web = await page('<!doctype html><html><body><svg id="s"></svg><!--c--></body></html>')
+  const result = web.json(`(() => {
+    const own = (name) => Object.getOwnPropertyNames(Element.prototype).includes(name) || Object.getOwnPropertyNames(Text.prototype).includes(name)
+    const name = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeName').get
+    const type = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType').get
+    const svg = document.getElementById('s')
+    const style = svg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'style'))
+    const fragment = document.createDocumentFragment()
+    const pi = document.createProcessingInstruction('xml-stylesheet', 'x')
+    const shadow = document.createElement('div').attachShadow({ mode: 'open' })
+    const nodes = [svg, style, document.createTextNode('t'), document.body.lastChild, document, document.doctype, fragment, pi, shadow]
+    return { own: [own('nodeName'), own('nodeType')], read: nodes.map((n) => [name.call(n), type.call(n)]) }
+  })()`)
+  assert.deepEqual(result, {
+    own: [false, false],
+    read: [
+      ['svg', 1], ['style', 1], ['#text', 3], ['#comment', 8], ['#document', 9], ['html', 10],
+      ['#document-fragment', 11], ['xml-stylesheet', 7], ['#document-fragment', 11],
+    ],
+  })
+})
+
 test('headingOffset and headingReset reflect their attributes; headingOffset is clamped to 0..8', async () => {
   using web = await page('<!doctype html><html><body><h1 id="h"></h1></body></html>')
   const got = web.json<unknown[]>(`(() => {

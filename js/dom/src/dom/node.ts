@@ -339,10 +339,17 @@ export function replaceData(node: CharacterData, offset: number, count: number, 
   if (interest) recordCharacterData(node, interest, old)
 }
 
+export const KIND = Symbol('nodeKind')
+
+export function nodeKind(cls: { prototype: object }, kind: NodeType): void {
+  Object.defineProperty(cls.prototype, KIND, { value: kind })
+}
+
 export class Node extends EventTarget implements Wrapper {
 
   declare [ID]: number
   declare [CONNECTED]: boolean
+  declare [KIND]: NodeType | undefined
   [CHILD_LIST]: NodeList | null = null
 
   constructor() {
@@ -352,11 +359,30 @@ export class Node extends EventTarget implements Wrapper {
   }
 
   get nodeType(): number {
-    return 0
+    return this[KIND] ?? 0
   }
 
   get nodeName(): string {
-    return ''
+    switch (this[KIND]) {
+      case NodeType.Element:
+        return inner(this as unknown as Element, 'tagName')
+      case NodeType.Text:
+        return '#text'
+      case NodeType.CDataSection:
+        return '#cdata-section'
+      case NodeType.ProcessingInstruction:
+        return dom.processingInstructionTarget(this[ID])
+      case NodeType.Comment:
+        return '#comment'
+      case NodeType.Document:
+        return '#document'
+      case NodeType.DocumentType:
+        return dom.documentType(this[ID])[0] ?? ''
+      case NodeType.DocumentFragment:
+        return '#document-fragment'
+      default:
+        return ''
+    }
   }
 
   get nodeValue(): string | null {
@@ -763,14 +789,6 @@ export class Text extends CharacterData {
     super()
   }
 
-  override get nodeType(): number {
-    return NodeType.Text
-  }
-
-  override get nodeName(): string {
-    return '#text'
-  }
-
   get wholeText(): string {
     let first: Node = this
     while (dom.previousSibling(first[ID]) !== NONE && dom.nodeType(dom.previousSibling(first[ID])) === NodeType.Text) first = wrap<Node>(dom.previousSibling(first[ID]))!
@@ -793,17 +811,11 @@ export class Text extends CharacterData {
   }
 }
 getters(Text.prototype, { assignedSlot: null })
+nodeKind(Text, NodeType.Text)
 tag(Text)
 
-export class CDATASection extends Text {
-  override get nodeType(): number {
-    return NodeType.CDataSection
-  }
-
-  override get nodeName(): string {
-    return '#cdata-section'
-  }
-}
+export class CDATASection extends Text {}
+nodeKind(CDATASection, NodeType.CDataSection)
 tag(CDATASection)
 
 export class Comment extends CharacterData {
@@ -811,39 +823,19 @@ export class Comment extends CharacterData {
     if (!nodeConstructing()) constructing(dom.createComment(String(data)))
     super()
   }
-
-  override get nodeType(): number {
-    return NodeType.Comment
-  }
-
-  override get nodeName(): string {
-    return '#comment'
-  }
 }
+nodeKind(Comment, NodeType.Comment)
 tag(Comment)
 
 export class ProcessingInstruction extends CharacterData {
-  override get nodeType(): number {
-    return NodeType.ProcessingInstruction
-  }
-
-  override get nodeName(): string {
-    return this.target
-  }
-
   get target(): string {
     return dom.processingInstructionTarget(this[ID])
   }
 }
+nodeKind(ProcessingInstruction, NodeType.ProcessingInstruction)
 tag(ProcessingInstruction)
 
 export class DocumentType extends Node {
-  override get nodeType(): number {
-    return NodeType.DocumentType
-  }
-  override get nodeName(): string {
-    return this.name
-  }
   get name(): string {
     return dom.documentType(this[ID])[0] ?? ''
   }
@@ -855,6 +847,7 @@ export class DocumentType extends Node {
   }
 }
 mixin(DocumentType, ChildNodeMixin, ['before', 'after', 'replaceWith', 'remove'])
+nodeKind(DocumentType, NodeType.DocumentType)
 tag(DocumentType)
 export interface DocumentType extends ChildNodeMixin {}
 
@@ -864,18 +857,11 @@ export class DocumentFragment extends Node {
     super()
   }
 
-  override get nodeType(): number {
-    return NodeType.DocumentFragment
-  }
-
-  override get nodeName(): string {
-    return '#document-fragment'
-  }
-
   getElementById(id: string): Element | null {
     return elementById(this[ID], String(id))
   }
 }
 mixin(DocumentFragment, ParentNodeMixin)
+nodeKind(DocumentFragment, NodeType.DocumentFragment)
 tag(DocumentFragment)
 export interface DocumentFragment extends ParentNodeMixin {}
