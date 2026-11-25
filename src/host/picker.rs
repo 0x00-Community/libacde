@@ -3,8 +3,8 @@ use std::cell::RefCell;
 use crate::model::{FileFilter, OpenRequest, SaveRequest};
 use crate::runtime::{Dropped, EntryKind, FsError, LentFile, LentRoot, Opened, PickedFolders, Range, Workspace};
 
-use crate::host::binding::{Args, Error, ErrorKind, Later, Value};
-use crate::host::{bind, offload};
+use crate::host::bind;
+use crate::host::binding::{Args, Error, ErrorKind, Later, Runner, Value};
 
 #[derive(Clone)]
 pub struct Picker {
@@ -191,31 +191,17 @@ fn settle(answer: Answer) -> Result<Value, Error> {
 
 type Chosen = Result<Option<(String, LentRoot)>, String>;
 
-pub fn pick_folder(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let owner = bind::arg_string(scope, &args, 0);
-    let title = bind::arg_string(scope, &args, 1);
-    let writable = bind::arg_bool(scope, &args, 2);
-    let platform = crate::host::rt::current().platform();
-    let choose = move || -> Chosen {
-        let Some(path) = platform.choose_folder(&title)? else { return Ok(None) };
-        let label = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
-        let root = LentRoot::open(label, writable, &path).map_err(|error| format!("{path}: {error}"))?;
-        Ok(Some((owner, root)))
-    };
-    offload::run(scope, &mut rv, "acde-picker", choose, lend_chosen);
-}
-
-fn lend_chosen(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, chosen: Chosen) {
+fn lend_chosen(chosen: Chosen) -> Result<Value, Error> {
     let lent = chosen.and_then(|chosen| {
         let Some((owner, root)) = chosen else { return Ok(None) };
         let label = root.label.clone();
         crate::host::web::lend(&owner, root).map(|name| Some((name, label))).map_err(|error| error.message)
     });
-    let picked = lent.map(|lent| match lent {
-        Some((name, label)) => crate::js_object!(scope, {"name" => name, "label" => label}).into(),
-        None => v8::null(scope).into(),
-    });
-    answer(scope, resolver, picked);
+    match lent {
+        Ok(Some((name, label))) => Ok(Value::Object(vec![("name", name.into()), ("label", label.into())])),
+        Ok(None) => Ok(Value::Null),
+        Err(message) => Err(Error::new(ErrorKind::Error, message)),
+    }
 }
 
 struct Files {
@@ -243,62 +229,67 @@ fn opened(paths: Vec<String>, writable: bool) -> Result<Vec<LentFile>, String> {
     paths.iter().map(|path| LentFile::open(path, writable).map_err(|error| format!("{path}: {error}"))).collect()
 }
 
-pub fn pick_files(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let mut given = bind::Args { scope: &mut *scope, args: &args };
-    let (owner, title, multiple, filters) = (given.string(0), given.string(1), given.flag(2).unwrap_or(false), filters(given.json(3)));
-    let request = OpenRequest { title, multiple, directory: false, filters };
-    let platform = crate::host::rt::current().platform();
-    let choose = move || -> ChosenFiles {
-        let Some(paths) = platform.open_files(request)? else { return Ok(None) };
-        Ok(Some(Files { owner, files: opened(paths, false)?, save: false }))
-    };
-    offload::run(scope, &mut rv, "acde-picker", choose, lend_files);
-}
-
-pub fn pick_save(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let mut given = bind::Args { scope: &mut *scope, args: &args };
-    let (owner, title, name, filters) = (given.string(0), given.string(1), given.string(2), filters(given.json(3)));
-    let request = SaveRequest { title, name, filters };
-    let platform = crate::host::rt::current().platform();
-    let choose = move || -> ChosenFiles {
-        let Some(path) = platform.save_file(request)? else { return Ok(None) };
-        Ok(Some(Files { owner, files: opened(vec![path], true)?, save: true }))
-    };
-    offload::run(scope, &mut rv, "acde-picker", choose, lend_files);
-}
-
-fn lend_files(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, chosen: ChosenFiles) {
-    let Ok(Some(Files { owner, files, save })) = chosen else {
-        let picked = chosen.map(|_| v8::null(scope).into());
-        return answer(scope, resolver, picked);
+fn lend_files(chosen: ChosenFiles) -> Result<Value, Error> {
+    let Files { owner, files, save } = match chosen {
+        Ok(Some(files)) => files,
+        Ok(None) => return Ok(Value::Null),
+        Err(message) => return Err(Error::new(ErrorKind::Error, message)),
     };
     let mut lent = Vec::new();
     for file in files {
         let (label, writable) = (file.label.clone(), file.writable);
-        match crate::host::web::lend_file(&owner, file) {
-            Ok(name) => lent.push(crate::js_object!(scope, {"name" => name, "label" => label, "writable" => writable}).into()),
-            Err(error) => return answer(scope, resolver, Err(error.message)),
-        }
+        let name = crate::host::web::lend_file(&owner, file).map_err(|error| Error::new(ErrorKind::Error, error.message))?;
+        lent.push(Value::Object(vec![("name", name.into()), ("label", label.into()), ("writable", writable.into())]));
     }
-    let picked = match save {
-        true => lent.first().copied().unwrap_or_else(|| v8::null(scope).into()),
-        false => {
-            let list = v8::Array::new_with_elements(scope, &lent);
-            crate::js_object!(scope, {"files" => v8::Local::<v8::Value>::from(list)}).into()
-        }
-    };
-    answer(scope, resolver, Ok(picked));
+    Ok(match save {
+        true => lent.into_iter().next().unwrap_or(Value::Null),
+        false => Value::Object(vec![("files", Value::Array(lent))]),
+    })
 }
 
-fn answer(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, picked: Result<v8::Local<v8::Value>, String>) {
-    match picked {
-        Ok(value) => {
-            resolver.resolve(scope, value);
-        }
-        Err(message) => {
-            let text = bind::string(scope, &message);
-            let error = v8::Exception::error(scope, text);
-            resolver.reject(scope, error);
-        }
+fn picked<T: Send + 'static>(choose: impl FnOnce() -> T + Send + 'static, lend: fn(T) -> Result<Value, Error>) -> Result<Value, Error> {
+    Ok(Value::Later(Later::then(Runner::Thread("acde-picker"), move || Ok(choose()), lend)))
+}
+
+crate::host::binding::natives! { pub(crate) PICK:
+    "pickFolder" => fn pick_folder(args) {
+        let owner = args.string(0);
+        let title = args.string(1);
+        let writable = args.bool(2);
+        let platform = crate::host::sys::platform()?;
+        picked(
+            move || -> Chosen {
+                let Some(path) = platform.choose_folder(&title)? else { return Ok(None) };
+                let label = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+                let root = LentRoot::open(label, writable, &path).map_err(|error| format!("{path}: {error}"))?;
+                Ok(Some((owner, root)))
+            },
+            lend_chosen,
+        )
+    }
+    "pickFiles" => fn pick_files(args) {
+        let (owner, title) = (args.text(0).unwrap_or_default(), args.text(1).unwrap_or_default());
+        let (multiple, filters) = (args.flag(2).unwrap_or(false), filters(args.given_json(3)));
+        let request = OpenRequest { title, multiple, directory: false, filters };
+        let platform = crate::host::sys::platform()?;
+        picked(
+            move || -> ChosenFiles {
+                let Some(paths) = platform.open_files(request)? else { return Ok(None) };
+                Ok(Some(Files { owner, files: opened(paths, false)?, save: false }))
+            },
+            lend_files,
+        )
+    }
+    "pickSave" => fn pick_save(args) {
+        let (owner, title, name) = (args.text(0).unwrap_or_default(), args.text(1).unwrap_or_default(), args.text(2).unwrap_or_default());
+        let request = SaveRequest { title, name, filters: filters(args.given_json(3)) };
+        let platform = crate::host::sys::platform()?;
+        picked(
+            move || -> ChosenFiles {
+                let Some(path) = platform.save_file(request)? else { return Ok(None) };
+                Ok(Some(Files { owner, files: opened(vec![path], true)?, save: true }))
+            },
+            lend_files,
+        )
     }
 }

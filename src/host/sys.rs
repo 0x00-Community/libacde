@@ -151,13 +151,9 @@ impl Loader for FileLoader {
 
 fn launcher<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<'s, v8::Object> {
     let obj = object(scope, argv);
-    crate::methods!(scope, obj,
-        "unlendRoot" => crate::host::web::unlend_root,
-        "pickFolder" => crate::host::picker::pick_folder,
-        "pickFiles" => crate::host::picker::pick_files,
-        "pickSave" => crate::host::picker::pick_save,
-        "lendPaths" => crate::host::web::lend_paths,
-    );
+    bind::method(scope, obj, "unlendRoot", crate::host::web::unlend_root);
+    binding::v8::install(scope, obj, crate::host::picker::PICK);
+    bind::method(scope, obj, "lendPaths", crate::host::web::lend_paths);
     #[cfg(unix)]
     bind::method(scope, obj, "adoptLent", crate::host::web::adopt_lent);
     obj
@@ -171,7 +167,6 @@ pub(crate) fn adopt(platform: crate::host::platform::Shared) {
     PLATFORM.with(|p| *p.borrow_mut() = Some(platform));
 }
 
-#[cfg(windows)]
 pub(crate) fn platform() -> Result<crate::host::platform::Shared, Error> {
     PLATFORM.with(|p| p.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, "sys: no platform on this thread"))
 }
