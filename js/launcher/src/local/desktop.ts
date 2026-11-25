@@ -1,6 +1,6 @@
 import { readDirOr, readTextOr, mkdirSync, renameSync, stat, writeFileSync } from '../../../page/src/sys/fs'
 import { xdgHome } from '../../../page/src/sys/os'
-import { dirname, join } from '../../../page/src/sys/path'
+import { dirname, join, pathList } from '../../../page/src/sys/path'
 import { onceSignal, process } from '../../../page/src/sys/process'
 import type { LaunchArgs } from '../args'
 import type { NativeDevTools } from '../dev/devtools'
@@ -18,7 +18,7 @@ export interface LocalDesktopParts extends Pick<LocalHost, 'launcher' | 'service
 export async function localDesktop(args: LaunchArgs, parts: LocalDesktopParts): Promise<number> {
   const files = { readText: (file: string) => readTextOr(file, null), readDir: readDirOr, isFile: (file: string) => stat(file)?.isFile === true }
   const roots = {
-    dev: (process.env['ACDE_PATH'] ?? '').split(':').filter(Boolean),
+    dev: pathList(process.env['ACDE_PATH']),
     system: (process.env['XDG_DATA_DIRS'] || '/usr/local/share:/usr/share').split(':').filter(Boolean),
     user: xdgHome('data'),
   }

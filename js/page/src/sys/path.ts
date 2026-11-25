@@ -57,3 +57,7 @@ export function basename(path: string, ext?: string): string {
   const name = split(path)[1].replace(/\/+$/, '').split('/').pop() ?? ''
   return ext && name.endsWith(ext) && name !== ext ? name.slice(0, -ext.length) : name
 }
+
+export function pathList(value: string | undefined): string[] {
+  return (value ?? '').split(windows() ? ';' : ':').filter(Boolean)
+}

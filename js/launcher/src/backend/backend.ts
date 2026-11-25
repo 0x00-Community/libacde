@@ -4,7 +4,7 @@ import { PageSource } from '../../../page/src/page'
 import { mkdirSync, readDirOr, rmSync, stat } from '../../../page/src/sys/fs'
 import { sys } from '../../../page/src/sys/natives'
 import { ownRuntimeDir, xdgHome } from '../../../page/src/sys/os'
-import { dirname, join } from '../../../page/src/sys/path'
+import { dirname, join, pathList } from '../../../page/src/sys/path'
 import { process, stopGroup } from '../../../page/src/sys/process'
 import type { Found } from '../app/app'
 
@@ -60,9 +60,9 @@ export const BackendPlace = {
   argv(path: string | undefined, preload: string, server: string, prefer?: string): string[] | null {
     const windows = process.platform === 'win32'
     const find = (name: string) => {
-      for (const dir of (path ?? '').split(windows ? ';' : ':')) {
-        const exe = dir && join(dir, windows ? `${name}.exe` : name)
-        if (exe && stat(exe)?.isFile) return exe
+      for (const dir of pathList(path)) {
+        const exe = join(dir, windows ? `${name}.exe` : name)
+        if (stat(exe)?.isFile) return exe
       }
       return null
     }

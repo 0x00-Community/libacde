@@ -3,7 +3,7 @@ import type { WebGrants } from '../../page/src/sys/natives'
 import { sys } from '../../page/src/sys/natives'
 import { readDirOr, readTextOr } from '../../page/src/sys/fs'
 import { xdgHome } from '../../page/src/sys/os'
-import { join } from '../../page/src/sys/path'
+import { join, pathList } from '../../page/src/sys/path'
 import { process } from '../../page/src/sys/process'
 import { AppLookup, DesktopLookup, type Found } from './app/app'
 import type { LaunchArgs } from './args'
@@ -30,7 +30,7 @@ function grantsFor(found: Found): WebGrants {
 export function standalone(args: LaunchArgs): Session {
   if (args.kind === 'lock') return lockPreview(args)
   if (args.kind !== 'app') throw new Error(`${args.kind} needs the session manager (ACDE_MANAGER_FD); without it only app <id|dir> and lock <desktop> run`)
-  const path = (process.env['ACDE_PATH'] ?? '').split(':').filter(Boolean)
+  const path = pathList(process.env['ACDE_PATH'])
   const found = new AppLookup({ readText: (file) => readTextOr(file, null), readDir: readDirOr }).find(args.app, path, sys().cwd())
   const { app } = found
   const grants = grantsFor(found)
@@ -41,7 +41,7 @@ export function standalone(args: LaunchArgs): Session {
 }
 
 function lockPreview(args: LaunchArgs): Session {
-  const path = (process.env['ACDE_PATH'] ?? '').split(':').filter(Boolean)
+  const path = pathList(process.env['ACDE_PATH'])
   const found = new DesktopLookup({ readText: (file) => readTextOr(file, null), readDir: readDirOr }).find(args.app, path, sys().cwd())
   const entry = found.desktop.lock
   if (!entry) throw new Error(`desktop ${found.desktop.id} has no lock page (lock in its package.json)`)
