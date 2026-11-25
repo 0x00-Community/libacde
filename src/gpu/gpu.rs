@@ -503,8 +503,12 @@ impl Gpu {
     }
 
     pub fn frame(self: &Arc<Self>) -> Arc<AtomicBool> {
-        let done = Arc::new(AtomicBool::new(false));
-        FRAMES.with(|f| f.borrow_mut().push_back(Frame { gpu: self.clone(), at: Instant::now(), done: done.clone() }));
+        let (done, now) = (Arc::new(AtomicBool::new(false)), Instant::now());
+        FRAMES.with(|f| {
+            let mut frames = f.borrow_mut();
+            frames.retain(|frame| frame.pending(now));
+            frames.push_back(Frame { gpu: self.clone(), at: now, done: done.clone() });
+        });
         done
     }
 
