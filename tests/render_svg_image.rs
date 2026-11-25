@@ -279,3 +279,32 @@ fn nested_patterns_share_one_budget() {
     assert!(commands < 300_000, "{commands} commands");
     assert!(start.elapsed() < Duration::from_secs(20), "took {:?}", start.elapsed());
 }
+
+fn dark(p: [u8; 4]) -> bool {
+    p[0] < 80 && p[1] < 80 && p[2] < 80
+}
+
+const SPRITE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30"><style>svg>[id]{display:none}svg>[id]:target{display:inline}</style><rect id="a" width="30" height="10"/><circle id="c" cx="15" cy="15" r="14"/></svg>"#;
+
+#[test]
+fn the_url_fragment_is_the_sprite_s_target() {
+    let cdata = SPRITE.replace("<style>", "<style><![CDATA[").replace("</style>", "]]></style>");
+    let page =
+        Page::new("img, div { position: absolute; top: 0; width: 60px; height: 60px } div { background: #f00; mask: var(--m) 0 0 / 100% 100% no-repeat }");
+    let at_left = |i: u32| format!("left: {}px", i * 60);
+    page.element("img", &[("src", &format!("{}#c", data_url(SPRITE))), ("style", &at_left(0))]);
+    page.element("img", &[("src", &format!("{}#a", data_url(SPRITE))), ("style", &at_left(1))]);
+    page.element("img", &[("src", &data_url(SPRITE)), ("style", &at_left(2))]);
+    page.element("div", &[("style", &format!("{}; --m: url(\"{}#c\")", at_left(3), data_url(&cdata)))]);
+    page.element("img", &[("src", &data_url(SQUARE)), ("style", "left: 0; top: 80px")]);
+    let rgba = page.settled(|_, rgba| red(at(rgba, 20, 100)) && dark(at(rgba, 30, 30)) && red(at(rgba, 210, 30)));
+    let look = |i: u32| (at(&rgba, i * 60 + 30, 30), at(&rgba, i * 60 + 3, 3));
+    let (c, k) = look(0);
+    assert!(dark(c) && white(k), "#c: the circle only: center {c:?}, corner {k:?}");
+    let (c, k) = look(1);
+    assert!(white(c) && dark(k), "#a: the top bar only: center {c:?}, corner {k:?}");
+    let (c, k) = look(2);
+    assert!(white(c) && white(k), "no fragment: nothing: center {c:?}, corner {k:?}");
+    let (c, k) = look(3);
+    assert!(red(c) && white(k), "mask #c (CDATA sheet): center {c:?}, corner {k:?}");
+}
