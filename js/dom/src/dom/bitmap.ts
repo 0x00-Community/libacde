@@ -2,7 +2,8 @@ import { Blob } from '../core/blob'
 import { DOMException } from '../core/exception'
 import { tag } from '../core/host'
 import { URL } from '../core/url'
-import { canvasSources, ImageData } from './canvas'
+import { ImageData } from '../core/imagedata'
+import { canvasSources } from './canvas'
 import { createHtml } from './html'
 
 const TOKEN = Symbol('token')

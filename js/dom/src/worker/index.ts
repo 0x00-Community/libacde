@@ -5,6 +5,7 @@ import { defineHandlers, ErrorEvent, EventTarget, fire, MessageEvent, PromiseRej
 import { DOMException } from '../core/exception'
 import { globals, host, illegal, KEY, setReport, tag } from '../core/host'
 import { unserializable } from '../core/clone'
+import { ImageData } from '../core/imagedata'
 import { cloneFailure, MessagePort, transferList } from '../core/message'
 import { fetch, moduleSource, net, Request, Response, route, unreachable } from '../core/net'
 import { EventSource } from '../core/net/eventsource'
@@ -172,7 +173,7 @@ export function installWorkerScope(
     fetch, Headers, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, WebSocket, EventSource,
     ReadableStream, ReadableStreamDefaultReader, ReadableStreamDefaultController, WritableStream, WritableStreamDefaultWriter,
     WritableStreamDefaultController, TransformStream, TransformStreamDefaultController, TextDecoderStream, TextEncoderStream,
-    CompressionStream, DecompressionStream,
+    CompressionStream, DecompressionStream, ImageData,
     postMessage(message: unknown, options?: unknown): void {
       if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present.")
       const transfer = transferList(options)

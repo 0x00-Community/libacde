@@ -5,7 +5,8 @@
 import { DOMException } from '../core/exception'
 import { tag } from '../core/host'
 import { bitmaps, ImageBitmap } from './bitmap'
-import { canvasSources, ImageData } from './canvas'
+import { ImageData } from '../core/imagedata'
+import { canvasSources } from './canvas'
 import { DOMRectReadOnly } from './geometry'
 import { createHtml } from './html'
 

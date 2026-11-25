@@ -288,7 +288,8 @@
     `blob:` / `data:` 的模块脚本照样要 JavaScript MIME 类型.
   - worker 的全局是 `DedicatedWorkerGlobalScope` (`self`、`name`、`location` (`WorkerLocation`)、`navigator` (`WorkerNavigator`, 取页面的
     userAgent、语言、核数)、`postMessage`、`close`、`importScripts`、`onmessage` / `onerror` …), 加核心接口 (定时器、console、URL、编码、
-    `structuredClone`、Blob、事件) 和网络 (`fetch`、XHR、WebSocket、EventSource、流; 应用文件和后端都通, 后端用页面的配置).
+    `structuredClone`、Blob、事件、`ImageData`) 和网络 (`fetch`、XHR、WebSocket、EventSource、流; 应用文件和后端都通, 后端用页面的配置).
+    `ImageData` 在 acde-dom `core/imagedata/` (页面和 worker 共用一份, 连同它的结构化克隆), 所以 jSquash 这类在 worker 里解码图片的库能用, 也能经 `postMessage` 来回传.
   - 消息走 v8 的 ValueSerializer (`Envelope`): `postMessage` 当场序列化, 转移列表先整体检查 (重复、已分离、不可分离如 wasm 内存、不能转移的
     类型都是 `DataCloneError`, 这时什么都不分离), 写完才分离; 转移的 ArrayBuffer 把 backing store 原样交给对方 isolate, 不复制 (发送方的
     isolate 没了也照样能读). 反序列化失败发 `messageerror`.
