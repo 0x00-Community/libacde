@@ -6,7 +6,7 @@ import { observer, type PageErrorKind } from './core/observe'
 import { EventSource } from './core/net/eventsource'
 import { Headers } from './core/net/headers'
 import { fetch, moduleSource, net, Request, Response } from './core/net'
-import { installWorkers, Worker, type WorkersNative } from './core/worker'
+import { installWorkers, Worker, workerFrames, type WorkersNative } from './core/worker'
 import { installIframes, type IframesNative } from './dom/iframe/element'
 import { WebSocket } from './core/net/websocket'
 import { XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload } from './core/net/xhr'
@@ -265,6 +265,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   if (options.audio) globals(global, installAudio(options.audio))
   installCapture(options.capture)
   installWorkers(options.workers)
+  workerFrames.request = () => frames.request()
   globals(global, { Worker })
   installDevice(global, options.device)
   globals(global, { MediaStream, MediaStreamTrack, MediaDeviceInfo, InputDeviceInfo, OverconstrainedError, Permissions, PermissionStatus })
@@ -322,6 +323,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
         deliverScrolls(taken.scrolled)
         animating = deliverCssEvents(taken.animation)
         if (framesPending() && !documentState.hidden && !documentState.suspended && !gpuFrames.behind()) runAnimationFrames(clockNow(), report)
+        if (!documentState.hidden && !documentState.suspended) workerFrames.run(clockNow())
         deliverObservations()
       } catch (error) {
         report(error)
@@ -334,7 +336,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       gpuContexts.present()
       frameVersion = version
       dom.commit()
-      if ((framesPending() && !documentState.hidden && !documentState.suspended) || loading || playing || animating) frames.request()
+      if ((framesWanted() && !documentState.hidden && !documentState.suspended) || loading || playing || animating) frames.request()
     },
     endTask() {
       idbTaskEnded()
@@ -367,12 +369,12 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       if (!visible) input.selects.close()
       documentState.hidden = !visible
       fire(document, new Event('visibilitychange', { bubbles: true }))
-      if (visible && framesPending()) frames.request()
+      if (visible && framesWanted()) frames.request()
     },
     setLifecycle(next) {
       setPace(next)
       documentState.suspended = next !== 'running'
-      if (!documentState.suspended && framesPending()) frames.request()
+      if (!documentState.suspended && framesWanted()) frames.request()
     },
     setActive(active) {
       if (focus.windowActive === active) return
@@ -397,6 +399,10 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
     stats: wrapperStats,
   }
   return installed
+}
+
+function framesWanted(): boolean {
+  return framesPending() || workerFrames.pending()
 }
 
 type Pixels = { width: number; height: number; rgba: Uint8Array }

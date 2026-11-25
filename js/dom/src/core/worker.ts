@@ -11,6 +11,7 @@ export interface WorkersNative {
   load(id: number, url: string, source: string, module: boolean, env: string): void
   post(id: number, message: unknown, transfer: unknown[]): void
   terminate(id: number): void
+  frame(id: number, time: number): void
   onEvent(fn: (id: number, kind: string, payload: unknown) => void): void
 }
 
@@ -30,6 +31,17 @@ const RECEIVE = Symbol('receive')
 const live = new Map<number, Worker>()
 let native: WorkersNative | null = null
 let nextId = 1
+const framing = new Set<number>()
+
+export const workerFrames = {
+  request(): void {},
+  pending: (): boolean => framing.size > 0,
+  run(time: number): void {
+    const ids = [...framing]
+    framing.clear()
+    for (const id of ids) native?.frame(id, time)
+  },
+}
 
 export function installWorkers(workers: WorkersNative | undefined): void {
   native = workers ?? null
@@ -120,6 +132,7 @@ export class Worker extends EventTarget {
   #end(): void {
     this.#terminated = true
     live.delete(this.#id)
+    framing.delete(this.#id)
   }
 
   [RECEIVE](kind: string, payload: unknown): void {
@@ -135,6 +148,9 @@ export class Worker extends EventTarget {
         Object.defineProperty(error, 'stack', { value: `Error: ${message}\n    at ${filename || 'worker'}:${lineno}:${colno}` })
         report(error)
       }
+    } else if (kind === 'animationframe') {
+      framing.add(this.#id)
+      workerFrames.request()
     } else if (kind === 'exit') {
       this.#end()
     }

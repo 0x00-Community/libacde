@@ -8,8 +8,10 @@ import { webglContexts, type WebGLContextBase } from '../../webgl/index'
 import { ATTRIBUTE_CHANGED, setAttribute } from '../element'
 import { createHtml, HTMLElement, register } from '../html'
 import { dom, ID } from '../realm'
-import { offscreen } from '../bitmap'
+import { offscreen, placeholders, type OffscreenCanvas } from '../bitmap'
 import { CanvasContext2d, canvases, SURFACE, type CanvasElement, type Surface } from '../canvas'
+
+const transferred = new WeakSet<object>()
 
 export class HTMLCanvasElement extends HTMLElement {
   get width(): number {
@@ -17,6 +19,7 @@ export class HTMLCanvasElement extends HTMLElement {
     return Number.isNaN(n) || n < 0 ? 300 : n
   }
   set width(value: number) {
+    this.#controlled()
     setAttribute(this, 'width', String(Math.max(0, Math.trunc(Number(value)) || 0)))
   }
 
@@ -25,6 +28,7 @@ export class HTMLCanvasElement extends HTMLElement {
     return Number.isNaN(n) || n < 0 ? 150 : n
   }
   set height(value: number) {
+    this.#controlled()
     setAttribute(this, 'height', String(Math.max(0, Math.trunc(Number(value)) || 0)))
   }
 
@@ -41,6 +45,7 @@ export class HTMLCanvasElement extends HTMLElement {
   }
 
   getContext(type: string, options?: unknown): CanvasContext2d | GPUCanvasContext | WebGLContextBase | null {
+    this.#controlled()
     const kind = String(type)
     const webgl = webglContexts.has(this)
     if (kind === '2d') return gpuContexts.has(this) || webgl ? null : canvases.context(this as unknown as CanvasElement, CanvasContext2d)
@@ -80,8 +85,17 @@ export class HTMLCanvasElement extends HTMLElement {
     host.setTimer(0, () => callback(bytes ? new Blob([bytes], { type: mime }) : null))
   }
 
-  transferControlToOffscreen(): never {
-    throw new DOMException('OffscreenCanvas is not supported', 'NotSupportedError')
+  transferControlToOffscreen(): OffscreenCanvas {
+    this.#controlled()
+    if (canvases.has(this as unknown as CanvasElement) || gpuContexts.has(this) || webglContexts.has(this)) {
+      throw new DOMException('The canvas has a rendering context', 'InvalidStateError')
+    }
+    transferred.add(this)
+    return placeholders.canvas(this.width, this.height, this[ID])
+  }
+
+  #controlled(): void {
+    if (transferred.has(this)) throw new DOMException('The canvas control has been transferred to an OffscreenCanvas', 'InvalidStateError')
   }
 
   captureStream(): never {

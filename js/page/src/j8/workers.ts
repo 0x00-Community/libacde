@@ -17,6 +17,7 @@ export function pageWorkers(n: WorkersNative): WorkersNative {
     load: (id, url, source, module, env) => n.load(id, url, source, module, env),
     post: (id, message, transfer) => n.post(id, StructuredClone.serialize(message), transfer),
     terminate: (id) => n.terminate(id),
+    frame: (id, time) => n.frame(id, time),
     onEvent: (fn) => n.onEvent((id, kind, payload) => fn(id, ...opened(kind, payload))),
   }
 }
@@ -27,5 +28,6 @@ export function workerSide(n: WorkerSideNative): WorkerSideNative {
     onEvent: (fn) => n.onEvent((kind, payload) => fn(...opened(kind, payload))),
     close: () => n.close(),
     error: (message, filename, lineno, colno) => n.error(message, filename, lineno, colno),
+    wantFrame: () => n.wantFrame(),
   }
 }

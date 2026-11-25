@@ -102,6 +102,12 @@
   V8 和 j8 的 Worker 都装), 画布放在本线程的 `render::OffscreenCanvases` 里, 图片来源只有本线程的画布, 文字用起 Worker 时传进来的页面字体
   (blitz `CanvasTextShaper`, 共用页面文档的 `FontContext`). `transferToImageBitmap` 复制一份再清空 (命令 47); `convertToBlob` 经 `toDataURL`.
   没有上下文的 `OffscreenCanvas` 可以转移给 Worker (只带宽高); Worker 里 `createImageBitmap` 还不能解码 `Blob`.
+  `<canvas>.transferControlToOffscreen()` 把画布变成占位 (之后 `getContext`、改宽高都报 `InvalidStateError`), 交出的 `OffscreenCanvas` 带着占位的节点编号;
+  转移到 Worker 后 `offscreen.attach` 把它记在 `OffscreenCanvases` 里. Worker 每个任务结束 (`onTaskEnd`) 先送出命令再 `offscreen.present()`:
+  变过的占位画布交出场景 (`CanvasFrame`), 经起 Worker 时带进来的页面线程 `Post` 回到页面, `Dom::canvas_frame` 按占位的大小缩放后设成它的图
+  (和 `canvas_image` 一样记进 `gpu_canvases`, 页面 `drawImage` 这个 `<canvas>` 拿到的就是这一帧). Worker 的 `requestAnimationFrame` 跟页面出帧:
+  Worker 要帧时报 `animationframe`, 页面下一帧 (页面隐藏或挂起时不发) 用 `workers.frame(id, time)` 发 `frame` 事件, Worker 跑回调.
+  页面线程自己用这个 `OffscreenCanvas` 画时还不会显示到占位上.
 - 选项 `default_lang` (默认 zh-Hans)、`dark` (事后用 `set_dark` 改, 都只改
   viewport, 媒体查询和 `matchMedia` 跟着变). 页面能用的偏好类媒体查询: `prefers-color-scheme` (`dark` / `set_dark`)、`prefers-reduced-transparency`
   (`set_glass` 的减少透明度, 见 `docs/agents/dev/build-run.md` 的玻璃通透度)、`prefers-reduced-motion` (acss 现在恒为 `no-preference`, 还没接系统的值). 系统颜色 `AccentColor` / `AccentColorText` 跟 `set_accent` (`Option<[u8; 3]>`, 见 `docs/agents/dev/build-run.md` 的强调色). `semantics(root, limit, offscreen, invisible)`: offscreen 时不按可见范围剪, invisible 见 `docs/agents/web/inspect.md`「看和操作桌面」. `<iframe>` 不由 blitz 加载

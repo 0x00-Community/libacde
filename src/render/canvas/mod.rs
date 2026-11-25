@@ -12,7 +12,7 @@ mod commands;
 mod offscreen;
 mod path;
 
-pub use offscreen::OffscreenCanvases;
+pub use offscreen::{CanvasFrame, OffscreenCanvases};
 
 const MAX_COMMANDS: usize = 20_000;
 pub(crate) const MAX_AREA: u64 = 1 << 28;

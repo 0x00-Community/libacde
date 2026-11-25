@@ -70,7 +70,7 @@ struct Start {
     events: Callback,
     done: Post,
     resources: Vec<crate::render::Resource>,
-    fonts: Option<crate::host::dom::offscreen::Fonts>,
+    offscreen: crate::host::dom::offscreen::Parent,
     backend: crate::host::backend::Config,
     threads: Option<Arc<crate::host::web::Threads>>,
     heap: Option<Arc<AtomicUsize>>,
@@ -114,7 +114,7 @@ fn arg<'s>(args: &[JsValue<'s>], i: usize) -> JsValue<'s> {
 
 fn post_in<'s>(a: &mut Scope<'s, '_>, _: JsValue<'s>, args: &[JsValue<'s>]) -> Result<JsValue<'s>, JsError> {
     let id = a.to_number(arg(args, 0))?;
-    let mailbox = PAGE.with(|p| p.borrow().workers.get(&(id as u32)).map(|entry| entry.mailbox.clone()));
+    let mailbox = mailbox_of(id as u32);
     let Some(mailbox) = mailbox else { return Ok(JsValue::Undefined) };
     let message = seal(a, arg(args, 1), arg(args, 2))?;
     Inbox::deliver(&mailbox, vec![Value::from("message"), Value::from(message)]);
@@ -167,7 +167,7 @@ fn start_waiting() {
             events,
             done: super::tasks::post(),
             resources: crate::host::dom::resources(),
-            fonts: crate::host::dom::offscreen::fonts(),
+            offscreen: crate::host::dom::offscreen::parent(super::tasks::post),
             backend: crate::host::backend::config(),
             threads: super::spawn::threads(),
             heap: PAGE.with(|p| p.borrow().heap.clone()),
@@ -188,8 +188,12 @@ fn finished(id: u32) {
     start_waiting();
 }
 
+fn mailbox_of(id: u32) -> Option<Mailbox> {
+    PAGE.with(|p| p.borrow().workers.get(&id).map(|entry| entry.mailbox.clone()))
+}
+
 fn load(id: u32, url: String, source: String, module: bool, env: String) {
-    let Some(mailbox) = PAGE.with(|p| p.borrow().workers.get(&id).map(|entry| entry.mailbox.clone())) else { return };
+    let Some(mailbox) = mailbox_of(id) else { return };
     let payload = Value::Object(vec![("url", url.into()), ("source", source.into()), ("module", module.into()), ("env", env.into())]);
     Inbox::deliver(&mailbox, vec![Value::from("load"), payload]);
 }
@@ -226,6 +230,13 @@ crate::host::binding::natives! { PAGE_SIDE:
         load(args.u32(0), args.string(1), args.string(2), args.bool(3), args.string(4));
         Ok(Value::Undefined)
     }
+    "frame" => fn frame_native(args) {
+        let (id, time) = (args.u32(0), args.f64(1));
+        if let Some(mailbox) = mailbox_of(id) {
+            Inbox::deliver(&mailbox, vec![Value::from("frame"), Value::from(time)]);
+        }
+        Ok(Value::Undefined)
+    }
     "terminate" => fn terminate_native(args) {
         terminate(args.u32(0));
         Ok(Value::Undefined)
@@ -249,6 +260,12 @@ crate::host::binding::natives! { WORKER_SIDE:
         if let Some((stop, mailbox)) = INSIDE.with(|i| i.borrow().as_ref().map(|i| (i.stop.clone(), i.mailbox.clone()))) {
             stop.stopping.store(true, Ordering::SeqCst);
             Inbox::close(&mailbox);
+        }
+        Ok(Value::Undefined)
+    }
+    "wantFrame" => fn want_frame(args) {
+        if let Some((id, events)) = INSIDE.with(|i| i.borrow().as_ref().map(|i| (i.id, i.events.clone()))) {
+            events.call(vec![Value::from(id), Value::from("animationframe"), Value::Undefined]);
         }
         Ok(Value::Undefined)
     }
@@ -320,7 +337,7 @@ impl Start {
     }
 
     fn work(self) -> Result<(), String> {
-        let Start { id, name, mailbox, stop, events, done: _, resources, fonts, backend, threads: _, heap } = self;
+        let Start { id, name, mailbox, stop, events, done: _, resources, offscreen, backend, threads: _, heap } = self;
         if stop.stopping() {
             return Ok(());
         }
@@ -346,7 +363,7 @@ impl Start {
                 super::modules::adopt(sources);
                 crate::host::dom::adopt_resources(resources);
                 crate::host::backend::adopt(backend);
-                crate::host::dom::offscreen::adopt(fonts);
+                crate::host::dom::offscreen::adopt(offscreen);
                 install_table(a, "backend", crate::host::backend::BACKEND);
                 install_table(a, "offscreen", crate::host::dom::offscreen::OFFSCREEN_CANVAS);
                 install_object(a, "worker", WORKER_SIDE, post_out);

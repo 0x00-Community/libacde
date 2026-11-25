@@ -422,6 +422,14 @@ impl Dom {
         })
     }
 
+    pub(crate) fn canvas_frame(&self, frame: crate::render::CanvasFrame) -> Result<()> {
+        let id = frame.placeholder;
+        self.write_paint(id, |e| {
+            e.n(id)?;
+            e.tree().canvas_frame(frame).map_err(|err| fail("InvalidStateError", err))
+        })
+    }
+
     pub fn video_image(&self, id: u32, image: Option<peniko::ImageData>) -> Result<()> {
         self.touched();
         self.shared.script_call(&self.wake, |engine| {

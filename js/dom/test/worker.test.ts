@@ -11,6 +11,7 @@ function fakeWorkers() {
     load: record('load'),
     post: record('post'),
     terminate: record('terminate'),
+    frame: record('frame'),
     onEvent(fn: typeof emit) {
       emit = fn
     },
@@ -87,5 +88,28 @@ test('Worker: terminate ends it once, drops what comes after, and a script that 
   assert.deepEqual(workers.named('terminate'), [[a], [b]], 'the worker whose script failed is let go too')
   assert.deepEqual(workers.named('post'), [])
   assert.deepEqual(workers.named('load').map((c) => c[0]), [], 'neither ever got a script')
+  w.close()
+})
+
+test('Worker: a worker asking for an animation frame gets the page frames, none while the page is hidden', async () => {
+  const workers = fakeWorkers()
+  const w = createWeb({ workers: workers.native as never })
+  w.run(`globalThis.worker = new Worker('${SCRIPT}')`)
+  const [[id]] = workers.named('spawn') as [[number]]
+  workers.emit(id, 'animationframe')
+  w.internals.frame(16)
+  const framed = () => workers.named('frame').map((c) => c[0])
+  assert.deepEqual(framed(), [id])
+  w.internals.frame(32)
+  assert.deepEqual(framed(), [id], 'one frame for each request')
+  workers.emit(id, 'animationframe')
+  w.internals.setVisible(false)
+  w.internals.frame(48)
+  assert.deepEqual(framed(), [id], 'no frame while hidden')
+  const asked = w.host.frameRequests
+  w.internals.setVisible(true)
+  assert.ok(w.host.frameRequests > asked, 'showing the page asks for a frame for the waiting worker')
+  w.internals.frame(64)
+  assert.deepEqual(framed(), [id, id], 'the waiting worker gets the first frame once shown')
   w.close()
 })

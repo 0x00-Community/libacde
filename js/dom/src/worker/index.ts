@@ -3,7 +3,7 @@ import { installCore } from '../core'
 import { installBackendTransport, type BackendTransport } from '../core/backend'
 import { defineHandlers, type ErrorEvent, EventTarget, fire, MessageEvent, PromiseRejectionEvent, uncaughtError } from '../core/event'
 import { DOMException } from '../core/exception'
-import { globals, host, illegal, KEY, setReport, tag } from '../core/host'
+import { globals, host, illegal, KEY, report, setReport, tag } from '../core/host'
 import { unserializable } from '../core/clone'
 import { ImageData } from '../core/imagedata'
 import { cloneFailure, MessagePort, transferList, transferring } from '../core/message'
@@ -28,7 +28,7 @@ import {
 } from '../core/streams'
 import { objectUrlOrigin, URL } from '../core/url'
 import { createImageBitmap, ImageBitmap, OffscreenCanvas, useOffscreenNative, type OffscreenNative } from '../dom/bitmap'
-import { CanvasGradient, CanvasPattern, OffscreenContext2d, Path2D, TextMetrics } from '../dom/canvas'
+import { CanvasGradient, canvases, CanvasPattern, OffscreenContext2d, Path2D, TextMetrics } from '../dom/canvas'
 import { DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, DOMQuad, DOMRect, DOMRectReadOnly } from '../dom/geometry'
 import type { WorkerEnv } from '../core/worker'
 
@@ -39,6 +39,37 @@ export interface WorkerSideNative {
   onEvent(fn: (kind: string, payload: unknown) => void): void
   close(): void
   error(message: string, filename: string, lineno: number, colno: number): void
+  wantFrame(): void
+}
+
+function animationFrames(want: () => void) {
+  let next = 1
+  let pending = new Map<number, (time: number) => void>()
+  return {
+    request(callback: unknown): number {
+      if (typeof callback !== 'function') {
+        const what = "Failed to execute 'requestAnimationFrame' on 'DedicatedWorkerGlobalScope'"
+        throw new TypeError(`${what}: The callback provided as parameter 1 is not a function.`)
+      }
+      if (pending.size === 0) want()
+      pending.set(next, callback as (time: number) => void)
+      return next++
+    },
+    cancel(id: number): void {
+      pending.delete(id)
+    },
+    run(time: number): void {
+      const batch = pending
+      pending = new Map()
+      for (const callback of batch.values()) {
+        try {
+          callback(time)
+        } catch (error) {
+          report(error)
+        }
+      }
+    },
+  }
 }
 
 const ENV = Symbol('env')
@@ -149,13 +180,18 @@ export interface WorkerScope {
 
 export function installWorkerScope(
   global: typeof globalThis,
-  hostNative: HostNative,
+  hostNative: HostNative & { onTaskEnd?(fn: () => void): void },
   worker: WorkerSideNative,
   backend: Omit<BackendTransport, 'port'> | undefined,
   offscreen: OffscreenNative,
 ): WorkerScope {
   installCore(global, hostNative)
   useOffscreenNative(offscreen)
+  hostNative.onTaskEnd?.(() => {
+    canvases.flush()
+    offscreen.present()
+  })
+  const frames = animationFrames(() => worker.wantFrame())
   Object.setPrototypeOf(global, DedicatedWorkerGlobalScope.prototype)
   let env: ScopeEnv | null = null
   let workerLocation: WorkerLocation | null = null
@@ -178,6 +214,8 @@ export function installWorkerScope(
     CompressionStream, DecompressionStream, ImageData,
     OffscreenCanvas, OffscreenCanvasRenderingContext2D: OffscreenContext2d, ImageBitmap, createImageBitmap, CanvasGradient, CanvasPattern, Path2D, TextMetrics,
     DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, DOMQuad, DOMRect, DOMRectReadOnly,
+    requestAnimationFrame: (callback: unknown) => frames.request(callback),
+    cancelAnimationFrame: (id: number) => frames.cancel(id),
     postMessage(message: unknown, options?: unknown): void {
       if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present.")
       const transfer = transferList(options)
@@ -247,6 +285,7 @@ export function installWorkerScope(
     if (closing) return
     if (kind === 'message') fire(global as unknown as EventTarget, new MessageEvent('message', { data: payload }))
     else if (kind === 'messageerror') fire(global as unknown as EventTarget, new MessageEvent('messageerror'))
+    else if (kind === 'frame') frames.run(payload as number)
   }
   worker.onEvent((kind, payload) => {
     if (kind === 'load') {

@@ -13,6 +13,7 @@ const TOKEN = Symbol('token')
 
 export interface OwnSurface extends Surface {
   resize(width: number, height: number): void
+  attach?(placeholder: number): void
 }
 
 export const offscreen = {
@@ -24,9 +25,15 @@ export const offscreen = {
   },
 }
 
+export const placeholders = {} as {
+  canvas(width: number, height: number, placeholder: number): OffscreenCanvas
+}
+
 export interface OffscreenNative extends CanvasNative {
   resize(id: number, width: number, height: number): void
   release(id: number): void
+  attach(id: number, placeholder: number): void
+  present(): void
   parseColor(text: string): ArrayLike<number> | null
   canvasLimits(): ArrayLike<number>
 }
@@ -39,7 +46,7 @@ export function useOffscreenNative(native: OffscreenNative): void {
   offscreen.surface = (width, height) => {
     const id = next++
     native.resize(id, width, height)
-    const surface = { id, native, resize: (w: number, h: number) => native.resize(id, w, h) }
+    const surface = { id, native, resize: (w: number, h: number) => native.resize(id, w, h), attach: (placeholder: number) => native.attach(id, placeholder) }
     released.register(surface, id)
     return surface
   }
@@ -58,6 +65,7 @@ export class OffscreenCanvas extends EventTarget {
   #height: number
   #surface: OwnSurface | null
   #context: OffscreenContext2d | null = null
+  #placeholder: number | null = null
 
   constructor(width: number, height: number) {
     super()
@@ -126,9 +134,18 @@ export class OffscreenCanvas extends EventTarget {
   static {
     const write = (canvas: OffscreenCanvas): unknown[] => {
       if (!inTransfer(canvas)) throw new DOMException('An OffscreenCanvas could not be cloned because it was not transferred.', 'DataCloneError')
-      return [canvas.#width, canvas.#height]
+      return [canvas.#width, canvas.#height, canvas.#placeholder]
     }
-    serializable(OffscreenCanvas, 'OffscreenCanvas', write, ([width, height]) => new OffscreenCanvas(width as number, height as number))
+    const linked = (width: number, height: number, placeholder: number | null): OffscreenCanvas => {
+      const canvas = new OffscreenCanvas(width, height)
+      canvas.#placeholder = placeholder
+      if (placeholder !== null) canvas.#surface!.attach?.(placeholder)
+      return canvas
+    }
+    const revive = ([width, height, placeholder]: readonly unknown[]): OffscreenCanvas =>
+      linked(width as number, height as number, placeholder as number | null)
+    serializable(OffscreenCanvas, 'OffscreenCanvas', write, revive)
+    placeholders.canvas = linked
     transferable(OffscreenCanvas, {
       check(canvas) {
         if (!canvas.#surface) throw new DOMException('An OffscreenCanvas could not be transferred because it was detached.', 'DataCloneError')

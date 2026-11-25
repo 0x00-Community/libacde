@@ -26,7 +26,7 @@ pub use blitz_dom;
 pub use blitz_paint;
 pub use canvas::encode_png;
 pub(crate) use canvas::limits as canvas_limits;
-pub(crate) use canvas::{OffscreenCanvases, Spacing};
+pub(crate) use canvas::{CanvasFrame, OffscreenCanvases, Spacing};
 pub use capture::Capture;
 pub use commands::Commands;
 pub(crate) use damage::draw_bounds;

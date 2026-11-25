@@ -1,39 +1,58 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use blitz_dom::{CanvasTextShaper, FontContext};
 
 use super::{Canvas, Env, Font, Shaper, Source, Spacing, TextLayout};
+use crate::gpu::Scene;
 use crate::render::TextMetrics;
 use crate::render::error::{Error, Result};
 
 pub struct OffscreenCanvases {
-    fonts: Arc<Mutex<FontContext>>,
     shaper: CanvasTextShaper,
     canvases: HashMap<u32, Canvas>,
+    placeholders: HashMap<u32, u32>,
+    changed: HashSet<u32>,
+}
+
+pub struct CanvasFrame {
+    pub placeholder: u32,
+    pub picture: Arc<Scene>,
+    pub size: (f64, f64),
 }
 
 impl OffscreenCanvases {
     pub fn new(fonts: Arc<Mutex<FontContext>>) -> Self {
-        Self { shaper: CanvasTextShaper::new(fonts.clone()), fonts, canvases: HashMap::new() }
-    }
-
-    pub fn fonts(&self) -> Arc<Mutex<FontContext>> {
-        self.fonts.clone()
+        Self { shaper: CanvasTextShaper::new(fonts), canvases: HashMap::new(), placeholders: HashMap::new(), changed: HashSet::new() }
     }
 
     pub fn resize(&mut self, id: u32, width: u32, height: u32) {
         self.canvases.insert(id, Canvas::new((width.into(), height.into())));
+        self.changed.insert(id);
     }
 
     pub fn release(&mut self, id: u32) {
         self.canvases.remove(&id);
+        self.placeholders.remove(&id);
+        self.changed.remove(&id);
+    }
+
+    pub fn attach(&mut self, id: u32, placeholder: u32) {
+        self.placeholders.insert(id, placeholder);
+        self.changed.insert(id);
+    }
+
+    pub fn frames(&mut self) -> Vec<CanvasFrame> {
+        let changed = std::mem::take(&mut self.changed);
+        let shown = changed.into_iter().filter_map(|id| Some((*self.placeholders.get(&id)?, self.canvases.get(&id)?)));
+        shown.map(|(placeholder, canvas)| CanvasFrame { placeholder, picture: canvas.picture(), size: canvas.size() }).collect()
     }
 
     pub fn run(&mut self, id: u32, ops: &[u8]) -> Result<()> {
         let mut canvas = self.canvases.remove(&id).ok_or_else(|| Self::unknown(id))?;
         let result = canvas.run(&mut Lookup { shaper: &mut self.shaper, canvases: &self.canvases }, ops);
         self.canvases.insert(id, canvas);
+        self.changed.insert(id);
         result
     }
 

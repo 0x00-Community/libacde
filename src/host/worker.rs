@@ -197,6 +197,7 @@ pub fn install<'s>(scope: &mut v8::PinScope<'s, '_>, natives: v8::Local<'s, v8::
         "load" => load,
         "post" => post,
         "terminate" => terminate,
+        "frame" => frame,
         "onEvent" => on_event,
     );
     bind::set(scope, natives, "workers", workers.into());
@@ -264,7 +265,7 @@ fn start_waiting() {
             heap: heap_budget(),
             threads: crate::host::web::worker_threads(),
             resources: crate::host::dom::resources(),
-            fonts: crate::host::dom::offscreen::fonts(),
+            offscreen: crate::host::dom::offscreen::parent(crate::host::binding::v8::post_here),
             backend: crate::host::backend::config(),
             platform: rt::current().platform(),
         };
@@ -298,6 +299,14 @@ fn post(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::Re
     _ = tx.send(Msg::Task(Box::new(move |scope| inside(scope, Event::Message(letter)))));
 }
 
+fn frame(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
+    let id = bind::arg_u32(scope, &args, 0);
+    let time = bind::arg_f64(scope, &args, 1);
+    with_entry(id, |entry| {
+        _ = entry.tx.send(Msg::Task(Box::new(move |scope| inside(scope, Event::Frame(time)))));
+    });
+}
+
 fn terminate(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
     let id = bind::arg_u32(scope, &args, 0);
     let entry = PAGE.with(|p| {
@@ -322,6 +331,7 @@ fn finished(id: u32) {
 enum Report {
     Message(Letter),
     Error { message: String, filename: String, line: u32, column: u32 },
+    WantsFrame,
     Exit,
 }
 
@@ -351,6 +361,7 @@ fn outside(scope: &mut v8::PinScope, id: u32, report: Report) {
             ];
             ("error", bind::object(scope, &fields).into())
         }
+        Report::WantsFrame => ("animationframe", v8::undefined(scope).into()),
         Report::Exit => ("exit", v8::undefined(scope).into()),
     };
     let kind = bind::string(scope, kind).into();
@@ -368,7 +379,7 @@ struct Start {
     heap: Option<Arc<AtomicUsize>>,
     threads: Option<Arc<crate::host::web::Threads>>,
     resources: Vec<crate::render::Resource>,
-    fonts: Option<crate::host::dom::offscreen::Fonts>,
+    offscreen: crate::host::dom::offscreen::Parent,
     backend: crate::host::backend::Config,
     platform: crate::host::platform::Shared,
 }
@@ -376,6 +387,7 @@ struct Start {
 enum Event {
     Load { url: String, source: String, module: bool, env: String },
     Message(Letter),
+    Frame(f64),
 }
 
 struct Inside {
@@ -406,7 +418,7 @@ impl Start {
     }
 
     fn work(self) {
-        let Start { id, name, page, tx, rx, stop, in_flight, heap, threads: _, resources, fonts, backend, platform } = self;
+        let Start { id, name, page, tx, rx, stop, in_flight, heap, threads: _, resources, offscreen, backend, platform } = self;
         if stop.stopping.load(Ordering::SeqCst) {
             return;
         }
@@ -439,7 +451,7 @@ impl Start {
         };
         crate::host::modules::set_loader(std::rc::Rc::new(crate::host::dom::WebLoader));
         crate::host::dom::adopt_resources(resources);
-        crate::host::dom::offscreen::adopt(fonts);
+        crate::host::dom::offscreen::adopt(offscreen);
         SELF.with(|s| *s.borrow_mut() = Some(Inside { id, page: page.clone(), stopping: stop.stopping.clone(), in_flight, on_event: None, early: Vec::new() }));
         runtime.task(|scope| {
             let natives = v8::Object::new(scope);
@@ -452,6 +464,7 @@ impl Start {
                 "onEvent" => on_inside_event,
                 "close" => close,
                 "error" => error_out,
+                "wantFrame" => want_frame,
             );
             bind::set(scope, natives, "worker", worker.into());
             let offscreen = v8::Object::new(scope);
@@ -513,6 +526,7 @@ fn dispatch(scope: &mut v8::PinScope, callback: &v8::Global<v8::Function>, event
             Some(value) => ("message", value),
             None => ("messageerror", v8::undefined(scope).into()),
         },
+        Event::Frame(time) => ("frame", v8::Number::new(scope, time).into()),
     };
     let kind = bind::string(scope, kind).into();
     bind::call(scope, callback, &[kind, payload]);
@@ -549,6 +563,11 @@ fn error_out(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v
         column: bind::arg_u32(scope, &args, 3),
     };
     _ = page.send(Msg::Task(Box::new(move |scope| outside(scope, id, report))));
+}
+
+fn want_frame(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
+    let Some((id, page)) = SELF.with(|s| s.borrow().as_ref().map(|i| (i.id, i.page.clone()))) else { return };
+    _ = page.send(Msg::Task(Box::new(move |scope| outside(scope, id, Report::WantsFrame))));
 }
 
 fn close(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, _: v8::ReturnValue) {

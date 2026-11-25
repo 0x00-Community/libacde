@@ -103,8 +103,7 @@ impl Args for V8Args<'_, '_, '_> {
     }
 
     fn post(&mut self) -> Post {
-        let tx = rt::current().sender();
-        Post::new(move |job| tx.send(Msg::Task(Box::new(move |_| job()))).is_ok())
+        post_here()
     }
 
     fn hold(&mut self) -> Hold {
@@ -375,4 +374,9 @@ pub(crate) fn install(scope: &mut v8::PinScope, target: v8::Local<v8::Object>, t
         let data = v8::Integer::new_from_unsigned(scope, (id << 16) | index as u32);
         bind::method_with(scope, target, name, call, Some(data.into()));
     }
+}
+
+pub(crate) fn post_here() -> Post {
+    let tx = rt::current().sender();
+    Post::new(move |job| tx.send(Msg::Task(Box::new(move |_| job()))).is_ok())
 }

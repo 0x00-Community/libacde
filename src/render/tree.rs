@@ -217,9 +217,27 @@ impl Tree<'_> {
         let mut picture = crate::gpu::Scene::new();
         let brush = peniko::ImageBrush { image, sampler: peniko::ImageSampler::default() };
         picture.fill(peniko::Fill::NonZero, kurbo::Affine::IDENTITY, &crate::gpu::Paint::Image(brush), Some(fit), &kurbo::Rect::new(0.0, 0.0, width, height));
+        self.show_canvas(id, node, picture);
+        Ok(())
+    }
+
+    pub(crate) fn canvas_frame(&mut self, frame: crate::render::CanvasFrame) -> Result<()> {
+        use crate::gpu::PaintScene;
+        let node = self.canvas_node(frame.placeholder)?;
+        self.ids.canvases.remove(&frame.placeholder);
+        let (width, height) = crate::render::canvas::Canvas::size_of(self.m.doc, node);
+        let (w, h) = frame.size;
+        let mut picture = crate::gpu::Scene::new();
+        if w > 0.0 && h > 0.0 {
+            picture.append_scene((*frame.picture).clone(), kurbo::Affine::scale_non_uniform(width / w, height / h));
+        }
+        self.show_canvas(frame.placeholder, node, picture);
+        Ok(())
+    }
+
+    fn show_canvas(&mut self, id: u32, node: NodeId, picture: crate::gpu::Scene) {
         self.ids.gpu_canvases.insert(id);
         self.m.doc.set_canvas_picture(node, Some(std::sync::Arc::new(picture)));
-        Ok(())
     }
 
     pub(crate) fn video_image(&mut self, id: u32, image: Option<peniko::ImageData>) -> Result<bool> {

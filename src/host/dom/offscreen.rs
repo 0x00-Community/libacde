@@ -3,22 +3,46 @@ use std::sync::{Arc, Mutex};
 
 use blitz_dom::FontContext;
 
-use crate::host::binding::{Error, ErrorKind, Floats, Value};
-use crate::render::{OffscreenCanvases, Spacing};
+use crate::host::binding::{Error, ErrorKind, Floats, Post, Value};
+use crate::render::{CanvasFrame, OffscreenCanvases, Spacing};
+
+struct Thread {
+    canvases: OffscreenCanvases,
+    parent: Parent,
+}
 
 thread_local! {
-    static OFFSCREEN: RefCell<Option<OffscreenCanvases>> = const { RefCell::new(None) };
+    static OFFSCREEN: RefCell<Option<Thread>> = const { RefCell::new(None) };
 }
 
 pub type Fonts = Arc<Mutex<FontContext>>;
 
-pub fn fonts() -> Option<Fonts> {
-    crate::host::dom::with_dom(|dom| dom.font_context()).flatten().or_else(|| OFFSCREEN.with(|o| o.borrow().as_ref().map(OffscreenCanvases::fonts)))
+#[derive(Clone, Default)]
+pub struct Parent {
+    fonts: Option<Fonts>,
+    page: Option<Post>,
 }
 
-pub fn adopt(fonts: Option<Fonts>) {
-    let fonts = fonts.unwrap_or_else(|| Arc::new(Mutex::new(blitz_dom::system_font_ctx())));
-    OFFSCREEN.with(|o| *o.borrow_mut() = Some(OffscreenCanvases::new(fonts)));
+pub fn parent(here: impl FnOnce() -> Post) -> Parent {
+    match crate::host::dom::with_dom(|dom| dom.font_context()) {
+        Some(fonts) => Parent { fonts, page: Some(here()) },
+        None => OFFSCREEN.with(|o| o.borrow().as_ref().map(|t| t.parent.clone())).unwrap_or_default(),
+    }
+}
+
+pub fn adopt(parent: Parent) {
+    let fonts = parent.fonts.clone().unwrap_or_else(|| Arc::new(Mutex::new(blitz_dom::system_font_ctx())));
+    OFFSCREEN.with(|o| *o.borrow_mut() = Some(Thread { canvases: OffscreenCanvases::new(fonts), parent }));
+}
+
+fn show(frames: Vec<CanvasFrame>) {
+    crate::host::dom::with_dom(|dom| {
+        for frame in frames {
+            if let Err(e) = dom.canvas_frame(frame) {
+                log::warn!("offscreen canvas: {e}");
+            }
+        }
+    });
 }
 
 pub fn clear() {
@@ -27,7 +51,7 @@ pub fn clear() {
 
 fn with<T: Into<Value>>(f: impl FnOnce(&mut OffscreenCanvases) -> crate::render::Result<T>) -> Result<Value, Error> {
     OFFSCREEN.with(|o| match o.borrow_mut().as_mut() {
-        Some(offscreen) => f(offscreen).map(Into::into).map_err(Into::into),
+        Some(thread) => f(&mut thread.canvases).map(Into::into).map_err(Into::into),
         None => Err(Error::new(ErrorKind::Error, "InvalidStateError: no offscreen canvases on this thread")),
     })
 }
@@ -42,6 +66,21 @@ crate::host::binding::natives! { pub(crate) OFFSCREEN_CANVAS:
         Ok(blitz_dom::acss::parse_color(&text).map(|c| Floats(c.to_vec())).into())
     }
     "canvasLimits" => fn canvas_limits(args) { Ok(super::natives::canvas_limits_floats().into()) }
+    "attach" => fn attach(args) {
+        let (id, placeholder) = (args.u32(0), args.u32(1));
+        with(|o| Ok(o.attach(id, placeholder)))
+    }
+    "present" => fn present(args) {
+        OFFSCREEN.with(|o| {
+            let mut o = o.borrow_mut();
+            let Some(Thread { canvases, parent: Parent { page: Some(page), .. } }) = o.as_mut() else { return };
+            let frames = canvases.frames();
+            if !frames.is_empty() {
+                page.post(move || show(frames));
+            }
+        });
+        Ok(Value::Undefined)
+    }
     "release" => fn release(args) { let id = args.u32(0); with(|o| Ok(o.release(id))) }
     "canvas" => fn canvas(args) {
         let (id, ops) = (args.u32(0), args.bytes(1).unwrap_or_default());
