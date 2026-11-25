@@ -207,6 +207,44 @@ fn a_noscript_outside_the_html_namespace_is_displayed() {
     assert!(rect(&doc, "after").y > 0.0, "the UA rule hides only the HTML <noscript>, as browsers do");
 }
 
+const TABLE_PARTS: &str = "<!doctype html><style>body { margin: 0; font: 16px/20px monospace; }</style>";
+
+#[test]
+fn a_table_cell_outside_a_table_is_as_wide_as_its_text_in_a_zero_width_box() {
+    let doc = page(&format!(
+        "{TABLE_PARTS}<span id='text' style='white-space: nowrap'>Hello world</span>
+         <div style='width: 0'><div id='cell' style='display: table-cell; white-space: nowrap'>Hello world</div></div>"
+    ));
+    let (cell, text) = (rect(&doc, "cell"), rect(&doc, "text"));
+    let shrunk = cell.width > 0.0 && near(cell.width, text.width);
+    assert!(shrunk, "an anonymous table shrinks to its cell's text, as browsers do: {} vs {}", cell.width, text.width);
+}
+
+#[test]
+fn table_parts_outside_a_table_share_one_anonymous_table() {
+    let doc = page(&format!(
+        "{TABLE_PARTS}<div><span id='a' style='display: table-cell'>a</span> <span id='b' style='display: table-cell'>b</span></div>
+         <div><div style='display: table-row'><div id='c' style='display: table-cell'>c</div><div id='d' style='display: table-cell'>d</div></div></div>"
+    ));
+    let [a, b, c, d] = ["a", "b", "c", "d"].map(|id| rect(&doc, id));
+    assert!(near(a.y, b.y) && b.x > a.x, "consecutive cells are one row of one table");
+    assert!(near(c.y, d.y) && d.x > c.x, "a row outside a table is wrapped in a table too");
+}
+
+#[test]
+fn a_mermaid_label_in_a_foreign_object_is_as_wide_as_its_text() {
+    let doc = page(&format!(
+        "{TABLE_PARTS}<span id='text' style='white-space: nowrap'>Start here</span>
+         <svg width='300' height='100'><foreignObject width='0' height='0'>
+         <div xmlns='http://www.w3.org/1999/xhtml' id='label'
+         style='display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center'>
+         <span>Start here</span></div></foreignObject></svg>"
+    ));
+    let (label, text) = (rect(&doc, "label"), rect(&doc, "text"));
+    let rounded_up = label.width >= text.width && label.width < text.width + 1.0;
+    assert!(rounded_up, "Mermaid sizes its nodes by this width, whole pixels inside the SVG: {} vs {}", label.width, text.width);
+}
+
 #[test]
 fn element_from_point_follows_the_viewport_scroll() {
     let doc = page(
