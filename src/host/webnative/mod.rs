@@ -81,9 +81,8 @@ fn traced(events: &[Event]) {
     }
 }
 
-pub fn event_object<'s>(scope: &mut v8::PinScope<'s, '_>, event: Event) -> v8::Local<'s, v8::Object> {
-    let value = crate::host::binding::v8::to_v8(scope, crate::host::binding::Value::Object(surface::event_value(event)));
-    v8::Local::<v8::Object>::try_from(value).unwrap_or_else(|_| v8::Object::new(scope))
+pub fn event_value(event: Event) -> crate::host::binding::Value {
+    crate::host::binding::Value::Object(surface::event_value(event))
 }
 
 pub(crate) fn request_frame_now() {

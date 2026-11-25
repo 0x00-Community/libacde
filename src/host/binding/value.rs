@@ -1,6 +1,6 @@
 use crate::render::NONE;
 
-pub(crate) enum Value {
+pub enum Value {
     Undefined,
     Null,
     Bool(bool),
@@ -13,16 +13,17 @@ pub(crate) enum Value {
     Fields(Vec<(String, Value)>),
     Json(serde_json::Value),
     Later(super::Later),
+    Natives(&'static super::Table, super::Values),
 }
 
-pub(crate) struct Id(pub u32);
+pub struct Id(pub u32);
 
-pub(crate) struct Ids(pub Vec<u32>);
+pub struct Ids(pub Vec<u32>);
 
-pub(crate) struct Floats(pub Vec<f64>);
+pub struct Floats(pub Vec<f64>);
 
 impl Value {
-    pub(crate) fn json_or_undefined(value: serde_json::Value) -> Self {
+    pub fn json_or_undefined(value: serde_json::Value) -> Self {
         if value.is_null() { Self::Undefined } else { Self::Json(value) }
     }
 }

@@ -312,6 +312,12 @@ pub(super) fn to_j8<'s>(a: &mut Scope<'s, '_>, value: Value) -> Result<JsValue<'
             object.into()
         }
         Value::Json(value) => j8::IntoJs::into_js(j8::Json(value), a)?,
+        Value::Natives(table, values) => {
+            let object: JsObject<'s> = a.object();
+            install(a, object, table)?;
+            set_values(a, object, values)?;
+            object.into()
+        }
         Value::Later(later) => {
             let off = Off::new(later);
             j8::Glue::spawn(a, async move { j8::Glue::settle(Settled(off.await)) })?
@@ -354,7 +360,6 @@ fn dispatch<'s>(a: &mut Scope<'s, '_>, _: JsValue<'s>, args: &[JsValue<'s>]) -> 
     }
 }
 
-#[allow(dead_code)]
 pub(super) fn set_values<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, values: crate::host::binding::Values) -> Result<(), JsError> {
     for (name, value) in values {
         let value = to_j8(a, value)?;

@@ -19,7 +19,9 @@ runtime 的手动检查脚本 `tests/runtime/`), Wayland 协议在 `protocol/`. 
 
 C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agents/dev/release.md`.
 
-外部 crate 用的绑定工具在 lib 根上平铺导出 (`acde::{string, get, set, offload, failure, current, Msg, methods!, …}`).
+前端给启动器的原生对象 (`Platform::exports`) 用和引擎无关的绑定接口 `acde::binding` 写 (`natives!` 表、`Args`、`Value`、`Error`、`Later`、`Callback`, 见
+`docs/agents/runtime/engine/interface.md`), 同一份在 V8 和 j8 的启动器上都装. lib 根上平铺导出的 V8 工具 (`acde::{string, get, set, offload, failure, current, Msg, methods!, …}`)
+是迁移前的写法, 删 V8 时一起删.
 会话里的合成器、窗口客户端与光栅化在 acdes; vendor (只剩 blitz 子模块) 仍在本仓库, 前端的 Cargo.toml 里不再 `[patch]` 它.
 
 运行时和开发者命令行 `acdev` 的关系像 workerd 和 wrangler: 运行时跑桌面和应用, `acdev` 建工程、构建、装包, `acdev dev` 拉起调试运行时.

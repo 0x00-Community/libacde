@@ -576,8 +576,10 @@ pub fn start(entry: Entry, args: &[String], platform: crate::host::platform::Sha
     crate::host::modules::set_loader(Rc::new(FileLoader));
     runtime.task(|scope| {
         let mut fields: Vec<(&str, v8::Local<v8::Value>)> = vec![("host", crate::host::host::object(scope).into()), ("sys", launcher(scope, args).into())];
-        let napi = crate::host::napi::exports(scope);
-        let native = crate::host::rt::current().platform().exports(scope, napi);
+        let native = crate::host::napi::exports(scope);
+        if let Ok(object) = v8::Local::<v8::Object>::try_from(native) {
+            binding::v8::set_values(scope, object, crate::host::rt::current().platform().exports());
+        }
         fields.push(("native", native));
         if !globals {
             let natives = bind::object(scope, &fields);

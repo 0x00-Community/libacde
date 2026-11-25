@@ -61,9 +61,8 @@ pub trait Display: Send + Sync {
 pub trait Platform: Send + Sync {
     fn claim(&self, token: u64, render: RenderHandle, frame: u32, app: Option<String>) -> Result<Box<dyn Window>, String>;
 
-    fn exports<'s>(&self, scope: &mut v8::PinScope<'s, '_>, napi: v8::Local<'s, v8::Value>) -> v8::Local<'s, v8::Value> {
-        let _ = scope;
-        napi
+    fn exports(&self) -> crate::host::binding::Values {
+        Vec::new()
     }
 
     fn content_type(&self, extension: &str) -> Option<String> {

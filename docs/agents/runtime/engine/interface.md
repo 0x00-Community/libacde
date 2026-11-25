@@ -7,6 +7,8 @@
 
 ## 接口 (`src/host/binding/`)
 
+接口对外公开为 `acde::binding` (宏是 `acde::natives!`, 也可写 `acde::binding::natives!`), 前端 crate 照同样的写法给启动器加原生对象, 见下「前端的原生对象」.
+
 - `natives!` 宏声明一张表: `natives! { pub(crate) NAME: "jsName" => fn rust_name(args) { … } … }`. 每一项是
   `fn(&mut dyn Args) -> Result<Value, Error>`, 表是 `&'static Table` (`[(&str, Native)]`). 同一张表在 V8 和 j8 上都装.
 - `Args` 读参数, 语义照现有的 V8 写法: `given` (既不是 null 也不是 undefined; 原来遇到 null 时 `bind::Args` 的 `text` / `count` 回空或 None,
@@ -15,7 +17,7 @@
   `json` (经 JSON.stringify 读成 `serde_json::Value`)、`callback` (函数, 别的是 None)、`is_undefined`、`utf16` (ToString 后的 UTF-16, 保留孤立代理项, 给
   localStorage、IndexedDB、Cache 的名字用)、`input` (整个值读成 `Input` 树: 数组、对象的自有可枚举字段、二进制数据, 深 16 层; 给收结构化参数的模块用).
 - `Value` 是返回值: undefined、null、布尔、数、字符串 (`String`, 或保留孤立代理项的 `Utf16`)、二进制 (`Buffer`, 见下「缓冲区」)、数组、对象 (字段按写的顺序; 字段名在编译时已知的用 `Object`, 运行时才知道的用 `Fields`)、
-  JSON (`Json`, 由引擎的 JSON.parse 造)、待定结果 (`Later`). DOM 用到的类型 (`Id`、`Ids`、`Floats`、`render::Metrics` 等) 的转换都写在
+  JSON (`Json`, 由引擎的 JSON.parse 造)、待定结果 (`Later`)、一个装着整张表的对象 (`Natives(表, 常量)`: 新建一个对象, 装上表里的方法和 `Values` 常量). DOM 用到的类型 (`Id`、`Ids`、`Floats`、`render::Metrics` 等) 的转换都写在
   `value.rs` 一处; `Value::from(Input)` 把读进来的整个值原样变回去 (跨引擎转发消息用, `Other` 变成 undefined). `Value::json_or_undefined` 把 `null` 变成 undefined (照旧 `settle_json::<true>` 的规矩).
 - `Error`: 种类 (`Error` / `TypeError` / `RangeError`) 加消息; 带 `code` (和可选的 `status`) 时是 `acde:` 模块约定的失败对象 (`Error` 带 `status`、`code` 字段,
   字段由 `Error::fields` 一处给出, V8 的 `error_value` (也是 `offload::failure` 的实现) 和 j8 的 `throw` 都照它加在错误对象上). `Error::reply` 把后台返回的错误串照旧规则解析 (`{"code", "message"}` 的 JSON 就取出来, 否则 `GenericFailure`).
@@ -90,3 +92,10 @@
 
 - WebAssembly (#9): 属于引擎本身, 不经这层接口.
 - 存 JS 值的原生对象 (类实例、弱回调) 和结构化克隆: 迁到用得着的模块时再加, 先在这里写定形状.
+
+## 前端的原生对象 (`Platform::exports`)
+
+- 前端 (acdev-next 等) 实现 `Platform::exports() -> Values`, 返回要放到启动器 `natives.native` 上的具名值, 启动器在内置模块的导出对象上逐个设上.
+  原生方法写成 `natives!` 表 (`acde::natives!`), 用 `Value::Natives(表, 常量)` 做成对象; 一个方法要返回一组方法时 (比如 `Shell.broker()` 返回窗口宿主) 也返回 `Value::Natives`.
+  表里的函数不带每个对象各自的数据, 状态放在启动器线程的线程局部量里. 后台线程回 JS 用 `args.callback(i)` 拿到的 `Callback`, 耗时的事返回 `Value::Later`.
+- 宿主事件转成值用 `acde::event_value(event)` (和页面拿到的事件对象同一份字段).

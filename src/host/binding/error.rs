@@ -1,12 +1,12 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ErrorKind {
+pub enum ErrorKind {
     Error,
     Type,
     Range,
 }
 
 #[derive(Debug)]
-pub(crate) struct Error {
+pub struct Error {
     pub kind: ErrorKind,
     pub message: String,
     pub status: Option<i32>,
@@ -14,23 +14,23 @@ pub(crate) struct Error {
 }
 
 impl Error {
-    pub(crate) fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
         Self { kind, message: message.into(), status: None, code: None }
     }
 
-    pub(crate) fn failure(message: impl Into<String>, status: Option<i32>, code: impl Into<String>) -> Self {
+    pub fn failure(message: impl Into<String>, status: Option<i32>, code: impl Into<String>) -> Self {
         Self { kind: ErrorKind::Error, message: message.into(), status, code: Some(code.into()) }
     }
 }
 
 impl Error {
-    pub(crate) fn fields(&self) -> Vec<(&'static str, super::Value)> {
+    pub fn fields(&self) -> Vec<(&'static str, super::Value)> {
         let Some(code) = &self.code else { return Vec::new() };
         let status = self.status.map(|status| ("status", super::Value::from(status)));
         status.into_iter().chain([("code", super::Value::String(code.clone()))]).collect()
     }
 
-    pub(crate) fn reply(message: String) -> Self {
+    pub fn reply(message: String) -> Self {
         let coded: Option<(String, String)> = serde_json::from_str::<serde_json::Value>(&message)
             .ok()
             .and_then(|value| Some((value.get("code")?.as_str()?.to_owned(), value.get("message")?.as_str()?.to_owned())));

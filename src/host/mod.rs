@@ -3,7 +3,7 @@ mod backend;
 #[cfg(windows)]
 mod backends;
 mod bind;
-mod binding;
+pub mod binding;
 #[cfg(target_os = "linux")]
 mod bluetooth;
 mod bundle;
@@ -62,7 +62,7 @@ pub use offload::{failure, run as offload};
 pub use platform::{Display, Headless, Input, InputSink, Platform, Portal, Shared, Window};
 pub use rt::{Msg, current};
 pub use sys::Entry;
-pub use webnative::event_object;
+pub use webnative::event_value;
 
 pub const API_LEVEL: u32 = api_level(include_str!("../../acde-api/api-level"));
 

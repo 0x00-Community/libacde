@@ -2,15 +2,15 @@ use std::sync::{Arc, Mutex};
 
 use super::{Error, Value};
 
-pub(crate) type Finish = Box<dyn FnOnce() -> Result<Value, Error> + Send>;
+pub type Finish = Box<dyn FnOnce() -> Result<Value, Error> + Send>;
 
-pub(crate) enum Done {
+pub enum Done {
     Value(Result<Value, Error>),
     Then(Finish),
 }
 
 impl Done {
-    pub(crate) fn finish(self) -> Result<Value, Error> {
+    pub fn finish(self) -> Result<Value, Error> {
         match self {
             Self::Value(result) => result,
             Self::Then(finish) => finish(),
@@ -18,30 +18,30 @@ impl Done {
     }
 }
 
-pub(crate) type Work = Box<dyn FnOnce() -> Done + Send>;
+pub type Work = Box<dyn FnOnce() -> Done + Send>;
 
-pub(crate) type Job = Box<dyn FnOnce() + Send>;
+pub type Job = Box<dyn FnOnce() + Send>;
 
-pub(crate) trait Executor: Send + Sync {
+pub trait Executor: Send + Sync {
     fn submit(&self, job: Job) -> bool;
 }
 
-pub(crate) enum Runner {
+pub enum Runner {
     Thread(&'static str),
     On(Arc<dyn Executor>),
     Deferred(Arc<Mutex<Slot>>),
 }
 
-pub(crate) type Deliver = Box<dyn FnOnce(Done) + Send>;
+pub type Deliver = Box<dyn FnOnce(Done) + Send>;
 
-pub(crate) enum Slot {
+pub enum Slot {
     Waiting(Option<Done>),
     Bound(Deliver),
     Settled,
 }
 
 impl Slot {
-    pub(crate) fn bind(slot: &Mutex<Slot>, deliver: Deliver) {
+    pub fn bind(slot: &Mutex<Slot>, deliver: Deliver) {
         let Ok(mut slot) = slot.lock() else { return };
         match std::mem::replace(&mut *slot, Slot::Settled) {
             Slot::Waiting(Some(done)) => {
@@ -54,11 +54,11 @@ impl Slot {
     }
 }
 
-pub(crate) struct Settle(Option<Arc<Mutex<Slot>>>);
+pub struct Settle(Option<Arc<Mutex<Slot>>>);
 
 #[allow(dead_code)]
 impl Settle {
-    pub(crate) fn done(mut self, done: Done) {
+    pub fn done(mut self, done: Done) {
         let Some(slot) = self.0.take() else { return };
         let Ok(mut slot) = slot.lock() else { return };
         match std::mem::replace(&mut *slot, Slot::Settled) {
@@ -71,15 +71,15 @@ impl Settle {
         }
     }
 
-    pub(crate) fn ok(self, value: Value) {
+    pub fn ok(self, value: Value) {
         self.done(Done::Value(Ok(value)));
     }
 
-    pub(crate) fn fail(self, error: Error) {
+    pub fn fail(self, error: Error) {
         self.done(Done::Value(Err(error)));
     }
 
-    pub(crate) fn then(self, finish: impl FnOnce() -> Result<Value, Error> + Send + 'static) {
+    pub fn then(self, finish: impl FnOnce() -> Result<Value, Error> + Send + 'static) {
         self.done(Done::Then(Box::new(finish)));
     }
 }
@@ -93,22 +93,22 @@ impl Drop for Settle {
     }
 }
 
-pub(crate) struct Later {
+pub struct Later {
     pub runner: Runner,
     pub work: Work,
 }
 
 impl Later {
-    pub(crate) fn new(thread: &'static str, work: impl FnOnce() -> Result<Value, Error> + Send + 'static) -> Self {
+    pub fn new(thread: &'static str, work: impl FnOnce() -> Result<Value, Error> + Send + 'static) -> Self {
         Self { runner: Runner::Thread(thread), work: Box::new(move || Done::Value(work())) }
     }
 
-    pub(crate) fn on(executor: Arc<dyn Executor>, work: impl FnOnce() -> Result<Value, Error> + Send + 'static) -> Self {
+    pub fn on(executor: Arc<dyn Executor>, work: impl FnOnce() -> Result<Value, Error> + Send + 'static) -> Self {
         Self { runner: Runner::On(executor), work: Box::new(move || Done::Value(work())) }
     }
 
     #[allow(dead_code)]
-    pub(crate) fn then<T: Send + 'static>(
+    pub fn then<T: Send + 'static>(
         runner: Runner,
         work: impl FnOnce() -> Result<T, Error> + Send + 'static,
         finish: impl FnOnce(T) -> Result<Value, Error> + Send + 'static,
@@ -121,13 +121,13 @@ impl Later {
     }
 
     #[allow(dead_code)]
-    pub(crate) fn deferred() -> (Self, Settle) {
+    pub fn deferred() -> (Self, Settle) {
         let slot = Arc::new(Mutex::new(Slot::Waiting(None)));
         let later = Self { runner: Runner::Deferred(slot.clone()), work: Box::new(|| Done::Value(Ok(Value::Undefined))) };
         (later, Settle(Some(slot)))
     }
 
-    pub(crate) fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self.runner {
             Runner::Thread(thread) => thread,
             Runner::On(_) => "an executor",
@@ -136,17 +136,17 @@ impl Later {
     }
 }
 
-pub(crate) type Make = Box<dyn FnOnce() -> Option<Vec<Value>> + Send>;
+pub type Make = Box<dyn FnOnce() -> Option<Vec<Value>> + Send>;
 
-pub(crate) type After = Box<dyn FnOnce() + Send>;
+pub type After = Box<dyn FnOnce() + Send>;
 
-pub(crate) struct Delivery {
+pub struct Delivery {
     pub make: Make,
     pub after: Option<After>,
 }
 
 impl Delivery {
-    pub(crate) fn run(self, call: impl FnOnce(Vec<Value>)) {
+    pub fn run(self, call: impl FnOnce(Vec<Value>)) {
         if let Some(args) = (self.make)() {
             call(args);
         }
@@ -172,23 +172,23 @@ impl Drop for Shared {
 }
 
 #[derive(Clone)]
-pub(crate) struct Post(Arc<dyn Fn(Job) -> bool + Send + Sync>);
+pub struct Post(Arc<dyn Fn(Job) -> bool + Send + Sync>);
 
 impl Post {
-    pub(crate) fn new(send: impl Fn(Job) -> bool + Send + Sync + 'static) -> Self {
+    pub fn new(send: impl Fn(Job) -> bool + Send + Sync + 'static) -> Self {
         Self(Arc::new(send))
     }
 
     #[allow(dead_code)]
-    pub(crate) fn post(&self, job: impl FnOnce() + Send + 'static) -> bool {
+    pub fn post(&self, job: impl FnOnce() + Send + 'static) -> bool {
         (self.0)(Box::new(job))
     }
 }
 
-pub(crate) struct Hold(Option<Box<dyn FnOnce() + Send>>);
+pub struct Hold(Option<Box<dyn FnOnce() + Send>>);
 
 impl Hold {
-    pub(crate) fn new(release: impl FnOnce() + Send + 'static) -> Self {
+    pub fn new(release: impl FnOnce() + Send + 'static) -> Self {
         Self(Some(Box::new(release)))
     }
 }
@@ -202,10 +202,10 @@ impl Drop for Hold {
 }
 
 #[derive(Clone)]
-pub(crate) struct Callback(Arc<Shared>);
+pub struct Callback(Arc<Shared>);
 
 impl Callback {
-    pub(crate) fn new(
+    pub fn new(
         send: impl Fn(Delivery) -> bool + Send + Sync + 'static,
         alive: impl Fn() -> bool + Send + Sync + 'static,
         release: impl FnOnce() + Send + 'static,
@@ -220,20 +220,20 @@ impl Callback {
         Self(Arc::new(Shared { send: Box::new(send), alive: Box::new(alive), release: std::sync::Mutex::new(Some(release)) }))
     }
 
-    pub(crate) fn call(&self, args: Vec<Value>) -> bool {
+    pub fn call(&self, args: Vec<Value>) -> bool {
         (self.0.send)(Delivery { make: Box::new(move || Some(args)), after: None })
     }
 
     #[allow(dead_code)]
-    pub(crate) fn call_then(&self, args: Vec<Value>, after: impl FnOnce() + Send + 'static) -> bool {
+    pub fn call_then(&self, args: Vec<Value>, after: impl FnOnce() + Send + 'static) -> bool {
         (self.0.send)(Delivery { make: Box::new(move || Some(args)), after: Some(Box::new(after)) })
     }
 
-    pub(crate) fn call_with(&self, make: impl FnOnce() -> Option<Vec<Value>> + Send + 'static, after: impl FnOnce() + Send + 'static) -> bool {
+    pub fn call_with(&self, make: impl FnOnce() -> Option<Vec<Value>> + Send + 'static, after: impl FnOnce() + Send + 'static) -> bool {
         (self.0.send)(Delivery { make: Box::new(make), after: Some(Box::new(after)) })
     }
 
-    pub(crate) fn alive(&self) -> bool {
+    pub fn alive(&self) -> bool {
         (self.0.alive)()
     }
 }

@@ -1,5 +1,5 @@
 #[allow(dead_code)]
-pub(crate) trait Args {
+pub trait Args {
     fn given(&mut self, i: usize) -> bool;
 
     fn is_string(&mut self, i: usize) -> bool;
@@ -78,19 +78,19 @@ pub(crate) trait Args {
 
 #[allow(dead_code)]
 impl dyn Args + '_ {
-    pub(crate) fn read<R>(&mut self, i: usize, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
+    pub fn read<R>(&mut self, i: usize, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
         let (mut f, mut out) = (Some(f), None);
         self.with_bytes(i, &mut |bytes| out = f.take().map(|f| f(bytes)));
         out
     }
 
-    pub(crate) fn write<R>(&mut self, i: usize, f: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
+    pub fn write<R>(&mut self, i: usize, f: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
         let (mut f, mut out) = (Some(f), None);
         self.with_bytes_mut(i, &mut |bytes| out = f.take().map(|f| f(bytes)));
         out
     }
 
-    pub(crate) fn read_elements<T: super::Element, R>(&mut self, i: usize, f: impl FnOnce(&[T]) -> R) -> Option<R> {
+    pub fn read_elements<T: super::Element, R>(&mut self, i: usize, f: impl FnOnce(&[T]) -> R) -> Option<R> {
         self.read(i, |bytes| super::buffer::read_elements(bytes, f))
     }
 }

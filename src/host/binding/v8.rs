@@ -221,6 +221,12 @@ pub(crate) fn to_v8<'s>(scope: &mut v8::PinScope<'s, '_>, value: Value) -> v8::L
             object.into()
         }
         Value::Json(value) => crate::host::offload::json(scope, &value),
+        Value::Natives(table, values) => {
+            let object = v8::Object::new(scope);
+            install(scope, object, table);
+            set_values(scope, object, values);
+            object.into()
+        }
         Value::Later(later) => {
             log::warn!("libacde: a pending result ({}) inside another value is dropped", later.name());
             v8::undefined(scope).into()
@@ -355,7 +361,6 @@ fn call<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArgument
     set_result(scope, &mut rv, result);
 }
 
-#[allow(dead_code)]
 pub(crate) fn set_values(scope: &mut v8::PinScope, target: v8::Local<v8::Object>, values: super::Values) {
     for (name, value) in values {
         let value = to_v8(scope, value);

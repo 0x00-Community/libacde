@@ -1,4 +1,4 @@
-pub(crate) enum Input {
+pub enum Input {
     Undefined,
     Null,
     Bool(bool),
@@ -10,46 +10,46 @@ pub(crate) enum Input {
     Other,
 }
 
-pub(crate) const DEPTH: usize = 16;
+pub const DEPTH: usize = 16;
 
 impl Input {
-    pub(crate) fn get(&self, name: &str) -> Option<&Input> {
+    pub fn get(&self, name: &str) -> Option<&Input> {
         match self {
             Self::Object(fields) => fields.iter().find(|(key, _)| key == name).map(|(_, value)| value),
             _ => None,
         }
     }
 
-    pub(crate) fn as_str(&self) -> Option<&str> {
+    pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(s) => Some(s),
             _ => None,
         }
     }
 
-    pub(crate) fn bytes(&self) -> Option<&[u8]> {
+    pub fn bytes(&self) -> Option<&[u8]> {
         match self {
             Self::Bytes(b) => Some(b),
             _ => None,
         }
     }
 
-    pub(crate) fn is_true(&self) -> bool {
+    pub fn is_true(&self) -> bool {
         matches!(self, Self::Bool(true))
     }
 
-    pub(crate) fn is_object(&self) -> bool {
+    pub fn is_object(&self) -> bool {
         matches!(self, Self::Object(_))
     }
 
-    pub(crate) fn items(&self) -> &[Input] {
+    pub fn items(&self) -> &[Input] {
         match self {
             Self::Array(items) => items,
             _ => &[],
         }
     }
 
-    pub(crate) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         match self {
             Self::Undefined => "undefined".into(),
             Self::Null => "null".into(),
