@@ -181,9 +181,7 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Loca
     binding::v8::install(scope, obj, UNIX);
     binding::v8::install(scope, obj, crate::host::child::CHILD);
     #[cfg(windows)]
-    bind::method(scope, obj, "spawnBackend", crate::host::backends::spawn);
-    #[cfg(windows)]
-    bind::method(scope, obj, "stopBackend", crate::host::backends::stop);
+    binding::v8::install(scope, obj, crate::host::backends::BACKENDS);
     #[cfg(windows)]
     binding::v8::install(scope, obj, WINDOWS);
     binding::v8::set_values(scope, obj, values(argv));

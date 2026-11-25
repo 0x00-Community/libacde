@@ -10,8 +10,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once};
 
 use crate::runtime::channel::{self, Mux, Route};
 
-use crate::host::bind::{self, IntoJs};
-use crate::host::rt::{self, Msg};
+use crate::host::binding::{Callback, Error, ErrorKind, Hold, Value};
+use crate::host::child::Fields;
 use process::{Process, Spec};
 
 const TRANSPORT: &[&str] = &["ACDE_APP_CHANNEL", "ACDE_APP_SOCKETS", "ACDE_APP_CONTROL"];
@@ -37,7 +37,7 @@ static RUNNING: LazyLock<Mutex<HashMap<u32, Arc<Running>>>> = LazyLock::new(Mute
 static FINISHING: Mutex<()> = Mutex::new(());
 
 thread_local! {
-    static EXITS: RefCell<HashMap<u32, v8::Global<v8::Function>>> = RefCell::default();
+    static EXITS: RefCell<HashMap<u32, Hold>> = RefCell::default();
 }
 
 fn running() -> MutexGuard<'static, HashMap<u32, Arc<Running>>> {
@@ -104,56 +104,40 @@ fn generation() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub fn spawn(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let argv = bind::strings(scope, args.get(0)).unwrap_or_default();
-    let Some((program, rest)) = argv.split_first() else {
-        return bind::throw_type_error(scope, "spawnBackend: argv is not a non-empty array of strings");
-    };
-    let Ok(options) = v8::Local::<v8::Object>::try_from(args.get(1)) else {
-        return bind::throw_type_error(scope, "spawnBackend: options is not an object");
-    };
-    let Ok(on_exit) = v8::Local::<v8::Function>::try_from(args.get(2)) else {
-        return bind::throw_type_error(scope, "spawnBackend: onExit is not a function");
-    };
-    let Some(app) = bind::get_string(scope, options, "app").filter(|app| !app.is_empty()) else {
-        return bind::throw_type_error(scope, "spawnBackend: options.app is missing");
-    };
-    let mode = match bind::get_string(scope, options, "mode").as_deref() {
-        Some("channel") => Mode::Channel,
-        Some("sockets") => Mode::Sockets,
-        _ => return bind::throw_type_error(scope, "spawnBackend: options.mode is 'channel' or 'sockets'"),
-    };
-    let cwd = bind::get_string(scope, options, "cwd");
-    let prefix = bind::get_string(scope, options, "prefix").unwrap_or_default();
-    let given = bind::get(scope, options, "env").map(|env| bind::own_string_pairs(scope, env)).unwrap_or_default();
-    if mode == Mode::Channel {
-        let preload = bind::get_string(scope, options, "preload").unwrap_or_default();
-        if !supports_channel(std::path::Path::new(&preload)) {
-            return bind::throw_error(scope, OLD_PRELOAD);
-        }
+fn failed(program: &str, e: impl std::fmt::Display) -> Error {
+    Error::new(ErrorKind::Error, format!("spawn {program}: {e}"))
+}
+
+fn mode_of(fields: &Fields) -> Result<Mode, Error> {
+    match fields.string("mode").as_deref() {
+        Some("channel") => Ok(Mode::Channel),
+        Some("sockets") => Ok(Mode::Sockets),
+        _ => Err(Error::new(ErrorKind::Type, "spawnBackend: options.mode is 'channel' or 'sockets'")),
+    }
+}
+
+fn start(program: &str, rest: &[String], app: String, mode: Mode, fields: &Fields, on_exit: Callback) -> Result<u32, Error> {
+    let cwd = fields.string("cwd");
+    let prefix = fields.string("prefix").unwrap_or_default();
+    let given = fields.string_pairs("env");
+    if mode == Mode::Channel && !supports_channel(std::path::Path::new(&fields.string("preload").unwrap_or_default())) {
+        return Err(Error::new(ErrorKind::Error, OLD_PRELOAD));
     }
     let sockets = match mode {
         Mode::Channel => None,
-        Mode::Sockets => match generation() {
-            Ok(dir) => Some(dir),
-            Err(e) => return bind::throw_error(scope, &e),
-        },
+        Mode::Sockets => Some(generation().map_err(|e| Error::new(ErrorKind::Error, e))?),
     };
     let transport = match &sockets {
         None => vec![("ACDE_APP_CHANNEL", "fd".to_owned())],
         Some(dir) => vec![("ACDE_APP_SOCKETS", dir.to_string_lossy().into_owned()), ("ACDE_APP_CONTROL", "fd".to_owned())],
     };
     let env = environment(given, &transport, |key| std::env::var(key).ok());
-    let started = process::start(&Spec { program, args: rest, cwd: cwd.as_deref(), env: &env });
-    let started = match started {
-        Ok(started) => started,
-        Err(e) => {
-            if let Some(dir) = &sockets {
-                remove(dir);
-            }
-            return bind::throw_error(scope, &format!("spawn {program}: {e}"));
+    let started = process::start(&Spec { program, args: rest, cwd: cwd.as_deref(), env: &env }).map_err(|e| {
+        if let Some(dir) = &sockets {
+            remove(dir);
         }
-    };
+        failed(program, e)
+    })?;
     let pid = started.process.pid;
     let mux = match Mux::start(started.to_backend, started.from_backend) {
         Ok(mux) => mux,
@@ -162,7 +146,7 @@ pub fn spawn(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut 
             if let Some(dir) = &sockets {
                 remove(dir);
             }
-            return bind::throw_error(scope, &format!("spawn {program}: {e}"));
+            return Err(failed(program, e));
         }
     };
     let route = match &sockets {
@@ -173,28 +157,47 @@ pub fn spawn(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut 
     _ = crate::host::child::each_line(started.log, move |line| log::info!("{prefix}{line}"));
     let backend = Arc::new(Running { app, generation, process: started.process, mux, sockets });
     running().insert(pid, backend.clone());
-    let tx = rt::current().sender();
     let waiter = std::thread::Builder::new().name("acde-backend-wait".into()).spawn(move || {
         let code = backend.process.wait(None);
         drop(backend);
         finish(pid);
-        _ = tx.send(Msg::Task(Box::new(move |scope| exited(scope, pid, code))));
+        on_exit.call_with(move || EXITS.with(|exits| exits.borrow_mut().remove(&pid)).map(|_| vec![code.into(), Value::Null]), || {});
     });
     if let Err(e) = waiter {
         finish(pid);
-        return bind::throw_error(scope, &format!("spawn {program}: {e}"));
+        return Err(failed(program, e));
     }
-    let on_exit = v8::Global::new(scope, on_exit);
-    EXITS.with(|exits| exits.borrow_mut().insert(pid, on_exit));
-    rt::current().keep_alive(true);
-    rv.set_uint32(pid);
+    Ok(pid)
 }
 
-fn exited(scope: &mut v8::PinScope, pid: u32, code: Option<i32>) {
-    let Some(on_exit) = EXITS.with(|exits| exits.borrow_mut().remove(&pid)) else { return };
-    rt::current().keep_alive(false);
-    let (code, signal) = (code.js(scope), None::<i32>.js(scope));
-    bind::call(scope, on_exit, &[code, signal]);
+crate::host::binding::natives! { pub(crate) BACKENDS:
+    "spawnBackend" => fn spawn(args) {
+        let argv = args.strings(0).unwrap_or_default();
+        let Some((program, rest)) = argv.split_first() else {
+            return Err(Error::new(ErrorKind::Type, "spawnBackend: argv is not a non-empty array of strings"));
+        };
+        let Some(fields) = Fields::of(args.input(1)) else {
+            return Err(Error::new(ErrorKind::Type, "spawnBackend: options is not an object"));
+        };
+        let Some(on_exit) = args.callback(2) else {
+            return Err(Error::new(ErrorKind::Type, "spawnBackend: onExit is not a function"));
+        };
+        let Some(app) = fields.string("app").filter(|app| !app.is_empty()) else {
+            return Err(Error::new(ErrorKind::Type, "spawnBackend: options.app is missing"));
+        };
+        let mode = mode_of(&fields)?;
+        let hold = args.hold();
+        let pid = start(program, rest, app, mode, &fields, on_exit)?;
+        EXITS.with(|exits| exits.borrow_mut().insert(pid, hold));
+        Ok(pid.into())
+    }
+    "stopBackend" => fn stop(args) {
+        let pid = args.u32(0);
+        let ms = args.u32(1);
+        let Some(backend) = running().get(&pid).cloned() else { return Ok(false.into()) };
+        stop_running(backend, ms).map_err(|e| Error::new(ErrorKind::Error, format!("stopBackend {pid}: {e}")))?;
+        Ok(true.into())
+    }
 }
 
 fn stop_running(running: Arc<Running>, ms: u32) -> std::io::Result<()> {
@@ -205,16 +208,6 @@ fn stop_running(running: Arc<Running>, ms: u32) -> std::io::Result<()> {
         }
     })?;
     Ok(())
-}
-
-pub fn stop(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let pid = bind::arg_u32(scope, &args, 0);
-    let ms = bind::arg_u32(scope, &args, 1);
-    let Some(backend) = running().get(&pid).cloned() else { return rv.set_bool(false) };
-    if let Err(e) = stop_running(backend, ms) {
-        return bind::throw_error(scope, &format!("stopBackend {pid}: {e}"));
-    }
-    rv.set_bool(true);
 }
 
 pub fn stop_all() {
