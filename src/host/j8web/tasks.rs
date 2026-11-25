@@ -3,6 +3,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -62,6 +63,7 @@ enum Plan {
 struct Shared {
     queue: Mutex<Queue>,
     changed: Condvar,
+    busy: AtomicU64,
 }
 
 impl Shared {
@@ -141,6 +143,19 @@ pub(super) fn rejected<'s>(a: &mut Scope<'s, '_>, promise: JsObject<'s>, reason:
     let mut queue = shared.lock();
     queue.rejected = true;
     queue.wake();
+}
+
+pub(crate) struct Busy(Arc<Shared>);
+
+impl Busy {
+    pub(super) fn ms(&self) -> u64 {
+        let since = self.0.busy.load(Ordering::Relaxed);
+        if since == 0 { 0 } else { crate::host::rt::busy_stamp().saturating_sub(since).max(1) }
+    }
+}
+
+pub(super) fn busy() -> Busy {
+    Busy(shared())
 }
 
 pub(super) fn closer() -> impl Fn() + Send + 'static {
@@ -236,7 +251,16 @@ impl Future for Waiting {
     type Output = Next;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Next> {
-        let mut queue = self.0.lock();
+        let next = self.0.next(cx);
+        let since = if next.is_ready() { crate::host::rt::busy_stamp() } else { 0 };
+        self.0.busy.store(since, Ordering::Relaxed);
+        next
+    }
+}
+
+impl Shared {
+    fn next(&self, cx: &mut Context<'_>) -> Poll<Next> {
+        let mut queue = self.lock();
         if queue.closed {
             return Poll::Ready(Next::Closed);
         }
@@ -262,7 +286,7 @@ impl Future for Waiting {
         }
         queue.waker = Some(cx.waker().clone());
         drop(queue);
-        self.0.changed.notify_all();
+        self.changed.notify_all();
         Poll::Pending
     }
 }

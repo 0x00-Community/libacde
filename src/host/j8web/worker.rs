@@ -68,6 +68,7 @@ struct Start {
     done: Post,
     resources: Vec<crate::render::Resource>,
     backend: crate::host::backend::Config,
+    threads: Option<Arc<crate::host::web::Threads>>,
 }
 
 j8::runtime! {
@@ -162,6 +163,7 @@ fn start_waiting() {
             done: super::tasks::post(),
             resources: crate::host::dom::resources(),
             backend: crate::host::backend::config(),
+            threads: super::spawn::threads(),
         };
         if let Err(e) = std::thread::Builder::new().name("acde-worker".into()).stack_size(STACK).spawn(move || start.run()) {
             log::error!("worker: {e}");
@@ -269,7 +271,12 @@ pub(super) fn install(a: &mut Scope<'_, '_>) {
 impl Start {
     fn run(self) {
         let (id, events, done) = (self.id, self.events.clone(), self.done.clone());
+        let threads = self.threads.clone();
+        let tid = threads.as_ref().map(|t| t.enter());
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.work()));
+        if let (Some(threads), Some(tid)) = (threads, tid) {
+            threads.leave(tid);
+        }
         let failure = match ran {
             Ok(Ok(())) => None,
             Ok(Err(reason)) => Some(reason),
@@ -284,7 +291,7 @@ impl Start {
     }
 
     fn work(self) -> Result<(), String> {
-        let Start { id, name, mailbox, stop, events, done: _, resources, backend } = self;
+        let Start { id, name, mailbox, stop, events, done: _, resources, backend, threads: _ } = self;
         if stop.stopping() {
             return Ok(());
         }

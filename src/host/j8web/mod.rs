@@ -19,6 +19,7 @@ pub(crate) struct Start {
     pub upstream: Option<spawn::Upstream>,
     pub platform: crate::host::platform::Shared,
     pub grants: Option<crate::host::web::Grants>,
+    pub stats: std::sync::Arc<spawn::Stats>,
 }
 
 thread_local! {
@@ -42,6 +43,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
         let rt = J8Web::runtime(set, j8::executor::Executor::default()).map_err(|e| format!("j8: {e}"))?;
         rt.enter(move |a| {
             let mut start = start;
+            start.stats.adopt();
             let grants = start.grants.take();
             modules::adopt(sources);
             spawn::adopt(start.mailbox.clone(), start.upstream.take());

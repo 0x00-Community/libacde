@@ -18,12 +18,12 @@ struct Handle {
     threads: Arc<Threads>,
 }
 
-fn thread_cpu_ns(tid: i32) -> u64 {
+pub(crate) fn thread_cpu_ns(tid: i32) -> u64 {
     let stat = std::fs::read_to_string(format!("/proc/self/task/{tid}/schedstat")).unwrap_or_default();
     stat.split_whitespace().next().and_then(|ns| ns.parse::<u64>().ok()).unwrap_or(0)
 }
 
-fn current_tid() -> i32 {
+pub(crate) fn current_tid() -> i32 {
     cfg_select! {
         target_os = "linux" => rustix::thread::gettid().as_raw_nonzero().get(),
         _ => 0,
@@ -58,7 +58,7 @@ impl Threads {
         }
     }
 
-    fn cpu_ns(&self) -> u64 {
+    pub(crate) fn cpu_ns(&self) -> u64 {
         let live: u64 = self.live.lock().map(|live| live.iter().map(|tid| thread_cpu_ns(*tid)).sum()).unwrap_or(0);
         live + self.ended_ns.load(Ordering::Relaxed)
     }

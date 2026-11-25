@@ -1,6 +1,7 @@
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use j8::frame::Scope;
 
@@ -32,29 +33,68 @@ fn init_json(scope: &mut v8::PinScope, init: v8::Local<v8::Object>, decimal: u64
     json
 }
 
-fn idle(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    rv.set_double(0.0);
+#[derive(Default)]
+pub(crate) struct Stats {
+    busy: OnceLock<super::tasks::Busy>,
+    tid: AtomicI32,
+    threads: Arc<crate::host::web::Threads>,
+}
+
+impl Stats {
+    pub(super) fn adopt(&self) {
+        self.tid.store(crate::host::web::current_tid(), Ordering::Relaxed);
+        _ = self.busy.set(super::tasks::busy());
+        THREADS.with(|t| *t.borrow_mut() = Some(self.threads.clone()));
+    }
+
+    fn busy_ms(&self) -> f64 {
+        self.busy.get().map_or(0.0, |busy| busy.ms() as f64)
+    }
+
+    fn cpu_ms(&self) -> f64 {
+        let tid = self.tid.load(Ordering::Relaxed);
+        let page = if tid == 0 { 0 } else { crate::host::web::thread_cpu_ns(tid) };
+        (page + self.threads.cpu_ns()) as f64 / 1e6
+    }
+}
+
+struct Page {
+    mailbox: Mailbox,
+    _on_message: Option<Arc<bind::SendFunction>>,
+    stats: Arc<Stats>,
 }
 
 thread_local! {
-    static PAGES: RefCell<bind::Slab<(Mailbox, Option<Arc<bind::SendFunction>>)>> = RefCell::default();
+    static PAGES: RefCell<bind::Slab<Page>> = RefCell::default();
+    static THREADS: RefCell<Option<Arc<crate::host::web::Threads>>> = const { RefCell::new(None) };
 }
 
-fn mailbox(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments) -> Option<Mailbox> {
+pub(super) fn threads() -> Option<Arc<crate::host::web::Threads>> {
+    THREADS.with(|t| t.borrow().clone())
+}
+
+fn page<R>(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArguments, f: impl FnOnce(&Page) -> R) -> Option<R> {
     let id = args.data().uint32_value(scope)?;
-    PAGES.with(|p| p.borrow().get(&id).map(|(mailbox, _)| mailbox.clone()))
+    PAGES.with(|p| p.borrow().get(&id).map(f))
 }
 
 fn post_to_page(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let Some(mailbox) = mailbox(scope, &args) else { return };
+    let Some(mailbox) = page(scope, &args, |p| p.mailbox.clone()) else { return };
     let message = crate::host::binding::v8::input(scope, args.get(0), crate::host::binding::DEPTH);
     Inbox::deliver(&mailbox, vec![crate::host::binding::Value::from(message)]);
 }
 
 fn terminate(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    if let Some(mailbox) = mailbox(scope, &args) {
-        Inbox::close(&mailbox);
-    }
+    let Some(mailbox) = page(scope, &args, |p| p.mailbox.clone()) else { return };
+    Inbox::close(&mailbox);
+}
+
+fn busy_ms(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    rv.set_double(page(scope, &args, |p| p.stats.busy_ms()).unwrap_or(0.0));
+}
+
+fn cpu_ms(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    rv.set_double(page(scope, &args, |p| p.stats.cpu_ms()).unwrap_or(0.0));
 }
 
 fn ended(page: u32, on_exit: bind::SendFunction, code: i32, reason: Option<String>) -> Msg {
@@ -89,8 +129,9 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
     let mailbox = Mailbox::default();
     let page = PAGES.with(|p| p.borrow_mut().next_id());
     let upstream = on_message.as_ref().map(|on_message| Upstream { tx: broker.sender(), on_message: on_message.clone() });
-    PAGES.with(|p| p.borrow_mut().insert(page, (mailbox.clone(), on_message)));
-    let start = super::Start { name: name.clone(), init: json, env, mailbox, upstream, platform: broker.platform(), grants: Some(grants) };
+    let stats = Arc::new(Stats::default());
+    PAGES.with(|p| p.borrow_mut().insert(page, Page { mailbox: mailbox.clone(), _on_message: on_message, stats: stats.clone() }));
+    let start = super::Start { name: name.clone(), init: json, env, mailbox, upstream, platform: broker.platform(), grants: Some(grants), stats };
     let tx = broker.sender();
     let spawned = std::thread::Builder::new().name("acde-j8".into()).spawn(move || {
         log::info!("[{name}] the page runs on j8");
@@ -115,10 +156,8 @@ pub(crate) fn spawn_web(scope: &mut v8::PinScope, args: &v8::FunctionCallbackArg
     crate::methods!(scope, handle, data = data;
         "post" => post_to_page,
         "terminate" => terminate,
-    );
-    crate::methods!(scope, handle,
-        "busyMs" => idle,
-        "cpuMs" => idle,
+        "busyMs" => busy_ms,
+        "cpuMs" => cpu_ms,
     );
     rv.set(handle.into());
     true
@@ -188,6 +227,7 @@ pub(super) fn adopt(mailbox: Mailbox, upstream: Option<Upstream>) {
 }
 
 pub(super) fn clear() {
+    THREADS.with(|t| t.borrow_mut().take());
     let port = PORT.with(|p| p.borrow_mut().take());
     if let Some((mailbox, _)) = &port
         && let Ok(mut inbox) = mailbox.lock()
