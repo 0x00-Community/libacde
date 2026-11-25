@@ -39,6 +39,11 @@ export const hooks = {
   window: null as null | ((type: string) => void),
 }
 
+export function microtaskCheckpoint(): void {
+  host.runMicrotasks?.()
+  hooks.checkpoint?.()
+}
+
 let thrown = 0
 export function listenerThrows(): number {
   return thrown
@@ -179,8 +184,7 @@ export class Event {
           report(error)
         }
         if (checkpoints && depth === 1) {
-          host.runMicrotasks?.()
-          hooks.checkpoint?.()
+          microtaskCheckpoint()
         }
         event.#passive = false
         event.#current = target

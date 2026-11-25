@@ -172,3 +172,17 @@ test('scripts a page inserts run, also while it is loading; parsed and innerHTML
   await web.wait(5)
   assert.deepEqual(web.json('log'), ['parsed', 'dyn inline', 'end of parsed', 'dyn src', 'load /dyn.js', 'late inline', 'late src', 'load /late.js'])
 })
+
+test('document.currentScript is the running script, and the outer one again after a script it inserts has run', async () => {
+  using web = createWeb()
+  web.host.assets.set('/a.js', "log.push('a ' + document.currentScript.getAttribute('src'))")
+  await web.internals.loadPage(`<!doctype html><html><head><script id="first">
+    window.log = ['first ' + document.currentScript.id]
+    const inner = document.createElement('script')
+    inner.textContent = "log.push('inner ' + (document.currentScript === document.scripts[document.scripts.length - 1]))"
+    document.head.append(inner)
+    log.push('back to ' + document.currentScript.id)
+  </script><script src="/a.js"></script></head><body></body></html>`)
+  await web.wait(5)
+  assert.deepEqual(web.json('[...log, document.currentScript]'), ['first first', 'inner true', 'back to first', 'a /a.js', null])
+})

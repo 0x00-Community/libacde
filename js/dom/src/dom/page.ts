@@ -1,4 +1,4 @@
-import { Event, fire, type EventTarget } from '../core/event'
+import { Event, fire, microtaskCheckpoint, type EventTarget } from '../core/event'
 import { G, host, report } from '../core/host'
 import { scriptSource } from '../core/net'
 import { URL } from '../core/url'
@@ -66,20 +66,36 @@ function inlineUrl(extension: string): string {
   return new URL(`inline-${inlineCount++}.${extension}`, env.url).href
 }
 
-function execute(script: Script, source: string, url: string): void {
+function execute(script: Script, source: string, url: string, checkpoint = false): void {
+  const outer = documentState.currentScript
   documentState.currentScript = script
   try {
     host.runScript(source, url)
   } catch (error) {
     report(error)
+  }
+  try {
+    if (checkpoint) microtaskCheckpoint()
   } finally {
-    documentState.currentScript = null
+    documentState.currentScript = outer
   }
 }
 
-async function runClassic(script: Script): Promise<void> {
+function executeInTask(script: Script, source: string, url: string): Promise<void> {
+  return new Promise((resolve) => {
+    host.setTimer(0, () => {
+      execute(script, source, url, true)
+      resolve()
+    })
+  })
+}
+
+async function runClassic(script: Script, inserted = false): Promise<void> {
   const src = dom.getAttribute(script[ID], 'src')
-  if (src === null) return execute(script, dom.textContent(script[ID]), inlineUrl('js'))
+  if (src === null) {
+    const source = dom.textContent(script[ID])
+    return inserted ? execute(script, source, inlineUrl('js')) : executeInTask(script, source, inlineUrl('js'))
+  }
   const url = resolveUrl(src)
   let source: string
   try {
@@ -89,7 +105,7 @@ async function runClassic(script: Script): Promise<void> {
     fire(script, new Event('error'))
     return
   }
-  execute(script, source, url)
+  await executeInTask(script, source, url)
   fire(script, new Event('load'))
 }
 
@@ -161,7 +177,7 @@ lifecycle.connected.push((node: Wrapper) => {
   if (!type) return
   if (!dom.hasAttribute(script[ID], 'src') && dom.textContent(script[ID]) === '') return
   script[STARTED] = true
-  if (type === 'classic') void runClassic(script)
+  if (type === 'classic') void runClassic(script, true)
   else if (type === 'importmap') runImportMap(script)
   else void runModule(script)
 })
