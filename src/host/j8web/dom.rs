@@ -355,7 +355,11 @@ fn dispatch<'s>(a: &mut Scope<'s, '_>, _: JsValue<'s>, args: &[JsValue<'s>]) -> 
     let key = args.first().and_then(|key| key.as_number()).unwrap_or(f64::NAN);
     let Some(native) = native_of(key) else { return Err(a.throw(JsErrorKind::Type, "libacde: no such native")) };
     let rest = args.get(1..).unwrap_or_default();
-    match native(&mut J8Args { a: &mut *a, args: rest }) {
+    let result = native(&mut J8Args { a: &mut *a, args: rest });
+    if a.stop.is_terminating() {
+        return Err(JsError::Terminated);
+    }
+    match result {
         Ok(value) => to_j8(a, value),
         Err(error) => Err(throw(a, &error)),
     }
