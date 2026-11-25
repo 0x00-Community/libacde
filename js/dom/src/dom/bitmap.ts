@@ -8,8 +8,12 @@ import { ImageData } from '../core/imagedata'
 import { inTransfer, transferable } from '../core/message'
 import { canvases, canvasSources, OffscreenContext2d, SURFACE, type CanvasNative, type Surface } from './canvas'
 import { canvasRealm } from './canvas/surface'
+import { webglContexts, type WebGLContextBase } from '../webgl/index'
 
 const TOKEN = Symbol('token')
+const KINDS = ['2d', 'bitmaprenderer', 'webgl', 'webgl2', 'webgpu']
+
+type OffscreenContext = OffscreenContext2d | WebGLContextBase
 
 export interface OwnSurface extends Surface {
   resize(width: number, height: number): void
@@ -64,7 +68,7 @@ export class OffscreenCanvas extends EventTarget {
   #width: number
   #height: number
   #surface: OwnSurface | null
-  #context: OffscreenContext2d | null = null
+  #context: OffscreenContext | null = null
   #placeholder: number | null = null
 
   constructor(width: number, height: number) {
@@ -94,26 +98,46 @@ export class OffscreenCanvas extends EventTarget {
     this.#resized()
   }
 
-  getContext(type: string, _options?: unknown): OffscreenContext2d | null {
+  getContext(type: '2d', options?: unknown): OffscreenContext2d | null
+  getContext(type: string, options?: unknown): OffscreenContext | null
+  getContext(type: string, options?: unknown): OffscreenContext | null {
     const kind = String(type)
-    if (!['2d', 'bitmaprenderer', 'webgl', 'webgl2', 'webgpu'].includes(kind)) throw new TypeError(`'${kind}' is not a valid offscreen rendering context type`)
+    if (!KINDS.includes(kind)) throw new TypeError(`'${kind}' is not a valid offscreen rendering context type`)
     this.#live()
-    if (kind !== '2d') return null
-    if (!this.#context) this.#context = canvases.context(this, OffscreenContext2d)
-    return this.#context
+    const context = this.#contextOf(kind, options)
+    this.#context ??= context
+    return context
+  }
+
+  #contextOf(kind: string, options: unknown): OffscreenContext | null {
+    if (kind === '2d') return webglContexts.has(this) ? null : canvases.context(this, OffscreenContext2d)
+    if (kind === 'webgl' || kind === 'webgl2') return canvases.has(this) ? null : webglContexts.of(this, kind, options)
+    return null
   }
 
   transferToImageBitmap(): ImageBitmap {
     this.#live()
     if (!this.#context) throw new DOMException('The OffscreenCanvas has no rendering context', 'InvalidStateError')
     const bitmap = copyOf(this, [0, 0, this.#width, this.#height])
-    canvases.wipe(this)
+    this.#wipe()
     return bitmap
+  }
+
+  #wipe(): void {
+    if (webglContexts.has(this)) {
+      canvases.flush()
+      this.#live().resize(this.#width, this.#height)
+    } else canvases.wipe(this)
   }
 
   async convertToBlob(options: { type?: string; quality?: number } = {}): Promise<Blob> {
     this.#live()
     if (!this.#width || !this.#height) throw new DOMException('The OffscreenCanvas has no pixels', 'IndexSizeError')
+    const webgl = webglContexts.png(this)
+    if (webgl !== undefined) {
+      if (!webgl) throw new DOMException('The OffscreenCanvas could not be encoded', 'EncodingError')
+      return new Blob([webgl], { type: 'image/png' })
+    }
     const url = canvases.toDataURL(this, String(options.type ?? 'image/png'))
     const mime = /^data:([^;,]*)/.exec(url)?.[1] || 'image/png'
     const bytes = unbase64(url.slice(url.indexOf(',') + 1))
@@ -129,6 +153,7 @@ export class OffscreenCanvas extends EventTarget {
   #resized(): void {
     this.#live().resize(this.#width, this.#height)
     canvases.resized(this)
+    webglContexts.resized(this)
   }
 
   static {

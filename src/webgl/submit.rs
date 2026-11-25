@@ -34,7 +34,6 @@ type Then = Box<dyn FnOnce() + Send>;
 
 enum Job {
     Submit { gpu: Arc<Gpu>, encoder: wgpu::CommandEncoder, readbacks: Vec<(wgpu::Buffer, Arc<AtomicU8>)>, ticket: Arc<Ticket> },
-    Then(Then),
     Done { gpu: Arc<Gpu>, then: Then },
 }
 
@@ -76,10 +75,6 @@ pub(crate) fn submit(gpu: Arc<Gpu>, encoder: wgpu::CommandEncoder, readbacks: &[
     ticket
 }
 
-pub(crate) fn then(then: Then) {
-    send(Job::Then(then));
-}
-
 pub(crate) fn when_done(gpu: Arc<Gpu>, then: Then) {
     send(Job::Done { gpu, then });
 }
@@ -105,7 +100,6 @@ fn run(job: Job) {
             }
             ticket.settle(index);
         }
-        Job::Then(then) => then(),
         Job::Done { gpu, then } => {
             if gpu.gone() {
                 then();

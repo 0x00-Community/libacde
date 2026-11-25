@@ -52,7 +52,7 @@ export class HTMLCanvasElement extends HTMLElement {
     if (kind === 'webgpu') return canvases.has(this as unknown as CanvasElement) || webgl ? null : gpuContexts.of(this, this[ID])
     if (kind === 'webgl' || kind === 'experimental-webgl' || kind === 'webgl2') {
       if (canvases.has(this as unknown as CanvasElement) || gpuContexts.has(this)) return null
-      return webglContexts.of(this, this[ID], kind === 'webgl2' ? 'webgl2' : 'webgl', options)
+      return webglContexts.of(this, kind === 'webgl2' ? 'webgl2' : 'webgl', options)
     }
     return null
   }

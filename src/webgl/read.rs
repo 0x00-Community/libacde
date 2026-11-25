@@ -517,7 +517,11 @@ impl Context {
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
-        self.hand_off();
+        if let Some(submitted) = self.hand_off() {
+            image.defer(Some(Box::new(move || {
+                submitted.wait();
+            })));
+        }
         image.painted();
         if let Some(i) = self.drawing.images.iter().position(|i| Arc::ptr_eq(i, &image)) {
             let shown = self.drawing.images.remove(i);

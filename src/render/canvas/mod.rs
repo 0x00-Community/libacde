@@ -254,9 +254,23 @@ impl Shadow {
     }
 }
 
+pub(crate) fn image_picture(image: peniko::ImageData, (width, height): (f64, f64)) -> Scene {
+    let fit = Affine::scale_non_uniform(width / f64::from(image.width), height / f64::from(image.height));
+    let brush = peniko::ImageBrush { image, sampler: peniko::ImageSampler::default() };
+    let mut picture = Scene::new();
+    picture.fill(Fill::NonZero, Affine::IDENTITY, &crate::gpu::Paint::Image(brush), Some(fit), &Rect::new(0.0, 0.0, width, height));
+    picture
+}
+
 impl Canvas {
     pub(crate) fn new(size: (f64, f64)) -> Self {
         Self { size, scene: Arc::new(Scene::new()), closed: 0, state: State::default(), stack: Vec::new(), path: BezPath::new(), bitmap: Default::default() }
+    }
+
+    pub(crate) fn image(image: Arc<GpuImage>) -> Self {
+        let size = (image.texture.width().into(), image.texture.height().into());
+        let scene = Arc::new(image_picture(image.image(), size));
+        Self { scene, bitmap: Some(image).into(), ..Self::new(size) }
     }
 
     pub(crate) fn size(&self) -> (f64, f64) {

@@ -366,6 +366,7 @@ impl Start {
                 crate::host::dom::offscreen::adopt(offscreen);
                 install_table(a, "backend", crate::host::backend::BACKEND);
                 install_table(a, "offscreen", crate::host::dom::offscreen::OFFSCREEN_CANVAS);
+                install_table(a, "webgl", crate::host::webgl::WEBGL);
                 install_object(a, "worker", WORKER_SIDE, post_out);
                 Inbox::adopt(&inside.mailbox);
                 INSIDE.with(|i| *i.borrow_mut() = Some(inside));
@@ -383,6 +384,7 @@ impl Start {
                 super::modules::clear();
                 crate::host::backend::clear();
                 crate::host::dom::offscreen::clear();
+                crate::host::webgl::clear();
                 crate::host::dom::adopt_resources(Vec::new());
                 crate::host::rt::name_page(None);
             });

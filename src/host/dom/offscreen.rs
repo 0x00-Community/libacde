@@ -49,11 +49,13 @@ pub fn clear() {
     OFFSCREEN.with(|o| o.borrow_mut().take());
 }
 
+pub fn with_canvases<R>(f: impl FnOnce(&mut OffscreenCanvases) -> R) -> Option<R> {
+    OFFSCREEN.with(|o| o.borrow_mut().as_mut().map(|thread| f(&mut thread.canvases)))
+}
+
 fn with<T: Into<Value>>(f: impl FnOnce(&mut OffscreenCanvases) -> crate::render::Result<T>) -> Result<Value, Error> {
-    OFFSCREEN.with(|o| match o.borrow_mut().as_mut() {
-        Some(thread) => f(&mut thread.canvases).map(Into::into).map_err(Into::into),
-        None => Err(Error::new(ErrorKind::Error, "InvalidStateError: no offscreen canvases on this thread")),
-    })
+    let ran = with_canvases(|o| f(o).map(Into::into).map_err(Into::into));
+    ran.unwrap_or_else(|| Err(Error::new(ErrorKind::Error, "InvalidStateError: no offscreen canvases on this thread")))
 }
 
 crate::host::binding::natives! { pub(crate) OFFSCREEN_CANVAS:

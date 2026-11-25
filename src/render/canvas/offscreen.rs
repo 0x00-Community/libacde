@@ -4,9 +4,9 @@ use std::sync::{Arc, Mutex};
 use blitz_dom::{CanvasTextShaper, FontContext};
 
 use super::{Canvas, Env, Font, Shaper, Source, Spacing, TextLayout};
-use crate::gpu::Scene;
-use crate::render::TextMetrics;
+use crate::gpu::{GpuImage, Scene};
 use crate::render::error::{Error, Result};
+use crate::render::{Pixels, TextMetrics};
 
 pub struct OffscreenCanvases {
     shaper: CanvasTextShaper,
@@ -40,6 +40,17 @@ impl OffscreenCanvases {
     pub fn attach(&mut self, id: u32, placeholder: u32) {
         self.placeholders.insert(id, placeholder);
         self.changed.insert(id);
+    }
+
+    pub fn show(&mut self, id: u32, image: Arc<GpuImage>) {
+        if let Some(canvas) = self.canvases.get_mut(&id) {
+            *canvas = Canvas::image(image);
+            self.changed.insert(id);
+        }
+    }
+
+    pub fn pixels(&self, id: u32) -> Option<Pixels> {
+        self.canvases.get(&id)?.bitmap().map(Pixels::Gpu)
     }
 
     pub fn frames(&mut self) -> Vec<CanvasFrame> {

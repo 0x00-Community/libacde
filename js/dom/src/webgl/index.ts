@@ -1,5 +1,5 @@
 import { fire, type EventTarget } from '../core/event'
-import { canvasSources } from '../dom/canvas'
+import { canvasSources, SURFACE } from '../dom/canvas'
 import { gpuFrames } from '../gpu/frames'
 import { type WebGLContextBase, WebGLRenderingContext } from './context'
 import { WebGL2RenderingContext } from './webgl2'
@@ -8,12 +8,12 @@ import {
   WebGLShaderPrecisionFormat, WebGLSync, WebGLTexture, WebGLTransformFeedback, WebGLUniformLocation, WebGLVertexArrayObject,
 } from './objects'
 import {
-  type CanvasLike, contextHooks, nextWebglEpoch, useWebglNative, webglByCanvas as byCanvas, webglContextNodes as contextNodes, webglLive as live,
-  webglNative as native, webglToken as TOKEN,
+  type CanvasLike, contextHooks, nextWebglEpoch, useWebglNative, webglByCanvas as byCanvas, webglLive as live, webglNative as native,
+  webglToken as TOKEN,
 } from './shared'
 
 export interface WebglNative {
-  create(node: number, webgl2: boolean, attributes: object, width: number, height: number): number | null
+  create(surface: number, webgl2: boolean, attributes: object, width: number, height: number): number | null
   release(context: number): void
   present(context: number): boolean
   done(): void
@@ -42,7 +42,7 @@ export const webglContexts = {
   has(canvas: object): boolean {
     return byCanvas.has(canvas)
   },
-  of(canvas: CanvasLike, node: number, kind: string, options: unknown): WebGLContextBase | null {
+  of(canvas: CanvasLike, kind: 'webgl' | 'webgl2', options: unknown): WebGLContextBase | null {
     const webgl2 = kind === 'webgl2'
     const existing = byCanvas.get(canvas)
     if (existing) return (existing instanceof WebGL2RenderingContext) === webgl2 ? existing : null
@@ -61,7 +61,7 @@ export const webglContexts = {
       desynchronized: flag('desynchronized', false),
       xrCompatible: false,
     }
-    const id = native.create(node, webgl2, attributes, Math.max(1, canvas.width), Math.max(1, canvas.height))
+    const id = native.create(canvas[SURFACE].id, webgl2, attributes, Math.max(1, canvas.width), Math.max(1, canvas.height))
     if (id == null) {
       fire(canvas as unknown as EventTarget, new WebGLContextEvent('webglcontextcreationerror', { statusMessage: 'no GPU' }))
       return null
@@ -69,7 +69,6 @@ export const webglContexts = {
     const Kind = webgl2 ? WebGL2RenderingContext : WebGLRenderingContext
     const gl = new Kind(TOKEN, canvas, id, webgl2, attributes)
     byCanvas.set(canvas, gl)
-    contextNodes.set(gl, node)
     live.add(gl)
     return gl
   },
@@ -99,7 +98,7 @@ export const webglContexts = {
   },
 }
 
-export function installWebgl(webgl: WebglNative, request: () => void): Record<string, unknown> {
+export function installWebgl(webgl: WebglNative, request?: () => void): Record<string, unknown> {
   useWebglNative(webgl)
   gpuFrames.counted((atLeast) => native.inFlight(atLeast))
   contextHooks.request = request

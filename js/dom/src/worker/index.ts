@@ -30,9 +30,8 @@ import { objectUrlOrigin, URL } from '../core/url'
 import { createImageBitmap, ImageBitmap, OffscreenCanvas, useOffscreenNative, type OffscreenNative } from '../dom/bitmap'
 import { CanvasGradient, canvases, CanvasPattern, OffscreenContext2d, Path2D, TextMetrics } from '../dom/canvas'
 import { DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, DOMQuad, DOMRect, DOMRectReadOnly } from '../dom/geometry'
+import { installWebgl, webglContexts, type WebglNative } from '../webgl/index'
 import type { WorkerEnv } from '../core/worker'
-
-export type { OffscreenNative }
 
 export interface WorkerSideNative {
   post(message: unknown, transfer: unknown[]): void
@@ -40,6 +39,13 @@ export interface WorkerSideNative {
   close(): void
   error(message: string, filename: string, lineno: number, colno: number): void
   wantFrame(): void
+}
+
+export interface WorkerNatives {
+  readonly worker: WorkerSideNative
+  readonly backend?: Omit<BackendTransport, 'port'>
+  readonly offscreen: OffscreenNative
+  readonly webgl: WebglNative
 }
 
 function animationFrames(want: () => void) {
@@ -181,13 +187,13 @@ export interface WorkerScope {
 export function installWorkerScope(
   global: typeof globalThis,
   hostNative: HostNative & { onTaskEnd?(fn: () => void): void },
-  worker: WorkerSideNative,
-  backend: Omit<BackendTransport, 'port'> | undefined,
-  offscreen: OffscreenNative,
+  { worker, backend, offscreen, webgl }: WorkerNatives,
 ): WorkerScope {
   installCore(global, hostNative)
   useOffscreenNative(offscreen)
   hostNative.onTaskEnd?.(() => {
+    webglContexts.present()
+    webglContexts.endTask()
     canvases.flush()
     offscreen.present()
   })
@@ -256,6 +262,7 @@ export function installWorkerScope(
       }
     },
   })
+  globals(global, installWebgl(webgl))
   hostNative.setModuleSource?.(moduleSource)
 
   let reporting = false

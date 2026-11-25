@@ -204,7 +204,6 @@ impl Tree<'_> {
     }
 
     pub(crate) fn canvas_image(&mut self, id: u32, image: Option<peniko::ImageData>) -> Result<()> {
-        use crate::gpu::PaintScene;
         let node = self.canvas_node(id)?;
         self.ids.canvases.remove(&id);
         let Some(image) = image.filter(|i| i.width > 0 && i.height > 0) else {
@@ -212,12 +211,8 @@ impl Tree<'_> {
             self.m.doc.set_canvas_picture(node, None);
             return Ok(());
         };
-        let (width, height) = crate::render::canvas::Canvas::size_of(self.m.doc, node);
-        let fit = kurbo::Affine::scale_non_uniform(width / f64::from(image.width), height / f64::from(image.height));
-        let mut picture = crate::gpu::Scene::new();
-        let brush = peniko::ImageBrush { image, sampler: peniko::ImageSampler::default() };
-        picture.fill(peniko::Fill::NonZero, kurbo::Affine::IDENTITY, &crate::gpu::Paint::Image(brush), Some(fit), &kurbo::Rect::new(0.0, 0.0, width, height));
-        self.show_canvas(id, node, picture);
+        let size = crate::render::canvas::Canvas::size_of(self.m.doc, node);
+        self.show_canvas(id, node, crate::render::canvas::image_picture(image, size));
         Ok(())
     }
 

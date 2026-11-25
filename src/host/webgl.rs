@@ -3,13 +3,13 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use crate::host::bind;
-use crate::host::binding::{Args, Buffer, Callback, Element, Error, Input, Post, Value};
+use crate::host::binding::{Args, Buffer, Callback, Element, Error, Input, Value};
 use crate::webgl::state::Generic;
 use crate::webgl::{ActiveInfo, Attributes, ClearColor, Context, Param, Setter, TexSource};
 
 struct Entry {
     gl: Context,
-    node: u32,
+    surface: u32,
 }
 
 #[derive(Default)]
@@ -215,29 +215,22 @@ fn color_of(kind: u32, v: &[u8]) -> ClearColor {
     }
 }
 
-fn source_of(node: u32, contexts: &mut bind::Slab<Entry>, post: &Post) -> Option<TexSource> {
-    if let Some(entry) = contexts.values_mut().find(|e| e.node == node) {
+fn source_of(surface: u32, contexts: &mut bind::Slab<Entry>) -> Option<TexSource> {
+    if let Some(entry) = contexts.values_mut().find(|e| e.surface == surface) {
         if entry.gl.drawing_dirty() {
-            present_entry(entry, post);
+            present_entry(entry);
         }
         return entry.gl.front().map(TexSource::Gpu);
     }
-    match crate::host::dom::with_dom(|dom| dom.image_pixels(node)).and_then(Result::ok).flatten()? {
+    match crate::host::dom::surface::pixels(surface)? {
         crate::render::Pixels::Cpu { width, height, rgba } => Some(TexSource::Cpu { width, height, rgba }),
         crate::render::Pixels::Gpu(image) => Some(TexSource::Gpu(image)),
     }
 }
 
-fn present_entry(entry: &mut Entry, post: &Post) -> bool {
+fn present_entry(entry: &mut Entry) -> bool {
     let Some(image) = entry.gl.present() else { return false };
-    let (node, data, post) = (entry.node, image.image(), post.clone());
-    entry.gl.after_submitted(Box::new(move || {
-        post.post(move || {
-            if let Some(Err(e)) = crate::host::dom::with_dom(|dom| dom.canvas_image(node, Some(data))) {
-                log::warn!("webgl: showing the canvas: {e}");
-            }
-        });
-    }));
+    crate::host::dom::surface::show(entry.surface, image);
     true
 }
 
@@ -288,13 +281,13 @@ fn all_lost(notify: &Callback) -> Option<Vec<Value>> {
     None
 }
 
-fn front_pixels(id: u32, post: &Post) -> Option<(u32, u32, Vec<u8>)> {
+fn front_pixels(id: u32) -> Option<(u32, u32, Vec<u8>)> {
     let read = std::panic::catch_unwind(AssertUnwindSafe(|| {
         STATE.with(|s| {
             let mut s = s.borrow_mut();
             let e = s.contexts.get_mut(&id)?;
             if e.gl.drawing_dirty() {
-                present_entry(e, post);
+                present_entry(e);
             }
             e.gl.front_pixels()
         })
@@ -308,7 +301,7 @@ fn pixels_value((width, height, rgba): (u32, u32, Vec<u8>)) -> Value {
 
 crate::host::binding::natives! { pub(crate) WEBGL:
     "create" => fn create(a) {
-        let (node, webgl2, options) = (a.u32(0), a.bool(1), a.input(2));
+        let (surface, webgl2, options) = (a.u32(0), a.bool(1), a.input(2));
         let (width, height) = (a.u32(3), a.u32(4));
         let Some(gpu) = crate::gpu::Gpu::shared().filter(|gpu| !gpu.gone()) else { return Ok(Value::Null) };
         let attrs = attributes(&options);
@@ -317,7 +310,7 @@ crate::host::binding::natives! { pub(crate) WEBGL:
         let id = STATE.with(|s| {
             let mut s = s.borrow_mut();
             listen(&mut s, &gpu);
-            s.contexts.add(Entry { gl, node })
+            s.contexts.add(Entry { gl, surface })
         });
         Ok(id.into())
     }
@@ -328,9 +321,9 @@ crate::host::binding::natives! { pub(crate) WEBGL:
         Ok(Value::Undefined)
     }
     "present" => fn present(a) {
-        let (id, post) = (a.u32(0), a.post());
+        let id = a.u32(0);
         let shown = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            STATE.with(|s| s.borrow_mut().contexts.get_mut(&id).is_some_and(|e| !e.gl.lost && present_entry(e, &post)))
+            STATE.with(|s| s.borrow_mut().contexts.get_mut(&id).is_some_and(|e| !e.gl.lost && present_entry(e)))
         }));
         Ok(shown.unwrap_or(false).into())
     }
@@ -345,12 +338,12 @@ crate::host::binding::natives! { pub(crate) WEBGL:
         Ok((crate::gpu::Gpu::frames_in_flight(a.u32(0) as usize) as u32).into())
     }
     "pixels" => fn pixels(a) {
-        let (id, post) = (a.u32(0), a.post());
-        Ok(front_pixels(id, &post).map_or(Value::Null, pixels_value))
+        let id = a.u32(0);
+        Ok(front_pixels(id).map_or(Value::Null, pixels_value))
     }
     "png" => fn png(a) {
-        let (id, post) = (a.u32(0), a.post());
-        let png = front_pixels(id, &post).and_then(|(w, h, rgba)| crate::render::encode_png(w, h, &rgba).map(|png| (w, h, png)));
+        let id = a.u32(0);
+        let png = front_pixels(id).and_then(|(w, h, rgba)| crate::render::encode_png(w, h, &rgba).map(|png| (w, h, png)));
         Ok(png.map_or(Value::Null, pixels_value))
     }
     "onLost" => fn on_lost(a) {
@@ -372,12 +365,11 @@ crate::host::binding::natives! { pub(crate) WEBGL:
         let bitmap = matches!(kind, 2 | 3).then_some(kind == 3);
         let pixels = (kind == 1).then(|| (uint(a, 7), uint(a, 8), a.bytes(9).unwrap_or_default()));
         let sub = a.given(10).then(|| [int(a, 10), int(a, 11), int(a, 12)]);
-        let post = a.post();
         let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 let source = match (source, pixels) {
-                    (Some(node), _) => source_of(node, &mut s.contexts, &post),
+                    (Some(surface), _) => source_of(surface, &mut s.contexts),
                     (_, Some((width, height, rgba))) => Some(TexSource::Cpu { width, height, rgba }),
                     _ => None,
                 };

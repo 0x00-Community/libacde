@@ -80,3 +80,69 @@ test('webgl: WebGL1 has no WebGL2 methods, and OES_vertex_array_object works aft
   assert.deepEqual(seen, { missing: 12, present: 12, total: 12, kind: 'WebGLVertexArrayObjectOES' })
   assert.deepEqual(bound, [7, 0], 'the extension bound through the context, not through the swapped-in method')
 })
+
+function recording(): { native: WebglNative; calls: Array<[string, ...unknown[]]> } {
+  const calls: Array<[string, ...unknown[]]> = []
+  let next = 1
+  const known: Record<string, (...args: unknown[]) => unknown> = {
+    create: (...args) => {
+      calls.push(['create', ...args])
+      return next++
+    },
+    present: (...args) => {
+      calls.push(['present', ...args])
+      return true
+    },
+    resize: (...args) => void calls.push(['resize', ...args]),
+    texImageSource: (...args) => void calls.push(['texImageSource', ...args]),
+    inFlight: () => 0,
+    getError: () => 0,
+    supported: () => [],
+  }
+  const native = new Proxy(known, { get: (target, name) => target[name as string] ?? (() => undefined) }) as unknown as WebglNative
+  return { native, calls }
+}
+
+const blank = '<!doctype html><html><body></body></html>'
+
+test('webgl: an OffscreenCanvas gets one WebGL context, bound to its own surface', async () => {
+  const { native, calls } = recording()
+  using web = await page(blank, { webgl: native })
+  const seen = web.json(`(() => {
+    const offscreen = new OffscreenCanvas(40, 30)
+    const gl = offscreen.getContext('webgl')
+    return [gl instanceof WebGLRenderingContext, gl.canvas === offscreen, offscreen.getContext('webgl') === gl,
+      offscreen.getContext('webgl2'), offscreen.getContext('2d'), new OffscreenCanvas(1, 1).getContext('webgl2') instanceof WebGL2RenderingContext]
+  })()`)
+  assert.deepEqual(seen, [true, true, true, null, null, true])
+  const created = calls.filter(([name]) => name === 'create')
+  assert.deepEqual(created[0]!.slice(2), [false, created[0]![3], 40, 30])
+  assert.notEqual(created[0]![1], created[1]![1], 'each OffscreenCanvas has a surface of its own')
+})
+
+test('webgl: a 2D OffscreenCanvas has no WebGL context', async () => {
+  const { native } = recording()
+  using web = await page(blank, { webgl: native })
+  assert.equal(web.json(`(() => { const o = new OffscreenCanvas(4, 4); o.getContext('2d'); return o.getContext('webgl') })()`), null)
+})
+
+test('webgl: transferToImageBitmap presents the drawing, resizing reaches the context, and the canvas is a texture source', async () => {
+  const { native, calls } = recording()
+  using web = await page(blank, { webgl: native })
+  const size = web.json(`(() => {
+    const offscreen = new OffscreenCanvas(8, 6)
+    const gl = offscreen.getContext('webgl')
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    const bitmap = offscreen.transferToImageBitmap()
+    offscreen.width = 16
+    const other = new OffscreenCanvas(2, 2).getContext('webgl2')
+    other.texImage2D(other.TEXTURE_2D, 0, other.RGBA, other.RGBA, other.UNSIGNED_BYTE, offscreen)
+    return [bitmap.width, bitmap.height]
+  })()`)
+  assert.deepEqual(size, [8, 6])
+  const surface = calls.find(([name]) => name === 'create')![1]
+  assert.deepEqual(calls.find(([name]) => name === 'present'), ['present', 1])
+  assert.deepEqual(calls.find(([name]) => name === 'resize'), ['resize', 1, 16, 6])
+  const upload = calls.find(([name]) => name === 'texImageSource')!
+  assert.deepEqual([upload[7], upload[8]], [0, surface], 'the upload names the OffscreenCanvas surface')
+})

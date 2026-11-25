@@ -6,6 +6,7 @@ use crate::render::Dom;
 
 pub(crate) mod natives;
 pub(crate) mod offscreen;
+pub(crate) mod surface;
 
 use crate::host::bind;
 use crate::host::binding::{Callback, Error, ErrorKind, Value};

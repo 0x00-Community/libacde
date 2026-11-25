@@ -325,8 +325,4 @@ impl Context {
             ticket.wait();
         }
     }
-
-    pub fn after_submitted(&mut self, then: Box<dyn FnOnce() + Send>) {
-        crate::webgl::submit::then(then);
-    }
 }

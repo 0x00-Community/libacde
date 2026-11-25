@@ -1,6 +1,7 @@
 import { fire, type EventTarget } from '../core/event'
 import { DOMException } from '../core/exception'
 import { constants, tag } from '../core/host'
+import { canvases, SURFACE } from '../dom/canvas'
 import { WEBGL1 } from './constants'
 import { webglExtension as extension } from './extensions'
 import {
@@ -8,9 +9,9 @@ import {
   WebGLTexture, WebGLUniformLocation,
 } from './objects'
 import {
-  type Base, type CanvasLike, contextHooks, isWebglSampler as isSampler, type View, webglBytes as bytesOf, webglContextId as CONTEXT,
-  webglContextNodes as contextNodes, webglEnums as C, webglGeneration as GENERATION, webglHooks, webglNative as native, webglObjectId as OBJECT,
-  webglOwner as OWNER, webglSource as sourceOf, webglToken as TOKEN,
+  type Base, type CanvasLike, contextHooks, isWebglSampler as isSampler, type View, webglBytes as bytesOf, webglContextId as CONTEXT, webglEnums as C,
+  webglGeneration as GENERATION, webglHooks, webglNative as native, webglObjectId as OBJECT, webglOwner as OWNER, webglSource as sourceOf,
+  webglToken as TOKEN,
 } from './shared'
 
 export class WebGLContextBase {
@@ -38,6 +39,7 @@ export class WebGLContextBase {
     contextHooks.present = (gl) => {
       if (gl.#lost || !gl.#drawn) return false
       gl.#drawn = false
+      canvases.flush()
       return native.present(gl.#c)
     }
     contextHooks.drawn = (gl) => gl.#drawn
@@ -57,9 +59,7 @@ export class WebGLContextBase {
     }
     contextHooks.restore = (gl) => {
       if (!gl.#lost || !gl.#restorable) return
-      const node = contextNodes.get(gl)
-      if (node === undefined) return
-      const id = native.create(node, gl.#webgl2, gl.#attributes, Math.max(1, gl.canvas.width), Math.max(1, gl.canvas.height))
+      const id = native.create(gl.canvas[SURFACE].id, gl.#webgl2, gl.#attributes, Math.max(1, gl.canvas.width), Math.max(1, gl.canvas.height))
       if (id == null) return
       native.release(gl.#c)
       gl.#c = id
