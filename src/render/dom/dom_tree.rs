@@ -139,6 +139,10 @@ impl Dom {
         self.read(|e| e.ids.pis.get(&e.n(id)?).cloned().ok_or_else(|| fail("InvalidNodeTypeError", "not a processing instruction")))
     }
 
+    pub fn script_line(&self, id: u32) -> Result<u32> {
+        self.read(|e| Ok(e.ids.script_lines.get(&e.n(id)?).copied().unwrap_or(0)))
+    }
+
     pub fn create_document(&self, interface: &str, content_type: &str, url: &str) -> Result<u32> {
         self.create(|e| {
             let holder = e.new_fragment();

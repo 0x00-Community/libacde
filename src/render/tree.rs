@@ -15,6 +15,7 @@ pub(crate) struct Ids {
     pub(crate) doctypes: HashMap<NodeId, Doctype>,
     pub(crate) pis: HashMap<NodeId, String>,
     pub(crate) cdata: HashSet<NodeId>,
+    pub(crate) script_lines: HashMap<NodeId, u32>,
     pub(crate) owners: HashMap<NodeId, NodeId>,
     pub(crate) documents: HashMap<NodeId, DocumentInfo>,
     pub(crate) page: Option<DocumentInfo>,
@@ -109,6 +110,7 @@ impl Ids {
         self.doctypes.remove(&node);
         self.pis.remove(&node);
         self.cdata.remove(&node);
+        self.script_lines.remove(&node);
         self.owners.remove(&node);
         self.documents.remove(&node);
         self.forms.remove(&node);

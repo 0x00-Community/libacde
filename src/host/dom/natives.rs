@@ -169,6 +169,7 @@ dom_table! {
     }
     "processingInstructionTarget" => fn processing_instruction_target(args, dom) { let id = args.id(0);
     dom.processing_instruction_target(id) }
+    "scriptLine" => fn script_line(args, dom) { let id = args.id(0); dom.script_line(id) }
     "createDocument" => fn create_document_node(args, dom) {
         let interface = args.string(0); let content_type = args.string(1); let url = args.string(2);
         dom.create_document(&interface, &content_type, &url).and_then(|id| pinned(dom, id))

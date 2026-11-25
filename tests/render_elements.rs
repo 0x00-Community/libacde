@@ -253,3 +253,14 @@ fn simple_svg_images_paint_as_backgrounds_and_masks() {
     assert_eq!(rgb(&px, 10.0, 50.0), [0, 0, 255], "mask lets the blue through");
     assert_eq!(rgb(&px, 30.0, 70.0), [255, 255, 255], "outside the mask");
 }
+
+#[test]
+fn parsed_scripts_keep_the_line_their_text_starts_on() {
+    let doc = page("<!doctype html>\n<head>\n<script id=a>one()</script>\n<script\n  id=b>\ntwo()\n</script></head><body><p id=p>x</p></body>");
+    let dom = &doc.dom;
+    assert_eq!(dom.script_line(dom.get_element_by_id("a")).unwrap(), 3);
+    assert_eq!(dom.script_line(dom.get_element_by_id("b")).unwrap(), 5, "the line the start tag ends on");
+    assert_eq!(dom.script_line(dom.get_element_by_id("p")).unwrap(), 0, "not a script");
+    let made = dom.create_element(acde::render::Ns::Html, "script").unwrap();
+    assert_eq!(dom.script_line(made).unwrap(), 0, "not from the parser");
+}

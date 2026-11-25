@@ -355,6 +355,7 @@ impl Engine {
         self.ids.templates.extend(parsed.templates);
         self.ids.pis.extend(parsed.pis);
         self.ids.cdata.extend(parsed.cdata);
+        self.ids.script_lines.extend(parsed.script_lines);
     }
 
     pub(in crate::render::dom) fn parse_document(&mut self, html: &str) {

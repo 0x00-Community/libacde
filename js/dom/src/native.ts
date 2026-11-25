@@ -65,6 +65,7 @@ export interface DomNative {
   createCDATASection(data: string): number
   createProcessingInstruction(target: string, data: string): number
   processingInstructionTarget(id: number): string
+  scriptLine(id: number): number
   createDocument(kind: string, contentType: string, url: string): number
   documentInfo(id: number): string[]
   parseXml(text: string, contentType: string, url: string): number

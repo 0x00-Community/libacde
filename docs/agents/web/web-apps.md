@@ -13,6 +13,11 @@
   `fetch(init.url)` 取 HTML; `page.ts` `PageSource.served`). `backend: {entry, port?}` (默认 3000).
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
+  内联脚本照浏览器以页面地址为名、位置按 HTML 算: 解析器记下每个 `<script>` 开始标签结束的那一行 (`render/parse.rs` 的 `set_current_line`,
+  dom 原生方法 `scriptLine`; 不是解析器建的是 0), `dom/page.ts` 的 `inlineSource` 在源码前补这么多换行、首行再补到列 (内容跨行时用这行末尾的
+  那段算, 单行时找 `>内容</`), 末尾加 `//# sourceURL=<页面地址>` (作者自己写了就不加). 两个引擎都不另给行列偏移的接口, 补位是共用的做法.
+  脚本自己的键是 `<页面地址>#inline-<n>` (模块表按它区分, 两个内联模块不会撞), j8 给模块起名不看 `sourceURL`, 所以 j8 上内联模块的栈里是这个键,
+  行列仍对.
   脚本总是开着: 解析器按开着脚本解析 (`render/parse.rs` 的 `scripting_enabled`, `<noscript>` 的内容是文本), render 的 UA 样式补一条
   `noscript { display: none !important }` (blitz 的 `default.css` 写在 `@media (scripting)` 里, stylo 的 servo 模式不认这个媒体特性,
   所以那条不生效). 还没有: 页面自己的 `@media (scripting)` / `matchMedia('(scripting)')`.
@@ -282,8 +287,8 @@
   `reportError()` 在全局上发可取消的 `ErrorEvent`, `message` 照 Chrome 是 `Uncaught <name>: <message>` (不是 Error 的值是 `Uncaught <值>`),
   `error` 是抛出的值. 位置取异常 `stack` 里第一个带脚本地址 (`http(s):`、`blob:`、`data:`、`file:`) 的帧: 地址到行列号前不含空白为止
   (带括号的 `data:` 地址也认得), 运行时自己的帧 (`acde-runtime:`) 跳过, 所以 DOM 方法抛的错指向调用它的那行; 没有 `stack` 时用引擎给的位置
-  (V8 上逃回原生任务的异常经 `setReporter` 的第三个参数带来), 再没有就是页面地址、`0`、`0`. 页面里内联的经典脚本地址是运行时起的
-  `inline-<n>.js`. 缺口: 抛出的不是 Error 对象 (`throw 1`、`throw "x"`) 时没有 `stack`, 监听函数、定时器回调里的这种异常由 acde-dom 的 JS 接住
+  (V8 上逃回原生任务的异常经 `setReporter` 的第三个参数带来), 再没有就是页面地址、`0`、`0`. 内联脚本的位置见上面「脚本」.
+  缺口: 抛出的不是 Error 对象 (`throw 1`、`throw "x"`) 时没有 `stack`, 监听函数、定时器回调里的这种异常由 acde-dom 的 JS 接住
   (`core/event.ts` 的派发、`core/host.ts` 的 `guarded`) 再上报, 接住之后两个引擎都拿不到它的抛出位置 (V8 只在原生 `TryCatch` 的
   `v8::Message` 里有, j8 的嵌入接口没有), `lineno`、`colno` 是 0; 浏览器能给出这个位置.
 - **Web Worker** (专用 worker; src/host `worker.rs`、`envelope.rs`, acde-dom `core/worker.ts` (页面一侧的 `Worker`) 和 `worker/` (worker 的全局),

@@ -88,6 +88,11 @@ test('an uncaught error fires ErrorEvent on the window with the script\'s place,
   assert.equal(web.host.errors.length, 0, 'the handler returned true, so neither is reported')
 })
 
+test('an error in an inline script names the page, as a browser does', async () => {
+  using web = await page('<!doctype html><script>onerror = (m, f) => { globalThis.seen = f; return true }</script><script>nope()</script>')
+  assert.equal(web.run('seen'), 'http://acde.local/')
+})
+
 test('body event handler attributes and properties are the window\'s', async () => {
   using web = await page('<!doctype html><html><body onload="window.loaded = (window.loaded || 0) + 1" onfocus="window.bodyFocus = true"><p>x</p></body></html>')
   const parsed = web.json(`(() => {

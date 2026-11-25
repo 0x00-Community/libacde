@@ -12,6 +12,7 @@ import { detach, documentId, dom, ID, lifecycle, roots, strongIds, treeChanged, 
 
 const STARTED = Symbol('started')
 let parsing = false
+let pageLines: readonly string[] = []
 type Script = HTMLScriptElement & { [STARTED]?: boolean }
 
 const JS_TYPE = /^(text|application)\/(x-)?(java|ecma)script$/i
@@ -62,8 +63,26 @@ async function classicSource(url: string): Promise<string> {
 
 let inlineCount = 0
 
-function inlineUrl(extension: string): string {
-  return new URL(`inline-${inlineCount++}.${extension}`, env.url).href
+function inlineUrl(): string {
+  const url = new URL(env.url)
+  url.hash = `inline-${inlineCount++}`
+  return url.href
+}
+
+function inlineColumn(lineText: string, text: string): number {
+  const first = text.split('\n', 1)[0]!
+  if (first.length < text.length) return lineText.endsWith(first) ? lineText.length - first.length : 0
+  const at = lineText.indexOf(`>${text}</`)
+  return at < 0 ? 0 : at + 1
+}
+
+function inlineSource(script: Script): string {
+  const text = dom.textContent(script[ID])
+  const named = /^\/\/[#@] sourceURL=/m.test(text) ? text : `${text}\n//# sourceURL=${env.url}`
+  const line = dom.scriptLine(script[ID])
+  const lineText = pageLines[line - 1]
+  if (lineText === undefined) return named
+  return '\n'.repeat(line - 1) + ' '.repeat(inlineColumn(lineText, text)) + named
 }
 
 function execute(script: Script, source: string, url: string, checkpoint = false): void {
@@ -93,8 +112,8 @@ function executeInTask(script: Script, source: string, url: string): Promise<voi
 async function runClassic(script: Script, inserted = false): Promise<void> {
   const src = dom.getAttribute(script[ID], 'src')
   if (src === null) {
-    const source = dom.textContent(script[ID])
-    return inserted ? execute(script, source, inlineUrl('js')) : executeInTask(script, source, inlineUrl('js'))
+    const source = inlineSource(script)
+    return inserted ? execute(script, source, inlineUrl()) : executeInTask(script, source, inlineUrl())
   }
   const url = resolveUrl(src)
   let source: string
@@ -117,7 +136,7 @@ async function runModule(script: Script): Promise<void> {
   const src = dom.getAttribute(script[ID], 'src')
   try {
     if (src !== null) await host.importModule(resolveUrl(src))
-    else await host.runModule(dom.textContent(script[ID]), inlineUrl('mjs'))
+    else await host.runModule(inlineSource(script), inlineUrl())
     if (src !== null) fire(script, new Event('load'))
   } catch (error) {
     report(error)
@@ -130,6 +149,7 @@ function parsePage(source: string, contentType: string): Script[] {
   try {
     noteMarkup(source)
     const type = documentType(contentType)
+    pageLines = type === 'text/html' ? source.split(/\r\n?|\n/) : []
     if (type === 'text/html') dom.parseDocument(source)
     else {
       documents.xml = true

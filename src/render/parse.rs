@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::{Ref, RefCell};
+use std::cell::{Cell, Ref, RefCell};
 
 use blitz_dom::{Attribute, DocumentMutator, NodeId, QualName};
 use html5ever::ParseOpts;
@@ -16,11 +16,13 @@ pub(crate) struct Parsed {
     pub(crate) templates: Vec<(NodeId, NodeId)>,
     pub(crate) pis: Vec<(NodeId, String)>,
     pub(crate) cdata: Vec<NodeId>,
+    pub(crate) script_lines: Vec<(NodeId, u32)>,
 }
 
 struct Sink<'a, 'd> {
     m: RefCell<&'a mut DocumentMutator<'d>>,
     document: NodeId,
+    line: Cell<u64>,
     out: RefCell<Parsed>,
 }
 
@@ -57,7 +59,7 @@ pub(crate) fn fragment(m: &mut DocumentMutator<'_>, holder: NodeId, context: Nod
 
 impl<'a, 'd> Sink<'a, 'd> {
     fn new(m: &'a mut DocumentMutator<'d>, document: NodeId) -> Self {
-        Self { m: RefCell::new(m), document, out: RefCell::default() }
+        Self { m: RefCell::new(m), document, line: Cell::new(1), out: RefCell::default() }
     }
 
     fn m(&self) -> std::cell::RefMut<'_, &'a mut DocumentMutator<'d>> {
@@ -92,7 +94,16 @@ impl<'a, 'd> TreeSink for Sink<'a, 'd> {
     }
 
     fn create_element(&self, name: QualName, attrs: Vec<html5ever::Attribute>, _flags: ElementFlags) -> NodeId {
-        self.m().create_element(name, Self::attrs(attrs))
+        let script = name.ns == blitz_dom::ns!(html) && &*name.local == "script";
+        let node = self.m().create_element(name, Self::attrs(attrs));
+        if script {
+            self.out.borrow_mut().script_lines.push((node, self.line.get() as u32));
+        }
+        node
+    }
+
+    fn set_current_line(&self, line: u64) {
+        self.line.set(line);
     }
 
     fn create_comment(&self, text: StrTendril) -> NodeId {

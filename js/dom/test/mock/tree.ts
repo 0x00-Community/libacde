@@ -275,6 +275,9 @@ export abstract class MockTree {
   processingInstructionTarget(id: number): string {
     return this._node(id).target
   }
+  scriptLine(): number {
+    return 0
+  }
   createDocument(kind: string, contentType: string, url: string): number {
     const id = this._made(this.doc.createDocumentFragment())
     this.#docs.set(id, [kind, contentType, url])
