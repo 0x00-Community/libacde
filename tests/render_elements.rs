@@ -196,6 +196,12 @@ fn the_root_element_measures_the_viewport() {
 }
 
 #[test]
+fn noscript_takes_no_room_because_scripts_run() {
+    let doc = page("<!doctype html><style>body { margin: 0; }</style><noscript><p>Enable JavaScript</p></noscript><div id='after' style='height: 10px'></div>");
+    assert_eq!(rect(&doc, "after").y, 0.0, "<noscript> is display: none when scripting is enabled, as browsers do");
+}
+
+#[test]
 fn element_from_point_follows_the_viewport_scroll() {
     let doc = page(
         "<!doctype html><style>body { margin: 0; } #sp { height: 1000px; } button { display: block; width: 100px; height: 40px; }</style>

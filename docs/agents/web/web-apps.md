@@ -13,6 +13,9 @@
   `fetch(init.url)` 取 HTML; `page.ts` `PageSource.served`). `backend: {entry, port?}` (默认 3000).
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
+  脚本总是开着: 解析器按开着脚本解析 (`render/parse.rs` 的 `scripting_enabled`, `<noscript>` 的内容是文本), render 的 UA 样式补一条
+  `noscript { display: none !important }` (blitz 的 `default.css` 写在 `@media (scripting)` 里, stylo 的 servo 模式不认这个媒体特性,
+  所以那条不生效). 还没有: 页面自己的 `@media (scripting)` / `matchMedia('(scripting)')`.
 - **相对地址**: 都按文档的地址解析, 和浏览器一样: acde-dom 的 `env.url` 一变 (加载、`pushState` / `replaceState`、前进后退) 就经 DomNative
   `setBaseUrl` 交给 render (blitz `set_base_url`), 所以 HTML 里写的、JS 设的属性 (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的
   `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文 (2026-11-19 以前
