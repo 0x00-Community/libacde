@@ -175,7 +175,6 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Loca
     adopt(rt::current().platform());
     let obj = v8::Object::new(scope);
     binding::v8::install(scope, obj, SYS);
-    bind::method(scope, obj, "exit", exit);
     bind::method(scope, obj, "spawnWeb", crate::host::web::spawn_web);
     #[cfg(target_os = "linux")]
     crate::methods!(scope, obj,
@@ -209,10 +208,8 @@ fn values(argv: &[String]) -> binding::Values {
     vec![("argv", argv.to_vec().into()), ("platform", platform.into()), ("pid", std::process::id().into())]
 }
 
-fn exit(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let code = args.get(0).int32_value(scope).unwrap_or(0);
-    rt::current().exit(code);
-    scope.terminate_execution();
+fn to_int32(n: f64) -> i32 {
+    if n.is_finite() { n.trunc().rem_euclid(4_294_967_296.0) as u32 as i32 } else { 0 }
 }
 
 const DEV: &str = "ACDE_DEV";
@@ -377,6 +374,11 @@ binding::natives! { SYS:
     "env" => fn env(args) { Ok(env_fields()) }
     "proxyEnv" => fn proxy_env(args) {
         Ok(binding::Value::Fields(crate::runtime::backend_proxy_variables().into_iter().map(|(key, value)| (key, value.into())).collect()))
+    }
+    "exit" => fn exit(args) {
+        let code = to_int32(args.f64(0));
+        args.exit(code);
+        Ok(binding::Value::Undefined)
     }
     "cwd" => fn cwd(args) {
         Ok(std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_else(|_| "/".into()).into())
