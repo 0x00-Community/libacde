@@ -28,6 +28,12 @@ impl Canvas {
         }
     }
 
+    pub(super) fn close_path(&mut self) {
+        if !self.path.elements().is_empty() {
+            self.path.close_path();
+        }
+    }
+
     pub(super) fn line_to(&mut self, p: Point) {
         match self.path.elements().is_empty() {
             true => self.path.move_to(p),
@@ -43,7 +49,7 @@ impl Canvas {
                 PathEl::LineTo(p) => self.path.line_to(t * p),
                 PathEl::QuadTo(a, b) => self.path.quad_to(t * a, t * b),
                 PathEl::CurveTo(a, b, c) => self.path.curve_to(t * a, t * b, t * c),
-                PathEl::ClosePath => self.path.close_path(),
+                PathEl::ClosePath => self.close_path(),
             }
         }
     }

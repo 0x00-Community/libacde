@@ -535,3 +535,24 @@ fn a_new_font_keeps_the_spacing() {
     let spaced = doc.measure_text_spaced(page.canvas, "20px monospace", "MM", 8.0, 0.0, 0).unwrap();
     assert!((f64::from(right) + 1.0 - (5.0 + spaced.actual_bounding_box_right)).abs() <= 1.5, "right {right} vs {spaced:?}");
 }
+
+#[test]
+fn close_path_with_no_subpath_does_nothing() {
+    let page = Page::new();
+    Ops::default()
+        .op(5, &[])
+        .u8(0)
+        .op_args(&RED)
+        .op(6, &[4.0])
+        .op(20, &[])
+        .op(30, &[])
+        .op(21, &[10.0, 10.0])
+        .op(22, &[60.0, 10.0])
+        .op(22, &[60.0, 40.0])
+        .op(30, &[])
+        .op(41, &[])
+        .apply(&page.doc, page.canvas);
+    let px = page.pixels();
+    assert!(Page::red(&px, 35, 10) && Page::red(&px, 60, 25) && Page::red(&px, 35, 25), "the triangle is stroked, closed");
+    assert!(!Page::red(&px, 50, 15));
+}

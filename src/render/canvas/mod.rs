@@ -499,7 +499,7 @@ impl Canvas {
                     self.append(shape.path_elements(Scene::TOLERANCE));
                     self.path.move_to(self.state.transform * Point::new(x, y));
                 }
-                30 => self.path.close_path(),
+                30 => self.close_path(),
                 31 => {
                     let d = r.str()?;
                     let [a, b, c, dd, e, f] = r.fs::<6>()?;
