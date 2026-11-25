@@ -618,3 +618,18 @@ test('moduleSource: the text of blob: and data: modules, for JavaScript MIME typ
   assert.throws(() => moduleSource(plain), /expected a JavaScript module script/)
   assert.equal(moduleSource('blob:http://acde.local/none'), null)
 })
+
+test('transform streams: a transform or flush that throws errors the readable side too', async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  web.run(`globalThis.out = []
+    const transform = new TransformStream({ transform() { throw new TypeError('in transform') } })
+    transform.writable.getWriter().write(1).catch(() => {})
+    transform.readable.getReader().read().then(() => out.push('read'), (e) => out.push(e.message))
+    const flush = new TransformStream({ async flush() { throw new TypeError('in flush') } })
+    flush.writable.getWriter().close().catch(() => {})
+    flush.readable.getReader().read().then(() => out.push('read'), (e) => out.push(e.message))
+    new Response(new Blob(['x']).stream().pipeThrough(new TransformStream({ transform() { throw new TypeError('piped') } })))
+      .arrayBuffer().then(() => out.push('read'), (e) => out.push(e.message))`)
+  await web.wait(50)
+  assert.deepEqual(web.json('out.sort()'), ['in flush', 'in transform', 'piped'])
+})

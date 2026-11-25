@@ -41,6 +41,10 @@ export class TransformStreamDefaultController<O = unknown> {
 }
 tag(TransformStreamDefaultController)
 
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (typeof value === 'object' || typeof value === 'function') && value !== null && typeof (value as PromiseLike<unknown>).then === 'function'
+}
+
 export class TransformStream<I = unknown, O = unknown> {
   readonly readable: ReadableStream<O>
   readonly writable: WritableStream<I>
@@ -59,14 +63,29 @@ export class TransformStream<I = unknown, O = unknown> {
       },
     }, readableStrategy ?? { highWaterMark: 0 })
     const tc = new TransformStreamDefaultController<O>(KEY, rc, () => wc)
+    const failed = (reason: unknown): never => {
+      try {
+        rc.error(reason)
+      } catch {
+      }
+      throw reason
+    }
+    const guarded = (run: () => unknown): unknown => {
+      try {
+        const result = run()
+        return isThenable(result) ? Promise.resolve(result).catch(failed) : result
+      } catch (reason) {
+        return failed(reason)
+      }
+    }
     this.writable = new WritableStream<I>({
       start: (c) => {
         wc = c
         return t.start?.call(t, tc)
       },
-      write: (chunk) => (t.transform ? t.transform.call(t, chunk, tc) : tc.enqueue(chunk as unknown as O)),
+      write: (chunk) => guarded(() => (t.transform ? t.transform.call(t, chunk, tc) : tc.enqueue(chunk as unknown as O))),
       close: async () => {
-        await t.flush?.call(t, tc)
+        await guarded(() => t.flush?.call(t, tc))
         try {
           rc.close()
         } catch {
