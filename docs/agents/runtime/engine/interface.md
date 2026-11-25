@@ -13,9 +13,9 @@
   `string` (undefined 是空串, 别的照 ToString)、`bytes` (ArrayBuffer、类型数组、DataView 的拷贝, 别的是 None)、`strings` (只收字符串数组)、
   `json` (经 JSON.stringify 读成 `serde_json::Value`)、`callback` (函数, 别的是 None)、`is_undefined`、`utf16` (ToString 后的 UTF-16, 保留孤立代理项, 给
   localStorage、IndexedDB、Cache 的名字用)、`input` (整个值读成 `Input` 树: 数组、对象的自有可枚举字段、二进制数据, 深 16 层; 给收结构化参数的模块用).
-- `Value` 是返回值: undefined、null、布尔、数、字符串 (`String`, 或保留孤立代理项的 `Utf16`)、二进制 (`Buffer`, 见下「缓冲区」)、数组、对象 (字段按写的顺序)、
+- `Value` 是返回值: undefined、null、布尔、数、字符串 (`String`, 或保留孤立代理项的 `Utf16`)、二进制 (`Buffer`, 见下「缓冲区」)、数组、对象 (字段按写的顺序; 字段名在编译时已知的用 `Object`, 运行时才知道的用 `Fields`)、
   JSON (`Json`, 由引擎的 JSON.parse 造)、待定结果 (`Later`). DOM 用到的类型 (`Id`、`Ids`、`Floats`、`render::Metrics` 等) 的转换都写在
-  `value.rs` 一处. `Value::json_or_undefined` 把 `null` 变成 undefined (照旧 `settle_json::<true>` 的规矩).
+  `value.rs` 一处; `Value::from(Input)` 把读进来的整个值原样变回去 (跨引擎转发消息用, `Other` 变成 undefined). `Value::json_or_undefined` 把 `null` 变成 undefined (照旧 `settle_json::<true>` 的规矩).
 - `Error`: 种类 (`Error` / `TypeError` / `RangeError`) 加消息; 带 `code` (和可选的 `status`) 时是 `acde:` 模块约定的失败对象 (`Error` 带 `status`、`code` 字段,
   字段由 `Error::fields` 一处给出, V8 的 `error_value` (也是 `offload::failure` 的实现) 和 j8 的 `throw` 都照它加在错误对象上). `Error::reply` 把后台返回的错误串照旧规则解析 (`{"code", "message"}` 的 JSON 就取出来, 否则 `GenericFailure`).
 - `Later` (待定结果): 原生函数返回 `Value::Later(Later::new("线程名", || …))`, 引擎在名为该线程的线程上跑这个闭包, 页面拿到一个 promise,

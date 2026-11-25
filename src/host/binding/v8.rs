@@ -141,7 +141,7 @@ pub(crate) fn clear() {
     drop(callbacks);
 }
 
-fn input(scope: &mut v8::PinScope, value: v8::Local<v8::Value>, depth: usize) -> Input {
+pub(crate) fn input(scope: &mut v8::PinScope, value: v8::Local<v8::Value>, depth: usize) -> Input {
     if value.is_undefined() {
         return Input::Undefined;
     }
@@ -199,6 +199,14 @@ pub(crate) fn to_v8<'s>(scope: &mut v8::PinScope<'s, '_>, value: Value) -> v8::L
         Value::Object(fields) => {
             let fields: Vec<(&str, v8::Local<v8::Value>)> = fields.into_iter().map(|(name, item)| (name, to_v8(scope, item))).collect();
             bind::object(scope, &fields).into()
+        }
+        Value::Fields(fields) => {
+            let object = v8::Object::new(scope);
+            for (name, item) in fields {
+                let item = to_v8(scope, item);
+                bind::set(scope, object, &name, item);
+            }
+            object.into()
         }
         Value::Json(value) => crate::host::offload::json(scope, &value),
         Value::Later(later) => {

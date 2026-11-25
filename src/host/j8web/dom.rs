@@ -291,6 +291,14 @@ pub(super) fn to_j8<'s>(a: &mut Scope<'s, '_>, value: Value) -> Result<JsValue<'
             }
             object.into()
         }
+        Value::Fields(fields) => {
+            let object: JsObject<'s> = a.object();
+            for (name, item) in fields {
+                let item = to_j8(a, item)?;
+                a.set_named(object.into(), &name, item)?;
+            }
+            object.into()
+        }
         Value::Json(value) => j8::IntoJs::into_js(j8::Json(value), a)?,
         Value::Later(later) => {
             let off = Off::new(later);

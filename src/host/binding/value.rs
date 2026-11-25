@@ -10,6 +10,7 @@ pub(crate) enum Value {
     Buffer(super::Buffer),
     Array(Vec<Value>),
     Object(Vec<(&'static str, Value)>),
+    Fields(Vec<(String, Value)>),
     Json(serde_json::Value),
     Later(super::Later),
 }
@@ -23,6 +24,22 @@ pub(crate) struct Floats(pub Vec<f64>);
 impl Value {
     pub(crate) fn json_or_undefined(value: serde_json::Value) -> Self {
         if value.is_null() { Self::Undefined } else { Self::Json(value) }
+    }
+}
+
+impl From<super::Input> for Value {
+    fn from(input: super::Input) -> Self {
+        use super::Input;
+        match input {
+            Input::Undefined | Input::Other => Self::Undefined,
+            Input::Null => Self::Null,
+            Input::Bool(b) => Self::Bool(b),
+            Input::Number(n) => Self::Number(n),
+            Input::String(s) => Self::String(s),
+            Input::Bytes(bytes) => bytes.into(),
+            Input::Array(items) => Self::Array(items.into_iter().map(Self::from).collect()),
+            Input::Object(fields) => Self::Fields(fields.into_iter().map(|(name, item)| (name, Self::from(item))).collect()),
+        }
     }
 }
 
