@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::host::bind;
+use crate::host::binding::{Args, Error, ErrorKind, Value};
 use crate::host::rt::{self, Msg};
 
 struct Handle {
@@ -245,21 +246,29 @@ pub(crate) fn lend_file(owner: &str, file: crate::runtime::LentFile) -> Result<S
     with_workspace(|workspace| workspace.lend_file(owner, file))
 }
 
-pub fn lend_paths(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let mut given = bind::Args { scope: &mut *scope, args: &args };
-    let (owner, paths) = (given.string(0), given.json(1));
+fn lend_listed(owner: &str, paths: Option<serde_json::Value>) -> Result<Value, Error> {
     let paths: Vec<String> = paths.and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
-    let lent: Result<Vec<_>, _> = paths.iter().map(|path| with_workspace(|workspace| workspace.lend_path(&owner, path, true))).collect();
-    let lent = match lent {
-        Ok(lent) => lent,
-        Err(error) => return bind::throw_error(scope, &error.message),
+    let lent: Result<Vec<_>, _> = paths.iter().map(|path| with_workspace(|workspace| workspace.lend_path(owner, path, true))).collect();
+    let lent = lent.map_err(|error| Error::new(ErrorKind::Error, error.message))?;
+    let entry = |crate::runtime::Dropped { name, label, kind, writable }| {
+        Value::Object(vec![("name", name.into()), ("label", label.into()), ("kind", kind.as_str().into()), ("writable", writable.into())])
     };
-    let list = v8::Array::new(scope, 0);
-    for crate::runtime::Dropped { name, label, kind, writable } in lent.into_iter().flatten() {
-        let entry = crate::js_object!(scope, {"name" => name, "label" => label, "kind" => kind.as_str(), "writable" => writable});
-        list.set_index(scope, list.length(), entry.into());
+    Ok(Value::Array(lent.into_iter().flatten().map(entry).collect()))
+}
+
+fn lossy(args: &mut dyn Args, i: usize) -> String {
+    if args.is_undefined(i) { "undefined".to_owned() } else { args.string(i) }
+}
+
+crate::host::binding::natives! { pub(crate) LEND:
+    "unlendRoot" => fn unlend_root(args) {
+        let (owner, name) = (lossy(args, 0), lossy(args, 1));
+        Ok(WEBS.with(|w| w.borrow().system.workspace.as_ref().is_some_and(|workspace| workspace.unlend(&owner, &name))).into())
     }
-    rv.set(list.into());
+    "lendPaths" => fn lend_paths(args) {
+        let owner = args.text(0).unwrap_or_default();
+        lend_listed(&owner, args.given_json(1))
+    }
 }
 
 fn with_workspace<T, E: Into<crate::runtime::FsError>>(work: impl FnOnce(&crate::runtime::Workspace) -> Result<T, E>) -> Result<T, crate::runtime::FsError> {
@@ -285,26 +294,20 @@ fn adopt(owner: &str, lent: Lent, fds: &mut [Option<std::os::fd::OwnedFd>]) -> O
 }
 
 #[cfg(unix)]
-pub fn adopt_lent(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let mut given = bind::Args { scope: &mut *scope, args: &args };
-    let (owner, lent, mut fds) = (given.string(0), given.json(1), handed(given.json(2)));
-    let lent: Vec<Lent> = lent.and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
-    let (mut folders, mut files) = (Vec::new(), Vec::new());
-    for adopted in lent.into_iter().filter_map(|lent| adopt(&owner, lent, &mut fds)) {
-        match adopted {
-            Adopted::Folder(name) => folders.push(name),
-            Adopted::File(name) => files.push(name),
+crate::host::binding::natives! { pub(crate) ADOPT:
+    "adoptLent" => fn adopt_lent(args) {
+        let owner = args.text(0).unwrap_or_default();
+        let (lent, mut fds) = (args.given_json(1), handed(args.given_json(2)));
+        let lent: Vec<Lent> = lent.and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
+        let (mut folders, mut files) = (Vec::new(), Vec::new());
+        for adopted in lent.into_iter().filter_map(|lent| adopt(&owner, lent, &mut fds)) {
+            match adopted {
+                Adopted::Folder(name) => folders.push(name),
+                Adopted::File(name) => files.push(name),
+            }
         }
+        Ok(Value::Object(vec![("folders", folders.into()), ("files", files.into())]))
     }
-    let adopted = crate::js_object!(scope, {"folders" => folders, "files" => files});
-    rv.set(adopted.into());
-}
-
-pub fn unlend_root(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let owner = args.get(0).to_rust_string_lossy(scope);
-    let name = args.get(1).to_rust_string_lossy(scope);
-    let removed = WEBS.with(|w| w.borrow().system.workspace.as_ref().is_some_and(|workspace| workspace.unlend(&owner, &name)));
-    rv.set_bool(removed);
 }
 
 impl Grants {
@@ -477,52 +480,8 @@ impl Spec {
 }
 
 #[cfg(target_os = "linux")]
-pub fn restore_bluetooth(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let bluetooth = WEBS.with(|w| w.borrow().system.bluetooth.clone());
-    if let Err(e) = std::thread::Builder::new().name("acde-bluetooth".into()).spawn(move || bluetooth.restore()) {
-        bind::throw_error(scope, &format!("restoreBluetooth: {e}"));
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub fn start_devices(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    WEBS.with(|w| w.borrow().system.devices.start());
-}
-
-#[cfg(target_os = "linux")]
-pub fn watch_removable(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    static WATCHING: AtomicBool = AtomicBool::new(false);
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
-        return bind::throw_type_error(scope, "watchRemovable(callback)");
-    };
-    if WATCHING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let callback = Arc::new(bind::SendFunction(v8::Global::new(scope, callback)));
-    let tx = rt::current().sender();
-    let changed = move |ids: Vec<String>| {
-        let callback = Arc::clone(&callback);
-        _ = tx.send(Msg::Task(Box::new(move |scope| {
-            use bind::IntoJs;
-            let ids = ids.js(scope);
-            bind::call(scope, &callback.0, &[ids]);
-        })));
-    };
-    match crate::runtime::fs::removable::watch(changed) {
-        Ok(ids) => {
-            use bind::IntoJs;
-            rv.set(ids.js(scope));
-        }
-        Err(error) => {
-            WATCHING.store(false, Ordering::Release);
-            bind::throw_error(scope, &format!("watchRemovable: {error}"));
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub fn open_office(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let opened = WEBS.with(|w| {
+fn open_office() -> Result<(), String> {
+    WEBS.with(|w| {
         let mut w = w.borrow_mut();
         let system = &mut w.system;
         if system.office.is_some() {
@@ -530,18 +489,55 @@ pub fn open_office(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, m
         }
         let workspace = system.workspace.get_or_insert_with(crate::runtime::Workspace::new).scoped(None, None);
         system.office = Some(crate::runtime::OfficeService::open(&workspace)?);
-        Ok::<(), String>(())
-    });
-    match opened {
-        Ok(()) => rv.set_null(),
-        Err(message) => rv.set(bind::string(scope, &message).into()),
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn watch_removable(callback: crate::host::binding::Callback) -> Result<Value, Error> {
+    static WATCHING: AtomicBool = AtomicBool::new(false);
+    if WATCHING.swap(true, Ordering::AcqRel) {
+        return Ok(Value::Undefined);
+    }
+    match crate::runtime::fs::removable::watch(move |ids: Vec<String>| _ = callback.call(vec![ids.into()])) {
+        Ok(ids) => Ok(ids.into()),
+        Err(error) => {
+            WATCHING.store(false, Ordering::Release);
+            Err(Error::new(ErrorKind::Error, format!("watchRemovable: {error}")))
+        }
     }
 }
 
 #[cfg(target_os = "linux")]
-pub fn close_office(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    if let Some(office) = WEBS.with(|w| w.borrow_mut().system.office.take()) {
-        office.close();
+crate::host::binding::natives! { pub(crate) SESSION:
+    "openOffice" => fn open_office_native(args) {
+        Ok(match open_office() {
+            Ok(()) => Value::Null,
+            Err(message) => message.into(),
+        })
+    }
+    "restoreBluetooth" => fn restore_bluetooth(args) {
+        let bluetooth = WEBS.with(|w| w.borrow().system.bluetooth.clone());
+        match std::thread::Builder::new().name("acde-bluetooth".into()).spawn(move || bluetooth.restore()) {
+            Ok(_) => Ok(Value::Undefined),
+            Err(e) => Err(Error::new(ErrorKind::Error, format!("restoreBluetooth: {e}"))),
+        }
+    }
+    "startDevices" => fn start_devices(args) {
+        WEBS.with(|w| w.borrow().system.devices.start());
+        Ok(Value::Undefined)
+    }
+    "watchRemovable" => fn watch_removable_native(args) {
+        let Some(callback) = args.callback(0) else {
+            return Err(Error::new(ErrorKind::Type, "watchRemovable(callback)"));
+        };
+        watch_removable(callback)
+    }
+    "closeOffice" => fn close_office(args) {
+        if let Some(office) = WEBS.with(|w| w.borrow_mut().system.office.take()) {
+            office.close();
+        }
+        Ok(Value::Undefined)
     }
 }
 

@@ -151,11 +151,10 @@ impl Loader for FileLoader {
 
 fn launcher<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<'s, v8::Object> {
     let obj = object(scope, argv);
-    bind::method(scope, obj, "unlendRoot", crate::host::web::unlend_root);
+    binding::v8::install(scope, obj, crate::host::web::LEND);
     binding::v8::install(scope, obj, crate::host::picker::PICK);
-    bind::method(scope, obj, "lendPaths", crate::host::web::lend_paths);
     #[cfg(unix)]
-    bind::method(scope, obj, "adoptLent", crate::host::web::adopt_lent);
+    binding::v8::install(scope, obj, crate::host::web::ADOPT);
     obj
 }
 
@@ -177,13 +176,7 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Loca
     binding::v8::install(scope, obj, SYS);
     bind::method(scope, obj, "spawnWeb", crate::host::web::spawn_web);
     #[cfg(target_os = "linux")]
-    crate::methods!(scope, obj,
-        "openOffice" => crate::host::web::open_office,
-        "restoreBluetooth" => crate::host::web::restore_bluetooth,
-        "startDevices" => crate::host::web::start_devices,
-        "watchRemovable" => crate::host::web::watch_removable,
-        "closeOffice" => crate::host::web::close_office,
-    );
+    binding::v8::install(scope, obj, crate::host::web::SESSION);
     #[cfg(unix)]
     binding::v8::install(scope, obj, UNIX);
     bind::method(scope, obj, "spawn", crate::host::child::spawn);
