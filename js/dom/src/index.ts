@@ -1,6 +1,6 @@
 import { installCore, type CoreOptions } from './core/index'
 import { describe, inspectHooks } from './core/console'
-import { CustomEvent, ErrorEvent, Event, fire, PromiseRejectionEvent, type EventTarget } from './core/event'
+import { CustomEvent, ErrorEvent, type ErrorPlace, Event, fire, PromiseRejectionEvent, type EventTarget, uncaughtError } from './core/event'
 import { globals, host, KEY, report, setReport } from './core/host'
 import { observer, type PageErrorKind } from './core/observe'
 import { EventSource } from './core/net/eventsource'
@@ -111,6 +111,7 @@ export type { DeviceNative } from './device'
 export type { AudioNative, CaptureNative, CompressionNative, DomNative, GpuNative, HostNative, StorageAreaNative, StorageNative } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
+export type { ErrorPlace } from './core/event'
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
 export { NO_NETWORK } from './core/net'
 export { linePort, PORT_LIMIT, type LinePort, type PortLine } from './core/message'
@@ -162,7 +163,7 @@ export interface WebInternals {
   setLifecycle(pace: Pace): void
   setActive(active: boolean): void
   clock(request: ClockRequest): Promise<ClockState> | ClockState
-  reportError(error: unknown): void
+  reportError(error: unknown, at?: ErrorPlace): void
   unhandledRejection(promise: Promise<unknown>, reason: unknown): boolean
   pointerLock(change: 'granted' | 'denied' | 'lost'): void
   stats(): { strong: number; weak: number }
@@ -210,12 +211,11 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
     observer?.error?.(kind, errorText(error))
   }
   let reporting = false
-  const reportError = (error: unknown) => {
+  const reportError = (error: unknown, at?: ErrorPlace) => {
     if (reporting) return unhandled('error', error)
     reporting = true
     try {
-      const message = error instanceof Error ? error.message : String(error)
-      if (fire(global as unknown as EventTarget, new ErrorEvent('error', { message, error, cancelable: true }))) unhandled('error', error)
+      if (fire(global as unknown as EventTarget, uncaughtError(error, at, env.url))) unhandled('error', error)
     } finally {
       reporting = false
     }

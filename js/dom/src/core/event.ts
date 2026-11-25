@@ -465,6 +465,24 @@ export class ErrorEvent extends Event {
 }
 tag(ErrorEvent)
 
+export interface ErrorPlace {
+  readonly filename: string
+  readonly lineno: number
+  readonly colno: number
+}
+
+function placeOf(error: unknown): ErrorPlace | null {
+  const stack = (error as { stack?: unknown } | null)?.stack
+  const at = /((?:https?|blob|data|file):\S*):(\d+):(\d+)\)?\s*$/m.exec(typeof stack === 'string' ? stack : '')
+  return at ? { filename: at[1]!, lineno: Number(at[2]), colno: Number(at[3]) } : null
+}
+
+export function uncaughtError(error: unknown, at: ErrorPlace | undefined, url: string): ErrorEvent {
+  const message = error instanceof Error ? `Uncaught ${error.name}: ${error.message}` : `Uncaught ${String(error)}`
+  const place = placeOf(error) ?? at ?? { filename: url, lineno: 0, colno: 0 }
+  return new ErrorEvent('error', { message, error, cancelable: true, ...place })
+}
+
 export class PromiseRejectionEvent extends Event {
   readonly promise: Promise<unknown>
   readonly reason: unknown

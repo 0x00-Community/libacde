@@ -1,6 +1,8 @@
 import { Notices } from './notices'
 import { install, installBackendTransport, linePort, observe } from '@acde/dom'
-import type { AudioNative, BackendTransport, CaptureNative, DeviceNative, DomNative, GpuNative, HostNative, StorageNative, WebglNative, WorkersNative } from '@acde/dom'
+import type {
+  AudioNative, BackendTransport, CaptureNative, DeviceNative, DomNative, ErrorPlace, GpuNative, HostNative, StorageNative, WebglNative, WorkersNative,
+} from '@acde/dom'
 import type { ServiceShape, WebInit } from './contract'
 import { Frame } from './frame'
 import { WatchFeed } from './watched'
@@ -43,7 +45,7 @@ import { SourceMaps } from './devlog'
 export interface WebNatives extends Natives, ModuleNatives {
   readonly host: HostNative & {
     onTaskEnd(fn: () => void): void
-    setReporter(fn: (error: unknown, promise?: Promise<unknown>) => void): void
+    setReporter(fn: (error: unknown, promise?: Promise<unknown>, at?: ErrorPlace) => void): void
     requestFrame(): void
     readSourceMap?(url: string): Uint8Array | null
   }
@@ -148,9 +150,9 @@ export default async function boot(natives: WebNatives): Promise<void> {
     })
   }
   host.onTaskEnd(() => page.endTask())
-  host.setReporter((error, promise) => {
+  host.setReporter((error, promise, at) => {
     if (promise) page.unhandledRejection(promise, error)
-    else page.reportError(error)
+    else page.reportError(error, at)
   })
 
   const output = WindowSelf.output(init.screen?.width ?? 0, init.screen?.height ?? 0, init.scale, init.screen?.workArea)

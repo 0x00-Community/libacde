@@ -1,7 +1,7 @@
 import type { HostNative } from '../native'
 import { installCore } from '../core'
 import { installBackendTransport, type BackendTransport } from '../core/backend'
-import { defineHandlers, ErrorEvent, EventTarget, fire, MessageEvent, PromiseRejectionEvent } from '../core/event'
+import { defineHandlers, type ErrorEvent, type ErrorPlace, EventTarget, fire, MessageEvent, PromiseRejectionEvent, uncaughtError } from '../core/event'
 import { DOMException } from '../core/exception'
 import { globals, host, illegal, KEY, setReport, tag } from '../core/host'
 import { unserializable } from '../core/clone'
@@ -138,11 +138,6 @@ export class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
 defineHandlers(DedicatedWorkerGlobalScope.prototype, ['message', 'messageerror'])
 tag(DedicatedWorkerGlobalScope)
 
-function location(stack: string | undefined): { filename: string; lineno: number; colno: number } {
-  const at = /((?:https?|blob|data|file|acde-runtime):\S*):(\d+):(\d+)\)?\s*$/m.exec(stack ?? '')
-  return at ? { filename: at[1]!, lineno: Number(at[2]), colno: Number(at[3]) } : { filename: '', lineno: 0, colno: 0 }
-}
-
 export interface WorkerScope {
   load(env: ScopeEnv, source: string): Promise<void>
 }
@@ -216,25 +211,23 @@ export function installWorkerScope(
   })
   hostNative.setModuleSource?.(moduleSource)
 
-  type Where = { filename: string; lineno: number; colno: number }
   let reporting = false
-  const nested: [string, Where][] = []
-  const uncaught = (error: unknown, at?: Where): void => {
-    const message = error instanceof Error ? `Uncaught ${error.name}: ${error.message}` : `Uncaught ${String(error)}`
-    const found = location((error as { stack?: string } | null)?.stack)
-    const where = at ?? (found.filename ? found : { filename: workerLocation?.href ?? '', lineno: 0, colno: 0 })
-    if (reporting) return void nested.push([message, where])
+  const nested: ErrorEvent[] = []
+  const forward = (event: ErrorEvent): void => worker.error(event.message, event.filename, event.lineno, event.colno)
+  const uncaught = (error: unknown, at?: ErrorPlace): void => {
+    const event = uncaughtError(error, at, workerLocation?.href ?? '')
+    if (reporting) return void nested.push(event)
     reporting = true
     try {
-      const event = new ErrorEvent('error', { message, error, cancelable: true, ...where })
-      if (fire(global as unknown as EventTarget, event)) worker.error(message, where.filename, where.lineno, where.colno)
+      if (fire(global as unknown as EventTarget, event)) forward(event)
     } finally {
       reporting = false
-      for (const [text, at] of nested.splice(0)) worker.error(text, at.filename, at.lineno, at.colno)
+      for (const later of nested.splice(0)) forward(later)
     }
   }
   setReport((error) => uncaught(error))
-  ;(hostNative as HostNative & { setReporter?(fn: (error: unknown, promise?: Promise<unknown>, at?: Where) => void): void }).setReporter?.((error, promise, at) => {
+  type Reporter = (error: unknown, promise?: Promise<unknown>, at?: ErrorPlace) => void
+  ;(hostNative as HostNative & { setReporter?(fn: Reporter): void }).setReporter?.((error, promise, at) => {
     if (!promise) return uncaught(error, at)
     const event = new PromiseRejectionEvent('unhandledrejection', { promise, reason: error, cancelable: true })
     if (fire(global as unknown as EventTarget, event)) hostNative.reportError(error)

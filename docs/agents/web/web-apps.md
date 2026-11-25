@@ -278,6 +278,14 @@
     "stream-properties=props,media.class=Video/Source,media.role=Camera"` 做一个 PipeWire 摄像头.
   - 还没有: `devicechange` (不监视插拔)、`getDisplayMedia` (录屏)、`MediaRecorder`、`createMediaStreamDestination`、回声消除等处理、
     `resizeMode: crop-and-scale`、轨道的 `mute` / `unmute` (系统暂停时).
+- **未捕获的错误** (acde-dom `core/event.ts` 的 `uncaughtError`, 页面 (`index.ts` 的 `reportError`) 和 worker 共用): 没人接的异常和
+  `reportError()` 在全局上发可取消的 `ErrorEvent`, `message` 照 Chrome 是 `Uncaught <name>: <message>` (不是 Error 的值是 `Uncaught <值>`),
+  `error` 是抛出的值. 位置取异常 `stack` 里第一个带脚本地址 (`http(s):`、`blob:`、`data:`、`file:`) 的帧: 地址到行列号前不含空白为止
+  (带括号的 `data:` 地址也认得), 运行时自己的帧 (`acde-runtime:`) 跳过, 所以 DOM 方法抛的错指向调用它的那行; 没有 `stack` 时用引擎给的位置
+  (V8 上逃回原生任务的异常经 `setReporter` 的第三个参数带来), 再没有就是页面地址、`0`、`0`. 页面里内联的经典脚本地址是运行时起的
+  `inline-<n>.js`. 缺口: 抛出的不是 Error 对象 (`throw 1`、`throw "x"`) 时没有 `stack`, 监听函数、定时器回调里的这种异常由 acde-dom 的 JS 接住
+  (`core/event.ts` 的派发、`core/host.ts` 的 `guarded`) 再上报, 接住之后两个引擎都拿不到它的抛出位置 (V8 只在原生 `TryCatch` 的
+  `v8::Message` 里有, j8 的嵌入接口没有), `lineno`、`colno` 是 0; 浏览器能给出这个位置.
 - **Web Worker** (专用 worker; src/host `worker.rs`、`envelope.rs`, acde-dom `core/worker.ts` (页面一侧的 `Worker`) 和 `worker/` (worker 的全局),
   页面胶水 `page/src/webworker.ts` 打成 `acde-runtime:/webworker.js`):
   - 这里写的是 V8 页面; j8 页面上的 worker 在 j8 上跑, 实现和差异见 `docs/agents/runtime/engine/j8.md`「Web Worker」.
@@ -293,11 +301,8 @@
   - 消息走 v8 的 ValueSerializer (`Envelope`): `postMessage` 当场序列化, 转移列表先整体检查 (重复、已分离、不可分离如 wasm 内存、不能转移的
     类型都是 `DataCloneError`, 这时什么都不分离), 写完才分离; 转移的 ArrayBuffer 把 backing store 原样交给对方 isolate, 不复制 (发送方的
     isolate 没了也照样能读). 反序列化失败发 `messageerror`.
-  - 错误: worker 里没捕获的异常先在 worker 的全局上发可取消的 `ErrorEvent`, 没取消就到页面的 `Worker` 上再发一次 (`message`、`filename`、
-    `lineno`、`colno`), 还没取消就按页面的未捕获错误报告. 位置取异常 `stack` 里第一个带脚本地址的帧 (`worker/index.ts` 的 `location`; 地址到行列号前
-    不含空白为止, 所以带括号的 `data:` 地址也认得). 缺口: 抛出的不是 Error 对象 (`throw 1`、`throw "x"`) 时没有 `stack`, `lineno`、`colno` 是 0、
-    `filename` 是 worker 的地址. 监听函数、定时器回调里的异常由 acde-dom 的 JS 接住 (`core/event.ts` 的派发、`core/host.ts` 的 `guarded`) 再上报, 接住之后两个引擎
-    都拿不到这种值的抛出位置 (V8 只在原生 `TryCatch` 的 `v8::Message` 里有, j8 的嵌入接口没有); 浏览器能给出这个位置.
+  - 错误: worker 里没捕获的异常先在 worker 的全局上发可取消的 `ErrorEvent` (见下面「未捕获的错误」), 没取消就到页面的 `Worker` 上再发一次
+    (`message`、`filename`、`lineno`、`colno`), 还没取消就按页面的未捕获错误报告; 找不到位置时 `filename` 是 worker 的地址.
     未处理的 rejection 在 worker 里发 `unhandledrejection`, 不转给页面.
   - `terminate()` 立刻停 (正在跑的 JS, 包括 wasm 死循环, 用 `terminate_execution` 打断), 之后的消息丢掉; `close()` 让当前任务跑完, 已排队的
     任务和定时器都不再跑 (`rt` 的循环在 `exit` 后不再取任务). 页面没了时它的 worker 都停. `Worker` 对象在 worker 结束前由页面一侧持有, 不会因为

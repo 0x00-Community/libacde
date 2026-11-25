@@ -64,8 +64,28 @@ test('composedPath, window.event, inline handlers from markup and properties, er
     document.body.dispatchEvent(new Event('boom'))
     return log
   })()`)
-  assert.deepEqual(seen, ['error:bad', 'second'])
+  assert.deepEqual(seen, ['error:Uncaught Error: bad', 'second'])
   assert.equal(web.host.errors.length, 1)
+})
+
+test('an uncaught error fires ErrorEvent on the window with the script\'s place, skipping the runtime\'s frames', async () => {
+  using web = await page(PAGE)
+  const seen = web.json(`(() => {
+    const log = []
+    window.onerror = (message, filename, lineno, colno, error) => { log.push([message, filename, lineno, colno, typeof error]); return true }
+    const error = new TypeError('bad')
+    error.stack = 'TypeError: bad\\n    at f (acde-runtime:/page.js:1:500)\\n    at g (http://acde.local/src/main.js:3:7)'
+    document.body.addEventListener('one', () => { throw error })
+    document.body.addEventListener('two', () => { throw 1 })
+    document.body.dispatchEvent(new Event('one'))
+    document.body.dispatchEvent(new Event('two'))
+    return log
+  })()`)
+  assert.deepEqual(seen, [
+    ['Uncaught TypeError: bad', 'http://acde.local/src/main.js', 3, 7, 'object'],
+    ['Uncaught 1', web.run('location.href'), 0, 0, 'number'],
+  ])
+  assert.equal(web.host.errors.length, 0, 'the handler returned true, so neither is reported')
 })
 
 test('body event handler attributes and properties are the window\'s', async () => {
