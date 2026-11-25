@@ -633,3 +633,24 @@ test('transform streams: a transform or flush that throws errors the readable si
   await web.wait(50)
   assert.deepEqual(web.json('out.sort()'), ['in flush', 'in transform', 'piped'])
 })
+
+test('compression streams: each format round-trips, and bad input or formats fail with TypeError', async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  web.run(`globalThis.out = {}
+    const text = 'a document, a document, a document with some repetition in it'
+    const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer())
+    const failed = (f) => f().then(() => 'ok', (e) => e.constructor.name)
+    ;(async () => {
+      for (const format of ['deflate', 'deflate-raw', 'gzip']) {
+        const packed = await pipe(new TextEncoder().encode(text), new CompressionStream(format))
+        const back = new TextDecoder().decode(await pipe(packed, new DecompressionStream(format)))
+        out[format] = back === text
+      }
+      out.corrupt = await failed(() => pipe(new Uint8Array([1, 2, 3, 4]), new DecompressionStream('gzip')))
+      try { new CompressionStream('brotli') } catch (e) { out.format = e.constructor.name }
+      out.kinds = [typeof CompressionStream, typeof DecompressionStream]
+    })()`)
+  await web.wait(50)
+  const expected = { deflate: true, 'deflate-raw': true, gzip: true, corrupt: 'TypeError', format: 'TypeError', kinds: ['function', 'function'] }
+  assert.deepEqual(web.json('out'), expected)
+})

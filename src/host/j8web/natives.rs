@@ -111,3 +111,18 @@ impl HostNatives {
         crate::host::host::uuid_v4()
     }
 }
+
+pub(super) fn install_tables(a: &mut Scope<'_, '_>) {
+    let natives = j8::Glue::natives(a);
+    let host = a.get_named(natives.into(), "host").ok().and_then(Value::as_object);
+    let installed = host.ok_or(()).and_then(|host| {
+        let compression = a.object();
+        super::dom::install(a, compression, crate::host::compression::COMPRESSION)
+            .and_then(|()| a.set_named(host.into(), "compression", compression.into()))
+            .map_err(drop)
+    });
+    if installed.is_err() {
+        _ = a.take_exception();
+        log::error!("j8: the host's compression natives could not be installed");
+    }
+}

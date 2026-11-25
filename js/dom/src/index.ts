@@ -11,6 +11,8 @@ import { WebSocket } from './core/net/websocket'
 import { XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload } from './core/net/xhr'
 import { loadResource, reportServed } from './core/resources'
 import {
+  CompressionStream,
+  DecompressionStream,
   ReadableStream,
   ReadableStreamDefaultController,
   ReadableStreamDefaultReader,
@@ -105,7 +107,7 @@ import { adoptTimers, setPace, type Pace } from './core/timers'
 export { hostTime, type ClockRequest, type ClockState } from './core/clock'
 export type { Pace } from './core/timers'
 export type { DeviceNative } from './device'
-export type { AudioNative, CaptureNative, DomNative, GpuNative, HostNative, StorageAreaNative, StorageNative } from './native'
+export type { AudioNative, CaptureNative, CompressionNative, DomNative, GpuNative, HostNative, StorageAreaNative, StorageNative } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
@@ -495,6 +497,7 @@ function interfaces(): Record<string, unknown> {
     Headers, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, WebSocket, EventSource,
     ReadableStream, ReadableStreamDefaultReader, ReadableStreamDefaultController, WritableStream, WritableStreamDefaultWriter,
     WritableStreamDefaultController, TransformStream, TransformStreamDefaultController, TextDecoderStream, TextEncoderStream,
+    CompressionStream, DecompressionStream,
     CustomEvent, ErrorEvent,
   }
   for (const module of [events, forms, html, media, svg] as Record<string, unknown>[]) {

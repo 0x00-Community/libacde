@@ -67,6 +67,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                 spawn::adopt(start.mailbox.clone(), start.upstream.take());
                 spawn::install(a);
                 worker::install(a);
+                natives::install_tables(a);
                 crate::host::rt::name_page(Some(start.name.clone()));
                 START.with(|s| *s.borrow_mut() = Some(start));
                 if let Some(grants) = grants {

@@ -256,6 +256,13 @@ export interface DomStats {
   readonly mallocBytes: number
 }
 
+export interface CompressionNative {
+  open(format: string, compress: boolean): number
+  push(id: number, chunk: ArrayBuffer | ArrayBufferView): Uint8Array
+  finish(id: number): Uint8Array
+  close(id: number): void
+}
+
 export interface HostNative {
   now(): number
   timeOrigin(): number
@@ -302,6 +309,7 @@ export interface HostNative {
   randomBytes(buffer: Uint8Array): void
   randomUUID(): string
   digest(algorithm: string, data: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>
+  compression: CompressionNative
 }
 
 export interface GpuNative {

@@ -12,6 +12,8 @@ import { Headers } from '../core/net/headers'
 import { WebSocket } from '../core/net/websocket'
 import { XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload } from '../core/net/xhr'
 import {
+  CompressionStream,
+  DecompressionStream,
   ReadableStream,
   ReadableStreamDefaultController,
   ReadableStreamDefaultReader,
@@ -170,6 +172,7 @@ export function installWorkerScope(
     fetch, Headers, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, WebSocket, EventSource,
     ReadableStream, ReadableStreamDefaultReader, ReadableStreamDefaultController, WritableStream, WritableStreamDefaultWriter,
     WritableStreamDefaultController, TransformStream, TransformStreamDefaultController, TextDecoderStream, TextEncoderStream,
+    CompressionStream, DecompressionStream,
     postMessage(message: unknown, options?: unknown): void {
       if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present.")
       const transfer = transferList(options)

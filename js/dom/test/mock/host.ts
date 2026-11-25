@@ -1,7 +1,8 @@
 import { createHash, randomFillSync, randomUUID } from 'node:crypto'
 import { deserialize, serialize } from 'node:v8'
+import zlib from 'node:zlib'
 import vm from 'node:vm'
-import type { HostNative } from '../../src/native.ts'
+import type { CompressionNative, HostNative } from '../../src/native.ts'
 
 export class MockHost implements HostNative {
   readonly start = performance.now()
@@ -10,6 +11,7 @@ export class MockHost implements HostNative {
   readonly assets = new Map<string, string | Uint8Array>()
   frameRequests = 0
   context: vm.Context | null = null
+  readonly compression: CompressionNative = mockCompression(() => this.context)
   afterTask: () => void = () => {}
   #timers = new Map<number, NodeJS.Timeout>()
   #next = 1
@@ -162,5 +164,44 @@ export class MockHost implements HostNative {
       out.set(hash)
       resolve(out.buffer as ArrayBuffer)
     }, 0))
+  }
+}
+
+const CODERS: Record<string, [(b: Uint8Array) => Uint8Array, (b: Uint8Array) => Uint8Array]> = {
+  deflate: [zlib.deflateSync, zlib.inflateSync],
+  'deflate-raw': [zlib.deflateRawSync, zlib.inflateRawSync],
+  gzip: [zlib.gzipSync, zlib.gunzipSync],
+}
+
+function mockCompression(context: () => vm.Context | null): CompressionNative {
+  const open = new Map<number, { code: (b: Uint8Array) => Uint8Array; parts: Uint8Array[] }>()
+  let next = 0
+  const bytes = (n: number) => (context() ? (vm.runInContext('(n) => new Uint8Array(n)', context()!) as (n: number) => Uint8Array)(n) : new Uint8Array(n))
+  return {
+    open(format, compress) {
+      open.set(++next, { code: CODERS[format]![compress ? 0 : 1], parts: [] })
+      return next
+    },
+    push(id, chunk) {
+      const view = ArrayBuffer.isView(chunk) ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength) : new Uint8Array(chunk)
+      open.get(id)!.parts.push(view.slice())
+      return bytes(0)
+    },
+    finish(id) {
+      const coder = open.get(id)!
+      open.delete(id)
+      let result: Uint8Array
+      try {
+        result = coder.code(Buffer.concat(coder.parts))
+      } catch (e) {
+        throw new TypeError(`The compressed data is invalid: ${e}`)
+      }
+      const out = bytes(result.length)
+      out.set(result)
+      return out
+    },
+    close(id) {
+      open.delete(id)
+    },
   }
 }

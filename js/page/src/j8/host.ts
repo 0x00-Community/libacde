@@ -1,4 +1,4 @@
-import type { HostNative } from '@acde/dom'
+import type { CompressionNative, HostNative } from '@acde/dom'
 import type { WebInit } from '../contract'
 import { StructuredClone } from './clone'
 
@@ -17,6 +17,7 @@ export interface J8Host {
   encodeUtf8(text: string): Uint8Array
   decode(bytes: Uint8Array, label: string, fatal: boolean, ignoreBom: boolean): string
   random(length: number): Uint8Array
+  compression: CompressionNative
   randomUuid(): string
   moduleSource(url: string, source: string): void
   runScript(source: string, url: string): unknown
@@ -133,6 +134,7 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>,
     randomBytes: (buffer) => buffer.set(n.random(buffer.length)),
     randomUUID: () => n.randomUuid(),
     digest: () => Promise.reject(new Error('crypto.subtle.digest is not available on j8 yet')),
+    compression: n.compression,
   }
 }
 

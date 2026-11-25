@@ -305,6 +305,7 @@ impl Start {
             let inside = Inside { id, events, mailbox: mailbox.clone(), stop: stop.clone() };
             js.enter(move |a| {
                 <J8Worker as j8::Host>::install(a);
+                super::natives::install_tables(a);
                 crate::host::rt::name_page(Some(name));
                 super::modules::adopt(sources);
                 crate::host::dom::adopt_resources(resources);

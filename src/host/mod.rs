@@ -10,6 +10,7 @@ mod bundle;
 mod caches;
 mod capture;
 mod child;
+mod compression;
 mod crypto;
 mod device;
 #[cfg(target_os = "linux")]

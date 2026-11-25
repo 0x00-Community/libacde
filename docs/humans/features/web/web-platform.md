@@ -54,10 +54,11 @@ An app is a web page. libacde has no browser inside, but the web interfaces it i
 - **Messages**: `MessageChannel` and `MessagePort` work inside a page; closing one end fires `close` on the other, as in current Chrome. When the system hands a page a connection at start (for example a Dopame plug-in window), the page receives one standard `message` event on `window` with a `MessagePort` in `ports[0]`, in the task right after `load`. The listener must be in place before `load`, only plain JSON travels on that port, and nothing private is added to the global object.
 - **Web Workers**: dedicated workers run on their own thread and isolate, share the page's heap budget, and load their script from the package, `blob:` or `data:` (same origin only). Messages are structured clones; `ArrayBuffer`s can be transferred. `importScripts`, `fetch` and `location` work in a worker. A page runs at most 64 workers at a time; more wait in a queue. Not yet: transferring a `MessagePort`, `SharedArrayBuffer`, cloning a `WebAssembly.Module`, `SharedWorker`, Service Workers.
 - **`crypto.subtle`** has `digest` only (SHA-1, SHA-256, SHA-384, SHA-512), computed off the page thread. `encrypt`, `sign`, `importKey`, `generateKey` and the rest are not there yet; `crypto.getRandomValues` and `randomUUID` are the usual web ones.
+- **Compression streams**: `CompressionStream` and `DecompressionStream` handle `gzip`, `deflate` and `deflate-raw`, in pages and in workers. Corrupt or truncated input, or bytes after the end of the compressed data, error the stream with a `TypeError`.
 
 ## Not supported yet
 
-Beyond the items above: `DecompressionStream` / `CompressionStream`, `speechSynthesis`, `<datalist>`, the customizable `<select>`, Storage Buckets, `OffscreenCanvas`, the Fullscreen API, `:target`, decoding a page in a character set other than UTF-8, and XML style sheet processing instructions.
+Beyond the items above: `speechSynthesis`, `<datalist>`, the customizable `<select>`, Storage Buckets, `OffscreenCanvas`, the Fullscreen API, `:target`, decoding a page in a character set other than UTF-8, and XML style sheet processing instructions.
 
 ## For developers
 
