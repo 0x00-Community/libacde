@@ -245,3 +245,39 @@ fn a_luminance_mask_of_a_black_path_hides_everything() {
     let (_, red) = page.count(0, 0, 100, 100);
     assert_eq!(red, 0);
 }
+
+#[test]
+fn a_shape_added_to_an_svg_after_a_block_sibling_is_drawn() {
+    let page = Page::new("html, body { margin: 0; background: #fff; } p { margin: 0; height: 20px; }");
+    let p = page.doc.create_element("p").unwrap();
+    page.doc.append_child(0, p).unwrap();
+    let svg = page.svg(0, "svg", &[("width", "100"), ("height", "60")]);
+    let g = page.svg(svg, "g", &[]);
+    assert_eq!(page.count(0, 0, W, H).1, 0);
+    let rect = page.svg(g, "rect", &[("width", "50"), ("height", "40"), ("fill", "#f00")]);
+    assert!(page.count(0, 20, 50, 60).1 > 1800);
+    page.doc.set_attribute(rect, "x", "50").unwrap();
+    assert_eq!(page.count(0, 20, 50, 60).1, 0);
+    assert!(page.count(50, 20, 100, 60).1 > 1800);
+}
+
+#[test]
+fn a_path_changed_in_a_positioned_box_inside_an_inline_is_redrawn() {
+    let page = Page::new(
+        "html, body { margin: 0; background: #fff; } .shape { position: absolute; top: 0; left: 0; width: 100px; height: 100px; }
+        .shape svg { position: absolute; width: 100%; height: 100%; }",
+    );
+    let span = page.doc.create_element("span").unwrap();
+    page.doc.append_child(0, span).unwrap();
+    let shape = page.doc.create_element("div").unwrap();
+    page.doc.set_attribute(shape, "class", "shape").unwrap();
+    page.doc.append_child(span, shape).unwrap();
+    let block = page.doc.create_element("div").unwrap();
+    page.doc.append_child(0, block).unwrap();
+    let svg = page.svg(shape, "svg", &[]);
+    let path = page.svg(svg, "path", &[("d", "M0 0H50V50H0Z"), ("fill", "#f00")]);
+    assert!(page.count(0, 0, 50, 50).1 > 2000);
+    page.doc.set_attribute(path, "d", "M50 50H100V100H50Z").unwrap();
+    assert_eq!(page.count(0, 0, 50, 50).1, 0);
+    assert!(page.count(50, 50, 100, 100).1 > 2000);
+}
