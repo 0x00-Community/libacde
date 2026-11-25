@@ -112,7 +112,7 @@ impl HostNatives {
     }
 }
 
-pub(super) fn install_tables(a: &mut Scope<'_, '_>) {
+pub(crate) fn install_tables(a: &mut Scope<'_, '_>) {
     let natives = j8::Glue::natives(a);
     let host = a.get_named(natives.into(), "host").ok().and_then(Value::as_object);
     let installed = host.ok_or(()).and_then(|host| {

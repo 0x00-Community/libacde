@@ -63,6 +63,7 @@ fn install(a: &mut Scope<'_, '_>, argv: &[String], platform: crate::host::platfo
     tasks::end_when_idle();
     let more: Vec<_> = sys::launcher_tables().into_iter().chain([webs::WEBS]).collect();
     j8web::install_sys(a, platform.clone(), &more, argv)?;
+    j8web::natives::install_tables(a);
     let natives = j8::Glue::natives(a);
     let native = crate::napi::open(a)?;
     if let Some(object) = native.as_object() {
