@@ -1,43 +1,61 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use j8::frame::{JsObject, Platform, Pool, Scope, Task, Value};
 use j8::platform::DefaultPlatform;
 
 #[derive(Default)]
-struct Sources {
+pub(super) struct Sources {
     resources: Vec<crate::render::Resource>,
     inline: HashMap<String, String>,
 }
 
-static SOURCES: Mutex<Option<Sources>> = Mutex::new(None);
+impl Sources {
+    pub(super) fn of(resources: Vec<crate::render::Resource>) -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self { resources, inline: HashMap::new() }))
+    }
+}
 
-fn with_sources<R>(f: impl FnOnce(&mut Sources) -> R) -> R {
-    let mut sources = SOURCES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    f(sources.get_or_insert_with(Sources::default))
+thread_local! {
+    static CURRENT: RefCell<Option<Arc<Mutex<Sources>>>> = const { RefCell::new(None) };
+}
+
+fn with_sources<R>(sources: &Mutex<Sources>, f: impl FnOnce(&mut Sources) -> R) -> R {
+    f(&mut sources.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+fn with_current(f: impl FnOnce(&mut Sources)) {
+    if let Some(sources) = CURRENT.with(|c| c.borrow().clone()) {
+        with_sources(&sources, f);
+    }
+}
+
+pub(super) fn adopt(sources: Arc<Mutex<Sources>>) {
+    CURRENT.with(|c| *c.borrow_mut() = Some(sources));
 }
 
 pub(super) fn set_resources(resources: Vec<crate::render::Resource>) {
-    with_sources(|s| s.resources = resources);
+    with_current(|s| s.resources = resources);
 }
 
 pub(super) fn define(url: String, source: String) {
-    with_sources(|s| s.inline.insert(url, source));
+    with_current(|s| _ = s.inline.insert(url, source));
 }
 
 pub(super) fn clear() {
-    let mut sources = SOURCES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    sources.take();
+    let sources = CURRENT.with(|c| c.borrow_mut().take());
+    drop(sources);
 }
 
 fn resolve(referrer: &str, specifier: &str) -> Option<url::Url> {
     url::Url::parse(specifier).ok().or_else(|| url::Url::parse(referrer).ok()?.join(specifier).ok())
 }
 
-fn source(url: &url::Url) -> Option<String> {
+fn source(sources: &Mutex<Sources>, url: &url::Url) -> Option<String> {
     let key = url.as_str();
-    with_sources(|s| {
+    with_sources(sources, |s| {
         s.inline.get(key).cloned().or_else(|| crate::host::dom::read_asset_in(&s.resources, key).map(|b| String::from_utf8_lossy(&b).into_owned()))
     })
 }
@@ -56,9 +74,15 @@ fn acde(url: &str, name: &str) -> Option<(String, String)> {
     Some((url.to_owned(), source))
 }
 
-#[derive(Default)]
 pub(super) struct WebPlatform {
     inner: DefaultPlatform,
+    sources: Arc<Mutex<Sources>>,
+}
+
+impl WebPlatform {
+    pub(super) fn new(sources: Arc<Mutex<Sources>>) -> Self {
+        Self { inner: DefaultPlatform::default(), sources }
+    }
 }
 
 impl Pool for WebPlatform {
@@ -85,7 +109,7 @@ impl Platform for WebPlatform {
             return acde(specifier, name);
         }
         let url = resolve(referrer, specifier)?;
-        let text = source(&url).or_else(|| {
+        let text = source(&self.sources, &url).or_else(|| {
             log::warn!(target: "js", "j8: module {url} (from {referrer}) is not a file of this app");
             None
         })?;

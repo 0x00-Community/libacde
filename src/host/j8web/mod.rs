@@ -36,12 +36,14 @@ j8::runtime! {
 }
 
 pub(crate) fn run(start: Start) -> Result<(), String> {
-    let platform = J8Web::platform(modules::WebPlatform::default());
+    let sources = modules::Sources::of(Vec::new());
+    let platform = J8Web::platform(modules::WebPlatform::new(sources.clone()));
     j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
         let rt = J8Web::runtime(set, j8::executor::Executor::default()).map_err(|e| format!("j8: {e}"))?;
         rt.enter(move |a| {
             let mut start = start;
             let grants = start.grants.take();
+            modules::adopt(sources);
             spawn::adopt(start.mailbox.clone(), start.upstream.take());
             spawn::install(a);
             worker::install(a);

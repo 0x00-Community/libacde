@@ -288,7 +288,8 @@ impl Start {
         if stop.stopping() {
             return Ok(());
         }
-        let platform = J8Worker::platform(super::modules::WebPlatform::default());
+        let sources = super::modules::Sources::of(resources.clone());
+        let platform = J8Worker::platform(super::modules::WebPlatform::new(sources.clone()));
         j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
             let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
             if let Ok(mut isolate) = stop.isolate.lock() {
@@ -298,6 +299,7 @@ impl Start {
             js.enter(move |a| {
                 <J8Worker as j8::Host>::install(a);
                 crate::host::rt::name_page(Some(name));
+                super::modules::adopt(sources);
                 crate::host::dom::adopt_resources(resources);
                 crate::host::backend::adopt(backend);
                 let natives = j8::Glue::natives(a);
@@ -325,6 +327,7 @@ impl Start {
             js.enter(|_| {
                 INSIDE.with(|i| i.borrow_mut().take());
                 super::tasks::clear();
+                super::modules::clear();
                 crate::host::backend::clear();
                 crate::host::dom::adopt_resources(Vec::new());
                 crate::host::rt::name_page(None);
