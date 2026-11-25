@@ -56,6 +56,24 @@ test('classList, dataset, style, attributes, reflection', async () => {
   })
 })
 
+test('element.attributes is live: emptying it with removeAttributeNode(attributes[0]), as React does for <body>', async () => {
+  using web = await page('<!doctype html><html><body class="a" data-x="1" lang="en"><div id="d"></div></body></html>')
+  const result = web.json(`(() => {
+    const body = document.body
+    const attributes = body.attributes
+    const removed = []
+    while (attributes.length) removed.push(body.removeAttributeNode(attributes[0]).name)
+    const d = document.getElementById('d')
+    const map = d.attributes
+    d.setAttribute('title', 't')
+    d.setAttributeNS('urn:x', 'x:k', 'v')
+    const added = [map.length, map[1].name, map[2].name]
+    d.removeAttribute('id')
+    return { removed, left: attributes.length, gone: attributes[0] ?? null, added, after: [map.length, map[0].name, map[2] ?? null] }
+  })()`)
+  assert.deepEqual(result, { removed: ['class', 'data-x', 'lang'], left: 0, gone: null, added: [3, 'title', 'x:k'], after: [2, 'title', null] })
+})
+
 test('headingOffset and headingReset reflect their attributes; headingOffset is clamped to 0..8', async () => {
   using web = await page('<!doctype html><html><body><h1 id="h"></h1></body></html>')
   const got = web.json<unknown[]>(`(() => {

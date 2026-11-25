@@ -63,6 +63,12 @@ export const customAttributes = {
   after: null as null | ((element: Element, name: string, old: string | null, value: string | null) => void),
 }
 
+function attributesChanged(element: Element): void {
+  changed()
+  const map = element[ATTRIBUTE_MAP]
+  if (map) refreshAttributes(map)
+}
+
 export function setAttribute(element: Element, name: string, value: string | null): void {
   const id = element[ID]
   const key = element[NS] === Ns.Html && inHtmlDocument(id) ? name.toLowerCase() : name
@@ -73,7 +79,7 @@ export function setAttribute(element: Element, name: string, value: string | nul
     if (value === null && old === null) return
   }
   const custom = customAttributes.before?.(element, key)
-  if (value === null ? dom.removeAttribute(id, key) : guard(() => dom.setAttribute(id, key, value))) changed()
+  if (value === null ? dom.removeAttribute(id, key) : guard(() => dom.setAttribute(id, key, value))) attributesChanged(element)
   element[ATTRIBUTE_CHANGED](key, value)
   if (interest) recordAttribute(element, interest, key, old)
   if (custom !== undefined) customAttributes.after!(element, key, custom, value)
@@ -89,7 +95,7 @@ function setAttributeNamespaced(element: Element, namespace: string | null, pref
   const old = interest ? dom.getAttributeNS(id, namespace, local) : null
   if (value === null && interest && old === null) return
   const done = value === null ? dom.removeAttributeNS(id, namespace, local) : guard(() => dom.setAttributeNS(id, namespace, prefix ?? '', local, value))
-  if (done) changed()
+  if (done) attributesChanged(element)
   if (interest) recordAttribute(element, interest, local, old, namespace)
 }
 
@@ -100,7 +106,7 @@ function setAttributeExact(element: Element, local: string, prefix: string | nul
   if (value === null && old === null) return
   const custom = customAttributes.before?.(element, local)
   const done = value === null ? dom.removeAttributeNS(id, '', local) : guard(() => dom.setAttributeNS(id, '', prefix ?? '', local, value))
-  if (done) changed()
+  if (done) attributesChanged(element)
   element[ATTRIBUTE_CHANGED](local, value)
   if (interest) recordAttribute(element, interest, local, old)
   if (custom !== undefined) customAttributes.after!(element, local, custom, value)
