@@ -124,12 +124,12 @@ impl Args for J8Args<'_, '_, '_> {
     }
 
     fn hold(&mut self) -> crate::host::binding::Hold {
-        crate::host::binding::Hold::new(|| ())
+        super::tasks::hold()
     }
 
-    fn exit(&mut self, _: i32) {
+    fn exit(&mut self, code: i32) {
         self.a.stop.request();
-        super::tasks::closer()();
+        super::tasks::exit(code);
     }
 
     fn callback(&mut self, i: usize) -> Option<Callback> {
@@ -155,11 +155,12 @@ struct Off {
     later: Option<Later>,
     done: Option<std::sync::mpsc::Receiver<Done>>,
     waker: LatestWaker,
+    _hold: crate::host::binding::Hold,
 }
 
 impl Off {
     fn new(later: Later) -> Self {
-        Self { later: Some(later), done: None, waker: LatestWaker::default() }
+        Self { later: Some(later), done: None, waker: LatestWaker::default(), _hold: super::tasks::hold() }
     }
 }
 
@@ -360,7 +361,7 @@ fn dispatch<'s>(a: &mut Scope<'s, '_>, _: JsValue<'s>, args: &[JsValue<'s>]) -> 
     }
 }
 
-pub(super) fn set_values<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, values: crate::host::binding::Values) -> Result<(), JsError> {
+pub(crate) fn set_values<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, values: crate::host::binding::Values) -> Result<(), JsError> {
     for (name, value) in values {
         let value = to_j8(a, value)?;
         a.set_named(target.into(), name, value)?;
@@ -368,7 +369,7 @@ pub(super) fn set_values<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, values
     Ok(())
 }
 
-pub(super) fn install<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, table: &'static Table) -> Result<(), JsError> {
+pub(crate) fn install<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, table: &'static Table) -> Result<(), JsError> {
     let id = TABLES.with(|t| {
         let mut tables = t.borrow_mut();
         let found = tables.iter().position(|known| std::ptr::eq(*known, table));

@@ -28,6 +28,7 @@ export type Next = [0, number] | [1, ((...args: unknown[]) => unknown) | undefin
 export interface J8Tasks {
   setTimer(ms: number): number
   clearTimer(id: number): void
+  refTimer(id: number, refed: boolean): void
   ran(): void
   next(): Promise<Next>
   runMicrotasks(): void
@@ -101,7 +102,7 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object>,
     timeOrigin: () => n.timeOrigin(),
     setTimer: (ms, callback) => tasks.set(ms, callback),
     clearTimer: (id) => tasks.clear(id),
-    refTimer: () => {},
+    refTimer: (id, refed) => tasks.n.refTimer(id, refed),
     queueMicrotask: (callback) => void Promise.resolve().then(callback),
     runMicrotasks: () => tasks.n.runMicrotasks(),
     requestFrame: () => {},

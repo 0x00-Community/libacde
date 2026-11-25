@@ -48,9 +48,9 @@
   要调 JS 函数的用 `Callback` (`call_with` 的 `make` 同样在页面线程上跑, 可以先改状态再给参数).
 - `Hold` (撑住事件循环): `args.hold()` 在同步调用里拿到, 能跨线程; 拿着时这个运行时的事件循环不会因为「没事可做」而结束, 丢掉 (任意线程上) 时放开.
   给子进程这类「外面还有事没完」的情况用 (启动器的 `spawn`、Windows 的 `spawnBackend`: 起进程时 `hold`, 退出回调之后丢掉). V8 上是 `rt::Loop::keep_alive`
-  的计数, 丢掉时经事件循环投一件把计数减一的事; j8 页面的寿命靠显式关队列, 现在 `hold` 什么都不撑, 启动器换到 j8 时 (#13 B2) 由任务队列计数.
+  的计数, 丢掉时经事件循环投一件把计数减一的事; j8 上是任务队列的计数 (`tasks::hold`), 只对「空了就结束」的启动器队列起作用, 页面的寿命靠显式关队列.
 - `args.exit(code)`: 结束这个运行时, 原生函数返回后 JS 不再往下跑 (启动器的 `sys.exit`). V8 上记下退出码 (`rt::Loop::exit`) 再
-  `terminate_execution`; j8 上请求终止 (`Scope::stop`) 并关掉任务队列, 页面随之结束, 退出码现在不用 (启动器换到 j8 时由它的运行时取).
+  `terminate_execution`; j8 上请求终止 (`Scope::stop`), 退出码记进任务队列并关掉队列, 运行时随之结束, 启动器取 `tasks::exit_code()` 作进程的退出码.
 - 常量 (原生对象上的数据属性, 比如 `natives.audio` 的 `sampleRate`、`videoTypes`): 模块给一个返回 `Values` (`Vec<(&str, Value)>`) 的函数,
   V8 的 `install` 在装表之后调 `binding::v8::set_values(scope, object, values)`, j8 的授予里调 `dom::set_values(a, object, values)`. 值在装的时候算一次.
 

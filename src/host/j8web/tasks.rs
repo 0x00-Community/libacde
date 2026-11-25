@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use j8::Glue;
 use j8::frame::{Error as JsError, JsObject, Scope, ScopeGlobal, Value as JsValue, ValueBrand};
 
-use crate::host::binding::{After, Callback, Delivery, Post};
+use crate::host::binding::{After, Callback, Delivery, Hold, Post};
 
 #[derive(Default)]
 struct Queue {
@@ -24,9 +24,17 @@ struct Queue {
     waker: Option<Waker>,
     ticking: bool,
     closed: bool,
+    unref: HashSet<u32>,
+    holds: usize,
+    ends_idle: bool,
+    exit: Option<i32>,
 }
 
 impl Queue {
+    fn idle(&self) -> bool {
+        self.ends_idle && self.holds == 0 && self.calls.is_empty() && self.live.iter().all(|id| self.unref.contains(id))
+    }
+
     fn earliest(&mut self) -> Option<Instant> {
         while let Some(&Reverse((at, id))) = self.timers.peek() {
             if self.live.contains(&id) {
@@ -101,7 +109,7 @@ fn shared() -> Arc<Shared> {
     SHARED.with(|s| s.borrow_mut().get_or_insert_with(Arc::default).clone())
 }
 
-pub(super) fn clear() {
+pub(crate) fn clear() {
     if let Some(shared) = SHARED.with(|s| s.borrow_mut().take()) {
         shared.lock().closed = true;
         shared.changed.notify_all();
@@ -137,7 +145,7 @@ pub(super) fn owe() {
     queue.wake();
 }
 
-pub(super) fn rejected<'s>(a: &mut Scope<'s, '_>, promise: JsObject<'s>, reason: JsValue<'s>) {
+pub(crate) fn rejected<'s>(a: &mut Scope<'s, '_>, promise: JsObject<'s>, reason: JsValue<'s>) {
     let Some(shared) = SHARED.with(|s| s.borrow().clone()) else { return };
     REJECTED.with(|r| r.borrow_mut().push([a.global(reason), a.global(promise.into())]));
     let mut queue = shared.lock();
@@ -156,6 +164,36 @@ impl Busy {
 
 pub(super) fn busy() -> Busy {
     Busy(shared())
+}
+
+pub(crate) fn end_when_idle() {
+    shared().lock().ends_idle = true;
+}
+
+pub(crate) fn hold() -> Hold {
+    let shared = shared();
+    shared.lock().holds += 1;
+    Hold::new(move || {
+        let mut queue = shared.lock();
+        queue.holds -= 1;
+        queue.wake();
+        drop(queue);
+        shared.changed.notify_all();
+    })
+}
+
+pub(super) fn exit(code: i32) {
+    let shared = shared();
+    let mut queue = shared.lock();
+    queue.exit.get_or_insert(code);
+    queue.closed = true;
+    queue.wake();
+    drop(queue);
+    shared.changed.notify_all();
+}
+
+pub(crate) fn exit_code() -> Option<i32> {
+    SHARED.with(|s| s.borrow().as_ref().and_then(|shared| shared.lock().exit))
 }
 
 pub(super) fn closer() -> impl Fn() + Send + 'static {
@@ -277,12 +315,17 @@ impl Shared {
             && let Some(Reverse((_, id))) = queue.timers.pop()
         {
             queue.live.remove(&id);
+            queue.unref.remove(&id);
             queue.owed = true;
             return Poll::Ready(Next::Timer(id));
         }
         if let Some((token, args)) = queue.calls.pop_front() {
             queue.owed = true;
             return Poll::Ready(Next::Call(token, args));
+        }
+        if queue.idle() {
+            queue.closed = true;
+            return Poll::Ready(Next::Closed);
         }
         queue.waker = Some(cx.waker().clone());
         drop(queue);
@@ -291,7 +334,7 @@ impl Shared {
     }
 }
 
-pub(super) struct TaskNatives;
+pub(crate) struct TaskNatives;
 
 #[j8::object("tasks")]
 impl TaskNatives {
@@ -317,8 +360,31 @@ impl TaskNatives {
 
     fn clear_timer(id: f64) {
         if id.is_finite() && id >= 0.0 {
-            shared().lock().live.remove(&(id as u32));
+            let shared = shared();
+            let mut queue = shared.lock();
+            queue.live.remove(&(id as u32));
+            queue.unref.remove(&(id as u32));
         }
+    }
+
+    fn ref_timer(id: f64, refed: bool) {
+        if !id.is_finite() || id < 0.0 {
+            return;
+        }
+        let shared = shared();
+        let mut queue = shared.lock();
+        let id = id as u32;
+        if !queue.live.contains(&id) {
+            return;
+        }
+        if refed {
+            queue.unref.remove(&id);
+        } else {
+            queue.unref.insert(id);
+        }
+        queue.wake();
+        drop(queue);
+        shared.changed.notify_all();
     }
 
     fn ran() {
@@ -373,6 +439,32 @@ mod tests {
         assert!(matches!(next(), Poll::Ready(Next::Idle)), "its task ends before the second timer runs");
         assert!(matches!(next(), Poll::Ready(Next::Timer(id)) if id == second), "then the second due timer");
         assert!(matches!(next(), Poll::Ready(Next::Idle)), "and its task ends too");
+        clear();
+    }
+
+    #[test]
+    fn a_queue_that_ends_when_idle_waits_for_holds_and_refed_timers() {
+        clear();
+        end_when_idle();
+        let waker = std::task::Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        let mut next = || Pin::new(&mut Waiting::default()).poll(&mut cx);
+        let held = hold();
+        assert!(next().is_pending(), "a hold keeps the queue open");
+        let timer = TaskNatives::set_timer(60_000.0);
+        drop(held);
+        assert!(next().is_pending(), "so does a refed timer");
+        TaskNatives::ref_timer(f64::from(timer), false);
+        assert!(matches!(next(), Poll::Ready(Next::Closed)), "an unrefed timer does not");
+        clear();
+    }
+
+    #[test]
+    fn the_first_exit_code_is_kept() {
+        clear();
+        exit(3);
+        exit(5);
+        assert_eq!(exit_code(), Some(3));
         clear();
     }
 
