@@ -23,13 +23,15 @@ export type ShellModule = (typeof SHELL_MODULES)[number]
 export const SYSTEM_APPS: readonly string[] = ['community-store']
 
 export const SYSTEM_CAPABILITIES = [
-  'fs', 'terminal', 'network', 'system', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display',
+  'fs', 'terminal', 'network', 'system', 'processes', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display',
   'office', 'launch', 'slots', 'open', 'openFiles', 'camera', 'microphone', 'idleDetection',
 ] as const
 
 export const WEB_CAPABILITIES = ['notifications'] as const
 
-export const CAPABILITY_MODULES = ['fs', 'terminal', 'network', 'system', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'office'] as const
+export const CAPABILITY_MODULES = [
+  'fs', 'terminal', 'network', 'system', 'processes', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'office',
+] as const
 
 export const APPROVAL_CAPABILITIES = ['camera', 'microphone', 'idleDetection'] as const
 
@@ -98,6 +100,20 @@ export class Manifest {
         : ` (${shared}); any other folder is one the user picks (showDirectoryPicker() with "fs": true)`
       return `fs.roots ${JSON.stringify(root)} is not a shared place${fix}`
     })
+  }
+
+  static signals(caps: Capabilities): boolean {
+    const processes = caps.processes
+    return typeof processes === 'object' && processes !== null && processes.signal === true
+  }
+
+  static #processes(processes: unknown): string[] {
+    if (processes === undefined || typeof processes === 'boolean') return []
+    const shape = 'processes is true or {"signal": true} (signal lets the app end the user\'s own processes)'
+    if (typeof processes !== 'object' || processes === null || Array.isArray(processes)) return [shape]
+    const extra = Object.keys(processes).filter((key) => key !== 'signal')
+    const signal = (processes as { signal?: unknown }).signal
+    return extra.length > 0 || (signal !== undefined && typeof signal !== 'boolean') ? [shape] : []
   }
 
   static #placeIn(root: unknown): string | null {
@@ -383,6 +399,7 @@ export class Manifest {
           shellFindings.push(`${at}: acde:${name} is a shell module: only system apps (of a desktop package, or the community store) may declare it`)
       }
       for (const finding of Manifest.#roots(app.capabilities.fs)) shellFindings.push(`${at}: ${finding}`)
+      for (const finding of Manifest.#processes(app.capabilities.processes)) shellFindings.push(`${at}: ${finding}`)
       for (const name of Object.keys(app.capabilities).filter((k) => !Manifest.CAPABILITIES.has(k))) {
         if (services.has(name)) errors.push(`${at}: capability ${JSON.stringify(name)} is a desktop service: list it under services`)
         else shellFindings.push(`${at}: capability ${JSON.stringify(name)} is not a system capability; list desktop services under services`)

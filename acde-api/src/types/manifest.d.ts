@@ -73,6 +73,7 @@ export interface Capabilities {
   readonly terminal?: boolean
   readonly network?: boolean
   readonly system?: boolean
+  readonly processes?: boolean | { readonly signal?: boolean }
   readonly bluetooth?: boolean
   readonly audio?: boolean
   readonly devices?: boolean

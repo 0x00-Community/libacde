@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { API_LEVEL, MIN_API_LEVEL, Manifest, type PackageManifest } from '@acde/api/manifest'
+import { API_LEVEL, MIN_API_LEVEL, Manifest, platformSupport, type PackageManifest } from '@acde/api/manifest'
 
 const files = new Set(['desktop/index.html', 'desktop/lock.html'])
 
@@ -92,6 +92,30 @@ describe('shell modules outside a desktop package', () => {
   })
   test('any other app is refused', () => {
     assert.ok(check('store').some((e) => e.includes('acde:software is a shell module')))
+  })
+})
+
+describe('the processes an app may see and signal', () => {
+  const check = (processes: unknown) =>
+    Manifest.check(
+      {
+        apiLevel: API_LEVEL,
+        apps: [{ id: 'monitor', label: 'Monitor', icon: 'utilities-system-monitor', entry: '/m/index.html', capabilities: { processes } }],
+        assets: { '/m/': ['web'] },
+      } as unknown as PackageManifest,
+      () => true, () => true, () => true,
+    ).errors
+  test('true reads, {signal: true} also signals, and any other shape is refused', () => {
+    assert.deepEqual([check(true), check({ signal: true }), check({ signal: false }), check({})], [[], [], [], []])
+    assert.ok(check({ signal: 'yes' }).some((e) => e.includes('processes is true or {"signal": true}')))
+    assert.ok(check({ kill: true }).some((e) => e.includes('processes is true or {"signal": true}')))
+    assert.deepEqual([Manifest.signals({ processes: { signal: true } }), Manifest.signals({ processes: true }), Manifest.signals({})], [true, false, false])
+  })
+  test('processes is a capability module that only Linux has', () => {
+    const app = Manifest.app({ id: 'monitor', label: 'Monitor', icon: 'utilities-system-monitor', entry: '/index.html', capabilities: { processes: true } })
+    assert.equal(typeof app === 'string' ? app : Manifest.importRule('processes', app, { system: false }).allowed, true)
+    const lacks = (platform: string) => platformSupport(platform, 'desktop')?.unsupported.includes('processes')
+    assert.deepEqual([lacks('linux'), lacks('darwin'), lacks('win32')], [false, true, true])
   })
 })
 

@@ -18,6 +18,7 @@ export interface AppModules {
   readonly terminal: Page.AcdeTerminals
   readonly network: Page.AcdeNetwork
   readonly system: Page.AcdeSystem
+  readonly processes: Page.AcdeProcesses
   readonly bluetooth: Page.AcdeBluetooth
   readonly audio: Page.AcdeAudio
   readonly devices: Page.AcdeDevices

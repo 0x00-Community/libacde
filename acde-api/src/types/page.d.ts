@@ -4,6 +4,7 @@ import type { AcdeOffice } from './office'
 import type { AcdePermissions } from './permissions'
 import type { SharedPlace } from './places'
 import type { AcdeSoftware } from './software'
+import type { AcdeProcesses } from './processes'
 import type { AcdeTerminals } from './terminal/index'
 import type { AcdeLock } from './lock/index'
 import type { AcdeSession } from './session/index'
@@ -14,6 +15,7 @@ export type * from './events'
 export type * from './office'
 export type * from './permissions'
 export type * from './software'
+export type * from './processes'
 export type * from './terminal/index'
 export type * from './lock/index'
 export type * from './session/index'
@@ -700,6 +702,7 @@ export interface AcdePage {
   readonly terminal?: AcdeTerminals
   readonly network?: AcdeNetwork
   readonly system?: AcdeSystem
+  readonly processes?: AcdeProcesses
   readonly bluetooth?: AcdeBluetooth
   readonly audio?: AcdeAudio
   readonly devices?: AcdeDevices

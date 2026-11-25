@@ -2,11 +2,11 @@ import type { Platform, PlatformSupport, RunningMode } from '../acde-api/src/ind
 
 const HOST_WINDOW_ONLY = ['slots']
 const WINDOWS_MISSING = [
-  'network', 'system', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'idleDetection', 'office', 'camera', 'microphone',
+  'network', 'system', 'processes', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'idleDetection', 'office', 'camera', 'microphone',
   ...HOST_WINDOW_ONLY,
 ]
 const MACOS_MISSING = [
-  'network', 'system', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'idleDetection', 'office', ...HOST_WINDOW_ONLY,
+  'network', 'system', 'processes', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'idleDetection', 'office', ...HOST_WINDOW_ONLY,
 ]
 const FULL = { backdrop: 'full' } as const
 

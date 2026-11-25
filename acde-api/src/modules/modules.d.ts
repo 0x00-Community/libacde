@@ -43,6 +43,11 @@ declare module 'acde:system' {
   export { system, system as default }
 }
 
+declare module 'acde:processes' {
+  const processes: import('../types/page').AcdeProcesses
+  export { processes, processes as default }
+}
+
 declare module 'acde:network' {
   const network: import('@acde/api').AcdeModules['network']
   export { network, network as default }
