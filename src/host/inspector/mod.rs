@@ -1,10 +1,9 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
 
 use v8::UniquePtr;
 use v8::inspector::{
@@ -16,8 +15,11 @@ use crate::host::rt;
 mod devtools;
 mod ignore;
 mod page;
+mod remote;
 
 pub use page::{install as page_handler, reply as page_reply};
+use remote::{Engine, PAUSE_POLL, Posted, released};
+pub use remote::{Remote, Sink, release_pauses};
 
 const GROUP: i32 = 1;
 
@@ -83,8 +85,6 @@ impl ChannelImpl for Replies {
     fn flush_protocol_notifications(&self) {}
 }
 
-pub type Sink = Arc<dyn Fn(String) + Send + Sync>;
-
 struct Forward(Sink, page::Resolving);
 
 impl ChannelImpl for Forward {
@@ -103,97 +103,18 @@ impl ChannelImpl for Forward {
     fn flush_protocol_notifications(&self) {}
 }
 
-enum Posted {
-    Connect(u32, Sink),
-    Message(u32, String),
-    Page(u32, String),
-    ExpectHandler,
-    Disconnect(u32),
-}
-
-#[derive(Default)]
-struct Pending {
-    queue: Mutex<VecDeque<Posted>>,
-    ready: Condvar,
-}
-
-impl Pending {
-    fn push(&self, posted: Posted) -> bool {
-        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        let first = queue.is_empty();
-        queue.push_back(posted);
-        self.ready.notify_all();
-        first
-    }
-
-    fn pop(&self) -> Option<Posted> {
-        self.queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
-    }
-
-    fn wait(&self, timeout: Duration) {
-        let queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        drop(self.ready.wait_timeout_while(queue, timeout, |q| q.is_empty()));
-    }
-
-    fn take_pauses(&self) -> Vec<(u32, String)> {
-        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        let mut pauses = Vec::new();
-        queue.retain(|posted| match posted {
-            Posted::Message(id, text) if method(text) == Some("Debugger.pause") => {
-                pauses.push((*id, text.clone()));
-                false
-            }
-            _ => true,
-        });
-        pauses
-    }
-}
-
-fn method(text: &str) -> Option<&str> {
-    let start = text.find("\"method\"")? + 8;
-    let rest = text[start..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
-    rest.split('"').next()
-}
-
-#[derive(Clone)]
-pub struct Remote {
-    pending: Arc<Pending>,
-    next: Arc<AtomicU32>,
+struct V8 {
     wake: Sender<rt::Msg>,
     isolate: v8::IsolateHandle,
 }
 
-impl Remote {
-    pub fn connect(&self, sink: Sink) -> u32 {
-        let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.post(Posted::Connect(id, sink));
-        id
+impl Engine for V8 {
+    fn wake(&self) {
+        _ = self.wake.send(rt::Msg::Task(Box::new(|scope: &mut v8::PinScope| dispatch_posted(scope))));
     }
 
-    pub fn send(&self, session: u32, message: String) {
-        let pause = method(&message) == Some("Debugger.pause");
-        self.post(Posted::Message(session, message));
-        if pause {
-            self.isolate.request_interrupt(interrupted, std::ptr::null_mut());
-        }
-    }
-
-    pub fn page(&self, session: u32, message: String) {
-        self.post(Posted::Page(session, message));
-    }
-
-    pub fn disconnect(&self, session: u32) {
-        self.post(Posted::Disconnect(session));
-    }
-
-    pub fn expect_handler(&self) {
-        self.post(Posted::ExpectHandler);
-    }
-
-    fn post(&self, posted: Posted) {
-        if self.pending.push(posted) {
-            _ = self.wake.send(rt::Msg::Task(Box::new(|scope: &mut v8::PinScope| dispatch_posted(scope))));
-        }
+    fn interrupt(&self) {
+        self.isolate.request_interrupt(interrupted, std::ptr::null_mut());
     }
 }
 
@@ -213,11 +134,8 @@ struct Pause {
 struct State {
     main: Session,
     pause: Pause,
-    isolate: v8::IsolateHandle,
     extra: RefCell<HashMap<u32, Rc<V8InspectorSession>>>,
-    pending: Arc<Pending>,
-    next: Arc<AtomicU32>,
-    wake: Sender<rt::Msg>,
+    remote: Remote,
     name: String,
     listed: bool,
     page: page::PageSide,
@@ -270,20 +188,18 @@ pub(crate) fn attach(scope: &mut v8::PinScope, name: &str) {
     let channel = Channel::new(Box::new(Replies(inbox.clone())));
     let session = inspector.connect(GROUP, channel, StringView::empty(), V8InspectorClientTrustLevel::FullyTrusted);
     let main = Session { session, inbox, calls: Cell::new(0) };
-    let wake = rt::current().sender();
-    let (pending, next, name, listed) = (Arc::default(), Arc::new(AtomicU32::new(1)), name.to_owned(), false);
-    let isolate = scope.thread_safe_handle();
-    let pause = Pause::default();
-    let state = State { main, pause, isolate, extra: Default::default(), pending, next, wake, name, listed, page: Default::default(), inspector };
+    let remote = Remote::new(Arc::new(V8 { wake: rt::current().sender(), isolate: scope.thread_safe_handle() }));
+    let (name, listed, pause) = (name.to_owned(), false, Pause::default());
+    let state = State { main, pause, extra: Default::default(), remote, name, listed, page: Default::default(), inspector };
     STATE.with(|s| *s.borrow_mut() = Some(state));
 }
 
 pub fn remote() -> Option<Remote> {
-    STATE.with(|s| s.borrow().as_ref().map(|s| Remote { pending: s.pending.clone(), next: s.next.clone(), wake: s.wake.clone(), isolate: s.isolate.clone() }))
+    STATE.with(|s| s.borrow().as_ref().map(|s| s.remote.clone()))
 }
 
 pub fn dispatch_posted(scope: &mut v8::PinScope) {
-    let Some(pending) = STATE.with(|s| s.borrow().as_ref().map(|s| s.pending.clone())) else { return };
+    let Some(pending) = STATE.with(|s| s.borrow().as_ref().map(|s| s.remote.pending().clone())) else { return };
     while let Some(posted) = pending.pop() {
         match posted {
             Posted::Connect(id, sink) => STATE.with(|s| {
@@ -329,24 +245,16 @@ pub fn stop_when(stopping: Arc<AtomicBool>) {
     STATE.with(|s| s.borrow().as_ref().map(|s| *s.pause.stopping.borrow_mut() = Some(stopping)));
 }
 
-const PAUSE_POLL: Duration = Duration::from_millis(100);
-
-static RELEASED: AtomicBool = AtomicBool::new(false);
-
-pub fn release_pauses() {
-    RELEASED.store(true, Ordering::SeqCst);
-}
-
 fn paused(isolate: v8::UnsafeRawIsolatePtr, context: &v8::Global<v8::Context>) {
     let Some(pending) = STATE.with(|s| {
         let s = s.borrow();
         let s = s.as_ref()?;
-        if s.extra.borrow().is_empty() || RELEASED.load(Ordering::SeqCst) {
+        if s.extra.borrow().is_empty() || released() {
             return None;
         }
         s.pause.quit.set(false);
         s.pause.depth.set(s.pause.depth.get() + 1);
-        Some(s.pending.clone())
+        Some(s.remote.pending().clone())
     }) else {
         return;
     };
@@ -356,7 +264,7 @@ fn paused(isolate: v8::UnsafeRawIsolatePtr, context: &v8::Global<v8::Context>) {
         STATE.with(|s| {
             s.borrow().as_ref().is_none_or(|s| {
                 let stopping = s.pause.stopping.borrow().as_ref().is_some_and(|f| f.load(Ordering::SeqCst));
-                s.pause.quit.get() || stopping || s.extra.borrow().is_empty() || RELEASED.load(Ordering::SeqCst)
+                s.pause.quit.get() || stopping || s.extra.borrow().is_empty() || released()
             })
         })
     };
@@ -385,7 +293,7 @@ fn paused(isolate: v8::UnsafeRawIsolatePtr, context: &v8::Global<v8::Context>) {
 }
 
 unsafe extern "C" fn interrupted(_: v8::UnsafeRawIsolatePtr, _: *mut std::ffi::c_void) {
-    let Some(pending) = STATE.with(|s| s.borrow().as_ref().map(|s| s.pending.clone())) else { return };
+    let Some(pending) = STATE.with(|s| s.borrow().as_ref().map(|s| s.remote.pending().clone())) else { return };
     for (id, text) in pending.take_pauses() {
         let session = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.extra.borrow().get(&id).cloned()));
         if let Some(session) = session {
@@ -458,6 +366,7 @@ pub fn live_edit(url: &str, source: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use std::sync::mpsc::channel;
     use std::time::{Duration, Instant};
 
