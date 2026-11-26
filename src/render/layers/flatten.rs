@@ -9,6 +9,7 @@ use crate::gpu::{DropShadow, Filter, FilterEffect, GaussianBlur, GpuImage, Layer
 
 const MAX_AREA: f64 = 4096.0 * 4096.0;
 const KEPT: usize = 24;
+const KEPT_PIXELS: f64 = 32.0 * 1024.0 * 1024.0;
 const MAX_DEPTH: usize = 8;
 const MAX_RENDERS: usize = 32;
 
@@ -41,6 +42,13 @@ pub(crate) fn closing(commands: &[RenderCommand], push: usize) -> Option<usize> 
         }
         _ => false,
     })
+}
+
+fn trim<T>(kept: &mut Vec<T>, pixels: impl Fn(&T) -> f64) {
+    let mut total: f64 = kept.iter().map(&pixels).sum();
+    while kept.len() > KEPT || (kept.len() > 1 && total > KEPT_PIXELS) {
+        total -= pixels(&kept.remove(0));
+    }
 }
 
 pub(crate) struct Flatten {
@@ -185,10 +193,8 @@ impl Flatten {
         let scene = Scene { tolerance: self.tolerance, commands: commands.clone() };
         let image = crate::render::gpu::filtered(scene, size, Affine::translate(-area.origin().to_vec2()), filter)?;
         let mut kept = KEEP.lock().unwrap_or_else(|e| e.into_inner());
-        if kept.len() >= KEPT {
-            kept.remove(0);
-        }
         kept.push(Kept { commands, filter: filter.clone(), area, image: image.clone() });
+        trim(&mut kept, |k| k.area.area());
         Some(image)
     }
 }
@@ -220,6 +226,25 @@ mod tests {
             .join()
             .expect("no stack overflow");
         assert_eq!(flat, 0, "outside the viewport nothing is drawn");
+    }
+
+    #[test]
+    fn kept_images_stay_under_the_pixel_budget() {
+        let big = Rect::new(0.0, 0.0, 4096.0, 4096.0);
+        let mut kept: Vec<Rect> = Vec::new();
+        for _ in 0..KEPT {
+            kept.push(big);
+            trim(&mut kept, Rect::area);
+        }
+        assert_eq!(kept.len(), (KEPT_PIXELS / big.area()) as usize, "the oldest go first once the pixels are spent");
+        let small = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let mut kept = vec![small; KEPT];
+        kept.push(small);
+        trim(&mut kept, Rect::area);
+        assert_eq!(kept.len(), KEPT, "small images are bounded by the count");
+        let mut kept = vec![Rect::new(0.0, 0.0, 8192.0, 8192.0)];
+        trim(&mut kept, Rect::area);
+        assert_eq!(kept.len(), 1, "the newest image is kept even when it alone is over the budget");
     }
 
     #[test]
