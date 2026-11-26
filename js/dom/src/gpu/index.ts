@@ -1,4 +1,5 @@
 import { defineHandlers, Event, EventTarget, fire } from '../core/event'
+import { canvasVersions } from '../dom/canvas/surface'
 import { gpuFrames } from './frames'
 import { DOMException, guard, nativeException } from '../core/exception'
 import { base64 } from '../core/encoding'
@@ -744,7 +745,10 @@ export const contexts = {
   present(): void {
     if (contexts.waiting.size === 0) return
     let device: GPUDevice | null = null
-    for (const context of contexts.waiting) device = present(context) ?? device
+    for (const context of contexts.waiting) {
+      canvasVersions.bump(context.canvas)
+      device = present(context) ?? device
+    }
     contexts.waiting.clear()
     if (device) native.presented()
   },

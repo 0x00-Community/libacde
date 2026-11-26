@@ -6,13 +6,13 @@ import { parseFilter } from './canvas/filter'
 import { COMMANDS, Path2D } from './canvas/path'
 import { CommandWriter } from './canvas/writer'
 import { DOMMatrix } from './geometry'
-import { canvasRealm, drawable, SURFACE, type CanvasElement, type Drawable } from './canvas/surface'
+import { canvasRealm, canvasVersions, drawable, SURFACE, type CanvasElement, type Drawable } from './canvas/surface'
 
 export { Path2D }
 
 const finite = Number.isFinite
 
-export { canvasSources, SURFACE, type CanvasElement, type CanvasNative, type Surface } from './canvas/surface'
+export { canvasSources, canvasVersions, SURFACE, type CanvasElement, type CanvasNative, type Surface } from './canvas/surface'
 
 export class TextMetrics {
   readonly width: number
@@ -730,6 +730,7 @@ class CanvasContexts {
 
   resized(canvas: CanvasElement): void {
     this.#contexts.get(canvas)?.resized()
+    canvasVersions.bump(canvas)
   }
 
   writing(context: Context2d): void {
@@ -739,6 +740,7 @@ class CanvasContexts {
       this.#writer = context
     }
     this.#dirty.add(context)
+    canvasVersions.bump(context.canvas)
   }
 
   #send(context: Context2d): void {

@@ -303,6 +303,33 @@
     按同样的不对称比例乘, 在 float32 里算完截断, 再夹到上限 (u8 先加 128 再截断).
   - 别的系统暂时都答不支持 (Linux 的 GStreamer 那一半在后面).
   - 限制: 在还有输入没处理完时再 `configure`, 没处理的那些按 `reset` 丢掉 (规范要求按旧配置处理完).
+- **合成的媒体来源** (`MediaStreamAudioDestinationNode`、`canvas.captureStream()`; src/media `capture/` 的 `Capture::synthetic`, src/host
+  `capture.rs` 的 `register` / `tap_*`, `audio/live.rs` 的 `LiveOut`, acde-dom `src/media/stream.ts` 的 `syntheticSource`):
+  - `AudioContext.createMediaStreamDestination()`: 音频图里一个 `StreamOut` 节点 (种类 16, 一个输入、没有输出, 和别的节点一样每个量子都处理), 把输入
+    (单声道复制成双声道, 上下文不是 48 kHz 时线性重采样) 写进一个合成的音频 `Capture`, 登记在和麦克风同一张来源表里. 所以它的轨道在别处就像麦克风:
+    另一个上下文的 `createMediaStreamSource`、`<audio srcObject>` 都能用, 录制器经 `tapOpen` / `tapRead` / `tapClose` (`natives.audio`) 读 PCM.
+    轨道全部停下时释放来源. `channelCountMode` 是 `explicit`, 收 `channelCount` 等选项.
+  - `HTMLCanvasElement.captureStream(frameRate?)`: 一个 `CanvasCaptureMediaStreamTrack` (`canvas`、`requestFrame()`), 来源是合成的 (没有设备, 不经
+    原生). 画布每次画了新东西版本号加一 (2D 在 `canvases.writing`、改尺寸; WebGL 在 present 出了新帧时; WebGPU 在 present 等着的上下文),
+    页面每个任务结束和每帧末尾 (`collectCanvasFrames`) 看版本变了才出一帧 `VideoFrame`, 所以静止的画布只出一帧 (和 Chrome 一样);
+    `frameRate` 给了就按它限 (间隔留 0.8 倍的余量, rAF 节奏的抖动不丢帧), 0 只在 `requestFrame()` 后出. 帧只交给订阅了的录制器, 没人要时不读像素.
+    `getSettings()` 的宽高跟着画布. 还没有: `<video srcObject>` 播放画布流 (没有原生来源), `HTMLMediaElement.captureStream()`.
+- **MediaRecorder** (acde-dom `src/media/recorder/`): 在我们自己的 `VideoEncoder` / `AudioEncoder` 上, 自己写分片 MP4 (`mp4.ts`: ftyp + moov
+  (每轨一个 trak, mvex/trex), 之后每段 moof + mdat; 视频时间刻度微秒, 音频按采样率; AAC 写 `esds` 和跳过 2112 帧 priming 的 `elst`, Opus 写 `dOps`).
+  - 格式只有 MP4: `isTypeSupported` 认 `video/mp4` / `audio/mp4`, codecs 是 `avc1[.xxxxxx]`、`mp4a.40.2`、`opus`; WebM 一律 false (macOS 编不了 VP8 / VP9,
+    也没写 WebM 封装; 用户 11-26 定的平台差异). 不给 mimeType 时出 `video/mp4;codecs=avc1,mp4a.40.2` (Chrome 默认 WebM). `mimeType` 在 `start` 事件时
+    才补上 codecs (和 Chrome 一样).
+  - 视频: 只录画布轨道 (摄像头轨道 `start()` 抛 NotSupportedError, 还没有); 第一帧决定尺寸 (奇数补成偶数), level 按尺寸挑最小的 Baseline
+    (`avc1.42E0xx`); 关键帧默认每秒一个 (Chrome 约 0.6 秒), `videoKeyFrameIntervalDuration` / `Count` 照用, 两个都给抛 NotSupportedError;
+    编码队列超过 2 帧就丢帧. 每个关键帧开一段新分片, 分片里最后一帧的时长用下一帧补上, 停止时最后一帧延到停止时刻.
+  - 音频: 每 20 ms 从来源的 Tap 拉一次 (48 kHz 立体声) 交给 AAC (或 Opus) 编码器. 时间线按真实时间对齐: 拉到的样本比流逝的时间落后超过 50 ms
+    (上下文刚开始是 suspended、中途挂起) 就先补静音. 实测画面闪白和同时的咔哒声在录出的文件里相差 0-40 ms (视频略晚, 画布帧在任务末尾才取).
+  - 事件和时间: `start` / `dataavailable` (`BlobEvent`, `timecode` 从开始算, 默认 NaN) / `stop` / `pause` / `resume` / `error` (`ErrorEvent`,
+    轨道集合变了是 InvalidModificationError, 在任务里检查, 同步 `stop()` 掉的不报); 所有轨道结束后在下一个任务里停. `start(timeslice)` 按时把已有的样本
+    切成分片交出 (第一块是初始化段), `start(0)` 当最小间隔 (10 ms); 暂停的时间从时间线里去掉.
+  - 还不一样: Chrome 在 `start` 时就写好容器头, 所以刚开始的 `requestData()` 有数据; 我们的 moov 要等编码器给出 avcC / ASC, 那时是空块.
+  - 验证: WPT `mediacapture-record` (非 https 的) 加 `mediacapture-fromelement`、`the-mediastreamaudiodestinationnode-interface` 在 Mac 上 592 / 669;
+    录出的文件 ffmpeg 解码无错 (2D、WebGL、WebGL2、WebGPU 画布都是真实颜色).
 - **摄像头和麦克风** (`getUserMedia`; src/media `capture/`, src/host `capture.rs` / `audio/live.rs`, acde-dom `src/media/stream.ts`):
   - 权限: 清单 `capabilities` 写了 `camera` / `microphone` 的应用才拿得到 (Broker `#grants` → web 的 grant →
     `natives.capture` 只装给有的 web, 桌面两个都有); 没写的: `getUserMedia` `NotAllowedError`、`enumerateDevices` 不列这一类、

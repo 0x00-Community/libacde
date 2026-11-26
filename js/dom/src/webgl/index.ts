@@ -1,5 +1,5 @@
 import { fire, type EventTarget } from '../core/event'
-import { canvasSources, SURFACE } from '../dom/canvas'
+import { canvasSources, canvasVersions, SURFACE } from '../dom/canvas'
 import { gpuFrames } from '../gpu/frames'
 import { type WebGLContextBase, WebGLRenderingContext } from './context'
 import { WebGL2RenderingContext } from './webgl2'
@@ -78,7 +78,11 @@ export const webglContexts = {
   },
   present(): void {
     let shown = false
-    for (const gl of live) shown = contextHooks.present(gl) || shown
+    for (const gl of live) {
+      if (!contextHooks.present(gl)) continue
+      shown = true
+      canvasVersions.bump(gl.canvas)
+    }
     if (shown) native.done()
   },
   endTask(): void {

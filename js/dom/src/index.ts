@@ -36,13 +36,15 @@ import { contexts as gpuContexts, installGpu } from './gpu/index'
 import { gpuFrames } from './gpu/frames'
 import { installWebgl, webglContexts, type WebglNative } from './webgl/index'
 import { installAudio } from './audio/index'
+import { BlobEvent, MediaRecorder, useRecorderAudio } from './media/recorder/recorder'
 import { installWebCodecs } from './media/webcodecs/index'
 import { NodeType } from './native'
 import { Animation, AnimationEffect, AnimationPlaybackEvent, AnimationTimeline, animate, animationsOf, DocumentTimeline, KeyframeEffect } from './dom/animation'
 import { CanvasContext2d, CanvasGradient, CanvasPattern, canvases, OffscreenContext2d, Path2D, TextMetrics, type CanvasElement } from './dom/canvas'
 import { ImageData } from './core/imagedata'
 import { bitmaps, ImageBitmap, OffscreenCanvas } from './dom/bitmap'
-import { useElementSurfaces } from './dom/canvas/element'
+import { canvasCapture, useElementSurfaces } from './dom/canvas/element'
+import { CanvasCaptureMediaStreamTrack, captureCanvas, collectCanvasFrames } from './media/canvas-capture'
 import { VideoColorSpace, VideoFrame, videoFrames } from './dom/videoframe'
 import { CustomElementRegistry } from './dom/custom'
 import * as editing from './dom/editing'
@@ -202,6 +204,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   installCore(global, hostNative, { ...options, window: true })
   bindDom(domNative)
   useElementSurfaces()
+  canvasCapture.stream = (canvas, frameRate) => captureCanvas(canvas, frameRate)
   domNative.setLoader((id, url, destination, cors, served, cached) => {
     if (served) return reportServed(url, destination, cached === true)
     loadResource(url, destination, cors, (bytes, opaque) => {
@@ -266,6 +269,8 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   if (options.gpu) globals(global, installGpu(global, options.gpu, externalPixels))
   if (options.webgl) globals(global, installWebgl(options.webgl, () => frames.request()))
   if (options.audio) globals(global, installAudio(options.audio))
+  useRecorderAudio(options.audio)
+  globals(global, { MediaRecorder, BlobEvent })
   if (options.codecs) globals(global, installWebCodecs(options.codecs))
   installCapture(options.capture)
   installWorkers(options.workers)
@@ -338,6 +343,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       webglContexts.endTask()
       canvases.flush()
       gpuContexts.present()
+      collectCanvasFrames(clockNow())
       frameVersion = version
       dom.commit()
       markPaints(clockNow())
@@ -349,6 +355,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       moved()
       canvases.flush()
       gpuContexts.present()
+      collectCanvasFrames(clockNow())
       if (version !== frameVersion && (watching() || cssEventsWanted())) frames.request()
       dom.commit()
     },
@@ -523,6 +530,7 @@ function interfaces(): Record<string, unknown> {
     DOMRect, DOMRectReadOnly, DOMRectList, DOMPoint, DOMPointReadOnly, DOMMatrix, DOMMatrixReadOnly, DOMQuad,
     SVGMatrix: DOMMatrix, SVGPoint: DOMPoint, SVGRect: DOMRect,
     CanvasRenderingContext2D: CanvasContext2d, CanvasGradient, CanvasPattern, Path2D, ImageData, TextMetrics, ImageBitmap, VideoFrame, VideoColorSpace,
+    CanvasCaptureMediaStreamTrack,
     OffscreenCanvas, OffscreenCanvasRenderingContext2D: OffscreenContext2d,
     Animation, AnimationEffect, KeyframeEffect, AnimationTimeline, DocumentTimeline, AnimationPlaybackEvent,
     CustomElementRegistry, Location, History, Navigator, UserActivation, Screen, ScreenOrientation, VisualViewport, Storage, MediaQueryList, Clipboard,
