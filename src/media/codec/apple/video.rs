@@ -19,7 +19,7 @@ use objc2_video_toolbox::{
 };
 
 use super::super::bitstream::{self, Codec};
-use super::super::{Config, Input, Output, Picture, Session};
+use super::super::{Config, Input, Output, Picture, Session, Waker};
 use super::{as_cf, data, micros, time};
 use crate::media::apple::{BGRA, number, settings};
 
@@ -28,9 +28,11 @@ pub(super) fn decodes(codec: Codec, config: &Config) -> bool {
     available(codec) && fits(codec, name, description, *coded)
 }
 
-pub(super) fn decoder(codec: Codec, config: &Config) -> Option<Box<dyn Session>> {
+pub(super) fn decoder(codec: Codec, config: &Config, waker: Waker) -> Option<Box<dyn Session>> {
     let Config::VideoDecoder { codec: name, description, coded } = config else { return None };
-    Some(Box::new(VideoDecoder::new(codec, name, description.clone(), *coded)))
+    let decoder = VideoDecoder::new(codec, name, description.clone(), *coded);
+    decoder.decoded.lock().unwrap_or_else(|e| e.into_inner()).waker = Some(waker);
+    Some(Box::new(decoder))
 }
 
 fn available(codec: Codec) -> bool {
@@ -57,6 +59,7 @@ struct Decoded {
     pictures: Vec<Picture>,
     error: Option<String>,
     durations: std::collections::HashMap<usize, Option<i64>>,
+    waker: Option<Waker>,
 }
 
 struct VideoDecoder {
@@ -87,6 +90,9 @@ unsafe extern "C-unwind" fn decompressed(
     let duration = decoded.durations.remove(&(frame as usize)).flatten();
     if status != 0 {
         decoded.error.get_or_insert_with(|| format!("the video decoder failed ({status})"));
+        if let Some(waker) = &decoded.waker {
+            waker.wake();
+        }
         return;
     }
     let (Some(image), Some(timestamp)) = (NonNull::new(image), micros(pts)) else { return };
@@ -94,6 +100,9 @@ unsafe extern "C-unwind" fn decompressed(
         picture.timestamp = timestamp;
         picture.duration = duration;
         decoded.pictures.push(picture);
+        if let Some(waker) = &decoded.waker {
+            waker.wake();
+        }
     }
 }
 
@@ -125,7 +134,7 @@ impl VideoDecoder {
             format: None,
             session: None,
             nal_length: None,
-            decoded: Box::new(Mutex::new(Decoded { pictures: Vec::new(), error: None, durations: std::collections::HashMap::new() })),
+            decoded: Box::new(Mutex::new(Decoded { pictures: Vec::new(), error: None, durations: std::collections::HashMap::new(), waker: None })),
             frames: 0,
             held: Vec::new(),
             reorder: 0,
@@ -319,6 +328,10 @@ impl Session for VideoDecoder {
             self.decoded.lock().unwrap_or_else(|e| e.into_inner()).durations.remove(&frame);
             return Err(format!("{}: the system decoder refused a chunk ({status})", self.name));
         }
+        self.take(out, false)
+    }
+
+    fn poll(&mut self, out: &mut dyn FnMut(Output) -> bool) -> Result<(), String> {
         self.take(out, false)
     }
 

@@ -248,6 +248,8 @@
     页面还没处理完的最多 2 个 (且合计 64 MB), 多了编解码线程等着 (`Callback::call_then` 的回执), 所以解码快过页面时不会堆帧.
     每取走一个输入回一个 `taken`, `decodeQueueSize` 减一并 (每批) 发 `dequeue`. `close` / `reset` / 页面或 worker 结束时线程结束,
     在等页面的也照样结束 (停止标志); `reset` 和出错把挂着的 `flush` 分别以 AbortError 和那个错误拒绝.
+    VideoToolbox 在自己的线程上异步交出帧和块, 回调里经 `Waker` 给编解码线程发一个 `Poll` (多次唤醒合成一个), 由编解码线程照常
+    (按序、受上面的回执约束) 交给页面: 不 `flush` 的实时编解码也一块不落、不晚一帧. `Waker` 握着命令通道的发送端, 所以关闭时显式发 `Stop`.
   - macOS: VideoToolbox 解 H.264 / HEVC (`avcC` / `hvcC` 描述, 或没有描述时从第一个关键帧的 Annex B 里取参数集)、VP9 (按 codec 字符串造
     `vpcC`)、AV1 (`av1C`), 出 BGRA 再在 Rust 里换成紧排的 RGBA, 页面拿到 `format: 'RGBA'` 的 `VideoFrame`. VideoToolbox 按解码顺序给帧,
     所以按 SPS 允许的重排深度 (`max_num_reorder_frames`, 没有时按 level 的 DPB; HEVC 的 `sps_max_num_reorder_pics`; 最多 16) 扣住再按时间戳

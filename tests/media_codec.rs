@@ -619,3 +619,41 @@ fn audio_encoders_answer_for_what_this_system_has() {
         assert!(at("mp4a.40.2", 44100, 1));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_live_encoder_hands_on_chunks_without_a_flush() {
+    let (tx, rx) = channel();
+    let codec = Instance::start(encoder_config("avc1.42001f", 320, 240, false), Collect(tx)).expect("started");
+    for picture in scene(320, 240, 3, None) {
+        assert!(codec.push(Input::Picture(picture)));
+    }
+    let mut chunks = 0;
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    while chunks < 3 && std::time::Instant::now() < end {
+        if let Ok(Event::Output(Output::Encoded(_))) = rx.recv_timeout(Duration::from_millis(50)) {
+            chunks += 1;
+        }
+    }
+    assert_eq!(chunks, 3, "every frame's chunk arrives while no more frames come");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_live_decoder_hands_on_frames_without_a_flush() {
+    let p = packets("clip.h264.json");
+    let (tx, rx) = channel();
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None };
+    let codec = Instance::start(config, Collect(tx)).expect("started");
+    for chunk in &p.chunks {
+        assert!(codec.push(Input::Chunk(chunk.clone())));
+    }
+    let mut pictures = 0;
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < end {
+        if let Ok(Event::Output(Output::Picture(_))) = rx.recv_timeout(Duration::from_millis(50)) {
+            pictures += 1;
+        }
+    }
+    assert_eq!(pictures, 8, "all but the two the stream's reorder window holds back until a flush");
+}

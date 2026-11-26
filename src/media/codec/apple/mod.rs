@@ -5,7 +5,7 @@ use objc2_core_media::CMTime;
 use objc2_foundation::{NSData, NSDictionary, NSString};
 
 use super::bitstream::{self, Codec};
-use super::{Config, Session};
+use super::{Config, Session, Waker};
 
 mod audio;
 mod audio_encode;
@@ -39,16 +39,16 @@ pub(super) fn supported(codec: Codec, config: &Config) -> bool {
     }
 }
 
-pub(super) fn open(config: &Config) -> Result<Box<dyn Session>, String> {
+pub(super) fn open(config: &Config, waker: Waker) -> Result<Box<dyn Session>, String> {
     let unsupported = || format!("{} is not supported on this Mac", config.codec());
     let codec = bitstream::codec(config.codec()).ok_or_else(|| format!("{} is not a codec this system knows", config.codec()))?;
     if !super::supported(config) {
         return Err(unsupported());
     }
     let session = match config {
-        Config::VideoDecoder { .. } => video::decoder(codec, config),
+        Config::VideoDecoder { .. } => video::decoder(codec, config, waker),
         Config::AudioDecoder { .. } => audio::decoder(codec, config),
-        Config::VideoEncoder { .. } => video_encode::encoder(codec, config),
+        Config::VideoEncoder { .. } => video_encode::encoder(codec, config, waker),
         Config::AudioEncoder { .. } => return audio_encode::encoder(codec, config),
     };
     session.ok_or_else(unsupported)

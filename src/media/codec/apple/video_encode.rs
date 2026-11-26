@@ -26,7 +26,7 @@ use objc2_video_toolbox::{
 };
 
 use super::super::bitstream::{self, Codec};
-use super::super::{Chunk, Config, Encoded, Input, Output, Picture, Session};
+use super::super::{Chunk, Config, Encoded, Input, Output, Picture, Session, Waker};
 use super::{as_cf, micros, time};
 use crate::media::apple::{BGRA, number, settings};
 
@@ -82,9 +82,11 @@ pub(super) fn encodes(codec: Codec, config: &Config) -> bool {
     trial.start().is_ok()
 }
 
-pub(super) fn encoder(codec: Codec, config: &Config) -> Option<Box<dyn Session>> {
+pub(super) fn encoder(codec: Codec, config: &Config, waker: Waker) -> Option<Box<dyn Session>> {
     let setup = setup(codec, config)?;
-    Some(Box::new(VideoEncoder::new(codec, config.codec(), setup)))
+    let encoder = VideoEncoder::new(codec, config.codec(), setup);
+    encoder.compressed.lock().unwrap_or_else(|e| e.into_inner()).waker = Some(waker);
+    Some(Box::new(encoder))
 }
 
 struct Compressed {
@@ -92,6 +94,15 @@ struct Compressed {
     error: Option<String>,
     durations: HashMap<usize, Option<i64>>,
     atom: &'static str,
+    waker: Option<Waker>,
+}
+
+impl Compressed {
+    fn wake(&self) {
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
+    }
 }
 
 struct VideoEncoder {
@@ -118,6 +129,7 @@ unsafe extern "C-unwind" fn compressed(refcon: *mut c_void, frame: *mut c_void, 
     let duration = compressed.durations.remove(&(frame as usize)).flatten();
     if status != 0 {
         compressed.error.get_or_insert_with(|| format!("the video encoder failed ({status})"));
+        compressed.wake();
         return;
     }
     let Some(sample) = (unsafe { sample.as_ref() }) else { return };
@@ -128,6 +140,7 @@ unsafe extern "C-unwind" fn compressed(refcon: *mut c_void, frame: *mut c_void, 
     let Some(into) = NonNull::new(data.as_mut_ptr()) else { return };
     if unsafe { block.copy_data_bytes(0, length, into.cast()) } != 0 {
         compressed.error.get_or_insert_with(|| "the video encoder's output could not be read".into());
+        compressed.wake();
         return;
     }
     let description = unsafe { sample.format_description() }.and_then(|format| {
@@ -137,6 +150,7 @@ unsafe extern "C-unwind" fn compressed(refcon: *mut c_void, frame: *mut c_void, 
         record.downcast_ref::<NSData>().map(NSData::to_vec)
     });
     compressed.chunks.push((Chunk { data, timestamp, duration, key: false }, description));
+    compressed.wake();
 }
 
 impl VideoEncoder {
@@ -147,7 +161,7 @@ impl VideoEncoder {
             name: name.to_owned(),
             setup,
             session: None,
-            compressed: Box::new(Mutex::new(Compressed { chunks: Vec::new(), error: None, durations: HashMap::new(), atom })),
+            compressed: Box::new(Mutex::new(Compressed { chunks: Vec::new(), error: None, durations: HashMap::new(), atom, waker: None })),
             description: None,
             frames: 0,
         }
@@ -311,6 +325,10 @@ impl Session for VideoEncoder {
             self.compressed.lock().unwrap_or_else(|e| e.into_inner()).durations.remove(&frame);
             return Err(format!("{}: the system encoder refused a frame ({status})", self.name));
         }
+        self.take(out)
+    }
+
+    fn poll(&mut self, out: &mut dyn FnMut(Output) -> bool) -> Result<(), String> {
         self.take(out)
     }
 

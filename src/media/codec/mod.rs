@@ -88,6 +88,23 @@ impl Output {
 pub(crate) trait Session {
     fn push(&mut self, input: Input, out: &mut dyn FnMut(Output) -> bool) -> Result<(), String>;
     fn flush(&mut self, out: &mut dyn FnMut(Output) -> bool) -> Result<(), String>;
+    fn poll(&mut self, _: &mut dyn FnMut(Output) -> bool) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Waker {
+    tx: Sender<Command>,
+    scheduled: Arc<AtomicBool>,
+}
+
+impl Waker {
+    pub(crate) fn wake(&self) {
+        if !self.scheduled.swap(true, Ordering::SeqCst) {
+            _ = self.tx.send(Command::Poll);
+        }
+    }
 }
 
 pub fn supported(config: &Config) -> bool {
@@ -110,12 +127,12 @@ fn platform_supported(_: Codec, _: &Config) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn open(config: &Config) -> Result<Box<dyn Session>, String> {
-    apple::open(config)
+fn open(config: &Config, waker: Waker) -> Result<Box<dyn Session>, String> {
+    apple::open(config, waker)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn open(config: &Config) -> Result<Box<dyn Session>, String> {
+fn open(config: &Config, _: Waker) -> Result<Box<dyn Session>, String> {
     Err(format!("{} is not supported on this system", config.codec()))
 }
 
@@ -129,6 +146,8 @@ pub trait Sink: Send + 'static {
 enum Command {
     Push(Input),
     Flush(u32),
+    Poll,
+    Stop,
 }
 
 pub struct Instance {
@@ -143,8 +162,12 @@ impl Instance {
 
     pub fn start_with(config: Config, stopping: Arc<AtomicBool>, mut sink: impl Sink) -> Result<Self, String> {
         let (tx, rx) = channel();
+        let waker = Waker { tx: tx.clone(), scheduled: Arc::new(AtomicBool::new(false)) };
         let stop = stopping.clone();
-        std::thread::Builder::new().name("acde-codec".into()).spawn(move || run(config, rx, &stop, &mut sink)).map_err(|e| format!("codec thread: {e}"))?;
+        std::thread::Builder::new()
+            .name("acde-codec".into())
+            .spawn(move || run(config, rx, waker, &stop, &mut sink))
+            .map_err(|e| format!("codec thread: {e}"))?;
         Ok(Self { tx: Some(tx), stopping })
     }
 
@@ -164,12 +187,15 @@ impl Instance {
 impl Drop for Instance {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::SeqCst);
-        self.tx.take();
+        if let Some(tx) = self.tx.take() {
+            _ = tx.send(Command::Stop);
+        }
     }
 }
 
-fn run(config: Config, rx: Receiver<Command>, stopping: &AtomicBool, sink: &mut dyn Sink) {
-    let mut session = match open(&config) {
+fn run(config: Config, rx: Receiver<Command>, waker: Waker, stopping: &AtomicBool, sink: &mut dyn Sink) {
+    let scheduled = waker.scheduled.clone();
+    let mut session = match open(&config, waker) {
         Ok(session) => session,
         Err(message) => return sink.failed(message),
     };
@@ -198,6 +224,11 @@ fn run(config: Config, rx: Receiver<Command>, stopping: &AtomicBool, sink: &mut 
                 }
                 result.map(|_| ())
             }
+            Command::Poll => {
+                scheduled.store(false, Ordering::SeqCst);
+                session.poll(&mut out)
+            }
+            Command::Stop => return,
         };
         if gone || stopping.load(Ordering::SeqCst) {
             return;
