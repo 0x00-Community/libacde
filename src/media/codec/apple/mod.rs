@@ -8,8 +8,9 @@ use super::bitstream::{self, Codec};
 use super::{Config, Session};
 
 mod audio;
-mod video_encode;
+mod audio_encode;
 mod video;
+mod video_encode;
 
 const MICROS: i32 = 1_000_000;
 
@@ -34,7 +35,7 @@ pub(super) fn supported(codec: Codec, config: &Config) -> bool {
         Config::VideoDecoder { .. } => video::decodes(codec, config),
         Config::AudioDecoder { .. } => audio::decodes(codec, config),
         Config::VideoEncoder { .. } => video_encode::encodes(codec, config),
-        _ => false,
+        Config::AudioEncoder { .. } => audio_encode::encodes(codec, config),
     }
 }
 
@@ -48,7 +49,7 @@ pub(super) fn open(config: &Config) -> Result<Box<dyn Session>, String> {
         Config::VideoDecoder { .. } => video::decoder(codec, config),
         Config::AudioDecoder { .. } => audio::decoder(codec, config),
         Config::VideoEncoder { .. } => video_encode::encoder(codec, config),
-        _ => None,
+        Config::AudioEncoder { .. } => return audio_encode::encoder(codec, config),
     };
     session.ok_or_else(unsupported)
 }

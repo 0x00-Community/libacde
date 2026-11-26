@@ -523,3 +523,99 @@ fn video_encoders_answer_like_chrome() {
         assert!(at("avc1.42001f", 640, 480));
     }
 }
+
+fn encode_audio(config: Config, sounds: Vec<Sound>) -> Result<Vec<Encoded>, String> {
+    let (tx, rx) = channel();
+    let codec = Instance::start(config, Collect(tx))?;
+    for sound in sounds {
+        assert!(codec.push(Input::Sound(sound)));
+    }
+    assert!(codec.flush(1));
+    let mut chunks = Vec::new();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(20)).expect("the encoder answers") {
+            Event::Output(Output::Encoded(e)) => chunks.push(e),
+            Event::Output(other) => panic!("an encoder gave {other:?}"),
+            Event::Flushed(1, result) => return result.map(|_| chunks),
+            Event::Flushed(..) => panic!("another flush"),
+            Event::Failed(message) => return Err(message),
+        }
+    }
+}
+
+fn sine(rate: u32, channels: u32) -> Vec<Sound> {
+    let per = rate / 100;
+    (0..100)
+        .map(|i| {
+            let mut planar = Vec::with_capacity((per * channels) as usize);
+            for c in 0..channels {
+                let hz = if c == 0 { 440.0 } else { 660.0 };
+                planar.extend((0..per).map(|n| 0.25 * (2.0 * std::f32::consts::PI * hz * (i * per + n) as f32 / rate as f32).sin()));
+            }
+            Sound { timestamp: 1000 + i64::from(i) * 10_000, sample_rate: rate, channels, frames: per, planar }
+        })
+        .collect()
+}
+
+fn aac_encoder(rate: u32, channels: u32, adts: bool) -> Config {
+    Config::AudioEncoder { codec: "mp4a.40.2".into(), sample_rate: rate, channels, bitrate: Some(128_000), adts }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn aac_encodes_like_chrome_and_decodes_back() {
+    for (rate, channels, asc) in [(48000, 1, vec![0x11, 0x88]), (44100, 2, vec![0x12, 0x10])] {
+        let packets = (rate as usize + 2112).div_ceil(1024);
+        let config = aac_encoder(rate, channels, false);
+        assert!(supported(&config), "{rate}/{channels}");
+        let chunks = encode_audio(config, sine(rate, channels)).expect("encoded");
+        assert_eq!(chunks.len(), packets, "{rate}/{channels}: the priming and every input frame, without Chrome's one extra silent packet");
+        assert_eq!(chunks[0].description.as_deref(), Some(&asc[..]), "the AudioSpecificConfig Chrome gives");
+        assert!(chunks[1..].iter().all(|c| c.description.is_none()));
+        assert!(chunks.iter().all(|c| c.chunk.key));
+        let expected: Vec<i64> = (0..packets as i64).map(|k| 1000 + k * 1024 * 1_000_000 / i64::from(rate)).collect();
+        assert_eq!(chunks.iter().map(|c| c.chunk.timestamp).collect::<Vec<_>>(), expected);
+        assert_eq!(chunks[1].chunk.duration, Some(expected[2] - expected[1]));
+        let decoder = Config::AudioDecoder { codec: "mp4a.40.2".into(), sample_rate: rate, channels, description: Some(asc.clone()) };
+        let sounds = decode_audio(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
+        let left = joined(&sounds, 0);
+        assert!((frequency(&left, rate) - 440.0).abs() < 10.0, "{}", frequency(&left, rate));
+        assert!((rms(&left[8192..40000]) - 0.1768).abs() < 0.01, "{}", rms(&left[8192..40000]));
+        let end = 2112 + rate as usize;
+        assert!(rms(&left[end - 256..end]) > 0.15, "the last input frames are all there");
+        if channels == 2 {
+            assert!((frequency(&joined(&sounds, 1), rate) - 660.0).abs() < 10.0);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn adts_aac_has_no_description_and_frames_of_its_own() {
+    let chunks = encode_audio(aac_encoder(48000, 2, true), sine(48000, 2)).expect("encoded");
+    assert!(chunks.iter().all(|c| c.description.is_none()));
+    assert!(chunks.iter().all(|c| acde::media::codec::bitstream::adts(&c.chunk.data).is_some_and(|f| f.length == c.chunk.data.len())));
+    if let Ok(dir) = std::env::var("ACDE_CODEC_DUMP") {
+        std::fs::write(format!("{dir}/sine.aac"), chunks.iter().flat_map(|c| c.chunk.data.clone()).collect::<Vec<u8>>()).unwrap();
+    }
+    let sounds = decode_audio(
+        Config::AudioDecoder { codec: "mp4a.40.2".into(), sample_rate: 48000, channels: 2, description: None },
+        &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>(),
+    )
+    .expect("decoded as ADTS");
+    assert!((frequency(&joined(&sounds, 1), 48000) - 660.0).abs() < 10.0);
+}
+
+#[test]
+fn audio_encoders_answer_for_what_this_system_has() {
+    let at = |codec: &str, rate, channels| supported(&Config::AudioEncoder { codec: codec.into(), sample_rate: rate, channels, bitrate: None, adts: false });
+    for codec in ["mp3", "flac", "vorbis", "mp4a.40.5"] {
+        assert!(!at(codec, 48000, 2), "{codec}");
+    }
+    assert!(!at("mp4a.40.2", 45000, 2), "not an AAC sample rate");
+    assert!(!at("mp4a.40.2", 48000, 0));
+    if cfg!(target_os = "macos") {
+        assert!(at("mp4a.40.2", 48000, 2));
+        assert!(at("mp4a.40.2", 44100, 1));
+    }
+}

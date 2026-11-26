@@ -61,6 +61,7 @@ fn config(args: &mut dyn Args, i: usize) -> Result<Config, Error> {
             sample_rate: number("sampleRate").unwrap_or(0.0) as u32,
             channels: number("numberOfChannels").unwrap_or(0.0) as u32,
             bitrate: number("bitrate").map(|b| b as u64),
+            adts: text("aacFormat").as_deref() == Some("adts"),
         },
         _ => return Err(bad("the config's kind is video-decoder, audio-decoder, video-encoder or audio-encoder")),
     })
