@@ -44,7 +44,7 @@ import { CanvasContext2d, CanvasGradient, CanvasPattern, canvases, OffscreenCont
 import { ImageData } from './core/imagedata'
 import { bitmaps, ImageBitmap, OffscreenCanvas } from './dom/bitmap'
 import { canvasCapture, useElementSurfaces } from './dom/canvas/element'
-import { CanvasCaptureMediaStreamTrack, captureCanvas, collectCanvasFrames } from './media/canvas-capture'
+import { CanvasCaptureMediaStreamTrack, captureCanvas, collectCanvasFrames, useCanvasCaptureNative } from './media/canvas-capture'
 import { VideoColorSpace, VideoFrame, videoFrames } from './dom/videoframe'
 import { CustomElementRegistry } from './dom/custom'
 import * as editing from './dom/editing'
@@ -205,6 +205,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   bindDom(domNative)
   useElementSurfaces()
   canvasCapture.stream = (canvas, frameRate) => captureCanvas(canvas, frameRate)
+  useCanvasCaptureNative(options.audio)
   domNative.setLoader((id, url, destination, cors, served, cached) => {
     if (served) return reportServed(url, destination, cached === true)
     loadResource(url, destination, cors, (bytes, opaque) => {

@@ -404,6 +404,18 @@ tag(MediaStream)
 
 export type TrackSource = Source
 
+export const trackFeeds = {
+  element: (_track: MediaStreamTrack): (() => void) | null => null,
+}
+
+export function cameraReadable(): boolean {
+  return typeof native?.frame === 'function'
+}
+
+export function readCaptureFrame(source: number, seen: number): { seq: number; width: number; height: number; data: Uint8Array } | null {
+  return native?.frame?.(source, seen) ?? null
+}
+
 export function syntheticSource(kind: TrackKind, id: number, settings: Settings, release: () => void): TrackSource {
   const device: CaptureDevice = { deviceId: '', kind: kind === 'audio' ? 'audioinput' : 'videoinput', label: '', groupId: '', facingMode: null, modes: [], channelCount: 2 }
   const source: Source = { id, kind, device, settings, tracks: new Set(), release }

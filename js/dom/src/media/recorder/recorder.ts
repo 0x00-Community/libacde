@@ -11,7 +11,7 @@ import { EncodedAudioChunk, EncodedVideoChunk } from '../webcodecs/chunks'
 import { codecsNative } from '../webcodecs/codec'
 import { VideoEncoder } from '../webcodecs/video-encoder'
 import { canCapture, onVideoFrame } from '../canvas-capture'
-import { MediaStream, MediaStreamTrack, trackSource, watchStream, watchTrack } from '../stream'
+import { cameraReadable, MediaStream, MediaStreamTrack, readCaptureFrame, trackSource, watchStream, watchTrack } from '../stream'
 import { fragment, initSegment, timescaleOf, type Sample, type TrackInfo } from './mp4'
 
 type RecordingState = 'inactive' | 'recording' | 'paused'
@@ -221,7 +221,9 @@ export class MediaRecorder extends EventTarget {
     if (videos.length > 1 || audios.length > 1) throw new DOMException("Failed to execute 'start' on 'MediaRecorder': more than one track of a kind is not supported.", 'NotSupportedError')
     const video = videos[0]
     const audio = audios[0]
-    if (video && !canCapture(video)) throw new DOMException("Failed to execute 'start' on 'MediaRecorder': recording a camera track is not supported yet.", 'NotSupportedError')
+    if (video && !canCapture(video) && !(trackSource(video) && cameraReadable())) {
+      throw new DOMException("Failed to execute 'start' on 'MediaRecorder': this video track cannot be recorded.", 'NotSupportedError')
+    }
     if (audio && (!audioNative || !trackSource(audio))) throw new DOMException("Failed to execute 'start' on 'MediaRecorder': this audio track cannot be recorded.", 'NotSupportedError')
     const parsed: Parsed = this.#mimeType ? parse(this.#mimeType)! : { container: video ? 'video/mp4' : 'audio/mp4', codecs: [] }
     if (parsed.container === 'audio/mp4' && video) throw new DOMException("Failed to execute 'start' on 'MediaRecorder': an audio/mp4 recording cannot hold a video track.", 'NotSupportedError')
@@ -357,7 +359,29 @@ export class MediaRecorder extends EventTarget {
         timed.close()
       }
     }
-    this.#unsubscribe.push(onVideoFrame(track, take))
+    if (canCapture(track)) {
+      this.#unsubscribe.push(onVideoFrame(track, take))
+      return
+    }
+    const source = trackSource(track)
+    const rate = Number(track.getSettings()['frameRate']) || 30
+    let seen = 0
+    const poll = (): void => {
+      if (this.#session !== session || this.#state === 'inactive') return
+      const read = readCaptureFrame(source, seen)
+      if (read) {
+        seen = read.seq
+        const frame = new VideoFrame(read.data, { format: 'RGBA', codedWidth: read.width, codedHeight: read.height, timestamp: Math.round(now() * 1000) })
+        try {
+          take(frame)
+        } finally {
+          frame.close()
+        }
+      }
+      timer = host.setTimer(Math.max(5, 1000 / rate / 2), poll, true)
+    }
+    let timer = host.setTimer(0, poll, true)
+    this.#unsubscribe.push(() => host.clearTimer(timer))
   }
 
   #startAudio(track: MediaStreamTrack, codec: 'mp4a.40.2' | 'opus', session: number): void {

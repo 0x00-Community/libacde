@@ -314,14 +314,18 @@
     2D 的版本在 `flush` 里按每个画过的上下文加一 (不是每条命令), 页面每个任务结束和每帧末尾 (`collectCanvasFrames`) 看版本变了才出一帧 `VideoFrame`
     (构造帧或交给录制器时出的异常按未捕获异常报, 不打断任务末尾的其余步骤), 所以静止的画布只出一帧 (和 Chrome 一样);
     `frameRate` 给了就按它限 (间隔留 0.8 倍的余量, rAF 节奏的抖动不丢帧), 0 只在 `requestFrame()` 后出. 帧只交给订阅了的录制器, 没人要时不读像素.
-    `getSettings()` 的宽高跟着画布. 还没有: `<video srcObject>` 播放画布流 (没有原生来源), `HTMLMediaElement.captureStream()`.
+    `getSettings()` 的宽高跟着画布. 每个画布捕获还登记一个合成的视频来源 (`natives.audio.videoSource`), 所以 `<video srcObject>` 像播摄像头一样播它:
+    只在有媒体元素播着时才订阅帧, 经 `pushFrame` 把 RGBA 推给这个来源 (订阅时先推一帧当前画面), 不播了就退订. 还没有: `HTMLMediaElement.captureStream()`;
+    `drawImage(video)` 对实时流 (摄像头和画布流都是) 画不出像素.
 - **MediaRecorder** (acde-dom `src/media/recorder/`): 在我们自己的 `VideoEncoder` / `AudioEncoder` 上, 自己写分片 MP4 (`mp4.ts`: ftyp + moov
   (每轨一个 trak, mvex/trex), 之后每段 moof + mdat; 视频时间刻度微秒, 音频按采样率; AAC 写 `esds` 和跳过 2112 帧 priming 的 `elst`, Opus 写 `dOps`).
   - 格式只有 MP4: `isTypeSupported` 认 `video/mp4` / `audio/mp4`, codecs 是 `avc1[.xxxxxx]`、`mp4a.40.2`、`opus`, 并且要这台机器的
     `natives.codecs` 真的能编 (所以没有编码器的系统一律 false, 构造和 `start()` 抛 NotSupportedError); WebM 一律 false (macOS 编不了 VP8 / VP9,
     也没写 WebM 封装; 用户 11-26 定的平台差异). 不给 mimeType 时出 `video/mp4;codecs=avc1,mp4a.40.2` (Chrome 默认 WebM). `mimeType` 在 `start` 事件时
     才补上 codecs (和 Chrome 一样).
-  - 视频: 只录画布轨道 (摄像头轨道 `start()` 抛 NotSupportedError, 还没有); 第一帧决定尺寸 (奇数加一成偶数, 帧缩放到这个尺寸, 不是裁切), level 按尺寸挑最小的 Baseline
+  - 视频: 画布轨道直接拿捕获的帧; 别的视频轨道 (摄像头) 按轨道帧率的两倍轮询 `natives.capture.frame(source, seen)`, 有新帧就做成 RGBA 的
+    `VideoFrame` 交给同一个编码器 (每帧的 RGBA 要过一次 V8, 1080p 30 fps 约 240 MB/s; 以后可以改成原生直接编码). 读不到帧的视频轨道
+    `start()` 抛 NotSupportedError. 开发模式 (standalone) 不给 camera 授权, 所以摄像头录制只有 JS 单元测试 (假的 capture 原生) 覆盖. 第一帧决定尺寸 (奇数加一成偶数, 帧缩放到这个尺寸, 不是裁切), level 按尺寸挑最小的 Baseline
     (`avc1.42E0xx`); 关键帧默认每秒一个 (Chrome 约 0.6 秒), `videoKeyFrameIntervalDuration` / `Count` 照用, 两个都给抛 NotSupportedError;
     编码队列超过 2 帧就丢帧. 每个关键帧开一段新分片, 分片里最后一帧的时长用下一帧补上, 停止时最后一帧延到停止时刻.
   - 音频: 每 20 ms 从来源的 Tap 拉一次 (48 kHz 立体声) 交给 AAC (或 Opus) 编码器. 测过的来源是 `MediaStreamAudioDestinationNode`; 麦克风轨道走同一条

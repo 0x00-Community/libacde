@@ -579,6 +579,7 @@ export interface CaptureNative {
   onPermission?(callback: () => void): void
   open(kind: 'audioinput' | 'videoinput', deviceId: string, width: number, height: number, frameRate: number): Promise<CaptureOpened>
   close(source: number): void
+  frame?(source: number, seen: number): { seq: number; width: number; height: number; data: Uint8Array } | null
   onEnded(callback: (source: number, reason: string) => void): void
 }
 
@@ -658,6 +659,8 @@ export interface AudioNative {
   streamEnabled(media: number, enabled: boolean): void
   streamNode(node: number, source: number): void
   streamOut(node: number): number
+  videoSource(): number
+  pushFrame(source: number, rgba: Uint8Array, width: number, height: number): void
   releaseSource(source: number): void
   tapOpen(source: number): number
   tapRead(tap: number): Float32Array

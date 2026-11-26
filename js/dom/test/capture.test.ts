@@ -43,6 +43,7 @@ function fakeAudio() {
     mediaTime: () => 0,
     time: () => 0,
     paramValue: () => 0,
+    videoSource: () => 77,
   }
   const native = new Proxy({}, {
     get: (_target, name: string) => {
@@ -342,5 +343,88 @@ test("createMediaStreamSource feeds the graph from the stream's first audio trac
   w.run('stream.getAudioTracks()[0].enabled = false')
   assert.deepEqual(audio.named('streamNode').at(-1), [created[1], 0])
   assert.equal(w.run('(() => { try { ctx.createMediaStreamSource(new MediaStream()) } catch (e) { return e.name } })()'), 'InvalidStateError')
+  w.close()
+})
+
+test('MediaRecorder records a camera track from the frames the capture native hands out', async () => {
+  const capture = fakeCapture()
+  let seq = 0
+  ;(capture.native as Record<string, unknown>).frame = (_source: number, seen: number) => {
+    if (seq > 5) return null
+    seq++
+    return seq > seen ? { seq, width: 4, height: 2, data: new Uint8Array(32).fill(seq * 10) } : null
+  }
+  const audio = fakeAudio()
+  const encoded: string[] = []
+  const open = new Map<number, (e: Record<string, unknown>) => void>()
+  const codecs = {
+    supported: (config: Record<string, unknown>) => String(config.codec).startsWith('avc1') || config.codec === 'mp4a.40.2',
+    open(_config: Record<string, unknown>, emit: (e: Record<string, unknown>) => void) {
+      open.set(open.size + 1, emit)
+      return open.size
+    },
+    encodeVideo(id: number, rgba: Uint8Array, width: number, height: number, timestamp: number) {
+      encoded.push(`${width}x${height} ${rgba[0]}`)
+      const first = encoded.length === 1
+      setTimeout(() => {
+        open.get(id)!({ type: 'taken' })
+        open.get(id)!({ type: 'chunk', timestamp, duration: null, key: first, data: new Uint8Array([1, 2, 3]), codedWidth: first ? width : null, codedHeight: first ? height : null,
+          ...(first && { description: new Uint8Array([1, 0x42, 0xe0, 0x0a, 0xff, 0xe0, 0]) }) })
+      }, 1)
+      return true
+    },
+    flush(id: number, flush: number) {
+      setTimeout(() => open.get(id)!({ type: 'flushed', id: flush }), 5)
+      return true
+    },
+    close() {},
+    decode: () => false,
+    encodeAudio: () => false,
+  }
+  const w = createWeb({ capture: capture.native as never, audio: audio.native as never, codecs: codecs as never })
+  assert.equal(await gum(w, '{ video: true }'), 'ok')
+  w.run(`
+    globalThis.log = []
+    globalThis.recorder = new MediaRecorder(stream)
+    recorder.ondataavailable = (e) => log.push(['data', e.data.size, e.data.type])
+    recorder.onstop = () => log.push(['stop'])
+    recorder.start()
+  `)
+  await w.wait(150)
+  w.run('recorder.stop()')
+  await w.wait(50)
+  assert.ok(encoded.length >= 3, `camera frames reached the encoder: ${encoded.join(', ')}`)
+  assert.ok(encoded.every((e) => e.startsWith('4x2 ')), encoded.join(', '))
+  assert.equal(new Set(encoded).size, encoded.length, 'each camera frame once')
+  const log = w.json<unknown[][]>('log')
+  assert.equal(log.at(-1)?.[0], 'stop')
+  const data = log.find((l) => l[0] === 'data')!
+  assert.ok((data[1] as number) > 0 && data[2] === 'video/mp4;codecs=avc1', JSON.stringify(log))
+  w.close()
+})
+
+test('a canvas stream plays in a <video>: its frames go to a native source while it plays', async () => {
+  const { web: w, audio } = setup()
+  w.run(`
+    globalThis.canvas = document.createElement('canvas'); canvas.width = 4; canvas.height = 2
+    canvas.getContext('2d').fillRect(0, 0, 4, 2)
+    globalThis.video = document.createElement('video')
+    document.body.append(canvas, video)
+    video.srcObject = canvas.captureStream()
+  `)
+  await w.wait(30)
+  assert.equal(audio.named('openStream')[0]?.[2], 77, 'the video element opens the canvas source')
+  const pushed = audio.named('pushFrame')
+  assert.ok(pushed.length >= 1, 'the current picture is pushed at once')
+  assert.deepEqual([pushed[0]![0], pushed[0]![2], pushed[0]![3]], [77, 4, 2])
+  w.run('setTimeout(() => canvas.getContext("2d").fillRect(0, 0, 1, 1))')
+  await w.wait(30)
+  assert.ok(audio.named('pushFrame').length > pushed.length, 'a new drawing is pushed')
+  w.run('video.srcObject = null')
+  await w.wait(10)
+  const after = audio.named('pushFrame').length
+  w.run('setTimeout(() => canvas.getContext("2d").fillRect(1, 1, 1, 1))')
+  await w.wait(30)
+  assert.equal(audio.named('pushFrame').length, after, 'nothing is pushed once nobody plays it')
   w.close()
 })

@@ -1,8 +1,9 @@
 import { DOMException } from '../core/exception'
 import { illegal, KEY, report, tag } from '../core/host'
 import { canvasVersions } from '../dom/canvas/surface'
-import { VideoFrame } from '../dom/videoframe'
-import { MediaStream, MediaStreamTrack, sourceTracks, syntheticSource, type TrackSource } from './stream'
+import { VideoFrame, videoFrames } from '../dom/videoframe'
+import type { AudioNative } from '../native'
+import { MediaStream, MediaStreamTrack, sourceTracks, syntheticSource, trackFeeds, type TrackSource } from './stream'
 
 interface CanvasLike {
   readonly width: number
@@ -23,6 +24,24 @@ interface Capture {
 }
 
 const captures = new Set<Capture>()
+let native: AudioNative | null = null
+
+export function useCanvasCaptureNative(audio: AudioNative | undefined): void {
+  native = audio ?? null
+  trackFeeds.element = feedElement
+}
+
+function feedElement(track: MediaStreamTrack): (() => void) | null {
+  const capture = captureOf.get(track)
+  const id = capture?.source.id
+  if (!capture || !id || !native) return null
+  const audio = native
+  capture.requested = true
+  return onVideoFrame(track, (frame) => {
+    const pixels = videoFrames.rgba(frame)
+    if (pixels) audio.pushFrame(id, new Uint8Array(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength), pixels.width, pixels.height)
+  })
+}
 const sinks = new WeakMap<MediaStreamTrack, Set<FrameSink>>()
 const captureOf = new WeakMap<MediaStreamTrack, Capture>()
 
@@ -74,10 +93,14 @@ export function captureCanvas(canvas: CanvasLike, frameRate?: number): MediaStre
     width: { get: () => canvas.width, enumerable: true },
     height: { get: () => canvas.height, enumerable: true },
   })
+  const id = native?.videoSource() ?? 0
   const capture: Capture = {
     canvas,
     frameRate: rate,
-    source: syntheticSource('video', 0, settings, () => captures.delete(capture)),
+    source: syntheticSource('video', id, settings, () => {
+      captures.delete(capture)
+      if (id) native?.releaseSource(id)
+    }),
     version: -1,
     last: -Infinity,
     requested: false,

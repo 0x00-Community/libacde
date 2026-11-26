@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::media::capture::{self, Capture, Device, Kind, Mode, Permission, Tap};
 
 use crate::host::bind;
-use crate::host::binding::{Args, Callback, Error, ErrorKind, Later, Post, Runner, Value};
+use crate::host::binding::{Args, Buffer, Callback, Error, ErrorKind, Later, Post, Runner, Value};
 
 #[derive(Clone, Copy, Default)]
 pub struct Allowed {
@@ -258,6 +258,19 @@ crate::host::binding::natives! { pub(crate) CAPTURE:
         let post = args.post();
         let work = move || open(kind, &wanted, mode, allowed, salt);
         Ok(Value::Later(Later::then(Runner::Thread("acde-capture"), work, move |made| Ok(opened(made, post)))))
+    }
+    "frame" => fn frame(args) {
+        let (id, seen) = (args.u32(0), args.f64(1));
+        let Some((seq, frame)) = source(id).and_then(|capture| capture.frame()) else { return Ok(Value::Null) };
+        if seq as f64 <= seen {
+            return Ok(Value::Null);
+        }
+        Ok(Value::Object(vec![
+            ("seq", (seq as f64).into()),
+            ("width", frame.width.into()),
+            ("height", frame.height.into()),
+            ("data", Value::Buffer(Buffer::bytes(frame.rgba.clone()))),
+        ]))
     }
     "close" => fn close(args) {
         let id = args.u32(0);
