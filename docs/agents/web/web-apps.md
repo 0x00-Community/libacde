@@ -242,7 +242,7 @@
   `IdleDetector.requestPermission()` 弹 acdev 的批准提示, `permissions.query({name: 'idle-detection'})` 看它); threshold 小于 1 分钟 TypeError.
 - **WebCodecs** (libacde-next #15; src/media `codec/`, src/host `codecs.rs` (`natives.codecs`), acde-dom `src/media/webcodecs/`): 包级别的编解码,
   和上面按整个文件放的 `Player` 分开; 同样只用系统的编解码器. 现在有 `VideoDecoder`、`VideoEncoder`、`AudioDecoder`、`AudioData`、
-  `EncodedVideoChunk` / `EncodedAudioChunk` (页面里), `AudioEncoder` 和 worker 里的随后补. 能编什么看平台: macOS 只有 H.264 / HEVC 编码器
+  `AudioEncoder`、`EncodedVideoChunk` / `EncodedAudioChunk` (页面里), worker 里的随后补. 能编什么看平台: macOS 只有 H.264 / HEVC 编码器
   (所以导出 MP4, 不能出 VP9 的 WebM), Linux 按 GStreamer 装的插件 (用户 11-26 定的: 接受各平台格式不同, 不自带 libvpx).
   - 每次 `configure` 起一个 `acde::media::codec::Instance`, 在自己的 `acde-codec` 线程上按顺序处理输入; 输出经 `open` 给的回调回页面,
     页面还没处理完的最多 2 个 (且合计 64 MB), 多了编解码线程等着 (`Callback::call_then` 的回执), 所以解码快过页面时不会堆帧.
@@ -279,6 +279,12 @@
     `SampleDescriptionExtensionAtoms` 取, 变了才再给); `avc.format` / `hevc.format` 是 `annexb` 时换成起始码, 关键帧前带上参数集, 不给描述.
     关键帧按 NAL 类型认 (H.264 IDR, HEVC IRAP). `metadata` 和 Chrome 一样: 第一块 (和描述变了的块) 有 `decoderConfig` (成员按字母序, 描述是
     `ArrayBuffer`), 其余是 `{}`; `isConfigSupported` 交回的配置也按字母序并补上默认值.
+  - 音频编码 (macOS, `AudioConverter` 从交错 f32 到 AAC-LC): 单声道和立体声, 系统编码器收的 AAC 采样率都行 (Chrome 只给 44.1 / 48 kHz,
+    我们多给不碍事); 码率取编码器列出的最接近的一档. AudioSpecificConfig 从编码器的 `esds` cookie 里取, 随第一块给; `aac.format: 'adts'`
+    时每包加 ADTS 头, 不给描述. 时间戳照 Chrome: 第一个输入的时间戳起按帧数算, 每包 1024 帧, 48 kHz 下时长 21333 / 21334 交替.
+    和 Chrome 不同: Chrome 结尾多出一个静音包 (48 kHz 一秒是 50 包, 我们 49 包), 我们的已经含 priming 和全部输入帧 (解回来结尾完整),
+    所以导出的 MP4 比 Chrome 的短 21 ms. `decoderConfig` 在第一块上 (不管有没有描述), 成员按字母序. Opus 编码、`bitrateMode: 'constant'`
+    还没有 (答不支持); `isConfigSupported` 交回的 `opus` 也按 Chrome 补上默认值.
   - `AudioData` 的格式互转照 Chrome 的规则, 逐字节一样: 整数转浮点正半边除以最大值、负半边除以最小值的绝对值; 浮点转整数先夹到 [-1, 1],
     按同样的不对称比例乘, 在 float32 里算完截断, 再夹到上限 (u8 先加 128 再截断).
   - 别的系统暂时都答不支持 (Linux 的 GStreamer 那一半在后面).

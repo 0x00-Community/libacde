@@ -55,7 +55,18 @@ function fakeCodecs() {
       })
       return true
     },
-    encodeAudio: () => false,
+    encodeAudio(id: number, planar: Float32Array, timestamp: number, sampleRate: number, channels: number, frames: number) {
+      const codec = open.get(id)
+      if (!codec) return false
+      calls.push(`encodeAudio ${id} ${planar.length} ${timestamp} ${sampleRate} ${channels} ${frames} ${planar[1]}`)
+      const first = !calls.some((c, i) => i < calls.length - 1 && c.startsWith(`encodeAudio ${id} `))
+      later(() => {
+        codec.emit({ type: 'taken' })
+        codec.emit({ type: 'chunk', timestamp, duration: 21333, key: true, data: new Uint8Array([9]), codedWidth: null, codedHeight: null,
+          ...(first && codec.config.aacFormat !== 'adts' && { description: new Uint8Array([0x11, 0x88]) }) })
+      })
+      return true
+    },
   }
   return { native, calls }
 }
@@ -353,3 +364,58 @@ test('VideoEncoder: isConfigSupported copies as Chrome, encode with metadata, ke
 })
 
 const CHROME_ENCODER_CONFIG = {"alpha": "discard", "avc": {"format": "annexb"}, "bitrate": 1000000, "bitrateMode": "variable", "codec": "avc1.42001f", "contentHint": "", "framerate": 30, "hardwareAcceleration": "no-preference", "height": 240, "latencyMode": "realtime", "width": 320}
+
+test('AudioEncoder: isConfigSupported copies as Chrome, encode AudioData, decoderConfig on the first chunk', async () => {
+  const codecs = fakeCodecs()
+  using web = await page(undefined, { codecs: codecs.native as never })
+  web.run(`
+    globalThis.log = []
+    const make = () => new AudioEncoder({
+      output: (chunk, meta) => log.push([chunk.type, chunk.timestamp, chunk.duration, chunk.byteLength, JSON.stringify(meta, (k, v) => v instanceof ArrayBuffer ? Array.from(new Uint8Array(v)) : v)].join(' ')),
+      error: (e) => log.push('error ' + e.name),
+    })
+    globalThis.encoder = make()
+    globalThis.adts = make()
+    globalThis.support = Promise.all([
+      AudioEncoder.isConfigSupported({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 64000, opus: { frameDuration: 10000, complexity: 5 }, unknownKey: 1 }),
+      AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, aac: { format: 'adts' } }),
+      AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrateMode: 'constant' }),
+      AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', numberOfChannels: 2 }).catch((e) => e.name),
+      AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, aac: { format: 'raw' } }).catch((e) => e.name),
+    ]).then((r) => JSON.stringify(r))
+  `)
+  const support = JSON.parse(await web.run<Promise<string>>('support'))
+  assert.equal(JSON.stringify(support[0].config), JSON.stringify(CHROME_AUDIO_ENCODER_CONFIG))
+  assert.deepEqual(support.slice(1).map((r: { supported?: boolean; config?: unknown } | string) => (typeof r === 'string' ? r : [r.supported, r.config])), [
+    [true, { aac: { format: 'adts' }, bitrateMode: 'variable', codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 48000 }],
+    [false, { bitrateMode: 'constant', codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 48000 }],
+    'TypeError',
+    'TypeError',
+  ])
+  const early = web.json<string[]>(`(() => {
+    const out = []
+    const data = (t) => new AudioData({ format: 's16', sampleRate: 48000, numberOfFrames: 2, numberOfChannels: 2, timestamp: t, data: new Int16Array([0, 16384, 0, -32768]) })
+    encoder.configure({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2 })
+    adts.configure({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, aac: { format: 'adts' } })
+    const closed = data(0); closed.close()
+    try { encoder.encode(closed) } catch (e) { out.push(e.name) }
+    for (const t of [1000, 22333]) { const d = data(t); encoder.encode(d); d.close() }
+    adts.encode(data(0))
+    out.push(encoder.encodeQueueSize)
+    globalThis.flushed = Promise.all([encoder.flush(), adts.flush()]).then(() => log.push('flushed'))
+    return out
+  })()`)
+  assert.deepEqual(early, ['TypeError', 2])
+  await web.run('flushed')
+  assert.equal(codecs.calls.find((c) => c.startsWith('encodeAudio 1 ')), 'encodeAudio 1 4 1000 48000 2 2 0', 'f32-planar: the left channel first')
+  const lines = web.json<string[]>('log').filter((l) => !l.startsWith('dequeue'))
+  assert.deepEqual([...lines].sort(), [
+    'flushed',
+    'key 0 21333 1 ' + JSON.stringify({ decoderConfig: { codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 48000 } }),
+    'key 1000 21333 1 ' + JSON.stringify({ decoderConfig: { codec: 'mp4a.40.2', description: [0x11, 0x88], numberOfChannels: 2, sampleRate: 48000 } }),
+    'key 22333 21333 1 {}',
+  ])
+  assert.ok(lines.indexOf('key 22333 21333 1 {}') > lines.findIndex((l) => l.startsWith('key 1000')), 'one encoder answers in order')
+})
+
+const CHROME_AUDIO_ENCODER_CONFIG = {"bitrate": 64000, "bitrateMode": "variable", "codec": "opus", "numberOfChannels": 2, "opus": {"application": "audio", "complexity": 5, "format": "opus", "frameDuration": 10000, "packetlossperc": 0, "signal": "auto", "usedtx": false, "useinbandfec": false}, "sampleRate": 48000}
