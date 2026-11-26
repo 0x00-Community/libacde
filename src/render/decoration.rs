@@ -649,6 +649,7 @@ impl Decoration {
     }
 
     fn styled(&mut self, text: &str, weight: f32, scale: f64) -> Layout<()> {
+        blitz_dom::seed_text_fallbacks(&mut self.fonts, text);
         let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, scale as f32, true);
         builder.push_default(StyleProperty::FontFamily(FontFamily::from(Self::FAMILY)));
         builder.push_default(StyleProperty::FontSize(self.metrics.title_size));
