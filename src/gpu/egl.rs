@@ -72,20 +72,6 @@ unsafe fn function<F: Copy>(egl: &khronos_egl::DynamicInstance<khronos_egl::EGL1
     Some(unsafe { std::mem::transmute_copy::<extern "system" fn(), F>(&found) })
 }
 
-fn usage_to_hal(usage: wgpu::TextureUsages) -> wgpu::TextureUses {
-    use wgpu::{TextureUsages as U, TextureUses as H};
-    [
-        (U::COPY_SRC, H::COPY_SRC),
-        (U::COPY_DST, H::COPY_DST),
-        (U::TEXTURE_BINDING, H::RESOURCE),
-        (U::STORAGE_BINDING, H::STORAGE_READ_WRITE),
-        (U::RENDER_ATTACHMENT, H::COLOR_TARGET),
-    ]
-    .into_iter()
-    .filter(|(u, _)| usage.contains(*u))
-    .fold(H::empty(), |all, (_, h)| all | h)
-}
-
 impl Egl {
     pub fn new(device: &wgpu::Device) -> Result<Self, String> {
         let hal = unsafe { device.as_hal::<Gles>() }.ok_or("not an OpenGL ES device")?;
@@ -281,7 +267,7 @@ impl Egl {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage: usage_to_hal(usage),
+            usage: crate::gpu::hal_uses(usage),
             memory_flags: wgpu::hal::MemoryFlags::empty(),
             view_formats: vec![],
         };

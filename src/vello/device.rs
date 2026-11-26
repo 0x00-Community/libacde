@@ -396,11 +396,7 @@ impl Device {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUses::STORAGE_READ_WRITE
-                    | wgpu::TextureUses::RESOURCE
-                    | wgpu::TextureUses::COPY_DST
-                    | wgpu::TextureUses::COPY_SRC
-                    | wgpu::TextureUses::COLOR_TARGET,
+                usage: crate::gpu::hal_uses(Self::CANVAS),
                 memory_flags: wgpu::hal::MemoryFlags::empty(),
                 view_formats: vec![],
             };
@@ -466,19 +462,19 @@ impl Exported {
         if modifiers.is_empty() {
             return Err("an exportable image needs at least one modifier".into());
         }
-        use wgpu::{TextureUsages as U, TextureUses as H};
-        const USES: [(U, vk::ImageUsageFlags, H); 5] = [
-            (U::COPY_SRC, vk::ImageUsageFlags::TRANSFER_SRC, H::COPY_SRC),
-            (U::COPY_DST, vk::ImageUsageFlags::TRANSFER_DST, H::COPY_DST),
-            (U::TEXTURE_BINDING, vk::ImageUsageFlags::SAMPLED, H::RESOURCE),
-            (U::STORAGE_BINDING, vk::ImageUsageFlags::STORAGE, H::STORAGE_READ_WRITE),
-            (U::RENDER_ATTACHMENT, vk::ImageUsageFlags::COLOR_ATTACHMENT, H::COLOR_TARGET),
+        use wgpu::TextureUsages as U;
+        const USES: [(U, vk::ImageUsageFlags); 5] = [
+            (U::COPY_SRC, vk::ImageUsageFlags::TRANSFER_SRC),
+            (U::COPY_DST, vk::ImageUsageFlags::TRANSFER_DST),
+            (U::TEXTURE_BINDING, vk::ImageUsageFlags::SAMPLED),
+            (U::STORAGE_BINDING, vk::ImageUsageFlags::STORAGE),
+            (U::RENDER_ATTACHMENT, vk::ImageUsageFlags::COLOR_ATTACHMENT),
         ];
-        if !USES.iter().fold(U::empty(), |all, (u, ..)| all | *u).contains(usage) {
+        if !USES.iter().fold(U::empty(), |all, (u, _)| all | *u).contains(usage) {
             return Err(format!("an exportable image with usage {usage:?}"));
         }
-        let (vk_usage, hal_usage) =
-            USES.iter().filter(|(u, ..)| usage.contains(*u)).fold((vk::ImageUsageFlags::empty(), H::empty()), |(v, h), (_, vu, hu)| (v | *vu, h | *hu));
+        let vk_usage = USES.iter().filter(|(u, _)| usage.contains(*u)).fold(vk::ImageUsageFlags::empty(), |all, (_, v)| all | *v);
+        let hal_usage = crate::gpu::hal_uses(usage);
         unsafe {
             let hal_device = device.as_hal::<Vk>().ok_or("not a Vulkan device")?;
             let raw = hal_device.raw_device();
