@@ -13,10 +13,18 @@ import { CanvasContext2d, canvases, SURFACE, type CanvasElement, type Surface } 
 
 const transferred = new WeakSet<object>()
 
+function canvasSide(text: string | null, fallback: number): number {
+  const n = parseInt(text ?? '', 10)
+  return Number.isNaN(n) || n < 0 ? fallback : n
+}
+
 export class HTMLCanvasElement extends HTMLElement {
+  #width = -1
+  #height = -1
+
   get width(): number {
-    const n = parseInt(dom.getAttribute(this[ID], 'width') ?? '', 10)
-    return Number.isNaN(n) || n < 0 ? 300 : n
+    if (this.#width < 0) this.#width = canvasSide(dom.getAttribute(this[ID], 'width'), 300)
+    return this.#width
   }
   set width(value: number) {
     this.#controlled()
@@ -24,8 +32,8 @@ export class HTMLCanvasElement extends HTMLElement {
   }
 
   get height(): number {
-    const n = parseInt(dom.getAttribute(this[ID], 'height') ?? '', 10)
-    return Number.isNaN(n) || n < 0 ? 150 : n
+    if (this.#height < 0) this.#height = canvasSide(dom.getAttribute(this[ID], 'height'), 150)
+    return this.#height
   }
   set height(value: number) {
     this.#controlled()
@@ -39,6 +47,8 @@ export class HTMLCanvasElement extends HTMLElement {
   override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
     super[ATTRIBUTE_CHANGED](name, value)
     if (name === 'width' || name === 'height') {
+      this.#width = -1
+      this.#height = -1
       canvases.resized(this as unknown as CanvasElement)
       webglContexts.resized(this)
     }

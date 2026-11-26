@@ -412,6 +412,38 @@ test('custom elements: define, create, upgrade, callbacks', async () => {
   assert.deepEqual(result, { upgraded: true, log: ['connected early', 'mode null>a', 'connected fresh'], fresh: true, byNew: 'x-early', get: true })
 })
 
+test('canvas width and height follow every way the attributes change, and a set resets the 2D state', async () => {
+  using web = await page('<!doctype html><html><body><canvas id="c" width="100" height="50"></canvas></body></html>')
+  const seen = web.run<string>(`(() => {
+    const c = document.getElementById('c')
+    const ctx = c.getContext('2d')
+    const out = [c.width, c.height]
+    c.setAttribute('width', '7')
+    out.push(c.width)
+    c.width = 20
+    out.push(c.width, c.getAttribute('width'))
+    c.removeAttribute('height')
+    out.push(c.height)
+    c.setAttribute('width', 'junk')
+    out.push(c.width)
+    c.setAttribute('WIDTH', '33')
+    out.push(c.width)
+    c.getAttributeNode('width').value = '44'
+    out.push(c.width)
+    c.setAttribute('height', '9')
+    out.push(c.height)
+    c.toggleAttribute('height')
+    out.push(c.height)
+    c.setAttribute('height', '-3')
+    out.push(c.height)
+    ctx.fillStyle = '#ff0000'
+    c.width = c.width
+    out.push(ctx.fillStyle, c.width)
+    return JSON.stringify(out)
+  })()`)
+  assert.deepEqual(JSON.parse(seen), [100, 50, 7, 20, '20', 150, 300, 33, 44, 9, 150, 150, '#000000', 44])
+})
+
 test('installCore gives the Broker isolate the web globals without a DOM', () => {
   const host = new MockHost()
   const context = vm.createContext({})
