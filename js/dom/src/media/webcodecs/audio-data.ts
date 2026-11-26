@@ -256,8 +256,15 @@ serializable(
     const s = opened(data)
     return [s.format, s.sampleRate, s.frames, s.channels, data.timestamp, s.bytes.slice()]
   },
-  ([format, sampleRate, frames, channels, timestamp, bytes]) =>
-    fromNative({ format: format as AudioSampleFormat, sampleRate: sampleRate as number, frames: frames as number, channels: channels as number, bytes: bytes as Uint8Array }, timestamp as number),
+  ([format, sampleRate, numberOfFrames, numberOfChannels, timestamp, data]) =>
+    new AudioData({
+      format: format as AudioSampleFormat,
+      sampleRate: sampleRate as number,
+      numberOfFrames: numberOfFrames as number,
+      numberOfChannels: numberOfChannels as number,
+      timestamp: timestamp as number,
+      data: data as Uint8Array,
+    }),
   { storable: false },
 )
 transferable(AudioData, { check: opened, detach: (data) => data.close() })
