@@ -33,7 +33,10 @@
   sync_file (`import` 报错, `arm` / `sync_file` 回 None), 只给画布、WebGL、WebGPU 用. `describe()`: 适配器、后端、驱动串、档位, 以及 vello 依赖的限额
   (每阶段存储缓冲数、计算工作组尺寸和调用数、工作组共享内存、存储缓冲大小) 和 downlevel 标志. `open_hardware()` (Vulkan, 不看节点) 留给还没改成按
   `ACDE_RENDER` 选设备的调用方. 只建 OpenGL ES 上下文靠 `vendor/wgpu-hal` 的补丁 (见 `vendor.md`). 2D 场景 (`PaintScene` / `Scene` / `RenderCommand` / `Filter`, blitz-paint 和 render 直接画进它) 是 `acde-scene` 的;
-  渲染器 (`Vello` / `Raster` / `Composer` / `Device` / `Offscreen` / `GpuImage`, Linux 上 dma-buf 画布导入和 sync_file) 在 src/vello; src/gpu 的 `Gpu`
+  渲染器 (`Vello` / `Raster` / `Composer` / `Device` / `Offscreen` / `GpuImage`, Linux 上 dma-buf 画布导入和 sync_file) 在 src/vello;
+  导出 dma-buf 的图像是 `Exported::export(device, &Export {size, format, modifiers, usage})`: 格式 `Rgba8Unorm` 或 `Bgra8Unorm`,
+  `modifiers` 是允许的 DRM 修饰符 (至少一个, 由驱动从中选), 选中的那个在 `Exported::modifier`, `dmabuf()` 带着它; `Exported::texture` 是线性 RGBA、
+  可存储可采样的那一种 (离屏画布用). acdes 合成器分配自己的输出缓冲也用它, 不另写一份; src/gpu 的 `Gpu`
   (设备登记, 唯一一份) 包着 src/vello 的 `Shared`. acgpu 和 detour-gpu 0.1 都不再用. acdes 的 crates/paint 只剩线程、GBM 画布、损伤和区域、把帧拆成 `Part`
   (`plane.rs`), 以及 CPU 画页面.
 - Windows DX12 的着色器编译器是静态链接的 DXC (wgpu `static-dxc`, mach-dxcompiler 的预编译库): 不用 FXC (FXC 编的 vello 着色器约 10 秒后
