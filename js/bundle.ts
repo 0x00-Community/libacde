@@ -5,9 +5,6 @@ const ENTRIES = [
   ['page/src/worker.ts', 'page.js'],
   ['page/src/webworker.ts', 'webworker.js'],
   ['launcher/src/main.ts', 'launcher.js'],
-  ['page/src/j8/index.ts', 'j8.js'],
-  ['page/src/j8/webworker.ts', 'j8worker.js'],
-  ['launcher/src/j8.ts', 'j8launcher.js'],
 ] as const
 
 const [out = join(import.meta.dir, 'dist'), version = '0.0.0-dev'] = process.argv.slice(2)

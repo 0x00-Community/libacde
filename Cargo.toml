@@ -120,9 +120,6 @@ encoding_rs = "=0.8.44"
 getrandom = "=0.4.3"
 signal-hook = "=0.4.6"
 symphonia = { version = "=0.6.1", default-features = false, features = ["wav", "pcm", "mp3", "ogg", "vorbis", "flac", "aac", "isomp4"] }
-# engine-j8: the experimental j8 engine for app pages (docs/agents/runtime/engine/j8.md), pinned to a commit of the public
-# repository's main
-j8 = { git = "https://github.com/0x00-Community/j8", rev = "0e114dbe81c0711353a24ed7785e6cb7b29cb434", optional = true, features = ["json", "intl"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 wgpu = { version = "=30.0.2", default-features = false, features = ["vulkan", "gles"] }
@@ -190,9 +187,6 @@ socket2 = { version = "=0.6.5", features = ["all"] }
 napi = []
 # render: blitz-dom's per-phase timings in the log
 phase-times = ["blitz-dom/log-phase-times"]
-# experimental: the launcher and the web pages run on the j8 engine instead of V8, with the Node-API from j8napi
-# (docs/agents/runtime/engine/j8.md)
-engine-j8 = ["dep:j8", "j8/napi"]
 
 [build-dependencies]
 cbindgen = { version = "=0.29.4", default-features = false }

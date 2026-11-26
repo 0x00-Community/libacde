@@ -148,7 +148,6 @@ impl Loader for FileLoader {
     }
 }
 
-#[cfg(not(feature = "engine-j8"))]
 fn launcher<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<'s, v8::Object> {
     let obj = object(scope, argv);
     for table in launcher_tables() {
@@ -572,12 +571,6 @@ pub enum Entry {
     Broker,
 }
 
-#[cfg(feature = "engine-j8")]
-pub fn start(entry: Entry, args: &[String], platform: crate::host::platform::Shared) -> i32 {
-    crate::host::launcher::run(entry, args, platform)
-}
-
-#[cfg(not(feature = "engine-j8"))]
 pub fn start(entry: Entry, args: &[String], platform: crate::host::platform::Shared) -> i32 {
     let (url, globals) = match entry {
         Entry::Script(file) => match std::fs::canonicalize(&file) {

@@ -2,9 +2,8 @@ extern crate alloc;
 
 mod ffi;
 pub mod gpu;
-pub mod icons;
-#[cfg_attr(feature = "engine-j8", allow(dead_code))]
 mod host;
+pub mod icons;
 pub mod log;
 pub mod media;
 #[cfg(target_os = "macos")]

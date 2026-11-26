@@ -394,18 +394,9 @@ pub fn busy_stamp() -> u64 {
     crate::log::start().elapsed().as_millis() as u64 + 1
 }
 
-thread_local! {
-    static PAGE_NAME: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-#[cfg_attr(not(feature = "engine-j8"), allow(dead_code))]
-pub fn name_page(name: Option<String>) {
-    PAGE_NAME.with(|n| *n.borrow_mut() = name);
-}
-
 pub fn web_name() -> String {
     let named = LOOP.with(|l| l.borrow().as_ref().map(|l| l.name.clone()));
-    named.or_else(|| PAGE_NAME.with(|n| n.borrow().clone())).unwrap_or_else(|| "broker".to_owned())
+    named.unwrap_or_else(|| "broker".to_owned())
 }
 
 fn run_task<R>(scope: &mut v8::PinScope, f: impl FnOnce(&mut v8::PinScope) -> R) -> R {
@@ -465,7 +456,6 @@ fn after_task(scope: &mut v8::PinScope) {
     }
 }
 
-#[cfg(not(feature = "engine-j8"))]
 pub fn report(scope: &mut v8::PinScope, error: v8::Local<v8::Value>) {
     report_to(scope, error, None, None, None);
 }

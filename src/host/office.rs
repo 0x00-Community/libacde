@@ -23,12 +23,6 @@ pub(crate) fn adopt(office: OfficeService) {
     SERVICE.with(|o| *o.borrow_mut() = Some(office));
 }
 
-#[cfg(feature = "engine-j8")]
-pub fn clear() {
-    let office = SERVICE.with(|o| o.borrow_mut().take());
-    drop(office);
-}
-
 fn send(call: OfficeCall) -> Result<Value, Error> {
     let office = SERVICE.with(|o| o.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, NOT_GIVEN))?;
     Ok(Value::Later(Later::new("acde-office", move || office.call(call).map(Value::Json).map_err(Error::reply))))
