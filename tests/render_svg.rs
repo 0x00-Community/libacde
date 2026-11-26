@@ -281,3 +281,57 @@ fn a_path_changed_in_a_positioned_box_inside_an_inline_is_redrawn() {
     assert_eq!(page.count(0, 0, 50, 50).1, 0);
     assert!(page.count(50, 50, 100, 100).1 > 2000);
 }
+
+// libacde-next #55: the react template's icons are `<svg class="icon"><use href="/icons.svg#github-icon"/></svg>`:
+// the outer <svg> has no viewBox and takes its size from CSS, the <use> has no width/height, and the
+// symbol has a viewBox. The symbol fills the whole <svg> box (its width/height default to 100% of that
+// viewport), whatever size the box is and whenever it changes.
+fn half_red_symbol(page: &Page) {
+    let sheet = page.svg(0, "svg", &[("style", "display: none")]);
+    let symbol = page.svg(sheet, "symbol", &[("id", "half"), ("viewBox", "0 0 10 10")]);
+    page.svg(symbol, "rect", &[("x", "5"), ("width", "5"), ("height", "10"), ("fill", "#f00")]);
+}
+
+/// red pixels in the left and right halves of the box at (x, 0) of `w` x `h`
+fn halves(page: &Page, x: u32, w: u32, h: u32) -> (usize, usize) {
+    let inset = 2;
+    let (_, left) = page.count(x + inset, inset, x + w / 2 - inset, h - inset);
+    let (_, right) = page.count(x + w / 2 + inset, inset, x + w - inset, h - inset);
+    (left, right)
+}
+
+fn fills_its_box(page: &Page, x: u32, w: u32, h: u32, what: &str) {
+    let (left, right) = halves(page, x, w, h);
+    let inner = ((w / 2 - 4) * (h - 4)) as usize;
+    assert!(left == 0 && right >= inner, "{what}: left half {left} red (want 0), right half {right} red (want {inner})");
+}
+
+#[test]
+fn a_symbol_used_without_sizes_fills_an_svg_sized_by_css() {
+    let page = Page::new("html, body { margin: 0; background: #fff; } svg.show { position: absolute; top: 0; }");
+    half_red_symbol(&page);
+    let a = page.svg(0, "svg", &[("class", "show"), ("style", "left: 0; width: 50px; height: 50px")]);
+    page.svg(a, "use", &[("href", "#half")]);
+    let b = page.svg(0, "svg", &[("class", "show"), ("style", "left: 60px; width: 22px; height: 22px")]);
+    page.svg(b, "use", &[("href", "#half")]);
+    fills_its_box(&page, 0, 50, 50, "50px box, first paint");
+    fills_its_box(&page, 60, 22, 22, "22px box of the same symbol");
+
+    page.doc.set_attribute(a, "style", "left: 0; width: 40px; height: 40px").unwrap();
+    fills_its_box(&page, 0, 40, 40, "the box shrinks to 40px");
+    page.doc.set_attribute(a, "style", "left: 0; width: 90px; height: 90px").unwrap();
+    fills_its_box(&page, 0, 90, 90, "the box grows to 90px");
+}
+
+#[test]
+fn a_symbol_used_without_sizes_meets_a_wide_box() {
+    // preserveAspectRatio xMidYMid meet: a 10x10 symbol in an 80x40 box is 40x40, centered (x 20..60)
+    let page = Page::new("html, body { margin: 0; background: #fff; } svg.show { position: absolute; top: 0; left: 0; width: 80px; height: 40px; }");
+    half_red_symbol(&page);
+    let svg = page.svg(0, "svg", &[("class", "show")]);
+    page.svg(svg, "use", &[("href", "#half")]);
+    let (_, outside) = page.count(0, 0, 38, 40);
+    let (_, inside) = page.count(42, 2, 58, 38);
+    let (_, beyond) = page.count(62, 0, 80, 40);
+    assert!(outside == 0 && beyond == 0 && inside >= 16 * 36, "80x40 box: left {outside} / right {beyond} red (want 0), symbol's right half {inside} red");
+}
