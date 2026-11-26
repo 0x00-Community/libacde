@@ -6,7 +6,7 @@ members = ["wire"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.0"
+version = "2.0.0"
 license = "AGPL-3.0-only"
 edition = "2024"
 repository = "https://github.com/Akira-TL/libacde-next"
@@ -24,7 +24,7 @@ blitz-traits = { path = "vendor/blitz/packages/blitz-traits", default-features =
 # (C 接口在 src/ffi.rs, 头文件 include/acde.h 由 build.rs 经 cbindgen 生成). acdev 和 acdes 并排检出本仓库, 以 path 依赖 "../libacde" 链它
 [package]
 name = "libacde"
-version = "1.0.0"
+version.workspace = true
 edition.workspace = true
 repository.workspace = true
 license.workspace = true
