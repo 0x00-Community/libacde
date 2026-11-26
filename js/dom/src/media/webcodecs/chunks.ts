@@ -1,4 +1,5 @@
 import { bytesOf } from '../../core/encoding'
+import { serializable } from '../../core/clone'
 import { tag } from '../../core/host'
 
 type ChunkType = 'key' | 'delta'
@@ -71,6 +72,11 @@ abstract class EncodedChunk {
   }
 }
 
+function revive(make: (init: ChunkInit) => object): (payload: readonly unknown[]) => object {
+  return ([type, timestamp, duration, data]) =>
+    make({ type: type as ChunkType, timestamp: timestamp as number, ...(duration !== null && { duration: duration as number }), data: data as Uint8Array })
+}
+
 export class EncodedVideoChunk extends EncodedChunk {
   constructor(init: ChunkInit) {
     if (arguments.length < 1) throw new TypeError("Failed to construct 'EncodedVideoChunk': 1 argument required, but only 0 present.")
@@ -78,6 +84,7 @@ export class EncodedVideoChunk extends EncodedChunk {
   }
 }
 tag(EncodedVideoChunk)
+serializable(EncodedVideoChunk, 'EncodedVideoChunk', (c) => [c.type, c.timestamp, c.duration, readBytes(c).slice()], revive((init) => new EncodedVideoChunk(init)), { storable: false })
 
 export class EncodedAudioChunk extends EncodedChunk {
   constructor(init: ChunkInit) {
@@ -86,5 +93,6 @@ export class EncodedAudioChunk extends EncodedChunk {
   }
 }
 tag(EncodedAudioChunk)
+serializable(EncodedAudioChunk, 'EncodedAudioChunk', (c) => [c.type, c.timestamp, c.duration, readBytes(c).slice()], revive((init) => new EncodedAudioChunk(init)), { storable: false })
 
 export const chunkBytes = (chunk: EncodedVideoChunk | EncodedAudioChunk): Uint8Array => readBytes(chunk)

@@ -1,4 +1,6 @@
+import { serializable } from '../../core/clone'
 import { bytesOf } from '../../core/encoding'
+import { transferable } from '../../core/message'
 import { DOMException } from '../../core/exception'
 import { tag } from '../../core/host'
 import { wholeNumber } from './chunks'
@@ -89,6 +91,7 @@ function writer(format: AudioSampleFormat, into: Uint8Array): (index: number, va
 
 const PRIVATE = Object.freeze({})
 let making: { samples: Samples; timestamp: number } | null = null
+let samplesOf: (data: AudioData) => Samples | null
 
 function fromNative(samples: Samples, timestamp: number): AudioData {
   making = { samples, timestamp }
@@ -216,6 +219,10 @@ export class AudioData {
     this.#samples = null
   }
 
+  static {
+    samplesOf = (data) => data.#samples
+  }
+
   #copyShape(method: string, options: AudioDataCopyToOptions): { count: number; format: AudioSampleFormat; plane: number; offset: number; frames: number } {
     const s = this.#samples
     if (!s) throw new DOMException(`Failed to execute '${method}' on 'AudioData': AudioData is closed.`, 'InvalidStateError')
@@ -235,6 +242,25 @@ export class AudioData {
   }
 }
 tag(AudioData)
+
+function opened(data: AudioData): Samples {
+  const s = samplesOf(data)
+  if (!s) throw new DOMException('An AudioData could not be cloned because it was closed.', 'DataCloneError')
+  return s
+}
+
+serializable(
+  AudioData,
+  'AudioData',
+  (data) => {
+    const s = opened(data)
+    return [s.format, s.sampleRate, s.frames, s.channels, data.timestamp, s.bytes.slice()]
+  },
+  ([format, sampleRate, frames, channels, timestamp, bytes]) =>
+    fromNative({ format: format as AudioSampleFormat, sampleRate: sampleRate as number, frames: frames as number, channels: channels as number, bytes: bytes as Uint8Array }, timestamp as number),
+  { storable: false },
+)
+transferable(AudioData, { check: opened, detach: (data) => data.close() })
 
 export function audioData(planarF32: Float32Array, sampleRate: number, channels: number, frames: number, timestamp: number): AudioData {
   const bytes = new Uint8Array(planarF32.buffer, planarF32.byteOffset, planarF32.byteLength)

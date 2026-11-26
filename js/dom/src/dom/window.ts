@@ -1,5 +1,6 @@
 declare const ACDEV_RUNTIME_VERSION: string | undefined
 const VERSION = typeof ACDEV_RUNTIME_VERSION === 'string' ? ACDEV_RUNTIME_VERSION : '0.0.0'
+import { forStorage } from '../core/clone'
 import { defineHandlers, Event, EventTarget, fire, LISTENERS, windowEvent } from '../core/event'
 import { userActivation } from './activation'
 import { DOMException } from '../core/exception'
@@ -180,14 +181,14 @@ export class History {
   pushState(state: unknown, _unused: string, url?: string | URL | null): void {
     const href = this.#url(url)
     entries.splice(index + 1)
-    entries.push({ url: href, state: structuredClone(state) })
+    entries.push({ url: href, state: forStorage(() => structuredClone(state)) })
     index = entries.length - 1
     env.url = href
   }
 
   replaceState(state: unknown, _unused: string, url?: string | URL | null): void {
     const href = this.#url(url)
-    entries[index] = { url: href, state: structuredClone(state) }
+    entries[index] = { url: href, state: forStorage(() => structuredClone(state)) }
     env.url = href
   }
 

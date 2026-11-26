@@ -2,7 +2,9 @@
 // drawImage, WebGL texture uploads, WebGPU copyExternalImageToTexture and createImageBitmap. No codecs (VideoDecoder /
 // VideoEncoder): a frame holds either a canvas (image sources) or the raw planes it was built from (buffer sources), and a
 // buffer frame turns into a canvas only when something draws it.
+import { serializable } from '../core/clone'
 import { DOMException } from '../core/exception'
+import { transferable } from '../core/message'
 import { tag } from '../core/host'
 import { bitmaps, ImageBitmap, OffscreenCanvas } from './bitmap'
 import { ImageData } from '../core/imagedata'
@@ -439,6 +441,48 @@ export class VideoFrame {
   }
 
   static {
+    const opened = (frame: VideoFrame): State => {
+      if (!frame.#s) throw new DOMException('A VideoFrame could not be cloned because it was closed.', 'DataCloneError')
+      return frame.#s
+    }
+    const write = (frame: VideoFrame): unknown[] => {
+      const s = opened(frame)
+      const [w, h] = s.coded
+      const pixels = s.canvas ? s.canvas.getContext('2d').getImageData(0, 0, w, h).data : s.data!
+      const planes = s.canvas ? planesOf('RGBA', w, h) : s.planes
+      const v = s.visible
+      return [
+        s.canvas ? 'RGBA' : s.format,
+        w,
+        h,
+        new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength).slice(),
+        planes.map((p) => [p.offset, p.stride]),
+        [v.x, v.y, v.width, v.height],
+        s.display,
+        s.timestamp,
+        s.duration,
+        { ...s.space },
+      ]
+    }
+    const revive = ([format, w, h, data, layout, visible, display, timestamp, duration, space]: readonly unknown[]): VideoFrame => {
+      const [x, y, width, height] = visible as number[]
+      const [displayWidth, displayHeight] = display as number[]
+      const frame = new VideoFrame(data, {
+        format: format as Format,
+        codedWidth: w as number,
+        codedHeight: h as number,
+        layout: (layout as number[][]).map(([offset, stride]) => ({ offset: offset!, stride: stride! })),
+        visibleRect: { x, y, width, height },
+        displayWidth,
+        displayHeight,
+        timestamp: timestamp as number,
+        ...(duration !== null && { duration: duration as number }),
+      })
+      frame.#s!.space = { ...(space as ColorSpaceInit) }
+      return frame
+    }
+    serializable(VideoFrame, 'VideoFrame', write, revive, { storable: false })
+    transferable(VideoFrame, { check: opened, detach: (frame) => frame.close() })
     videoFrames.rgba = (frame) => {
       const s = frame.#s
       return s && { width: s.visible.width, height: s.visible.height, data: frame.#rgba(s) }
