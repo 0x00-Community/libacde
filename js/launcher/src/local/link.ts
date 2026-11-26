@@ -56,3 +56,13 @@ export class LocalLink implements ManagerLink {
     this.#closed = true
   }
 }
+export function refusal(status: number, code: string, message: string): Error {
+  return Object.assign(new Error(message), { status, code })
+}
+
+export const unsupported = (service: string, method: string) =>
+  refusal(501, 'unsupported', `${service}.${method} is not supported by acdev dev's local session`)
+export const notFound = (message: string) => refusal(404, 'not_found', message)
+export const badRequest = (message: string) => refusal(400, 'bad_request', message)
+export const forbidden = (message: string) => refusal(403, 'forbidden', message)
+

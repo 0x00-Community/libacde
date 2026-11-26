@@ -76,7 +76,7 @@
     系统根里归 root、只有 root 能写的包也算系统包, 启动器的文件接口看不到属主, 宿主上就不认 (一个谁都能写的 `/usr/local/share/acde/packages` 不该给出 terminal 等授予);
     同一个应用 id 只认第一个 (别的打一行 `acdev: …`); 桌面清单 `services` 列的、包里 `services` 有模块的服务才起.
     桌面的资源每个根多一条 `/acde-packages/<根名>/`; `apps.list` 里包内的图标文件 (`/…`) 换成这个前缀下的地址, 同 acdes.
-  - 欢迎消息照 acdes `base/welcome.rs` 拼: 桌面 `tier.shell` 是全部外壳模块、`session: {own: true}`; 应用的 `tier.shell` 是系统应用声明了的外壳模块;
+  - 欢迎消息 (`local/grants.ts`, 和下一条的准入在一处) 照 acdes `base/welcome.rs` 拼: 桌面 `tier.shell` 是全部外壳模块、`session: {own: true}`; 应用的 `tier.shell` 是系统应用声明了的外壳模块;
     服务的 `module`、`modules`、`stateDir` (`$XDG_STATE_HOME/acde/<包名>/<服务名>`, 建好、700). 授予按宿主窗口的规矩, 比会话里紧: 文件只给
     `acdev dev` 的隔离位置 (`ACDE_DEV_PLACES` 时; 桌面给全部公共位置), `paths` 一律 false; 第三方应用不给 terminal、system、bluetooth、devices、power、
     input、display、office (同单应用), 桌面和系统应用照声明给.
@@ -107,7 +107,7 @@
     会话把宿主窗口删掉旧表项时发的 `windowgone` (正常状态的位置; 不交给桌面, acdes 不发这个) 或最后一次正常状态的 `windowgeometry` 作 `rect` 给它,
     所以窗口号、位置都不变 (要之前先把宿主窗口积压的事件取完). 位置、状态、焦点的变化由宿主窗口自己发 (`windowgeometry`、`windowstate`、
     `windowactivate`), 启动器折成 `window` 快照交给桌面 (下面「窗口」).
-  - 服务: 先起服务 (`ServiceHost`, 本进程 `import()` 它的模块), 至多等 5 秒它们 `ready`, 再起桌面; 服务提供的命名空间 (保留名和系统能力名丢掉, 同 acdes)
+  - 服务: 先起服务 (`ServiceHost`, 本进程 `import()` 它的模块; 在跑的服务、它们提供的命名空间和调用转发在 `local/services.ts`), 至多等 5 秒它们 `ready`, 再起桌面; 服务提供的命名空间 (保留名和系统能力名丢掉, 同 acdes)
     进桌面和列了它的应用的 `services`, 变了推 `services`. 调用转成 `{type: 'call', id, service, method, args, caller}` 给服务, 30 秒没回答回 504;
     回调参数 (`__acdeFn`) 换成会话里的全局号, 服务的 `invoke` 换回调用方自己的号, `release` 两头转, 同 acdes `desktop/services.rs`. 服务结束时等它回答的
     调用回 503. 桌面包重建后的 `devreload` (没有 `app`): 先关掉所有服务 (`managerclosed`, 照常 `close`、结束它起的进程), 重扫 `ACDE_PATH`, 再按新清单起服务,
