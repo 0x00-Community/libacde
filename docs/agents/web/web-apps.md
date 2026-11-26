@@ -306,6 +306,12 @@
   - 消息走 v8 的 ValueSerializer (`Envelope`): `postMessage` 当场序列化, 转移列表先整体检查 (重复、已分离、不可分离如 wasm 内存、不能转移的
     类型都是 `DataCloneError`, 这时什么都不分离), 写完才分离; 转移的 ArrayBuffer 把 backing store 原样交给对方 isolate, 不复制 (发送方的
     isolate 没了也照样能读). 反序列化失败发 `messageerror`.
+  - `importScripts` 同步地取、跑脚本: 应用的文件、`blob:`、`data:` 当场读; 后端的经 `exchangeSync` (acde-dom `core/net`) 走和 `fetch` 同一套交换
+    (重定向、cookie、CORS), 只是每个后端请求用阻塞的 `backend.requestSync` (src/host `backend.rs`): 请求照样在运行时的执行线程上跑, worker 的线程
+    等它的事件到 `end` / `error`, 每 20 ms 看一次 worker 是不是在停, 在停就放弃这个请求 (`terminate_execution` 打断不了原生的等待), 所以页面没了、
+    `terminate()` 时卡在一个不回应的后端上的 worker 也照样结束. 页面的线程调 `requestSync` 抛错 (只有 worker 能阻塞). 状态码不是 2xx 时抛
+    `NetworkError`; 跑脚本时用重定向后的地址. 别的源的脚本 (CDN 上的库) 也照样取来跑, 不要 CORS, 同 Chrome (以前一律 `NetworkError`). WPT 的 `.any.worker.html` 变体都由后端 (wptserve) 给, 以前在第一行 `importScripts` 就失败,
+    整页超时 (libacde-next #54).
   - 错误: worker 里没捕获的异常先在 worker 的全局上发可取消的 `ErrorEvent` (见下面「未捕获的错误」), 没取消就到页面的 `Worker` 上再发一次
     (`message`、`filename`、`lineno`、`colno`), 还没取消就按页面的未捕获错误报告; 找不到位置时 `filename` 是 worker 的地址.
     未处理的 rejection 在 worker 里发 `unhandledrejection`, 不转给页面.
@@ -320,7 +326,7 @@
   - 对 Chrome: 同一页测试 (早到的消息、`name` / `location` / `navigator`、worker 里 `fetch` 和 `importScripts`、Float32Array 转移 300 次来回、错误
     事件、`close`、模块 worker、`blob:` worker 里跑 wasm、`terminate` 打断死循环、各种拒绝) 结果一致; 256 KB 转移来回一次 0.016 ms (Chrome 0.017).
   - 还没有: 把 `MessagePort` 转给 worker (抛 `DataCloneError`)、`SharedArrayBuffer`、克隆 `WebAssembly.Module`、worker 里的
-    WebGPU / IndexedDB / Cache API / cookie、`OffscreenCanvas` 的 `webgpu` 和 `bitmaprenderer` 上下文、嵌套 worker、`importScripts` 后端的脚本和页面建的 `blob:` URL
+    WebGPU / IndexedDB / Cache API / cookie、`OffscreenCanvas` 的 `webgpu` 和 `bitmaprenderer` 上下文、嵌套 worker、`importScripts` 页面建的 `blob:` URL
     (`NetworkError`)、worker 里的同步 XHR; DevTools 看不到 worker (没有 worker 目标, Network 面板不记它的请求), dev 的 console 记录不含 worker 的输出.
 - **iframe** (src/host `iframe/`, acde-dom `dom/iframe/`, 页面胶水 `page/src/iframe/`):
   - 每个连进文档的 `<iframe>` 一个子文档, 跑在父页面起的自己的线程上 (`acde-frame`, 8 MiB 栈), 自己的 isolate、

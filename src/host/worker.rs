@@ -493,6 +493,11 @@ impl Start {
     }
 }
 
+/// the stopping flag of the worker running on this thread; `None` on a page's thread (which must never block)
+pub(crate) fn stopping() -> Option<Arc<AtomicBool>> {
+    SELF.with(|s| s.borrow().as_ref().map(|inside| inside.stopping.clone()))
+}
+
 fn inside(scope: &mut v8::PinScope, event: Event) {
     let callback = SELF.with(|s| {
         let mut s = s.borrow_mut();

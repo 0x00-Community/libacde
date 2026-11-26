@@ -7,7 +7,7 @@ import { globals, host, illegal, KEY, report, setReport, tag } from '../core/hos
 import { unserializable } from '../core/clone'
 import { ImageData } from '../core/imagedata'
 import { cloneFailure, MessagePort, transferList, transferring } from '../core/message'
-import { fetch, moduleSource, net, Request, Response, route, unreachable } from '../core/net'
+import { exchangeSync, fetch, moduleSource, net, Request, Response, route, unreachable } from '../core/net'
 import { EventSource } from '../core/net/eventsource'
 import { Headers } from '../core/net/headers'
 import { WebSocket } from '../core/net/websocket'
@@ -250,15 +250,26 @@ export function installWorkerScope(
       if (env && resolved.length > 0 && env.module) {
         throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().")
       }
+      const failed = (url: string, why: string): DOMException =>
+        new DOMException(`Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url}' failed to load: ${why}.`, 'NetworkError')
       for (const url of resolved) {
         const routed = route(url, 'GET')
-        if (!routed || !('asset' in routed)) {
-          throw new DOMException(
-            `Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '${url}' failed to load${routed ? ' (scripts served by the backend are not loaded synchronously yet)' : `: ${unreachable(url)}`}.`,
-            'NetworkError',
-          )
+        if (!routed) throw failed(url, unreachable(url))
+        if ('asset' in routed) {
+          host.runScript(host.decode(routed.asset.bytes, 'utf-8', false, false), url)
+          continue
         }
-        host.runScript(host.decode(routed.asset.bytes, 'utf-8', false, false), url)
+        // served by the backend: fetched and run before importScripts returns, the worker's thread waiting for it
+        let loaded: ReturnType<typeof exchangeSync>
+        try {
+          const request = { url, method: 'GET', headers: [], body: null, redirect: 'follow', credentials: 'same-origin', mode: 'script' }
+          loaded = exchangeSync(routed.target, request, 'fetch')
+        } catch (error) {
+          throw failed(url, String((error as Error)?.message ?? error))
+        }
+        const { head, body } = loaded
+        if (head.status < 200 || head.status > 299) throw failed(url, `HTTP ${head.status}`)
+        host.runScript(host.decode(body, 'utf-8', false, false), head.url || url)
       }
     },
   })

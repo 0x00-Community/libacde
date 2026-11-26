@@ -1,6 +1,9 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use futures_channel::oneshot;
 
 use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event};
 
@@ -148,6 +151,80 @@ fn open(on_event: Option<Callback>, websocket: bool, start: impl FnOnce(&FetchCl
     Ok(id.into())
 }
 
+/// the most a blocking request reads (head, chunks): more aborts it with an `Error`. It all lands in the worker's memory at once
+/// (importScripts runs it as one string), so a backend cannot make a worker hold more than this
+const BLOCKING_MAX_BYTES: usize = 256 << 20;
+
+/// a request made and waited for on this (a worker's) thread: its events up to its `End` or `Error`. The exchange runs on the
+/// runtime's executor thread like any other, so waiting here cannot hold it up. Each event is acknowledged only once this thread
+/// has taken it (the exchange reads no further until then), and more than [`BLOCKING_MAX_BYTES`] aborts it. The wait gives up
+/// (aborting the exchange, ending with an `Error`) as soon as the worker is stopping, since terminating the worker's script does
+/// not interrupt it
+fn blocking(to: Dial, method: String, path: String, headers: Vec<Vec<String>>, body: Option<ntex::util::Bytes>, stopping: &AtomicBool) -> Vec<Event> {
+    blocking_capped(to, method, path, headers, body, stopping, BLOCKING_MAX_BYTES)
+}
+
+fn blocking_capped(
+    to: Dial,
+    method: String,
+    path: String,
+    headers: Vec<Vec<String>>,
+    body: Option<ntex::util::Bytes>,
+    stopping: &AtomicBool,
+    max_bytes: usize,
+) -> Vec<Event> {
+    use std::sync::mpsc::RecvTimeoutError;
+    const POLL: std::time::Duration = std::time::Duration::from_millis(20);
+    let (tx, rx) = std::sync::mpsc::channel::<(Event, oneshot::Sender<()>)>();
+    // the executor only queues the event with its acknowledgement; it awaits that acknowledgement, never blocks on it
+    let deliver: Deliver = Arc::new(move |event, taken| tx.send((event, taken)).is_ok());
+    let started = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let client = s.client.get_or_insert_with(FetchClient::default);
+        client.request(to, method, path, headers, body, deliver)
+    });
+    let connection = match started {
+        Ok(connection) => connection,
+        Err(message) => return vec![Event::Error(message)],
+    };
+    let abort = |events: &mut Vec<Event>, why: String| {
+        STATE.with(|s| s.borrow().client.as_ref().map(|client| client.abort(connection)));
+        events.push(Event::Error(why));
+    };
+    let mut events = Vec::new();
+    let mut bytes = 0usize;
+    loop {
+        if stopping.load(Ordering::SeqCst) {
+            abort(&mut events, "the worker is stopping".into());
+            return events;
+        }
+        match rx.recv_timeout(POLL) {
+            Ok((event, taken)) => {
+                bytes += match &event {
+                    Event::Chunk(data) => data.len(),
+                    Event::Head { headers, .. } => headers.iter().map(|(n, v)| n.len() + v.len()).sum(),
+                    _ => 0,
+                };
+                if bytes > max_bytes {
+                    abort(&mut events, format!("the response is larger than {} MiB", max_bytes >> 20));
+                    return events;
+                }
+                let last = matches!(event, Event::End | Event::Error(_));
+                events.push(event);
+                _ = taken.send(());
+                if last {
+                    return events;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                events.push(Event::Error("the connection closed before the response ended".into()));
+                return events;
+            }
+        }
+    }
+}
+
 fn connection(args: &mut dyn Args, websocket: bool) -> Option<u32> {
     let id = args.f64(0) as u32;
     STATE.with(|s| s.borrow().open.get(&id).filter(|o| !websocket || o.websocket).map(|o| o.connection))
@@ -169,6 +246,24 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         };
         let on_event = args.callback(5);
         open(on_event, false, |client, deliver| client.request(to, method, path, headers, body, deliver))
+    }
+    "requestSync" => fn request_sync(args) {
+        let Some(stopping) = crate::host::worker::stopping() else {
+            return Err(Error::new(ErrorKind::Type, format!("{NAME}: a synchronous request blocks its thread, so only a worker may make one")));
+        };
+        let to = dial(args, 0)?;
+        let method = args.string(1);
+        let path = args.string(2);
+        let headers = headers(args, 3)?;
+        let body = if args.given(4) {
+            match args.bytes(4) {
+                Some(bytes) => Some(ntex::util::Bytes::from(bytes)),
+                None => return Err(Error::new(ErrorKind::Type, format!("{NAME}: the body is a Uint8Array or null"))),
+            }
+        } else {
+            None
+        };
+        Ok(Value::Array(blocking(to, method, path, headers, body, &stopping).into_iter().map(event_value).collect()))
     }
     "websocket" => fn websocket(args) {
         let to = dial(args, 0)?;
@@ -220,5 +315,103 @@ crate::host::binding::natives! { pub(crate) BACKEND:
             Some(Err(message)) => Err(Error::new(ErrorKind::Range, format!("{NAME}: {message}"))),
             _ => Ok(Value::Undefined),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    use std::time::{Duration, Instant};
+
+    fn listen() -> (String, UnixListener) {
+        // /tmp, not temp_dir(): macOS's is too long for a socket path
+        let dir = std::path::Path::new("/tmp").join(format!("acde-be-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        let path = dir.join("3000.sock");
+        let listener = UnixListener::bind(&path).expect("bind");
+        (path.to_string_lossy().into_owned(), listener)
+    }
+
+    fn get(socket: &str, stopping: &AtomicBool) -> Vec<Event> {
+        let headers = vec![vec!["host".to_owned(), "localhost".to_owned()]];
+        blocking(Dial::Socket(socket.to_owned()), "GET".into(), "/lib.js".into(), headers, None, stopping)
+    }
+
+    #[test]
+    fn a_blocking_request_returns_the_whole_response() {
+        let (socket, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut line = String::new();
+            while reader.read_line(&mut line).expect("read") > 2 {
+                line.clear();
+            }
+            let mut stream = stream;
+            stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/javascript\r\ncontent-length: 14\r\n\r\nself.lib = 42;").expect("write");
+        });
+        let events = get(&socket, &AtomicBool::new(false));
+        server.join().expect("server");
+        _ = std::fs::remove_dir_all(std::path::Path::new(&socket).parent().expect("its directory"));
+        let Some(Event::Head { status, .. }) = events.first() else { panic!("a head first: {events:?}") };
+        assert_eq!(*status, 200);
+        let body: Vec<u8> = events.iter().filter_map(|e| if let Event::Chunk(data) = e { Some(data.clone()) } else { None }).flatten().collect();
+        assert_eq!(body, b"self.lib = 42;");
+        assert!(matches!(events.last(), Some(Event::End)), "{events:?}");
+    }
+
+    #[test]
+    fn a_stopping_worker_stops_waiting_for_a_response_that_never_comes() {
+        let (socket, listener) = listen();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let stop = stopping.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            stop.store(true, Ordering::SeqCst);
+        });
+        let started = Instant::now();
+        let events = get(&socket, &stopping);
+        assert!(started.elapsed() < Duration::from_secs(2), "it waited {:?}", started.elapsed());
+        assert!(matches!(events.last(), Some(Event::Error(message)) if message.contains("stopping")), "{events:?}");
+        drop(listener);
+        _ = std::fs::remove_dir_all(std::path::Path::new(&socket).parent().expect("its directory"));
+    }
+
+    #[test]
+    fn a_response_past_the_cap_is_aborted() {
+        let (socket, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut line = String::new();
+            while reader.read_line(&mut line).expect("read") > 2 {
+                line.clear();
+            }
+            let mut stream = stream;
+            _ = stream.write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n");
+            // endless 64 KiB chunks until the client goes away
+            let chunk = vec![b'x'; 64 << 10];
+            while stream.write_all(format!("{:x}\r\n", chunk.len()).as_bytes()).and_then(|_| stream.write_all(&chunk)).and_then(|_| stream.write_all(b"\r\n")).is_ok() {}
+        });
+        let headers = vec![vec!["host".to_owned(), "localhost".to_owned()]];
+        let events = blocking_capped(Dial::Socket(socket.clone()), "GET".into(), "/big.js".into(), headers, None, &AtomicBool::new(false), 1 << 20);
+        let read: usize = events.iter().map(|e| if let Event::Chunk(data) = e { data.len() } else { 0 }).sum();
+        assert!(read <= 1 << 20, "kept {read} bytes");
+        assert!(matches!(events.last(), Some(Event::Error(message)) if message.contains("larger")), "{:?}", events.last());
+        server.join().expect("the server stops once the client is gone");
+        _ = std::fs::remove_dir_all(std::path::Path::new(&socket).parent().expect("its directory"));
+    }
+
+    #[test]
+    fn a_request_that_cannot_connect_ends_in_an_error() {
+        let events = get("/nonexistent/acde/3000.sock", &AtomicBool::new(false));
+        assert!(matches!(events.as_slice(), [Event::Error(_)]), "{events:?}");
+    }
+
+    #[test]
+    fn only_a_worker_thread_may_block() {
+        assert!(crate::host::worker::stopping().is_none(), "a thread that runs no worker is a page's");
     }
 }
