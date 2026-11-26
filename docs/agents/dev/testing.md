@@ -36,6 +36,7 @@
   (字体、GPU 不同, reftest 结果不同): `linux` 在 Linux 上照样生成 (跑全量, 再跑两遍 gate, 三次合并, 写出的 `expectations/linux` 提交),
   `darwin` 在 Mac 上照样做. 修好东西后跑 `update` 把改进记下来, 一起提交.
 - 现有的 `expectations/linux` (2026-11-26, V8 的 main 2836c760 在 pc3090 上三次运行合并) 只覆盖五组: `dom/nodes`、`css/cssom`、`html/webappapis/timers`、
-  `url` 和 `encoding` (后两组不含 `.worker.` 变体, `encoding` 也不含 `legacy-mb*`): 919 个测试, 时好时坏的 6 个标了 flaky, 守门表 825 个,
-  6 个工作进程约 80 秒跑完. 其余目录还没有期望, 跑全量后再补. worker 变体先不收: V8 上一个 `.worker.html` 之后同一个工作进程里后面的测试全部超时.
+  `url` 和 `encoding` (`encoding` 不含 `legacy-mb*`): 992 个测试, 时好时坏的 6 个标了 flaky, 守门表 898 个, 6 个工作进程约 60 秒跑完.
+  其中 `url` 和 `encoding` 的 `.worker.` 变体 (73 个) 是 worker 的 `importScripts` 能读后端的脚本以后 (V8 的 main 3eaf3898 在 pc4080 上三次运行) 加的;
+  之前它们读不到后端给的 `testharness.js`, 每个都等到超时, 不是前面的测试把工作进程弄坏了. 其余目录还没有期望, 跑全量后再补.
 - 没有 CI: 守门和全量都手动跑; 全量可以用 `run --shard i/n` (按分块的名字分) 分到几台机器上跑, 再合并结果.
