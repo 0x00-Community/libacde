@@ -1,4 +1,6 @@
 mod compositor;
+#[cfg(target_os = "linux")]
+pub mod egl;
 mod gpu;
 
 #[cfg(target_os = "linux")]

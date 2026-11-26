@@ -39,6 +39,19 @@
   可存储可采样的那一种 (离屏画布用). acdes 合成器分配自己的输出缓冲也用它, 不另写一份; src/gpu 的 `Gpu`
   (设备登记, 唯一一份) 包着 src/vello 的 `Shared`. acgpu 和 detour-gpu 0.1 都不再用. acdes 的 crates/paint 只剩线程、GBM 画布、损伤和区域、把帧拆成 `Part`
   (`plane.rs`), 以及 CPU 画页面.
+- **EGL 上的 dma-buf 与 sync_file** (`acde::gpu::egl`, 只在 Linux; 网页光栅和 acdes 合成器的 EGL 后端共用这一份): `Egl::new(&device)` 从 wgpu 的
+  OpenGL ES 设备经 hal (`as_hal::<Gles>`、`context()`) 取 EGL 实例和 display, 要求 `EGL_EXT_image_dma_buf_import` 和 `GL_OES_EGL_image`, 缺了报出缺哪个.
+  - `modifiers(fourcc)`: `eglQueryDmaBufModifiersEXT` 报的修饰符带 `external_only`; 没有 `EGL_EXT_image_dma_buf_import_modifiers` 或驱动一个也不报时只给线性.
+  - `import(dmabuf, fourcc, size, usage)`: 单平面 dma-buf (acde-scene 的 `Dmabuf`) 经 `eglCreateImageKHR` 成 EGLImage, 绑到一个 GL 纹理
+    (有 `GL_EXT_EGL_image_storage` 时用 `glEGLImageTargetTexStorageEXT` 给不可变存储, 要当存储纹理用就必须有它; 否则 `glEGLImageTargetTexture2DOES`),
+    再 `texture_from_raw` 交给 wgpu, 格式一律 `Rgba8Unorm` (EGL 采样时已按 fourcc 排成 RGBA), wgpu 用途换算成 hal 用途. 带 `RENDER_ATTACHMENT` 时挂一个临时帧缓冲查
+    `glCheckFramebufferStatus`, 不完整就报错, 合成器探测可扫描修饰符只要试着导入. 修饰符为 `DRM_FORMAT_MOD_INVALID` 时不带修饰符属性. 导入不了 (比如 virgl
+    不认 udmabuf) 只回错误. 纹理释放时 GL 纹理和 EGLImage 进待删列表, 下一次 `import`、`wait`、`signal` 锁住上下文时删, `Egl` 析构时也清一次.
+  - `wait(sync_file)`: `EGL_ANDROID_native_fence_sync` 建同步对象再 `eglWaitSyncKHR`, 在 GPU 上等, 要在提交依赖它的命令之前调; 做不到时原样退回描述符, 调用方在 CPU 上等.
+  - `signal()`: `queue.submit` 之后调 (wgpu GLES 的 submit 返回前已发出 GL 命令), 建 native fence、`glFlush`、`eglDupNativeFenceFDANDROID` 出 sync_file;
+    没有 native fence 时回 `None`. `fences()` 说这台机器有没有这一对扩展.
+  - 测试在 `src/gpu/egl.rs` 里: 从 Vulkan 设备导出一块线性 RGBA (`vello::Exported::texture`), 导入 GLES 设备清成红色读回, 出 fence 等它落定再 `wait`;
+    以及一块不是 dma-buf 的 memfd 导入报错. 要同时有 Vulkan 和 OpenGL ES 的机器.
 - Windows DX12 的着色器编译器是静态链接的 DXC (wgpu `static-dxc`, mach-dxcompiler 的预编译库): 不用 FXC (FXC 编的 vello 着色器约 10 秒后
   `DXGI_ERROR_DEVICE_REMOVED`), 不用 dxcompiler.dll.
 - 原生应用经 linux-dmabuf v4 零拷贝, 全屏且格式合适时直扫; pre-commit 钩子等 syncobj acquire point 或 dmabuf 的读 fence. 缺口: presentation
