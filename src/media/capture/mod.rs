@@ -57,6 +57,29 @@ pub(crate) trait Source: Send + Sync {
     fn stop(&self);
 }
 
+struct Synthetic;
+
+impl Source for Synthetic {
+    fn stop(&self) {}
+}
+
+#[derive(Clone)]
+pub struct Writer(Arc<Feed>);
+
+impl Writer {
+    pub fn audio(&self, interleaved: &[f32]) {
+        self.0.audio(interleaved);
+    }
+
+    pub fn frame(&self, frame: Frame) {
+        self.0.frame(frame);
+    }
+
+    pub fn end(&self, reason: String) {
+        self.0.end(reason);
+    }
+}
+
 #[derive(Default)]
 struct Ring {
     samples: Vec<f32>,
@@ -142,6 +165,13 @@ impl Capture {
             Backend::System => return Err(Error::NotFound("no capture devices on this platform".into())),
         };
         Ok(Capture { feed, source, device: device.clone(), mode })
+    }
+
+    pub fn synthetic(kind: Kind, label: &str) -> (Capture, Writer) {
+        let feed = Arc::new(Feed::default());
+        let device =
+            Device { id: String::new(), kind, label: label.to_owned(), group: String::new(), facing: None, modes: Vec::new(), channels: CHANNELS as u32 };
+        (Capture { feed: feed.clone(), source: Box::new(Synthetic), device, mode: None }, Writer(feed))
     }
 
     pub fn device(&self) -> &Device {

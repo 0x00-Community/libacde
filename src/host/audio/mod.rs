@@ -662,6 +662,28 @@ crate::host::binding::natives! { pub(crate) AUDIO:
         let tap = crate::host::capture::source(source).map(|capture| Box::new(live::LiveTap::new(capture)));
         sent(Cmd::Node { node, op: NodeOp::Stream(tap) })
     }
+    "streamOut" => fn stream_out(args) {
+        let node = args.u32(0);
+        let (capture, writer) = crate::media::capture::Capture::synthetic(crate::media::capture::Kind::Microphone, "MediaStreamAudioDestinationNode");
+        let source = crate::host::capture::register(Arc::new(capture));
+        sent(Cmd::Node { node, op: NodeOp::StreamOut(Some(Box::new(live::LiveOut::new(writer)))) })?;
+        Ok(source.into())
+    }
+    "releaseSource" => fn release_source(args) {
+        crate::host::capture::unregister(args.u32(0));
+        Ok(Value::Undefined)
+    }
+    "tapOpen" => fn tap_open(args) {
+        Ok(crate::host::capture::tap_open(args.u32(0)).unwrap_or(0).into())
+    }
+    "tapRead" => fn tap_read(args) {
+        let samples = crate::host::capture::tap_read(args.u32(0)).unwrap_or_default();
+        Ok(Value::Buffer(Buffer::elements(samples)))
+    }
+    "tapClose" => fn tap_close(args) {
+        crate::host::capture::tap_close(args.u32(0));
+        Ok(Value::Undefined)
+    }
 }
 
 type Fields = [(&'static str, f64); 3];

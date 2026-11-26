@@ -657,4 +657,9 @@ export interface AudioNative {
   openStream(media: number, node: number, videoSource: number, audioSource: number): { duration: number; width: number; height: number; audio: number }
   streamEnabled(media: number, enabled: boolean): void
   streamNode(node: number, source: number): void
+  streamOut(node: number): number
+  releaseSource(source: number): void
+  tapOpen(source: number): number
+  tapRead(tap: number): Float32Array
+  tapClose(tap: number): void
 }

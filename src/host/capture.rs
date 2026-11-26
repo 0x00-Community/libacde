@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::media::capture::{self, Capture, Device, Kind, Mode, Permission};
+use crate::media::capture::{self, Capture, Device, Kind, Mode, Permission, Tap};
 
 use crate::host::bind;
 use crate::host::binding::{Args, Callback, Error, ErrorKind, Later, Post, Runner, Value};
@@ -33,6 +33,8 @@ struct State {
     salt: String,
     sources: HashMap<u32, Arc<Capture>>,
     next: u32,
+    taps: HashMap<u32, Tap>,
+    next_tap: u32,
     on_ended: Option<Callback>,
 }
 
@@ -68,6 +70,43 @@ pub fn clear() {
 
 pub fn source(id: u32) -> Option<Arc<Capture>> {
     with_state(|s| s.sources.get(&id).cloned())
+}
+
+pub(crate) fn register(capture: Arc<Capture>) -> u32 {
+    with_state(|s| {
+        s.next += 1;
+        s.sources.insert(s.next, capture);
+        s.next
+    })
+}
+
+pub(crate) fn unregister(id: u32) {
+    let removed = with_state(|s| s.sources.remove(&id));
+    drop(removed);
+}
+
+pub(crate) fn tap_open(source: u32) -> Option<u32> {
+    let capture = self::source(source)?;
+    let tap = capture.tap();
+    Some(with_state(|s| {
+        s.next_tap += 1;
+        s.taps.insert(s.next_tap, tap);
+        s.next_tap
+    }))
+}
+
+pub(crate) fn tap_read(id: u32) -> Option<Vec<f32>> {
+    with_state(|s| {
+        let tap = s.taps.get_mut(&id)?;
+        let mut out = vec![0.0; tap.available()];
+        let n = tap.take(&mut out);
+        out.truncate(n);
+        Some(out)
+    })
+}
+
+pub(crate) fn tap_close(id: u32) {
+    with_state(|s| s.taps.remove(&id));
 }
 
 fn page_id(salt: &str, id: &str) -> String {

@@ -150,11 +150,20 @@ interface Source {
   readonly device: CaptureDevice
   readonly settings: Settings
   readonly tracks: Set<MediaStreamTrack>
+  readonly release?: () => void
 }
 
 const sources = new Map<number, Source>()
 
 export type TrackListener = (track: MediaStreamTrack) => void
+const streamListeners = new WeakMap<object, Set<() => void>>()
+
+export function watchStream(stream: object, listener: () => void): () => void {
+  let set = streamListeners.get(stream)
+  if (!set) streamListeners.set(stream, (set = new Set()))
+  set.add(listener)
+  return () => set.delete(listener)
+}
 const listeners = new Map<MediaStreamTrack, Set<TrackListener>>()
 
 export function watchTrack(track: MediaStreamTrack, listener: TrackListener): () => void {
@@ -186,7 +195,8 @@ function release(source: Source, track: MediaStreamTrack): void {
   source.tracks.delete(track)
   if (source.tracks.size === 0 && sources.get(source.id) === source) {
     sources.delete(source.id)
-    native?.close(source.id)
+    if (source.release) source.release()
+    else native?.close(source.id)
   }
 }
 
@@ -276,7 +286,7 @@ export class MediaStreamTrack extends EventTarget {
   }
 
   getCapabilities(): Record<string, unknown> {
-    if (this.#ended) return {}
+    if (this.#ended || this.#source.release) return {}
     const device = this.#source.device
     const caps: Record<string, unknown> = { deviceId: device.deviceId, groupId: device.groupId }
     if (this.#kind === 'audio') {
@@ -301,6 +311,10 @@ export class MediaStreamTrack extends EventTarget {
     if (this.#ended) return Promise.resolve()
     const wanted = constraints === null || typeof constraints !== 'object' ? {} : constraints
     const source = this.#source
+    if (source.release) {
+      this.#constraints = copy(wanted)
+      return Promise.resolve()
+    }
     let chosen: Candidate | string
     try {
       chosen = select(candidates(source.device), wanted)
@@ -368,13 +382,17 @@ export class MediaStream extends EventTarget {
 
   addTrack(track: MediaStreamTrack): void {
     if (!(track instanceof MediaStreamTrack)) throw new TypeError("Failed to execute 'addTrack' on 'MediaStream': parameter 1 is not of type 'MediaStreamTrack'.")
-    if (!this.#tracks.includes(track)) this.#tracks.push(track)
+    if (this.#tracks.includes(track)) return
+    this.#tracks.push(track)
+    for (const listener of [...(streamListeners.get(this) ?? [])]) listener()
   }
 
   removeTrack(track: MediaStreamTrack): void {
     if (!(track instanceof MediaStreamTrack)) throw new TypeError("Failed to execute 'removeTrack' on 'MediaStream': parameter 1 is not of type 'MediaStreamTrack'.")
     const at = this.#tracks.indexOf(track)
-    if (at >= 0) this.#tracks.splice(at, 1)
+    if (at < 0) return
+    this.#tracks.splice(at, 1)
+    for (const listener of [...(streamListeners.get(this) ?? [])]) listener()
   }
 
   clone(): MediaStream {
@@ -383,6 +401,23 @@ export class MediaStream extends EventTarget {
 }
 defineHandlers(MediaStream.prototype, ['addtrack', 'removetrack'])
 tag(MediaStream)
+
+export type TrackSource = Source
+
+export function syntheticSource(kind: TrackKind, id: number, settings: Settings, release: () => void): TrackSource {
+  const device: CaptureDevice = { deviceId: '', kind: kind === 'audio' ? 'audioinput' : 'videoinput', label: '', groupId: '', facingMode: null, modes: [], channelCount: 2 }
+  const source: Source = { id, kind, device, settings, tracks: new Set(), release }
+  if (id) sources.set(id, source)
+  return source
+}
+
+export function syntheticTrack(kind: TrackKind, id: number, settings: Settings, release: () => void): MediaStreamTrack {
+  return new MediaStreamTrack(KEY, syntheticSource(kind, id, settings, release), {})
+}
+
+export function sourceTracks(source: TrackSource): MediaStreamTrack[] {
+  return [...source.tracks].filter((t) => t.readyState === 'live')
+}
 
 export function trackSource(track: MediaStreamTrack): number {
   return track[SOURCE]
