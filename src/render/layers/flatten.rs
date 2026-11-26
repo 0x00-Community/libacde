@@ -248,6 +248,19 @@ mod tests {
     }
 
     #[test]
+    fn one_flatten_spends_one_budget_of_renders_across_runs() {
+        let flatten = Flatten::new(1.0, 0.1, Rect::new(0.0, 0.0, 100.0, 100.0));
+        for i in 0..MAX_RENDERS + 8 {
+            let mut scene = Scene::new();
+            let blur: Arc<Filter> = Arc::new([FilterEffect::GaussianBlur(GaussianBlur { std_deviation: 1.0 + i as f32 })].into_iter().collect());
+            scene.push_layer(Fill::NonZero, BlendMode::default(), 1.0, Affine::IDENTITY, &Rect::new(0.0, 0.0, 10.0, 10.0), Some(blur), None);
+            scene.pop_layer();
+            flatten.run(&scene.commands);
+        }
+        assert_eq!(flatten.renders.get(), MAX_RENDERS, "sibling subtrees in one split share the limit");
+    }
+
+    #[test]
     fn filters_below_the_depth_limit_keep_their_layers() {
         let commands = nested(MAX_DEPTH + 3);
         let flat = Flatten::new(1.0, 0.1, Rect::ZERO).walk(&commands, MAX_DEPTH);

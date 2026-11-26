@@ -279,6 +279,8 @@ pub(crate) struct Split<'a> {
     tolerance: f64,
     device: f64,
     viewport: Rect,
+    /// one per split, so its limit on offscreen renders covers all of a frame's filtered subtrees
+    flatten: Flatten,
 }
 
 impl<'a> Split<'a> {
@@ -309,6 +311,7 @@ impl<'a> Split<'a> {
             tolerance,
             device,
             viewport,
+            flatten: Flatten::new(device, tolerance, viewport),
         };
         for ((i, (command, t)), (&this, &kind)) in commands.iter().enumerate().zip(draw.iter().zip(kinds)) {
             if split.skip_to.is_some_and(|end| i <= end) {
@@ -366,7 +369,7 @@ impl<'a> Split<'a> {
                     && has_effects(self.source.iter_range(i + 1..end).map(|(c, _)| c))
                 {
                     let body: Vec<RenderCommand> = self.source.iter_range(i + 1..end).map(|(c, t)| Commands::placed(c, t)).collect();
-                    for c in self.flatten().run(&body) {
+                    for c in self.flatten.run(&body) {
                         self.owned_draw(c);
                     }
                     self.skip_to = Some(end - 1);
@@ -375,7 +378,7 @@ impl<'a> Split<'a> {
             RenderCommand::PushLayer(l) if l.filter.is_some() || l.backdrop_filter.is_some() => match self.closing(i) {
                 Some(end) => {
                     let subtree: Vec<RenderCommand> = self.source.iter_range(i..end + 1).map(|(c, t)| Commands::placed(c, t)).collect();
-                    for c in self.flatten().run(&subtree) {
+                    for c in self.flatten.run(&subtree) {
                         self.owned_draw(c);
                     }
                     self.skip_to = Some(end);
@@ -385,7 +388,7 @@ impl<'a> Split<'a> {
             RenderCommand::PushLayer(l) if self.splits() && l.alpha < 1.0 => match self.masks_effects(i) {
                 Some(end) => {
                     let subtree: Vec<RenderCommand> = self.source.iter_range(i..end + 1).map(|(c, t)| Commands::placed(c, t)).collect();
-                    for c in self.flatten().run(&subtree) {
+                    for c in self.flatten.run(&subtree) {
                         self.owned_draw(c);
                     }
                     self.skip_to = Some(end);
@@ -473,10 +476,6 @@ impl<'a> Split<'a> {
             }
         }
         (masks && effects).then_some(end)
-    }
-
-    fn flatten(&self) -> Flatten {
-        Flatten::new(self.device, self.tolerance, self.viewport)
     }
 
     fn owned_draw(&mut self, command: RenderCommand) {
