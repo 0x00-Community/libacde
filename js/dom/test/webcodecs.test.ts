@@ -10,7 +10,8 @@ function fakeCodecs() {
   let next = 1
   const later = (fn: () => void) => setTimeout(fn, 1)
   const native = {
-    supported: (config: Record<string, unknown>) => String(config.codec).startsWith('avc1.') || config.codec === 'mp4a.40.2' || config.codec === 'fail.on.decode',
+    supported: (config: Record<string, unknown>) =>
+      String(config.codec).startsWith('avc1.') || config.codec === 'mp4a.40.2' || config.codec === 'fail.on.decode' || (config.codec === 'opus' && config.kind === 'audio-encoder'),
 
     open(config: Record<string, unknown>, emit: (e: Event) => void) {
       const id = next++
@@ -385,15 +386,20 @@ test('AudioEncoder: isConfigSupported copies as Chrome, encode AudioData, decode
       AudioEncoder.isConfigSupported({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 64000, opus: { frameDuration: 10000, complexity: 5 }, unknownKey: 1 }),
       AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, aac: { format: 'adts' } }),
       AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrateMode: 'constant' }),
+      AudioEncoder.isConfigSupported({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, opus: { useinbandfec: true } }),
+      AudioEncoder.isConfigSupported({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, opus: { format: 'ogg' } }),
       AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', numberOfChannels: 2 }).catch((e) => e.name),
       AudioEncoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, aac: { format: 'raw' } }).catch((e) => e.name),
     ]).then((r) => JSON.stringify(r))
   `)
   const support = JSON.parse(await web.run<Promise<string>>('support'))
   assert.equal(JSON.stringify(support[0].config), JSON.stringify(CHROME_AUDIO_ENCODER_CONFIG))
+  assert.equal(support[0].supported, true)
   assert.deepEqual(support.slice(1).map((r: { supported?: boolean; config?: unknown } | string) => (typeof r === 'string' ? r : [r.supported, r.config])), [
     [true, { aac: { format: 'adts' }, bitrateMode: 'variable', codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 48000 }],
     [false, { bitrateMode: 'constant', codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 48000 }],
+    [false, { bitrateMode: 'variable', codec: 'opus', numberOfChannels: 2, opus: { application: 'audio', format: 'opus', frameDuration: 20000, packetlossperc: 0, signal: 'auto', usedtx: false, useinbandfec: true }, sampleRate: 48000 }],
+    [false, { bitrateMode: 'variable', codec: 'opus', numberOfChannels: 2, opus: { application: 'audio', format: 'ogg', frameDuration: 20000, packetlossperc: 0, signal: 'auto', usedtx: false, useinbandfec: false }, sampleRate: 48000 }],
     'TypeError',
     'TypeError',
   ])

@@ -79,6 +79,8 @@ function copy(config: AudioEncoderConfig): AudioEncoderConfig {
 
 function nativeConfig(config: AudioEncoderConfig): object | null {
   if (config.bitrateMode === 'constant') return null
+  const opus = config.opus
+  if (opus && (opus.format === 'ogg' || opus.usedtx || opus.useinbandfec || (opus.packetlossperc ?? 0) > 0)) return null
   return {
     kind: 'audio-encoder',
     codec: String(config.codec).trim(),
@@ -86,6 +88,7 @@ function nativeConfig(config: AudioEncoderConfig): object | null {
     numberOfChannels: config.numberOfChannels,
     bitrate: config.bitrate,
     aacFormat: config.aac?.format,
+    opusFrameDuration: opus?.frameDuration,
   }
 }
 

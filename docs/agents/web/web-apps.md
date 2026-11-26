@@ -292,8 +292,13 @@
     我们多给不碍事); 码率取编码器列出的最接近的一档. AudioSpecificConfig 从编码器的 `esds` cookie 里取, 随第一块给; `aac.format: 'adts'`
     时每包加 ADTS 头, 不给描述. 时间戳照 Chrome: 第一个输入的时间戳起按帧数算, 每包 1024 帧, 48 kHz 下时长 21333 / 21334 交替.
     和 Chrome 不同: Chrome 结尾多出一个静音包 (48 kHz 一秒是 50 包, 我们 49 包), 我们的已经含 priming 和全部输入帧 (解回来结尾完整),
-    所以导出的 MP4 比 Chrome 的短 21 ms. `decoderConfig` 在第一块上 (不管有没有描述), 成员按字母序. Opus 编码、`bitrateMode: 'constant'`
-    还没有 (答不支持); `isConfigSupported` 交回的 `opus` 也按 Chrome 补上默认值.
+    所以导出的 MP4 比 Chrome 的短 21 ms. `decoderConfig` 在第一块上 (不管有没有描述), 成员按字母序. `bitrateMode: 'constant'` 还没有 (答不支持);
+    `isConfigSupported` 交回的 `opus` 也按 Chrome 补上默认值.
+  - Opus 编码 (macOS, 同一个 `AudioConverter`): 单声道 / 立体声, 输入的采样率在转换器里转成 48 kHz, `opus.frameDuration` 2.5-60 ms. 描述是
+    OpusHead: pre-skip 取编码器的 `kAudioConverterPrimeInfo` (312, 和 Chrome 的 libopus 一样), 输入采样率照写; 时间戳按 48 kHz 的帧钟.
+    一秒 48 kHz 立体声 51 包, OpusHead 和 Chrome 的逐字节相同; 按 pre-skip 剪掉后与输入逐样本对齐. 非 48 kHz 输入多出转换器的延迟
+    (44.1 kHz 8 帧, 16 kHz 23 帧, 都在 1 ms 内). `opus.format: 'ogg'`、`usedtx`、`useinbandfec`、`packetlossperc` 系统编码器做不到, 答不支持;
+    `complexity`、`signal`、`application` 是调优提示, 接受但不生效.
   - `AudioData` 的格式互转照 Chrome 的规则, 逐字节一样: 整数转浮点正半边除以最大值、负半边除以最小值的绝对值; 浮点转整数先夹到 [-1, 1],
     按同样的不对称比例乘, 在 float32 里算完截断, 再夹到上限 (u8 先加 128 再截断).
   - 别的系统暂时都答不支持 (Linux 的 GStreamer 那一半在后面).
