@@ -435,6 +435,50 @@ pub fn hevc_reorder_depth(sps: &[u8]) -> Option<usize> {
     Some((depth as usize).min(MAX_REORDER))
 }
 
+pub fn avc_profile_level(codec: &str) -> Option<(u8, u8)> {
+    let rest = codec.trim().strip_prefix("avc1.").or_else(|| codec.trim().strip_prefix("avc3."))?;
+    let value = u32::from_str_radix(rest, 16).ok().filter(|_| rest.len() == 6)?;
+    Some(((value >> 16) as u8, value as u8))
+}
+
+pub fn h264_level_fits(level: u8, width: u32, height: u32) -> bool {
+    let max_frame_macroblocks: u32 = match level {
+        9 | 10 => 99,
+        11..=13 | 20 => 396,
+        21 => 792,
+        22 | 30 => 1620,
+        31 => 3600,
+        32 => 5120,
+        40 | 41 => 8192,
+        42 => 8704,
+        50 => 22080,
+        51 | 52 => 36864,
+        60..=62 => 139264,
+        _ => return false,
+    };
+    let (columns, rows) = (width.div_ceil(16), height.div_ceil(16));
+    let side = ((max_frame_macroblocks * 8) as f64).sqrt() as u32;
+    columns * rows <= max_frame_macroblocks && columns <= side && rows <= side
+}
+
+pub fn hevc_profile(codec: &str) -> Option<u8> {
+    let rest = codec.trim().strip_prefix("hvc1.").or_else(|| codec.trim().strip_prefix("hev1."))?;
+    let profile = rest.split('.').next()?;
+    profile.trim_start_matches(['A', 'B', 'C']).parse().ok()
+}
+
+pub fn is_key_frame(codec: Codec, length_prefixed: &[u8]) -> bool {
+    const H264_IDR: u8 = 5;
+    const HEVC_IRAP: std::ops::RangeInclusive<u8> = 16..=23;
+    prefixed_units(length_prefixed, 4).is_some_and(|units| {
+        units.iter().any(|unit| match codec {
+            Codec::H264 => h264_type(unit) == H264_IDR,
+            Codec::Hevc => HEVC_IRAP.contains(&hevc_type(unit)),
+            _ => false,
+        })
+    })
+}
+
 const AAC_RATES: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -897,6 +941,33 @@ mod tests {
 
     fn hex_bytes(text: &str) -> Vec<u8> {
         (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
+    }
+
+    #[test]
+    fn encoder_codec_strings_and_levels() {
+        assert_eq!(avc_profile_level("avc1.42001f"), Some((0x42, 0x1f)));
+        assert_eq!(avc_profile_level("avc1.640028"), Some((0x64, 0x28)));
+        assert_eq!(avc_profile_level("avc1.6400"), None);
+        assert!(!h264_level_fits(0x1f, 1920, 1080), "level 3.1 holds 3600 macroblocks, 1080p is 8160");
+        assert!(h264_level_fits(0x28, 1920, 1080));
+        assert!(h264_level_fits(0x1e, 640, 480));
+        assert!(!h264_level_fits(0x28, 8000, 100), "too wide for the level even though few macroblocks");
+        assert_eq!(hevc_profile("hvc1.1.6.L93.B0"), Some(1));
+        assert_eq!(hevc_profile("hev1.2.4.L120.90"), Some(2));
+        assert_eq!(hevc_profile("hvc1.A1.6.L93"), Some(1));
+        assert_eq!(hevc_profile("avc1.42001f"), None);
+    }
+
+    #[test]
+    fn key_frames_by_their_nal_units() {
+        let idr = length_prefixed(&[&[0x67, 1], &[0x68, 2], &[0x65, 3]]);
+        let p = length_prefixed(&[&[0x41, 3]]);
+        assert!(is_key_frame(Codec::H264, &idr));
+        assert!(!is_key_frame(Codec::H264, &p));
+        let cra = length_prefixed(&[&[21 << 1, 1, 3]]);
+        let trail = length_prefixed(&[&[1 << 1, 1, 3]]);
+        assert!(is_key_frame(Codec::Hevc, &cra));
+        assert!(!is_key_frame(Codec::Hevc, &trail));
     }
 
     #[test]

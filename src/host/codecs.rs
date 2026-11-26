@@ -51,9 +51,10 @@ fn config(args: &mut dyn Args, i: usize) -> Result<Config, Error> {
             width: number("width").unwrap_or(0.0) as u32,
             height: number("height").unwrap_or(0.0) as u32,
             bitrate: number("bitrate").map(|b| b as u64),
+            constant: text("bitrateMode").as_deref() == Some("constant"),
             framerate: number("framerate"),
             realtime: text("latencyMode").as_deref() == Some("realtime"),
-            annexb: text("avcFormat").as_deref() == Some("annexb"),
+            annexb: text("avcFormat").as_deref() == Some("annexb") || text("hevcFormat").as_deref() == Some("annexb"),
         },
         Some("audio-encoder") => Config::AudioEncoder {
             codec,

@@ -1,7 +1,7 @@
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
-use acde::media::codec::{Chunk, Config, Input, Instance, Output, Sink, Sound, supported};
+use acde::media::codec::{Chunk, Config, Encoded, Input, Instance, Output, Picture, Sink, Sound, supported};
 
 struct Packets {
     codec: String,
@@ -370,5 +370,156 @@ fn audio_decoders_answer_for_what_this_system_has() {
                 assert!(!supported(&odd), "{codec} at {rate} Hz with {channels} channels");
             }
         }
+    }
+}
+
+fn encode_video(config: Config, pictures: Vec<Picture>) -> Result<Vec<Encoded>, String> {
+    let (tx, rx) = channel();
+    let codec = Instance::start(config, Collect(tx))?;
+    for picture in pictures {
+        assert!(codec.push(Input::Picture(picture)));
+    }
+    assert!(codec.flush(1));
+    let mut chunks = Vec::new();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(20)).expect("the encoder answers") {
+            Event::Output(Output::Encoded(e)) => chunks.push(e),
+            Event::Output(other) => panic!("an encoder gave {other:?}"),
+            Event::Flushed(1, result) => return result.map(|_| chunks),
+            Event::Flushed(..) => panic!("another flush"),
+            Event::Failed(message) => return Err(message),
+        }
+    }
+}
+
+fn hsl(hue: f32) -> [u8; 3] {
+    let c = 0.8f32;
+    let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
+    let (r, g, b) = match (hue / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = 0.5 - c / 2.0;
+    [r, g, b].map(|v| ((v + m) * 255.0).round() as u8)
+}
+
+fn scene(width: u32, height: u32, count: u32, key_at: Option<u32>) -> Vec<Picture> {
+    (0..count)
+        .map(|i| {
+            let colour = hsl((i * 12 % 360) as f32);
+            let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+            for y in 0..height {
+                for x in 0..width {
+                    let inside = (10 + i * 8..50 + i * 8).contains(&x) && (100..140).contains(&y);
+                    rgba.extend(if inside { [255, 255, 255, 255] } else { [colour[0], colour[1], colour[2], 255] });
+                }
+            }
+            Picture { width, height, rgba, timestamp: i64::from(i) * 33333, duration: Some(33333), key: key_at == Some(i) }
+        })
+        .collect()
+}
+
+fn encoder_config(codec: &str, width: u32, height: u32, annexb: bool) -> Config {
+    Config::VideoEncoder { codec: codec.into(), width, height, bitrate: Some(1_000_000), constant: false, framerate: Some(30.0), realtime: false, annexb }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn h264_encodes_like_chrome_and_decodes_back() {
+    let config = encoder_config("avc1.42001f", 320, 240, false);
+    assert!(supported(&config));
+    let chunks = encode_video(config, scene(320, 240, 30, Some(15))).expect("encoded");
+    assert_eq!(chunks.len(), 30);
+    assert_eq!(chunks.iter().map(|c| c.chunk.timestamp).collect::<Vec<_>>(), (0..30).map(|i| i * 33333).collect::<Vec<_>>());
+    assert!(chunks.iter().all(|c| c.chunk.duration == Some(33333)));
+    let keys: Vec<usize> = chunks.iter().enumerate().filter(|(_, c)| c.chunk.key).map(|(i, _)| i).collect();
+    assert_eq!(keys, vec![0, 15], "the first frame and the one asked for, as Chrome");
+    let description = chunks[0].description.clone().expect("the first chunk carries the avcC");
+    assert_eq!(&description[..2], &[1, 0x42], "an avcC for the Baseline profile");
+    assert_eq!(chunks[0].coded, Some((320, 240)));
+    assert!(chunks[1..].iter().all(|c| c.description.is_none()), "the description again only when it changes");
+    let decoder = Config::VideoDecoder { codec: "avc1.42001f".into(), description: Some(description), coded: None };
+    let pictures = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
+    assert_eq!(pictures.len(), 30);
+    let first = scene(320, 240, 1, None).remove(0);
+    let corner = |rgba: &[u8]| [u32::from(rgba[0]), u32::from(rgba[1]), u32::from(rgba[2])];
+    assert!(near(corner(&pictures[0].rgba), corner(&first.rgba), 12), "{:?} vs {:?}", corner(&pictures[0].rgba), corner(&first.rgba));
+    let white = ((120 * 320 + 30) * 4) as usize;
+    assert!(pictures[0].rgba[white..white + 3].iter().all(|&v| v > 230), "{:?}", &pictures[0].rgba[white..white + 3]);
+    if let Ok(dir) = std::env::var("ACDE_CODEC_DUMP") {
+        let units: Vec<u8> = chunks.iter().flat_map(|c| c.chunk.data.clone()).collect();
+        std::fs::write(format!("{dir}/scene.avc"), units).unwrap();
+        std::fs::write(format!("{dir}/scene.avcc"), chunks[0].description.clone().unwrap()).unwrap();
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn annex_b_h264_carries_its_parameter_sets_in_band() {
+    let chunks = encode_video(encoder_config("avc1.640028", 320, 240, true), scene(320, 240, 4, None)).expect("encoded");
+    assert_eq!(chunks.len(), 4);
+    assert!(chunks.iter().all(|c| c.description.is_none()));
+    let first = &chunks[0].chunk;
+    assert!(first.key && first.data.starts_with(&[0, 0, 0, 1]));
+    let types: Vec<u8> = acde::media::codec::bitstream::annexb_units(&first.data).iter().map(|u| acde::media::codec::bitstream::h264_type(u)).collect();
+    assert_eq!(&types[..2], &[7, 8], "SPS and PPS before the IDR: {types:?}");
+    let pictures = decode(
+        Config::VideoDecoder { codec: "avc1.640028".into(), description: None, coded: None },
+        &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>(),
+    )
+    .expect("decoded");
+    assert_eq!(pictures.len(), 4);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn hevc_encodes_with_an_hvcc() {
+    let config = encoder_config("hvc1.1.6.L93.B0", 320, 240, false);
+    if !supported(&config) {
+        eprintln!("this Mac has no HEVC encoder; skipped");
+        return;
+    }
+    let chunks = encode_video(config, scene(320, 240, 4, None)).expect("encoded");
+    assert_eq!(chunks.len(), 4);
+    assert!(chunks[0].chunk.key);
+    let description = chunks[0].description.clone().expect("an hvcC");
+    assert_eq!(description[0], 1);
+    let pictures = decode(
+        Config::VideoDecoder { codec: "hvc1.1.6.L93.B0".into(), description: Some(description), coded: None },
+        &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>(),
+    )
+    .expect("decoded");
+    assert_eq!(pictures.len(), 4);
+}
+
+#[test]
+fn video_encoders_answer_like_chrome() {
+    let at = |codec: &str, w, h| supported(&encoder_config(codec, w, h, false));
+    for codec in ["avc1.42001e", "avc1.42001f", "avc1.4d401f"] {
+        assert!(!at(codec, 1920, 1080), "{codec}: its level is too low for 1080p");
+    }
+    assert!(!at("vp8", 640, 480), "no VP8 encoder");
+    assert!(!at("vp09.00.10.08", 640, 480), "no VP9 encoder on this system");
+    assert!(!at("av01.0.04M.08", 640, 480), "no AV1 encoder on this system");
+    assert!(!at("avc1.58001f", 640, 480), "the Extended profile");
+    assert!(!at("avc1.640028", 0, 480));
+    if cfg!(target_os = "macos") {
+        let constant = Config::VideoEncoder {
+            codec: "avc1.640028".into(),
+            width: 640,
+            height: 480,
+            bitrate: Some(1_000_000),
+            constant: true,
+            framerate: Some(30.0),
+            realtime: false,
+            annexb: false,
+        };
+        assert!(supported(&constant), "VideoToolbox's ConstantBitRate");
+        assert!(at("avc1.640028", 1920, 1080));
+        assert!(at("avc1.42001f", 640, 480));
     }
 }
