@@ -18,6 +18,7 @@ bindNatives({
   sys: {
     platform: 'darwin', argv: [], pid: 4242, env: () => env, stderr: () => {}, homedir: () => '/home/dev', mkdir: (path: string) => void made.push(path), chmod: () => {},
     realpath: (path: string) => path.replace(/\/link$/, '/real'),
+    stat: () => null,
     lendPaths: (app: string, paths: readonly string[]) => paths.map((path) => ({ name: `${app}:${path}`, label: path.split('/').at(-1)!, kind: path.startsWith('/dirs/') ? 'directory' : 'file', writable: true })),
   },
 } as never)
@@ -197,13 +198,13 @@ class FakeService implements ServiceRunner {
 const shape = (methods: string[]) => ({ methods, values: {}, sync: {}, callable: false })
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-function session() {
+function session(tree: Record<string, string> = TREE, extra: Partial<ConstructorParameters<typeof LocalSession>[0]> = {}) {
   const fake = new FakeShell()
   const published: string[][] = []
   const devtools = { open: () => ({ port: 9222 }), targets: (list: { title: string }[]) => void published.push(list.map((t) => t.title)) }
   const launchers: FakeLauncher[] = []
   const services: FakeService[] = []
-  const registry = () => LocalRegistry.scan(files(TREE), dev(['/work']), 'desk')
+  const registry = () => LocalRegistry.scan(files(tree), dev(['/work']), 'desk')
   const written: Record<string, string> = {}
   const openFiles = {
     readText: (path: string) => written[path] ?? null,
@@ -236,13 +237,14 @@ function session() {
       services.push(service)
       return service
     },
+    ...extra,
   })
   const running = local.run()
   return { fake, launchers, services, local, running, published, handedToSystem }
 }
 
-async function started() {
-  const s = session()
+async function started(tree?: Record<string, string>, extra?: Partial<ConstructorParameters<typeof LocalSession>[0]>) {
+  const s = session(tree, extra)
   for (let i = 0; i < 20 && s.launchers.length === 0; i++) await tick()
   const desktop = s.launchers[0]!
   return { ...s, desktop }
@@ -585,4 +587,53 @@ test('ShellHub: a view owns the windows it was granted until it releases them', 
   assert.equal(hub.owner(window), null)
   fake.emit({ type: 'windowcloserequest', window })
   assert.deepEqual(routed, [['windowcloserequest', true], ['windowcloserequest', false]])
+})
+
+describe('the desktop backend in the local session (#59)', () => {
+  const backendDesk = pkg('desk', {
+    desktops: [{
+      id: 'desk', name: 'Desk', entry: 'index.html', backend: { unit: 'acdes-session-agent@', program: { entry: 'dist/backend/main.js', args: ['serve'] } },
+      services: [{ name: 'clock', backend: 'desktop' }, 'notes'],
+    }],
+    services: [{ name: 'clock', module: 'services/clock.js' }, { name: 'notes', module: 'services/notes.js' }],
+  })
+  const tree = { ...TREE, '/work/desk/package.json': backendDesk, '/work/desk/dist/backend/main.js': '' }
+
+  test('a service with a role gets up as it is now, hears it change, and connects; one without a role has no connectBackend', async () => {
+    const lines: ((line: string) => void)[] = []
+    const written: string[] = []
+    const stopped: number[] = []
+    const processes = {
+      spawn: (argv: readonly string[], _env: unknown, _cwd: string, exit: (c: number | null, s: number | null) => void, line: (l: string) => void) => {
+        assert.deepEqual(argv, ['/bin/bun', '/work/desk/dist/backend/main.js', 'serve'])
+        lines.push(line)
+        exits.push(exit)
+        return 77
+      },
+      write: (_pid: number, line: string) => written.push(line) > 0,
+      stop: (pid: number) => {
+        stopped.push(pid)
+        queueMicrotask(() => exits[0]!(0, null))
+      },
+    }
+    const exits: ((c: number | null, s: number | null) => void)[] = []
+    const { services, local, running } = await started(tree, { desktopBackend: { processes, bun: () => '/bin/bun', env: { HOME: '/home/dev', XDG_RUNTIME_DIR: '/run/user/501' } } })
+    const clock = services.find((s) => s.welcome.name === 'clock')!
+    const notes = services.find((s) => s.welcome.name === 'notes')!
+    assert.deepEqual(clock.welcome.backend, { role: 'desktop', up: false })
+    assert.equal(notes.welcome.backend, undefined)
+    assert.equal(notes.link.connectBackend, undefined)
+    await assert.rejects(clock.link.connectBackend!(), { status: 503, code: 'service_not_running' } as never)
+    lines[0]!(JSON.stringify({ type: 'call', id: 1, service: 'backend', method: 'serve', args: [{ roles: ['desktop'] }] }))
+    await tick()
+    assert.deepEqual(clock.take().filter((e) => e.type === 'backend'), [{ type: 'backend', up: true }])
+    assert.deepEqual(notes.take().filter((e) => e.type === 'backend'), [])
+    const link = await clock.link.connectBackend!()
+    const event = JSON.parse(written.at(-1)!) as { event: Record<string, unknown> }
+    assert.deepEqual(event.event, { type: 'connection', role: 'desktop', peer: { kind: 'service', desktop: 'desk', package: 'desk', name: 'clock', pid: 4242 }, conn: 1 })
+    assert.equal(link.role, 'desktop')
+    local.end(0)
+    assert.equal(await running, 0)
+    assert.deepEqual(stopped, [77], 'the session stops the backend when it ends')
+  })
 })

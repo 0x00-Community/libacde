@@ -38,6 +38,9 @@ export interface SysNative {
   rename(from: string, to: string): void
   remove(path: string, recursive?: boolean): void
   chmod(path: string, mode: number): void
+  /** makes `path` (its parent must exist) a folder only this user can use: 0700, not a link, owned by this user; throws
+   * when it cannot be (unix hosts only) */
+  privateDir?(path: string): void
   realpath(path: string): string
   stdout(text: string): void
   stderr(text: string): void

@@ -12,6 +12,7 @@ import { DESKTOP_SUFFIX, LocalOpener, UNKNOWN, type Chosen } from './open'
 import { LocalServices } from './services'
 import { LocalGrants, declares } from './grants'
 import { sys } from '../../../page/src/sys/natives'
+import { DesktopBackend, type DesktopBackendOptions } from './backend'
 
 export interface SeatedPage {
   readonly window: number
@@ -57,6 +58,8 @@ export interface LocalHost {
   launcher(session: Session, link: LocalLink, seat: Seat): SeatedLauncher
   service(link: LocalLink, welcome: Welcome, generation: number): ServiceRunner
   rescan(): LocalRegistry
+  /** how the desktop backend is started (tests give fake processes) */
+  readonly desktopBackend?: Pick<DesktopBackendOptions, 'processes' | 'bun' | 'env' | 'runtimeDir'>
 }
 
 interface Running {
@@ -83,7 +86,8 @@ export class LocalSession implements PeerSide {
     pageLink: (page) => this.#recordOf(page)?.link ?? null,
     shapesChanged: () => this.#tellShapes(),
   })
-  readonly #grants = new LocalGrants(() => this.#registry, this.#services)
+  readonly #grants = new LocalGrants(() => this.#registry, this.#services, () => this.#backend.up)
+  readonly #backend: DesktopBackend
   #generation = 0
   readonly #instances = new Map<string, number>()
   #desktop: Running | null = null
@@ -113,6 +117,12 @@ export class LocalSession implements PeerSide {
 
   constructor(readonly host: LocalHost) {
     this.#registry = host.registry
+    this.#backend = new DesktopBackend({
+      target: () => ({ dir: this.#registry.desktop.package.dir, program: this.#registry.desktop.desktop.backend?.program ?? null }),
+      changed: (up) => this.#tellBackend(up),
+      log: (line) => process.stderr.write(`acdev: ${line}\n`),
+      ...host.desktopBackend,
+    })
     this.hub = new ShellHub(host.shell, (event, owner) => this.#route(event, owner))
     for (const line of this.#registry.refused) process.stderr.write(`acdev: ${line}\n`)
   }
@@ -129,6 +139,7 @@ export class LocalSession implements PeerSide {
     const done = new Promise<number>((resolve) => {
       this.#ended = resolve
     })
+    this.#backend.start()
     await this.#startServices()
     this.#startDesktop()
     const code = await done
@@ -146,29 +157,25 @@ export class LocalSession implements PeerSide {
     const started = this.#registry.desktop.services.map(async (spec) => {
       const peer = this.#peer('service', null, spec.grant.name)
       const welcome = this.#grants.serviceWelcome(spec)
-      const link = new LocalLink(welcome, peer, this)
+      const role = spec.grant.backend
+      const { desktop, package: pkg } = this.#registry.desktop
+      const who = { kind: 'service', desktop: desktop.id, package: pkg.name, name: spec.grant.name, pid: process.pid } as const
+      const link = new LocalLink(welcome, peer, this, role === undefined ? undefined : () => this.#backend.connect(role, who, peer.id))
       const runner = this.host.service(link, welcome, this.#generation)
       let ended: () => void = () => {}
       this.#services.running.set(spec.grant.name, { peer, link, spec, ended: new Promise<void>((done) => (ended = done)) })
+      const gone = (error?: Error) => {
+        if (error) process.stderr.write(`acdev: service ${spec.grant.name}: ${error.message}\n`)
+        this.#backend.forget(peer.id)
+        this.#services.gone(peer)
+        ended()
+      }
       try {
         await runner.start()
       } catch (error) {
-        process.stderr.write(`acdev: service ${spec.grant.name}: ${(error as Error).message}\n`)
-        this.#services.gone(peer)
-        ended()
-        return
+        return gone(error as Error)
       }
-      void runner.run().then(
-        () => {
-          this.#services.gone(peer)
-          ended()
-        },
-        (error: Error) => {
-          process.stderr.write(`acdev: service ${spec.grant.name}: ${error.message}\n`)
-          this.#services.gone(peer)
-          ended()
-        },
-      )
+      void runner.run().then(() => gone(), (error: Error) => gone(error))
     })
     const late = new Promise<void>((done) => setTimeout(done, SERVICE_READY_MS))
     await Promise.race([Promise.allSettled(started), late])
@@ -200,6 +207,7 @@ export class LocalSession implements PeerSide {
     await Promise.allSettled(this.#apps().map((r) => r.launcher.close(true)))
     for (const { link } of this.#services.running.values()) link.close()
     this.#desktop?.link.close()
+    await this.#backend.stop()
   }
 
   #devtools(peer: Peer): NativeDevTools | undefined {
@@ -226,6 +234,11 @@ export class LocalSession implements PeerSide {
 
   #ownerOf(window: number): Running | null {
     return this.#all().find((r) => r.window === window || r.view.windows.has(window)) ?? null
+  }
+
+  /** the desktop backend came up or went away: services with a backend role hear it (acdes: `{type: 'backend', up}`) */
+  #tellBackend(up: boolean): void {
+    for (const { link, spec } of this.#services.running.values()) if (spec.grant.backend !== undefined) link.push({ type: 'backend', up })
   }
 
   #tellShapes(): void {
@@ -290,6 +303,7 @@ export class LocalSession implements PeerSide {
   }
 
   async #restartServices(): Promise<void> {
+    await this.#backend.reload()
     const old = [...this.#services.running.values()]
     for (const service of old) service.link.close()
     await Promise.all(old.map((service) => service.ended))

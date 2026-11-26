@@ -112,6 +112,26 @@
     回调参数 (`__acdeFn`) 换成会话里的全局号, 服务的 `invoke` 换回调用方自己的号, `release` 两头转, 同 acdes `desktop/services.rs`. 服务结束时等它回答的
     调用回 503. 桌面包重建后的 `devreload` (没有 `app`): 先关掉所有服务 (`managerclosed`, 照常 `close`、结束它起的进程), 重扫 `ACDE_PATH`, 再按新清单起服务,
     模块地址带 `?generation=<n>` 让 `import()` 不用缓存里的旧模块 (acdev 把服务打成单文件; 别的多文件服务里的相对导入仍是旧的), 然后才重载桌面.
+  - 桌面后台 (`local/backend.ts`, libacde-next #59): acdes 由 systemd 起桌面清单 `backend.unit`、用 `SCM_RIGHTS` 交连接 (acdes `docs/agents/manager/backend.md`);
+    宿主上没有这一套, 本地会话照清单的 `backend.program` 自己起: 先于服务, 用 PATH 上的 `bun` 跑包里的 `entry` (实际路径出了包、文件不在、没有 bun 时
+    只记一行不起, 开发重载再试), 工作目录是包目录, 环境只给 `BACKEND_ENV` 那几项 (HOME、PATH、语言、XDG 目录等, 和 systemd 单元一样干净; 开发时另带
+    `ACDE_DEV`) 加代理变量和 `ACDE_MANAGER=stdio`. 会话没有 `XDG_RUNTIME_DIR` (macOS) 时另给它本会话自己的 `<ownRuntimeDir>/<会话 pid>/@b` (0700,
+    像 systemd 给单元的 `/run/user/<uid>`, 但一个会话一个, 两个并行会话的后台不会抢对方的套接字; 名字短是因为后台在它下面的套接字路径在 macOS 很长的
+    `$TMPDIR` 下也要短于 104 字节; 后台退出时删, 被强杀留下的由 `BackendPlace.sweep` 清掉; 从 `ownRuntimeDir` 起每一级都建成 0700 并 chmod, 只有属主 chmod 得了,
+    是链接、不是目录或权限不对 (没有 `$TMPDIR` 时根在 `/tmp` 下, 别的用户可能先建好) 就不起); 有 `XDG_RUNTIME_DIR` (Linux) 时照用, D-Bus 等用户服务靠它找.
+    Windows 上还不起, 只记一行 (包内检查、进程组和停止是按 unix 写的). 管家通道是它的标准输入输出, 一行一个 JSON: 后台发 `{type: 'call', id, service, method, args}`,
+    会话立刻回 `{type: 'answer', id, ok | error}`; 推给后台的事件是 `{type: 'event', event}`; 连接上的字节两个方向都是 `{type: 'data', conn, data}`
+    (`data` 是 base64, 字节原样), 一方关掉发 `{type: 'end', conn}`. 不监听任何端口或套接字, 管道只在本进程手里.
+    - 会话回答的调用: `backend.serve({roles})` 回 `{developer, dev: {packages, debug, relaxed}, relogin: []}` (有 `ACDE_DEV` 时全真), 一个进程只登记一次 (再登记 409);
+      之后有角色的服务收到 `{type: 'backend', up: true}`, 它们的欢迎消息 `backend.up` 取当时的状态. `supervisor.connect` 回 503 (宿主上没有系统总管);
+      宿主上没有系统确认, 所以 `approvals.pending()` 回空表、`approvals.show` 回 404; 登记前别的调用 403, 登记后会话不支持的 (开窗口、主题、外观、锁屏外观等)
+      立刻回 501, 不让后台干等超时.
+    - 连接: 有角色的服务的 `ctx.backend.connect()` 经 `LocalLink.connectBackend`; 后台没登记时 503 `service_not_running`, 清单没有 `program` 时 501.
+      给得出时先推给后台 `{type: 'event', event: {type: 'connection', role, peer, conn}}` (`peer` 同 acdes: `{kind: 'service', desktop, package, name, pid}`,
+      角色只取清单给这个服务的), 再把连接交给服务; 后台先发来的字节攒到服务 `onData` 时一次交出. 服务结束时它的连接一并关掉 (给后台发 `end`).
+    - 生命周期绑在管道上: 会话结束时先关后台的标准输入 (后台读到结束自己退出), 3 秒后对进程组 SIGTERM、再 3 秒 SIGKILL; acdev 被强杀时管道随之关闭.
+      后台退出时有角色的服务收到 `up: false`, 连接都结束, 隔 1 秒起退避重起 (每次翻倍, 最多 30 秒, 跑满 60 秒再结束的从头计, 同 acdes `launch/revive.rs`).
+      桌面包的开发重载: `entry` 改过 (修改时间变了) 或没在跑时重起后台, 否则留着.
   - 宿主窗口的事件 (`local/hub.ts`): 一个 `Shell`, 每个启动器一个视图, 视图授予的窗口记在它名下. 带窗口号的 `windowcloserequest`、`menuselect`、
     `devtools` 和作用域是 `app` / `menu` 的 `shortcut` 给窗口的主人, `devrequest` / `devreload` / `devbuild` / `quit` 由会话处理, 其余给桌面.
   - 调试通道: `webs` 问每个页面再合并 (每个限 1.5 秒, 不答的列 `stalled: true`); 带 `web` 的 (页面名、应用 id 取实例号最小的、`desktop`) 交给那个页面的启动器,

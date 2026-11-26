@@ -17,10 +17,12 @@ export function declares(app: LocalApp, capability: string): boolean {
 export class LocalGrants {
   readonly #registry: () => LocalRegistry
   readonly #services: LocalServices
+  readonly #backendUp: () => boolean
 
-  constructor(registry: () => LocalRegistry, services: LocalServices) {
+  constructor(registry: () => LocalRegistry, services: LocalServices, backendUp: () => boolean = () => false) {
     this.#registry = registry
     this.#services = services
+    this.#backendUp = backendUp
   }
 
   #grants(app: LocalApp | null, key: string): Record<string, unknown> {
@@ -79,7 +81,7 @@ export class LocalGrants {
       stateDir: state, resources: pkg.resources,
       tier: { level: API_LEVEL, system: true, shell: spec.grant.modules, refused: {} } as unknown as Welcome['tier'],
       grants: this.#grants(null, `service-${spec.grant.name}`) as unknown as Welcome['grants'], request: null,
-      ...(spec.grant.backend && { backend: { role: spec.grant.backend, up: false } }),
+      ...(spec.grant.backend && { backend: { role: spec.grant.backend, up: this.#backendUp() } }),
     }
   }
 

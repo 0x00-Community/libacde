@@ -57,15 +57,19 @@ export const BackendPlace = {
     return /(^|[\\/])node(\.exe)?$/i.test(argv[0] ?? '') ? 'channel' : 'sockets'
   },
 
+  /** the first `name` (`name.exe` on Windows) in the folders of `path` */
+  which(path: string | undefined, name: string): string | null {
+    const windows = process.platform === 'win32'
+    for (const dir of pathList(path)) {
+      const exe = join(dir, windows ? `${name}.exe` : name)
+      if (stat(exe)?.isFile) return exe
+    }
+    return null
+  },
+
   argv(path: string | undefined, preload: string, server: string, prefer?: string): string[] | null {
     const windows = process.platform === 'win32'
-    const find = (name: string) => {
-      for (const dir of pathList(path)) {
-        const exe = join(dir, windows ? `${name}.exe` : name)
-        if (stat(exe)?.isFile) return exe
-      }
-      return null
-    }
+    const find = (name: string) => BackendPlace.which(path, name)
     const href = windows ? `file:///${encodeURI(preload.replaceAll('\\', '/'))}` : new globalThis.URL(`file://${preload}`).href
     for (const name of prefer === 'node' ? ['node', 'bun'] : ['bun', 'node']) {
       const exe = find(name)

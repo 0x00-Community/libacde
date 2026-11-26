@@ -288,6 +288,32 @@ fn remove_path(path: &Path, recursive: bool) -> std::io::Result<()> {
     }
 }
 
+/// a folder only this user can use, for sockets (the desktop backend's `<runtime>/<pid>/@b`, libacde-next #59): made 0700
+/// when missing; one that is there must be a real folder (not a link) owned by this user, and is narrowed to 0700. The
+/// checks and the chmod are on the opened folder, so it cannot be swapped for a link between them
+#[cfg(unix)]
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    use rustix::fs::{Mode, OFlags};
+    match rustix::fs::mkdir(path, Mode::RWXU) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(e) => return Err(e.into()),
+    }
+    let dir = rustix::fs::open(path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?;
+    let stat = rustix::fs::fstat(&dir)?;
+    if stat.st_uid != rustix::process::geteuid().as_raw() {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the folder belongs to another user"));
+    }
+    if Mode::from_raw_mode(stat.st_mode).intersects(Mode::RWXG | Mode::RWXO) {
+        rustix::fs::fchmod(&dir, Mode::RWXU)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn private_dir(_: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "private folders are made on unix hosts only"))
+}
+
 fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     cfg_select! {
         unix => {
@@ -418,6 +444,7 @@ binding::natives! { SYS:
         let recursive = args.bool(1);
         at_path(&args.string(0), |path| remove_path(path, recursive))
     }
+    "privateDir" => fn make_private_dir(args) { at_path(&args.string(0), private_dir) }
     "chmod" => fn chmod(args) {
         let mode = args.f64(1) as u32;
         at_path(&args.string(0), |path| set_mode(path, mode))
@@ -633,5 +660,54 @@ mod dev_tests {
         assert_eq!(dev_value(true, Some("1".into())), Some("1".into()));
         assert_eq!(dev_value(true, None), Some("guest".into()));
         assert_eq!(dev_value(true, Some(String::new())), Some("guest".into()));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod private_dir_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::private_dir;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("acde-private-dir-{}-{name}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        dir
+    }
+
+    fn mode(path: &std::path::Path) -> u32 {
+        std::fs::symlink_metadata(path).expect("metadata").permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_missing_folder_is_made_0700_and_an_open_one_of_ours_is_narrowed() {
+        let base = scratch("made");
+        let made = base.join("b");
+        private_dir(&made).expect("made");
+        assert_eq!(mode(&made), 0o700);
+        let open = base.join("open");
+        std::fs::create_dir(&open).expect("an open folder");
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        private_dir(&open).expect("narrowed");
+        assert_eq!(mode(&open), 0o700);
+        private_dir(&open).expect("again: already private");
+        _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_link_or_a_file_is_refused_and_left_alone() {
+        let base = scratch("link");
+        let target = base.join("target");
+        std::fs::create_dir(&target).expect("a target");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("a link");
+        assert!(private_dir(&link).is_err(), "a link to a folder is not taken");
+        assert_eq!(mode(&target), 0o755, "the link's target is not touched");
+        let file = base.join("file");
+        std::fs::write(&file, b"x").expect("a file");
+        assert!(private_dir(&file).is_err(), "a file is not a folder");
+        _ = std::fs::remove_dir_all(&base);
     }
 }
