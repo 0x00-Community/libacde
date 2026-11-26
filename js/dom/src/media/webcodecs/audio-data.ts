@@ -186,6 +186,17 @@ export class AudioData {
       into.set(s.bytes.subarray(start, start + size))
       return
     }
+    if (base(format) === base(s.format)) {
+      const width = sampleBytes(format)
+      const from = planar(s.format) ? (c: number, f: number) => (c * s.frames + f) * width : (c: number, f: number) => (f * s.channels + c) * width
+      const put = (index: number, c: number, f: number) => into.set(s.bytes.subarray(from(c, f), from(c, f) + width), index * width)
+      if (planar(format)) {
+        for (let f = 0; f < frames; f++) put(f, plane, offset + f)
+      } else {
+        for (let f = 0; f < frames; f++) for (let c = 0; c < s.channels; c++) put(f * s.channels + c, c, offset + f)
+      }
+      return
+    }
     const read = reader(s)
     const write = writer(format, into)
     if (planar(format)) {

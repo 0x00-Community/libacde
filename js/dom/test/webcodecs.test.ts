@@ -201,6 +201,10 @@ test('AudioData: attributes, allocationSize and copyTo in every format, byte for
     const part = new Float32Array(2)
     d.copyTo(part, { planeIndex: 1, format: 'f32-planar', frameOffset: 2 })
     out.part = Array.from(part, (v) => Math.round(v * 1e4) / 1e4)
+    const wide = new AudioData({ format: 's32', sampleRate: 1, numberOfFrames: 2, numberOfChannels: 2, timestamp: 0, data: new Int32Array([1073741823, -7, 2147483647, -2147483648]) })
+    const right = new Int32Array(2)
+    wide.copyTo(right, { planeIndex: 1, format: 's32-planar' })
+    out.exact = Array.from(right)
     const c = d.clone(); d.close(); out.closed = [d.format, d.sampleRate, d.numberOfFrames, d.duration, d.timestamp, c.format]
     out.errors = []
     for (const run of [
@@ -220,6 +224,7 @@ test('AudioData: attributes, allocationSize and copyTo in every format, byte for
   const chromeSizes = Object.fromEntries(Object.entries(CHROME_AUDIODATA.sizes).map(([k, v]) => [k, errorName(v)]))
   assert.deepEqual({ format: out.format, duration: out.duration, sizes: out.sizes, copies: out.copies, closed: out.closed }, { ...CHROME_AUDIODATA, sizes: chromeSizes })
   assert.deepEqual(out.part, [-0.0031, 0.0001])
+  assert.deepEqual(out.exact, [-7, -2147483648], 'the same sample type moves between layouts untouched')
   assert.deepEqual(out.errors, ['InvalidStateError', 'RangeError', 'RangeError', 'TypeError', 'TypeError', 'TypeError'])
   assert.deepEqual(out.transfer, [0, 1])
 })
