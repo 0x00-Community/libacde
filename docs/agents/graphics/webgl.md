@@ -11,8 +11,8 @@ WebGL 1 和 2 在每个 OS 上都有 (Windows 没验过), 是 wgpu 上的一台 
   `<canvas>`), Worker 里是本线程 `OffscreenCanvases` 里的画布. 按面交画面和取纹理来源的只有 src/host `dom/surface.rs` 的 `show` / `pixels`
   两处, 按线程分: Worker 线程交给 `OffscreenCanvases`, 页面线程交给文档 (`Dom::canvas_image` / `Dom::image_pixels`). `getError` 同步, 所以每个调用自己校验; 会失败的 wgpu 调用 (建纹理 / 渲染缓冲 /
   绘制缓冲 / 管线 / 绑定组、提交) 都在错误范围 (`Context::scoped`) 里, 失败时报 GL 错误 (`OUT_OF_MEMORY` / `INVALID_OPERATION`) 并记日志.
-- **绑定**: `natives.webgl` 是引擎接口上的一张表 (`WEBGL`, 见 [../runtime/engine/interface.md](../runtime/engine/interface.md)), V8 页面 (`web.rs`)、j8 页面 (`j8web/grants.rs`)
-  和两个引擎的 Worker (`worker.rs`、`j8web/worker.rs`) 装同一张.
+- **绑定**: `natives.webgl` 是引擎接口上的一张表 (`WEBGL`, 见 [../runtime/engine/interface.md](../runtime/engine/interface.md)), 页面 (`web.rs`)
+  和 Worker (`worker.rs`) 装同一张.
   缓冲参数 (`bufferData`、`bufferSubData`、`texImage`、`clearBuffer`、uniform 数据) 借用页面的数组, 不拷贝; `readPixels`、`getBufferSubData` 直接写进页面给的数组;
   浮点和整数参数作 `Float32Array` / `Int32Array` / `Uint32Array` 返回. 上下文已丢失或不存在时返回 null, 原生代码 panic 时记日志并返回 undefined.
 - **交画面和丢失**: `present` 把绘制缓冲画进一张 `GpuImage`, 当场交给画布的面; 编码器交给提交线程 (`submit.rs`) 去提交, 图上记着这次提交
