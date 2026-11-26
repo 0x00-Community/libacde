@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bindHost } from '../../dom/src/core/host.ts'
+import { createWeb } from '../../dom/test/harness.ts'
 import { MockHost } from '../../dom/test/mock/host.ts'
 import { WebAppPage } from '../src/webapp.ts'
 
@@ -77,4 +78,18 @@ test('F5 and Ctrl+R reload the desktop page unless the page took the key', async
   window.dispatchEvent(key({ key: 'R', ctrlKey: true }))
   await nextTask()
   assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/']]])
+})
+
+test('a page that redefines NodeList length still has its title followed', async () => {
+  using web = createWeb()
+  web.run(`document.head.innerHTML = '<title>first</title>'
+    Object.defineProperty(NodeList.prototype, 'length', { get() { return 10 } })`)
+  const calls: [string, string, unknown[]][] = []
+  const rpc = { call: async (service: string, method: string, args: unknown[]) => void calls.push([service, method, args]) }
+  const app = new WebAppPage(web.internals as never, rpc as never, 'wpt#1')
+  app.loaded(false)
+  web.run(`document.querySelector('title').firstChild.data = 'second'`)
+  web.endTask()
+  await nextTask()
+  assert.deepEqual(calls.filter(([, method]) => method === 'setTitle').map(([, , args]) => args), [['second']])
 })
