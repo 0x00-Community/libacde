@@ -54,7 +54,12 @@ acdev 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运行时�
 ## 提交与推送
 
 - 仓库是 `origin` = `git@github.com:Akira-TL/libacde-next.git`.
-  远端只有 `main`, 不推别的分支; 不 force push, 不 amend / rebase 已推送的提交.
+  远端只有 `main` (V8) 和 `for-j8` (只有 j8) 两个分支, 不推别的分支; 不 force push, 不 amend / rebase 已推送的提交.
+- 两个分支怎么同步: 和引擎无关的功能与修复进 `main`; j8 相关的 (改钉 j8、j8 的适配层) 只进 `for-j8`. 每推一波 `main`,
+  就把 `main` 合进 `for-j8`, 只用 merge, 不变基、不强推. 第一次合并会带进 `main` 上删 j8 的两个提交 (3b49d4f6 删代码与依赖,
+  a80a18e3 改文档): 提交合并前把这些删除全部还原, `for-j8` 的 j8 代码、依赖和文档一行不少, 只留 `main` 上其余的改动.
+  每次合完先在 `for-j8` 上跑 j8 的编译检查和测试 (默认特性 `cargo check --all-targets`, `cargo test --lib --test napi_j8 -- j8`),
+  过了才提交、推送; 之后 acdev-next 的 `for-j8` 合它自己的 `main`, 子模块取本仓库 `for-j8` 的新头.
 - 提交信息英文 Conventional Commits, 每行不超过 72 字符, 正文写原因和验证情况 (性能数字注明负载), 不加 Co-Authored-By. 只提交自己改的路径.
 - 改了 acdev / acdes 跟着要改的接口 (Rust 公开项、C 接口、`protocol/`、清单规则、`acde-api/`), 先推本仓库, 再推它们的配套提交; 两个前端都按 `../libacde` 的 main 编.
 - 改了 `js/` 时在 `js/` 跑 `bun run typecheck`. 构建、运行和测试见 `docs/agents/dev/testing.md`, 做了就在提交信息里写清已验证 / 未验证.
