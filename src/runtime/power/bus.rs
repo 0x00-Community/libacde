@@ -166,8 +166,10 @@ pub fn profiles(bus: &Connection) -> Option<Profiles> {
     })
 }
 
+pub const NO_PROFILES: &str = "this system offers no power profiles: power-profiles-daemon is not running";
+
 pub fn set_profile(bus: &Connection, profile: &str) -> Result<(), String> {
-    let mut last = "power-profiles-daemon is not running".to_owned();
+    let mut last = NO_PROFILES.to_owned();
     for &(name, path) in &PROFILES {
         match proxy(bus, name, path, name).and_then(|p| p.set_property("ActiveProfile", profile).map_err(zbus::Error::from)) {
             Ok(()) => return Ok(()),
