@@ -9,7 +9,10 @@ import { CloseEvent, CustomEvent, ErrorEvent, Event, EventTarget, MessageEvent, 
 import { DOMException, QuotaExceededError } from './exception'
 import { bindHost, globals, report } from './host'
 import { BroadcastChannel, MessageChannel, MessagePort, structuredClone } from './message'
-import { Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure } from './performance'
+import {
+  Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceNavigation, PerformanceNavigationTiming, PerformanceObserver,
+  PerformanceObserverEntryList, PerformancePaintTiming, PerformanceTiming,
+} from './performance'
 import { timerGlobals } from './timers'
 import { URL, URLSearchParams } from './url'
 
@@ -28,7 +31,8 @@ export function installCore(global: typeof globalThis, native: HostNative, optio
     reportError: (error: unknown) => report(error),
     atob, btoa,
     URL, URLSearchParams, TextEncoder, TextDecoder,
-    Crypto, SubtleCrypto, Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure,
+    Crypto, SubtleCrypto, Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList,
+    ...(options.window ? { PerformancePaintTiming, PerformanceNavigationTiming, PerformanceTiming, PerformanceNavigation } : {}),
     AbortController, AbortSignal,
     Event, EventTarget, CustomEvent, ErrorEvent, MessageEvent, ProgressEvent, CloseEvent, PromiseRejectionEvent,
     DOMException, QuotaExceededError,

@@ -1,5 +1,7 @@
 import { Event, fire, microtaskCheckpoint, type EventTarget } from '../core/event'
 import { G, host, report } from '../core/host'
+import { now as clockNow } from '../core/clock'
+import { PERFORMANCE_INTERNALS, type Performance } from '../core/performance'
 import { scriptSource } from '../core/net'
 import { URL } from '../core/url'
 import { noteMarkup, parsed, type Element } from './element'
@@ -170,9 +172,17 @@ function parsePage(source: string, contentType: string): Script[] {
 
 export const loadedHooks: (() => void)[] = []
 
+function navigationTimes(): ReturnType<Performance[typeof PERFORMANCE_INTERNALS]['navigation']> | null {
+  const performance = (G as unknown as { performance?: Performance }).performance
+  if (!performance?.[PERFORMANCE_INTERNALS]) return null
+  return performance[PERFORMANCE_INTERNALS].navigation(env.url ?? '', 'navigate')
+}
+
 export async function loadPage(source: string, contentType = 'text/html'): Promise<void> {
   const old = strongIds().filter((id) => id !== documentId)
   if (old.length) detach(old)
+  const times = navigationTimes()
+  if (times) times.responseEnd = clockNow()
   documentState.readyState = 'loading'
   const scripts = parsePage(source, contentType)
   for (const script of scripts) if (kind(script) === 'importmap') runImportMap(script)
@@ -184,11 +194,17 @@ export async function loadPage(source: string, contentType = 'text/html'): Promi
   for (const script of scripts) if (kind(script) === 'module') void runModule(script)
   const document = wrap<EventTarget>(documentId)!
   documentState.readyState = 'interactive'
+  if (times) times.domInteractive = clockNow()
   fire(document, new Event('readystatechange'))
+  if (times) times.domContentLoadedEventStart = clockNow()
   fire(document, new Event('DOMContentLoaded', { bubbles: true }))
+  if (times) times.domContentLoadedEventEnd = clockNow()
   documentState.readyState = 'complete'
+  if (times) times.domComplete = clockNow()
   fire(document, new Event('readystatechange'))
+  if (times) times.loadEventStart = clockNow()
   fire(G as unknown as EventTarget, new Event('load'))
+  if (times) times.loadEventEnd = clockNow()
   fire(G as unknown as EventTarget, new Event('pageshow'))
   for (const hook of loadedHooks) hook()
 }

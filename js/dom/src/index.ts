@@ -105,6 +105,7 @@ import {
   type NavigatorOptions,
 } from './dom/window'
 import { clockHandle, now as clockNow, type ClockRequest, type ClockState } from './core/clock'
+import { markPaints } from './dom/paint'
 import { adoptTimers, setPace, type Pace } from './core/timers'
 
 export { hostTime, type ClockRequest, type ClockState } from './core/clock'
@@ -336,6 +337,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       gpuContexts.present()
       frameVersion = version
       dom.commit()
+      markPaints(clockNow())
       if ((framesWanted() && !documentState.hidden && !documentState.suspended) || loading || playing || animating) frames.request()
     },
     endTask() {

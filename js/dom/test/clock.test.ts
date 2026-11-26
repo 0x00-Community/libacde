@@ -117,7 +117,8 @@ test('performance.measure: marks and options as User Timing converts them, with 
       fromEnd: pick(performance.measure('m3', { end: 'b', duration: 5 })),
       navigation: performance.measure('m4', 'navigationStart', 'a').startTime,
       unknown: error(() => performance.measure('m5', 'nope')),
-      timing: error(() => performance.measure('m6', 'domComplete')),
+      timing: error(() => performance.measure('m6', 'unloadEventStart')),
+      reached: performance.measure('m6b', 'domComplete').startTime > 0,
       markTiming: error(() => performance.mark('fetchStart')),
       negative: error(() => performance.mark('c', { startTime: -1 })),
       endMark: error(() => performance.measure('m7', { start: 'a' }, 'b')),
@@ -126,7 +127,7 @@ test('performance.measure: marks and options as User Timing converts them, with 
     }
   })()`)
   assert.deepEqual(seen, {
-    marks: [10, 20], options: [10, 5], fromEnd: [25, 5], navigation: 0, unknown: 'SyntaxError', timing: 'InvalidAccessError',
+    marks: [10, 20], options: [10, 5], fromEnd: [25, 5], navigation: 0, unknown: 'SyntaxError', timing: 'InvalidAccessError', reached: true,
     markTiming: 'SyntaxError', negative: 'TypeError', endMark: 'TypeError', noEnds: 'TypeError', allThree: 'TypeError',
   })
 })

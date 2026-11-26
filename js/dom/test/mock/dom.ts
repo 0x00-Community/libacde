@@ -182,8 +182,9 @@ export class MockDom extends MockTree implements DomNative {
   caretFromPoint(x: number, y: number): { node: number; offset: number } | null {
     return this.caret ? this.caret(x, y) : null
   }
-  textRects(_id: number, _start: number, _end: number): Float64Array {
-    return new Float64Array(0)
+  textRects(id: number, _start: number, _end: number): Float64Array {
+    const b = this.boxes.get(id)
+    return b ? Float64Array.of(b.x, b.y, b.width, b.height) : new Float64Array(0)
   }
   parseColor(color: string): Float64Array | null {
     return parseColor(color)

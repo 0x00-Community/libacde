@@ -375,8 +375,20 @@
   - 全局对象上没有任何私有字段, 也没有额外的 `acde:` 模块.
 - **User Timing** (acde-dom `core/performance.ts`, 页面和 worker 共用): `performance.mark` / `measure` 照 User Timing 3 换算时刻: 数原样用 (负数是
   `TypeError`), 字符串取最近一个同名的 mark, 没有就是 `SyntaxError` (和浏览器一样). 只在页面 (`installCore` 的 `window`) 上, PerformanceTiming 的属性名
-  另算: `navigationStart` 是 0, 别的我们不记导航时刻, 按规范对取值为 0 的处理报 `InvalidAccessError`; 这些名字不能拿来 `mark` (`SyntaxError`).
+  另算: `navigationStart` 是 0, 已经到了的导航时刻 (下条) 取它的值, 还没到或我们不记的 (取值为 0) 按规范报 `InvalidAccessError`; 这些名字不能拿来 `mark` (`SyntaxError`).
   `measure` 的选项对象照规范校验 (同时给了第三个参数、`start` 和 `end` 都没有、三项都有, 都是 `TypeError`), 结束和开始时刻按规范的先后取.
+- **Performance Timeline / Navigation Timing / Paint Timing** (同一文件, 页面另有 `dom/paint.ts`): 条目缓冲区按 `startTime` 排序 (`getEntries*`);
+  `PerformanceObserver` 照 Performance Timeline 2: `observe({entryTypes})` 和 `observe({type, buffered})` 二选一 (都没有、混用是 `TypeError`, 换用另一种是
+  `InvalidModificationError`), 不支持的类型忽略, `buffered` 交出已有的同类条目, 条目攒着在一个任务里交给回调 (`takeRecords`、`disconnect` 照规范);
+  `supportedEntryTypes` 在页面是 mark / measure / navigation / paint, worker 只有 mark / measure. 页面加载 (`dom/page.ts` `loadPage`) 一开始建
+  `PerformanceNavigationTiming` (名字是页面 URL, `startTime` 0, `duration` 是 `loadEventEnd`), 加载中依次填 `responseEnd` (拿到页面源码)、`domInteractive`、
+  `domContentLoadedEventStart/End`、`domComplete`、`loadEventStart/End`; 网络各段 (DNS、连接、请求) 我们不分, 都是 0, `type` 总是 `navigate`
+  (启动器重载页面时没告诉页面, 缺口). 旧的 `performance.timing` / `performance.navigation` 由它换算 (纪元毫秒, 没到的是 0). 每帧提交后 (`frame`
+  里 `dom.commit()` 之后) 到记下 `first-contentful-paint` 为止, `markPaints` 看文档有没有画出有内容的东西: 非空白文字 (`textRects` 有面积)、加载好的
+  `<img>` / SVG `<image>`、有子节点的 `<svg>`、`<canvas>`、有 poster 或已有帧的 `<video>`、`background-image` 是 `url()` 的元素, 都要有盒子、
+  `visibility` 可见、自己和祖先的 `opacity` 不是 0 (跳过 `display: none` 的子树; 每帧最多看 3000 个节点, 没看完下一帧接着看;
+  看完而 DOM 没变 (`realm` 的 `version`) 就不再看, 只每 30 帧再看一遍, 因为图片和网页字体加载完不改 DOM; 没看的帧也不查背景); 有就记 `first-paint` 和
+  `first-contentful-paint` (时刻是这次渲染更新的), 根元素或 `<body>` 背景不是透明也不是白色时 `first-paint` 先记. 页面隐藏时不记.
 - **`crypto.subtle`** (acde-dom `core/crypto.ts` `SubtleCrypto`, src/host `crypto.rs`): 只有 `digest(algorithm, data)`, SHA-1 / SHA-256 / SHA-384 /
   SHA-512. 照 WebCrypto: `algorithm` 是字符串或 `{name}`, 名字按 ASCII 不分大小写规范化, 不认识的 reject `NotSupportedError`, `{}` (没有 `name`)、
   `data` 不是 `ArrayBuffer` / 视图 (共享或可变长的也不行)、参数不够、`this` 不是 `SubtleCrypto` 都 reject `TypeError`, 不同步抛.
