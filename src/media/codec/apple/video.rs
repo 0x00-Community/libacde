@@ -3,16 +3,21 @@ use std::ptr::{NonNull, null, null_mut};
 use std::sync::Mutex;
 
 use objc2::rc::Retained;
-use objc2_core_foundation::CFRetained;
+use objc2::runtime::AnyObject;
+use objc2_core_foundation::{CFDictionary, CFRetained, CFString};
 use objc2_core_media::{
     CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMSampleTimingInfo, CMTime, CMVideoFormatDescription, CMVideoFormatDescriptionCreate,
-    CMVideoFormatDescriptionCreateFromH264ParameterSets, CMVideoFormatDescriptionCreateFromHEVCParameterSets, kCMBlockBufferAssureMemoryNowFlag,
-    kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, kCMTimeInvalid, kCMVideoCodecType_AV1, kCMVideoCodecType_VP9,
+    CMVideoFormatDescriptionCreateFromH264ParameterSets, CMVideoFormatDescriptionCreateFromHEVCParameterSets, CMVideoFormatDescriptionGetDimensions,
+    kCMBlockBufferAssureMemoryNowFlag, kCMFormatDescriptionColorPrimaries_ITU_R_709_2, kCMFormatDescriptionExtension_ColorPrimaries,
+    kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, kCMFormatDescriptionExtension_TransferFunction, kCMFormatDescriptionExtension_YCbCrMatrix,
+    kCMFormatDescriptionTransferFunction_ITU_R_709_2, kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2, kCMTimeInvalid, kCMVideoCodecType_AV1,
+    kCMVideoCodecType_VP9,
 };
 use objc2_core_video::{
     CVImageBuffer, CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
+use objc2_foundation::{NSDictionary, NSString};
 use objc2_video_toolbox::{
     VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord, VTDecompressionSession, VTIsHardwareDecodeSupported,
     VTRegisterSupplementalVideoDecoderIfAvailable,
@@ -53,6 +58,48 @@ fn fits(codec: Codec, name: &str, description: &Option<Vec<u8>>, coded: Option<(
     }
     let mut trial = VideoDecoder::new(codec, name, description.clone(), coded);
     trial.format_for(&[]).and_then(|format| trial.session_for(&format)).is_ok()
+}
+
+fn untagged_as_709(format: CFRetained<CMFormatDescription>) -> CFRetained<CMFormatDescription> {
+    let defaults = unsafe {
+        [
+            (kCMFormatDescriptionExtension_YCbCrMatrix, kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2),
+            (kCMFormatDescriptionExtension_ColorPrimaries, kCMFormatDescriptionColorPrimaries_ITU_R_709_2),
+            (kCMFormatDescriptionExtension_TransferFunction, kCMFormatDescriptionTransferFunction_ITU_R_709_2),
+        ]
+    };
+    let existing = unsafe { format.extensions() };
+    let existing = existing.as_deref().map(|e| unsafe { &*(e as *const CFDictionary).cast::<NSDictionary<NSString, AnyObject>>() });
+    let has = |key: &CFString| existing.is_some_and(|e| e.objectForKey(&NSString::from_str(&key.to_string())).is_some());
+    if defaults.iter().all(|(key, _)| has(key)) {
+        return format;
+    }
+    let mut pairs: Vec<(String, Retained<AnyObject>)> =
+        existing.map(|e| e.keys().into_iter().filter_map(|k| Some((k.to_string(), e.objectForKey(&k)?))).collect()).unwrap_or_default();
+    for (key, value) in defaults {
+        if !has(key) {
+            let value = unsafe { Retained::retain((value as *const CFString).cast::<AnyObject>().cast_mut()) }.expect("a CFString");
+            pairs.push((key.to_string(), value));
+        }
+    }
+    let pairs: Vec<(&str, Retained<AnyObject>)> = pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+    let extensions = settings(&pairs);
+    let dimensions = unsafe { CMVideoFormatDescriptionGetDimensions(&format) };
+    let mut out: *const CMFormatDescription = null();
+    let status = unsafe {
+        CMVideoFormatDescriptionCreate(
+            None,
+            format.media_sub_type(),
+            dimensions.width,
+            dimensions.height,
+            Some(as_cf(&extensions)),
+            NonNull::from(&mut out).cast(),
+        )
+    };
+    match NonNull::new(out.cast_mut()) {
+        Some(made) if status == 0 => unsafe { CFRetained::from_raw(made) },
+        _ => format,
+    }
 }
 
 struct Decoded {
@@ -221,7 +268,8 @@ impl VideoDecoder {
         if status != 0 || out.is_null() {
             return Err(format!("{}: the system decoder does not take this stream ({status})", self.name));
         }
-        Ok(unsafe { CFRetained::from_raw(NonNull::new(out.cast_mut()).expect("a format description")) })
+        let format = unsafe { CFRetained::from_raw(NonNull::new(out.cast_mut()).expect("a format description")) };
+        if matches!(self.codec, Codec::H264 | Codec::Hevc) { Ok(untagged_as_709(format)) } else { Ok(format) }
     }
 
     fn session_for(&mut self, format: &CMFormatDescription) -> Result<CFRetained<VTDecompressionSession>, String> {

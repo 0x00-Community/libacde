@@ -255,6 +255,9 @@
     所以按 SPS 允许的重排深度 (`max_num_reorder_frames`, 没有时按 level 的 DPB; HEVC 的 `sps_max_num_reorder_pics`; 最多 16) 扣住再按时间戳
     放, `flush` 时全放. 硬件 VP9 解码器有最小尺寸 (M3 Pro 上 64x48 起不来, 96x72 可以), 所以给了 coded size 时 `isConfigSupported`
     真的按这个尺寸开一次会话来答. 这台 Mac 能解 h264 / hevc / vp9 / av1 (vp8 不行), 只能编 h264 / hevc.
+  - 色彩: H.264 / HEVC 的码流没标矩阵 / 原色 / 传递函数时 (VUI 里没有, 格式描述的扩展里就没有), 照 Chrome 按 BT.709 补进格式描述的扩展再开会话,
+    否则 VideoToolbox 给标清尺寸默认 BT.601, 颜色和 Chrome 差几个色阶 (clip.mp4: 50,102,202 对 Chrome 的 44,103,208). 标了的照码流的, 只补缺的那几项.
+    VP9 的帧头自带色彩空间, 不补.
   - 交给 VideoToolbox 的每一帧带一个序号当 refcon (不是装箱的指针), 时长按序号记在表里; 回调和被拒的那一帧谁先把序号取出来谁处理,
     所以不会重复释放. 没有描述的 H.264 / HEVC 是 Annex B, 送进去前改成 4 字节长度前缀; 描述里的 NAL 长度不是 4 的也照样改写.
   - 页面一侧: `EncodedVideoChunk` / `EncodedAudioChunk` 自己留一份字节, 交给原生的就是这一份 (原生那边再复制), 不经公开成员.

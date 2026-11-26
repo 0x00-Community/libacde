@@ -107,7 +107,7 @@ fn h264_with_b_frames_decodes_in_presentation_order() {
     assert_eq!(times, (0..10).map(|i| i * 100_000).collect::<Vec<_>>(), "presentation order, every frame");
     for picture in &pictures {
         assert_eq!((picture.width, picture.height, picture.rgba.len()), (64, 48, 64 * 48 * 4));
-        assert!(near(mean(&picture.rgba), [44, 103, 208], 16), "{:?}", mean(&picture.rgba));
+        assert!(near(mean(&picture.rgba), [44, 103, 208], 3), "Chrome's colour for an untagged stream (BT.709): {:?}", mean(&picture.rgba));
         assert_eq!(picture.duration, Some(100_000));
     }
 }
@@ -656,4 +656,13 @@ fn a_live_decoder_hands_on_frames_without_a_flush() {
         }
     }
     assert_eq!(pictures, 8, "all but the two the stream's reorder window holds back until a flush");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_stream_tagged_bt601_keeps_its_matrix() {
+    let p = packets("clip601.h264.json");
+    let pictures = decode(Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None }, &p.chunks).expect("decoded");
+    assert_eq!(pictures.len(), 10);
+    assert!(near(mean(&pictures[0].rgba), [48, 101, 201], 3), "ffmpeg's BT.601 colour: {:?}", mean(&pictures[0].rgba));
 }
