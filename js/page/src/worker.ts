@@ -1,7 +1,7 @@
 import { Notices } from './notices'
 import { install, installBackendTransport, linePort, observe } from '@acde/dom'
 import type {
-  AudioNative, BackendTransport, CaptureNative, DeviceNative, DomNative, GpuNative, HostNative, IframesNative, Reporter, StorageNative, WebglNative,
+  AudioNative, BackendTransport, CaptureNative, CodecsNative, DeviceNative, DomNative, GpuNative, HostNative, IframesNative, Reporter, StorageNative, WebglNative,
   WorkersNative,
 } from '@acde/dom'
 import type { FrameInit, ServiceShape, WebInit } from './contract'
@@ -66,6 +66,7 @@ export interface WebNatives extends Natives, ModuleNatives {
   readonly gpu?: GpuNative
   readonly webgl?: WebglNative
   readonly audio?: AudioNative
+  readonly codecs?: CodecsNative
   readonly workers?: WorkersNative
   readonly capture?: CaptureNative
   readonly device?: DeviceNative
@@ -135,6 +136,7 @@ async function boot(natives: WebNatives): Promise<void> {
     gpu: natives.gpu,
     webgl: natives.webgl,
     audio: natives.audio,
+    codecs: natives.codecs,
     workers: natives.workers,
     iframes: natives.iframes && frameOpener(natives.iframes, init),
     ...(natives.capture && { capture: permits.capture(natives.capture, access) }),

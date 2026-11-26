@@ -458,6 +458,7 @@ impl Spec {
 fn clear_page() {
     ON_MESSAGE.with(|m| *m.borrow_mut() = None);
     crate::host::worker::clear();
+    crate::host::codecs::clear();
     crate::host::iframe::clear();
     crate::host::webnative::clear();
     crate::host::backend::clear();
@@ -697,6 +698,7 @@ fn run_web(runtime: &mut rt::Runtime, init: Init, env: &[(String, String)], gran
         crate::host::webgpu::install(scope, natives);
         crate::host::audio::install(scope, natives);
         crate::host::worker::install(scope, natives);
+        crate::host::codecs::install(scope, natives);
         let iframes = v8::Object::new(scope);
         crate::host::binding::v8::install(scope, iframes, crate::host::iframe::IFRAMES);
         bind::set(scope, natives, "iframes", iframes.into());

@@ -471,6 +471,7 @@ impl Start {
             crate::host::binding::v8::install(scope, offscreen, crate::host::dom::offscreen::OFFSCREEN_CANVAS);
             bind::set(scope, natives, "offscreen", offscreen.into());
             crate::host::webgl::install(scope, natives);
+            crate::host::codecs::install(scope, natives);
             crate::host::sys::boot_module(scope, crate::host::bundle::WORKER_URL, natives.into());
         });
         runtime.lp.keep_alive(true);
@@ -486,6 +487,7 @@ impl Start {
         crate::host::offload::clear();
         crate::host::dom::offscreen::clear();
         crate::host::webgl::clear();
+        crate::host::codecs::clear();
         crate::host::host::clear();
         bind::clear_promises();
         drop(runtime);

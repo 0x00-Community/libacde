@@ -589,6 +589,24 @@ export interface OpenedVideo {
   audio: number
 }
 
+export type CodecEvent =
+  | { type: 'picture'; width: number; height: number; timestamp: number; duration: number | null; data: Uint8Array }
+  | { type: 'sound'; timestamp: number; sampleRate: number; channels: number; frames: number; data: Float32Array }
+  | { type: 'chunk'; timestamp: number; duration: number | null; key: boolean; data: Uint8Array; description?: Uint8Array; codedWidth: number | null; codedHeight: number | null }
+  | { type: 'taken' }
+  | { type: 'flushed'; id: number; error?: string }
+  | { type: 'error'; message: string }
+
+export interface CodecsNative {
+  supported(config: object): boolean
+  open(config: object, onEvent: (event: CodecEvent) => void): number
+  decode(id: number, data: Uint8Array, timestamp: number, duration: number | undefined, key: boolean): boolean
+  encodeVideo(id: number, rgba: Uint8Array, width: number, height: number, timestamp: number, duration: number | undefined, key: boolean): boolean
+  encodeAudio(id: number, planar: Float32Array, timestamp: number, sampleRate: number, channels: number, frames: number): boolean
+  flush(id: number, flush: number): boolean
+  close(id: number): void
+}
+
 export interface AudioNative {
   readonly sampleRate: number
   onEvent(callback: (kind: number, id: number) => void): void

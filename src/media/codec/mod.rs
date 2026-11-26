@@ -123,6 +123,7 @@ pub trait Sink: Send + 'static {
     fn output(&mut self, output: Output) -> bool;
     fn flushed(&mut self, id: u32, result: Result<(), String>);
     fn failed(&mut self, message: String);
+    fn taken(&mut self) {}
 }
 
 enum Command {
@@ -136,9 +137,12 @@ pub struct Instance {
 }
 
 impl Instance {
-    pub fn start(config: Config, mut sink: impl Sink) -> Result<Self, String> {
+    pub fn start(config: Config, sink: impl Sink) -> Result<Self, String> {
+        Self::start_with(config, Arc::new(AtomicBool::new(false)), sink)
+    }
+
+    pub fn start_with(config: Config, stopping: Arc<AtomicBool>, mut sink: impl Sink) -> Result<Self, String> {
         let (tx, rx) = channel();
-        let stopping = Arc::new(AtomicBool::new(false));
         let stop = stopping.clone();
         std::thread::Builder::new().name("acde-codec".into()).spawn(move || run(config, rx, &stop, &mut sink)).map_err(|e| format!("codec thread: {e}"))?;
         Ok(Self { tx: Some(tx), stopping })
@@ -180,7 +184,13 @@ fn run(config: Config, rx: Receiver<Command>, stopping: &AtomicBool, sink: &mut 
             kept
         };
         let result = match command {
-            Command::Push(input) => session.push(input, &mut out),
+            Command::Push(input) => {
+                let result = session.push(input, &mut out);
+                if !gone {
+                    sink.taken();
+                }
+                result
+            }
             Command::Flush(id) => {
                 let result = session.flush(&mut out);
                 if !gone {

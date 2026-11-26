@@ -26,7 +26,7 @@ import {
   WritableStreamDefaultWriter,
 } from './core/streams'
 import { objectUrlOrigin, URL } from './core/url'
-import type { AudioNative, CaptureNative, DomNative, ErrorPlace, GpuNative, HostNative, StorageNative } from './native'
+import type { AudioNative, CaptureNative, CodecsNative, DomNative, ErrorPlace, GpuNative, HostNative, StorageNative } from './native'
 import { installDevice, type DeviceNative } from './device'
 import { installStorage, Storage } from './storage/webstorage'
 import { idbTaskEnded, installIndexedDB } from './storage/idb/idb'
@@ -36,6 +36,7 @@ import { contexts as gpuContexts, installGpu } from './gpu/index'
 import { gpuFrames } from './gpu/frames'
 import { installWebgl, webglContexts, type WebglNative } from './webgl/index'
 import { installAudio } from './audio/index'
+import { installWebCodecs } from './media/webcodecs/index'
 import { NodeType } from './native'
 import { Animation, AnimationEffect, AnimationPlaybackEvent, AnimationTimeline, animate, animationsOf, DocumentTimeline, KeyframeEffect } from './dom/animation'
 import { CanvasContext2d, CanvasGradient, CanvasPattern, canvases, OffscreenContext2d, Path2D, TextMetrics, type CanvasElement } from './dom/canvas'
@@ -112,7 +113,7 @@ export { hostTime, type ClockRequest, type ClockState } from './core/clock'
 export type { Pace } from './core/timers'
 export type { DeviceNative } from './device'
 export type {
-  AudioNative, CaptureNative, CompressionNative, DomNative, ErrorPlace, GpuNative, HostNative, Reporter, StorageAreaNative, StorageNative,
+  AudioNative, CaptureNative, CodecsNative, CompressionNative, DomNative, ErrorPlace, GpuNative, HostNative, Reporter, StorageAreaNative, StorageNative,
 } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
@@ -142,6 +143,7 @@ export interface InstallOptions extends CoreOptions, NavigatorOptions {
   readonly gpu?: GpuNative
   readonly webgl?: WebglNative
   readonly audio?: AudioNative
+  readonly codecs?: CodecsNative
   readonly capture?: CaptureNative
   readonly device?: DeviceNative
   readonly screen?: { width: number; height: number }
@@ -264,6 +266,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   if (options.gpu) globals(global, installGpu(global, options.gpu, externalPixels))
   if (options.webgl) globals(global, installWebgl(options.webgl, () => frames.request()))
   if (options.audio) globals(global, installAudio(options.audio))
+  if (options.codecs) globals(global, installWebCodecs(options.codecs))
   installCapture(options.capture)
   installWorkers(options.workers)
   workerFrames.request = () => frames.request()

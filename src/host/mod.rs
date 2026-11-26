@@ -1,4 +1,5 @@
 mod audio;
+pub(crate) mod codecs;
 mod backend;
 #[cfg(windows)]
 mod backends;

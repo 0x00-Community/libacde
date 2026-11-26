@@ -240,6 +240,24 @@
   PropertiesChanged; `userState` 是 idle 当且仅当会话标了空闲且已空闲到 threshold (不到就定时补算), `screenState` 看 LockedHint. 空闲提示由桌面写给
   logind (acdes 的合成器、宿主桌面的会话管理器), 所以比 threshold 更早的空闲要等桌面先标. 授权是审批能力 `idleDetection` (清单声明,
   `IdleDetector.requestPermission()` 弹 acdev 的批准提示, `permissions.query({name: 'idle-detection'})` 看它); threshold 小于 1 分钟 TypeError.
+- **WebCodecs** (libacde-next #15; src/media `codec/`, src/host `codecs.rs` (`natives.codecs`), acde-dom `src/media/webcodecs/`): 包级别的编解码,
+  和上面按整个文件放的 `Player` 分开; 同样只用系统的编解码器. 现在有 `VideoDecoder`、`EncodedVideoChunk` / `EncodedAudioChunk` (页面里),
+  编码器、音频和 worker 里的随后补.
+  - 每次 `configure` 起一个 `acde::media::codec::Instance`, 在自己的 `acde-codec` 线程上按顺序处理输入; 输出经 `open` 给的回调回页面,
+    页面还没处理完的最多 2 个 (且合计 64 MB), 多了编解码线程等着 (`Callback::call_then` 的回执), 所以解码快过页面时不会堆帧.
+    每取走一个输入回一个 `taken`, `decodeQueueSize` 减一并 (每批) 发 `dequeue`. `close` / `reset` / 页面或 worker 结束时线程结束,
+    在等页面的也照样结束 (停止标志); `reset` 和出错把挂着的 `flush` 分别以 AbortError 和那个错误拒绝.
+  - macOS: VideoToolbox 解 H.264 / HEVC (`avcC` / `hvcC` 描述, 或没有描述时从第一个关键帧的 Annex B 里取参数集)、VP9 (按 codec 字符串造
+    `vpcC`)、AV1 (`av1C`), 出 BGRA 再在 Rust 里换成紧排的 RGBA, 页面拿到 `format: 'RGBA'` 的 `VideoFrame`. VideoToolbox 按解码顺序给帧,
+    所以按 SPS 允许的重排深度 (`max_num_reorder_frames`, 没有时按 level 的 DPB; HEVC 的 `sps_max_num_reorder_pics`; 最多 16) 扣住再按时间戳
+    放, `flush` 时全放. 硬件 VP9 解码器有最小尺寸 (M3 Pro 上 64x48 起不来, 96x72 可以), 所以给了 coded size 时 `isConfigSupported`
+    真的按这个尺寸开一次会话来答. 这台 Mac 能解 h264 / hevc / vp9 / av1 (vp8 不行), 只能编 h264 / hevc.
+  - 交给 VideoToolbox 的每一帧带一个序号当 refcon (不是装箱的指针), 时长按序号记在表里; 回调和被拒的那一帧谁先把序号取出来谁处理,
+    所以不会重复释放. 没有描述的 H.264 / HEVC 是 Annex B, 送进去前改成 4 字节长度前缀; 描述里的 NAL 长度不是 4 的也照样改写.
+  - 页面一侧: `EncodedVideoChunk` / `EncodedAudioChunk` 自己留一份字节, 交给原生的就是这一份 (原生那边再复制), 不经公开成员.
+    `dequeue` 每批取走的输入发一次 (微任务合并), 页面的 `output` 回调抛的异常照未捕获异常报, 不关编解码器.
+  - 别的系统暂时都答不支持 (Linux 的 GStreamer 那一半在后面).
+  - 限制: 在还有输入没处理完时再 `configure`, 没处理的那些按 `reset` 丢掉 (规范要求按旧配置处理完).
 - **摄像头和麦克风** (`getUserMedia`; src/media `capture/`, src/host `capture.rs` / `audio/live.rs`, acde-dom `src/media/stream.ts`):
   - 权限: 清单 `capabilities` 写了 `camera` / `microphone` 的应用才拿得到 (Broker `#grants` → web 的 grant →
     `natives.capture` 只装给有的 web, 桌面两个都有); 没写的: `getUserMedia` `NotAllowedError`、`enumerateDevices` 不列这一类、
