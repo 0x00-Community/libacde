@@ -1,8 +1,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use crate::host::bind::Slab;
-use crate::host::binding::{Args, Error, ErrorKind, Hold, Value};
+use crate::host::binding::{Args, Error, ErrorKind, Hold, Slab, Value};
 use crate::host::j8web;
 use crate::host::j8web::spawn::{Inbox, Mailbox, Stats, Stop};
 

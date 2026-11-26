@@ -2,8 +2,7 @@ use std::cell::RefCell;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
-use crate::host::bind;
-use crate::host::binding::{Args, Buffer, Callback, Element, Error, Input, Value};
+use crate::host::binding::{Args, Buffer, Callback, Element, Error, Input, Slab, Value};
 use crate::webgl::state::Generic;
 use crate::webgl::{ActiveInfo, Attributes, ClearColor, Context, Param, Setter, TexSource};
 
@@ -14,7 +13,7 @@ struct Entry {
 
 #[derive(Default)]
 struct State {
-    contexts: bind::Slab<Entry>,
+    contexts: Slab<Entry>,
     lost: Option<Callback>,
     listener: Option<(Arc<crate::gpu::Gpu>, u64)>,
 }
@@ -30,12 +29,6 @@ pub fn clear() {
         gpu.forget_lost(*id);
     }
     drop(state);
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
-    let webgl = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, webgl, WEBGL);
-    bind::set(scope, natives, "webgl", webgl.into());
 }
 
 fn uint(a: &mut dyn Args, n: usize) -> u32 {
@@ -215,7 +208,7 @@ fn color_of(kind: u32, v: &[u8]) -> ClearColor {
     }
 }
 
-fn source_of(surface: u32, contexts: &mut bind::Slab<Entry>) -> Option<TexSource> {
+fn source_of(surface: u32, contexts: &mut Slab<Entry>) -> Option<TexSource> {
     if let Some(entry) = contexts.values_mut().find(|e| e.surface == surface) {
         if entry.gl.drawing_dirty() {
             present_entry(entry);

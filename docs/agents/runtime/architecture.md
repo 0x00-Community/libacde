@@ -57,9 +57,11 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
 ```
 
 - **会话进程**: 在 acdes 的 `crates/session`, 起停和重起运行时子进程的规则见它的 `docs/agents/architecture.md`「失败域」.
-- **web** (src/host `web.rs` `spawnWeb`): runtime 里的一条 JS 线程 `acdev` (栈 8 MiB), 自己的 isolate (堆上限 `heapMb`) 和事件循环.
+- **web** (src/host `web.rs`; V8 的 `spawnWeb` 在 `web/v8.rs`): runtime 里的一条 JS 线程 `acdev` (栈 8 MiB), 自己的 isolate (堆上限 `heapMb`) 和事件循环.
   和 Broker 之间是结构化克隆的字节, 投进对方事件循环 (没有 socket). `terminate` 置停止并 `terminate_execution` (退出码 137); 堆超过 `heapMb` 时同样停下, 退出码 137, 原因 `memory` (j8 页面一样);
   线程 panic 只结束这个 web (134, `panic: …`). 句柄带 `busyMs` (当前任务跑了多久, 判卡死) 和 `cpuMs` (`/proc/self/task/<tid>/schedstat`).
+  V8 的事件循环 (`rt/v8.rs` 的 `run_until`) 每一轮只处理这一刻已排队的消息: 任务里又投出的任务 (忙的页面 `waitThen` 发现又有事件, 再发 `wake`)
+  留到下一轮, 到期的定时器夹在中间照常跑; 没有活着的东西时, 队列也空了循环才结束.
   段错误、abort 带掉整个 runtime (主进程重起它), 所以共享的 Rust 状态里不写 `unsafe`, 绑定层不 `unwrap`, 每个绑定在边界上
   `catch_unwind`.
 - **Web Worker** (src/host `worker.rs`, 见 `docs/agents/web/web-apps.md`「Web Worker」): web 线程起的 `acde-worker` 线程 (栈 8 MiB), 自己的 isolate

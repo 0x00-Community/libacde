@@ -4,14 +4,17 @@ use mach2::vm::{mach_vm_allocate, mach_vm_deallocate};
 use mach2::vm_statistics::{VM_FLAGS_ANYWHERE, VM_FLAGS_FIXED};
 use mach2::vm_types::mach_vm_address_t;
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::ffi::c_void;
 use std::ptr;
+
+#[cfg(feature = "engine-v8")]
+mod v8;
+#[cfg(feature = "engine-v8")]
+pub use self::v8::*;
 
 pub const LARGE: usize = 1 << 20;
 const GRANULE: usize = 1 << 14;
 const ALIGN: usize = 1 << 12;
 const RUST_TAG: i32 = 241;
-const ARRAY_BUFFER_TAG: i32 = 242;
 
 fn span(size: usize) -> usize {
     size.next_multiple_of(GRANULE)
@@ -89,35 +92,12 @@ unsafe impl GlobalAlloc for Alloc {
     }
 }
 
-struct ArrayBuffers;
-
-unsafe extern "C" fn allocate(_: &ArrayBuffers, len: usize) -> *mut c_void {
-    if len >= LARGE { map(span(len), ARRAY_BUFFER_TAG).cast() } else { unsafe { libc::calloc(len, 1) } }
-}
-
-unsafe extern "C" fn allocate_uninitialized(_: &ArrayBuffers, len: usize) -> *mut c_void {
-    if len >= LARGE { map(span(len), ARRAY_BUFFER_TAG).cast() } else { unsafe { libc::malloc(len) } }
-}
-
-unsafe extern "C" fn free(_: &ArrayBuffers, data: *mut c_void, len: usize) {
-    if len >= LARGE { unmap(data.cast(), span(len)) } else { unsafe { libc::free(data) } }
-}
-
-unsafe extern "C" fn drop(_: *const ArrayBuffers) {}
-
-static ARRAY_BUFFERS: ArrayBuffers = ArrayBuffers;
-static VTABLE: v8::RustAllocatorVtable<ArrayBuffers> = v8::RustAllocatorVtable { allocate, allocate_uninitialized, free, drop };
-
-pub(crate) fn array_buffers() -> v8::UniqueRef<v8::Allocator> {
-    unsafe { v8::new_rust_allocator(&ARRAY_BUFFERS, &VTABLE) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use mach2::vm_region::{VM_REGION_EXTENDED_INFO, vm_region_extended_info};
 
-    fn tag_at(at: *const u8) -> Option<u32> {
+    pub(super) fn tag_at(at: *const u8) -> Option<u32> {
         let mut address = at as mach_vm_address_t;
         let mut size = 0;
         let mut info = vm_region_extended_info::default();
@@ -137,7 +117,7 @@ mod tests {
         (done == KERN_SUCCESS && address <= at as mach_vm_address_t).then_some(info.user_tag)
     }
 
-    fn zeroed(at: *const u8, len: usize) -> bool {
+    pub(super) fn zeroed(at: *const u8, len: usize) -> bool {
         unsafe { std::slice::from_raw_parts(at, len) }.iter().all(|&b| b == 0)
     }
 
@@ -171,14 +151,5 @@ mod tests {
         assert_eq!(at as usize % (1 << 16), 0);
         assert_ne!(tag_at(at), Some(RUST_TAG as u32));
         unsafe { Alloc.dealloc(at, aligned) };
-
-        let at = unsafe { allocate(&ARRAY_BUFFERS, 4 << 20) };
-        assert_eq!(tag_at(at.cast()), Some(ARRAY_BUFFER_TAG as u32));
-        assert!(zeroed(at.cast(), 4 << 20));
-        unsafe { free(&ARRAY_BUFFERS, at, 4 << 20) };
-        assert_ne!(tag_at(at.cast()), Some(ARRAY_BUFFER_TAG as u32));
-        let at = unsafe { allocate(&ARRAY_BUFFERS, 64) };
-        assert!(zeroed(at.cast(), 64));
-        unsafe { free(&ARRAY_BUFFERS, at, 64) };
     }
 }

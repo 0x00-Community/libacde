@@ -2,6 +2,7 @@ mod audio;
 mod backend;
 #[cfg(windows)]
 mod backends;
+#[cfg(feature = "engine-v8")]
 mod bind;
 pub mod binding;
 #[cfg(target_os = "linux")]
@@ -11,6 +12,7 @@ mod caches;
 mod capture;
 mod child;
 mod compression;
+#[cfg(feature = "engine-v8")]
 mod crypto;
 mod device;
 #[cfg(target_os = "linux")]
@@ -19,7 +21,9 @@ mod devices;
 mod display;
 mod dom;
 mod encoding;
+#[cfg(feature = "engine-v8")]
 mod engine;
+#[cfg(feature = "engine-v8")]
 mod envelope;
 mod fs;
 mod gpuwatch;
@@ -30,11 +34,11 @@ mod input;
 mod inspector;
 #[cfg(feature = "engine-j8")]
 mod j8web;
+mod languages;
 #[cfg(feature = "engine-j8")]
 mod launcher;
-mod languages;
 mod modules;
-#[cfg(not(feature = "engine-j8"))]
+#[cfg(feature = "engine-v8")]
 mod napi;
 #[cfg(target_os = "linux")]
 mod network;
@@ -45,6 +49,7 @@ mod picker;
 mod platform;
 #[cfg(target_os = "linux")]
 mod power;
+#[cfg(feature = "engine-v8")]
 mod profile;
 mod rt;
 #[cfg(target_os = "linux")]
@@ -62,9 +67,12 @@ mod webgpu;
 mod webnative;
 mod worker;
 
+#[cfg(feature = "engine-v8")]
 pub use bind::*;
+#[cfg(feature = "engine-v8")]
 pub use offload::{failure, run as offload};
 pub use platform::{Display, Headless, Input, InputSink, Platform, Portal, Shared, Window};
+#[cfg(feature = "engine-v8")]
 pub use rt::{Msg, current};
 pub use sys::Entry;
 pub use webnative::event_value;

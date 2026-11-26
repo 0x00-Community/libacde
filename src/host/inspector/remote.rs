@@ -37,6 +37,7 @@ impl Pending {
         drop(self.ready.wait_timeout_while(queue, timeout, |q| q.is_empty()));
     }
 
+    #[cfg(feature = "engine-v8")]
     pub(super) fn take_pauses(&self) -> Vec<(u32, String)> {
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         let mut pauses = Vec::new();

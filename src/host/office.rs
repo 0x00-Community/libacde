@@ -2,7 +2,6 @@ use std::cell::RefCell;
 
 use crate::runtime::{OfficeCall, OfficeService};
 
-use crate::host::bind;
 use crate::host::binding::{Args, Error, ErrorKind, Later, Value};
 
 const NOT_GIVEN: &str = "acde.office: not given to this web";
@@ -10,13 +9,6 @@ const UNSERIALIZABLE: &str = "undefined";
 
 thread_local! {
     static SERVICE: RefCell<Option<OfficeService>> = const { RefCell::new(None) };
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, office: OfficeService) {
-    adopt(office);
-    let object = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, object, OFFICE);
-    bind::set(scope, natives, "office", object.into());
 }
 
 pub(crate) fn adopt(office: OfficeService) {

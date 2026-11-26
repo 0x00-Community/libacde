@@ -22,7 +22,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
-use crate::host::bind;
 use crate::host::binding::{Args, Buffer, Callback, Error, ErrorKind, Executor, Input, Later, Runner, Store, Value, Values, View};
 use crate::host::{offload, rt};
 use budget::{Budget, MAX_SAMPLES, Ticket};
@@ -153,13 +152,6 @@ fn send(cmd: Cmd) {
     if web != 0 {
         output::send(Ctl::Cmd(web, cmd));
     }
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
-    let audio = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, audio, AUDIO);
-    crate::host::binding::v8::set_values(scope, audio, values());
-    bind::set(scope, natives, "audio", audio.into());
 }
 
 pub(crate) fn values() -> Values {

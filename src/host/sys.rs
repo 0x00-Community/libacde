@@ -2,10 +2,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::host::bind;
 use crate::host::binding::{self, Error, ErrorKind};
 use crate::host::modules::Loader;
-use crate::host::rt;
+
+#[cfg(feature = "engine-v8")]
+mod v8;
+#[cfg(feature = "engine-v8")]
+pub use self::v8::*;
 
 pub struct FileLoader;
 
@@ -148,15 +151,6 @@ impl Loader for FileLoader {
     }
 }
 
-#[cfg(not(feature = "engine-j8"))]
-fn launcher<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<'s, v8::Object> {
-    let obj = object(scope, argv);
-    for table in launcher_tables() {
-        binding::v8::install(scope, obj, table);
-    }
-    obj
-}
-
 pub(crate) fn launcher_tables() -> Vec<&'static binding::Table> {
     let mut tables = vec![crate::host::web::LEND, crate::host::picker::PICK];
     #[cfg(unix)]
@@ -188,17 +182,6 @@ pub(crate) fn platform() -> Result<crate::host::platform::Shared, Error> {
     PLATFORM.with(|p| p.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, "sys: no platform on this thread"))
 }
 
-pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<'s, v8::Object> {
-    adopt(rt::current().platform());
-    let obj = v8::Object::new(scope);
-    for table in tables() {
-        binding::v8::install(scope, obj, table);
-    }
-    bind::method(scope, obj, "spawnWeb", crate::host::web::spawn_web);
-    binding::v8::set_values(scope, obj, values(argv));
-    obj
-}
-
 pub(crate) fn values(argv: &[String]) -> binding::Values {
     let platform = match std::env::consts::OS {
         "macos" => "darwin",
@@ -213,6 +196,7 @@ fn to_int32(n: f64) -> i32 {
 }
 
 const DEV: &str = "ACDE_DEV";
+
 const DEBUG_DIR: &str = "ACDE_DEBUG_DIR";
 
 fn dev_value(dev: bool, given: Option<String>) -> Option<String> {
@@ -501,6 +485,7 @@ fn wait_output(mut child: std::process::Child, timeout_ms: f64) -> (Option<i32>,
     let (o, e) = reader.join().unwrap_or_default();
     (status, String::from_utf8_lossy(&o).into_owned(), String::from_utf8_lossy(&e).into_owned())
 }
+
 #[cfg(unix)]
 mod signals {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -575,59 +560,6 @@ pub enum Entry {
 #[cfg(feature = "engine-j8")]
 pub fn start(entry: Entry, args: &[String], platform: crate::host::platform::Shared) -> i32 {
     crate::host::launcher::run(entry, args, platform)
-}
-
-#[cfg(not(feature = "engine-j8"))]
-pub fn start(entry: Entry, args: &[String], platform: crate::host::platform::Shared) -> i32 {
-    let (url, globals) = match entry {
-        Entry::Script(file) => match std::fs::canonicalize(&file) {
-            Ok(path) => (url::Url::from_file_path(path).map(String::from).unwrap_or_default(), true),
-            Err(e) => {
-                log::error!("{file}: {e}");
-                return 1;
-            }
-        },
-        Entry::Broker => (crate::host::bundle::LAUNCHER_URL.to_owned(), false),
-    };
-    let mut runtime = rt::Runtime::new(None, "broker", platform);
-    crate::host::modules::set_loader(std::rc::Rc::new(FileLoader));
-    runtime.task(|scope| {
-        let mut fields: Vec<(&str, v8::Local<v8::Value>)> = vec![("host", crate::host::host::object(scope).into()), ("sys", launcher(scope, args).into())];
-        let native = crate::host::napi::exports(scope);
-        if let Ok(object) = v8::Local::<v8::Object>::try_from(native) {
-            binding::v8::set_values(scope, object, crate::host::rt::current().platform().exports());
-        }
-        fields.push(("native", native));
-        if !globals {
-            let natives = bind::object(scope, &fields);
-            return boot_module(scope, &url, natives.into());
-        }
-        let global = scope.get_current_context().global(scope);
-        for (name, value) in fields {
-            bind::set(scope, global, &format!("acde_{name}"), value);
-        }
-        crate::host::modules::import(scope, &url);
-    });
-    runtime.run_until(|| false)
-}
-
-pub fn boot_module(scope: &mut v8::PinScope, url: &str, natives: v8::Local<v8::Value>) {
-    let Some(promise) = crate::host::modules::import(scope, url) else { return };
-    let boot = v8::Function::builder(boot_entry).data(natives).build(scope);
-    if let Some(boot) = boot {
-        promise.then(scope, boot);
-    }
-}
-
-fn boot_entry<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue) {
-    let Ok(namespace) = v8::Local::<v8::Object>::try_from(args.get(0)) else { return };
-    let entry = bind::get(scope, namespace, "default");
-    let Some(Ok(entry)) = entry.map(v8::Local::<v8::Function>::try_from) else {
-        return bind::throw_type_error(scope, "libacde: the bundle has no default export function");
-    };
-    if let Some(result) = bind::call(scope, entry, &[args.data()]) {
-        rv.set(result);
-    }
 }
 
 #[cfg(test)]

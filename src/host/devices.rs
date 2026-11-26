@@ -3,7 +3,6 @@ use std::collections::HashSet;
 
 use crate::runtime::{DevCall, Devices, Topic};
 
-use crate::host::bind;
 use crate::host::binding::{Args, Error, ErrorKind, Later, Value};
 
 #[derive(Default)]
@@ -14,13 +13,6 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, devices: Devices) {
-    adopt(devices);
-    let object = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, object, DEVICES);
-    bind::set(scope, natives, "devices", object.into());
 }
 
 pub(crate) fn adopt(devices: Devices) {

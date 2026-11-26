@@ -2,7 +2,6 @@ use std::cell::RefCell;
 
 use crate::runtime::{SoundCall, Sounds};
 
-use crate::host::bind;
 use crate::host::binding::{Error, ErrorKind, Later, Value};
 
 #[derive(Default)]
@@ -12,13 +11,6 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, sounds: Sounds) {
-    adopt(sounds);
-    let sound = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, sound, SOUND);
-    bind::set(scope, natives, "sound", sound.into());
 }
 
 pub(crate) fn adopt(sounds: Sounds) {

@@ -2,8 +2,7 @@ use std::cell::RefCell;
 
 use encoding_rs::{CoderResult, Decoder, DecoderResult, Encoding};
 
-use crate::host::bind::Slab;
-use crate::host::binding::{Error, ErrorKind, Value};
+use crate::host::binding::{Error, ErrorKind, Slab, Value};
 
 struct Stream {
     decoder: Decoder,
@@ -119,6 +118,7 @@ crate::host::binding::natives! { pub(crate) ENCODING:
     }
 }
 
+#[cfg(feature = "engine-v8")]
 pub fn clear() {
     drop(STREAMS.with(|s| std::mem::take(&mut *s.borrow_mut())));
 }

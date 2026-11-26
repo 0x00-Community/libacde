@@ -8,8 +8,7 @@ pub use std::os::raw::c_char;
 pub use std::os::raw::c_void;
 pub use std::ptr;
 use std::rc::Rc;
-
-use super::{ExternalOpsTracker, V8CrossThreadTaskSpawner, V8TaskSpawner};
+use std::sync::Arc;
 
 pub use super::value::napi_value;
 pub use v8;
@@ -317,5 +316,51 @@ pub fn open<'s>(scope: &mut v8::PinScope<'s, '_>, embedder: Embedder, register: 
     match *returned {
         Some(value) => value,
         None => exports.into(),
+    }
+}
+
+pub type ScopeTask = Box<dyn FnOnce(&mut v8::PinScope<'_, '_>) + Send>;
+pub type LocalTask = Box<dyn FnOnce(&mut v8::PinScope<'_, '_>)>;
+
+#[derive(Clone)]
+pub struct V8CrossThreadTaskSpawner(Arc<dyn Fn(ScopeTask) + Send + Sync>);
+
+impl V8CrossThreadTaskSpawner {
+    pub fn new(spawn: impl Fn(ScopeTask) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(spawn))
+    }
+
+    pub fn spawn(&self, task: impl FnOnce(&mut v8::PinScope<'_, '_>) + Send + 'static) {
+        (self.0)(Box::new(task))
+    }
+}
+
+#[derive(Clone)]
+pub struct V8TaskSpawner(Rc<dyn Fn(LocalTask)>);
+
+impl V8TaskSpawner {
+    pub fn new(spawn: impl Fn(LocalTask) + 'static) -> Self {
+        Self(Rc::new(spawn))
+    }
+
+    pub fn spawn(&self, task: impl FnOnce(&mut v8::PinScope<'_, '_>) + 'static) {
+        (self.0)(Box::new(task))
+    }
+}
+
+#[derive(Clone)]
+pub struct ExternalOpsTracker(Arc<dyn Fn(bool) + Send + Sync>);
+
+impl ExternalOpsTracker {
+    pub fn new(count: impl Fn(bool) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(count))
+    }
+
+    pub fn ref_op(&self) {
+        (self.0)(true)
+    }
+
+    pub fn unref_op(&self) {
+        (self.0)(false)
     }
 }
