@@ -161,6 +161,12 @@ Object.defineProperty(Location.prototype, 'hash', {
 getters(Location.prototype, { ancestorOrigins: () => ({ length: 0 }) })
 tag(Location)
 
+const REPLACEABLE = new Set([
+  'self', 'frames', 'parent', 'event', 'length', 'clientInformation', 'screen', 'visualViewport', 'origin', 'devicePixelRatio',
+  'innerWidth', 'innerHeight', 'outerWidth', 'outerHeight', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'scrollX', 'scrollY',
+  'pageXOffset', 'pageYOffset',
+])
+
 export class History {
   scrollRestoration = 'auto'
 
@@ -637,8 +643,10 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     pageXOffset: () => rootScroll(0),
     pageYOffset: () => rootScroll(1),
   }
+  const replace = (name: string) => (value: unknown) => Object.defineProperty(global, name, { value, writable: true, enumerable: true, configurable: true })
   for (const [name, get] of Object.entries(getters)) {
-    Object.defineProperty(global, name, { get, set: name === 'location' ? (v: string) => parts.location.assign(v) : undefined, enumerable: true, configurable: true })
+    const set = name === 'location' ? (v: string) => parts.location.assign(v) : REPLACEABLE.has(name) ? replace(name) : undefined
+    Object.defineProperty(global, name, { get, set, enumerable: true, configurable: true })
   }
   let name = ''
   Object.defineProperty(global, 'name', { get: () => name, set: (v: string) => void (name = String(v)), enumerable: true, configurable: true })

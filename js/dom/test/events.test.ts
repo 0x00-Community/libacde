@@ -587,3 +587,15 @@ test('dragging an overlay scrollbar thumb scrolls its box and fires no pointer e
   input.pointer('pointerup', 50, 50)
   assert.equal(web.run('downs'), 1, 'a press off the thumb reaches the page')
 })
+
+test('window.event and the other replaceable Window attributes take an assignment as an own value', async () => {
+  using web = await page()
+  const out = web.json<unknown[]>(`(() => {
+    const before = window.event
+    for (event of ['a', 'b']) {}
+    innerWidth = 12
+    self = 'me'
+    return [before === undefined, event, innerWidth, self, Object.getOwnPropertyDescriptor(window, 'event').writable, (() => { try { history = 1 } catch (e) { return e.name } return typeof history })()]
+  })()`)
+  assert.deepEqual(out, [true, 'b', 12, 'me', true, 'object'])
+})
