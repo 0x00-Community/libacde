@@ -1,8 +1,6 @@
 #[cfg(target_os = "linux")]
 mod atspi;
 #[cfg(target_os = "linux")]
-mod battery;
-#[cfg(target_os = "linux")]
 mod bluetooth;
 #[cfg(target_os = "linux")]
 mod bus;
@@ -26,6 +24,8 @@ mod idle;
 mod ime;
 mod js;
 #[cfg(target_os = "linux")]
+mod machine;
+#[cfg(target_os = "linux")]
 mod network;
 #[cfg(target_os = "linux")]
 mod office;
@@ -40,8 +40,6 @@ mod rt;
 #[cfg(target_os = "linux")]
 mod sound;
 mod sync;
-#[cfg(target_os = "linux")]
-mod system;
 mod terminal;
 #[cfg(target_os = "linux")]
 mod voice;
@@ -51,8 +49,6 @@ mod wakelock;
 mod xkb;
 #[cfg(target_os = "linux")]
 pub use atspi::Accessibility;
-#[cfg(target_os = "linux")]
-pub use battery::Battery;
 #[cfg(target_os = "linux")]
 pub use bluetooth::{Bluetooths, BtCall};
 #[cfg(target_os = "linux")]
@@ -73,6 +69,8 @@ pub use idle::Idle;
 #[cfg(target_os = "linux")]
 pub use ime::{Ime, ImeCapability};
 #[cfg(target_os = "linux")]
+pub use machine::{Battery, SysCall, system_call};
+#[cfg(target_os = "linux")]
 pub use network::{NetCall, Networks};
 #[cfg(target_os = "linux")]
 pub use office::{OfficeCall, OfficeService};
@@ -85,8 +83,6 @@ pub use proxy::backend_variables as backend_proxy_variables;
 pub(crate) use sound::pw_context;
 #[cfg(target_os = "linux")]
 pub use sound::{SoundCall, Sounds};
-#[cfg(target_os = "linux")]
-pub use system::{SysCall, system_call};
 pub use terminal::Terminals;
 #[cfg(target_os = "linux")]
 pub use voice::Voice;

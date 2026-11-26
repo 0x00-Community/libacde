@@ -4,52 +4,34 @@ mod backend;
 mod backends;
 mod bind;
 pub mod binding;
-#[cfg(target_os = "linux")]
-mod bluetooth;
 mod bundle;
 mod caches;
+mod capabilities;
 mod capture;
 mod child;
 mod compression;
 mod crypto;
 mod device;
-#[cfg(target_os = "linux")]
-mod devices;
-#[cfg(target_os = "linux")]
-mod display;
 mod dom;
 mod encoding;
 mod engine;
 mod envelope;
-mod fs;
 mod gpuwatch;
 mod host;
 mod idb;
 mod iframe;
-mod input;
 mod inspector;
 mod languages;
 mod modules;
 mod napi;
-#[cfg(target_os = "linux")]
-mod network;
-#[cfg(target_os = "linux")]
-mod office;
 mod offload;
 mod picker;
 mod platform;
-#[cfg(target_os = "linux")]
-mod power;
 mod profile;
 mod rt;
-#[cfg(target_os = "linux")]
-mod sound;
 mod storage;
 mod surface;
 mod sys;
-#[cfg(target_os = "linux")]
-mod system;
-mod terminal;
 mod web;
 mod webgl;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

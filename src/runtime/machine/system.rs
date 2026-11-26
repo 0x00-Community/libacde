@@ -375,7 +375,11 @@ mod tests {
     #[test]
     fn pci_names_come_from_the_vendor_and_its_own_devices() {
         let ids = PciIds {
-            text: "# comment\n1234  Acme\n\t0001  Widget\n\t\t1234 0001  Widget Pro\n\n8086  Intel Corporation\n\t0001  Other\n\t7d67  Arc Graphics\nC 03  Display controller\n\t00  VGA\n".into(),
+            text: concat!(
+                "# comment\n1234  Acme\n\t0001  Widget\n\t\t1234 0001  Widget Pro\n\n",
+                "8086  Intel Corporation\n\t0001  Other\n\t7d67  Arc Graphics\nC 03  Display controller\n\t00  VGA\n",
+            )
+            .into(),
         };
         assert_eq!(ids.name(0x1234, 0x0001), "Acme Widget");
         assert_eq!(ids.name(0x8086, 0x7d67), "Intel Arc Graphics");

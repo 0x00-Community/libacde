@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::host::bind;
 use crate::host::binding::{Args, Error, ErrorKind, Value};
+use crate::host::capabilities::{self, hardware};
 use crate::host::rt::{self, Msg};
 
 struct Handle {
@@ -309,46 +310,46 @@ impl Grants {
             crate::host::storage::install(scope, natives, place);
         }
         if let Some(fs) = self.fs {
-            crate::host::fs::install(scope, natives, fs);
+            capabilities::fs::install(scope, natives, fs);
         }
         crate::host::picker::install(scope, natives, self.picker);
         if let Some(terminals) = self.terminal {
-            crate::host::terminal::install(scope, natives, terminals);
+            capabilities::terminal::install(scope, natives, terminals);
         }
         #[cfg(target_os = "linux")]
         if let Some(networks) = self.network {
-            crate::host::network::install(scope, natives, networks);
+            capabilities::network::install(scope, natives, networks);
         }
         #[cfg(target_os = "linux")]
         if let Some(office) = self.office {
-            crate::host::office::install(scope, natives, office);
+            capabilities::office::install(scope, natives, office);
         }
         #[cfg(target_os = "linux")]
         if self.system {
-            crate::host::system::install(scope, natives);
+            capabilities::system::install(scope, natives);
         }
         #[cfg(target_os = "linux")]
         if let Some(bluetooth) = self.bluetooth {
-            crate::host::bluetooth::install(scope, natives, bluetooth);
+            hardware::bluetooth::install(scope, natives, bluetooth);
         }
         #[cfg(target_os = "linux")]
         if let Some(sounds) = self.audio {
-            crate::host::sound::install(scope, natives, sounds);
+            hardware::sound::install(scope, natives, sounds);
         }
         #[cfg(target_os = "linux")]
         if let Some(devices) = self.devices {
-            crate::host::devices::install(scope, natives, devices);
+            hardware::devices::install(scope, natives, devices);
         }
         #[cfg(target_os = "linux")]
         if let Some(power) = self.power {
-            crate::host::power::install(scope, natives, power);
+            hardware::power::install(scope, natives, power);
         }
         if let Some(input) = self.input {
-            crate::host::input::install(scope, natives, input);
+            hardware::input::install(scope, natives, input);
         }
         #[cfg(target_os = "linux")]
         if let Some((display, power)) = self.display {
-            crate::host::display::install(scope, natives, display, power);
+            hardware::display::install(scope, natives, display, power);
         }
     }
 }
@@ -459,16 +460,16 @@ fn clear_page() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     crate::host::webgpu::clear();
     #[cfg(target_os = "linux")]
-    crate::host::bluetooth::clear();
+    hardware::bluetooth::clear();
     #[cfg(target_os = "linux")]
-    crate::host::sound::clear();
+    hardware::sound::clear();
     #[cfg(target_os = "linux")]
-    crate::host::devices::clear();
+    hardware::devices::clear();
     #[cfg(target_os = "linux")]
-    crate::host::power::clear();
-    crate::host::input::clear();
+    hardware::power::clear();
+    hardware::input::clear();
     #[cfg(target_os = "linux")]
-    crate::host::display::clear();
+    hardware::display::clear();
     bind::clear_promises();
 }
 
