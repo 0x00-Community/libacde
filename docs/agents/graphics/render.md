@@ -103,6 +103,11 @@
   `shadowBlur` 的范围仍限 4096² 像素, 更大时这次绘制的滤镜 / 阴影不画.
   画布本身不认文档: 命令流里的文字经 `canvas::Shaper` 排版, `drawImage` 和图案按种类与编号经 `canvas::Env::source` 找来源; 文档里的画布用 `tree.rs` 的
   `CanvasEnv` (文档的字体, 来源是文档里的 `<img>` 和 `<canvas>`).
+  画布的 `width` / `height` (acde-dom `dom/canvas/element.ts` `HTMLCanvasElement`) 是解析好的数, 在 `[ATTRIBUTE_CHANGED]` 里清掉、下次读时才向原生 `getAttribute`:
+  2D 上下文每个绘制调用 (`#check`, 包括 `lineTo`、`moveTo`) 都读这两个属性看位图有没有变大小, 以前每次两回原生调用 (约 0.4 µs 一回),
+  画路径多的页面 (选区的蚂蚁线、套索的活线) 页面线程忙的时间里有 5–9 % 花在这里. 属性的所有写法 (`setAttribute`、属性赋值、`Attr.value`、
+  `toggleAttribute`、`removeAttribute`) 都经 `dom/element.ts` 的 `setAttribute` / `setAttributeExact`, 它们都调 `[ATTRIBUTE_CHANGED]`;
+  只有带命名空间的写法不调, 而 `width` / `height` 属性在空命名空间.
 - `createImageBitmap` / `ImageBitmap` (acde-dom `dom/bitmap.ts`): 把 `<img>`、`Blob`、`ImageData`、canvas、`OffscreenCanvas`、`ImageBitmap` 画进一个
   `OffscreenCanvas`, 支持裁剪矩形、`resizeWidth` / `resizeHeight`、`imageOrientation: 'flipY'`、`premultiplyAlpha` (WebGL 上传时按它, 不看
   `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源报 `NotSupportedError`. 2D `drawImage` 和 WebGPU 外部拷贝收它.
