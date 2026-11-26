@@ -82,6 +82,8 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   默认配置的 `commandline` (`settings.json`, 商店版、预览版、非打包版三处)、PATH 上的 `pwsh.exe`、Windows PowerShell、`%ComSpec%`; 子进程不继承
   任何句柄, 整棵进程树放进一个关句柄即结束的作业对象: 关终端时先关伪控制台 (shell 收到 `CTRL_CLOSE_EVENT`), 3 秒后还在就结束整个作业, 会话
   线程退出时作业句柄关闭, 后台留下的进程一并结束; 没有 `cwd` 事件, `exit` 的 `signal` 总是 null.
+  终端归打开它的页面: 绑定 (src/host `terminal.rs`) 在页面线程局部的 `State` 里记着这个页面开过、还没关的终端, 页面线程结束 (关窗、重载、崩溃) 时
+  `State` 析构, 逐个 `close`; 页面结束后才回来的 `open` 当场关掉, 回 410 `gone`. 页面自己不必在关窗前收尾 (关窗时页面直接结束, 来不及跑清理).
   终端的实现可由前端提供 (用户定, 伪终端挪到 acdes): 库里的接缝是 `acde::terminal` 的 trait `TerminalHost` (`open` / `input` /
   `resize` / `close` / `listen` / `shells` / `limits` / `close_all`), 类型都是强类型: `open` 回终端编号, `resize` 回实际的 `(cols, rows)`, `shells`
   回 `Shell {path, name, login}`, `limits` 回 `Limits {max, open}`, 事件是枚举 `TerminalEvent` (`Output` / `Cwd` / `Exit` / `Foreground`), 由绑定
