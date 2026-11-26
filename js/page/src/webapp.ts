@@ -70,7 +70,7 @@ export class WebAppPage {
     const title = document.querySelector('title')
     if (!title) return
     observer.observe(title, { childList: true })
-    for (const node of title.childNodes) if (node.nodeType === 3) observer.observe(node, { characterData: true })
+    for (let node = title.firstChild; node; node = node.nextSibling) if (node.nodeType === 3) observer.observe(node, { characterData: true })
   }
 
   #syncTitle(): void {
