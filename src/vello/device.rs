@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::gpu::DeviceRequest;
 use crate::gpu::Dmabuf;
+use crate::gpu::egl::{DRM_FORMAT_ABGR8888, Egl};
 
 use ash::vk;
 use wgpu::hal::vulkan::Api as Vk;
@@ -18,7 +19,10 @@ const SEMAPHORES: usize = 8;
 const WAITS: usize = 64;
 
 #[derive(Clone, Copy)]
-pub struct Fence(vk::Semaphore);
+pub enum Fence {
+    Vulkan(vk::Semaphore),
+    Gles,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -46,6 +50,7 @@ pub struct Device {
     downlevel: wgpu::DownlevelCapabilities,
     vello: Result<(), String>,
     signals: Signals,
+    egl: Result<Egl, String>,
 }
 
 pub struct Signals {
@@ -120,14 +125,32 @@ impl Device {
             flag("INDIRECT_EXECUTION", wgpu::DownlevelFlags::INDIRECT_EXECUTION),
             vello,
         ]
+        .into_iter()
+        .chain(self.egl_described())
+        .collect::<Vec<_>>()
         .join(", ")
+    }
+
+    fn egl_described(&self) -> Option<String> {
+        (self.backend == Backend::Gles).then(|| match &self.egl {
+            Ok(egl) => format!("egl=dma-buf import (storage {}), fences {}", egl.storage(), egl.fences()),
+            Err(e) => format!("egl=no ({e})"),
+        })
+    }
+
+    pub fn draws_pages(&self) -> bool {
+        self.fits_vello() && (self.backend == Backend::Vulkan || self.egl.as_ref().is_ok_and(Egl::storage))
     }
 
     fn assemble(adapter: &wgpu::Adapter, (device, queue, tier): Opened, backend: Backend, vello: Result<(), String>) -> Self {
         let downlevel = adapter.get_downlevel_capabilities();
         let signals = Signals::new(&device, &queue);
+        let egl = match backend {
+            Backend::Gles => Egl::new(&device),
+            Backend::Vulkan => Err("a Vulkan device".into()),
+        };
         super::pipelines::open(&device, &adapter.get_info());
-        Self { device, queue, info: adapter.get_info(), backend, tier, downlevel, vello, signals }
+        Self { device, queue, info: adapter.get_info(), backend, tier, downlevel, vello, signals, egl }
     }
 
     fn adapters(backend: Backend) -> Vec<wgpu::Adapter> {
@@ -269,18 +292,41 @@ impl Device {
     }
 
     pub fn wait_for(&mut self, sync_file: OwnedFd) -> Result<(), OwnedFd> {
-        self.signals.wait_for(sync_file)
+        match &self.egl {
+            Ok(egl) => egl.wait(sync_file),
+            Err(_) => self.signals.wait_for(sync_file),
+        }
     }
 
     pub fn arm(&mut self) -> Option<Fence> {
-        self.signals.arm()
+        match &self.egl {
+            Ok(egl) => egl.fences().then_some(Fence::Gles),
+            Err(_) => self.signals.arm(),
+        }
     }
 
     pub fn sync_file(&self, fence: Fence) -> Option<OwnedFd> {
-        self.signals.sync_file(fence)
+        match fence {
+            Fence::Gles => self.egl.as_ref().ok()?.signal(),
+            Fence::Vulkan(_) => self.signals.sync_file(fence),
+        }
     }
 
-    pub fn import(&self, dmabuf: Dmabuf<'_>, (width, height): (u32, u32)) -> Result<wgpu::Texture, String> {
+    const CANVAS: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
+        .union(wgpu::TextureUsages::TEXTURE_BINDING)
+        .union(wgpu::TextureUsages::COPY_DST)
+        .union(wgpu::TextureUsages::COPY_SRC)
+        .union(wgpu::TextureUsages::RENDER_ATTACHMENT);
+
+    pub fn import(&self, dmabuf: Dmabuf<'_>, size: (u32, u32)) -> Result<wgpu::Texture, String> {
+        match (self.backend, &self.egl) {
+            (Backend::Vulkan, _) => self.import_vulkan(dmabuf, size),
+            (Backend::Gles, Ok(egl)) => egl.import(dmabuf, DRM_FORMAT_ABGR8888, size, Self::CANVAS),
+            (Backend::Gles, Err(e)) => Err(format!("no dma-buf import on this OpenGL ES device: {e}")),
+        }
+    }
+
+    fn import_vulkan(&self, dmabuf: Dmabuf<'_>, (width, height): (u32, u32)) -> Result<wgpu::Texture, String> {
         unsafe {
             let hal_device = self.device.as_hal::<Vk>().ok_or("not a Vulkan device")?;
             let raw = hal_device.raw_device();
@@ -369,11 +415,7 @@ impl Device {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba8Unorm,
-                    usage: wgpu::TextureUsages::STORAGE_BINDING
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_DST
-                        | wgpu::TextureUsages::COPY_SRC
-                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    usage: Self::CANVAS,
                     view_formats: &[],
                 },
                 wgpu::TextureUses::UNINITIALIZED,
@@ -594,10 +636,11 @@ impl Signals {
         let queue = unsafe { self.queue.as_hal::<Vk>() }?;
         queue.add_signal_semaphore(semaphore, None);
         self.next = (self.next + 1) % self.semaphores.len();
-        Some(Fence(semaphore))
+        Some(Fence::Vulkan(semaphore))
     }
 
-    pub fn sync_file(&self, Fence(semaphore): Fence) -> Option<OwnedFd> {
+    pub fn sync_file(&self, fence: Fence) -> Option<OwnedFd> {
+        let Fence::Vulkan(semaphore) = fence else { return None };
         let fd = unsafe {
             let hal_device = self.device.as_hal::<Vk>()?;
             let ext = ash::khr::external_semaphore_fd::Device::new(hal_device.shared_instance().raw_instance(), hal_device.raw_device());

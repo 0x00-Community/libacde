@@ -135,6 +135,10 @@ impl Egl {
         self.fences.is_some()
     }
 
+    pub fn storage(&self) -> bool {
+        self.target_storage.is_some()
+    }
+
     fn display(&self) -> Display {
         self.display as Display
     }
