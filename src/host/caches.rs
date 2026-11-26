@@ -5,7 +5,7 @@ use crate::storage::Lease;
 use crate::storage::caches::{Entry, Headers, Operation, Query};
 
 use crate::host::binding::{Error, ErrorKind, Executor, Input, Later, Value};
-use crate::host::{bind, offload};
+use crate::host::offload;
 
 thread_local! {
     static LEASE: RefCell<Option<Lease>> = const { RefCell::new(None) };
@@ -20,13 +20,6 @@ fn queue() -> Result<Arc<dyn Executor>, Error> {
     let queue = Arc::new(queue);
     QUEUE.with(|q| *q.borrow_mut() = Some(queue.clone()));
     Ok(queue)
-}
-
-pub fn install(scope: &mut v8::PinScope, storage: v8::Local<v8::Object>, lease: Lease) {
-    adopt(lease);
-    let caches = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, caches, CACHES);
-    bind::set(scope, storage, "caches", caches.into());
 }
 
 pub(crate) fn adopt(lease: Lease) {

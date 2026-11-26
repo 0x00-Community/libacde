@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 
-use crate::host::bind;
-use crate::host::binding::{Callback, Error, ErrorKind, Later, Value};
+use crate::host::binding::{Callback, Error, ErrorKind, Later, Slab, Value};
 #[cfg(target_os = "linux")]
 use crate::host::binding::{Post, Runner};
 
@@ -12,17 +11,11 @@ struct State {
     #[cfg(target_os = "linux")]
     idle: Option<Callback>,
     #[cfg(target_os = "linux")]
-    locks: bind::Slab<crate::runtime::WakeLock>,
+    locks: Slab<crate::runtime::WakeLock>,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
-    let device = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, device, DEVICE);
-    bind::set(scope, natives, "device", device.into());
 }
 
 pub fn clear() {

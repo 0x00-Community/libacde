@@ -5,7 +5,6 @@ use serde_json::{Value as Json, json};
 
 use crate::terminal::{OpenOptions, Refusal, TerminalEvent, TerminalHost};
 
-use crate::host::bind;
 use crate::host::binding::{Args, Error, ErrorKind, Executor, Later, Value};
 use crate::host::offload::Queue;
 
@@ -20,13 +19,6 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, terminals: Arc<dyn TerminalHost>) {
-    adopt(terminals);
-    let terminal = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, terminal, TERMINAL);
-    bind::set(scope, natives, "terminal", terminal.into());
 }
 
 pub(crate) fn adopt(terminals: Arc<dyn TerminalHost>) {

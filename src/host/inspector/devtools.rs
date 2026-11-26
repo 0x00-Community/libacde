@@ -13,6 +13,23 @@ const DOCUMENT_UPDATED: &str = r#"{"method":"DOM.documentUpdated","params":{}}"#
 const REPLAYED: &str = r#"{"id":-"#;
 const FRAME_TREE: &str = r#"{"id":-1,"#;
 
+const DOMAINS: [&str; 5] = ["Page", "DOM", "CSS", "Overlay", "Network"];
+pub(super) const QUEUED: usize = 1000;
+
+pub(super) fn routed(message: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else { return false };
+    value["method"].as_str().and_then(|method| method.split_once('.')).is_some_and(|(domain, _)| DOMAINS.contains(&domain))
+}
+
+pub(super) fn reloading(message: &str) -> String {
+    let value = serde_json::from_str::<serde_json::Value>(message).unwrap_or_default();
+    let mut answer = serde_json::json!({"id": value["id"], "error": {"code": -32000, "message": "page is reloading"}});
+    if let Some(session) = value.get("sessionId") {
+        answer["sessionId"] = session.clone();
+    }
+    answer.to_string()
+}
+
 trait Peer: Clone + Send + Sync + 'static {
     fn id(&self) -> u64;
     fn target(&self) -> Option<&str>;
@@ -108,7 +125,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn post(remote: &Remote, session: u32, message: String) {
-    match super::page::routed(&message) {
+    match routed(&message) {
         true => remote.page(session, message),
         false => remote.send(session, message),
     }
@@ -231,8 +248,8 @@ impl<P: Peer> Pages<P> {
         }
         let mut waiting = locked(&self.waiting);
         let Some(waiting) = waiting.get_mut(&peer.id()) else { return false };
-        if waiting.queue.len() >= super::page::QUEUED {
-            peer.send(&super::page::reloading(message));
+        if waiting.queue.len() >= QUEUED {
+            peer.send(&reloading(message));
             return true;
         }
         waiting.enabled.note(&parsed);
@@ -289,7 +306,7 @@ pub fn closed(web: &str) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "engine-v8"))]
 mod tests {
     use super::*;
     use crate::host::rt;
@@ -475,12 +492,12 @@ mod tests {
         reloads.0.store(true, Ordering::SeqCst);
         assert!(pages.closed("alpha#1"));
         assert!(pages.message(&fake, r#"{"id":1,"method":"Runtime.enable"}"#));
-        for id in 2..=super::super::page::QUEUED as i64 + 1 {
+        for id in 2..=super::QUEUED as i64 + 1 {
             assert!(pages.message(&fake, &format!(r#"{{"id":{id},"method":"Runtime.evaluate","params":{{"expression":"1"}}}}"#)));
         }
         let over = values(&fake).into_iter().filter(|m| m["error"]["message"] == "page is reloading").collect::<Vec<_>>();
         assert_eq!(over.len(), 1, "one past the cap is refused");
-        assert_eq!(over[0]["id"], super::super::page::QUEUED as i64 + 1);
+        assert_eq!(over[0]["id"], super::QUEUED as i64 + 1);
         pages.expire(Instant::now());
         assert!(!fake.closed.load(Ordering::SeqCst), "still within the wait");
         pages.expire(Instant::now() + RELOAD_WAIT * 2);

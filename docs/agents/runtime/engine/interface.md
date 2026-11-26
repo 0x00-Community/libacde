@@ -71,21 +71,20 @@
 
 ## 引擎适配
 
-- V8 (`src/host/binding/v8.rs`): `install(scope, object, table)` 给每一项建一个函数, 函数的 data 是「表号 << 16 | 下标」, 一个公共的回调按它找到原生函数.
+- V8 (`src/host/binding/v8.rs`, 特性 `engine-v8`): `install(scope, object, table)` 给每一项建一个函数, 函数的 data 是「表号 << 16 | 下标」, 一个公共的回调按它找到原生函数; `add(scope, target, name, table)` 建对象装表并挂到 `target` 上.
   `set_result` 把结果交回: `Later` 走 `crate::host::offload` (每次一条线程, 照旧), 其余经 `to_v8` 转换; 错误按种类抛出. `error_value` 造错误对象.
 - j8 (`src/host/j8web/dom.rs`): 一个公共的原生函数 `dispatch`, 按表项 `bind` 出带「表号 << 16 | 下标」的函数, 用普通赋值装上 (所以方法可枚举,
   和 V8 一致). `Later` 用 `Glue::spawn` 加一条线程跑闭包; `callback` 经页面的任务队列 (见 [j8.md](j8.md)「任务队列」).
-- DOM 没有引擎专有的原生函数. 引擎专有的只有建文档时交给 `open_document` 的唤醒回调 (往本引擎的事件循环投任务, 请求出帧; V8 是 `dom::frame_waker`, j8 是 `tasks.rs` 的 `frame_waker`). 外链资源的加载是共用表 `LOADER` (`src/host/dom`):
+- DOM 没有引擎专有的原生函数. 引擎专有的只有建文档时交给 `open_document` 的唤醒回调 (往本引擎的事件循环投任务, 请求出帧; V8 是 `dom/v8.rs` 的 `frame_waker`, j8 是 `tasks.rs` 的 `frame_waker`). 外链资源的加载是共用表 `LOADER` (`src/host/dom`):
   `setLoader` 存一个 `Callback`, 文档的 `Loader` (`dom::loader()`, 两个引擎建文档时都用它) 在渲染线程上经它的 `call_with` 回到页面线程登记这次加载并调页面的加载函数, 页面取完调 `loaded`.
 - Node-API 不经这层接口: V8 上是 `src/napi`, j8 上是 j8napi, 见 [j8.md](j8.md)「Node-API」.
 
 ## 迁一个模块
 
 1. 把模块的 V8 回调改写成一张 `natives!` 表: 参数用 `args.*`, 返回 `Value` 或能转成 `Value` 的类型; 异步的返回 `Later`; 收回调的用 `args.callback`.
-2. 模块的 `install` 里用 `crate::host::binding::v8::install(scope, object, TABLE)` 装表, 原来存 `v8::Global` 的登记表去掉.
-   模块自己的状态 (授予的对象、线程局部的 `STATE`) 放进一个引擎无关的 `adopt(...)`, V8 的 `install` 先 `adopt` 再装表 (样板: `display.rs`).
-   在 `src/host/j8web/grants.rs` 的 `install` 里加一段: 授予了就 `adopt` 并 `add(a, natives, "名字", TABLE)`, 名字和 V8 的 `natives.<名字>` 相同;
-   模块的 `clear()` 加进同一文件的 `clear`.
+2. 模块只留表和一个引擎无关的 `adopt(...)` (授予的对象、线程局部的 `STATE`), 原来存 `v8::Global` 的登记表去掉 (样板: `display.rs`).
+   两个引擎各加一段装它: V8 在 `src/host/web/v8.rs` 的 `Grants::install` 里 `adopt` 后 `add(scope, natives, "名字", TABLE)`;
+   j8 在 `src/host/j8web/grants.rs` 的 `install` 里 `adopt` 后 `add(a, natives, "名字", TABLE)`, 名字相同; 模块的 `clear()` 加进 j8 那边的 `clear`.
 3. 行为不变: 错误的种类和消息、`null` 和 undefined、返回的类型数组种类、对象字段的顺序都照原样. 对照原来的回调逐条核对.
 4. 每个模块一个提交. 模块之间不共享文件, 可以并行.
 

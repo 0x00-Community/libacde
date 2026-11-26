@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use crate::host::bind;
+use crate::host::binding::Slab;
 use crate::host::surface::{Event, Surface};
 
 #[cfg(target_os = "linux")]
@@ -21,25 +21,14 @@ struct State {
     armed: Arc<AtomicBool>,
     wake: Arc<Mutex<surface::Wake>>,
     #[cfg(target_os = "linux")]
-    imes: bind::Slab<crate::runtime::Ime>,
+    imes: Slab<crate::runtime::Ime>,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
-    let surface = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, surface, SURFACE);
-    bind::set(scope, natives, "surface", surface.into());
-    #[cfg(target_os = "linux")]
-    {
-        let ime = v8::Object::new(scope);
-        crate::host::binding::v8::install(scope, ime, IME);
-        bind::set(scope, natives, "ime", ime.into());
-    }
-}
-
+#[cfg(feature = "engine-v8")]
 pub fn release_surface() {
     let surface = STATE.with(|s| s.borrow_mut().surface.take());
     drop(surface);

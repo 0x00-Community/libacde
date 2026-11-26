@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event};
 
-use crate::host::bind;
-use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Value};
+use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Slab, Value};
 
 const NAME: &str = "acde.backend";
 
@@ -19,7 +18,7 @@ struct State {
     sockets: Option<PathBuf>,
     app: Option<String>,
     client: Option<FetchClient>,
-    open: bind::Slab<Open>,
+    open: Slab<Open>,
 }
 
 thread_local! {
@@ -51,13 +50,6 @@ pub fn config() -> Config {
         let s = s.borrow();
         Config { sockets: s.sockets.clone(), app: s.app.clone() }
     })
-}
-
-pub fn install_config(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, config: Config) {
-    adopt(config);
-    let backend = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, backend, BACKEND);
-    bind::set(scope, natives, "backend", backend.into());
 }
 
 pub(crate) fn adopt(Config { sockets, app }: Config) {

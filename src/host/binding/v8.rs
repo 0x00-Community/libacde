@@ -1,7 +1,7 @@
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 
-use super::{Args, Buffer, Callback, DEPTH, Delivery, Done, Error, ErrorKind, Hold, Input, Later, Native, Post, Runner, Store, Table, Value, View};
+use super::{Args, Buffer, Callback, DEPTH, Delivery, Done, Error, ErrorKind, Hold, Input, Later, Native, Post, Runner, Slab, Store, Table, Value, View};
 
 struct V8Args<'a, 's, 'i> {
     scope: &'a mut v8::PinScope<'s, 'i>,
@@ -144,7 +144,7 @@ impl Args for V8Args<'_, '_, '_> {
 }
 
 thread_local! {
-    static CALLBACKS: std::cell::RefCell<bind::Slab<v8::Global<v8::Function>>> = std::cell::RefCell::default();
+    static CALLBACKS: std::cell::RefCell<Slab<v8::Global<v8::Function>>> = std::cell::RefCell::default();
 }
 
 pub(crate) fn clear() {
@@ -374,6 +374,13 @@ pub(crate) fn install(scope: &mut v8::PinScope, target: v8::Local<v8::Object>, t
         let data = v8::Integer::new_from_unsigned(scope, (id << 16) | index as u32);
         bind::method_with(scope, target, name, call, Some(data.into()));
     }
+}
+
+pub(crate) fn add<'s>(scope: &mut v8::PinScope<'s, '_>, target: v8::Local<'s, v8::Object>, name: &str, table: &'static Table) -> v8::Local<'s, v8::Object> {
+    let object = v8::Object::new(scope);
+    install(scope, object, table);
+    bind::set(scope, target, name, object.into());
+    object
 }
 
 pub(crate) fn post_here() -> Post {

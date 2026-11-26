@@ -4,8 +4,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::runtime::{FsCall, FsError, FsReply, Workspace};
 
-use crate::host::bind;
-use crate::host::binding::{Args, Error, ErrorKind, Executor, Later, Value};
+use crate::host::binding::{Args, Error, ErrorKind, Executor, Later, Slab, Value};
 use crate::host::offload;
 
 const READERS: usize = 4;
@@ -17,7 +16,7 @@ struct Changes {
 }
 
 #[cfg(target_os = "linux")]
-type Watches = Arc<std::sync::Mutex<bind::Slab<Option<crate::runtime::fs::watch::Watch>>>>;
+type Watches = Arc<std::sync::Mutex<Slab<Option<crate::runtime::fs::watch::Watch>>>>;
 
 thread_local! {
     static WORKSPACE: RefCell<Option<Workspace>> = const { RefCell::new(None) };
@@ -29,13 +28,6 @@ thread_local! {
 fn readers() -> Arc<offload::Pool> {
     static POOL: OnceLock<Arc<offload::Pool>> = OnceLock::new();
     POOL.get_or_init(|| Arc::new(offload::Pool::new("acde-fs", READERS))).clone()
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, workspace: Workspace) {
-    adopt(workspace);
-    let fs = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, fs, FS);
-    bind::set(scope, natives, "fs", fs.into());
 }
 
 pub(crate) fn adopt(workspace: Workspace) {
@@ -139,7 +131,7 @@ crate::host::binding::natives! { pub(crate) FS:
 }
 
 #[cfg(target_os = "linux")]
-fn watching(watches: &std::sync::Weak<std::sync::Mutex<bind::Slab<Option<crate::runtime::fs::watch::Watch>>>>, id: u32) -> bool {
+fn watching(watches: &std::sync::Weak<std::sync::Mutex<Slab<Option<crate::runtime::fs::watch::Watch>>>>, id: u32) -> bool {
     watches.upgrade().is_some_and(|w| w.lock().is_ok_and(|w| w.get(&id).is_some()))
 }
 

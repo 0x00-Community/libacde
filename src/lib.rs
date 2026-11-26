@@ -1,10 +1,14 @@
 extern crate alloc;
 
+#[cfg(all(feature = "engine-v8", feature = "engine-j8"))]
+compile_error!("libacde runs one engine: enable engine-j8 (the default here) or engine-v8, not both");
+#[cfg(not(any(feature = "engine-v8", feature = "engine-j8")))]
+compile_error!("libacde needs an engine: enable engine-j8 (the default here) or engine-v8");
+
 mod ffi;
 pub mod gpu;
-pub mod icons;
-#[cfg_attr(feature = "engine-j8", allow(dead_code))]
 mod host;
+pub mod icons;
 pub mod log;
 pub mod media;
 #[cfg(target_os = "macos")]
@@ -20,4 +24,5 @@ pub mod webgl;
 
 pub use ffi::*;
 pub use host::*;
+#[cfg(feature = "engine-v8")]
 pub use v8;

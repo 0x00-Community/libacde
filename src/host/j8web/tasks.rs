@@ -10,7 +10,7 @@ use std::time::Duration;
 use j8::Glue;
 use j8::frame::{AsyncJob, Error as JsError, JsObject, Scope, ScopeGlobal, Settle, Value as JsValue, ValueBrand};
 
-use crate::host::binding::{After, Callback, Delivery, Hold, Post};
+use crate::host::binding::{After, Callback, Delivery, Hold, Post, Slab};
 
 #[derive(Default)]
 struct Queue {
@@ -64,7 +64,7 @@ impl Shared {
 
 thread_local! {
     static SHARED: RefCell<Option<Arc<Shared>>> = const { RefCell::new(None) };
-    static FUNCTIONS: RefCell<crate::host::bind::Slab<ScopeGlobal<'static, ValueBrand>>> = RefCell::default();
+    static FUNCTIONS: RefCell<Slab<ScopeGlobal<'static, ValueBrand>>> = RefCell::default();
     static AFTER: RefCell<Vec<After>> = RefCell::default();
     static REJECTED: RefCell<Vec<[ScopeGlobal<'static, ValueBrand>; 2]>> = RefCell::default();
 }

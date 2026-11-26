@@ -5,10 +5,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::super::devtools::{QUEUED, reloading};
 use super::{STATE, Sink};
 use crate::host::{bind, rt};
-
-pub(super) const DOMAINS: [&str; 5] = ["Page", "DOM", "CSS", "Overlay", "Network"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Rewritten {
@@ -21,7 +20,6 @@ pub(super) type Resolving = Arc<Mutex<HashMap<String, (Rewritten, Option<Value>)
 const NODE_LOOKUP: &str = "acde.devtools.node";
 const HIGHLIGHT: &str = "acde.devtools.highlight";
 const HANDLER_WAIT: Duration = Duration::from_secs(2);
-pub(super) const QUEUED: usize = 1000;
 
 #[derive(Default)]
 pub(super) struct PageSide {
@@ -153,11 +151,6 @@ pub(super) fn resolved(pending: &Resolving, text: String) -> String {
     answer.to_string()
 }
 
-pub(super) fn routed(message: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else { return false };
-    value["method"].as_str().and_then(|method| method.split_once('.')).is_some_and(|(domain, _)| DOMAINS.contains(&domain))
-}
-
 pub(super) fn message(scope: &mut v8::PinScope, id: u32, message: &str) {
     let found = STATE.with(|s| s.borrow().as_ref().map(|s| (s.page.handler.borrow().clone(), s.page.sinks.borrow().get(&id).cloned())));
     let Some((handler, Some(sink))) = found else { return };
@@ -201,15 +194,6 @@ fn wait(id: u32, message: &str, sink: &Sink) {
         Wait::Queued(Some(left)) => rt::current().delay(left, |_: &mut v8::PinScope| unanswered()),
         Wait::Queued(None) => {}
     }
-}
-
-pub(super) fn reloading(message: &str) -> String {
-    let value = serde_json::from_str::<serde_json::Value>(message).unwrap_or_default();
-    let mut answer = serde_json::json!({"id": value["id"], "error": {"code": -32000, "message": "page is reloading"}});
-    if let Some(session) = value.get("sessionId") {
-        answer["sessionId"] = session.clone();
-    }
-    answer.to_string()
 }
 
 fn unanswered() {

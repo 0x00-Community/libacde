@@ -331,13 +331,6 @@ fn id(id: Id) -> Out {
     Ok(Value::from(id))
 }
 
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
-    let gpu = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, gpu, GPU);
-    crate::host::binding::v8::install(scope, gpu, CANVAS);
-    crate::host::bind::set(scope, natives, "gpu", gpu.into());
-}
-
 pub fn clear() {
     let state = STATE.with(|s| std::mem::take(&mut *s.borrow_mut()));
     if let (Some(Some(gpu)), Some(listener)) = (&state.gpu, state.lost_listener) {

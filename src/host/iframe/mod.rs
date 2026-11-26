@@ -1,12 +1,11 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use crate::host::bind::Slab;
-use crate::host::binding::{Args, Error, ErrorKind, Value};
+use crate::host::binding::{Args, Error, ErrorKind, Slab, Value};
 use crate::model::{Event, Inbox};
 
 #[cfg_attr(feature = "engine-j8", path = "j8.rs")]
-#[cfg_attr(not(feature = "engine-j8"), path = "v8.rs")]
+#[cfg_attr(feature = "engine-v8", path = "v8.rs")]
 mod engine;
 mod link;
 mod window;
