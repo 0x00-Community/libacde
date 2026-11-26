@@ -1,4 +1,4 @@
-import type { AppBackend, AppLifecycle, AppManifest as AppEntry, Capabilities, PackageManifest, WindowMaterial } from '../acde-api/src/index'
+import type { AppBackend, AppLifecycle, AppManifest as AppEntry, Capabilities, DesktopBackend, PackageManifest, WindowMaterial } from '../acde-api/src/index'
 import { API_LEVEL, MIN_API_LEVEL } from './level.ts'
 import { FS_ROOTS, SHARED_PLACES } from './places.ts'
 import { actions as appActions } from './actions.ts'
@@ -165,12 +165,20 @@ export class Manifest {
     return grants
   }
 
-  static desktopBackend(raw: unknown): { unit: string } | null | string {
+  static readonly #BACKEND = 'backend is {unit, program?}: unit the systemd unit template the backend runs as, ending in @ (such as "acdes-session-agent@")'
+  static readonly #PROGRAM = 'backend.program is {entry, args?}: entry the module Bun runs as the backend where there is no systemd, a path inside the package (such as dist/backend/main.js), args a list of strings'
+
+  static desktopBackend(raw: unknown): DesktopBackend | null | string {
     if (raw === undefined) return null
-    const unit = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as { unit?: unknown }).unit : undefined
-    if (typeof unit !== 'string' || unit.length < 2 || !unit.endsWith('@') || unit.includes('/'))
-      return 'backend is {unit}, the systemd unit template the backend runs as, ending in @ (such as "acdes-session-agent@")'
-    return { unit }
+    const fields = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as { unit?: unknown; program?: unknown }) : {}
+    const { unit, program } = fields
+    if (typeof unit !== 'string' || unit.length < 2 || !unit.endsWith('@') || unit.includes('/')) return Manifest.#BACKEND
+    if (program === undefined) return { unit }
+    const given = typeof program === 'object' && program !== null && !Array.isArray(program) ? (program as { entry?: unknown; args?: unknown }) : {}
+    const { entry, args = [] } = given
+    if (!Manifest.packagePath(entry)) return Manifest.#PROGRAM
+    if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string' || arg.includes('\0'))) return Manifest.#PROGRAM
+    return { unit, program: { entry, args: [...(args as string[])] } }
   }
 
   static configServices(raw: unknown): ConfiguredService[] | string {
@@ -353,6 +361,7 @@ export class Manifest {
       }
       const backend = Manifest.desktopBackend(desktop?.backend)
       if (typeof backend === 'string') errors.push(`${at}: ${backend}`)
+      else if (backend?.program && isFile && !isFile(backend.program.entry)) errors.push(`${at}: no backend.program.entry ${backend.program.entry}`)
       const grants = Manifest.desktopServices(desktop?.services)
       if (typeof grants === 'string') errors.push(`${at}: ${grants}`)
       for (const grant of Array.isArray(grants) ? grants : []) {

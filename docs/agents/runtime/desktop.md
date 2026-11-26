@@ -23,7 +23,7 @@
 | `entry` | 是 | 桌面页: 包里的 HTML (相对路径, 不以 `/` 起头, 不含 `..`) |
 | `lock` | 否 | 锁屏页, 写法同 `entry`; 不写时运行时用自带的锁屏页 (见「锁屏页」) |
 | `services` | 否 | 随桌面起停的后台服务名; 写成 `{name, modules, backend}` 时另给这个服务列出它能 `ctx.import` 的外壳模块, `backend` 是它连桌面后台时的角色名 (有了才有 `ctx.backend`) |
-| `backend` | 否 | 桌面后台: `{unit}`, 后台进程的 systemd 系统单元模板名, 以 `@` 结尾、不含 `/` (如 `"acdes-session-agent@"`); 管家按 `<unit><UID>.service` 的主进程认它, 只认系统包 |
+| `backend` | 否 | 桌面后台: `{unit, program?}`. `unit` 必填, 后台进程的 systemd 系统单元模板名, 以 `@` 结尾、不含 `/` (如 `"acdes-session-agent@"`); 管家按 `<unit><UID>.service` 的主进程认它, 只认系统包. `program` 是没有 acdes 的宿主 (`acdev dev` 在 macOS 上, 或没装 acdes 的 Linux; Windows 还没做) 怎么起它: `{entry, args?}`, `entry` 是包里的模块 (相对路径, 不含 `..`, 实际路径也不出包; 如 `dist/backend/main.js`), 本地会话用 PATH 上的 Bun 跑它, 管家通道走它的标准输入输出 (见 [layout.md](layout.md)「本地会话」的「桌面后台」); acdes 只读 `unit` |
 | `heapMb` | 否 | 桌面页的 JS 堆 (MB). acdes 会话里不写或低于 32 时取 1024 (acdes 管家 `registry.rs` `DESKTOP_HEAP_MB`); acdev 的宿主窗口 (`acdev dev`、单应用) 不写时取启动器的 256 (`js/launcher/src/main.ts` `HEAP_MB`), 写多少用多少 |
 
 同一个包里还要有 `apiLevel` (和运行时的契约级别相同, 否则整个包不加载), 可以有 `apps` (和桌面同包的应用是**系统应用**, 可以声明外壳模块; 不带桌面的包里应用全是 `SYSTEM_APPS` (`manifest/index.ts`, 现在只有社区商店 `community-store`, 同 acdes 的 `registry.rs`) 时也是, acdes 另要求这个包归 root)、

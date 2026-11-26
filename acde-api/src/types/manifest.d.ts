@@ -23,7 +23,17 @@ export interface DesktopManifest {
 }
 
 export interface DesktopBackend {
+  /** the systemd unit template (ending in `@`) acdes starts the backend as */
   readonly unit: string
+  /** on hosts without acdes (acdev dev on macOS, or Linux without acdes; not on Windows yet): the module Bun runs as the backend, its channel to the
+   * session on stdin / stdout */
+  readonly program?: DesktopBackendProgram
+}
+
+export interface DesktopBackendProgram {
+  /** a path inside the package, such as `dist/backend/main.js` */
+  readonly entry: string
+  readonly args?: readonly string[]
 }
 
 export interface DesktopService {
