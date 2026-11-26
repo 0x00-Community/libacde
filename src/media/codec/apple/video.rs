@@ -3,8 +3,7 @@ use std::ptr::{NonNull, null, null_mut};
 use std::sync::Mutex;
 
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2_core_foundation::{CFDictionary, CFRetained};
+use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
     CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMSampleTimingInfo, CMTime, CMVideoFormatDescription, CMVideoFormatDescriptionCreate,
     CMVideoFormatDescriptionCreateFromH264ParameterSets, CMVideoFormatDescriptionCreateFromHEVCParameterSets, kCMBlockBufferAssureMemoryNowFlag,
@@ -14,34 +13,27 @@ use objc2_core_video::{
     CVImageBuffer, CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
-use objc2_foundation::{NSData, NSDictionary, NSString};
 use objc2_video_toolbox::{
     VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord, VTDecompressionSession, VTIsHardwareDecodeSupported,
     VTRegisterSupplementalVideoDecoderIfAvailable,
 };
 
-use super::bitstream::{self, Codec};
-use super::{Config, Input, Output, Picture, Session};
+use super::super::bitstream::{self, Codec};
+use super::super::{Config, Input, Output, Picture, Session};
+use super::{as_cf, data, micros, time};
 use crate::media::apple::{BGRA, number, settings};
 
-const MICROS: i32 = 1_000_000;
-
-fn time(micros: i64) -> CMTime {
-    unsafe { CMTime::new(micros, MICROS) }
+pub(super) fn decodes(codec: Codec, config: &Config) -> bool {
+    let Config::VideoDecoder { codec: name, description, coded } = config else { return false };
+    available(codec) && fits(codec, name, description, *coded)
 }
 
-fn micros(t: CMTime) -> Option<i64> {
-    (t.flags.0 & 1 != 0 && t.timescale > 0).then(|| (i128::from(t.value) * i128::from(MICROS) / i128::from(t.timescale)) as i64)
+pub(super) fn decoder(codec: Codec, config: &Config) -> Option<Box<dyn Session>> {
+    let Config::VideoDecoder { codec: name, description, coded } = config else { return None };
+    Some(Box::new(VideoDecoder::new(codec, name, description.clone(), *coded)))
 }
 
-pub(super) fn supported(codec: Codec, config: &Config) -> bool {
-    match config {
-        Config::VideoDecoder { codec: name, description, coded } => video_decodes(codec) && fits(codec, name, description, *coded),
-        _ => false,
-    }
-}
-
-fn video_decodes(codec: Codec) -> bool {
+fn available(codec: Codec) -> bool {
     match codec {
         Codec::H264 | Codec::Hevc => true,
         Codec::Vp9 => {
@@ -59,25 +51,6 @@ fn fits(codec: Codec, name: &str, description: &Option<Vec<u8>>, coded: Option<(
     }
     let mut trial = VideoDecoder::new(codec, name, description.clone(), coded);
     trial.format_for(&[]).and_then(|format| trial.session_for(&format)).is_ok()
-}
-
-pub(super) fn open(config: &Config) -> Result<Box<dyn Session>, String> {
-    let codec = bitstream::codec(config.codec()).ok_or_else(|| format!("{} is not a codec this system knows", config.codec()))?;
-    if !super::supported(config) {
-        return Err(format!("{} is not supported on this Mac", config.codec()));
-    }
-    match config {
-        Config::VideoDecoder { codec: name, description, coded } => Ok(Box::new(VideoDecoder::new(codec, name, description.clone(), *coded))),
-        _ => Err(format!("{} is not supported on this Mac", config.codec())),
-    }
-}
-
-fn as_cf(dict: &NSDictionary<NSString, AnyObject>) -> &CFDictionary {
-    unsafe { &*(dict as *const NSDictionary<NSString, AnyObject>).cast::<CFDictionary>() }
-}
-
-fn data(bytes: &[u8]) -> Retained<AnyObject> {
-    Retained::into_super(Retained::into_super(NSData::with_bytes(bytes)))
 }
 
 struct Decoded {
