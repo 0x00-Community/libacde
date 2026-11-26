@@ -1,5 +1,5 @@
 import { DOMException } from '../core/exception'
-import { illegal, KEY, tag } from '../core/host'
+import { illegal, KEY, report, tag } from '../core/host'
 import { canvasVersions } from '../dom/canvas/surface'
 import { VideoFrame } from '../dom/videoframe'
 import { MediaStream, MediaStreamTrack, sourceTracks, syntheticSource, type TrackSource } from './stream'
@@ -97,11 +97,14 @@ export function collectCanvasFrames(now: number): void {
     capture.last = now
     const listening = sourceTracks(capture.source).filter((track) => track.enabled && sinks.get(track)?.size)
     if (listening.length === 0 || !capture.canvas.width || !capture.canvas.height) continue
-    const frame = new VideoFrame(capture.canvas, { timestamp: Math.round(now * 1000) })
+    let frame: VideoFrame | null = null
     try {
+      frame = new VideoFrame(capture.canvas, { timestamp: Math.round(now * 1000) })
       for (const track of listening) for (const sink of [...sinks.get(track)!]) sink(frame)
+    } catch (error) {
+      report(error)
     } finally {
-      frame.close()
+      frame?.close()
     }
   }
 }

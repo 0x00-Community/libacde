@@ -8,6 +8,7 @@ import { VideoFrame } from '../../dom/videoframe'
 import { AudioData } from '../webcodecs/audio-data'
 import { AudioEncoder } from '../webcodecs/audio-encoder'
 import { EncodedAudioChunk, EncodedVideoChunk } from '../webcodecs/chunks'
+import { codecsNative } from '../webcodecs/codec'
 import { VideoEncoder } from '../webcodecs/video-encoder'
 import { canCapture, onVideoFrame } from '../canvas-capture'
 import { MediaStream, MediaStreamTrack, trackSource, watchStream, watchTrack } from '../stream'
@@ -58,6 +59,28 @@ function parse(type: string): Parsed | null {
     if (!(video || audio) || (container === 'audio/mp4' && video)) return null
   }
   return { container, codecs }
+}
+
+function encodable(config: object): boolean {
+  try {
+    return codecsNative().supported(config)
+  } catch {
+    return false
+  }
+}
+
+const VIDEO_PROBE = { kind: 'video-encoder', codec: 'avc1.42E01E', width: 640, height: 480 }
+const audioProbe = (codec: string) => ({ kind: 'audio-encoder', codec, sampleRate: AUDIO_RATE, numberOfChannels: AUDIO_CHANNELS })
+
+function recordable(parsed: Parsed): boolean {
+  const video = parsed.codecs.some((c) => c.startsWith('avc1')) || (parsed.container === 'video/mp4' && parsed.codecs.length === 0)
+  if (video && !encodable(VIDEO_PROBE)) return false
+  for (const codec of parsed.codecs) {
+    if (codec === 'opus' && !encodable(audioProbe('opus'))) return false
+    if (codec.startsWith('mp4a') && !encodable(audioProbe('mp4a.40.2'))) return false
+  }
+  if (parsed.codecs.length === 0 && parsed.container === 'audio/mp4') return encodable(audioProbe('mp4a.40.2'))
+  return true
 }
 
 function levelFor(width: number, height: number): number {
@@ -147,7 +170,8 @@ export class MediaRecorder extends EventTarget {
     if (!(stream instanceof MediaStream)) throw new TypeError("Failed to construct 'MediaRecorder': parameter 1 is not of type 'MediaStream'.")
     super()
     const mimeType = options?.mimeType === undefined ? '' : String(options.mimeType)
-    if (mimeType && !parse(mimeType)) throw new DOMException(`Failed to construct 'MediaRecorder': Unsupported mimeType: ${mimeType}`, 'NotSupportedError')
+    const parsed = mimeType ? parse(mimeType) : null
+    if (mimeType && !(parsed && recordable(parsed))) throw new DOMException(`Failed to construct 'MediaRecorder': Unsupported mimeType: ${mimeType}`, 'NotSupportedError')
     this.#stream = stream
     this.#mimeType = mimeType
     const total = options?.bitsPerSecond === undefined ? null : Number(options.bitsPerSecond)
@@ -183,7 +207,9 @@ export class MediaRecorder extends EventTarget {
 
   static isTypeSupported(type: string): boolean {
     const value = String(type)
-    return value === '' || parse(value) !== null
+    if (value === '') return true
+    const parsed = parse(value)
+    return parsed !== null && recordable(parsed)
   }
 
   start(timeslice?: number): void {
@@ -201,6 +227,9 @@ export class MediaRecorder extends EventTarget {
     if (parsed.container === 'audio/mp4' && video) throw new DOMException("Failed to execute 'start' on 'MediaRecorder': an audio/mp4 recording cannot hold a video track.", 'NotSupportedError')
     const audioCodec = parsed.codecs.includes('opus') ? 'opus' : 'mp4a.40.2'
     const codecs = [...(video ? ['avc1'] : []), ...(audio ? [audioCodec] : [])]
+    if (!recordable({ container: parsed.container, codecs })) {
+      throw new DOMException("Failed to execute 'start' on 'MediaRecorder': this system cannot encode these tracks.", 'NotSupportedError')
+    }
     const resolved = `${parsed.container};codecs=${codecs.join(',')}`
     this.#timeslice = timeslice === undefined ? 0 : Math.max(MIN_TIMESLICE_MS, Math.trunc(Number(timeslice)) || 0)
     this.#state = 'recording'

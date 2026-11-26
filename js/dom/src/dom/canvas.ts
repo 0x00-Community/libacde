@@ -740,7 +740,6 @@ class CanvasContexts {
       this.#writer = context
     }
     this.#dirty.add(context)
-    canvasVersions.bump(context.canvas)
   }
 
   #send(context: Context2d): void {
@@ -751,7 +750,10 @@ class CanvasContexts {
 
   flush(): void {
     if (this.#dirty.size === 0) return
-    for (const context of this.#dirty) if (hasCommands(context)) this.#send(context)
+    for (const context of this.#dirty) {
+      canvasVersions.bump(context.canvas)
+      if (hasCommands(context)) this.#send(context)
+    }
     this.#dirty.clear()
     this.#writer = null
   }
