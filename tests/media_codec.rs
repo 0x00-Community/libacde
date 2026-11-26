@@ -364,5 +364,11 @@ fn audio_decoders_answer_for_what_this_system_has() {
         }
         assert!(!supported(&Config::AudioDecoder { codec: "opus".into(), sample_rate: 48000, channels: 6, description: None }), "multichannel Opus");
         assert!(!supported(&config("mp4a.40.5")), "HE-AAC in ADTS (implicit SBR) is not supported");
+        for (rate, channels) in [(0, 2), (48000, 0), (48000, 1000), (u32::MAX, 2)] {
+            for codec in ["mp4a.40.2", "opus", "mp3"] {
+                let odd = Config::AudioDecoder { codec: codec.into(), sample_rate: rate, channels, description: None };
+                assert!(!supported(&odd), "{codec} at {rate} Hz with {channels} channels");
+            }
+        }
     }
 }

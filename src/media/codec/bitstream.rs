@@ -680,7 +680,8 @@ pub fn flac_info(description: &[u8]) -> Option<FlacInfo> {
     const STREAMINFO: u8 = 0;
     const STREAMINFO_LENGTH: usize = 34;
     let body = description.strip_prefix(b"fLaC").unwrap_or(description);
-    if body.first()? & 0x7f != STREAMINFO || u32::from_be_bytes([0, body[1], body[2], body[3]]) as usize != STREAMINFO_LENGTH {
+    let header = body.get(..4)?;
+    if header[0] & 0x7f != STREAMINFO || u32::from_be_bytes([0, header[1], header[2], header[3]]) as usize != STREAMINFO_LENGTH {
         return None;
     }
     let info = body.get(4..4 + STREAMINFO_LENGTH)?;
@@ -889,6 +890,9 @@ mod tests {
         assert_eq!((info.sample_rate, info.channels, info.bits, info.max_block, info.streaminfo.len()), (48000, 2, 16, 4608, 34));
         assert_eq!(flac_info(&description[4..]).map(|i| i.sample_rate), Some(48000));
         assert!(flac_info(&description[..20]).is_none());
+        for short in 0..8 {
+            assert!(flac_info(&description[..short]).is_none(), "{short} bytes");
+        }
     }
 
     fn hex_bytes(text: &str) -> Vec<u8> {

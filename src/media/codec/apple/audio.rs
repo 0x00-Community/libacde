@@ -19,6 +19,8 @@ const OPUS_RATE: u32 = 48_000;
 const AAC_LC: u8 = 2;
 const AAC_OBJECTS: [u8; 3] = [AAC_LC, 5, 29];
 const OUTPUT_FRAMES: usize = 8192;
+const MAX_CHANNELS: u32 = 8;
+const RATES: std::ops::RangeInclusive<f64> = 1.0..=768_000.0;
 const FLAC_16_BIT: u32 = 1;
 const FLAC_24_BIT: u32 = 3;
 
@@ -113,6 +115,9 @@ fn stream(codec: Codec, config: &Config, first: Option<&[u8]>) -> Result<Stream,
     let Config::AudioDecoder { codec: name, sample_rate, channels, description } = config else { return Err("not an audio decoder".into()) };
     let (rate, channels) = (*sample_rate, *channels);
     let bad = |what: &str| format!("{name}: {what}");
+    if !RATES.contains(&f64::from(rate)) || !(1..=MAX_CHANNELS).contains(&channels) {
+        return Err(bad("the sample rate or channel count is out of range"));
+    }
     match codec {
         Codec::Aac => {
             let (asc, adts) = match (description, first) {
@@ -175,6 +180,9 @@ fn stream(codec: Codec, config: &Config, first: Option<&[u8]>) -> Result<Stream,
 }
 
 fn converter(name: &str, stream: &Stream) -> Result<Converter, String> {
+    if !RATES.contains(&stream.input.mSampleRate) || !(1..=MAX_CHANNELS).contains(&stream.input.mChannelsPerFrame) {
+        return Err(format!("{name}: {} Hz with {} channels is not supported", stream.input.mSampleRate, stream.input.mChannelsPerFrame));
+    }
     let output = float_pcm(stream.input.mSampleRate, stream.input.mChannelsPerFrame);
     let converter = Converter::new(&stream.input, &output).map_err(|status| format!("{name}: the system decoder does not take this stream ({status})"))?;
     let keep_every_frame = AudioConverterPrimeInfo { leadingFrames: 0, trailingFrames: 0 };
@@ -317,7 +325,8 @@ impl AudioDecoder {
         let dropped = (self.skip as usize).min(total);
         self.skip -= dropped as u32;
         clock.frames += dropped as u64;
-        let timestamp = clock.base + (i128::from(clock.frames) * 1_000_000 / i128::from(open.rate)) as i64;
+        let offset = i128::from(clock.frames) * 1_000_000 / i128::from(open.rate.max(1));
+        let timestamp = clock.base.saturating_add(i64::try_from(offset).unwrap_or(i64::MAX));
         clock.frames += (total - dropped) as u64;
         pcm.drain(..dropped * channels);
         let frames = total - dropped;
