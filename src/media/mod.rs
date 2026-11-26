@@ -1,6 +1,7 @@
 #[cfg(target_os = "macos")]
 mod apple;
 pub mod capture;
+pub mod codec;
 #[cfg(target_os = "linux")]
 mod gio_stream;
 #[cfg(target_os = "linux")]

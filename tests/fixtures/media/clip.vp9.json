@@ -1,0 +1,69 @@
+{
+ "source": "clip.webm",
+ "codec": "vp09.00.10.08",
+ "width": 64,
+ "height": 48,
+ "description": "",
+ "packets": [
+  {
+   "timestamp": 0,
+   "duration": 100000,
+   "key": true,
+   "data": "824983420003f002f60038241c184a00003060000013bffff24c200047ffffffcee33fffffff9d790000"
+  },
+  {
+   "timestamp": 100000,
+   "duration": 100000,
+   "key": false,
+   "data": "860040929c00500000032000005470"
+  },
+  {
+   "timestamp": 200000,
+   "duration": 100000,
+   "key": false,
+   "data": "860040929c004ee000032000005470"
+  },
+  {
+   "timestamp": 300000,
+   "duration": 100000,
+   "key": false,
+   "data": "860040929c00500000032000005470"
+  },
+  {
+   "timestamp": 400000,
+   "duration": 100000,
+   "key": false,
+   "data": "860040929c004d4000032000005470"
+  },
+  {
+   "timestamp": 500000,
+   "duration": 100000,
+   "key": false,
+   "data": "860040929c00500000032000005470"
+  },
+  {
+   "timestamp": 600000,
+   "duration": 100000,
+   "key": false,
+   "data": "860040929c004ee000032000005470"
+  },
+  {
+   "timestamp": 700000,
+   "duration": 100000,
+   "key": false,
+   "data": "860040929c00500000032000005470"
+  },
+  {
+   "timestamp": 800000,
+   "duration": 100000,
+   "key": false,
+   "data": "860040929c004a2000032000005470"
+  },
+  {
+   "timestamp": 900000,
+   "duration": 100000,
+   "key": false,
+   "data": "860040929c00500000032000005470"
+  }
+ ]
+}
