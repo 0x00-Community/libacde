@@ -2,10 +2,11 @@ use std::ffi::c_void;
 use std::ptr::{NonNull, null_mut};
 
 use objc2_audio_toolbox::{
-    AudioConverterFillComplexBuffer, AudioConverterGetProperty, AudioConverterGetPropertyInfo, AudioConverterRef, kAudioConverterApplicableEncodeBitRates,
-    kAudioConverterCompressionMagicCookie, kAudioConverterEncodeBitRate, kAudioConverterPropertyMaximumOutputPacketSize,
+    AudioConverterFillComplexBuffer, AudioConverterGetProperty, AudioConverterGetPropertyInfo, AudioConverterPrimeInfo, AudioConverterRef,
+    kAudioConverterApplicableEncodeBitRates, kAudioConverterCompressionMagicCookie, kAudioConverterEncodeBitRate, kAudioConverterPrimeInfo,
+    kAudioConverterPropertyMaximumOutputPacketSize,
 };
-use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioStreamPacketDescription, AudioValueRange, kAudioFormatMPEG4AAC};
+use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioStreamPacketDescription, AudioValueRange, kAudioFormatMPEG4AAC, kAudioFormatOpus};
 
 use super::super::bitstream::{self, Codec};
 use super::super::{Chunk, Config, Encoded, Input, Output, Session, Sound};
@@ -14,23 +15,45 @@ use super::audio::{Converter, asbd, float_pcm};
 const NO_INPUT_YET: i32 = i32::from_be_bytes(*b"more");
 const AAC_FRAMES: u32 = 1024;
 const AAC_LC: u8 = 2;
+const OPUS_RATE: u32 = 48_000;
+const OPUS_DURATIONS: [u32; 6] = [2_500, 5_000, 10_000, 20_000, 40_000, 60_000];
+const OPUS_DEFAULT_DURATION: u32 = 20_000;
 const PACKETS_PER_FILL: usize = 8;
 const MAX_CHANNELS: u32 = 2;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Aac { adts: bool },
+    Opus,
+}
+
 struct Setup {
+    kind: Kind,
     rate: u32,
     channels: u32,
     bitrate: Option<u64>,
-    adts: bool,
+    output_rate: u32,
+    packet_frames: u32,
 }
 
 fn setup(codec: Codec, config: &Config) -> Option<Setup> {
-    let Config::AudioEncoder { codec: name, sample_rate, channels, bitrate, adts } = config else { return None };
-    if codec != Codec::Aac || bitstream::aac_object(name) != Some(AAC_LC) || !(1..=MAX_CHANNELS).contains(channels) {
+    let Config::AudioEncoder { codec: name, sample_rate, channels, bitrate, adts, frame_duration } = config else { return None };
+    let (rate, channels, bitrate) = (*sample_rate, *channels, *bitrate);
+    if !(1..=MAX_CHANNELS).contains(&channels) {
         return None;
     }
-    bitstream::audio_specific_config(AAC_LC, *sample_rate, *channels)?;
-    Some(Setup { rate: *sample_rate, channels: *channels, bitrate: *bitrate, adts: *adts })
+    match codec {
+        Codec::Aac if bitstream::aac_object(name) == Some(AAC_LC) => {
+            bitstream::audio_specific_config(AAC_LC, rate, channels)?;
+            Some(Setup { kind: Kind::Aac { adts: *adts }, rate, channels, bitrate, output_rate: rate, packet_frames: AAC_FRAMES })
+        }
+        Codec::Opus => {
+            let duration = frame_duration.unwrap_or(OPUS_DEFAULT_DURATION);
+            OPUS_DURATIONS.contains(&duration).then_some(())?;
+            Some(Setup { kind: Kind::Opus, rate, channels, bitrate, output_rate: OPUS_RATE, packet_frames: OPUS_RATE / 1000 * duration / 1000 })
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn encodes(codec: Codec, config: &Config) -> bool {
@@ -78,6 +101,7 @@ struct AudioEncoder {
     feed: Box<Feed>,
     packet_size: usize,
     asc: Vec<u8>,
+    description: Option<Vec<u8>>,
     described: bool,
     clock: Option<(i64, u64)>,
 }
@@ -118,7 +142,8 @@ fn nearest_bitrate(converter: &Converter, wanted: u64) -> Option<u32> {
 impl AudioEncoder {
     fn open(name: &str, setup: Setup) -> Result<Self, String> {
         let input = float_pcm(f64::from(setup.rate), setup.channels);
-        let output = asbd(f64::from(setup.rate), kAudioFormatMPEG4AAC, AAC_FRAMES, setup.channels);
+        let format = if setup.kind == Kind::Opus { kAudioFormatOpus } else { kAudioFormatMPEG4AAC };
+        let output = asbd(f64::from(setup.output_rate), format, setup.packet_frames, setup.channels);
         let converter = Converter::new(&input, &output).map_err(|status| format!("{name}: the system encoder does not take this format ({status})"))?;
         if let Some(wanted) = setup.bitrate {
             let rate = nearest_bitrate(&converter, wanted).ok_or_else(|| format!("{name}: the system encoder has no bitrates"))?;
@@ -127,9 +152,20 @@ impl AudioEncoder {
                 .map_err(|status| format!("{name}: the system encoder refused {rate} b/s ({status})"))?;
         }
         let packet_size = property(&converter, kAudioConverterPropertyMaximumOutputPacketSize, 0u32).filter(|&s| s > 0).unwrap_or(6144) as usize;
-        let cookie =
-            bytes_property(&converter, kAudioConverterCompressionMagicCookie).ok_or_else(|| format!("{name}: the system encoder has no configuration"))?;
-        let asc = bitstream::esds_asc(&cookie).ok_or_else(|| format!("{name}: the system encoder's configuration is not an esds"))?;
+        let (asc, description) = match setup.kind {
+            Kind::Aac { adts } => {
+                let cookie = bytes_property(&converter, kAudioConverterCompressionMagicCookie)
+                    .ok_or_else(|| format!("{name}: the system encoder has no configuration"))?;
+                let asc = bitstream::esds_asc(&cookie).ok_or_else(|| format!("{name}: the system encoder's configuration is not an esds"))?;
+                let description = (!adts).then(|| asc.clone());
+                (asc, description)
+            }
+            Kind::Opus => {
+                let prime = property(&converter, kAudioConverterPrimeInfo, AudioConverterPrimeInfo { leadingFrames: 0, trailingFrames: 0 });
+                let pre_skip = prime.map_or(0, |p| p.leadingFrames).min(u32::from(u16::MAX)) as u16;
+                (Vec::new(), Some(bitstream::opus_head_bytes(setup.channels as u8, pre_skip, setup.rate)))
+            }
+        };
         let channels = setup.channels;
         Ok(Self {
             name: name.to_owned(),
@@ -138,6 +174,7 @@ impl AudioEncoder {
             feed: Box::new(Feed { pending: Vec::new(), given: Vec::new(), channels, ending: false }),
             packet_size,
             asc,
+            description,
             described: false,
             clock: None,
         })
@@ -182,22 +219,27 @@ impl AudioEncoder {
     }
 
     fn emit(&mut self, packet: &[u8], out: &mut dyn FnMut(Output) -> bool) -> Result<bool, String> {
-        let rate = i128::from(self.setup.rate);
+        let frames_here = match self.setup.kind {
+            Kind::Opus => bitstream::opus_samples(packet).unwrap_or(self.setup.packet_frames),
+            Kind::Aac { .. } => AAC_FRAMES,
+        };
+        let rate = i128::from(self.setup.output_rate);
         let (base, frames) = self.clock.get_or_insert((0, 0));
         let at = |frames: u64| base.saturating_add(i64::try_from(i128::from(frames) * 1_000_000 / rate).unwrap_or(i64::MAX));
-        let (timestamp, next) = (at(*frames), at(*frames + u64::from(AAC_FRAMES)));
-        *frames += u64::from(AAC_FRAMES);
-        let data = if self.setup.adts {
-            let header = bitstream::adts_header(&self.asc, packet.len()).ok_or_else(|| format!("{}: a packet does not fit an ADTS frame", self.name))?;
-            [&header[..], packet].concat()
-        } else {
-            packet.to_vec()
+        let (timestamp, next) = (at(*frames), at(*frames + u64::from(frames_here)));
+        *frames += u64::from(frames_here);
+        let data = match self.setup.kind {
+            Kind::Aac { adts: true } => {
+                let header = bitstream::adts_header(&self.asc, packet.len()).ok_or_else(|| format!("{}: a packet does not fit an ADTS frame", self.name))?;
+                [&header[..], packet].concat()
+            }
+            _ => packet.to_vec(),
         };
         let first = !self.described;
         self.described = true;
         let encoded = Encoded {
             chunk: Chunk { data, timestamp, duration: Some(next - timestamp), key: true },
-            description: (first && !self.setup.adts).then(|| self.asc.clone()),
+            description: if first { self.description.clone() } else { None },
             coded: None,
         };
         Ok(out(Output::Encoded(encoded)))

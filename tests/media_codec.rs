@@ -558,7 +558,7 @@ fn sine(rate: u32, channels: u32) -> Vec<Sound> {
 }
 
 fn aac_encoder(rate: u32, channels: u32, adts: bool) -> Config {
-    Config::AudioEncoder { codec: "mp4a.40.2".into(), sample_rate: rate, channels, bitrate: Some(128_000), adts }
+    Config::AudioEncoder { codec: "mp4a.40.2".into(), sample_rate: rate, channels, bitrate: Some(128_000), adts, frame_duration: None }
 }
 
 #[cfg(target_os = "macos")]
@@ -608,9 +608,14 @@ fn adts_aac_has_no_description_and_frames_of_its_own() {
 
 #[test]
 fn audio_encoders_answer_for_what_this_system_has() {
-    let at = |codec: &str, rate, channels| supported(&Config::AudioEncoder { codec: codec.into(), sample_rate: rate, channels, bitrate: None, adts: false });
+    let at = |codec: &str, rate, channels| {
+        supported(&Config::AudioEncoder { codec: codec.into(), sample_rate: rate, channels, bitrate: None, adts: false, frame_duration: None })
+    };
     for codec in ["mp3", "flac", "vorbis", "mp4a.40.5"] {
         assert!(!at(codec, 48000, 2), "{codec}");
+    }
+    if cfg!(target_os = "macos") {
+        assert!(at("opus", 48000, 2));
     }
     assert!(!at("mp4a.40.2", 45000, 2), "not an AAC sample rate");
     assert!(!at("mp4a.40.2", 48000, 0));
@@ -665,4 +670,128 @@ fn a_stream_tagged_bt601_keeps_its_matrix() {
     let pictures = decode(Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None }, &p.chunks).expect("decoded");
     assert_eq!(pictures.len(), 10);
     assert!(near(mean(&pictures[0].rgba), [48, 101, 201], 3), "ffmpeg's BT.601 colour: {:?}", mean(&pictures[0].rgba));
+}
+
+fn opus_encoder(rate: u32, channels: u32, frame_duration: Option<u32>) -> Config {
+    Config::AudioEncoder { codec: "opus".into(), sample_rate: rate, channels, bitrate: Some(96_000), adts: false, frame_duration }
+}
+
+fn lag(reference: &[f32], decoded: &[f32]) -> (i64, f32) {
+    let window = &reference[4800..9600];
+    (-1000i64..1000)
+        .map(|offset| {
+            let error = window
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let at = 4800 + i as i64 + offset;
+                    let d = if at >= 0 && (at as usize) < decoded.len() { decoded[at as usize] } else { 0.0 };
+                    (v - d) * (v - d)
+                })
+                .sum::<f32>()
+                / window.len() as f32;
+            (offset, error)
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+}
+
+fn noise(rate: u32, channels: u32) -> Vec<Sound> {
+    let per = rate / 100;
+    let mut state = 12345u32;
+    let mut next = move || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        ((state >> 8) as f32 / (1u32 << 24) as f32 - 0.5) * 0.4
+    };
+    (0..100)
+        .map(|i| {
+            let mut frames: Vec<f32> = (0..per * channels).map(|_| next()).collect();
+            let mut planar = vec![0.0; frames.len()];
+            for f in 0..per as usize {
+                for c in 0..channels as usize {
+                    planar[c * per as usize + f] = frames[f * channels as usize + c];
+                }
+            }
+            frames.clear();
+            Sound { timestamp: 1000 + i64::from(i) * 10_000, sample_rate: rate, channels, frames: per, planar }
+        })
+        .collect()
+}
+
+fn delay(input: &[f32], decoded: &[f32]) -> i64 {
+    let window = &input[9600..14400];
+    (-200i64..3000)
+        .map(|offset| {
+            let products: f32 = window
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let at = 9600 + i as i64 + offset;
+                    v * if at >= 0 && (at as usize) < decoded.len() { decoded[at as usize] } else { 0.0 }
+                })
+                .sum();
+            (offset, products)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap()
+        .0
+}
+
+fn click(rate: u32) -> Vec<Sound> {
+    let per = rate / 100;
+    (0..100)
+        .map(|i| {
+            let mut planar = vec![0.0f32; per as usize];
+            if i == 50 {
+                for (k, v) in planar.iter_mut().enumerate().take(8) {
+                    *v = if k % 2 == 0 { 0.8 } else { -0.8 };
+                }
+            }
+            Sound { timestamp: i64::from(i) * 10_000, sample_rate: rate, channels: 1, frames: per, planar }
+        })
+        .collect()
+}
+
+fn decode_back(codec: &str, rate: u32, channels: u32, chunks: &[Encoded]) -> Vec<Sound> {
+    let config = Config::AudioDecoder { codec: codec.into(), sample_rate: rate, channels, description: chunks[0].description.clone() };
+    decode_audio(config, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded")
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn opus_encodes_like_chrome() {
+    let chunks = encode_audio(opus_encoder(48000, 2, None), sine(48000, 2)).expect("encoded");
+    assert_eq!(chunks.len(), 51, "as many packets as Chrome");
+    assert_eq!(chunks[0].description.as_deref(), Some(&acde::media::codec::bitstream::opus_head_bytes(2, 312, 48000)[..]), "Chrome's OpusHead");
+    assert_eq!(chunks.iter().map(|c| c.chunk.timestamp).collect::<Vec<_>>(), (0..51).map(|k| 1000 + k * 20_000).collect::<Vec<_>>());
+    assert!(chunks.iter().all(|c| c.chunk.duration == Some(20_000) && c.chunk.key));
+    if let Ok(dir) = std::env::var("ACDE_CODEC_DUMP") {
+        let packets: Vec<u8> = chunks.iter().flat_map(|c| [(c.chunk.data.len() as u32).to_be_bytes().to_vec(), c.chunk.data.clone()].concat()).collect();
+        std::fs::write(format!("{dir}/sine.opus-packets"), packets).unwrap();
+        std::fs::write(format!("{dir}/sine.opus-head"), chunks[0].description.clone().unwrap()).unwrap();
+    }
+    let sounds = decode_back("opus", 48000, 2, &chunks);
+    assert!((frequency(&joined(&sounds, 0), 48000) - 440.0).abs() < 5.0);
+    assert!((frequency(&joined(&sounds, 1), 48000) - 660.0).abs() < 5.0);
+    let input: Vec<f32> = noise(48000, 1).iter().flat_map(|s| s.planar.clone()).collect();
+    let chunks = encode_audio(opus_encoder(48000, 1, None), noise(48000, 1)).expect("encoded");
+    assert_eq!(delay(&input, &joined(&decode_back("opus", 48000, 1, &chunks), 0)), 0, "the pre-skip in the OpusHead is the whole delay");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn opus_takes_other_rates_and_frame_durations() {
+    for (duration, packets) in [(2_500, 403), (10_000, 101), (60_000, 17)] {
+        let chunks = encode_audio(opus_encoder(48000, 1, Some(duration)), noise(48000, 1)).expect("encoded");
+        assert_eq!((chunks.len(), chunks[1].chunk.duration), (packets, Some(i64::from(duration))));
+    }
+    for rate in [48000, 44100, 16000] {
+        let chunks = encode_audio(opus_encoder(rate, 1, None), click(rate)).expect("encoded");
+        assert_eq!(&chunks[0].description.as_ref().unwrap()[12..16], &rate.to_le_bytes(), "the input rate in the OpusHead");
+        let decoded = joined(&decode_back("opus", rate, 1, &chunks), 0);
+        let peak = decoded.iter().enumerate().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).unwrap().0;
+        assert!(peak.abs_diff(24000) <= 48, "{rate} Hz: the click half a second in lands at {peak} of 48 kHz output");
+    }
+    assert!(!supported(&opus_encoder(48000, 1, Some(30_000))), "not an Opus frame duration");
+    assert!(!supported(&opus_encoder(48000, 6, None)), "multichannel Opus");
 }
