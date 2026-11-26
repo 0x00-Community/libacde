@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use kurbo::{Affine, Rect, Shape};
@@ -7,6 +9,11 @@ use crate::gpu::{DropShadow, Filter, FilterEffect, GaussianBlur, GpuImage, Layer
 
 const MAX_AREA: f64 = 4096.0 * 4096.0;
 const KEPT: usize = 24;
+const MAX_DEPTH: usize = 8;
+const MAX_RENDERS: usize = 32;
+
+static WARNED_DEEP: AtomicBool = AtomicBool::new(false);
+static WARNED_MANY: AtomicBool = AtomicBool::new(false);
 
 struct Kept {
     commands: Vec<RenderCommand>,
@@ -37,13 +44,22 @@ pub(crate) fn closing(commands: &[RenderCommand], push: usize) -> Option<usize> 
 }
 
 pub(crate) struct Flatten {
-    pub device: f64,
-    pub tolerance: f64,
-    pub viewport: Rect,
+    device: f64,
+    tolerance: f64,
+    viewport: Rect,
+    renders: Cell<usize>,
 }
 
 impl Flatten {
+    pub(crate) fn new(device: f64, tolerance: f64, viewport: Rect) -> Self {
+        Self { device, tolerance, viewport, renders: Cell::new(0) }
+    }
+
     pub(crate) fn run(&self, commands: &[RenderCommand]) -> Vec<RenderCommand> {
+        self.walk(commands, 0)
+    }
+
+    fn walk(&self, commands: &[RenderCommand], depth: usize) -> Vec<RenderCommand> {
         let mut out: Vec<RenderCommand> = Vec::with_capacity(commands.len());
         let mut k = 0;
         while k < commands.len() {
@@ -57,6 +73,14 @@ impl Flatten {
                 k += 1;
                 continue;
             }
+            if depth >= MAX_DEPTH {
+                if !WARNED_DEEP.swap(true, Ordering::Relaxed) {
+                    log::warn!("filters nested deeper than {MAX_DEPTH} levels are left out");
+                }
+                out.push(RenderCommand::PushLayer(LayerCommand { filter: None, backdrop_filter: None, ..l.clone() }));
+                k += 1;
+                continue;
+            }
             if let Some(backdrop) = l.backdrop_filter.as_deref() {
                 out.extend(self.backdrop(&out, l, backdrop));
             }
@@ -66,7 +90,7 @@ impl Flatten {
                 (Some(filter), Some(end)) => {
                     let mut inner = Vec::with_capacity(end + 1 - k);
                     inner.push(RenderCommand::PushLayer(LayerCommand { filter: None, backdrop_filter: None, blend: BlendMode::default(), ..l.clone() }));
-                    inner.extend(self.run(&commands[k + 1..end]));
+                    inner.extend(self.walk(&commands[k + 1..end], depth + 1));
                     inner.push(RenderCommand::PopLayer);
                     out.extend(self.filtered(inner, l, filter));
                     k = end + 1;
@@ -150,6 +174,13 @@ impl Flatten {
             return Some(image);
         }
         drop(kept);
+        if self.renders.get() >= MAX_RENDERS {
+            if !WARNED_MANY.swap(true, Ordering::Relaxed) {
+                log::warn!("more than {MAX_RENDERS} nested filters change in one frame; the rest are drawn without them");
+            }
+            return None;
+        }
+        self.renders.set(self.renders.get() + 1);
         let size = (area.width() as u32, area.height() as u32);
         let scene = Scene { tolerance: self.tolerance, commands: commands.clone() };
         let image = crate::render::gpu::filtered(scene, size, Affine::translate(-area.origin().to_vec2()), filter)?;
@@ -159,5 +190,43 @@ impl Flatten {
         }
         kept.push(Kept { commands, filter: filter.clone(), area, image: image.clone() });
         Some(image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nested(levels: usize) -> Vec<RenderCommand> {
+        let mut scene = Scene::new();
+        let blur: Arc<Filter> = Arc::new([FilterEffect::GaussianBlur(GaussianBlur { std_deviation: 1.0 })].into_iter().collect());
+        let square = Rect::new(0.0, 0.0, 10.0, 10.0);
+        for _ in 0..levels {
+            scene.push_layer(Fill::NonZero, BlendMode::default(), 1.0, Affine::IDENTITY, &square, Some(blur.clone()), None);
+        }
+        for _ in 0..levels {
+            scene.pop_layer();
+        }
+        scene.commands
+    }
+
+    #[test]
+    fn deeply_nested_filters_stop_at_a_fixed_depth() {
+        let commands = nested(100_000);
+        let flat = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || Flatten::new(1.0, 0.1, Rect::ZERO).walk(&commands, 0).len())
+            .expect("a thread")
+            .join()
+            .expect("no stack overflow");
+        assert_eq!(flat, 0, "outside the viewport nothing is drawn");
+    }
+
+    #[test]
+    fn filters_below_the_depth_limit_keep_their_layers() {
+        let commands = nested(MAX_DEPTH + 3);
+        let flat = Flatten::new(1.0, 0.1, Rect::ZERO).walk(&commands, MAX_DEPTH);
+        assert_eq!(flat.len(), commands.len(), "past the limit each layer is kept, without its filter");
+        assert!(flat.iter().all(|c| !matches!(c, RenderCommand::PushLayer(l) if l.filter.is_some())), "no filter is left");
     }
 }

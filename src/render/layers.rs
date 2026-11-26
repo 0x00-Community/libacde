@@ -476,7 +476,7 @@ impl<'a> Split<'a> {
     }
 
     fn flatten(&self) -> Flatten {
-        Flatten { device: self.device, tolerance: self.tolerance, viewport: self.viewport }
+        Flatten::new(self.device, self.tolerance, self.viewport)
     }
 
     fn owned_draw(&mut self, command: RenderCommand) {
