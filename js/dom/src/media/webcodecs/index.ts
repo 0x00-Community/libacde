@@ -1,12 +1,16 @@
 import type { CodecsNative } from '../../native'
+import { AudioData } from './audio-data'
+import { AudioDecoder } from './audio-decoder'
 import { EncodedAudioChunk, EncodedVideoChunk } from './chunks'
 import { setCodecsNative } from './codec'
 import { VideoDecoder } from './video-decoder'
 
+export { AudioData } from './audio-data'
+export { AudioDecoder } from './audio-decoder'
 export { EncodedAudioChunk, EncodedVideoChunk } from './chunks'
 export { VideoDecoder } from './video-decoder'
 
 export function installWebCodecs(codecs: CodecsNative): Record<string, unknown> {
   setCodecsNative(codecs)
-  return { EncodedVideoChunk, EncodedAudioChunk, VideoDecoder }
+  return { EncodedVideoChunk, EncodedAudioChunk, VideoDecoder, AudioData, AudioDecoder }
 }

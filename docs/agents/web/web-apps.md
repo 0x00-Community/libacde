@@ -241,8 +241,8 @@
   logind (acdes 的合成器、宿主桌面的会话管理器), 所以比 threshold 更早的空闲要等桌面先标. 授权是审批能力 `idleDetection` (清单声明,
   `IdleDetector.requestPermission()` 弹 acdev 的批准提示, `permissions.query({name: 'idle-detection'})` 看它); threshold 小于 1 分钟 TypeError.
 - **WebCodecs** (libacde-next #15; src/media `codec/`, src/host `codecs.rs` (`natives.codecs`), acde-dom `src/media/webcodecs/`): 包级别的编解码,
-  和上面按整个文件放的 `Player` 分开; 同样只用系统的编解码器. 现在有 `VideoDecoder`、`EncodedVideoChunk` / `EncodedAudioChunk` (页面里),
-  编码器、音频和 worker 里的随后补.
+  和上面按整个文件放的 `Player` 分开; 同样只用系统的编解码器. 现在有 `VideoDecoder`、`AudioDecoder`、`AudioData`、`EncodedVideoChunk` /
+  `EncodedAudioChunk` (页面里), 编码器和 worker 里的随后补.
   - 每次 `configure` 起一个 `acde::media::codec::Instance`, 在自己的 `acde-codec` 线程上按顺序处理输入; 输出经 `open` 给的回调回页面,
     页面还没处理完的最多 2 个 (且合计 64 MB), 多了编解码线程等着 (`Callback::call_then` 的回执), 所以解码快过页面时不会堆帧.
     每取走一个输入回一个 `taken`, `decodeQueueSize` 减一并 (每批) 发 `dequeue`. `close` / `reset` / 页面或 worker 结束时线程结束,
@@ -256,6 +256,21 @@
     所以不会重复释放. 没有描述的 H.264 / HEVC 是 Annex B, 送进去前改成 4 字节长度前缀; 描述里的 NAL 长度不是 4 的也照样改写.
   - 页面一侧: `EncodedVideoChunk` / `EncodedAudioChunk` 自己留一份字节, 交给原生的就是这一份 (原生那边再复制), 不经公开成员.
     `dequeue` 每批取走的输入发一次 (微任务合并), 页面的 `output` 回调抛的异常照未捕获异常报, 不关编解码器.
+  - 音频解码 (macOS, AudioToolbox 的 `AudioConverter`, 一包一包喂, 出 f32 交错再在 Rust 里拆成平面): AAC-LC (`mp4a.40.2` / `mp4a.67`;
+    描述是 AudioSpecificConfig, 包成 `esds` 当 magic cookie; 没有描述时块是 ADTS, 去掉头再送)、HE-AAC / HE-AACv2 (`mp4a.40.5` / `40.29`,
+    要描述: 输入格式取 `kAudioFormatProperty_FormatList` 的第一项, 输出才是 SBR 加倍后的采样率; ADTS 里的隐式 SBR 没测过, 答不支持)、
+    Opus (单声道和立体声, 映射族 0; 包的帧数从 TOC 算, 写进包描述)、MP3、FLAC (16 / 24 位, 不给 cookie, 帧头自带参数). Vorbis 系统没有, 不支持.
+    页面拿到 `format: 'f32-planar'` 的 `AudioData` (Chrome 给 Opus 是 `f32`, 格式本来由实现定, 页面按 `copyTo` 取).
+    - 和 Chrome 对齐的几处 (`chrome-raw` 逐块比过): 时间戳是帧计数的钟, 起点是 configure / flush 后第一块的时间戳, 之后按已出的帧数累加,
+      不看后面各块自己的时间戳 (Opus 第二块是 13000 不是块上的 14000). Opus 有 OpusHead 时开头扔掉 pre-skip 那么多帧, 扔掉的也算进钟
+      (第一块 648 帧在 -500); 没有描述不扔. AAC 不剪 priming (第一块在 -21333). 解码器都设 `kAudioConverterPrimeInfo` 为 0, 不然 Apple 的
+      Opus 解码器自己再扔开头 120 帧, 和 libopus 错开 2.5 ms.
+    - 还不一样的: Apple 的 MP3 解码器自己扔掉 529 帧解码延迟 (PrimeInfo 管不到, PrimeMethod 不可设), Chrome 不扔: 我们的 MP3 比 Chrome
+      早 11 ms, 结尾也少这 529 帧.
+    - 测试数据 `tests/fixtures/media/tone2*` (左 440 Hz 右 660 Hz) 由 ffmpeg (aac、libopus `-frame_duration 60`、libmp3lame、flac) 和
+      `afconvert -d aach` / `aacp` 生成, `packets.py` 抽包; 测试按左右声道的频率、和 ffmpeg 解码结果的对齐 (Opus、FLAC 逐样本一致) 来判.
+  - `AudioData` 的格式互转照 Chrome 的规则, 逐字节一样: 整数转浮点正半边除以最大值、负半边除以最小值的绝对值; 浮点转整数先夹到 [-1, 1],
+    按同样的不对称比例乘, 在 float32 里算完截断, 再夹到上限 (u8 先加 128 再截断).
   - 别的系统暂时都答不支持 (Linux 的 GStreamer 那一半在后面).
   - 限制: 在还有输入没处理完时再 `configure`, 没处理的那些按 `reset` 丢掉 (规范要求按旧配置处理完).
 - **摄像头和麦克风** (`getUserMedia`; src/media `capture/`, src/host `capture.rs` / `audio/live.rs`, acde-dom `src/media/stream.ts`):

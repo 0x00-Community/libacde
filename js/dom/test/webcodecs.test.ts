@@ -10,7 +10,7 @@ function fakeCodecs() {
   let next = 1
   const later = (fn: () => void) => setTimeout(fn, 1)
   const native = {
-    supported: (config: Record<string, unknown>) => String(config.codec).startsWith('avc1.') || config.codec === 'fail.on.decode',
+    supported: (config: Record<string, unknown>) => String(config.codec).startsWith('avc1.') || config.codec === 'mp4a.40.2' || config.codec === 'fail.on.decode',
     open(config: Record<string, unknown>, emit: (e: Event) => void) {
       const id = next++
       open.set(id, { config, emit })
@@ -24,6 +24,9 @@ function fakeCodecs() {
       later(() => {
         codec.emit({ type: 'taken' })
         if (codec.config.codec === 'fail.on.decode') return codec.emit({ type: 'error', message: 'the decoder broke' })
+        if (codec.config.kind === 'audio-decoder') {
+          return codec.emit({ type: 'sound', timestamp, sampleRate: 48000, channels: 2, frames: 2, data: new Float32Array([0.5, -0.5, 0.25, -1]) })
+        }
         codec.emit({ type: 'picture', width: 2, height: 2, timestamp, duration: duration ?? null, data: new Uint8Array(16).fill(timestamp % 256) })
       })
       return true
@@ -154,3 +157,135 @@ test('VideoDecoder: reset rejects a pending flush, an unsupported config and a d
   assert.ok(!log.includes('frame'), 'nothing from the reset codec reaches the page')
   assert.deepEqual(web.json('[a.state, b.state, c.state]'), ['unconfigured', 'closed', 'closed'])
 })
+
+test('AudioData: attributes, allocationSize and copyTo in every format, byte for byte as Chrome converts', async () => {
+  using web = await page(undefined, { codecs: fakeCodecs().native as never })
+  const out = web.json<Record<string, unknown>>(`(() => {
+    const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('')
+    const d = new AudioData({ format: 's16', sampleRate: 8000, numberOfFrames: 4, numberOfChannels: 2, timestamp: 5, data: new Int16Array([0, 16384, -32768, 32767, 100, -100, 1, 2]) })
+    const out = { format: d.format, duration: d.duration, sizes: {}, copies: {} }
+    for (const format of ['u8', 's16', 's32', 'f32', 'u8-planar', 's16-planar', 's32-planar', 'f32-planar']) {
+      for (const planeIndex of [0, 1]) {
+        try {
+          out.sizes[format + planeIndex] = d.allocationSize({ planeIndex, format })
+          const buf = new ArrayBuffer(out.sizes[format + planeIndex])
+          d.copyTo(buf, { planeIndex, format })
+          out.copies[format + planeIndex] = hex(buf)
+        } catch (e) { out.sizes[format + planeIndex] = e.name }
+      }
+    }
+    out.sizes.frameOffset = d.allocationSize({ planeIndex: 1, format: 'f32-planar', frameOffset: 1, frameCount: 2 })
+    const part = new Float32Array(2)
+    d.copyTo(part, { planeIndex: 1, format: 'f32-planar', frameOffset: 2 })
+    out.part = Array.from(part, (v) => Math.round(v * 1e4) / 1e4)
+    const c = d.clone(); d.close(); out.closed = [d.format, d.sampleRate, d.numberOfFrames, d.duration, d.timestamp, c.format]
+    out.errors = []
+    for (const run of [
+      () => d.clone(),
+      () => c.allocationSize({ planeIndex: 0, frameOffset: 4 }),
+      () => c.copyTo(new ArrayBuffer(4), { planeIndex: 0 }),
+      () => new AudioData({ format: 'f32', sampleRate: 0, numberOfFrames: 1, numberOfChannels: 1, timestamp: 0, data: new Float32Array(1) }),
+      () => new AudioData({ format: 'f64', sampleRate: 1, numberOfFrames: 1, numberOfChannels: 1, timestamp: 0, data: new Float32Array(1) }),
+      () => new AudioData({ format: 'f32', sampleRate: 1, numberOfFrames: 2, numberOfChannels: 1, timestamp: 0, data: new Float32Array(1) }),
+    ]) { try { run(); out.errors.push('none') } catch (e) { out.errors.push(e.name) } }
+    const buffer = new Float32Array([0.5]).buffer
+    const moved = new AudioData({ format: 'f32', sampleRate: 1, numberOfFrames: 1, numberOfChannels: 1, timestamp: 0, data: buffer, transfer: [buffer] })
+    out.transfer = [buffer.byteLength, moved.numberOfFrames]
+    return out
+  })()`)
+  const errorName = (v: unknown) => (typeof v === 'string' ? v.split(':')[0] : v)
+  const chromeSizes = Object.fromEntries(Object.entries(CHROME_AUDIODATA.sizes).map(([k, v]) => [k, errorName(v)]))
+  assert.deepEqual({ format: out.format, duration: out.duration, sizes: out.sizes, copies: out.copies, closed: out.closed }, { ...CHROME_AUDIODATA, sizes: chromeSizes })
+  assert.deepEqual(out.part, [-0.0031, 0.0001])
+  assert.deepEqual(out.errors, ['InvalidStateError', 'RangeError', 'RangeError', 'TypeError', 'TypeError', 'TypeError'])
+  assert.deepEqual(out.transfer, [0, 1])
+})
+
+test('AudioDecoder: isConfigSupported, decode to f32-planar AudioData, flush and the key chunk rule', async () => {
+  const codecs = fakeCodecs()
+  using web = await page(undefined, { codecs: codecs.native as never })
+  web.run(`
+    globalThis.log = []
+    globalThis.decoder = new AudioDecoder({
+      output: (d) => {
+        const right = new Float32Array(d.numberOfFrames)
+        d.copyTo(right, { planeIndex: 1 })
+        log.push([d.timestamp, d.format, d.sampleRate, d.numberOfChannels, d.numberOfFrames, d.duration, ...right].join(' '))
+        d.close()
+      },
+      error: (e) => log.push('error ' + e.name),
+    })
+    globalThis.support = Promise.all([
+      AudioDecoder.isConfigSupported({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, description: new Uint8Array([0x11, 0x90]), extra: 1 }),
+      AudioDecoder.isConfigSupported({ codec: 'vorbis', sampleRate: 48000, numberOfChannels: 2 }),
+      AudioDecoder.isConfigSupported({ codec: 'opus', numberOfChannels: 2 }).catch((e) => e.name),
+      AudioDecoder.isConfigSupported({ codec: 'opus', sampleRate: 0, numberOfChannels: 2 }).catch((e) => e.name),
+    ]).then((r) => JSON.stringify(r, (k, v) => v instanceof Uint8Array ? Array.from(v) : v))
+  `)
+  assert.deepEqual(JSON.parse(await web.run<Promise<string>>('support')), [
+    { supported: true, config: { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, description: [17, 144] } },
+    { supported: false, config: { codec: 'vorbis', sampleRate: 48000, numberOfChannels: 2 } },
+    'TypeError',
+    'TypeError',
+  ])
+  const early = web.json<string[]>(`(() => {
+    const out = []
+    decoder.configure({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, description: new Uint8Array([0x11, 0x90]) })
+    try { decoder.decode(new EncodedAudioChunk({ type: 'delta', timestamp: 0, data: new Uint8Array(1) })) } catch (e) { out.push(e.name) }
+    try { decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: 0, data: new Uint8Array(1) })) } catch (e) { out.push(e.name) }
+    decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: 1000, data: new Uint8Array(4) }))
+    out.push(decoder.decodeQueueSize)
+    globalThis.flushed = decoder.flush().then(() => log.push('flushed'))
+    return out
+  })()`)
+  assert.deepEqual(early, ['DataError', 'TypeError', 1])
+  await web.run('flushed')
+  assert.deepEqual(web.json<string[]>('log').filter((l) => !l.startsWith('dequeue')), ['1000 f32-planar 48000 2 2 41 0.25 -1', 'flushed'])
+  assert.equal(codecs.calls[0], 'open audio-decoder mp4a.40.2 2 -')
+})
+
+const CHROME_AUDIODATA = {
+  "format": "s16",
+  "duration": 500,
+  "sizes": {
+    "u80": 8,
+    "u81": "RangeError: Failed to execute 'allocationSize' on 'AudioData': Invalid planeIndex.",
+    "s160": 16,
+    "s161": "RangeError: Failed to execute 'allocationSize' on 'AudioData': Invalid planeIndex.",
+    "s320": 32,
+    "s321": "RangeError: Failed to execute 'allocationSize' on 'AudioData': Invalid planeIndex.",
+    "f320": 32,
+    "f321": "RangeError: Failed to execute 'allocationSize' on 'AudioData': Invalid planeIndex.",
+    "u8-planar0": 4,
+    "u8-planar1": 4,
+    "s16-planar0": 8,
+    "s16-planar1": 8,
+    "s32-planar0": 16,
+    "s32-planar1": 16,
+    "f32-planar0": 16,
+    "f32-planar1": 16,
+    "frameOffset": 8
+  },
+  "copies": {
+    "u80": "80bf00ff807f8080",
+    "s160": "000000400080ff7f64009cff01000200",
+    "s320": "000000000080004000000080ffffff7fc800640000009cff0200010004000200",
+    "f320": "000000000001003f000080bf0000803f9001483b000048bb0001003800018038",
+    "u8-planar0": "80008080",
+    "u8-planar1": "bfff7f80",
+    "s16-planar0": "0000008064000100",
+    "s16-planar1": "0040ff7f9cff0200",
+    "s32-planar0": "0000000000000080c800640002000100",
+    "s32-planar1": "00800040ffffff7f00009cff04000200",
+    "f32-planar0": "00000000000080bf9001483b00010038",
+    "f32-planar1": "0001003f0000803f000048bb00018038"
+  },
+  "closed": [
+    null,
+    0,
+    0,
+    0,
+    5,
+    "s16"
+  ]
+}
