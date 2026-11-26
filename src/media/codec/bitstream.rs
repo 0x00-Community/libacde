@@ -435,6 +435,265 @@ pub fn hevc_reorder_depth(sps: &[u8]) -> Option<usize> {
     Some((depth as usize).min(MAX_REORDER))
 }
 
+const AAC_RATES: [u32; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AacConfig {
+    pub object: u8,
+    pub sample_rate: u32,
+    pub channels: u8,
+}
+
+pub fn aac_config(asc: &[u8]) -> Option<AacConfig> {
+    let mut bits = Bits::new(asc);
+    let mut object = bits.read(5)? as u8;
+    if object == 31 {
+        object = 32 + bits.read(6)? as u8;
+    }
+    let index = bits.read(4)? as usize;
+    let sample_rate = if index == 15 { bits.read(24)? } else { *AAC_RATES.get(index)? };
+    let channels = bits.read(4)? as u8;
+    Some(AacConfig { object, sample_rate, channels })
+}
+
+pub fn audio_specific_config(object: u8, sample_rate: u32, channels: u32) -> Option<Vec<u8>> {
+    let index = AAC_RATES.iter().position(|&r| r == sample_rate)? as u8;
+    let channels = u8::try_from(channels).ok().filter(|c| (1..=7).contains(c))?;
+    (object < 31).then(|| vec![(object << 3) | (index >> 1), ((index & 1) << 7) | (channels << 3)])
+}
+
+pub fn aac_object(codec: &str) -> Option<u8> {
+    match codec.trim() {
+        "mp4a.67" => Some(2),
+        name => name.strip_prefix("mp4a.40.")?.parse().ok().filter(|o| matches!(o, 2 | 5 | 29)),
+    }
+}
+
+pub struct Adts {
+    pub asc: Vec<u8>,
+    pub header: usize,
+    pub length: usize,
+}
+
+pub fn adts(frame: &[u8]) -> Option<Adts> {
+    const SYNC: u32 = 0xfff;
+    const LAYER: u32 = 0;
+    let mut bits = Bits::new(frame);
+    if bits.read(12)? != SYNC {
+        return None;
+    }
+    let _mpeg_version = bits.read(1)?;
+    if bits.read(2)? != LAYER {
+        return None;
+    }
+    let protection_absent = bits.read(1)? == 1;
+    let profile = bits.read(2)? as u8;
+    let index = bits.read(4)? as u8;
+    if usize::from(index) >= AAC_RATES.len() {
+        return None;
+    }
+    let _private_bit = bits.read(1)?;
+    let channels = bits.read(3)? as u8;
+    let _original_home_and_copyright = bits.read(4)?;
+    let length = bits.read(13)? as usize;
+    let _buffer_fullness = bits.read(11)?;
+    let raw_blocks = bits.read(2)?;
+    let header = if protection_absent { 7 } else { 9 };
+    if raw_blocks != 0 || length < header || length > frame.len() {
+        return None;
+    }
+    let object = profile + 1;
+    Some(Adts { asc: vec![(object << 3) | (index >> 1), ((index & 1) << 7) | (channels << 3)], header, length })
+}
+
+pub fn adts_header(asc: &[u8], payload: usize) -> Option<[u8; 7]> {
+    let config = aac_config(asc)?;
+    let index = AAC_RATES.iter().position(|&r| r == config.sample_rate)? as u8;
+    let profile = config.object.checked_sub(1).filter(|p| *p < 4)?;
+    let length = payload + 7;
+    if length >= 1 << 13 || config.channels > 7 {
+        return None;
+    }
+    let fullness_unknown = 0x7ff;
+    Some([
+        0xff,
+        0xf1,
+        (profile << 6) | (index << 2) | (config.channels >> 2),
+        ((config.channels & 3) << 6) | (length >> 11) as u8,
+        (length >> 3) as u8,
+        ((length & 7) << 5) as u8 | (fullness_unknown >> 6) as u8,
+        ((fullness_unknown & 0x3f) << 2) as u8,
+    ])
+}
+
+const ES_DESCRIPTOR: u8 = 0x03;
+const DECODER_CONFIG_DESCRIPTOR: u8 = 0x04;
+const DECODER_SPECIFIC_INFO: u8 = 0x05;
+const SL_CONFIG_DESCRIPTOR: u8 = 0x06;
+
+pub fn esds(asc: &[u8]) -> Vec<u8> {
+    fn descriptor(out: &mut Vec<u8>, tag: u8, size: usize) {
+        out.push(tag);
+        out.extend([0x80 | ((size >> 21) & 0x7f) as u8, 0x80 | ((size >> 14) & 0x7f) as u8, 0x80 | ((size >> 7) & 0x7f) as u8, (size & 0x7f) as u8]);
+    }
+    const ES_ID_AND_FLAGS: [u8; 3] = [0, 0, 0];
+    const MPEG4_AUDIO: u8 = 0x40;
+    const AUDIO_STREAM: u8 = 0x15;
+    const BUFFER_SIZE_AND_BITRATES_UNKNOWN: [u8; 11] = [0; 11];
+    const SL_PREDEFINED_MP4: u8 = 0x02;
+    let decoder_config = 2 + BUFFER_SIZE_AND_BITRATES_UNKNOWN.len() + 5 + asc.len();
+    let mut out = Vec::new();
+    descriptor(&mut out, ES_DESCRIPTOR, ES_ID_AND_FLAGS.len() + 5 + decoder_config + 5 + 1);
+    out.extend(ES_ID_AND_FLAGS);
+    descriptor(&mut out, DECODER_CONFIG_DESCRIPTOR, decoder_config);
+    out.extend([MPEG4_AUDIO, AUDIO_STREAM]);
+    out.extend(BUFFER_SIZE_AND_BITRATES_UNKNOWN);
+    descriptor(&mut out, DECODER_SPECIFIC_INFO, asc.len());
+    out.extend_from_slice(asc);
+    descriptor(&mut out, SL_CONFIG_DESCRIPTOR, 1);
+    out.push(SL_PREDEFINED_MP4);
+    out
+}
+
+pub fn esds_asc(cookie: &[u8]) -> Option<Vec<u8>> {
+    let mut at = 0;
+    while at < cookie.len() {
+        let tag = cookie[at];
+        at += 1;
+        let mut size = 0usize;
+        for _ in 0..4 {
+            let b = *cookie.get(at)?;
+            at += 1;
+            size = (size << 7) | usize::from(b & 0x7f);
+            if b & 0x80 == 0 {
+                break;
+            }
+        }
+        match tag {
+            ES_DESCRIPTOR => {
+                let flags = *cookie.get(at + 2)?;
+                at += 3;
+                if flags & 0x80 != 0 {
+                    at += 2;
+                }
+                if flags & 0x40 != 0 {
+                    at += 1 + usize::from(*cookie.get(at)?);
+                }
+                if flags & 0x20 != 0 {
+                    at += 2;
+                }
+            }
+            DECODER_CONFIG_DESCRIPTOR => at += 13,
+            DECODER_SPECIFIC_INFO => return cookie.get(at..at + size).map(<[u8]>::to_vec),
+            _ => at += size,
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpusHead {
+    pub channels: u8,
+    pub pre_skip: u16,
+    pub input_rate: u32,
+    pub family: u8,
+}
+
+const OPUS_HEAD_MAGIC: &[u8; 8] = b"OpusHead";
+
+pub fn opus_head(head: &[u8]) -> Option<OpusHead> {
+    if head.len() < 19 || &head[..8] != OPUS_HEAD_MAGIC || head[8] >> 4 != 0 {
+        return None;
+    }
+    Some(OpusHead {
+        channels: head[9],
+        pre_skip: u16::from_le_bytes([head[10], head[11]]),
+        input_rate: u32::from_le_bytes([head[12], head[13], head[14], head[15]]),
+        family: head[18],
+    })
+}
+
+pub fn opus_head_bytes(channels: u8, pre_skip: u16, input_rate: u32) -> Vec<u8> {
+    const VERSION: u8 = 1;
+    const GAIN: [u8; 2] = [0, 0];
+    const FAMILY_MONO_OR_STEREO: u8 = 0;
+    let mut out = OPUS_HEAD_MAGIC.to_vec();
+    out.push(VERSION);
+    out.push(channels);
+    out.extend(pre_skip.to_le_bytes());
+    out.extend(input_rate.to_le_bytes());
+    out.extend(GAIN);
+    out.push(FAMILY_MONO_OR_STEREO);
+    out
+}
+
+pub fn opus_samples(packet: &[u8]) -> Option<u32> {
+    let toc = *packet.first()?;
+    let config = toc >> 3;
+    let per_frame = match config {
+        0..=11 => [480, 960, 1920, 2880][usize::from(config & 3)],
+        12..=15 => [480, 960][usize::from(config & 1)],
+        _ => [120, 240, 480, 960][usize::from(config & 3)],
+    };
+    let frames = match toc & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => u32::from(*packet.get(1)? & 0x3f),
+    };
+    let samples = per_frame * frames;
+    (frames > 0 && samples <= 5760).then_some(samples)
+}
+
+pub fn mp3_header(frame: &[u8]) -> Option<(u32, u32, u32)> {
+    const RATES: [[u32; 3]; 3] = [[44100, 48000, 32000], [22050, 24000, 16000], [11025, 12000, 8000]];
+    let mut bits = Bits::new(frame);
+    if bits.read(11)? != 0x7ff {
+        return None;
+    }
+    let version = match bits.read(2)? {
+        3 => 0,
+        2 => 1,
+        0 => 2,
+        _ => return None,
+    };
+    if bits.read(2)? != 1 {
+        return None;
+    }
+    let _protection = bits.read(1)?;
+    let _bitrate = bits.read(4)?;
+    let rate = *RATES[version].get(bits.read(2)? as usize)?;
+    let _padding_and_private = bits.read(2)?;
+    let channels = if bits.read(2)? == 3 { 1 } else { 2 };
+    let samples = if version == 0 { 1152 } else { 576 };
+    Some((rate, channels, samples))
+}
+
+pub struct FlacInfo {
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub bits: u32,
+    pub max_block: u32,
+    pub streaminfo: Vec<u8>,
+}
+
+pub fn flac_info(description: &[u8]) -> Option<FlacInfo> {
+    const STREAMINFO: u8 = 0;
+    const STREAMINFO_LENGTH: usize = 34;
+    let body = description.strip_prefix(b"fLaC").unwrap_or(description);
+    if body.first()? & 0x7f != STREAMINFO || u32::from_be_bytes([0, body[1], body[2], body[3]]) as usize != STREAMINFO_LENGTH {
+        return None;
+    }
+    let info = body.get(4..4 + STREAMINFO_LENGTH)?;
+    let mut bits = Bits::new(info);
+    let _min_block = bits.read(16)?;
+    let max_block = bits.read(16)?;
+    let _frame_sizes = (bits.read(24)?, bits.read(24)?);
+    let sample_rate = bits.read(20)?;
+    let channels = bits.read(3)? + 1;
+    let depth = bits.read(5)? + 1;
+    Some(FlacInfo { sample_rate, channels, bits: depth, max_block, streaminfo: info.to_vec() })
+}
+
 struct Bits<'a> {
     data: &'a [u8],
     at: usize,
@@ -566,6 +825,74 @@ mod tests {
             nal.push(b);
         }
         nal
+    }
+
+    #[test]
+    fn an_audio_specific_config_reads_back() {
+        assert_eq!(aac_config(&[0x11, 0x88]), Some(AacConfig { object: 2, sample_rate: 48000, channels: 1 }));
+        assert_eq!(aac_config(&[0x12, 0x10]), Some(AacConfig { object: 2, sample_rate: 44100, channels: 2 }));
+        assert_eq!(aac_config(&[0x2b, 0x92, 0x08, 0x00]).map(|c| (c.object, c.sample_rate)), Some((5, 22050)));
+        assert_eq!(aac_config(&[0x11]), None);
+        assert_eq!(audio_specific_config(2, 48000, 1), Some(vec![0x11, 0x88]));
+        assert_eq!(audio_specific_config(2, 44100, 2), Some(vec![0x12, 0x10]));
+        assert_eq!(audio_specific_config(2, 45000, 2), None);
+        assert_eq!(aac_object("mp4a.40.02"), Some(2));
+        assert_eq!(aac_object("mp4a.67"), Some(2));
+        assert_eq!(aac_object("mp4a.40.29"), Some(29));
+        assert_eq!(aac_object("mp4a.69"), None);
+    }
+
+    #[test]
+    fn adts_headers_round_trip_through_their_config() {
+        let header = adts_header(&[0x11, 0x90], 100).unwrap();
+        let mut frame = header.to_vec();
+        frame.extend([0u8; 100]);
+        let parsed = adts(&frame).unwrap();
+        assert_eq!((parsed.asc, parsed.header, parsed.length), (vec![0x11, 0x90], 7, 107));
+        assert!(adts(&frame[..50]).is_none());
+        assert!(adts(&[0u8; 9]).is_none());
+        assert!(adts_header(&[0x2b, 0x92, 0x08, 0x00], 10).is_none(), "ADTS carries the AAC core, not an SBR object type");
+        assert!(adts_header(&[0xf8, 0, 0, 0], 10).is_none());
+    }
+
+    #[test]
+    fn esds_wraps_and_unwraps_an_audio_specific_config() {
+        let asc = [0x11, 0x90];
+        let cookie = esds(&asc);
+        assert_eq!(&cookie[..5], &[0x03, 0x80, 0x80, 0x80, 0x22]);
+        assert_eq!(esds_asc(&cookie), Some(asc.to_vec()));
+        let apple = [0x03, 0x19, 0x00, 0x00, 0x00, 0x04, 0x11, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0x02, 0x11, 0x88, 0x06, 0x01, 0x02];
+        assert_eq!(esds_asc(&apple), Some(vec![0x11, 0x88]));
+        assert_eq!(esds_asc(&[0x03, 0x80]), None);
+    }
+
+    #[test]
+    fn opus_heads_and_packet_lengths() {
+        let head = opus_head_bytes(2, 312, 48000);
+        assert_eq!(head, hex_bytes("4f707573486561640102380180bb0000000000"));
+        assert_eq!(opus_head(&head), Some(OpusHead { channels: 2, pre_skip: 312, input_rate: 48000, family: 0 }));
+        assert_eq!(opus_head(b"OpusTags1234567890123"), None);
+        assert_eq!(opus_samples(&[0xfc]), Some(960));
+        assert_eq!(opus_samples(&[0x0b << 3]), Some(2880));
+        assert_eq!(opus_samples(&[(0x0b << 3) | 3, 2]), Some(5760));
+        assert_eq!(opus_samples(&[(0x0b << 3) | 3, 3]), None);
+        assert_eq!(opus_samples(&[]), None);
+    }
+
+    #[test]
+    fn mp3_and_flac_headers() {
+        assert_eq!(mp3_header(&[0xff, 0xfb, 0x94, 0x64]), Some((48000, 2, 1152)));
+        assert_eq!(mp3_header(&[0xff, 0xfb, 0x94, 0xc4]), Some((48000, 1, 1152)));
+        assert_eq!(mp3_header(&[0xff, 0xf1, 0x50, 0x80]), None);
+        let description = hex_bytes("664c614380000022120012000001e00009f60bb802f000003840e71ccc23b3f7a7c6fb1a41ad4493da2b");
+        let info = flac_info(&description).unwrap();
+        assert_eq!((info.sample_rate, info.channels, info.bits, info.max_block, info.streaminfo.len()), (48000, 2, 16, 4608, 34));
+        assert_eq!(flac_info(&description[4..]).map(|i| i.sample_rate), Some(48000));
+        assert!(flac_info(&description[..20]).is_none());
+    }
+
+    fn hex_bytes(text: &str) -> Vec<u8> {
+        (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
     }
 
     #[test]

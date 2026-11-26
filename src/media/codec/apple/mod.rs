@@ -7,6 +7,7 @@ use objc2_foundation::{NSData, NSDictionary, NSString};
 use super::bitstream::{self, Codec};
 use super::{Config, Session};
 
+mod audio;
 mod video;
 
 const MICROS: i32 = 1_000_000;
@@ -30,6 +31,7 @@ fn data(bytes: &[u8]) -> Retained<AnyObject> {
 pub(super) fn supported(codec: Codec, config: &Config) -> bool {
     match config {
         Config::VideoDecoder { .. } => video::decodes(codec, config),
+        Config::AudioDecoder { .. } => audio::decodes(codec, config),
         _ => false,
     }
 }
@@ -42,6 +44,7 @@ pub(super) fn open(config: &Config) -> Result<Box<dyn Session>, String> {
     }
     let session = match config {
         Config::VideoDecoder { .. } => video::decoder(codec, config),
+        Config::AudioDecoder { .. } => audio::decoder(codec, config),
         _ => None,
     };
     session.ok_or_else(unsupported)
