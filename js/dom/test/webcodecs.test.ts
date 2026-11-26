@@ -11,6 +11,7 @@ function fakeCodecs() {
   const later = (fn: () => void) => setTimeout(fn, 1)
   const native = {
     supported: (config: Record<string, unknown>) => String(config.codec).startsWith('avc1.') || config.codec === 'mp4a.40.2' || config.codec === 'fail.on.decode',
+
     open(config: Record<string, unknown>, emit: (e: Event) => void) {
       const id = next++
       open.set(id, { config, emit })
@@ -42,7 +43,18 @@ function fakeCodecs() {
       calls.push(`close ${id}`)
       open.delete(id)
     },
-    encodeVideo: () => false,
+    encodeVideo(id: number, rgba: Uint8Array, width: number, height: number, timestamp: number, duration: number | undefined, key: boolean) {
+      const codec = open.get(id)
+      if (!codec) return false
+      calls.push(`encodeVideo ${id} ${rgba.length} ${width}x${height} ${timestamp} ${duration} ${key} ${rgba[0]}`)
+      const first = !calls.some((c, i) => i < calls.length - 1 && c.startsWith(`encodeVideo ${id} `))
+      later(() => {
+        codec.emit({ type: 'taken' })
+        codec.emit({ type: 'chunk', timestamp, duration: duration ?? null, key: first || key, data: new Uint8Array([1, 2, 3]),
+          ...(first ? { description: new Uint8Array([1, 0x42]), codedWidth: width, codedHeight: height } : { codedWidth: null, codedHeight: null }) })
+      })
+      return true
+    },
     encodeAudio: () => false,
   }
   return { native, calls }
@@ -289,3 +301,55 @@ const CHROME_AUDIODATA = {
     "s16"
   ]
 }
+
+test('VideoEncoder: isConfigSupported copies as Chrome, encode with metadata, key frames, closed frames', async () => {
+  const codecs = fakeCodecs()
+  using web = await page(undefined, { codecs: codecs.native as never })
+  web.run(`
+    globalThis.log = []
+    globalThis.encoder = new VideoEncoder({
+      output: (chunk, meta) => log.push([chunk.type, chunk.timestamp, chunk.duration, chunk.byteLength, JSON.stringify(meta, (k, v) => v instanceof ArrayBuffer ? Array.from(new Uint8Array(v)) : v)].join(' ')),
+      error: (e) => log.push('error ' + e.name),
+    })
+    globalThis.support = Promise.all([
+      VideoEncoder.isConfigSupported({ codec: 'avc1.42001f', width: 320, height: 240, bitrate: 1e6, framerate: 30, avc: { format: 'annexb' }, latencyMode: 'realtime', bitrateMode: 'variable', unknownKey: 1 }),
+      VideoEncoder.isConfigSupported({ codec: 'avc1.42001f', width: 320, height: 240, scalabilityMode: 'L1T3' }),
+      VideoEncoder.isConfigSupported({ codec: 'avc1.42001f', width: 320, height: 240, alpha: 'keep' }),
+      VideoEncoder.isConfigSupported({ codec: 'vp8', width: 320, height: 240 }),
+      VideoEncoder.isConfigSupported({ codec: 'avc1.42001f', width: 0, height: 240 }).catch((e) => e.name),
+      VideoEncoder.isConfigSupported({ codec: 'avc1.42001f', width: 320, height: 240, latencyMode: 'fast' }).catch((e) => e.name),
+    ]).then((r) => JSON.stringify(r))
+  `)
+  const support = JSON.parse(await web.run<Promise<string>>('support'))
+  assert.equal(JSON.stringify(support[0].config), JSON.stringify(CHROME_ENCODER_CONFIG), 'the same members in the same order as Chrome')
+  assert.deepEqual(support.map((r: { supported?: boolean } | string) => (typeof r === 'string' ? r : r.supported)), [true, false, false, false, 'TypeError', 'TypeError'])
+  const early = web.json<string[]>(`(() => {
+    const out = []
+    const frame = (t) => new VideoFrame(new Uint8Array(320 * 240 * 4).fill(t / 1000), { format: 'RGBA', codedWidth: 320, codedHeight: 240, timestamp: t, duration: 1000 })
+    try { encoder.encode(frame(0)) } catch (e) { out.push(e.name) }
+    encoder.configure({ codec: 'avc1.42001f', width: 320, height: 240, bitrate: 1e6 })
+    const closed = frame(0); closed.close()
+    try { encoder.encode(closed) } catch (e) { out.push(e.name) }
+    for (const t of [0, 1000, 2000]) { const f = frame(t); encoder.encode(f, { keyFrame: t === 2000 }); f.close() }
+    out.push(encoder.encodeQueueSize)
+    globalThis.flushed = encoder.flush().then(() => log.push('flushed'))
+    return out
+  })()`)
+  assert.deepEqual(early, ['InvalidStateError', 'TypeError', 3])
+  await web.run('flushed')
+  assert.deepEqual(codecs.calls.filter((c) => c.startsWith('encodeVideo')), [
+    'encodeVideo 1 307200 320x240 0 1000 false 0',
+    'encodeVideo 1 307200 320x240 1000 1000 false 1',
+    'encodeVideo 1 307200 320x240 2000 1000 true 2',
+  ])
+  const decoderConfig = { codec: 'avc1.42001f', codedHeight: 240, codedWidth: 320, colorSpace: { fullRange: false, matrix: 'bt709', primaries: 'bt709', transfer: 'iec61966-2-1' },
+    description: [1, 0x42], flip: false, hardwareAcceleration: 'no-preference', rotation: 0 }
+  assert.deepEqual(web.json<string[]>('log').filter((l) => !l.startsWith('dequeue')), [
+    `key 0 1000 3 ${JSON.stringify({ decoderConfig })}`,
+    'delta 1000 1000 3 {}',
+    'key 2000 1000 3 {}',
+    'flushed',
+  ])
+})
+
+const CHROME_ENCODER_CONFIG = {"alpha": "discard", "avc": {"format": "annexb"}, "bitrate": 1000000, "bitrateMode": "variable", "codec": "avc1.42001f", "contentHint": "", "framerate": 30, "hardwareAcceleration": "no-preference", "height": 240, "latencyMode": "realtime", "width": 320}

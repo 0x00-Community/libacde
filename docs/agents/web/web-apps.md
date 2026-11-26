@@ -241,8 +241,9 @@
   logind (acdes 的合成器、宿主桌面的会话管理器), 所以比 threshold 更早的空闲要等桌面先标. 授权是审批能力 `idleDetection` (清单声明,
   `IdleDetector.requestPermission()` 弹 acdev 的批准提示, `permissions.query({name: 'idle-detection'})` 看它); threshold 小于 1 分钟 TypeError.
 - **WebCodecs** (libacde-next #15; src/media `codec/`, src/host `codecs.rs` (`natives.codecs`), acde-dom `src/media/webcodecs/`): 包级别的编解码,
-  和上面按整个文件放的 `Player` 分开; 同样只用系统的编解码器. 现在有 `VideoDecoder`、`AudioDecoder`、`AudioData`、`EncodedVideoChunk` /
-  `EncodedAudioChunk` (页面里), 编码器和 worker 里的随后补.
+  和上面按整个文件放的 `Player` 分开; 同样只用系统的编解码器. 现在有 `VideoDecoder`、`VideoEncoder`、`AudioDecoder`、`AudioData`、
+  `EncodedVideoChunk` / `EncodedAudioChunk` (页面里), `AudioEncoder` 和 worker 里的随后补. 能编什么看平台: macOS 只有 H.264 / HEVC 编码器
+  (所以导出 MP4, 不能出 VP9 的 WebM), Linux 按 GStreamer 装的插件 (用户 11-26 定的: 接受各平台格式不同, 不自带 libvpx).
   - 每次 `configure` 起一个 `acde::media::codec::Instance`, 在自己的 `acde-codec` 线程上按顺序处理输入; 输出经 `open` 给的回调回页面,
     页面还没处理完的最多 2 个 (且合计 64 MB), 多了编解码线程等着 (`Callback::call_then` 的回执), 所以解码快过页面时不会堆帧.
     每取走一个输入回一个 `taken`, `decodeQueueSize` 减一并 (每批) 发 `dequeue`. `close` / `reset` / 页面或 worker 结束时线程结束,
@@ -269,6 +270,15 @@
       早 11 ms, 结尾也少这 529 帧.
     - 测试数据 `tests/fixtures/media/tone2*` (左 440 Hz 右 660 Hz) 由 ffmpeg (aac、libopus `-frame_duration 60`、libmp3lame、flac) 和
       `afconvert -d aach` / `aacp` 生成, `packets.py` 抽包; 测试按左右声道的频率、和 ffmpeg 解码结果的对齐 (Opus、FLAC 逐样本一致) 来判.
+  - 视频编码 (macOS, VideoToolbox 的 `VTCompressionSession`): H.264 (Baseline / Main / High, 按 codec 字符串) 和 HEVC Main. 帧在 JS 里取可见区域的
+    RGBA (`videoFrames.rgba`; 尺寸和配置不同时先画到配置大小的画布上缩放), Rust 换成 BGRA 写进会话自己的 IOSurface 像素缓冲池. 不重排帧 (没有 B 帧),
+    关键帧只在第一帧和页面要的时候出 (`MaxKeyFrameInterval` 设得很大, 和 Chrome 一样); 码率按 `AverageBitRate`, `bitrateMode: 'constant'` 用
+    `ConstantBitRate`; `quantizer`、`alpha: 'keep'`、L1T1 以外的 `scalabilityMode` 答不支持. H.264 照 Chrome 按 codec 字符串的 level 查尺寸
+    (level 的最大帧宏块数和边长), 所以 `avc1.42001f` 的 1080p 不支持; HEVC 不查 (Chrome 也不查). 色彩: 会话和像素缓冲都标 bt709 原色、sRGB 传递、
+    bt709 矩阵、有限范围, `decoderConfig.colorSpace` 报同样的值 (Chrome 报的就是这个). 输出: 长度前缀的块 + `avcC` / `hvcC` 当描述 (从输出格式的
+    `SampleDescriptionExtensionAtoms` 取, 变了才再给); `avc.format` / `hevc.format` 是 `annexb` 时换成起始码, 关键帧前带上参数集, 不给描述.
+    关键帧按 NAL 类型认 (H.264 IDR, HEVC IRAP). `metadata` 和 Chrome 一样: 第一块 (和描述变了的块) 有 `decoderConfig` (成员按字母序, 描述是
+    `ArrayBuffer`), 其余是 `{}`; `isConfigSupported` 交回的配置也按字母序并补上默认值.
   - `AudioData` 的格式互转照 Chrome 的规则, 逐字节一样: 整数转浮点正半边除以最大值、负半边除以最小值的绝对值; 浮点转整数先夹到 [-1, 1],
     按同样的不对称比例乘, 在 float32 里算完截断, 再夹到上限 (u8 先加 128 再截断).
   - 别的系统暂时都答不支持 (Linux 的 GStreamer 那一半在后面).

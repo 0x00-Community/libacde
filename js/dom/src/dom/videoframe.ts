@@ -234,6 +234,7 @@ function sourceSize(source: unknown): [number, number, number | undefined] {
 /** For the consumers of image sources (drawImage, WebGL, WebGPU, createImageBitmap): the frame's pixels as a canvas. */
 export const videoFrames = {} as {
   canvas(frame: VideoFrame): Canvas | null
+  rgba(frame: VideoFrame): { width: number; height: number; data: Uint8ClampedArray } | null
 }
 
 export class VideoFrame {
@@ -441,6 +442,10 @@ export class VideoFrame {
   }
 
   static {
+    videoFrames.rgba = (frame) => {
+      const s = frame.#s
+      return s && { width: s.visible.width, height: s.visible.height, data: frame.#rgba(s) }
+    }
     // the visible rect as a canvas: the frame's own canvas when it shows all of it, else a copy made once and kept
     videoFrames.canvas = (frame) => {
       const s = frame.#s

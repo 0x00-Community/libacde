@@ -52,11 +52,11 @@ export abstract class CodecBase extends EventTarget {
     if (this.#state !== 'configured') throw this.fail(method, `Cannot call '${method}' on ${this.#state === 'closed' ? 'a closed' : 'an unconfigured'} codec.`)
   }
 
-  protected open(config: object): void {
+  protected open(config: object | null): void {
     this.#stop()
     this.#state = 'configured'
     const codecs = codecsNative()
-    if (!codecs.supported(config)) {
+    if (!config || !codecs.supported(config)) {
       host.queueMicrotask(() => this.#close(new DOMException('Unsupported configuration.', 'NotSupportedError')))
       return
     }
