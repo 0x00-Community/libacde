@@ -6,6 +6,7 @@ import type { PageNode, PagePoint, PageQuery, PageTree } from '../../../page/src
 import type { Rpc } from '../../../page/src/rpc'
 import { Placing } from './inspect/place'
 import { Hit, type HitAnswer } from './inspect/hit'
+import { playEvent } from './inspect/events'
 import { header, menubar, outline } from './inspect/text'
 import {
   MODIFIERS,
@@ -16,7 +17,6 @@ import {
   type MenuGeometry,
   type NativeNode,
   type PlayEvent,
-  type PlayPen,
   type Point,
   type ShellWindow,
   type Tree,
@@ -33,7 +33,6 @@ export class Inspect {
   static readonly OPEN_MS = 5000
   static readonly FIND_LIMIT = 3000
   static readonly DRAG_STEPS = 10
-  static readonly INPUT_WAIT_MS = 10_000
   static readonly GENERIC = new Set([
     ...['generic', 'filler', 'panel', 'section', 'unknown', 'redundant-object', 'split-pane', 'layered-pane'],
     ...['scroll-pane', 'viewport', 'internal-frame', 'root-pane', 'glass-pane', 'option-pane', 'window'],
@@ -560,7 +559,7 @@ export class Inspect {
     }
     for (const event of events) {
       if (event?.type !== 'text') {
-        run.push(Inspect.#playEvent(event, at))
+        run.push(playEvent(event, at))
         continue
       }
       await flush()
@@ -568,60 +567,6 @@ export class Inspect {
       await rpc.call('inspect', 'text', [String(event.text ?? '')])
     }
     await flush()
-  }
-
-  static #playEvent(event: InspectInput, at: (e: { x: number; y: number }) => { x: number; y: number }): PlayEvent {
-    switch (event?.type) {
-      case 'move':
-        return { type: 'move', ...at(event), ...Inspect.#pen(event.pen) }
-      case 'down':
-      case 'up':
-        return { type: event.type, ...at(event), button: Inspect.#button(event.button), ...Inspect.#pen(event.pen) }
-      case 'wheel':
-        return { type: 'wheel', ...at(event), dx: Number(event.dx) || 0, dy: Number(event.dy) || 0 }
-      case 'keydown':
-      case 'keyup': {
-        const key = String(event.key ?? '')
-        const code = keyCode(key)
-        if (code === null) throw new Error(`input: unknown key ${JSON.stringify(event.key)}`)
-        return { type: event.type, key, code }
-      }
-      case 'wait':
-        return { type: 'wait', ms: Inspect.#wait(event.ms) }
-    }
-    const type = JSON.stringify((event as { type?: unknown })?.type)
-    throw new Error(`input: an event's type is move, down, up, wheel, keydown, keyup, text or wait, not ${type}`)
-  }
-
-  static #pen(given: Partial<PlayPen> | undefined): { pen?: PlayPen } {
-    if (given === undefined) return {}
-    if (given === null || typeof given !== 'object') throw new Error('input: pen is an object ({pressure, tiltX, tiltY, twist, tangentialPressure, eraser})')
-    const number = (name: keyof PlayPen, low: number, high: number) => {
-      const value = given[name] ?? 0
-      if (typeof value !== 'number' || !(value >= low && value <= high)) throw new Error(`input: pen ${name} is a number from ${low} to ${high}, not ${JSON.stringify(value)}`)
-      return value
-    }
-    const pen = {
-      pressure: number('pressure', 0, 1),
-      tangentialPressure: number('tangentialPressure', -1, 1),
-      tiltX: number('tiltX', -90, 90),
-      tiltY: number('tiltY', -90, 90),
-      twist: number('twist', 0, 359),
-      eraser: given.eraser === true,
-    }
-    return { pen }
-  }
-
-  static #button(name: string | undefined): 'left' | 'right' | 'middle' {
-    const button = name ?? 'left'
-    if (button !== 'left' && button !== 'right' && button !== 'middle') throw new Error(`input: button is left, right or middle, not ${String(name)}`)
-    return button
-  }
-
-  static #wait(given: unknown): number {
-    const ms = Number(given)
-    if (!(ms >= 0 && ms <= Inspect.INPUT_WAIT_MS)) throw new Error(`input: wait takes ms from 0 to ${Inspect.INPUT_WAIT_MS}, not ${JSON.stringify(given)}`)
-    return ms
   }
 
   hit(x: number, y: number): Promise<HitAnswer> {
