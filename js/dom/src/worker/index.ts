@@ -1,4 +1,4 @@
-import type { ErrorPlace, HostNative } from '../native'
+import type { CodecsNative, ErrorPlace, HostNative } from '../native'
 import { installCore } from '../core'
 import { installBackendTransport, type BackendTransport } from '../core/backend'
 import { defineHandlers, type ErrorEvent, EventTarget, fire, MessageEvent, PromiseRejectionEvent, uncaughtError } from '../core/event'
@@ -28,6 +28,8 @@ import {
 } from '../core/streams'
 import { objectUrlOrigin, URL } from '../core/url'
 import { createImageBitmap, ImageBitmap, OffscreenCanvas, useOffscreenNative, type OffscreenNative } from '../dom/bitmap'
+import { VideoColorSpace, VideoFrame } from '../dom/videoframe'
+import { installWebCodecs } from '../media/webcodecs/index'
 import { CanvasGradient, canvases, CanvasPattern, OffscreenContext2d, Path2D, TextMetrics } from '../dom/canvas'
 import { DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, DOMQuad, DOMRect, DOMRectReadOnly } from '../dom/geometry'
 import { installWebgl, webglContexts, type WebglNative } from '../webgl/index'
@@ -46,6 +48,7 @@ export interface WorkerNatives {
   readonly backend?: Omit<BackendTransport, 'port'>
   readonly offscreen: OffscreenNative
   readonly webgl: WebglNative
+  readonly codecs?: CodecsNative
 }
 
 function animationFrames(want: () => void) {
@@ -187,7 +190,7 @@ export interface WorkerScope {
 export function installWorkerScope(
   global: typeof globalThis,
   hostNative: HostNative & { onTaskEnd?(fn: () => void): void },
-  { worker, backend, offscreen, webgl }: WorkerNatives,
+  { worker, backend, offscreen, webgl, codecs }: WorkerNatives,
 ): WorkerScope {
   installCore(global, hostNative)
   useOffscreenNative(offscreen)
@@ -274,6 +277,8 @@ export function installWorkerScope(
     },
   })
   globals(global, installWebgl(webgl))
+  globals(global, { VideoFrame, VideoColorSpace })
+  if (codecs) globals(global, installWebCodecs(codecs))
   hostNative.setModuleSource?.(moduleSource)
 
   let reporting = false

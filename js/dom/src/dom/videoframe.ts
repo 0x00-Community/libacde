@@ -4,18 +4,16 @@
 // buffer frame turns into a canvas only when something draws it.
 import { DOMException } from '../core/exception'
 import { tag } from '../core/host'
-import { bitmaps, ImageBitmap } from './bitmap'
+import { bitmaps, ImageBitmap, OffscreenCanvas } from './bitmap'
 import { ImageData } from '../core/imagedata'
 import { canvasSources } from './canvas'
 import { DOMRectReadOnly } from './geometry'
-import { createHtml } from './html'
 
 const TOKEN = Symbol('token')
 
 interface Canvas {
   width: number
   height: number
-  readonly localName: string
   getContext(kind: '2d'): Context2d
 }
 
@@ -218,6 +216,7 @@ function sourceSize(source: unknown): [number, number, number | undefined] {
     if (!canvas) throw new DOMException("Failed to construct 'VideoFrame': The image bitmap is closed.", 'InvalidStateError')
     return [canvas.width, canvas.height, undefined]
   }
+  if (source instanceof OffscreenCanvas) return [source.width, source.height, undefined]
   const element = source as { localName?: string; width?: number; height?: number; naturalWidth?: number; naturalHeight?: number; videoWidth?: number; videoHeight?: number; complete?: boolean; currentTime?: number }
   switch (element?.localName) {
     case 'canvas':
@@ -256,9 +255,7 @@ export class VideoFrame {
     if (!width || !height) throw new DOMException("Failed to construct 'VideoFrame': The source has no pixels.", 'InvalidStateError')
     const timestamp = init.timestamp ?? time
     if (timestamp === undefined) throw new TypeError("Failed to construct 'VideoFrame': timestamp is required.")
-    const canvas = createHtml('canvas') as unknown as Canvas
-    canvas.width = width
-    canvas.height = height
+    const canvas = new OffscreenCanvas(width, height) as unknown as Canvas
     canvas.getContext('2d').drawImage(canvasSources.resolve(source), 0, 0)
     const visible = VideoFrame.#rect(init.visibleRect, width, height)
     this.#s = {
@@ -453,9 +450,7 @@ export class VideoFrame {
       const whole = s.visible.x === 0 && s.visible.y === 0 && s.visible.width === s.coded[0] && s.visible.height === s.coded[1]
       if (s.canvas && whole) return s.canvas
       if (!s.drawable) {
-        const canvas = createHtml('canvas') as unknown as Canvas
-        canvas.width = s.visible.width
-        canvas.height = s.visible.height
+        const canvas = new OffscreenCanvas(s.visible.width, s.visible.height) as unknown as Canvas
         canvas.getContext('2d').putImageData(new ImageData(frame.#rgba(s), s.visible.width, s.visible.height), 0, 0)
         s.drawable = canvas
       }

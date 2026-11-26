@@ -2,7 +2,7 @@ import { bytesOf } from '../../core/encoding'
 import { DOMException } from '../../core/exception'
 import { defineHandlers } from '../../core/event'
 import { tag } from '../../core/host'
-import { createHtml } from '../../dom/html'
+import { OffscreenCanvas } from '../../dom/bitmap'
 import { VideoFrame, videoFrames } from '../../dom/videoframe'
 import type { CodecEvent } from '../../native'
 import { EncodedVideoChunk } from './chunks'
@@ -150,7 +150,7 @@ export class VideoEncoder extends CodecBase {
   }
 
   #scaled(frame: VideoFrame, config: VideoEncoderConfig): Uint8Array {
-    if (!this.#scaler) this.#scaler = createHtml('canvas') as unknown as Canvas2D
+    if (!this.#scaler) this.#scaler = new OffscreenCanvas(config.width, config.height) as unknown as Canvas2D
     const canvas = this.#scaler
     canvas.width = config.width
     canvas.height = config.height

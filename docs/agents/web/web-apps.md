@@ -242,7 +242,8 @@
   `IdleDetector.requestPermission()` 弹 acdev 的批准提示, `permissions.query({name: 'idle-detection'})` 看它); threshold 小于 1 分钟 TypeError.
 - **WebCodecs** (libacde-next #15; src/media `codec/`, src/host `codecs.rs` (`natives.codecs`), acde-dom `src/media/webcodecs/`): 包级别的编解码,
   和上面按整个文件放的 `Player` 分开; 同样只用系统的编解码器. 现在有 `VideoDecoder`、`VideoEncoder`、`AudioDecoder`、`AudioData`、
-  `AudioEncoder`、`EncodedVideoChunk` / `EncodedAudioChunk` (页面里), worker 里的随后补. 能编什么看平台: macOS 只有 H.264 / HEVC 编码器
+  `AudioEncoder`、`EncodedVideoChunk` / `EncodedAudioChunk`, 页面和专用 worker 里都有 (worker 的 `natives.codecs` 是它自己线程上的一套,
+  随 worker 结束). `VideoFrame` 内部的画布用 `OffscreenCanvas`, 所以 worker 里也能用, 也收 `OffscreenCanvas` 作源. 能编什么看平台: macOS 只有 H.264 / HEVC 编码器
   (所以导出 MP4, 不能出 VP9 的 WebM), Linux 按 GStreamer 装的插件 (用户 11-26 定的: 接受各平台格式不同, 不自带 libvpx).
   - 每次 `configure` 起一个 `acde::media::codec::Instance`, 在自己的 `acde-codec` 线程上按顺序处理输入; 输出经 `open` 给的回调回页面,
     页面还没处理完的最多 2 个 (且合计 64 MB), 多了编解码线程等着 (`Callback::call_then` 的回执), 所以解码快过页面时不会堆帧.
