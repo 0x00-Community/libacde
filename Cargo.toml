@@ -13,7 +13,7 @@ repository = "https://github.com/Akira-TL/libacde-next"
 
 [workspace.dependencies]
 # acde-scene: Akira-TL/acde-scene, the same commit the blitz fork pins
-acde-scene = { git = "ssh://git@github.com/Akira-TL/acde-scene.git", rev = "a506e54b99e0a4aa54212f12d5d15ff2cbf02f93" }
+acde-scene = { git = "ssh://git@github.com/Akira-TL/acde-scene.git", rev = "ddc9a179ae35f673c81205e3b983d6a4882e4596" }
 acde-dirs = { path = "dirs" }
 # blitz: our fork (submodule vendor/blitz, Akira-TL/blitz)
 blitz-dom = { path = "vendor/blitz/packages/blitz-dom", default-features = false }

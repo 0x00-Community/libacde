@@ -7,6 +7,7 @@ use crate::gpu::ColorMatrix;
 use crate::gpu::Effect;
 use crate::gpu::Filter;
 use crate::gpu::FilterEffect;
+use crate::gpu::LUMA;
 use crate::gpu::Scene;
 use crate::gpu::{LayerCommand, RenderCommand};
 use acde_scene::corner::Corners;
@@ -140,7 +141,7 @@ impl Backdrop {
     }
 
     pub fn saturate(&self) -> f32 {
-        self.matrices().filter_map(|m| Self::amount(m, ColorMatrix::saturate, 1.0 - m[1] / 0.7152)).product()
+        self.matrices().filter_map(|m| Self::amount(m, ColorMatrix::saturate, 1.0 - m[1] / LUMA[1])).product()
     }
 
     pub fn brightness(&self) -> f32 {
