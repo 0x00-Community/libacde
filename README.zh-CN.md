@@ -7,7 +7,7 @@
 **🧬 acde 背后的超集成运行时引擎: ⚡ 内嵌 V8 · 🌳 自研 DOM 与排版 · 🎮 GPU 原生绘制 · 🔌 `acde:` 系统模块. 🦀 全部装进一个 Rust 包.**
 
 [![Rust](https://img.shields.io/badge/Rust-2024-orange?style=for-the-badge&logo=rust)](https://www.rust-lang.org)
-[![Version](https://img.shields.io/badge/version-1.0.0-blue?style=for-the-badge)](https://github.com/0x00-Community/libacde/releases/tag/v1.0.0)
+[![Version](https://img.shields.io/badge/version-1.0.0-blue?style=for-the-badge)](https://github.com/Akira-TL/libacde-next/releases/tag/v1.0.0)
 [![License](https://img.shields.io/badge/License-AGPL--3.0--only-brightgreen?style=for-the-badge)](LICENSE)
 
 [![V8](https://img.shields.io/badge/JS-%E5%86%85%E5%B5%8C%20V8-4B8BF5?style=flat-square&logo=v8)](#-libacde-是什么)
@@ -112,11 +112,10 @@ import self from 'acde:window'
 ## 🚀🛫 开始
 
 ```sh
-git clone --recursive https://github.com/0x00-Community/libacde.git
+git clone --recursive https://github.com/Akira-TL/libacde-next.git
 ```
 
-> **构建前提: 即将公开.** libacde 1.0.0 的 Blitz fork (`vendor/blitz`)、配套的 crate 和 V8 预编译库目前还从我们自己的包源取, 这些包源还没公开.
-> 我们正在发布它们; 在那之前, 公开环境下的全新构建预计跑不通. 请关注本仓库的更新.
+> **构建前提.** Blitz fork (`vendor/blitz`) 和配套的 crate (acss、acde-scene) 取自 GitHub 上的私有仓库 (经 ssh), 没有它们的权限时全新构建解析不全依赖.
 
 现在就能读、能用的:
 

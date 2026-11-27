@@ -4,13 +4,13 @@
 
 - **整条链路不许 CPU 拷像素、不许 GPU 回读**. 例外: RDP 后端 (回读损坏区域)、截屏 / capture、标准接口要同步给像素的 (`getImageData` /
   `toDataURL`).
-- **网页优先在 GPU 上画, 没有 GPU 时回退 CPU** (用户定): 没有 vello_cpu; `acde::gpu::adapters` 真 GPU 排前, CPU 类型的设备 (lavapipe)
+- **网页优先在 GPU 上画, 没有 GPU 时回退 CPU**: 没有 vello_cpu; `acde::gpu::adapters` 真 GPU 排前, CPU 类型的设备 (lavapipe)
   排最后, 只有它时用它 (虚拟机 / VNC, 慢). 这时页面的 WebGPU 适配器 `isFallbackAdapter` (`GPUAdapter` 和 `GPUAdapterInfo` 上都有) 为 true, 页面可以据此降级 (src/host/webgpu `adapter_info`: 设备类型是 CPU). 什么设备都没有时网页图层不可用 (日志 `web layer unavailable`), 页面不出帧.
   合成器自己 (GLES) 不在此列. acdes 的会话不走这条: 没有 GPU 时它在 CPU 上画页面, 不用 lavapipe (见它的 `docs/agents/window-paint.md`).
-- **两种后端, 按 feature 选** (用户定): wgpu (src/vello) 和 detour (还没有, 以后在 `src/detour`). acdev 只开 wgpu: 三个平台一致, 给开发者用;
+- **两种后端, 按 feature 选**: wgpu (src/vello) 和 detour (还没有, 以后在 `src/detour`). acdev 只开 wgpu: 三个平台一致, 给开发者用;
   acdes 开 detour 加 wgpu: Xe3 上走 detour, 别的 GPU 走 wgpu, 没有 GPU 时在 CPU 上画, WebGPU 总是 wgpu. wgpu 每个 OS 只编一个后端: Windows DX12、Linux Vulkan、
   macOS Metal (`acde::gpu::BACKEND`). Linux 另编进 wgpu 的 GL 后端 (`gles` 特性), 不进 `BACKEND`, 只经 `acde::vello::Device` 用
-  (用户定, GL): 会话由 acdes 开始时探测一次
+  (GL): 会话由 acdes 开始时探测一次
   (`ACDE_RENDER`: `detour:<节点>`、`wgpu:vulkan:<节点>`、`wgpu:gles:<节点>`、`cpu`, acdes 解析), 页面进程照它调
   `Device::open(Backend::Vulkan | Backend::Gles, 节点)`; 探测用 `Device::probe(backend, 节点)` (只开设备、不建 vello 管线, 成功时回 `describe()` 那一行).
   acdes 默认按 Vulkan → OpenGL ES → CPU 探测 (没有开关; libacde 不读环境变量, 调了 `open(Backend::Gles, …)` 就开). 选到 OpenGL ES 时,
@@ -18,9 +18,9 @@
   选适配器: 读 `/sys/class/drm/<节点名>/device/{vendor,device}`, 和 wgpu `AdapterInfo` 的 `vendor` / `device` 对上的用它; 对不上 (GL 后端常报 0) 时,
   非软件适配器恰好一个就用它; 有几个时 (WSL 的 D3D12 设备没有 PCI 编号, 渲染节点挂在 faux_driver 下) 先挑名字含 `MESA_D3D12_DEFAULT_ADAPTER_NAME`
   的 (Mesa 在 WSL 里按名字选卡的同一个变量), 再挑独显, 记一行 info. EGL 无表面平台由 Mesa 自己挑设备, 不能按节点指定, 所以 GLES 下这个比对只是核对.
-  软件适配器 (wgpu `DeviceType::Cpu`, 即 lavapipe 或 llvmpipe) 在 `open_hardware` 和按节点选的 `pick` 里默认排除 (没有 GPU 时页面走 vello_cpu).
-  只为开发和测量 (2026-11-23 实验): 环境变量 `ACDE_GPU_ALLOW_CPU=1` (`gpu::ALLOW_CPU`, `gpu::allow_cpu()`) 时
-  不再排除, 排在所有硬件设备之后, 选中时记一行 warn (设备名、类型、驱动). 这不是正式路线, 默认不开, 哪条路线由用户定.
+  软件适配器 (wgpu `DeviceType::Cpu`, 即 lavapipe 或 llvmpipe) 在 `open_hardware` 和按节点选的 `pick` 里默认排除.
+  只为开发和测量: 环境变量 `ACDE_GPU_ALLOW_CPU=1` (`gpu::ALLOW_CPU`, `gpu::allow_cpu()`) 时
+  不再排除, 排在所有硬件设备之后, 选中时记一行 warn (设备名、类型、驱动). 这不是正式路线, 默认不开.
 - 不合规的 Vulkan 驱动 (用户要 WSL 用真显卡): wgpu-hal 把一致性版本为 0 的驱动 (WSL 的 Dozen, 即 dzn) 藏起来, 除非实例带
   `InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`; libacde 建实例的地方 (`gpu::adapters`、`vello::Device` 的枚举) 都带上它. 宿主窗口和
   会话里自开设备的 `Gpu::open` / `Gpu::open_with(label, fits)` 按名字 (`MESA_D3D12_DEFAULT_ADAPTER_NAME`) → 合规独显 → 合规集显 → 不合规独显 →
@@ -62,13 +62,13 @@
   重叠, 挪窗口不重新光栅化, 闲 2 秒 (`Raster::idle`) 放掉中间纹理和 vello 的中间缓冲 (见下「vello 的中间缓冲」). 一帧里所有窗口、所有图层按损伤区切出的块 (`Part::pieces`) 排进一张图集
   (`Raster` 的 `Atlas`, 架子式摆放, 先排高的; 宽高取这一帧最大的画布、至少 4096, 不超过设备的 2D 纹理上限; 放不下时退回按顺序分批), 整张图集
   一次 `Vello::render_clipped` (每块裁在自己的格子里), 再按原顺序在同一个编码器里清区、背景模糊、阴影、贴回画布 (`Composer` 的 `at` 是块在图集里
-  的位置; 同一画布上连续的无阴影无滤镜块并成一个渲染通道); 只在编码器里有读图集的操作时才在 vello 之前提交一次. 原来每块一次 vello 渲染加两次提交,
-  损伤区多 (最多 48 块) 时一帧几十次提交.
+  的位置; 同一画布上连续的无阴影无滤镜块并成一个渲染通道); 只在编码器里有读图集的操作时才在 vello 之前提交一次, 不会每块一次 vello 渲染加两次提交
+  (损伤区多 (最多 48 块) 时那样一帧要几十次提交).
   不带滤镜和背景模糊的图层 (`render::Layer::areas`, 只在没有非 SrcOver 合成的图层上给) 不再取整块外接框: 它的绘制矩形向外取整到像素 (加 2 像素)
   后两两相减成互不重叠的矩形 (超过 64 块退回外接框), 只按这些矩形切块. 第一个特效 (滤镜、阴影、背景模糊) 之前的普通块当底块; 后面的普通块完全
   落在某个底块里、且它和底块之间单独贴的块 (特效的范围含阴影和模糊外扩、背景模糊的采样区, 以及没并进去的普通块) 和更后的底块都不压到它时, 直接
   画进那个底块的格子 (按原顺序叠在底块之上, 裁在自己的范围内), 不再单独占一格、单独贴一次. .243 (Xe3, 1080p@144) 上满屏 60 张移动卡片、15 个
-  滤镜层的压力页: 原来一帧 9.5 M 像素分 4 批 vello (约 9 M 像素是整屏的 4.4 倍), 现在 6.5 M 像素一批; 冻结帧和逐块贴的结果逐像素比过, 只差在
+  滤镜层的压力页: 逐块贴要一帧 9.5 M 像素分 4 批 vello (约 9 M 像素是整屏的 4.4 倍), 这样是 6.5 M 像素一批; 冻结帧和逐块贴的结果逐像素比过, 只差在
   字形抗锯齿像素的量化上 (合并后少一次 8 位往返, 字色更准). 两套 vello 着色器都在会话开始时编好: 光栅化线程自己的 (`vello warm-up`) 和
   页面画布、阴影、截图用的进程级 `Offscreen` (src/render `gpu.rs`, 进程里第一个光栅化线程起来时 (`Once`, 进程里可能有多个 `Raster`) 在 `acde-warm` 线程里 `gpu::warm()`, 日志 `offscreen vello warm-up`),
   不再等第一个用到画布或阴影的窗口打开时才编, 编的时候还拿着全进程一把 `Offscreen` 锁. 宿主窗口 (Windows、macOS、Linux 宿主) 同样在
@@ -81,7 +81,7 @@
   `getImageData`、`putImageData`、`shadowBlur`、`ctx.filter`、`capture` 用到它). `Vello::trim` 重建 renderer (同一设备、同样的建管线线程数; 着色器走驱动缓存; 会话的 Vulkan 设备有 `PIPELINE_CACHE` 时管线还走 `vello::pipelines` 的 wgpu 管线缓存, 存在 `<缓存目录>/wgpu/<libacde 版本>/<适配器与驱动的键>` 下 (`gpu::cache`), 两次预热之后大小变了才写回, 写回后删掉别的版本留下的; 缓存目录按用户共享: 启动方给 `ACDE_GPU_CACHE_DIR` (绝对路径), 没给时是 `$XDG_CACHE_HOME/acde/gpu` (只放 GPU 缓存: 启动方把它整个可读写地挂进每个应用的沙箱, 所以不能是 `$XDG_CACHE_HOME/acde`, 那下面还有管家给各应用分的私有缓存 `apps/<应用>`); 启动方用 `gpu::cache::environment(目录)` 一次拿到要设的两个变量, 另一个是 `MESA_SHADER_CACHE_DIR=<目录>/mesa`, 让 Mesa 的驱动 (GL 路径和 Vulkan 驱动自己的着色器) 也把磁盘缓存放进同一个目录, Mesa 按驱动版本自己作废; 这个设备的队列在有 `VK_KHR/EXT_global_priority` 时要低优先级, 好让合成器先走,
   M4 上 5–16 ms) 再 `poll` 一次, 旧的缓冲池和图集随旧 renderer 放掉; 上次建好以来没画过就不重建 (回 `false`), 建不出来时留着旧的 (回错误).
   每个 `Vello` 建出来有个进程内唯一的编号, `Overrides` 记着给哪个编号登记过 GPU 图片 (`follow`), 换了就清掉重登 (不然新 renderer 把 GPU 图片当成
-  没有字节的普通图片). 闲时调它的: 宿主窗口的出帧线程, 最后一次画出新内容 2 秒后 (acdev `docs/agents/hostwin.md`); 会话的 `Raster::idle` (acdes 光栅化线程
+  没有字节的普通图片). 闲时调它的: 宿主窗口的出帧线程, 最后一次画出新内容 2 秒后 (acdev-next `docs/agents/hostwin.md`); 会话的 `Raster::idle` (acdes 光栅化线程
   闲 2 秒时调); 进程级 `Offscreen` 由 `acde-offscreen-trim` 线程在最后一次离屏绘制 2 秒后做 (`gpu::Offscreen::trim`, 拿着 `Offscreen` 锁, 这十几毫秒里
   画布绘制要等), 设备丢了时不做. 代价在闲下来之后的第一帧: 重新分配并清零这些缓冲 (`tests/vello_trim.rs` 打出时间, M4 1280×800 含 GPU 执行: 平时 1.4–1.7 ms, 重建后第一次
   8.2–8.5 ms); 一直在画的窗口不受影响.
@@ -89,10 +89,10 @@
   铺满窗口的 WebGPU canvas 336.1 → 89.4 MiB; 剩下的是窗口大小的页面纹理、草稿和合成器画布.
   「闲」要按 vello 算: 页面只有 WebGPU canvas 在变时, 前端可以不经 vello 出帧 (`vello::Hole` 找出场景里那张不透明、一对一、整像素的 GPU 图片和
   它的矩形, `Hole::above` 给出盖在它上面的命令, `Kept` 判断这一帧除了图片是哪一张以外和上一帧是否相同; `Composer::place_from` 从任意纹理贴),
-  宿主窗口的出帧线程这样做 (acdev `docs/agents/hostwin.md`「只有 WebGPU canvas 变了的帧」), 中间缓冲因此在 canvas 动着时也能放掉. WebGPU canvas 的
+  宿主窗口的出帧线程这样做 (acdev-next `docs/agents/hostwin.md`「只有 WebGPU canvas 变了的帧」), 中间缓冲因此在 canvas 动着时也能放掉. WebGPU canvas 的
   `present` 按 `alphaMode` 标 `GpuImage::set_opaque`; `opaque` 模式下 alpha 置 1 的那一遍推迟到第一个要读 alpha 的人 (`GpuImage::settle`:
   `Overrides::apply`、`Hole::find`、`render::gpu::read`、`image_pixels`、canvas 读回), 只贴 rgb 的路径不付这一遍.
-  会话的 `Raster` 也走这条路 (2026-11-24): 平的段里每块用 `Hole::largest` (可缩放、取最大的一张, 采样同 vello 的 Low / Medium) 找出洞,
+  会话的 `Raster` 也走这条路: 平的段里每块用 `Hole::largest` (可缩放、取最大的一张, 采样同 vello 的 Low / Medium) 找出洞,
   洞里 `Composer::opaque_from` 不混合地贴图片 (alpha 记 1, 不清区, 不进 vello、不拷进 vello 的图集), 洞外的边条照常画 (去掉这张图片);
   盖在上面的内容 (`Hole::above`, 只许在新开的层里用非 SrcOver 混合) 画一次存进按 (平面, 段, 洞) 的缓存纹理, `Kept` 认出没变时只按它的绘制范围
   (至多 32 块) 混合贴回. `Content::segments` 给出内容的命令段 (`Drawing::segments`, 前端的 `Content` 转给它) 时, 除了图片所在的那段以外各段都没变 (同一份 `Arc` 或 64 条以内逐条相等且没有 GPU 图片)、那段只换了图片, 就不再取整块命令 (`scene_for`) 和逐条比对. 一块覆盖了此前没画过的区域时不清区、不混合地贴 (`Op::Cover`); 一批里只有一块且铺满时 vello 不再套裁剪层.
@@ -104,8 +104,8 @@
   `Vello::render_clipped` 里 `Fit` 把场景中大于 4096 的 GPU 图片 (大画布的位图) 换成这次看得见的那块: 目标矩形 ∩ 裁剪 ∩ 填充形状反算到图片里,
   外扩 2 像素; 缩小着画 (每个目标像素对应 ≥ 2 个图片像素) 或这块边长超过 4096 时先按 2 的幂盒式缩小 (`shrink.wgsl`, 预乘平均, 最多 256 倍).
   只换 Pad 采样的填充; 平铺的 pattern、描边和字形的图片刷子不换. 换出的图按 (图片, 代, 矩形, 倍数) 留到下一次渲染, 窗口每帧同一块不重拷.
-  不大于 4096 的图片不经它, 画法和以前一样.
-- 帧预算: 120 fps 下每帧 8 ms. 盯 acde-dom `test/cost.test.ts` / `test/caches.test.ts`、shell / DomNative 的 `stats`、`drive.sh perf`; 提交里写测到的数.
+  不大于 4096 的图片不经它, 照常画.
+- 帧预算: 120 fps 下每帧 8 ms. 盯 acde-dom `test/cost.test.ts` / `test/caches.test.ts`、dom 原生的 `stats`; 提交里写测到的数.
 - WebGPU (`navigator.gpu`, Linux 和 macOS; Windows 上还关着 (没编过也没跑过)): src/host `webgpu/`, 跑在光栅化线程的设备上; 页面的 `mapAsync` / `onSubmittedWorkDone` 回调由 `acde-gpu-poll` 线程办: 设备能导出 sync file 时 (会话里 `VK_KHR_external_semaphore_fd`, src/gpu `Gpu::wait_fence`) 它在提交锁里挂一个 `vello::Signals` 信号量、空提交一次、取出 sync file, `poll` 等它可读后非阻塞 `poll` 一次设备, 不用定时器; 没有时 (宿主窗口、没开这个扩展的设备) 才每 2 ms 非阻塞轮询. canvas 的帧数在途不经它 (见 `docs/agents/graphics/webgl.md`) (每帧路径上不用
   `poll(Wait)`, 它拿着 snatch 读锁会卡住别的线程的提交). WebGL 也只经 wgpu, 见 `docs/agents/graphics/webgl.md`.
   原生函数是引擎接口上的两张表 (`webgpu::GPU`、`canvas::CANVAS`). 写映射 (`mapAsync(WRITE)`) 的 `getMappedRange` 直接把 wgpu 映射出来的那段交给页面

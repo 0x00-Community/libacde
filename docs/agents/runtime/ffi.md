@@ -26,4 +26,4 @@
 - Windows 上 N-API 的导出 : 链进 libacde 的可执行文件 (acdev) 要导出 `napi_*` / `node_api_*`, napi-rs 在 MSVC 上总是经 `GetProcAddress`
   从本进程找这些函数 (`napi-sys` 的 `setup`), 找不到就 `LoadLibraryExW failed` 并在启动时 panic. `build.rs` 从 `src/napi/*.rs` 收 `#[napi_sym]` /
   `#[unsafe(no_mangle)]` 的函数和带 `#[napi_sym]` 的宏 (`napi_is!` 等) 列出的名字, 写进 `OUT_DIR/napi.def`, 经 `links = "acde"` 的元数据交给依赖方
-  (`DEP_ACDE_NAPI_DEF`); acdev 的 `build.rs` 拿它加 `/DEF:`. 9605b20 并成一个包时丢了原来 `crates/host/build.rs` 的这一步, Windows 运行时从那时起启动即崩.
+  (`DEP_ACDE_NAPI_DEF`); acdev-next 的 `src/build.rs` 拿它加 `/DEF:`, 少了这一步 Windows 运行时启动即崩.

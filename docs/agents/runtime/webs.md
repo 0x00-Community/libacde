@@ -53,7 +53,7 @@
   (`acde:window.output.workArea`). 不写 reserve 的面板什么都不占. 钉住后用句柄的 `reserve({edge, thickness?} | null)` 就地换占的边或厚度 (不用 unpin 再钉,
   工作区只变一次, 中间没有整个输出的一步; `null` 不再占, 不认识的边或负的厚度抛 TypeError). 一个宿主窗口就是一个输出. 会话里 acdes 的 `crates/window` 把面板做成 wlr-layer-shell 的面, `reservePanel` 设它的独占区, 工作区由 acompositor 算 (输出减去各面的独占区),
   变了经 `acompositor_desktop_v1.work_area` 报给桌面进程, 铺满的窗口由 acompositor 跟着改 rect (acdes 的 `docs/agents/acompositor/desktop.md`「面板」). 元素要是 stacking context, 不带祖先的裁剪和透明度.
-  `acde.desktop.requestGrab(kind)` / `releaseGrab(kind)` (`'pointer'` | `'keyboard'`, 别的值抛 TypeError; 只有桌面页面有, 用户定) 和应用窗口的
+  `acde.desktop.requestGrab(kind)` / `releaseGrab(kind)` (`'pointer'` | `'keyboard'`, 别的值抛 TypeError; 只有桌面页面有) 和应用窗口的
   `acde.window.requestGrab` / `releaseGrab` 同一条路: 经桌面页面自己的 surface 的 `request_grab`, 由会话 (acdes 转给 acompositor) 决定给不给; Dopame 的确认卡片用它抢键盘.
   `acde.desktop.setDoubleClick('fill' | 'minimize' | 'none')` (SDK `DoubleClickAction`) 声明双击标题栏做什么, 随时可以再设, 下一次双击就按新的;
   不认识的值抛 TypeError. 桌面页面和声明了 `acde:desktop` 的系统应用窗口都有 (经自己的 surface 的 `setDoubleClick`, 整个宿主一份), 服务没有;
@@ -106,7 +106,7 @@
 - **帧**: `requestFrame` 之后, 上一帧交出去就给下一帧, 两帧之间至少隔最快输出刷新周期的 0.9 倍; 页面没出新帧时退回 wl_surface 的
   frame 回调. `ACDE_WEB_FPS` 指定帧率. 节奏由 `model::Pacer` 管: 默认按定时器 (`wait` / `tick`); 前端有显示器 vsync 时
   `set_synced(true)`, 由 `vsync` 在每个 vsync 出帧 (`wants`: 页面要帧或有动画), 定时器只在停了一阵后的第一帧和 vsync 4 个周期没来时出帧;
-  设了 `ACDE_WEB_FPS` 时不跟 vsync. 现在只有 acdev 的宿主窗口 (macOS, `CVDisplayLink`) 用 vsync, 见 acdev `docs/agents/hostwin.md`「出帧节奏」.
+  设了 `ACDE_WEB_FPS` 时不跟 vsync. 现在只有 acdev 的宿主窗口 (macOS, `CVDisplayLink`) 用 vsync, 见 acdev-next `docs/agents/hostwin.md`「出帧节奏」.
 - **通信**: acde-host `remote.ts` 的 `RemoteBridge` 按 Broker 给的能力建代理 (注入的能力直接用 natives), `define` 登记成内置模块
   `acde:<名字>` (`modules.rs` 用 V8 合成模块, 导出 `{<名字>, default}`). 事件不派到 `window` 上: 页面用模块上的 `on(类型, fn)` 订阅 (返回退订
   函数, 不认识的类型抛 TypeError, 文字是 `acde:<模块> has no <类型> event (<有的类型>)`; `acde:window` 也一样, `WindowSelf` 里的事件名表按 SDK `WindowEventName`
@@ -150,7 +150,7 @@
   - **按调用者层级注入** (外壳模块名单是清单规则 `@acde/api/manifest` 的 `SHELL_MODULES`; 会话里按管家 welcome 的 `tier` 给, 宿主窗口的单应用会话见 `js/launcher/src/local/session.ts`): 外壳模块 (`SHELL_MODULES`: `windows`、`packages`、`session`、`desktops`、`inspect`、
     `desktop`、`setDefault`) 只给桌面页面、声明了它的桌面服务和声明了它的系统应用 (与某个已安装桌面同包的应用); 应用模块 (`APP_MODULES`: `launch`、
     `apps` 只有 list / open、`open`、`openPath`、`handlers`、`window`, 以及管家自己给每个应用页面的 `icons`、`sounds` (按名查图标和声音, acdes
-    `docs/agents/manager/system.md`「主题」, 2026-11-23 起; 这两个名字也因此不许桌面服务占用, 和管家的保留名单一致)) 给所有应用, 不用声明, 也不用列服务. 声明外壳模块的第三方应用启动时拒绝 (403, `shell_module`).
+    `docs/agents/manager/system.md`「主题」; 这两个名字也因此不许桌面服务占用, 和管家的保留名单一致)) 给所有应用, 不用声明, 也不用列服务. 声明外壳模块的第三方应用启动时拒绝 (403, `shell_module`).
     没给的模块经 `host.refuseModule` 记下原因, import 时报模块名和缺的声明. 哪个模块要哪条声明只在 SDK `Manifest.importRule(name, app, origin)`
     (`{allowed, missing, reason, unverified}`, app 为 null 是桌面; acde-host 的 `Tiers` / `CapabilityCheck` 和 acdev 的检查都用它).
     **服务的命名空间** (不是系统模块的名字): 运行时按服务名授权, 应用列了 `clock` 就拿到这个服务 `api` 的每个键 (`DesktopServices.start` 把每个键记到服务名上,
@@ -204,7 +204,7 @@
   时经 rpc 问用户, 已经在问的并进同一个提示, 回答之后的状态; 别的直接回当前状态, 不问). 快照在 web 起来时由 Broker 算好放进 `WebInit.tier.capabilities`, 之后 Broker 发 `permit`
   消息更新 (`{capability, approval, status}`): 提示弹出时 (`Approvals.ask` 调 `changed(…, 'asking')`) 变 `asking`, 回答或撤销后变 `available` / `denied`, `get` 和 `list` 都跟着变.
   应用按状态做事: `not-asked` 调 `request`, `asking` 等, `denied` 告诉用户, `available` 直接用.
-- **批准** (`broker/access/approval/permissions.ts` `Approvals`, SDK `APPROVAL_CAPABILITIES`): **仅 `camera`、`microphone`、`idleDetection` 需要用户同意** (`manifest/index.ts`; 用户定, 同浏览器:
+- **批准** (`broker/access/approval/permissions.ts` `Approvals`, SDK `APPROVAL_CAPABILITIES`): **仅 `camera`、`microphone`、`idleDetection` 需要用户同意** (`manifest/index.ts`; 同浏览器:
   摄像头和麦克风第一次 `getUserMedia` 时问, 空闲检测 `IdleDetector.requestPermission()` 时问, `broker/access/approval/permits.ts`), 可撤销; 其余能力 (`launch`、`slots`、`terminal`、`network`、`fs.roots` 点名的公共位置、自己的窗口、能力查询、列出和打开应用、
   按类型打开、桌面服务、`office`) 声明即有, 不问.
   系统应用 (和任一已装桌面同包) 不问. 启动时不问, 必需的和可选的一样 (同浏览器): 第一次 `getUserMedia`、`IdleDetector.requestPermission()` 或 `acde:capabilities` `request(name)` 时问,
@@ -237,15 +237,15 @@
   的常驻通知 (urgency critical, 不过期), 带 `deny` / `allow` 两个动作, 关掉或点了别处回 null, `dismissApproval` 调 `CloseNotification`; 通知服务没有
   `actions` 能力、没有会话总线或 5 s 内不应 (`CALL_TIMEOUT`, 只管方法调用, 不管等用户) 时回 null. headless 没有对话框 (`approve` 回 null); 回 null 的提示照旧等 driver 或 `acdev allow` / `acdev deny`.
   `devReload` 对主窗口用 `Launchable.app` 重新查一遍 (应用没了、级别不对、平台不支持、服务没在跑各报各的话), 查不过时结束会话, 那行错误是
-  `Launchable.ended`: `<运行时> app <id>: <原因>`. **`<运行时> app` 里以前的拒绝会再问一次** (`PermissionsHost.asksAgain`, 单应用模式为真): 记录里是
+  `Launchable.ended`: `<运行时> app <id>: <原因>`. **`<运行时> app` 里之前拒绝过的会再问一次** (`PermissionsHost.asksAgain`, 单应用模式为真): 记录里是
   `denied`、这一次运行还没问过的能力, `permit` 当作 `ask`, 问的时候删掉旧记录并记一行 `was denied … in an earlier run: asking again`; 这一次运行里答了「否」照旧不问第二次.
   单应用模式是开发者点名要跑这个应用, 又没有桌面的权限界面; 不这样的话拒绝一次之后这个应用在 `acdev dev` 里再也问不到, 而 `acdev revoke` 要有会话才能用, 只剩手改 `permissions.json`. 桌面和会话里记下的拒绝照旧有效.
-  `icon` 是 freedesktop 图标名 (Icon Naming Specification, 和 `.desktop` 的 `Icon=` 同一语义, 如 `accessories-calculator`; 2026-11-22 起, 由当前图标主题画), 或 assets 下以
+  `icon` 是 freedesktop 图标名 (Icon Naming Specification, 和 `.desktop` 的 `Icon=` 同一语义, 如 `accessories-calculator`; 由当前图标主题画), 或 assets 下以
   `.svg` / `.png` 结尾的同源 URL; 运行时原样交给桌面 (`acde.apps.list()`、`windowopen` 的 `icon`).
-  过渡 (只留一个版本): 原来 Dopame 自己的 29 个名字 (`files`、`calc` …) 照收, 清单校验给一条弃用警告并说出对应的标准名; 对照表只有一份,
+  过渡 (只留一个版本): 旧的 Dopame 自己的 29 个名字 (`files`、`calc` …) 照收, 清单校验给一条弃用警告并说出对应的标准名; 对照表只有一份,
   `acde-api/legacy-icons.json` (随 SDK 发布), TS 的 `LEGACY_ICONS` / `Manifest.icon(name)` (`@acde/api/manifest`) 和 Rust 的 `acde::icons::standard`
   都读它, 管家 (acdes) 交给桌面前用 `acde::icons::standard` 换成标准名, 所以桌面只认标准名. 名字的字符集按图标规范: 小写字母、数字, 用 `-` `.` `_` 分段.
-  对照的取法 (2026-11-23 改): 旧的是应用名, 就对到图标命名规范 (Icon Naming Specification 第 4 节) 里应用 (表 4)、类别 (表 5) 或设备 (表 6) 的名字, 不对到文件类型图标 (`*-x-generic`); 规范没有音乐、视频、照片应用的专名, 而 `paint` 已占了 `applications-graphics`, 为让每个旧名各得一个不同的标准名 (桌面主题按标准名画应用插画), `music` 取类别 `applications-multimedia`, `video`、`photo` 取设备 `camera-video`、`camera-photo`.
+  对照的取法: 旧的是应用名, 就对到图标命名规范 (Icon Naming Specification 第 4 节) 里应用 (表 4)、类别 (表 5) 或设备 (表 6) 的名字, 不对到文件类型图标 (`*-x-generic`); 规范没有音乐、视频、照片应用的专名, 而 `paint` 已占了 `applications-graphics`, 为让每个旧名各得一个不同的标准名 (桌面主题按标准名画应用插画), `music` 取类别 `applications-multimedia`, `video`、`photo` 取设备 `camera-video`、`camera-photo`.
 - **沙箱**: 每个 web 是独立的 isolate, 页面和 acde-host 的 web.js 在同一个 realm. ⚠ 这不是安全边界: 页面碰得到宿主给 web 的原生接口
   (`sys`: 环境变量、读写文件、spawn), 能 import `file:` 模块; 系统调用级的沙箱 (Landlock / seccomp) 还没加.
 - **内存和生命周期**: 堆超了只停这个 web (窗口的发 `windowcrash {reason: 'memory'}`, 桌面的重起). 关闭先问 `beforeclose` (3 秒不答就关),

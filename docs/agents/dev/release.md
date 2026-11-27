@@ -1,6 +1,6 @@
 # 发版
 
-运行时库不单独发布, 也不发到任何 cargo 源 (所有 crate 都是 `publish = false`). 前端用 path 依赖 (本仓库检出在旁边) 或钉住完整提交号的 git 依赖链它.
+运行时库不单独发布, 也不发到任何 cargo 源 (所有 crate 都是 `publish = false`). 前端用 path 依赖链它: acdes 把本仓库检出在旁边 (`../libacde-next`), acdev-next 以子模块 `vendor/libacde-next` 钉完整提交号.
 版本号写在仓库根 `Cargo.toml` 的 `[workspace.package] version` 和 `acde-api/package.json`, 发版时由前端的发版流程一起改.
 
 ## 本仓库、blitz fork、acss、acde-scene 之间的提交号

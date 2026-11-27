@@ -12,8 +12,8 @@
 - `natives!` 宏声明一张表: `natives! { pub(crate) NAME: "jsName" => fn rust_name(args) { … } … }`. 每一项是
   `fn(&mut dyn Args) -> Result<Value, Error>`, 表是 `&'static Table` (`[(&str, Native)]`). 同一张表在每个引擎上都装.
   一项前面可以写属性 (如 `#[cfg(windows)]`), 函数和表里的那一项一起按它取舍, 只在某些平台有的方法不必另开一张表.
-- `Args` 读参数, 语义照现有的 V8 写法: `given` (既不是 null 也不是 undefined; 原来遇到 null 时 `bind::Args` 的 `text` / `count` 回空或 None,
-  新接口的 `string` 回 "null"、`f64` 回 0, 要保持旧行为的地方先问 `given`)、`is_string`, 以及照旧 `bind::Args` 写法的 `text` / `flag` / `count` / `data` / `given_json` (null 和 undefined 都是 None; `data` 收字符串的 UTF-8 或二进制)、`f64` (转不成数是 NaN)、`u32` (非有限或负数是 0)、`id` (超出范围是 `NONE`)、`bool` (ToBoolean)、
+- `Args` 读参数, 语义照现有的 V8 写法: `given` (既不是 null 也不是 undefined; 遇到 null 时 `string` 回 "null"、`f64` 回 0,
+  要把 null 当成没给的地方先问 `given`)、`is_string`, 以及照旧 `bind::Args` 写法的 `text` / `flag` / `count` / `data` / `given_json` (null 和 undefined 都是 None; `data` 收字符串的 UTF-8 或二进制)、`f64` (转不成数是 NaN)、`u32` (非有限或负数是 0)、`id` (超出范围是 `NONE`)、`bool` (ToBoolean)、
   `string` (undefined 是空串, 别的照 ToString)、`bytes` (ArrayBuffer、类型数组、DataView 的拷贝, 别的是 None)、`strings` (只收字符串数组)、
   `json` (经 JSON.stringify 读成 `serde_json::Value`)、`callback` (函数, 别的是 None)、`is_undefined`、`utf16` (ToString 后的 UTF-16, 保留孤立代理项, 给
   localStorage、IndexedDB、Cache 的名字用)、`input` (整个值读成 `Input` 树: 数组、对象的自有可枚举字段、二进制数据, 深 16 层; 给收结构化参数的模块用).
@@ -41,7 +41,7 @@
   回调对应的 JS 函数在页面线程的登记表里. `Callback` 的最后一个克隆被丢掉时, 往页面的事件循环投一件「删掉这一项」的事 (排在之前投的调用后面,
   所以已经排队的调用照样送到), 所以后台丢掉回调 (比如请求结束后 `FetchClient` 丢掉 `Deliver`、取消监听) 时 JS 函数随之释放;
   页面结束时剩下的随 `binding::v8::clear()` 一起清掉. JS 函数总是在页面线程上释放.
-- 原生函数里不碰引擎, 也不碰 JS 值; 要页面线程上的状态 (文档、各模块的 `STATE`) 用线程局部量, 和以前一样.
+- 原生函数里不碰引擎, 也不碰 JS 值; 要页面线程上的状态 (文档、各模块的 `STATE`) 用线程局部量.
 
 - `Post` (页面线程投递口): `args.post()` 在同步调用里拿到, 可以克隆、交给别的线程; `post(|| …)` 把一段不调 JS 的 Rust 代码排到页面线程上跑
   (比如 GPU 提交完成后回页面线程更新 DOM 的画布), 返回页面是否还在. V8 走事件循环的发送端.
@@ -80,7 +80,7 @@
 ## 迁一个模块
 
 1. 把模块的 V8 回调改写成一张 `natives!` 表: 参数用 `args.*`, 返回 `Value` 或能转成 `Value` 的类型; 异步的返回 `Later`; 收回调的用 `args.callback`.
-2. 模块的 `install` 里用 `crate::host::binding::v8::install(scope, object, TABLE)` 装表, 原来存 `v8::Global` 的登记表去掉.
+2. 模块的 `install` 里用 `crate::host::binding::v8::install(scope, object, TABLE)` 装表, 不再存 `v8::Global` 的登记表.
    模块自己的状态 (授予的对象、线程局部的 `STATE`) 放进一个引擎无关的 `adopt(...)`, V8 的 `install` 先 `adopt` 再装表 (样板: `display.rs`).
    for-j8 分支上同时在 j8 的授予里装同一张表 (见那个分支的 `engine/j8.md`).
 3. 行为不变: 错误的种类和消息、`null` 和 undefined、返回的类型数组种类、对象字段的顺序都照原样. 对照原来的回调逐条核对.

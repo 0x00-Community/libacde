@@ -18,14 +18,14 @@ WebGL 1 和 2 在每个 OS 上都有 (Windows 没验过), 是 wgpu 上的一台 
 - **交画面和丢失**: `present` 把绘制缓冲画进一张 `GpuImage`, 当场交给画布的面; 编码器交给提交线程 (`submit.rs`) 去提交, 图上记着这次提交
   (`GpuImage::defer`), 光栅化或读回这张图之前 `settle` 先等它提交到队列, 所以同一任务里接着 `drawImage` / `transferToImageBitmap` 拿到的就是这一帧. 设备丢失时经 `onLost` 的回调回到页面线程, 先把所有上下文标成丢失,
   再逐个通知页面. `watch` (`src/host/gpuwatch.rs`) 在设备丢失时通知 `lost`, 等主机窗口发布新设备 (最多 30 秒) 后在等待线程上改听新设备并通知 `restored`.
-  页面在 `webglcontextlost` 里取消了默认行为的上下文, 等到有 GPU 设备时恢复 (WebGL 1.0 5.15.3): 在当前设备上按原来的属性和大小新建原生上下文,
+  页面在 `webglcontextlost` 里取消了默认行为的上下文, 等到有 GPU 设备时恢复 (WebGL 1.0 5.15.3): 在当前设备上按丢失前的属性和大小新建原生上下文,
   旧上下文的对象和扩展都作废 (对象带着所属的上下文代数, 恢复前建的对象在恢复后无效), 然后发 `webglcontextrestored`; 还没有设备就一直丢失, 等下一次
   `restored`. `WEBGL_lose_context.restoreContext` 照浏览器的做法在之后的任务里重新要设备, 对没丢失的上下文报错. 恢复时按画布的面重建.
 - **着色器**: GLSL ES 1.00 / 3.00 经 `src/webgl/glsl` 的 WebGL 方言 (`Frontend::parse_webgl`, 见 `docs/agents/graphics/vendor.md` 末尾) 变成 naga IR, 直接交给 wgpu
   (`ShaderSource::Naga`). `compileShader` 只解析校验, `linkProgram` 按两个着色器重新解析一遍: attribute 位置 (`bindAttribLocation` / layout / 依次)、
   varying 按名字配位置、不活跃的 attribute 和对面没有的 varying 降成普通全局. 活跃与否 (`getActiveUniform` 等) 按 `live.rs` 从语句往回追的表达式算.
   varying 上限 (`MAX_VARYING_VECTORS`、`gl_MaxVaryingVectors` 和输入输出分量) 是设备的 `max_inter_stage_shader_variables` 减一 (留一个给宽点的
-  `gl_PointCoord`), 每个 varying 按它占的 vec4 个数算, 不打包 (Mac 上是 30; 以前钉在 15, three.js 光照多的材质超出). 顶点着色器里不带 LOD 的
+  `gl_PointCoord`), 每个 varying 按它占的 vec4 个数算, 不打包 (Mac 上是 30; 钉在 15 的话 three.js 光照多的材质会超出). 顶点着色器里不带 LOD 的
   `texture` / `texture2D` 取第 0 级 (ES 3.00 8.9, 顶点阶段没有导数; WGSL 只在片元阶段许隐式 LOD, 骨骼贴图和位移贴图要它), 带 bias 的照规范报错.
   每个阶段的散 uniform 是一个 uniform 块 (第 0 组, 顶点 0、片元 1, 动态偏移; std140, 但 matCx2 按 WGSL 的自然布局, bool 存成 uint);
   采样器拆成纹理和采样器两个全局 (第 1 组), uniform 块也在第 1 组. 拿常量下标的采样器数组可以, 循环下标不行 (编译错误).
@@ -56,6 +56,6 @@ WebGL 1 和 2 在每个 OS 上都有 (Windows 没验过), 是 wgpu 上的一台 
   GLSL 4.x), origin-clean (跨源图片能读出来, 和 2D canvas 一样还没有).
 - **检查**: `cargo test --release -p libacde webgl` (加 `--test 'webgl_*'` 只跑根 `tests/` 里的) (着色器翻译、渲染、uniform、查询、多重采样、宽点); `ACDE_WEBGL_SHADERS=<目录>` 时再把目录里
   `name_NNN.vert` / `name_NNN+1.frag` 一对对链接并生成 MSL / SPIR-V / HLSL (three.js 0.187 的 36 个程序是从 Chrome 里拦 `shaderSource` 得到的).
-  2026-11-12 three.js (标准 / 物理 / Phong / Lambert / Toon / Matcap / 法线 / 深度材质、三种阴影、实例化、变形、蒙皮、点、线、精灵、
+  three.js (标准 / 物理 / Phong / Lambert / Toon / Matcap / 法线 / 深度材质、三种阴影、实例化、变形、蒙皮、点、线、精灵、
   EffectComposer + UnrealBloomPass + 4 倍多重采样的半浮点目标、PNG / SVG / 2D canvas 纹理) 和 pixi 8.23 在 macOS (Metal) 和 .234 (Vulkan)
   上逐个物体和 Chrome 对比一致.

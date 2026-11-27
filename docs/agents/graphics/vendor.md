@@ -92,13 +92,13 @@ blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ev
 | `layout/construct.rs` `flush_inline_pseudos_recursive` | 按子元素自己的 display 决定是否往下走 |
 | `resolve.rs` `needs_layout` / `resolve_layout_children`, `layout/damage.rs` | 没有布局损伤不跑 taffy; 只走有构造损伤的子树; hover 有变化才刷新 |
 | `layout/inline/layout.rs` | min / max-content 宽度缓存; shrink-to-fit 断行宽度放宽 0.01 |
-| `layout/inline/layout.rs` 首末基线, `layout/inline/boxes.rs` (新, 从 `layout.rs` 拆出行内盒的定尺寸) | 首末基线只取有内容的行 (CSS2 §9.4.2 空行框视为不存在): parley 0.12 在行首放不下的行内盒后立即断行, 它是最后的内容时后面多出一条空行, 原来拿那条空行的基线, 只装一个更宽行内块的行内块被顶到文字上方 |
+| `layout/inline/layout.rs` 首末基线, `layout/inline/boxes.rs` (新, 从 `layout.rs` 拆出行内盒的定尺寸) | 首末基线只取有内容的行 (CSS2 §9.4.2 空行框视为不存在): parley 0.12 在行首放不下的行内盒后立即断行, 它是最后的内容时后面多出一条空行, 上游拿那条空行的基线, 只装一个更宽行内块的行内块被顶到文字上方 |
 | `stylo.rs` `resolve_stylist` | 被取消的动画 / 过渡, 元素再遍历一次 |
 | `stylo.rs`, `layout/construct.rs`, `node/text.rs` | placeholder 排版, `::placeholder` 按需计算 |
 | `config.rs` `default_lang`, `tree.rs`, `document.rs`, `iframe.rs`, `stylo.rs` | 根没有 lang 时用默认语言 (-x-lang 继承, 传给 parley) |
-| `fonts.rs` (新) `system_font_ctx` / `seed_fallbacks`, `document.rs` 建文档, `layout/inline/build.rs` | 文档的字体上下文是进程里建一次的那份的克隆 (上游每个文档 `Collection::new` 一次, 系统字体扫一遍, macOS 上 ~25 ms、几 MB; 克隆共用扫描结果和 `SourceCache`, `@font-face` 注册在各自的克隆里); 各书写系统的默认回退 (不带 locale) 先求好: 拉丁文在模板里, 别的在一段文字排版之前按其中的书写系统补 (`TextScripts`, 系统没有字体的也记成空). 原因: 文档语言是 zh-Hans 时 (script, locale) 对拉丁文不在 fontique 跟踪的组合里, fontique 按默认键查却从不把系统的回答存进默认键, 每个文字节点都问一次系统 (CoreText `CTFontCreateForString`、fontconfig `FcFontMatch`). 2026-11-14 以前 vendored 的 fontique (`System::shared`) 和 parley (`begin_segment` 没跟踪的按没有 locale 查) 管这两处, 去掉 vendored 后回退了 (1 万个节点的排版 74 → 50 ms, Mac) |
+| `fonts.rs` (新) `system_font_ctx` / `seed_fallbacks`, `document.rs` 建文档, `layout/inline/build.rs` | 文档的字体上下文是进程里建一次的那份的克隆 (上游每个文档 `Collection::new` 一次, 系统字体扫一遍, macOS 上 ~25 ms、几 MB; 克隆共用扫描结果和 `SourceCache`, `@font-face` 注册在各自的克隆里); 各书写系统的默认回退 (不带 locale) 先求好: 拉丁文在模板里, 别的在一段文字排版之前按其中的书写系统补 (`TextScripts`, 系统没有字体的也记成空). 原因: 文档语言是 zh-Hans 时 (script, locale) 对拉丁文不在 fontique 跟踪的组合里, fontique 按默认键查却从不把系统的回答存进默认键, 每个文字节点都问一次系统 (CoreText `CTFontCreateForString`、fontconfig `FcFontMatch`). 补上这两处, 1 万个节点的排版 74 → 50 ms (Mac) |
 | `fonts.rs` `cascade` / `seed_language` / `TextScripts` / `seed_text_fallbacks` (render 的标题栏、菜单、HUD 用), `layout/inline/build.rs` `add_text_scripts`, `layout/list.rs` 外侧标记, `layout/select.rs`, `layout/construct.rs` 和 `node/text.rs` 的文本框, `document.rs` `note_language`, `mutator.rs` (`lang` 属性), `Cargo.toml` (macOS 上的 objc2-core-foundation / objc2-core-text, 版本同 fontique) | macOS: 页面字体栈和书写系统的字体都没有的字 (拉丁文里的 ⌘ ⌥ ✓ ☀ 这类 Common 符号) 按系统的级联列表回退, 同 Chrome / Safari, 不再画成方块 (#60). 回退键的字体 = 系统给该书写系统的字体, 后面接 `CTFontCopyDefaultCascadeListForLanguages` (Helvetica, 键的语言) 里的字体族, 去重; parley 取第一个覆盖得了的字体, 原来覆盖得了的字不换字体. 给键的时机都在排版之前 (parley 的 builder 排完版才放开字体上下文): 一段文字不全是 ASCII 时补其中书写系统的默认键, 有非 ASCII 的 Common 字符 (符号) 时外加拉丁和 Common (私用区字符再加 Unknown); 文档默认语言、`lang` 属性、canvas 的语言补该语言自己的键 (日文、韩文汉字等, 不是默认键的那些). 不一开始补全部书写系统: 系统没有字体的书写系统第一次问要 ~4.5 ms, 全部 ~130 ms; 级联列表每个进程读一次 ~4 ms. 列表里的字体族按模板的 collection 取 id, 页面 `@font-face` 同名不顶替; `lang` 来自页面, 列表按 fontique 规范化的 locale 存 (`ja`、`zh-TW` …), 语言自己的键只记最近 16 个短标签, 不随页面里不同的值增长. 代价 (Mac, 首次排版): 1 万个中文块 59.7 → 61.5 ms, 拉丁不变, 2000 个没有字体的私用区字符 0.5 → 2.4 ms. 别的平台没有级联列表 (Linux 上 fontconfig 已经会找), 只是补默认键从排版后挪到排版前. 改在这里而不在 vendor 的 fontique: 尽量少改 vendor |
-| `document.rs` `flush_pending_device_changes` | 设备变了只在 acss `set_device` 说生效的规则可能变了 (视口以外的项变了, 或有媒体查询翻转) 时才把各表的 `@font-face` 重读一遍; 以前每次都读, 拖窗口边改大小时每帧都重新解析每个字体的 `src` (内嵌 `data:` 字体的页面一帧几毫秒). 要 acss 0.0.17 |
+| `document.rs` `flush_pending_device_changes` | 设备变了只在 acss `set_device` 说生效的规则可能变了 (视口以外的项变了, 或有媒体查询翻转) 时才把各表的 `@font-face` 重读一遍; 上游每次都读, 拖窗口边改大小时每帧都重新解析每个字体的 `src` (内嵌 `data:` 字体的页面一帧几毫秒). 要 acss 0.0.17 |
 | `node/node.rs` `hit_inner` | transform 不可逆的元素命中不到 |
 | `document.rs` `hover_is_text`, `refresh_hover` | 不给 shell 发光标 (上游 `get_cursor` / `set_cursor` 去掉了); 公开 hover 是不是命中在文字上, render (`src/render/cursor.rs`) 据此定 `cursor: auto` |
 | `config.rs` `skip_iframe_content`, `mutator.rs` `load_iframe` | `<iframe>` 不由 blitz 加载 (子文档在自己的线程上, 见 `docs/agents/web/web-apps.md`「iframe」) |
@@ -118,7 +118,7 @@ blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ev
 | `assets/default.css` | `::placeholder` 54% currentcolor; 表单控件默认黑字; `select` 是 inline-block, 列表框 (`[multiple]` / `[size]`, `size` 是 0 / 1 的除外) 纵向能滚 |
 | `document.rs` `element_from_point` | 命中测试前加上视口的滚动偏移 (`hit` 从根元素的盒子算起, 是页面坐标): 上游整页滚动之后 `elementFromPoint` 回的是滚动前那个位置上的元素 |
 | `resolved_style.rs` `css_supports_condition` / `css_supports_declaration` | `CSS.supports(条件)` 和 `CSS.supports(属性, 值)` 交给 stylo 的 `@supports` 求值; 两个参数的那种属性名要原样是标识符 (先过 `Declaration::parse`: stylo 的 `Declaration::eval` 对不是「标识符 + 冒号」开头的文字会 panic), 值里不许 `!important` |
-| `resolved_style.rs` `register_custom_property`, `css_property_is_supported` | `CSS.registerProperty(定义)` (2026-11-23 接上, 之前页面里没有这个函数): JS 照 WebIDL 字典按成员名的字母序读 `inherits`、`initialValue`、`name`、`syntax` (缺 `inherits` / `name` 抛 `TypeError`, `syntax` 默认 `*`), libacde 的原生调用 `cssRegisterProperty` 交给 acss 的 `register_property`, 回 0 (成功) / 1 (名字、语法或初始值不对, `SyntaxError`) / 2 (已注册, `InvalidModificationError`) / 3 (这个文档注册数到了 acss 的上限, `QuotaExceededError`); 注册后 acss 重算用到它的元素, JS 那边记一次改动让计算值的缓存失效. `CSSStyleDeclaration` 上有哪些属性名 (`'webkitBoxOrient' in el.style`) 问 `css_property_is_supported` (`cssPropertySupported`) |
+| `resolved_style.rs` `register_custom_property`, `css_property_is_supported` | `CSS.registerProperty(定义)`: JS 照 WebIDL 字典按成员名的字母序读 `inherits`、`initialValue`、`name`、`syntax` (缺 `inherits` / `name` 抛 `TypeError`, `syntax` 默认 `*`), libacde 的原生调用 `cssRegisterProperty` 交给 acss 的 `register_property`, 回 0 (成功) / 1 (名字、语法或初始值不对, `SyntaxError`) / 2 (已注册, `InvalidModificationError`) / 3 (这个文档注册数到了 acss 的上限, `QuotaExceededError`); 注册后 acss 重算用到它的元素, JS 那边记一次改动让计算值的缓存失效. `CSSStyleDeclaration` 上有哪些属性名 (`'webkitBoxOrient' in el.style`) 问 `css_property_is_supported` (`cssPropertySupported`) |
 | `node/select.rs` (新), `layout/select.rs` (新), `layout/construct.rs`, `layout/mod.rs`, `node/element.rs` `SpecialElementData::Select` | `<select>` 是叶子: 构造时按 list of options 给每个 option 和 optgroup 标签排一行 (select 的字体, 组标签加粗), 选中看 option 的 `CHECKED` 状态 (嵌入方设); 下拉框宽是最宽的标签加箭头, 高一行; 列表框高 `size` 行, `scrollable_overflow_rect` 含全部行; `SelectPicker` 是打开的列表的几何 |
 | `scrolling.rs` `clamp_scroll_offsets`, `resolve.rs`, `document.rs` `scrolled_nodes` | 布局后把超出新滚动范围的偏移拉回来 (节点和视口; CSSOM View), 只看偏移不是 0 的节点; 上游内容变短后一直停在末尾之外, 顶上空着又滚不回去 |
 | `layout/damage.rs` `propagate_damage_flags`, `document.rs` `rebuild_select` | select 下面有损伤 (option 的文字、属性、状态) 时重建它; 样式看不出的变化 (selectedness) 由嵌入方 `rebuild_select` |
@@ -128,7 +128,7 @@ blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ev
 
 **`src/webgl/glsl/preprocessor`**: pp-rs 0.2.1 (Corentin Wallez, BSD-3-Clause, `LICENSE.BSD`), 这个 GLSL 前端的预处理器, 连它的测试一起搬进来
 (只有这里用它, naga 没开 `glsl-in`). 改动处加 `acde:` 注释: GLSL ES 没有 16 / 64 位字面量, 数字后面的 `s` / `h` / `l` 是下一个记号
-(标识符), 不再在词法阶段报错, 没展开的宏里写什么都不出错 (three.js 把材质名写进 `#define SHADER_NAME`, `bridge-stone-2s` 以前编不过), 用在代码里照样
+(标识符), 不再在词法阶段报错, 没展开的宏里写什么都不出错 (three.js 把材质名写进 `#define SHADER_NAME`, `bridge-stone-2s` 在上游编不过), 用在代码里照样
 是语法错误. 原版的 `std::usize::MAX` 和省掉的生命周期写全了.
 上限 (照 ANGLE): 标识符最多 1024 个字符 (WebGL 2 的规定; WebGL 1 是 256, 这里也按 1024, 超了是 `IdentifierTooLong`), `#if` 里一元运算符和
 括号最多嵌套 256 层, 宏参数的展开最多嵌套 256 层, 一份源码 (连 `#if` / `#line`) 从宏里展开出来的一共最多 16 MB (标识符按长度算, 宏参数每复制到一层都再算一次),
@@ -142,9 +142,9 @@ webgl 枚举 uniform 时 (`shader.rs` `unpadded`) 解开这层; 这样各后端 
 **wgpu-hal (`vendor/wgpu-hal`, 只建 OpenGL ES 上下文)**
 
 - 上游: crates.io `wgpu-hal` 30.0.2 (gfx-rs/wgpu 的 v30.0.2), 整个包原样拷入 (含 LICENSE.MIT / LICENSE.APACHE), 根 `Cargo.toml` 的
-  `[patch.crates-io] wgpu-hal = { path = "vendor/wgpu-hal" }` 换上. cargo 的 patch 只认根工作区: acdes、acdev 编 libacde 时也要在它们的根
-  `Cargo.toml` 写同样的 patch (路径 `../libacde/vendor/wgpu-hal`), 否则用的是 crates.io 原版.
-- 改了什么: `src/gles/egl.rs` 的 `Inner::create` 里 `supports_opengl` 恒为 false (原来是 EGL 1.4 以上且 `EGL_CLIENT_APIS` 含 `OpenGL` 时为真),
+  `[patch.crates-io] wgpu-hal = { path = "vendor/wgpu-hal" }` 换上. cargo 的 patch 只认根工作区: acdes、acdev-next 编 libacde 时也要在它们的根
+  `Cargo.toml` 写同样的 patch (acdes 写 `../libacde-next/vendor/wgpu-hal`, acdev-next 写 `vendor/libacde-next/vendor/wgpu-hal`), 否则用的是 crates.io 原版.
+- 改了什么: `src/gles/egl.rs` 的 `Inner::create` 里 `supports_opengl` 恒为 false (上游是 EGL 1.4 以上且 `EGL_CLIENT_APIS` 含 `OpenGL` 时为真),
   于是只走 `create_context(OPENGL_ES_API, …)`, 并打一行 debug 日志. 其余一字未改.
 - 为什么: 原版只要 EGL 给桌面 OpenGL 就先建桌面上下文, 没有选项可以关掉 (`GlBackendOptions` / `WGPU_GLES_MINOR_VERSION` 只管 ES 的小版本,
   用了桌面 GL 时还会被忽略). virgl (acdev 客户机, 宿主 D3D12) 同时给桌面 OpenGL 4.2 core 和 OpenGL ES 3.1: 选了桌面 4.2 时 naga 出
@@ -157,8 +157,8 @@ webgl 枚举 uniform 时 (`shader.rs` `unpadded`) 解开这层; 这样各后端 
 **fontique (`vendor/fontique`, 回退字体查询按脚本的默认键缓存)**
 
 - 上游: crates.io `fontique` 0.12.0 (linebender/parley 的 fontique), 整个包原样拷入 (含 LICENSE-MIT / LICENSE-APACHE), 根 `Cargo.toml` 的
-  `[patch.crates-io] fontique = { path = "vendor/fontique" }` 换上; 和 wgpu-hal 一样, acdes、acdev 的根 `Cargo.toml` 也要写同样的 patch
-  (路径 `../libacde/vendor/fontique`).
+  `[patch.crates-io] fontique = { path = "vendor/fontique" }` 换上; 和 wgpu-hal 一样, acdes、acdev-next 的根 `Cargo.toml` 也要写同样的 patch
+  (路径同上, 换成 `vendor/fontique`).
 - 改了什么: `src/collection/mod.rs` 的 `CollectionInner::fallback_families` 开头, 不在 fontique 跟踪表里的 (脚本, 语言) 键 (`is_tracked()` 为假)
   换成这个脚本的默认键 `FallbackKey::new(script, None)` 再查, 改动处有 `acde:` 标记. 其余一字未改.
 - 为什么: 不跟踪的键本来就把语言规范成空, 问系统 (CoreText `CTFontCreateForString`, 不带语言) 的参数和默认键完全一样, `FallbackMap::get`

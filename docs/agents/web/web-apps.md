@@ -22,8 +22,7 @@
   所以那条不生效). 还没有: 页面自己的 `@media (scripting)` / `matchMedia('(scripting)')`.
 - **相对地址**: 都按文档的地址解析, 和浏览器一样: acde-dom 的 `env.url` 一变 (加载、`pushState` / `replaceState`、前进后退) 就经 DomNative
   `setBaseUrl` 交给 render (blitz `set_base_url`), 所以 HTML 里写的、JS 设的属性 (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的
-  `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文 (2026-11-19 以前
-  `PageSource.html` 用正则把静态的 `src` / `href` / `poster` 改成绝对路径, 子目录页面里别的写法都按根目录解析). 还没有: `<base href>`.
+  `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 还没有: `<base href>`.
 - **样式表和别的子资源** (`<link rel=stylesheet>`、`<img>`、`@font-face`、CSS 背景图): 应用包里的文件 render 直接读盘; 读不到的 http / https /
   `blob:` 地址 render 的 `Loader` 发到页面线程, 经页面的网络栈取 (acde-dom `core/resources.ts` `loadResource`: 和 `fetch` 同一套路由、代理、
   证书、重定向, `acdev network` 里是 `image` / `stylesheet` / `font`). 规则按 destination 照浏览器: 图片和样式表 no-cors (不带 `Origin`, body 照用),
@@ -60,7 +59,7 @@
   (HTML、脚本、样式、JSON、wasm、字体、图片、音视频), 固定、和系统无关; 别的 (文稿、表格、压缩包、`.md` …) 是 `application/octet-stream`.
   用户文件的类型不走这张表, 走宿主系统 (`env.fileType`).
 - **浏览器接口 → 窗口** (acde-host `webapp.ts` / `pagecalls.ts` / `downloads.ts`): `window.close()` / `location.reload()` 关闭 / 重启这个 web;
-  桌面页也接 `location.reload()` (2026-11-24 起, 之前桌面页没接, 重载什么也不做), F5、Ctrl+R 在桌面页上也重载 (页面自己 `preventDefault` 了就不管; 只在桌面页, 应用窗口不抢这两个键, 终端要用 Ctrl+R): `WebAppPage.reloadable` 先派 `beforeunload`, 没被拦下就发 `window.reload`, 启动器按桌面重新拿面再起页面;
+  桌面页也接 `location.reload()`, F5、Ctrl+R 在桌面页上也重载 (页面自己 `preventDefault` 了就不管; 只在桌面页, 应用窗口不抢这两个键, 终端要用 Ctrl+R): `WebAppPage.reloadable` 先派 `beforeunload`, 没被拦下就发 `window.reload`, 启动器按桌面重新拿面再起页面;
   `localStorage` / `sessionStorage` 见 `docs/agents/web/storage.md`「网页存储」; `alert` 画在窗口里 (`confirm` / `prompt` 返回 false / null; acdev dev 里能事先答复, 见
   `docs/agents/dev/dev-ipc.md`「acdev dev」的 `dialog`. 页面可以等用户回答的模态对话框还没有);
   外部链接交给浏览器应用 (宿主窗口里要 slots 的浏览器应用跑不了, 不打开, 见 `docs/agents/web/default-apps.md`「默认应用」), 下载 (`<a download>` 等, `pagecalls.ts` `#download`) 由页面胶水取到内容后经 rpc 发 `page.download`, 但会话和单应用宿主窗口的启动器都没接这个方法 (回 501 unsupported), 所以现在不存文件, 页面只记一行 `download of …` 日志; 桌面的 `on('download')` 事件也就收不到; 打开 / 保存文件的选择器见 `docs/agents/web/fs.md`「打开和保存文件」; 隐藏 / 显示是 `visibilitychange`;
@@ -106,7 +105,7 @@
   属性名和 `getElementsByTagName` 只在 HTML 文档里的 HTML 元素上转小写, `tagName` 同理. XML 文档里元素的 `innerHTML` / `outerHTML` 用 XML
   序列化 (require well-formed, 不良构抛 `InvalidStateError`), 赋值用 XML 片段解析 (上下文元素的命名空间声明都在作用域里, 出错 `SyntaxError`).
   `XMLSerializer` 照 DOM Parsing 的 XML 序列化 (命名空间前缀表、`ns1` 生成前缀、空元素 `/>`), 和 WPT 记的浏览器行为一致的几处: 去掉没有命名空间的
-  `xmlns` 属性、命名空间相同的元素也保留显式的 `xmlns=""`、属性的命名空间没声明过时总是生成新前缀. WPT 2026-11-09 macOS: `domparsing`
+  `xmlns` 属性、命名空间相同的元素也保留显式的 `xmlns=""`、属性的命名空间没声明过时总是生成新前缀. WPT macOS 上 `domparsing`
   147 → 277 / 2369 (`DOMParser-parseFromString-xml-parsererror` 23 / 23、`XMLSerializer-serializeToString` 29 / 33、实体、CDATA、往返全过;
   剩下的大多是 `innerHTML` 的 Trusted Types、`createContextualFragment`、`positional-methods` 那批和 iframe); `dom/nodes` 3066 → 4114 / 6112
   (62 个文件变好, 没有变差的; `createElementNS`、`createDocument`、`*NS` 的属性和集合、处理指令、选择器大小写).
@@ -192,7 +191,7 @@
     - 尾巴 (`Node::tail`): 输入静了以后节点还会出声的帧数 (延迟 = `maxDelayTime`, 压缩器 1.625 s, 卷积 = 冲激响应长度, 滤波器到输出低于 1e-7),
       尾巴没完的节点不回收、算作还活着.
     - 对 Chrome: 同一段脚本 (`OfflineAudioContext`, 每种节点) 在 Chrome 和 acdev 里各跑一遍, 结果对比见 libacde 提交信息.
-- **视频** (src/media `acde-media`): 用系统的框架解码, 不随包带编解码器 (用户定; 不链接 ffmpeg).
+- **视频** (src/media `acde-media`): 用系统的框架解码, 不随包带编解码器 (不链接 ffmpeg).
   - `Player::open(source)` (`Source::Bytes` 内存里的字节, 或 `Source::File` 打开的文件, 按字节范围读, 不整份读进内存) 探出 `Info {duration, width, height, audio, video}`, 每个轨一条读线程 (`acde-video` / `acde-video-audio`) 各自往
     有界队列里解: 视频 RGBA 帧 (领先 4 帧), 音频 48 kHz 立体声 f32 交错 (领先半秒). 两个轨分开读, 不会一个轨满了卡住解封装器让另一个轨饿死.
     `seek(t)`: 清队列, 两条线程都停下后由最后一条重启解码器. 消费方拉: `take_audio` (混音器线程)、`frame_at(t)` (取到时间的最后一帧,
@@ -222,7 +221,7 @@
   - 视频从哪读 : 同源的本地资源 (包内文件、借出的目录, 如壁纸页的 `/media/`) 按文件开: JS 把地址交给 `openVideo(media, node, url)`,
     src/host `dom.rs` `open_asset` 用和 `fetch` 同一个 `Assets::file` 找文件 (解开符号链接后核对仍在目录里), 打开后交 `Source::File`,
     播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 找不到 (别的源、`blob:` / `data:`、后端路径) 时 `openVideo` 同步回 `null`,
-    退回原来的路: `fetch` 整份取来再交字节. 开发工具 `route` 拦了这个地址时也走 `fetch`, 让假的回应生效. 按文件开的不经 `fetch`,
+    退回 `fetch`: 整份取来再交字节. 开发工具 `route` 拦了这个地址时也走 `fetch`, 让假的回应生效. 按文件开的不经 `fetch`,
     所以不出现在网络记录里. `file:` 地址的视频还没有 (`fetch` 不给 `file:`). `<audio>` 仍整份取 (symphonia 从内存解).
   - 解析出来的 (`loadPage`、`innerHTML` / `outerHTML` / `insertAdjacentHTML`) 和克隆出来的 (`cloneNode` / `importNode`) `<video>` /
     `<audio>` 有 `src` 或 `<source>` 就自己开始加载 (标准: 设了 `src` 就跑加载算法), `preload="none"` 且没有 `autoplay` 时发 `loadstart` 和
@@ -245,7 +244,7 @@
   `AudioEncoder`、`EncodedVideoChunk` / `EncodedAudioChunk`, 页面和专用 worker 里都有 (worker 的 `natives.codecs` 是它自己线程上的一套,
   随 worker 结束). `VideoFrame` 内部的画布用 `OffscreenCanvas`, 所以 worker 里也能用, 也收 `OffscreenCanvas` 作源.
   `VideoFrame`、`AudioData`、`EncodedVideoChunk` / `EncodedAudioChunk` 能经 `postMessage` / `structuredClone` 传 (按值复制, 两边各关各的;
-  已关闭的抛 DataCloneError), 前两个还能转移 (原来的随后关闭); 存储用的序列化 (IndexedDB、`history.pushState`, 包在 `core/clone` 的
+  已关闭的抛 DataCloneError), 前两个还能转移 (源对象随后关闭); 存储用的序列化 (IndexedDB、`history.pushState`, 包在 `core/clone` 的
   `forStorage` 里) 对它们抛 DataCloneError, 和规范一致. 能编什么看平台: macOS 只有 H.264 / HEVC 编码器
   (所以导出 MP4, 不能出 VP9 的 WebM), Linux 按 GStreamer 装的插件 (用户 11-26 定的: 接受各平台格式不同, 不自带 libvpx).
   - 每次 `configure` 起一个 `acde::media::codec::Instance`, 在自己的 `acde-codec` 线程上按顺序处理输入; 输出经 `open` 给的回调回页面,
@@ -408,8 +407,7 @@
     (重定向、cookie、CORS), 只是每个后端请求用阻塞的 `backend.requestSync` (src/host `backend.rs`): 请求照样在运行时的执行线程上跑, worker 的线程
     等它的事件到 `end` / `error`, 每 20 ms 看一次 worker 是不是在停, 在停就放弃这个请求 (`terminate_execution` 打断不了原生的等待), 所以页面没了、
     `terminate()` 时卡在一个不回应的后端上的 worker 也照样结束. 页面的线程调 `requestSync` 抛错 (只有 worker 能阻塞). 状态码不是 2xx 时抛
-    `NetworkError`; 跑脚本时用重定向后的地址. 别的源的脚本 (CDN 上的库) 也照样取来跑, 不要 CORS, 同 Chrome (以前一律 `NetworkError`). WPT 的 `.any.worker.html` 变体都由后端 (wptserve) 给, 以前在第一行 `importScripts` 就失败,
-    整页超时 (libacde-next #54).
+    `NetworkError`; 跑脚本时用重定向后的地址. 别的源的脚本 (CDN 上的库) 也照样取来跑, 不要 CORS, 同 Chrome. WPT 的 `.any.worker.html` 变体都由后端 (wptserve) 给, 靠这条才能在第一行 `importScripts` 里取到脚本.
   - 错误: worker 里没捕获的异常先在 worker 的全局上发可取消的 `ErrorEvent` (见下面「未捕获的错误」), 没取消就到页面的 `Worker` 上再发一次
     (`message`、`filename`、`lineno`、`colno`), 还没取消就按页面的未捕获错误报告; 找不到位置时 `filename` 是 worker 的地址.
     未处理的 rejection 在 worker 里发 `unhandledrejection`, 不转给页面.
@@ -511,7 +509,7 @@
   从它自己的整数倾斜算. 换设备: 鼠标和笔是两个指针, hover 状态按最近一次进入时的 `pointerId` 记 (`Input.#hoverInit`); 下一个事件的 `pointerId`
   不同时, 先给旧指针 `pointerout` + 整条祖先链的 `pointerleave` (旧指针最后的 `pointerType` / 位置 / 压力, `relatedTarget` null), 再给新指针
   `pointerover` + `pointerenter` (`relatedTarget` null); 兼容的 `mouseover` / `mouseout` / `mouseenter` / `mouseleave` 只跟着元素走 (屏幕上只有一个光标), 元素没变就不发,
-  变了照常按旧 → 新发. 同一个指针时和原来完全一样. 页面里等帧的移动遇到换设备先把前面的派发掉 (page `host.ts` 的 `#turn`), 一个
+  变了照常按旧 → 新发. 同一个指针时只看元素变没变. 页面里等帧的移动遇到换设备先把前面的派发掉 (page `host.ts` 的 `#turn`), 一个
   `pointermove` 的样本只属于一个指针. 笔离开接近范围时宿主不发事件, 所以笔的 out / leave 要等下一次鼠标事件才发. `pointermove` 按帧派发 (`docs/agents/runtime/webs.md`「输入」), 两次派发之间宿主送来的每个位置都留着: 派发的事件是
   最后一个样本, `getCoalescedEvents()` 按先后给出全部样本 (至少一个). 每个样本是单独的可信 `PointerEvent`: `target` 和派发的那个相同,
   不冒泡、不可取消, 有自己的 `clientX` / `offsetX` / `movementX` / `buttons` / `pressure` / `timeStamp` (笔还有自己的 `pointerType` / 倾斜 / `twist`),
@@ -524,13 +522,13 @@
   只有页面卡住时才会碰到. 和规范的差别 (还没改): `pointermove` 的 `button` 是 0 (规范是 -1), 没有 `pointerrawupdate`. 笔的来源: model `Event`
   的 `pen: Option<Pen>` (`pressure` 0–1、`tangential_pressure` -1–1、`tilt_x` / `tilt_y` -90–90 度、`twist` 0–359 度、`eraser`), 宿主在
   pointermove / pointerdown / pointerup 上填, `webnative.rs` 的 `event_value` 交给页面作 `pen: {pressure, tangentialPressure, tiltX, tiltY,
-  twist, eraser}`; 注入用 model `Injected::Pen(Option<Pen>)` 设当前的笔 (之后的移动和按键都带它). acdev 宿主窗口在 macOS 上填 (acdev
+  twist, eraser}`; 注入用 model `Injected::Pen(Option<Pen>)` 设当前的笔 (之后的移动和按键都带它). acdev 宿主窗口在 macOS 上填 (acdev-next
   `docs/agents/hostwin.md`「数位板」); 会话的 crates/window 只接 `wl_pointer`, 不填; C 接口 (`AcdeEvent`) 没有笔的字段.
 - **光标** (CSS UI `cursor`, `src/render/cursor.rs`): render 取指针下的节点 (render 线程的 hover, 每次 `RenderHandle::pointer` 和每次重算样式之后)
   最近的元素的计算值 `cursor` 的关键字; `auto` 照 CSS UI 4 定: 在链接 (`a[href]` / `area[href]` 和它们里面, 和浏览器一样) 上是 `pointer`, 在可编辑的地方 (有
   文字输入的 input、textarea、`contenteditable` 不是 false 的, disabled 的除外) 或可选的文字 (命中在文字上, `user-select` 用到的值不是 none: 自己是 `auto` 就往上看祖先) 上是 `text`, 别处是
   `default`. `url(…)` 只用后面的关键字 (图片光标还没有). 指针停着、页面改了样式或布局时也跟着变. 交给前端: `docs/agents/graphics/render.md` 的
-  `RenderHandle::on_cursor`; 宿主窗口见 acdev `docs/agents/hostwin.md`「光标」; 会话 (acdes 的 crates/window) 和 C 接口还没接, 一直是默认箭头.
+  `RenderHandle::on_cursor`; 宿主窗口见 acdev-next `docs/agents/hostwin.md`「光标」; 会话 (acdes 的 crates/window) 和 C 接口还没接, 一直是默认箭头.
 - **指针锁定** (https://w3c.github.io/pointerlock/, acde-dom `dom/pointerlock.ts`): `Element.requestPointerLock(options?)` 返回 promise,
   `document.pointerLockElement` / `ShadowRoot.pointerLockElement` (和 `activeElement` 一样不往影子宿主换), `document.exitPointerLock()`,
   `pointerlockchange` / `pointerlockerror` 发在 document 上 (同一个任务里先发事件再落定 promise). 拒绝: 元素不在文档里或窗口没有焦点
@@ -538,7 +536,7 @@
   `NotAllowedError`, 没有用户激活 (见下条) 也 `NotAllowedError`, 除非上一次锁是页面自己 `exitPointerLock` 放开的; 宿主收回 (Esc 等) 之后要比收回更晚的一次激活, 页面不能在
   `pointerlockchange` 里拿锁前那次点击马上再锁回去;
   已经锁着时换元素直接成功, 不问宿主. Esc 由宿主收回, 页面拦不住. 窗口能不能锁看
-  surface 的 `pointerLock` (`platform::Window::pointer_lock`, 缺省 false: 会话和 C 接口没有; 宿主窗口见 acdev `docs/agents/hostwin.md`「输入」),
+  surface 的 `pointerLock` (`platform::Window::pointer_lock`, 缺省 false: 会话和 C 接口没有; 宿主窗口见 acdev-next `docs/agents/hostwin.md`「输入」),
   能锁时 acde-host `host.ts` 把 `env.pointerLock` 接到 `surface.lockPointer(on)` (`SurfaceCommand::PointerLock`). 宿主的回答是
   `pointerlock {code: 1 | 0, title: 'request'}` (每个请求恰好一次), 宿主收回 (Esc、失焦、焦点给了别的窗口) 是 `pointerlock {code: 0, title: 'lost'}`;
   页面自己 `exitPointerLock` 不等回答. 锁着时 `pointermove` 带 `deltaX` / `deltaY` 成为 `movementX` / `movementY` (每个样本是自己的, 派发的事件是一帧里的和), 位置停在锁定时的点,
@@ -555,7 +553,7 @@
   `read()` (一项 `ClipboardItem`, 剪贴板空时空数组) / `write([item])` (只写第一项; 有不认的类型时 `NotAllowedError`), `ClipboardItem`
   (`types`、`getType` (没有时 `NotFoundError`)、`presentationStyle`、`supports()` 认上面三种). `paste` 事件的 `clipboardData` 带上剪贴板的全部类型:
   文字类型照旧 `setData`, 图片是一个 `kind: 'file'`、`type: 'image/png'` 的项 (`files` 里是 `image.png`); 页面自己处理的 `copy` / `cut` 写
-  `text/plain` 和 `text/uri-list`. 权限照旧 (`clipboard-read` / `clipboard-write`). 宿主各平台的限制见 acdev `docs/agents/hostwin.md`.
+  `text/plain` 和 `text/uri-list`. 权限照旧 (`clipboard-read` / `clipboard-write`). 宿主各平台的限制见 acdev-next `docs/agents/hostwin.md`.
 - **密码框** (`<input type=password>`): 照成熟浏览器的做法. 显示: 渲染层给 blitz 的编辑器的是掩码 (`engine_state.rs` 的
   `show_form_state`, 每个 UTF-16 码元一个 `•`, 所以页面的选区偏移不用换算; 没改过值时也按 `value` 属性掩码, `type` 改掉后恢复明文),
   无障碍树里本来就只给 `•••`. 复制和剪切: 在密码框里不发 `copy` / `cut` 事件, 也不写剪贴板 (`js/page/src/text.ts` 的 `clipboard`),

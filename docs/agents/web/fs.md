@@ -21,7 +21,7 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
 宿主窗口里直接去掉, 不是借出的名字回 400 `EINVAL`). libacde 不再记任何按路径的授权 (原 `fs/access/grants.rs` 与 `permissions.json` 里的文件夹已删), 记住选过的文件夹由管家负责. Broker 交给 web 的授权是
 `fs: {places, paths}` (src/host `web.rs` → `Workspace::files`). 下面按路径的根只给桌面页面.
 
-**临时借出的根** (daily-desktop 12, 用户定方案 A, 名字 `lent`; 传目录描述符, 路径不出管家): 管家可给应用的某一次拉起借出文件夹.
+**临时借出的根** (名字 `lent`; 传目录描述符, 路径不出管家): 管家可给应用的某一次拉起借出文件夹.
 - 借出条目: `{name, label, kind: 'directory' | 'file', writable, fd}`, `fd` 是同一帧 `fds` 里的下标.
   描述符由管家打开 (文件夹 `O_PATH | O_DIRECTORY | O_CLOEXEC`), 经管家通道 `SCM_RIGHTS` 附在帧上.
 - JS 见不到描述符号: 应用进程里的管家客户端 (acdes `crates/manager/src/client.rs`) 收到帧上的描述符, 交给 `acde::runtime::hand_fds`
@@ -112,7 +112,7 @@ Windows 的 `XDG_DESKTOP_DIR` 和 `XDG_DOWNLOAD_DIR` 支持盘符绝对路径及
 `$HOME` 可用两种分隔符展开. 设备路径、逐字路径、IPC 共享、相对路径和指向用户主目录的覆盖项使用默认目录 `%USERPROFILE%\<名>`.
 没设 (或为空) 时按路径的根和第 1 级公共位置一样用系统已知文件夹 (`known_folder`), 桌面挪进 OneDrive 时不再新建 `%USERPROFILE%\Desktop`.
 
-**看着文件夹** (`watch(root, path, handler)`, 2026-11-24 dopame 要的: 桌面文件夹和 Finder 不再每 15 秒重列): 回 `Promise<() => boolean>` (取消函数, 第二次调回 false),
+**看着文件夹** (`watch(root, path, handler)`, 桌面文件夹和 Finder 靠它代替定时重列): 回 `Promise<() => boolean>` (取消函数, 第二次调回 false),
 handler 收 SDK `FsWatchEvent {root, path, changes}`, 每项 `FsChange {type, path, from?, kind}`, `path` / `from` 是相对 root 的路径. `type` 借 WICG `FileSystemObserver`
 记录的名字: `appeared` / `disappeared` / `modified` / `moved` (同一批里配上对的改名, `from` 是旧路径) / `unknown` (内核的事件队列溢出, 要重列); 看着的文件夹自己被删或挪走时
 发一项 `disappeared`, `path` 就是它. 只看这一层 (不递归). 不用标准的 `FileSystemObserver`: 它看的是 `FileSystemHandle`, `acde:fs` 的根和路径不是句柄, 它也还只是 WICG 的草案.
@@ -178,7 +178,7 @@ handler 收 SDK `FsWatchEvent {root, path, changes}`, 每项 `FsChange {type, pa
 (同步取文字, `inline` 只认内存里的 `Blob`; 取不到时按取不到报, 不是 `NotReadableError`).
 `createWritable()` 开一个写入 (`keepExistingData` 先把原内容复制进去), `write` 按位置写进同一文件夹的临时文件 (`.<名字>.<uuid>.acde-part`,
 每块最多 16 MiB, 大的数据和按需读的 `Blob` 分块写), `seek` 只移位置, `truncate` 截断或补零, `close()` 提交: fsync 后和 `writeFile` 一样原子替换
-(unix 保留权限和属主, Windows 保留属性和创建时间; 原来没有这个文件时不覆盖地改名), `abort()` 删掉临时文件. 写的位置超过当前长度时中间补零, 同
+(unix 保留权限和属主, Windows 保留属性和创建时间; 目标文件不存在时不覆盖地改名), `abort()` 删掉临时文件. 写的位置超过当前长度时中间补零, 同
 `FileSystemWritableFileStream.write({position})`. 文件夹不让建临时文件时是 `EACCES`, 不退回原地写. 同一个流的操作按调用顺序排队, 一次失败后流的操作都 reject.
 
 `acde:fs` 的底层调用 (根和路径的规则同上): `readRange(root, path, offset, length, {ifVersion}?)` → `{data, offset, size, modifiedMs, version}`
