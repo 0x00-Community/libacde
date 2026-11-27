@@ -5,7 +5,7 @@ import { defineHandlers, Event, EventTarget, fire, LISTENERS, windowEvent } from
 import { userActivation } from './activation'
 import { DOMException } from '../core/exception'
 import { dialogAnswer } from '../core/observe'
-import { G, getters, globals, host, KEY, tag } from '../core/host'
+import { G, getters, globals, host, illegal, KEY, tag } from '../core/host'
 import { capturePermission, MediaDevices, Permissions } from '../media/stream'
 import { idlePermission } from '../device/idle'
 import { structuredClone, transferList } from '../core/message'
@@ -20,6 +20,7 @@ import { HashChangeEvent, MediaQueryListEvent, PopStateEvent } from './events'
 import { HANDLER_TYPES } from './element'
 import { createImageBitmap } from './bitmap'
 import { rootScroll } from './layout'
+import { DOMRect } from './geometry'
 import { FileSystemDirectoryHandle, FileSystemFileHandle, FileSystemHandle, FileSystemWritableFileStream, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker } from './picker'
 import { documentId, dom, rootElementId, wrap } from './realm'
 import { urlParts } from './reflect'
@@ -467,11 +468,63 @@ function permissionState(name: string): string {
   }
 }
 
+export type TitlebarArea = readonly [x: number, y: number, width: number, height: number]
+
+export interface WindowControlsOverlayGeometryChangeEventInit extends EventInit {
+  titlebarAreaRect: DOMRect
+  visible?: boolean
+}
+
+export class WindowControlsOverlayGeometryChangeEvent extends Event {
+  readonly titlebarAreaRect: DOMRect
+  readonly visible: boolean
+
+  constructor(type: string, init: WindowControlsOverlayGeometryChangeEventInit) {
+    if (!(init?.titlebarAreaRect instanceof DOMRect)) throw new TypeError("WindowControlsOverlayGeometryChangeEvent: init.titlebarAreaRect is a DOMRect")
+    super(type, init)
+    this.titlebarAreaRect = init.titlebarAreaRect
+    this.visible = init.visible ?? false
+  }
+}
+tag(WindowControlsOverlayGeometryChangeEvent)
+
+export class WindowControlsOverlay extends EventTarget {
+  #area: TitlebarArea | null = null
+
+  constructor(token?: unknown) {
+    illegal(token)
+    super()
+  }
+
+  get visible(): boolean {
+    return this.#area !== null
+  }
+
+  getTitlebarAreaRect(): DOMRect {
+    return new DOMRect(...(this.#area ?? [0, 0, 0, 0]))
+  }
+
+  static set(overlay: WindowControlsOverlay, area: TitlebarArea | null): void {
+    const same = area === null ? overlay.#area === null : overlay.#area?.every((n, i) => n === area[i])
+    if (same) return
+    overlay.#area = area === null ? null : [...area]
+    const init = { titlebarAreaRect: overlay.getTitlebarAreaRect(), visible: overlay.visible }
+    fire(overlay, new WindowControlsOverlayGeometryChangeEvent('geometrychange', init))
+  }
+
+  static create(): WindowControlsOverlay {
+    return new WindowControlsOverlay(KEY)
+  }
+}
+tag(WindowControlsOverlay)
+defineHandlers(WindowControlsOverlay.prototype, ['geometrychange'])
+
 export class Navigator {
   readonly #options: NavigatorOptions
   readonly #clipboard = new Clipboard()
   readonly #media = new MediaDevices()
   readonly #permissions = new Permissions(KEY, (name) => permissionState(name))
+  readonly #overlay = WindowControlsOverlay.create()
 
   constructor(options: NavigatorOptions) {
     this.#options = options
@@ -507,6 +560,9 @@ export class Navigator {
   }
   get permissions(): Permissions {
     return this.#permissions
+  }
+  get windowControlsOverlay(): WindowControlsOverlay {
+    return this.#overlay
   }
   javaEnabled(): boolean {
     return false

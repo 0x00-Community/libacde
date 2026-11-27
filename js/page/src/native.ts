@@ -34,6 +34,7 @@ export type ShellEvent =
   | { type: 'wheel'; target: number | null; x: number; y: number; deltaX: number; deltaY: number; modifiers?: Modifiers }
   | { type: 'keydown' | 'keyup'; key: string; code: string; keycode?: number; repeat?: boolean; modifiers?: Modifiers; fromIme?: boolean }
   | { type: 'resize'; width: number; height: number; scale: number }
+  | { type: 'titlebararea'; area: readonly [number, number, number, number] | null }
   | DragInput
   | { type: 'dragend'; dropped: boolean }
   | { type: 'close' }
@@ -127,7 +128,12 @@ export interface NativeSurface {
 export type SurfaceShape = Pick<NativeSurface, 'window' | 'hosted' | 'hostControls' | 'minimizable' | 'pointerLock' | 'imeFloat' | 'contentOffset'>
 
 export type SurfaceNatives = Required<Omit<NativeSurface, keyof SurfaceShape>> & {
-  claim(token: string, options: { frame: number }): SurfaceShape
+  claim(token: string, options: SurfaceFrame): SurfaceShape
+}
+
+export interface SurfaceFrame {
+  readonly frame: number
+  readonly overlay?: boolean
 }
 
 export interface SurfaceClock {
@@ -135,9 +141,9 @@ export interface SurfaceClock {
   clock(): number
 }
 
-export function claimSurface(n: SurfaceNatives, token: bigint | string, frame: number, clock: SurfaceClock, beforeWait?: () => void): NativeSurface {
+export function claimSurface(n: SurfaceNatives, token: bigint | string, frame: SurfaceFrame, clock: SurfaceClock, beforeWait?: () => void): NativeSurface {
   const { claim, pump, wait, ...methods } = n
-  const shape = claim(String(token), { frame })
+  const shape = claim(String(token), frame)
   return {
     ...methods,
     ...shape,

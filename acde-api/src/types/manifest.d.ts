@@ -42,6 +42,9 @@ export interface DesktopService {
   readonly backend?: string
 }
 
+/** The window frame: true (the runtime's titlebar, the default), false (none), or 'overlay' (no titlebar, the window controls float over the page). */
+export type AppFrame = boolean | 'overlay'
+
 export interface AppManifest {
   readonly id: string
   readonly label: string
@@ -51,7 +54,7 @@ export interface AppManifest {
   readonly heapMb?: number
   readonly size?: readonly [number, number]
   readonly multiple?: boolean
-  readonly frame?: boolean
+  readonly frame?: AppFrame
   readonly mimeTypes?: readonly string[]
   readonly schemes?: readonly string[]
   readonly requests?: readonly string[]

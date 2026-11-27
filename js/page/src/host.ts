@@ -156,6 +156,8 @@ export class Host {
         this.#shellInput.scale = event.scale
         this.#dom.resize?.(event.width, event.height, event.scale)
         return page.resize()
+      case 'titlebararea':
+        return page.setTitlebarArea(event.area)
       case 'keydown':
         if (event.key === 'PrintScreen') return void this.#screenshot()
     }

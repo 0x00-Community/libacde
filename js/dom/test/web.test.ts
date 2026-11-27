@@ -407,3 +407,35 @@ test('a page given only its platform reports the default user agent, and appVers
   assert.equal(appVersion, ua.replace(/^Mozilla\//, ''))
   assert.equal(platform, 'MacIntel')
 })
+
+test('navigator.windowControlsOverlay: hidden with an empty rect until the window gives a titlebar area', async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  assert.deepEqual(web.json('[navigator.windowControlsOverlay.visible, navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON()]'), [
+    false,
+    { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 },
+  ])
+  assert.equal(web.run('navigator.windowControlsOverlay instanceof WindowControlsOverlay && navigator.windowControlsOverlay instanceof EventTarget'), true)
+  assert.throws(() => web.run('new WindowControlsOverlay()'), /Illegal constructor/)
+})
+
+test('a new titlebar area fires geometrychange once with the rect and visible; the same area fires nothing', async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  web.run(`globalThis.seen = []
+    navigator.windowControlsOverlay.ongeometrychange = (e) => {
+      const { x, width } = e.titlebarAreaRect
+      seen.push([e.type, e.visible, x, width, e instanceof WindowControlsOverlayGeometryChangeEvent])
+    }`)
+  web.internals.setTitlebarArea([78, 0, 562, 40])
+  web.internals.setTitlebarArea([78, 0, 562, 40])
+  assert.deepEqual(web.json('seen'), [['geometrychange', true, 78, 562, true]])
+  const rect = { x: 78, y: 0, width: 562, height: 40, top: 0, right: 640, bottom: 40, left: 78 }
+  assert.deepEqual(web.json('navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON()'), rect)
+  web.internals.setTitlebarArea(null)
+  assert.deepEqual(web.json('[seen.length, seen[1][1], navigator.windowControlsOverlay.visible]'), [2, false, false])
+})
+
+test('WindowControlsOverlayGeometryChangeEvent needs a DOMRect and defaults visible to false', async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  assert.equal(web.run("new WindowControlsOverlayGeometryChangeEvent('geometrychange', { titlebarAreaRect: new DOMRect(1, 2, 3, 4) }).visible"), false)
+  assert.throws(() => web.run("new WindowControlsOverlayGeometryChangeEvent('geometrychange', {})"), /DOMRect/)
+})

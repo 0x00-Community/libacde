@@ -170,3 +170,16 @@ describe('the actions an app declares', () => {
     assert.match(String(app({})), /actions lists/)
   })
 })
+
+describe('the window frame an app asks for', () => {
+  const base = { id: 'term', label: 'Terminal', icon: 'utilities-terminal', entry: '/index.html' }
+  const app = (frame: unknown) => Manifest.app(frame === undefined ? base : { ...base, frame })
+  test('true when left out, false and overlay as given, anything else refused', () => {
+    const frames = [undefined, true, false, 'overlay'].map((given) => {
+      const read = app(given)
+      return typeof read === 'string' ? read : read.frame
+    })
+    assert.deepEqual(frames, [true, true, false, 'overlay'])
+    assert.equal(app('hidden'), "app term: frame is true, false or 'overlay'")
+  })
+})

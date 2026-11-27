@@ -1,4 +1,6 @@
-import type { AppBackend, AppLifecycle, AppManifest as AppEntry, Capabilities, DesktopBackend, PackageManifest, WindowMaterial } from '../acde-api/src/index'
+import type {
+  AppBackend, AppFrame, AppLifecycle, AppManifest as AppEntry, Capabilities, DesktopBackend, PackageManifest, WindowMaterial,
+} from '../acde-api/src/index'
 import { API_LEVEL, MIN_API_LEVEL } from './level.ts'
 import { FS_ROOTS, SHARED_PLACES } from './places.ts'
 import { actions as appActions } from './actions.ts'
@@ -257,6 +259,8 @@ export class Manifest {
     if (typeof services === 'string') return `app ${id}: ${services}`
     const optional = Manifest.#optional(field('optional'), capabilities)
     if (typeof optional === 'string') return `app ${id}: ${optional}`
+    const frame = Manifest.frame(field('frame'))
+    if (frame === null) return `app ${id}: frame is true, false or 'overlay'`
     const lifecycle = Manifest.lifecycle(field('lifecycle'))
     if (typeof lifecycle === 'string') return `app ${id}: ${lifecycle}`
     const actions = appActions(field('actions'))
@@ -269,7 +273,7 @@ export class Manifest {
       capabilities,
       heapMb: Manifest.heapMb(field('heapMb'), Manifest.HEAP_MB),
       multiple: field('multiple') === true,
-      frame: field('frame') !== false,
+      frame,
       mimeTypes,
       schemes,
       requests,
@@ -281,6 +285,11 @@ export class Manifest {
       lifecycle,
       actions,
     }
+  }
+
+  static frame(raw: unknown): AppFrame | null {
+    if (raw === undefined) return true
+    return typeof raw === 'boolean' || raw === 'overlay' ? raw : null
   }
 
   static lifecycle(raw: unknown): Required<AppLifecycle> | string {
