@@ -35,10 +35,10 @@
   窗口, 状态和 React 树还在同一个文档里. `pinned.ts` 量元素的布局框 (DomNative `layoutRect`: 不带任何 transform 的边框盒, 所以元素上缩放、平移的动画只在表面里面画, 动画期间表面的尺寸和位置不动; 按 `getBoundingClientRect` 量时表面每帧跟着变形后的外框改尺寸, 合成器又晚一帧换上, 收起、长出时会抖、会跳) (并上 render 报的绘制范围 `panelmove`, 页面坐标由 render 用画那一帧的面板矩形算 (`Panel.reach`); 绘制范围记在当时的视口坐标里, 视口宽高或 `devicePixelRatio` 变了就丢掉重量, 并完截到视口以内是裁边不是平移), 要令牌 (`Shell.grant({mode: 'pinned', rect})`),
   再开一个 toplevel (acdes 的 `crates/window` `panel.rs`; 宿主窗口里是 owner 为桌面的表项), `Dom::set_panel` 让 render 单独画它 (`Frame.panels`). 输入区域只是
   元素的盒子, 照命中测试的规则只在 `pointer-events: none` 或 `visibility: hidden` 时为空 (`opacity: 0` 照样收输入, 淡入的菜单一开出就能点),
-  指针送回同一个文档; 主窗口或任一面板有焦点就算 `activate`. 元素变了 (ResizeObserver + MutationObserver, 700 ms 后补量; 元素上的 `animationend` /
-  `transitionend` 也补量) 重新量, 量不到时 `hide`. 命中规则还可能不经元素自己的属性就变 (祖先或别处的 class、`:root` 变量、动画): 只要有面板钉着,
-  `pinned.ts` 就看整个文档的 DOM 改动 (MutationObserver, subtree) 和任何动画、过渡事件 (在 document 上捕获), 有一样就在下一帧重量所有面板
-  (同一个按帧合并的 `#schedule`), 变了才发 `placePanel`; 最后一个面板取消钉住时停止监看.
+  指针送回同一个文档; 主窗口或任一面板有焦点就算 `activate`. 重新量 (量不到时 `hide`) 只有两条路: 元素自己的尺寸变了 (ResizeObserver, 当时就量;
+  字体、图片这类不经 DOM 改动的排版变化靠它), 以及只要有面板钉着, 整个文档的 DOM 改动 (MutationObserver, subtree) 和任何动画、过渡事件
+  (在 document 上捕获, 祖先上的过渡结束也收得到) 让所有面板在下一帧重量 (按帧合并的 `#schedule`), 变了才发 `placePanel`; 最后一个面板取消钉住时停止监看.
+  量的是不带 transform 的布局框, 所以 Web Animations (`element.animate`, 不发 DOM 事件) 只动 transform、opacity 时不用重量.
   要令牌之前就 `set_panel`, 元素从此不画在主窗口里: 面板生效前它哪儿都不显示, 不会出现“看得见、点击却落到下面窗口”的一段
   (桌面页的主窗口在 background 层, 应用窗口盖在它上面); 令牌要不到时取消 `set_panel`, 元素回到主窗口. backdrop-filter 转成 `set_backdrop`.
   `pin(element, {keyboard})`: `'on-demand'` (默认, 点到面板时才给键盘) 或 `'exclusive'` (面板开着时独占键盘, 菜单这类用键盘打开、要立刻接按键的);

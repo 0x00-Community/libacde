@@ -10,15 +10,12 @@ type Edges = { left: number; top: number; right: number; bottom: number; width: 
 function harness(pointerEvents = 'auto', anchors = false, popped: boolean | undefined = undefined) {
   const calls: Call[] = []
   const nodes = new Map<number, { layoutBox: () => Edges }>()
-  const listeners = new Map<string, (event: { target: unknown }) => void>()
   let answer: { resolve: (value: unknown) => void; reject: (error: Error) => void } | null = null
   const style = { pointerEvents, visibility: 'visible', opacity: '1' }
   const element = {
     isConnected: true,
     parentElement: null,
     layoutBox: () => ({ left: 10, top: 20, right: 110, bottom: 70, width: 100, height: 50 }),
-    addEventListener: (type: string, fn: (event: { target: unknown }) => void) => listeners.set(type, fn),
-    removeEventListener: (type: string) => listeners.delete(type),
   }
   const frames: (() => void)[] = []
   const watchers: (() => void)[] = []
@@ -85,7 +82,7 @@ function harness(pointerEvents = 'auto', anchors = false, popped: boolean | unde
     },
   }
   const pinned = new Pinned(rpc, surface as never, dom, page as never, anchors)
-  return { calls, listeners, style, element, pinned, page, frame, watchers, documentListeners, answer: () => answer! }
+  return { calls, style, element, pinned, page, frame, watchers, documentListeners, answer: () => answer! }
 }
 
 test('a pinned element leaves the page plane before the panel opens, so it is never shown where no input reaches it', () => {

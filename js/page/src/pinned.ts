@@ -56,8 +56,6 @@ interface Panel {
 
 export class Pinned {
   static readonly #EDGES: Record<WindowEdge, number> = { top: 1, bottom: 2, left: 4, right: 8 }
-  static readonly #SETTLED = ['animationend', 'transitionend'] as const
-  static readonly #SETTLE_MS = 700
   static readonly #MOTION = [
     'animationstart', 'animationiteration', 'animationend', 'animationcancel', 'transitionrun', 'transitionend', 'transitioncancel',
   ] as const
@@ -110,34 +108,9 @@ export class Pinned {
     }
     this.#panels.set(element, panel)
     this.#watchDocument()
-    const { ResizeObserver, MutationObserver } = this.#page.window
-    const resized = new ResizeObserver(() => this.#place(panel))
+    const resized = new this.#page.window.ResizeObserver(() => this.#place(panel))
     resized.observe(element)
-    let settle: number | null = null
-    let settleAt = 0
-    const settled = () => {
-      const left = settleAt - hostTime.now()
-      if (left > 0) {
-        settle = hostTime.setTimeout(settled, left)
-        return
-      }
-      settle = null
-      this.#place(panel)
-    }
-    const changed = new MutationObserver(() => {
-      this.#schedule(panel)
-      settleAt = hostTime.now() + Pinned.#SETTLE_MS
-      if (settle === null) settle = hostTime.setTimeout(settled, Pinned.#SETTLE_MS)
-    })
-    for (let at: Element | null = element; at; at = at.parentElement) changed.observe(at, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] })
-    panel.stops.push(() => resized.disconnect(), () => changed.disconnect(), () => settle !== null && hostTime.clearTimeout(settle), () => this.#due.delete(panel))
-    const ended = (event: Event) => {
-      if (event.target === element) this.#place(panel)
-    }
-    for (const type of Pinned.#SETTLED) element.addEventListener(type, ended)
-    panel.stops.push(() => {
-      for (const type of Pinned.#SETTLED) element.removeEventListener(type, ended)
-    })
+    panel.stops.push(() => resized.disconnect(), () => this.#due.delete(panel))
     this.#place(panel)
     return this.#handle(panel)
   }
