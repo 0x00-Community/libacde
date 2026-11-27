@@ -107,8 +107,7 @@ impl Processes {
         let rate = |now: u64, then: u64| seconds.map_or(0.0, |s| now.saturating_sub(then) as f64 / s);
         let mut tasks = HashMap::new();
         let mut gpu_clients = gpu::Clients::new();
-        let no_clients = gpu::Clients::new();
-        let old_gpu = previous.as_ref().map_or(&no_clients, |p| &p.gpu);
+        let old_gpu = previous.as_ref().map(|p| &p.gpu);
         let mut processes = Vec::new();
         for pid in pids() {
             let Some(entry) = task(pid, page, ticks_per_second, boot, me, &users) else { continue };

@@ -127,10 +127,10 @@ pub fn clients(pid: i32) -> Vec<Client> {
     found
 }
 
-fn engines<'a>(clients: impl Iterator<Item = &'a Client>, then: &Clients, seconds: Option<f64>) -> BTreeMap<String, f64> {
+fn engines<'a>(clients: impl Iterator<Item = &'a Client>, then: Option<&Clients>, seconds: Option<f64>) -> BTreeMap<String, f64> {
     let mut sum = BTreeMap::new();
     for client in clients {
-        for (name, busy) in client.busy_since(then.get(&client.key()), seconds) {
+        for (name, busy) in client.busy_since(then.and_then(|t| t.get(&client.key())), seconds) {
             *sum.entry(name.to_owned()).or_insert(0.0) += busy;
         }
     }
@@ -141,7 +141,7 @@ fn busiest(engines: &BTreeMap<String, f64>) -> f64 {
     engines.values().copied().fold(0.0, f64::max)
 }
 
-pub fn process(clients: &[Client], then: &Clients, seconds: Option<f64>) -> Option<ProcessGpu> {
+pub fn process(clients: &[Client], then: Option<&Clients>, seconds: Option<f64>) -> Option<ProcessGpu> {
     (!clients.is_empty()).then(|| ProcessGpu { busiest: busiest(&engines(clients.iter(), then, seconds)), memory: clients.iter().map(|c| c.memory).sum() })
 }
 
@@ -167,7 +167,7 @@ fn cards(root: &Path) -> Vec<Card> {
         .collect()
 }
 
-pub fn loads(now: &Clients, then: &Clients, seconds: Option<f64>) -> Vec<Value> {
+pub fn loads(now: &Clients, then: Option<&Clients>, seconds: Option<f64>) -> Vec<Value> {
     cards(Path::new("/sys/class/drm"))
         .into_iter()
         .filter_map(|card| {
@@ -230,11 +230,11 @@ mod tests {
         let then = parse_fdinfo(AMDGPU).unwrap();
         let now = later(AMDGPU, "2000000000 ns", "2500000000 ns");
         let old: Clients = keyed(vec![then]).collect();
-        let usage = engines([&now].into_iter(), &old, Some(1.0));
+        let usage = engines([&now].into_iter(), Some(&old), Some(1.0));
         assert_eq!(usage.get("gfx"), Some(&50.0));
         assert_eq!(usage.get("dec"), Some(&0.0));
-        assert_eq!(engines([&now].into_iter(), &old, None).get("gfx"), Some(&0.0), "no interval yet");
-        assert_eq!(engines([&now].into_iter(), &Clients::new(), Some(1.0)).get("gfx"), Some(&0.0), "a new client starts at zero");
+        assert_eq!(engines([&now].into_iter(), Some(&old), None).get("gfx"), Some(&0.0), "no interval yet");
+        assert_eq!(engines([&now].into_iter(), None, Some(1.0)).get("gfx"), Some(&0.0), "a new client starts at zero");
     }
 
     #[test]
@@ -245,7 +245,7 @@ mod tests {
             .chain([("drm-total-cycles-rcs:\t1000", "drm-total-cycles-rcs:\t2000"), ("drm-total-cycles-ccs:\t1000", "drm-total-cycles-ccs:\t2000")])
             .fold(XE.to_owned(), |text, (from, to)| text.replace(from, to));
         let now = parse_fdinfo(&text).unwrap();
-        let usage = engines([&now].into_iter(), &old, Some(1.0));
+        let usage = engines([&now].into_iter(), Some(&old), Some(1.0));
         assert_eq!(usage.get("rcs"), Some(&75.0));
         assert_eq!(usage.get("ccs"), Some(&50.0), "1000 of 1000 cycles on one of two engines");
     }
@@ -254,8 +254,8 @@ mod tests {
     fn a_process_shows_its_busiest_engine_and_its_memory() {
         let old: Clients = keyed(vec![parse_fdinfo(AMDGPU).unwrap()]).collect();
         let now = later(AMDGPU, "drm-engine-dec:\t0 ns", "drm-engine-dec:\t250000000 ns");
-        let gpu = process(&[now], &old, Some(1.0)).unwrap();
+        let gpu = process(&[now], Some(&old), Some(1.0)).unwrap();
         assert_eq!((gpu.busiest, gpu.memory), (25.0, 5 * 1024 * 1024));
-        assert!(process(&[], &old, Some(1.0)).is_none(), "no DRM file: no gpu fields");
+        assert!(process(&[], Some(&old), Some(1.0)).is_none(), "no DRM file: no gpu fields");
     }
 }
