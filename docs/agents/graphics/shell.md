@@ -15,7 +15,7 @@
 - 输入法 (Linux): 表 `IME` (装在 `natives.ime`) 的 `open(callback)` 回 `{id, backend}`, 其余方法第一个参数是这个 id; js/page `ime.ts` 的 `imeOf` 拼成 `NativeIme`.
   `wait()` 是待定结果, 新的 `wait` 让旧的立即落定; 唤醒、`waitThen` 的回调和剪贴板的回答都从窗口线程直接交回页面, 不经 rt 的任务.
 - 事件 (`Event`, 坐标逻辑像素, button / code 是 evdev 码). 给 surface 的: `pointermove` / `pointerdown` / `pointerup` / `wheel` (带 `scale` 的是触控板捏合这一步的倍数: 页面胶水 `keys.ts` 照 Chrome 换成按着 Ctrl 的 `wheel`, `deltaY = -100 · ln(scale)`, 页面用 `Math.exp(-deltaY / 100)` 换回倍数; acdes 的窗口客户端经 `zwp_pointer_gestures_v1` 的 pinch 发它) /
-  `pointerleave`、`keydown` / `keyup {code, key}`、`imepreedit` / `imecommit` (宿主窗口)、`activate` / `deactivate`、`framebutton {key}`、
+  `pointerleave`、`keydown` / `keyup {code, key}` (按着不放时前端照重复速率再发 `keydown`, 不夹 `keyup`; 页面胶水 `keys.ts` 记着按下的键, 这样的 `keydown` 派发成 `repeat: true`)、`imepreedit` / `imecommit` (宿主窗口)、`activate` / `deactivate`、`framebutton {key}`、
   `frame {time}`、`resize {width, height, scale}` (页面的物理像素, 已减去窗框)、`dndenter` / `dndmove` / `dndleave` / `dnddrop {x, y, data}`
   (data 是类型 → 文本, 松手时已读好)、`dragend {button}` (1: 放到了别的窗口上)、`grab` / `grablost`. 给 Broker 的: `output`、`windowopen` /
   `windowclose` / `windowtitle` (原生窗口)、`windowstate {window, state, previous}`、`windowactivate`、`windowanimated`、
