@@ -18,6 +18,8 @@ export interface ProcessEntry {
   readonly started: number
   readonly read: number | null
   readonly written: number | null
+  readonly gpu?: number
+  readonly gpuMemory?: number
 }
 
 export interface CpuLoad {
@@ -59,6 +61,19 @@ export interface PowerLoad {
   readonly percent: number | null
 }
 
+export interface GpuMemory {
+  readonly used: number
+  readonly total: number
+}
+
+export interface GpuLoad {
+  readonly id: string
+  readonly driver: string
+  readonly usage: number | null
+  readonly engines: Readonly<Record<string, number>>
+  readonly memory: GpuMemory | null
+}
+
 export interface ProcessSample {
   readonly at: number
   readonly interval: number
@@ -67,6 +82,7 @@ export interface ProcessSample {
   readonly disk: DiskLoad
   readonly network: readonly NetworkLoad[]
   readonly power: PowerLoad | null
+  readonly gpus?: readonly GpuLoad[]
   readonly processes: readonly ProcessEntry[]
 }
 

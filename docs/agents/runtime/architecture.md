@@ -103,7 +103,15 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   `sample()` 一次给出进程表和整机负载 (CPU、内存与内存压力、磁盘和网络吞吐、电池功率), `details(pid)` 给一个进程的命令行、可执行文件、工作目录和打开的文件,
   `signal(pid, 'terminate' | 'kill')` 发 SIGTERM / SIGKILL. 字段和取值见 `docs/agents/acde-api.md`「`acde:processes`」. 清单写 `"processes": true` 只能读;
   写 `{"signal": true}` 才给 `signal` (`canSignal` 为真), 而且只能发给和页面同一个用户的进程 (先比 `/proc/<pid>` 的属主, 再由内核把关), 不提权.
-  速率按同一个页面上一次 `sample()` 算, 状态 (上一次的 CPU 节拍、各进程节拍与读写量、磁盘和网卡计数) 跟着页面线程走, 页面不调就没有任何开销.
+  速率按同一个页面上一次 `sample()` 算, 状态 (上一次的 CPU 节拍、各进程节拍与读写量、磁盘和网卡计数、各 DRM 客户端的引擎计数) 跟着页面线程走, 页面不调就没有任何开销.
+  显卡 (`machine/gpu.rs`): 读每个进程指向 `/dev/dri/*` 的 fd 的 `/proc/<pid>/fdinfo` (内核文档 drm-usage-stats), 按 (`drm-pdev`, 没有时 `drm-driver`;
+  `drm-client-id`) 去重. 引擎占用率: `drm-engine-<名>` 的忙碌纳秒差除以间隔, 有 `drm-cycles-<名>` 和 `drm-total-cycles-<名>` (xe 等) 时用两者之差的比,
+  再除以 `drm-engine-capacity-<名>` (缺省 1), 截在 0 到 100. 进程的 `gpu` 是它各引擎占用里最大的一项 (和 Windows 任务管理器同一口径),
+  `gpuMemory` 是它各客户端的显卡内存之和 (按区域求和, 优先 `drm-resident-*`, 没有用 `drm-memory-*`, 再没有用 `drm-total-*`; 集成显卡上就是它占的系统内存);
+  没有 DRM 客户端的进程没有这两个字段. `gpus` 每张卡一项 (`/sys/class/drm/card<N>`): `id` 是 PCI 地址, `engines` 是这张卡上所有能读到的客户端
+  各引擎占用之和, `usage` 是其中最大的一项, 一个客户端也读不到时为 `null`; `memory` 只在驱动在 sysfs 公布显存时有 (amdgpu 的 `mem_info_vram_used` /
+  `mem_info_vram_total`), 否则 `null`. 别的用户的进程的 fdinfo 读不到 (内核要 ptrace 权限), 所以整卡占用只算页面能读到的进程; 驱动没有 fdinfo
+  (如 virtio_gpu、NVIDIA 专有驱动) 又没有 sysfs 显存的卡不出现, 一张卡都没有时整个 `gpus` 字段省略.
   `acde:bluetooth` (能力 `bluetooth`, src/host `capabilities/hardware/bluetooth.rs` → runtime `bluetooth.rs`): BlueZ 的适配器和设备 (开关、可见、改名、
   扫描、配对 / 应答、连接、信任、屏蔽、忘记), 自己注册配对代理; `on('changed' | 'pairing')` 由 acde-host `bluetooth.ts` 包在原生 `watch` / `pairing` 上.
   登录时的开关 (`setOnLogin`: remember / on / off, 存在 `$XDG_CONFIG_HOME`) 只在自己的会话里由 Broker 调 `sys.restoreBluetooth()` 应用, 宿主窗口和登录页不碰.

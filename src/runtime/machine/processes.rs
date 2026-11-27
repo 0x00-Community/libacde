@@ -7,6 +7,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+use super::gpu;
+
 pub enum ProcCall {
     Sample,
     Details { pid: i64 },
@@ -25,6 +27,7 @@ struct Last {
     tasks: HashMap<i32, TaskTicks>,
     disk: DiskCounters,
     network: HashMap<String, (u64, u64)>,
+    gpu: gpu::Clients,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
@@ -103,6 +106,8 @@ impl Processes {
         let seconds = previous.as_ref().map(|p| now.duration_since(p.at).as_secs_f64()).filter(|s| *s > 0.0);
         let rate = |now: u64, then: u64| seconds.map_or(0.0, |s| now.saturating_sub(then) as f64 / s);
         let mut tasks = HashMap::new();
+        let mut gpu_clients = gpu::Clients::new();
+        let old_gpu = previous.as_ref().map(|p| &p.gpu);
         let mut processes = Vec::new();
         for pid in pids() {
             let Some(entry) = task(pid, page, ticks_per_second, boot, me, &users) else { continue };
@@ -121,6 +126,12 @@ impl Processes {
             value["cpu"] = json!(round(cpu));
             value["read"] = json!(io(|(r, _)| r).map(round));
             value["written"] = json!(io(|(_, w)| w).map(round));
+            let drm = gpu::clients(pid);
+            if let Some(used) = gpu::process(&drm, old_gpu, seconds) {
+                value["gpu"] = json!(used.busiest);
+                value["gpuMemory"] = json!(used.memory);
+            }
+            gpu_clients.extend(gpu::keyed(drm));
             tasks.insert(pid, entry.ticks);
             processes.push(value);
         }
@@ -143,7 +154,7 @@ impl Processes {
                 })
             })
             .collect();
-        let value = json!({
+        let mut value = json!({
             "at": SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64),
             "interval": seconds.map_or(0, |s| (s * 1000.0).round() as u64),
             "cpu": {
@@ -164,7 +175,11 @@ impl Processes {
             "power": power(Path::new("/sys/class/power_supply")),
             "processes": processes,
         });
-        *guard = Some(Last { at: now, cpu, tasks, disk, network: network.into_iter().collect() });
+        let gpus = gpu::loads(&gpu_clients, old_gpu, seconds);
+        if !gpus.is_empty() {
+            value["gpus"] = json!(gpus);
+        }
+        *guard = Some(Last { at: now, cpu, tasks, disk, network: network.into_iter().collect(), gpu: gpu_clients });
         value
     }
 
@@ -194,7 +209,7 @@ fn checked_pid(pid: i64) -> Result<i32, String> {
     i32::try_from(pid).ok().filter(|p| *p > 0).ok_or_else(|| failed("bad_request", format!("acde:processes: {pid} is not a process id")))
 }
 
-fn round(value: f64) -> f64 {
+pub(super) fn round(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
 

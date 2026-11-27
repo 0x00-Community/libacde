@@ -1,4 +1,5 @@
 mod battery;
+mod gpu;
 mod processes;
 mod system;
 
