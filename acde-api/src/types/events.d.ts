@@ -168,7 +168,7 @@ export interface ScreenEdgeEvent {
   readonly output: string
 }
 
-export type GestureAction = 'desktops' | 'overview' | 'app-windows' | 'launcher' | 'show-desktop' | 'notifications'
+export type GestureAction = 'desktops' | 'fullscreens' | 'overview' | 'app-windows' | 'launcher' | 'show-desktop' | 'notifications'
 
 export interface GestureEvent {
   readonly type: 'gesture'
