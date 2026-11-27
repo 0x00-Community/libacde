@@ -510,7 +510,7 @@ export class WindowControlsOverlay extends EventTarget {
     const same = area === null ? overlay.#area === null : overlay.#area?.every((n, i) => n === area[i])
     if (same) return
     overlay.#area = area === null ? null : [...area]
-    TITLEBAR_ENVIRONMENT.forEach((name, i) => dom.setEnvironment(name, area === null ? null : `${area[i]}px`))
+    for (const [i, name] of TITLEBAR_ENVIRONMENT.entries()) dom.setEnvironment(name, area === null ? null : `${area[i]}px`)
     const init = { titlebarAreaRect: overlay.getTitlebarAreaRect(), visible: overlay.visible }
     fire(overlay, new WindowControlsOverlayGeometryChangeEvent('geometrychange', init))
   }
