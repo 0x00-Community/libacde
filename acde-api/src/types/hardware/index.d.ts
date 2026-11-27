@@ -314,6 +314,7 @@ export interface InputTouchpad extends InputPointer {
   readonly rotate?: boolean
   readonly swipePages?: InputPageSwipe
   readonly swipeDesktops?: InputSwipeFingers
+  readonly swipeFullscreens?: InputSwipeFingers
   readonly swipeOverview?: InputSwipeFingers
   readonly swipeAppWindows?: InputSwipeFingers
   readonly pinchLauncher?: boolean
