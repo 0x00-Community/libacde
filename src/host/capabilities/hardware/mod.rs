@@ -2,7 +2,6 @@
 pub(crate) mod bluetooth;
 #[cfg(target_os = "linux")]
 pub(crate) mod devices;
-#[cfg(target_os = "linux")]
 pub(crate) mod display;
 pub(crate) mod input;
 #[cfg(target_os = "linux")]

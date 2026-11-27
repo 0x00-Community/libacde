@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use crate::runtime::{Power, PowerCall};
 use serde_json::Value as Json;
 
 use crate::host::Display;
@@ -13,24 +12,51 @@ const NOT_HERE: &str = "acde.display: this runtime has no compositor to configur
 const NIGHT_LIGHT: &str = "acde.display.setNightLight: there is no night light yet";
 const BRIGHTNESS: std::ops::RangeInclusive<f64> = 0.0..=1.0;
 
+#[cfg(target_os = "linux")]
+pub(crate) type Backlight = crate::runtime::Power;
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone)]
+pub(crate) struct Backlight;
+
+#[cfg(target_os = "linux")]
+fn brightness() -> Option<f64> {
+    crate::runtime::backlight_brightness()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn brightness() -> Option<f64> {
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn set_brightness_on(backlight: &Backlight, value: f64) -> Result<Json, String> {
+    backlight.call(crate::runtime::PowerCall::SetBrightness { value })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_brightness_on(_: &Backlight, _: f64) -> Result<Json, String> {
+    Err(format!("{NAME}: no built-in backlight to set on this system"))
+}
+
 #[derive(Default)]
 struct State {
     display: Option<Arc<dyn Display>>,
-    power: Option<Power>,
+    power: Option<Backlight>,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, display: Option<Arc<dyn Display>>, power: Power) {
+pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, display: Option<Arc<dyn Display>>, power: Backlight) {
     adopt(display, power);
     let object = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, object, DISPLAY);
     bind::set(scope, natives, "display", object.into());
 }
 
-pub(crate) fn adopt(display: Option<Arc<dyn Display>>, power: Power) {
+pub(crate) fn adopt(display: Option<Arc<dyn Display>>, power: Backlight) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.display = display;
@@ -50,7 +76,7 @@ fn display() -> Result<Arc<dyn Display>, Error> {
 fn with_backlight(mut state: Json) -> Json {
     if let Some(displays) = state["displays"].as_array_mut() {
         for each in displays.iter_mut().filter(|d| d["builtin"].as_bool() == Some(true)) {
-            each["brightness"] = crate::runtime::backlight_brightness().map_or(Json::Null, Json::from);
+            each["brightness"] = brightness().map_or(Json::Null, Json::from);
         }
     }
     state
@@ -85,7 +111,7 @@ crate::host::binding::natives! { pub(crate) DISPLAY:
             if found["brightness"].is_null() {
                 return Err(format!("{NAME}: the brightness of {id} cannot be set here (only a built-in backlight)"));
             }
-            power.call(PowerCall::SetBrightness { value })
+            set_brightness_on(&power, value)
         })
     }
     "setNightLight" => fn set_night_light(args) { Err(Error::new(ErrorKind::Error, NIGHT_LIGHT)) }

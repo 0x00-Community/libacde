@@ -114,11 +114,20 @@ pub(crate) struct Grants {
     #[cfg(target_os = "linux")]
     pub(crate) power: Option<crate::runtime::Power>,
     pub(crate) input: Option<Option<Arc<dyn crate::host::Input>>>,
-    #[cfg(target_os = "linux")]
-    pub(crate) display: Option<(Option<Arc<dyn crate::host::Display>>, crate::runtime::Power)>,
+    pub(crate) display: Option<(Option<Arc<dyn crate::host::Display>>, hardware::display::Backlight)>,
 }
 
 impl Webs {
+    #[cfg(target_os = "linux")]
+    fn backlight(system: &System) -> hardware::display::Backlight {
+        system.power.clone()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn backlight(_: &System) -> hardware::display::Backlight {
+        hardware::display::Backlight
+    }
+
     fn grants(&mut self, wanted: &serde_json::Value) -> Grants {
         let on = |name: &str| wanted.get(name).and_then(serde_json::Value::as_bool) == Some(true);
         let strings = |value: &serde_json::Value| -> Option<Vec<String>> { value.as_array()?.iter().map(|v| v.as_str().map(str::to_owned)).collect() };
@@ -156,7 +165,6 @@ impl Webs {
         #[cfg(target_os = "linux")]
         let power = on("power");
         let input = on("input");
-        #[cfg(target_os = "linux")]
         let display = on("display");
         let system = &mut self.system;
         let workspace = system.workspace.get_or_insert_with(crate::runtime::Workspace::new);
@@ -190,8 +198,7 @@ impl Webs {
             #[cfg(target_os = "linux")]
             power: power.then(|| system.power.clone()),
             input: input.then(|| crate::host::sys::platform().ok().and_then(|platform| platform.input())),
-            #[cfg(target_os = "linux")]
-            display: display.then(|| (crate::host::sys::platform().ok().and_then(|platform| platform.display()), system.power.clone())),
+            display: display.then(|| (crate::host::sys::platform().ok().and_then(|platform| platform.display()), Self::backlight(system))),
         }
     }
 }
@@ -362,7 +369,6 @@ impl Grants {
         if let Some(input) = self.input {
             hardware::input::install(scope, natives, input);
         }
-        #[cfg(target_os = "linux")]
         if let Some((display, power)) = self.display {
             hardware::display::install(scope, natives, display, power);
         }
@@ -486,7 +492,6 @@ fn clear_page() {
     #[cfg(target_os = "linux")]
     capabilities::processes::clear();
     hardware::input::clear();
-    #[cfg(target_os = "linux")]
     hardware::display::clear();
     bind::clear_promises();
 }
