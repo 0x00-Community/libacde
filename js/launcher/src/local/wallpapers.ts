@@ -5,7 +5,7 @@ export const WALLPAPER_PREFIX = 'wallpaper-'
 const OUTPUT_BYTES = 64
 const WALL_OUTPUT_BYTES = 128
 const AREAS_MAX = 32
-const IMAGE_TAKES = 'backend.setWallImage takes {output, path, areas?}: areas is {<name>: [x, y, w, h]} in 0 to 1'
+const IMAGE_TAKES = 'backend.setWallImage takes {output, path, areas?}: path is null for no picture, areas is {<name>: [x, y, w, h]} in 0 to 1'
 const ID = /^[a-z0-9-]+$/
 const SYSTEM_DATA = ['/usr/share', '/usr/lib'] as const
 
@@ -131,8 +131,12 @@ export class LocalWallpapers {
     const output = asked['output']
     if (typeof output !== 'string' || !output || utf8Bytes(output) > WALL_OUTPUT_BYTES) throw badRequest(IMAGE_TAKES)
     const path = asked['path']
+    if (path === null) {
+      this.deps.toned(output, null)
+      return { tone: null, areas: {} }
+    }
     if (typeof path !== 'string' || !isAbsolute(path) || !this.deps.files.isFile(path)) {
-      throw badRequest('backend.setWallImage: path is the absolute path of a png or jpeg file')
+      throw badRequest('backend.setWallImage: path is null or the absolute path of a png or jpeg file')
     }
     const areas = LocalWallpapers.#areas(asked['areas'])
     const read = await this.deps.inks(path, areas)

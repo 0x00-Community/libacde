@@ -148,6 +148,8 @@
         `/usr/share`、`/usr/lib` 之内, 否则 403; 不存在 400; 借文件时借它所在的文件夹.
       - `setWallImage` 在 `acde-ink` 线程上解 png / jpeg 算明暗 (`sys.imageInks`, `src/host/ink.rs`, 算法同 acdes 的 `server/ink.rs`), 回
       `{tone, areas}`; 整张图的明暗按屏记进同一个 `acde-local/appearance.json` 的 `wallTones`, 经外观来源推给每个页面 (页面据此选字色).
+      `path` 为 `null` 表示这块屏没有图片壁纸 (纯色或动态壁纸): 当场把明暗记成未知、写进 `appearance.json`、推给页面, 回 `{tone: null, areas: {}}`;
+      本就是未知时不再写、不再推 (同 acdes); 不给 `path` 仍是 400.
       - `setWallpaperWindow` 回 503: 宿主窗口不能把别的程序的窗口当壁纸.
     - 连接: 有角色的服务的 `ctx.backend.connect()` 经 `LocalLink.connectBackend`; 后台没登记时 503 `service_not_running`, 清单没有 `program` 时 501.
       给得出时先推给后台 `{type: 'event', event: {type: 'connection', role, peer, conn}}` (`peer` 同 acdes: `{kind: 'service', desktop, package, name, pid}`,

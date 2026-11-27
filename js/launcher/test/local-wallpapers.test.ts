@@ -152,6 +152,7 @@ describe('backend.openWallpaper and its friends in the local session (#57): the 
     assert.deepEqual(toned, [['host', 'dark']])
     assert.deepEqual(await walls.image({ output: 'host', path: '/etc/passwd' }), { tone: null, areas: {} }, 'unreadable: no tone')
     const refusals: unknown[] = [
+      { output: 'host' },
       { output: 'host', path: 'sea.jpg' },
       { output: 'host', path: '/home/me/Pictures' },
       { output: '', path: '/etc/passwd' },
@@ -160,6 +161,13 @@ describe('backend.openWallpaper and its friends in the local session (#57): the 
       { output: 'host', path: '/etc/passwd', areas: [] },
     ]
     for (const given of refusals) await assert.rejects(walls.image(given), { status: 400 } as never, JSON.stringify(given))
+  })
+
+  test('setWallImage with a null path is no picture: the tone is unknown at once, nothing is read', async () => {
+    const { walls, toned, asked } = wallpapers()
+    assert.deepEqual(await walls.image({ output: 'host', path: null, areas: { clock: [0, 0, 1, 1] } }), { tone: null, areas: {} })
+    assert.deepEqual(toned, [['host', null]])
+    assert.deepEqual(asked, [], 'no picture to read')
   })
 
   test('a home folder reached through a link (macOS /tmp is /private/tmp) still lends what is inside it', () => {

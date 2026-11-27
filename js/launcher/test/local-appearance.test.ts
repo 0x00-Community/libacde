@@ -126,6 +126,21 @@ describe('wall tones on the host (#57): what setWallImage read of the wallpaper,
     const again = await opened(new SessionAppearance(store(kept.text).store, undefined, () => {}, () => 'host'), 1)
     assert.deepEqual(again.now.wallTones, { host: 'light' }, 'read back at the next start')
   })
+
+  test('no picture makes the tone unknown, kept and told once; unknown again changes nothing', async () => {
+    const { kept, store: saved } = store()
+    let writes = 0
+    const counted = { read: saved.read, write: (next: string) => void (writes++, saved.write(next)) }
+    const appearance = new SessionAppearance(counted, undefined, () => {}, () => 'host')
+    const desk = await opened(appearance, 1)
+    appearance.wallTone('host', 'dark')
+    appearance.wallTone('host', null)
+    const written = writes
+    appearance.wallTone('host', null)
+    assert.deepEqual(desk.heard, [{ wallTones: { host: 'dark' } }, { wallTones: { host: null } }])
+    assert.equal(writes, written, 'not written again')
+    assert.deepEqual(JSON.parse(kept.text!).wallTones, { host: null })
+  })
 })
 
 describe('backend.setThemes and backend.setLockLook on the host: checked as acdes checks them; nothing on a host shows them', () => {
