@@ -1,3 +1,4 @@
+pub mod cache;
 mod compositor;
 #[cfg(target_os = "linux")]
 pub mod egl;
