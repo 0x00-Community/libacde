@@ -97,6 +97,9 @@
   `scale` 是捏合相对开始时张开的倍数 (小于 1 是捏拢), 轻扫恒为 1, 桌面据此让动画跟手. 哪些手势归桌面、几根手指由 `acde:input` 的触控板设置定 (`swipeDesktops`、`swipeFullscreens`、
   `swipeOverview`、`swipeAppWindows`、`pinchLauncher`、`spreadDesktop`、`swipeNotifications`), 没归桌面的手势交给指针下的应用 (`zwp_pointer_gestures_v1`).
   会话里来自 acompositor 的 `acompositor_desktop_v1.gesture` (版本 21; `fullscreens` 动作从版本 22 起), 由 acdes 的窗口客户端转成 `gesture` 通知; 宿主窗口没有.
+  `acde.desktop.on('windowmenu', fn)` (SDK `WindowMenuEvent` `{type: 'windowmenu', window, x, y}`, 只给桌面): 用户在某扇窗的标题栏或页面拖动区上按了右键 (原生程序的标题栏右键同样算),
+  桌面在 `x`、`y` 弹它的窗口菜单; `window` 是窗口表的窗口号, `x`、`y` 是全局逻辑坐标, 与窗口表的 `rect` 同一坐标系. 会话里来自 acompositor `acompositor_window_v1.window_menu`
+  (桌面协议版本 23, 窗口对象版本 11; 客户端发 `xdg_toplevel.show_window_menu` 时), 由 acdes 的窗口客户端转成 `windowmenu` 通知; 宿主窗口没有.
 - **帧**: `requestFrame` 之后, 上一帧交出去就给下一帧, 两帧之间至少隔最快输出刷新周期的 0.9 倍; 页面没出新帧时退回 wl_surface 的
   frame 回调. `ACDE_WEB_FPS` 指定帧率. 节奏由 `model::Pacer` 管: 默认按定时器 (`wait` / `tick`); 前端有显示器 vsync 时
   `set_synced(true)`, 由 `vsync` 在每个 vsync 出帧 (`wants`: 页面要帧或有动画), 定时器只在停了一阵后的第一帧和 vsync 4 个周期没来时出帧;

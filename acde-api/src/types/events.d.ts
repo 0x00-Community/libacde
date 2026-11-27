@@ -180,6 +180,13 @@ export interface GestureEvent {
   readonly scale: number
 }
 
+export interface WindowMenuEvent {
+  readonly type: 'windowmenu'
+  readonly window: number
+  readonly x: number
+  readonly y: number
+}
+
 export interface DesktopEventMap {
   readonly download: DownloadEvent
   readonly edge: ScreenEdgeEvent
@@ -187,6 +194,7 @@ export interface DesktopEventMap {
   readonly notification: NotificationEvent
   readonly screenshot: ScreenshotEvent
   readonly shortcut: ShortcutEvent
+  readonly windowmenu: WindowMenuEvent
 }
 
 export type TerminalEvent =

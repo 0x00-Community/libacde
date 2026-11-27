@@ -22,6 +22,7 @@ export class Host {
     ['notification', ['desktop:notification']],
     ['screenedge', ['desktop:edge']],
     ['gesture', ['desktop:gesture']],
+    ['windowmenu', ['desktop:windowmenu']],
     ['shortcut', ['desktop:shortcut', 'window:shortcut']],
     ['permissionprompt', ['permissions:prompt']],
     ['permissionanswered', ['permissions:answered']],
