@@ -237,6 +237,7 @@ export interface ScreenshotOptions {
   readonly window?: number
   readonly cursor?: boolean
   readonly path?: string
+  readonly max?: number
 }
 
 export interface Screenshot {
