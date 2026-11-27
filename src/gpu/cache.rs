@@ -14,7 +14,7 @@ pub fn environment(dir: &Path) -> [(&'static str, PathBuf); 2] {
 
 fn dir_from(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let absolute = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    absolute(DIR_VAR).or_else(|| Some(absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?.join("acde")))
+    absolute(DIR_VAR).or_else(|| Some(absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?.join("acde").join("gpu")))
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -48,8 +48,8 @@ mod tests {
     fn the_launcher_gives_the_folder_else_the_users_cache() {
         let all = [(DIR_VAR, "/run/acde/gpu"), ("XDG_CACHE_HOME", "/home/a/.c"), ("HOME", "/home/a")];
         assert_eq!(dir_from(vars(&all)), Some("/run/acde/gpu".into()));
-        assert_eq!(dir_from(vars(&[(DIR_VAR, "relative"), ("XDG_CACHE_HOME", "/home/a/.c")])), Some("/home/a/.c/acde".into()));
-        assert_eq!(dir_from(vars(&[("HOME", "/home/a")])), Some("/home/a/.cache/acde".into()));
+        assert_eq!(dir_from(vars(&[(DIR_VAR, "relative"), ("XDG_CACHE_HOME", "/home/a/.c")])), Some("/home/a/.c/acde/gpu".into()));
+        assert_eq!(dir_from(vars(&[("HOME", "/home/a")])), Some("/home/a/.cache/acde/gpu".into()));
         assert_eq!(dir_from(vars(&[])), None);
     }
 
