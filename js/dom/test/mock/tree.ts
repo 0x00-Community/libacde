@@ -521,7 +521,10 @@ export abstract class MockTree {
     return Uint32Array.from(out)
   }
 
+  onCommit: (() => void) | null = null
+
   commit(): void {
+    this.onCommit?.()
     for (const id of this.#created) {
       const node = this.#nodes.get(id)
       if (node && !this.pinned.has(id)) this._maybeFree(node)

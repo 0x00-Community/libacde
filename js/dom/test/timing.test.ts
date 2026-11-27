@@ -115,6 +115,27 @@ test('frame order: scroll events, rAF, ResizeObserver, IntersectionObserver; ima
   assert.deepEqual(web.json('log'), [])
 })
 
+test('a task that resizes an observed element runs ResizeObserver before it commits, so the change and its follow-up paint together', async () => {
+  using web = await page('<!doctype html><html><body><div id="box"></div></body></html>')
+  const box = web.internals.idOf(web.run("document.getElementById('box')"))
+  web.dom.boxes.set(box, { x: 0, y: 0, width: 100, height: 50 })
+  web.run(`
+    globalThis.log = []
+    new ResizeObserver((entries) => log.push('resize ' + entries[0].contentRect.width)).observe(document.getElementById('box'))
+  `)
+  web.frame()
+  const order: string[] = []
+  web.dom.onCommit = () => order.push(`commit after ${web.json<string[]>('log').length} callback(s)`)
+  web.dom.boxes.set(box, { x: 0, y: 0, width: 130, height: 50 })
+  web.run('document.getElementById("box").className = "wide"')
+  web.endTask()
+  assert.deepEqual(web.json('log'), ['resize 100', 'resize 130'])
+  assert.deepEqual(order, ['commit after 2 callback(s)'], 'the callback runs before the commit the render paints')
+  web.endTask()
+  web.frame()
+  assert.deepEqual(web.json('log'), ['resize 100', 'resize 130'], 'no second callback for the same size')
+})
+
 test('Web Animations: animate() runs its clock; finished, onfinish, cancel, getAnimations', async () => {
   using web = await page('<!doctype html><html><body><div id="a"></div></body></html>')
   web.run(`

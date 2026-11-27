@@ -77,7 +77,9 @@ import {
 } from './media/stream'
 import { MutationObserver, MutationRecord } from './dom/mutation'
 import { CDATASection, CharacterData, Comment, DocumentFragment, DocumentType, HTMLCollection, Node, NodeList, ProcessingInstruction, Text } from './dom/node'
-import { deliverObservations, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, watching } from './dom/observers'
+import {
+  deliverObservations, deliverResizes, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, watching,
+} from './dom/observers'
 import { loadPage } from './dom/page'
 import { handedOver, pickedOf, type Mode } from './dom/picker'
 import { AbstractRange, CaretPosition, getSelection, Range, Selection, StaticRange } from './dom/range'
@@ -294,6 +296,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   }
 
   let frameVersion = -1
+  let resizedVersion = -1
   let dragRegions = (_rects: Float64Array): void => {}
   onCssEventsWanted(() => frames.request())
   host.setModuleSource?.(moduleSource)
@@ -361,6 +364,10 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       idbTaskEnded()
       webglContexts.endTask()
       moved()
+      if (version !== frameVersion && version !== resizedVersion) {
+        resizedVersion = version
+        deliverResizes()
+      }
       canvases.flush()
       gpuContexts.present()
       collectCanvasFrames(clockNow())

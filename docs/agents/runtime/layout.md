@@ -311,6 +311,10 @@
   (文档改过、样式待算时 render 先算到最新; 只是动画在走时不重算, 拿出帧线程上一次重算记下的事件, 最多晚一帧), 照规范在 rAF 回调之前在元素上发 `AnimationEvent` / `TransitionEvent` (冒泡, 不可取消, 伪元素的发在宿主元素上带 `pseudoElement`);
   Web Animations 自己的 `acde-animation-<n>` 关键帧不发. 出帧线程的重算记下新事件时经建文档时挂上的唤醒回调 (`Dom::wake_page_with`) 给页面要一帧 (`webnative::request_frame_now`), 页面不再因为动画在跑每帧都要一帧, 只在刚有事件时再要一帧; 改了 DOM 的任务结束时也要一帧, 好让新开始的动画被看到.
   还没有: 只有 webkit 前缀监听时改发旧名 (DOM 的 legacy event types), `getAnimations()` 里的 CSS 动画.
+  ResizeObserver (`dom/observers.ts`): 每帧在 rAF 之后送 (`deliverObservations`, 再送 IntersectionObserver); 改了 DOM 的任务结束时 (`endTask`)
+  还在 `dom.commit()` 之前送一次 (`deliverResizes`, 同一版 DOM 只送一次), 照 HTML「更新渲染」排版之后、绘制之前送出的顺序: commit 之后 render
+  就可能拿这一版去画, 回调里的改动 (如钉住面板 `pinned.ts` 的 `setPanel`) 要和触发它的改动进同一次 commit, 否则第一帧按新排版、旧面板区域画出来
+  (灵动岛变宽时内容偏 13 px、一侧被裁, 约 14 ms 后才对). IntersectionObserver 只在帧里送.
   拖滚动条 (`dom/scrollbar.ts`, `Input` 在别的指针处理之前调): 左键按下时问原生 `scrollbarAt()` (render 里指针下、看得见的覆盖式滚动条滑块,
   `hovered_scrollbar`; 回 `[元素 id, 轴 0 横 1 竖, 每像素滑块对应的内容像素]`, 没有就是空), 按在滑块上就开始拖: 移动时按起点的滚动位置加位移乘比例
   `scrollTo` 那个元素 (不小于 0, 上限由原生夹住), 松开结束. 拖滑块的按下、移动、松开都不发给页面, 也不动选区和焦点. 滑块只在滚动后显示 (悬停不唤出), 看不见时按不到.
