@@ -181,12 +181,19 @@ pub(crate) struct Shown {
     size: (u32, u32),
     scale: u64,
     commit: u64,
+    animating: bool,
     panels: Vec<(u32, (u32, u32))>,
 }
 
 impl Frame {
     pub(crate) fn shown(&self) -> Shown {
-        Shown { size: self.size, scale: self.scale.to_bits(), commit: self.commit, panels: self.panels.iter().map(|p| (p.id, p.size)).collect() }
+        Shown {
+            size: self.size,
+            scale: self.scale.to_bits(),
+            commit: self.commit,
+            animating: self.animating,
+            panels: self.panels.iter().map(|p| (p.id, p.size)).collect(),
+        }
     }
 
     fn still(&self) -> bool {
