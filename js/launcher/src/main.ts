@@ -1,5 +1,5 @@
 import { installCore } from '@acde/dom/core'
-import type { WebInit } from '../../page/src/contract'
+import type { WebInit, WebTier } from '../../page/src/contract'
 import type { FileFilter, Lent, WebGrants, WebThreadHandle } from '../../page/src/sys/natives'
 import { bindNatives, sys, type Natives } from '../../page/src/sys/natives'
 import { Log } from '../../page/src/log'
@@ -26,7 +26,7 @@ import { managerRelay, type DevRelay } from './dev/relay'
 import { Inspect, type InspectHost, type InspectShell, type PlaceChange, type PlayEvent, type ShellWindow } from './dev/inspect'
 import { GuestWindows } from './dev/guest'
 import { standalone } from './standalone'
-import type { Seat } from './local/session'
+import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { Frame } from '../../page/src/frame'
 import { AppBackend } from './backend/backend'
@@ -97,6 +97,8 @@ class Launcher {
     (tone) => this.#thread?.post({ type: 'walltone', tone }))
 
   readonly #seat: Seat | null
+  #grants: WebGrants | null = null
+  #tier: WebTier | null = null
 
   constructor(natives: LauncherNatives, readonly session: Session, readonly manager: ManagerLink | null, readonly args: LaunchArgs, seat: Seat | null = null) {
     this.#seat = seat
@@ -356,7 +358,7 @@ class Launcher {
       if (this.#reloading) return this.#respawn()
       if (reason) process.stderr.write(`acdev: ${init.name} stopped: ${reason}\n`)
       this.#end(code, `the page ${init.name} stopped${reason ? `: ${reason}` : ''}`)
-    }, this.session.grants ?? {} as WebGrants)
+    }, this.#grants ?? this.session.grants ?? {} as WebGrants)
     this.#rpc = rpc
     this.#thread = thread
     this.#init = init
@@ -442,13 +444,22 @@ class Launcher {
     if (hot) return void this.#thread?.post({ type: 'devhot' })
     if (this.#closing || this.#reloading) return
     this.#devState = await this.#dev.snapshot()
-    const fresh = this.#seat ? this.#seat.fresh() : !this.manager && this.session.found ? standalone(this.args).found : null
-    const given = this.#seat ? { tier: this.session.tier, request: null, services: this.#services } : { tier: null, request: null, services: {} }
-    if (fresh) this.#init = webInit(fresh, 0n, this.#place(), given, this.#window)
+    const fresh = this.#seat ? this.#seat.fresh() : !this.manager && this.session.found ? Launcher.#standaloneFresh(this.args) : null
+    if (fresh) {
+      this.#grants = fresh.grants
+      this.#tier = fresh.tier
+      const given = { tier: this.#tier, request: null, services: this.#seat ? this.#services : {} }
+      this.#init = webInit(fresh.found, 0n, this.#place(), given, this.#window)
+    }
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
-    if (!backendSame || !this.#backend?.running) void this.#backend?.restart(fresh ?? undefined)
+    if (!backendSame || !this.#backend?.running) void this.#backend?.restart(fresh?.found)
     this.#thread?.terminate()
+  }
+
+  static #standaloneFresh(args: LaunchArgs): Fresh | null {
+    const session = standalone(args)
+    return session.found && session.grants ? { found: session.found, grants: session.grants, tier: null } : null
   }
 
   #releaseShortcuts(): void {
