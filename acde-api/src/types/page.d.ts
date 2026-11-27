@@ -627,6 +627,7 @@ export interface ServiceModuleTypes {
 }
 
 export type VoiceEvent =
+  | { readonly type: 'level'; readonly value: number }
   | { readonly type: 'partial'; readonly text: string }
   | { readonly type: 'final'; readonly text: string }
   | { readonly type: 'error'; readonly message: string }

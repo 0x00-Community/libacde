@@ -36,7 +36,7 @@ Pages play sound and video, record from cameras and microphones, and read the st
 
 ## Voice input
 
-On Linux the runtime can record from the default PipeWire input and stream it to an online speech recogniser, delivering partial text and exactly one final result or error per recording; a recording stops after 60 seconds, and a new one cancels the previous. This is not a web interface: it is the shell module `acde:voice`, given only to desktop services that declare it (see [the desktop package](../desktop/desktop-package.md)). The recognised text is never written to the log.
+On Linux the runtime can record from the default PipeWire input and stream it to an online speech recogniser, delivering the input level (0 to 1, about every 50 ms, for a level meter), partial text and exactly one final result or error per recording; a recording stops after 60 seconds, and a new one cancels the previous. This is not a web interface: it is the shell module `acde:voice`, given only to desktop services that declare it (see [the desktop package](../desktop/desktop-package.md)). The recognised text is never written to the log.
 
 ## For developers
 
