@@ -170,7 +170,7 @@
   `acde::render::WindowFrame::Overlay { height }` (`None` 是 `frame: false`, `Bar { height }` 是通用顶栏; `Platform::claim` 收它, C 接口只收高度, 浮层按通用顶栏).
   宿主 (acdes 的 `crates/window`) 用 `Decoration::controls_only(true)` 只画按钮, 按 `Decoration::titlebar_area(theme, width, height)` (按钮之外的那段, 和
   `grab_hints` 标题栏那一格同一个出处) 发事件 `titlebararea {x, y, width, height}` (`Event::titlebar_area`, 页面 CSS 像素; 全屏时四项都没有, 表示按钮收起),
-  只发给浮层窗口, 值没变不发. 页面据此给出 `navigator.windowControlsOverlay` (`visible`、`getTitlebarAreaRect()`、`geometrychange`, `js/dom` 的 `dom/wco.ts`).
+  只发给浮层窗口, 值没变不发. 页面据此给出 `navigator.windowControlsOverlay` (`visible`、`getTitlebarAreaRect()`、`geometrychange`, `js/dom` 的 `dom/window.ts`) 和 CSS `env(titlebar-area-*)` (见 `docs/agents/runtime/webs.md`「窗框」).
   约定写在 acdes `docs/agents/window-paint.md`「浮层窗框」.
 - 桌面只能**声明**样子和行为: `acde:desktop.setFrameTheme(theme | null)` (SDK `FrameTheme`: 活动 / 非活动的颜色、`buttonStyle`、`buttonSide`、
   `titleAlign`、给不支持深色的页面用的 `light`; 每次给整个主题, `null` 回到默认) 和 `setDoubleClick('fill' | 'minimize' | 'none')`.

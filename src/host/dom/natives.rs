@@ -43,6 +43,10 @@ dom_table! {
     "document" => fn document(args, dom) { Ok(Id(dom.document())) }
     "parseDocument" => fn parse_document(args, dom) { let html = args.string(0); dom.parse_document(&html) }
     "setBaseUrl" => fn set_base_url(args, dom) { let url = args.string(0); dom.set_base_url(&url) }
+    "setEnvironment" => fn set_environment(args, dom) {
+        let name = args.string(0); let value = args.is_string(1).then(|| args.string(1));
+        dom.set_environment(&name, value.as_deref())
+    }
     "parseXmlDocument" => fn parse_xml_document(args, dom) {
         let text = args.string(0); let content_type = args.string(1);
         dom.parse_xml_document(&text, &content_type)

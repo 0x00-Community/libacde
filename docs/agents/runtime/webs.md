@@ -21,6 +21,10 @@
   (见 `docs/agents/runtime/desktop.md`), 启动器从原生 `titlebarHeight()` 取, 没有时用 `frame.ts` 的缺省 `Frame.HEIGHT` (32), 经 `WebInit.titlebar` 和
   `claimSurface(token, {frame})` 交给 surface; 画法在 render 的 `Decoration`. 全屏时窗框照旧在. `acde:inspect` 看不到窗框
   (页面坐标加 `contentOffset`).
+  - **CSS 环境变量**: 浮层窗口 (`frame: 'overlay'`) 收到 `titlebararea` 时, js/dom 的 `WindowControlsOverlay.set` 先经 DomNative `setEnvironment`
+    把 `env(titlebar-area-x / -y / -width / -height)` 设成那块区域 (页面 CSS 像素, 带 `px`), 再发 `geometrychange`, 事件处理里读到的样式已是新值;
+    按钮收起 (四项都没有) 时收回这四个名字, `env()` 回到 acss 内置的 `0px`. 一路是 render `Dom::set_environment` → blitz
+    `BaseDocument::set_environment` → acss `Engine::set_environment`, 只有用了 `env()` 的元素重算.
 - **钉住的面板** (Dock、菜单栏、弹出层): 桌面页面调 `acde.desktop.pin(element, {margin?})` → `{update(), unpin()}`, 元素成为单独的 `pinned`
   窗口, 状态和 React 树还在同一个文档里. `pinned.ts` 量元素 (并上 render 报的绘制范围 `panelmove`, 页面坐标由 render 用画那一帧的面板矩形算 (`Panel.reach`); 绘制范围记在当时的视口坐标里, 视口宽高或 `devicePixelRatio` 变了就丢掉重量, 并完截到视口以内是裁边不是平移), 要令牌 (`Shell.grant({mode: 'pinned', rect})`),
   再开一个 toplevel (acdes 的 `crates/window` `panel.rs`; 宿主窗口里是 owner 为桌面的表项), `Dom::set_panel` 让 render 单独画它 (`Frame.panels`). 输入区域只是

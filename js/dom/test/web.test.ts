@@ -430,8 +430,12 @@ test('a new titlebar area fires geometrychange once with the rect and visible; t
   assert.deepEqual(web.json('seen'), [['geometrychange', true, 78, 562, true]])
   const rect = { x: 78, y: 0, width: 562, height: 40, top: 0, right: 640, bottom: 40, left: 78 }
   assert.deepEqual(web.json('navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON()'), rect)
+  assert.deepEqual(Object.fromEntries(web.dom.environment), {
+    'titlebar-area-x': '78px', 'titlebar-area-y': '0px', 'titlebar-area-width': '562px', 'titlebar-area-height': '40px',
+  })
   web.internals.setTitlebarArea(null)
   assert.deepEqual(web.json('[seen.length, seen[1][1], navigator.windowControlsOverlay.visible]'), [2, false, false])
+  assert.equal(web.dom.environment.size, 0, 'hidden buttons give env() back its built-in values')
 })
 
 test('WindowControlsOverlayGeometryChangeEvent needs a DOMRect and defaults visible to false', async () => {

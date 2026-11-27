@@ -470,6 +470,8 @@ function permissionState(name: string): string {
 
 export type TitlebarArea = readonly [x: number, y: number, width: number, height: number]
 
+const TITLEBAR_ENVIRONMENT = ['titlebar-area-x', 'titlebar-area-y', 'titlebar-area-width', 'titlebar-area-height'] as const
+
 export interface WindowControlsOverlayGeometryChangeEventInit extends EventInit {
   titlebarAreaRect: DOMRect
   visible?: boolean
@@ -508,6 +510,7 @@ export class WindowControlsOverlay extends EventTarget {
     const same = area === null ? overlay.#area === null : overlay.#area?.every((n, i) => n === area[i])
     if (same) return
     overlay.#area = area === null ? null : [...area]
+    TITLEBAR_ENVIRONMENT.forEach((name, i) => dom.setEnvironment(name, area === null ? null : `${area[i]}px`))
     const init = { titlebarAreaRect: overlay.getTitlebarAreaRect(), visible: overlay.visible }
     fire(overlay, new WindowControlsOverlayGeometryChangeEvent('geometrychange', init))
   }

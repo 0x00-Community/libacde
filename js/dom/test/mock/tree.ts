@@ -114,6 +114,13 @@ export abstract class MockTree {
     this.baseUrl = url
   }
 
+  environment = new Map<string, string>()
+
+  setEnvironment(name: string, value: string | null): void {
+    if (value === null) this.environment.delete(name)
+    else this.environment.set(name, value)
+  }
+
   parseDocument(html: string): void {
     const old = [...this.doc.childNodes]
     this.#docs.delete(this.document())

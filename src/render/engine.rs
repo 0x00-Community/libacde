@@ -596,6 +596,12 @@ impl Engine {
         }
         &self.doc
     }
+
+    pub(crate) fn set_environment(&mut self, name: &str, value: Option<&str>) {
+        if self.doc.set_environment(name, value) {
+            self.touch();
+        }
+    }
 }
 
 pub(crate) struct Painted {

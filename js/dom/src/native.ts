@@ -38,6 +38,7 @@ export interface DomNative {
   document(): number
   parseDocument(html: string): void
   setBaseUrl(url: string): void
+  setEnvironment(name: string, value: string | null): void
   parseXmlDocument(text: string, contentType: string): void
   viewport(): { width: number; height: number; scale: number }
 
