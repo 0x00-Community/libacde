@@ -136,6 +136,19 @@
       或没给过的键跟宿主 (Linux 宿主经设置门户读, 整个会话只开一次; macOS 读不到时是浅色、没有强调色、通透玻璃); 变了只把变了的键推给每个开着的页面,
       页面关了就不再推. 开发模拟的深浅 (`emulate`) 仍压过它. `contrast` 记下但页面还没有用它的地方.
       `backend.setThemes`、`backend.setLockLook` 按 acdes 的规则校验 (不合 400) 后回 `null`: 宿主会话不答 `icons` / `sounds` 的查找, 也没有锁屏, 所以不记也不生效.
+    - 壁纸 (`local/wallpapers.ts`, #57): 宿主窗口算一块屏, 屏名是宿主 shell 的 `outputs()` (acdev 的 `host`, 也是 `acde:display` 唯一的 `displays[].id` 和
+      `primaryOutput`). `backend.openWallpaper/closeWallpaper/pauseWallpaper/setWallImage` 的形状、校验和事件同 acdes (`docs/agents/manager/system.md`「壁纸」):
+      - 壁纸页是能力为空的后台窗口 `backend:wallpaper-<屏名>`: 资源只有 `/` 指向 `dir` (借了 `media` 时另有 `/media/`), 存储只在内存, `tier.shell` 为空,
+        欢迎消息带 `port: {data}`, 连后台的角色是 `window` (`peer` 是 `{kind: 'window', id, instance, pid}`). 除 `window.ready`、`page.shown`、
+        `window.setTitle` 外的调用一律 403. 它的 seat 申请 `{background: true}`: 宿主窗口把它铺满整屏放在桌面页下面, 不进窗口表、不拿焦点、不接指针,
+        桌面也收不到它的 `windowopen`.
+      - `window.ready` 时给后台发 `{type: 'wallpaper', output, state: 'shown'}`; 换页先发 `gone`/`replaced`, `closeWallpaper` 和页面自己结束发
+        `gone`/`closed`. 暂停按屏记下, 页面就绪后才推 `visibility`, 换页照旧, `closeWallpaper` 时清掉. 后台断开时壁纸页不关, 会话结束时关.
+      - `media` 只借给 `dir` 在桌面包里的页面 (本地会话里桌面包就是系统包), 按真实路径核对: 家目录之内 (不是家目录本身, 不经隐藏文件夹) 或
+        `/usr/share`、`/usr/lib` 之内, 否则 403; 不存在 400; 借文件时借它所在的文件夹.
+      - `setWallImage` 在 `acde-ink` 线程上解 png / jpeg 算明暗 (`sys.imageInks`, `src/host/ink.rs`, 算法同 acdes 的 `server/ink.rs`), 回
+      `{tone, areas}`; 整张图的明暗按屏记进同一个 `acde-local/appearance.json` 的 `wallTones`, 经外观来源推给每个页面 (页面据此选字色).
+      - `setWallpaperWindow` 回 503: 宿主窗口不能把别的程序的窗口当壁纸.
     - 连接: 有角色的服务的 `ctx.backend.connect()` 经 `LocalLink.connectBackend`; 后台没登记时 503 `service_not_running`, 清单没有 `program` 时 501.
       给得出时先推给后台 `{type: 'event', event: {type: 'connection', role, peer, conn}}` (`peer` 同 acdes: `{kind: 'service', desktop, package, name, pid}`,
       角色只取清单给这个服务的), 再把连接交给服务; 后台先发来的字节攒到服务 `onData` 时一次交出. 服务结束时它的连接一并关掉 (给后台发 `end`).

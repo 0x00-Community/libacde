@@ -18,7 +18,11 @@ bindNatives({
   sys: {
     platform: 'darwin', argv: [], pid: 4242, env: () => env, stderr: () => {}, homedir: () => '/home/dev', mkdir: (path: string) => void made.push(path), chmod: () => {},
     realpath: (path: string) => path.replace(/\/link$/, '/real'),
-    stat: () => null,
+    stat: (path: string) => {
+      if (path === '/work/desk/dist/wall') return { isFile: false, isDirectory: true, isSymbolicLink: false, size: 0, mtimeMs: 1, mode: 0o755 }
+      if (path === '/work/desk/dist/wall/index.html') return { isFile: true, isDirectory: false, isSymbolicLink: false, size: 1, mtimeMs: 1, mode: 0o644 }
+      return null
+    },
     lendPaths: (app: string, paths: readonly string[]) => paths.map((path) => ({ name: `${app}:${path}`, label: path.split('/').at(-1)!, kind: path.startsWith('/dirs/') ? 'directory' : 'file', writable: true })),
   },
 } as never)
@@ -96,6 +100,7 @@ class FakeShell {
   readonly responses: [number, boolean, string][] = []
   readonly released: number[] = []
   readonly focused: number[] = []
+  readonly granted: GrantOptions[] = []
   #wake: (() => void) | null = null
   #next = 1 << 20
   rows: { id: number; window: number; focus: boolean }[] = []
@@ -107,6 +112,7 @@ class FakeShell {
         this.#wake = callback
       },
       grant: (options: GrantOptions): Grant => {
+        this.granted.push(options)
         const window = options.desktop ? 1 : this.#next++
         this.rows.push({ id: window, window, focus: false })
         return { window, token: BigInt(window) }
@@ -120,6 +126,7 @@ class FakeShell {
       devRespond: (id: number, ok: boolean, payload: string) => void this.responses.push([id, ok, payload]),
       screenshot: () => Promise.resolve({ width: 10, height: 10 }),
       close: () => {},
+      outputs: () => ['host'],
     } as unknown as LauncherShell
   }
 
@@ -711,6 +718,44 @@ describe('the desktop backend in the local session (#59)', () => {
     assert.deepEqual(deskHeard, [{ dark: true, accent: '#ff6f59', glass: 1 }])
     assert.deepEqual(appHeard, deskHeard)
     assert.equal(JSON.parse(kept.text!).scheme, 'dark')
+    local.end(0)
+  })
+
+  test('backend.openWallpaper (#57) seats a page with no capabilities under the desktop; it is shown when ready, pauses and closes', async () => {
+    const lines: ((line: string) => void)[] = []
+    const written: string[] = []
+    const processes = {
+      spawn: (_argv: readonly string[], _env: unknown, _cwd: string, _exit: unknown, line: (l: string) => void) => (lines.push(line), 79),
+      write: (_pid: number, line: string) => written.push(line) > 0,
+      stop: () => {},
+    }
+    const { desktop, launchers, local, fake } = await started(tree, { desktopBackend: { processes, bun: () => '/bin/bun', env: { HOME: '/home/dev', XDG_RUNTIME_DIR: '/run/user/501' } } })
+    const frames = () => written.splice(0).map((l) => JSON.parse(l) as Record<string, unknown>)
+    const say = (id: number, method: string, args: unknown) => lines[0]!(JSON.stringify({ type: 'call', id, service: 'backend', method, args: [args] }))
+    say(1, 'serve', { roles: ['desktop'] })
+    desktop.link.pump()
+    frames()
+    say(2, 'openWallpaper', { output: 'host', dir: '/work/desk/dist/wall', entry: 'index.html', data: { tone: 'me' } })
+    say(3, 'openWallpaper', { output: 'HDMI-A-1', dir: '/work/desk/dist/wall', entry: 'index.html' })
+    assert.deepEqual(frames().map((f) => [f['id'], (f['error'] as Record<string, unknown> | undefined)?.['status'] ?? f['ok']]), [[2, null], [3, 404]])
+    const wall = launchers.at(-1)!
+    const welcome = wall.link.welcome
+    assert.deepEqual([welcome.app!.id, welcome.level, welcome.tier.shell, welcome.port], ['backend:wallpaper-host', 'third-party', [], { data: { tone: 'me' } }])
+    assert.deepEqual(welcome.resources, [{ prefix: '/', dirs: ['/work/desk/dist/wall/'] }])
+    assert.deepEqual([welcome.grants.network, welcome.grants.fs, (welcome.grants as unknown as { display: boolean }).display], [false, null, false])
+    assert.deepEqual(wall.seat.grant!(), { background: true })
+    assert.ok(fake.granted.some((g) => g.background === true), 'the host window puts it under the desktop')
+    assert.deepEqual(desktop.link.pump().filter((e) => e.type === 'windowopen'), [], 'the desktop is not told about it')
+    await assert.rejects(wall.link.call('fs', 'list', []), { status: 403 } as never)
+    await wall.link.call('window', 'ready', [])
+    assert.deepEqual(frames().map((f) => f['event']), [{ type: 'wallpaper', output: 'host', state: 'shown' }])
+    await wall.link.connectBackend!()
+    assert.deepEqual((frames()[0]!['event'] as Record<string, unknown>)['peer'], { kind: 'window', id: 'wallpaper-host', instance: 1, pid: 4242 })
+    say(4, 'pauseWallpaper', { output: 'host', paused: true })
+    assert.deepEqual(wall.link.pump().filter((e) => e.type === 'visibility'), [{ type: 'visibility', visible: false }])
+    say(5, 'closeWallpaper', { output: 'host' })
+    await tick()
+    assert.deepEqual(frames().map((f) => f['event'] ?? f['ok']).filter(Boolean), [{ type: 'wallpaper', output: 'host', state: 'gone', reason: 'closed' }])
     local.end(0)
   })
 })

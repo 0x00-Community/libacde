@@ -75,7 +75,7 @@ describe('backend.setAppearance in the local session (#57): the same keys and re
     appearance.set({ scheme: 'dark' })
     assert.deepEqual(desk.heard, [{ dark: true, accent: '#3366ff', glass: 1 }])
     assert.deepEqual(app.heard, desk.heard)
-    assert.deepEqual(JSON.parse(kept.text!), { scheme: 'dark', accent: '#3366ff', contrast: null, reducedMotion: null, glass: 'medium', reducedTransparency: false })
+    assert.deepEqual(JSON.parse(kept.text!), { scheme: 'dark', accent: '#3366ff', contrast: null, reducedMotion: null, glass: 'medium', reducedTransparency: false, wallTones: {} })
     appearance.forget(2)
     appearance.set({ scheme: 'light' })
     assert.deepEqual(desk.heard.at(-1), { dark: false })
@@ -109,6 +109,22 @@ describe('backend.setAppearance in the local session (#57): the same keys and re
     ])
     assert.deepEqual(app.heard, desk.heard)
     await tick()
+  })
+})
+
+describe('wall tones on the host (#57): what setWallImage read of the wallpaper, kept, reaching every page', () => {
+  test('the session\'s own tone of a screen wins over the host\'s, is kept, and the primary screen is the host window', async () => {
+    const { kept, store: saved } = store()
+    const host = new FakePortal({ dark: false, accent: null, glass: 0, reducedTransparency: false, reducedMotion: false })
+    const appearance = new SessionAppearance(saved, host, () => {}, () => 'host')
+    const desk = await opened(appearance, 1)
+    assert.deepEqual([desk.now.wallTones, desk.now.primaryOutput], [{ 'eDP-1': 'dark' }, 'host'])
+    appearance.wallTone('host', 'light')
+    appearance.wallTone('host', 'light')
+    assert.deepEqual(desk.heard, [{ wallTones: { 'eDP-1': 'dark', host: 'light' } }])
+    assert.deepEqual(JSON.parse(kept.text!).wallTones, { host: 'light' })
+    const again = await opened(new SessionAppearance(store(kept.text).store, undefined, () => {}, () => 'host'), 1)
+    assert.deepEqual(again.now.wallTones, { host: 'light' }, 'read back at the next start')
   })
 })
 

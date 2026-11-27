@@ -98,18 +98,27 @@ export function mergedAppearance(now: Chosen, given: unknown): Chosen {
   }
 }
 
-function savedOf(text: string | null): Chosen {
-  if (text === null) return NONE
+const TONES: readonly unknown[] = ['light', 'dark', null]
+
+interface Saved {
+  readonly chosen: Chosen
+  readonly tones: Readonly<Record<string, WallTone>>
+}
+
+function savedOf(text: string | null): Saved {
+  if (text === null) return { chosen: NONE, tones: {} }
   try {
-    const saved = JSON.parse(text) as Record<string, unknown>
-    return mergedAppearance(NONE, { ...saved, glass: typeof saved['glass'] === 'string' ? saved['glass'] : null })
+    const { wallTones, ...saved } = JSON.parse(text) as Record<string, unknown>
+    const tones = Object.entries(typeof wallTones === 'object' && wallTones !== null ? wallTones : {}).filter(([, tone]) => TONES.includes(tone))
+    const chosen = mergedAppearance(NONE, { ...saved, glass: typeof saved['glass'] === 'string' ? saved['glass'] : null })
+    return { chosen, tones: Object.fromEntries(tones) as Record<string, WallTone> }
   } catch {
-    return NONE
+    return { chosen: NONE, tones: {} }
   }
 }
 
-function jsonOf(chosen: Chosen): string {
-  return JSON.stringify({ ...chosen, glass: chosen.glass === null ? null : GLASS[chosen.glass] })
+function jsonOf(chosen: Chosen, wallTones: Readonly<Record<string, WallTone>>): string {
+  return JSON.stringify({ ...chosen, glass: chosen.glass === null ? null : GLASS[chosen.glass], wallTones })
 }
 
 export function checkThemes(given: unknown): null {
@@ -147,12 +156,20 @@ export function checkLockLook(given: unknown): null {
 
 export class SessionAppearance {
   #chosen: Chosen
+  #tones: Readonly<Record<string, WallTone>>
   #system: System = {}
   #opened: Promise<Opened | null> | null = null
   readonly #watchers = new Map<number, Watcher>()
 
-  constructor(readonly store: AppearanceStore | null, readonly native: AppearancePortal | undefined, readonly log: (line: string) => void) {
-    this.#chosen = savedOf(store?.read() ?? null)
+  constructor(
+    readonly store: AppearanceStore | null,
+    readonly native: AppearancePortal | undefined,
+    readonly log: (line: string) => void,
+    readonly primary: () => string | null = () => null,
+  ) {
+    const saved = savedOf(store?.read() ?? null)
+    this.#chosen = saved.chosen
+    this.#tones = saved.tones
   }
 
   get chosen(): Chosen {
@@ -164,13 +181,28 @@ export class SessionAppearance {
     if (JSON.stringify(next) === JSON.stringify(this.#chosen)) return null
     const before = this.#effective()
     this.#chosen = next
+    this.#keep()
+    this.#tell(before, {})
+    return null
+  }
+
+  wallTone(output: string, tone: WallTone): void {
+    if (Object.hasOwn(this.#tones, output) && this.#tones[output] === tone) return
+    this.#tones = { ...this.#tones, [output]: tone }
+    this.#keep()
+    this.#tell(this.#effective(), { wallTones: this.#walls().wallTones })
+  }
+
+  #keep(): void {
     try {
-      this.store?.write(jsonOf(next))
+      this.store?.write(jsonOf(this.#chosen, this.#tones))
     } catch (error) {
       this.log(`appearance: could not keep it: ${(error as Error).message}`)
     }
-    this.#tell(before, {})
-    return null
+  }
+
+  #walls(): { wallTones: Record<string, WallTone>; primaryOutput: string | null } {
+    return { wallTones: { ...(this.#system.wallTones ?? {}), ...this.#tones }, primaryOutput: this.primary() ?? this.#system.primaryOutput ?? null }
   }
 
   portalFor(owner: number): AppearancePortal {
@@ -180,7 +212,7 @@ export class SessionAppearance {
         return {
           dark: async () => this.#effective().dark,
           accent: async () => this.#effective().accent,
-          walls: async () => ({ wallTones: { ...(this.#system.wallTones ?? {}) }, primaryOutput: this.#system.primaryOutput ?? null }),
+          walls: async () => this.#walls(),
           glass: async () => {
             const { glass, reducedTransparency, reducedMotion } = this.#effective()
             return { glass, reducedTransparency, reducedMotion }
@@ -223,8 +255,8 @@ export class SessionAppearance {
     const defined = Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)) as System
     this.#system = { ...this.#system, ...defined }
     const walls: AppearanceChange = {
-      ...(change.wallTones !== undefined && { wallTones: change.wallTones }),
-      ...(change.primaryOutput !== undefined && { primaryOutput: change.primaryOutput }),
+      ...(change.wallTones !== undefined && { wallTones: this.#walls().wallTones }),
+      ...(change.primaryOutput !== undefined && { primaryOutput: this.#walls().primaryOutput }),
     }
     this.#tell(before, walls)
   }

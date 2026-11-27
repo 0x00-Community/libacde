@@ -25,7 +25,9 @@ import { BackendPlace } from '../backend/backend'
 import { refusal, unsupported } from './link'
 
 /** what a desktop's backend is told about the one that asks for a connection (acdes: `peer` of the connection event) */
-export type BackendPeer = { readonly kind: 'service'; readonly desktop: string; readonly package: string; readonly name: string; readonly pid: number }
+export type BackendPeer =
+  | { readonly kind: 'service'; readonly desktop: string; readonly package: string; readonly name: string; readonly pid: number }
+  | { readonly kind: 'window'; readonly id: string; readonly instance: number; readonly pid: number }
 
 /** starts and stops the backend process; the default runs it through the runtime's `sys().spawn` */
 export interface BackendProcesses {
@@ -246,6 +248,10 @@ export class DesktopBackend {
     return Promise.resolve(connection)
   }
 
+  tell(event: Record<string, unknown> & { readonly type: string }): void {
+    if (this.#up) this.#send({ type: 'event', event })
+  }
+
   /** a service ended: its connections end with it, as its socket would close */
   forget(owner: number): void {
     for (const connection of [...this.#connections.values()]) if (connection.peer === owner) connection.close()
@@ -410,15 +416,23 @@ export class DesktopBackend {
     const service = String(frame['service'] ?? '')
     const method = String(frame['method'] ?? '')
     const args = Array.isArray(frame['args']) ? frame['args'] : []
-    let answer: Frame
-    try {
-      answer = { type: 'answer', id, ok: this.#answer(service, method, args) ?? null }
-    } catch (error) {
+    const failed = (error: unknown): Frame => {
       const e = error as { status?: unknown; code?: unknown; message?: unknown }
       const status = typeof e.status === 'number' ? e.status : 500
-      answer = { type: 'answer', id, error: { status, code: typeof e.code === 'string' ? e.code : 'internal', message: String(e.message ?? error) } }
+      return { type: 'answer', id, error: { status, code: typeof e.code === 'string' ? e.code : 'internal', message: String(e.message ?? error) } }
     }
-    this.#send(answer)
+    let result: unknown
+    try {
+      result = this.#answer(service, method, args)
+    } catch (error) {
+      this.#send(failed(error))
+      return
+    }
+    if (result instanceof Promise) {
+      result.then((ok: unknown) => this.#send({ type: 'answer', id, ok: ok ?? null }), (error: unknown) => this.#send(failed(error)))
+      return
+    }
+    this.#send({ type: 'answer', id, ok: result ?? null })
   }
 
   #answer(service: string, method: string, args: readonly unknown[]): unknown {

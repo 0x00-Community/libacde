@@ -15,6 +15,9 @@ import { sys } from '../../../page/src/sys/natives'
 import { DesktopBackend, type DesktopBackendOptions } from './backend'
 import { SessionAppearance, checkLockLook, checkThemes, type AppearanceStore } from './appearance'
 import type { AppearancePortal } from '../app/appearance'
+import { LocalWallpapers, type WallpaperAsk, type WallpaperPage } from './wallpapers'
+import { stat } from '../../../page/src/sys/fs'
+import { homedir } from '../../../page/src/sys/os'
 
 export interface SeatedPage {
   readonly window: number
@@ -95,6 +98,8 @@ export class LocalSession implements PeerSide {
   readonly #grants = new LocalGrants(() => this.#registry, this.#services, () => this.#backend.up)
   readonly #backend: DesktopBackend
   readonly #appearance: SessionAppearance
+  readonly #wallpapers: LocalWallpapers
+  readonly #wallpaperPeers = new Map<number, () => void>()
   #generation = 0
   readonly #instances = new Map<string, number>()
   #desktop: Running | null = null
@@ -125,7 +130,37 @@ export class LocalSession implements PeerSide {
   constructor(readonly host: LocalHost) {
     this.#registry = host.registry
     const log = (line: string) => void process.stderr.write(`acdev: ${line}\n`)
-    this.#appearance = new SessionAppearance(host.appearanceStore ?? null, host.nativeAppearance, log)
+    this.#appearance = new SessionAppearance(host.appearanceStore ?? null, host.nativeAppearance, log, () => host.shell.outputs?.()[0] ?? null)
+    this.#wallpapers = new LocalWallpapers({
+      outputs: () => host.shell.outputs?.() ?? [],
+      files: {
+        realpath: (path) => {
+          try {
+            return sys().realpath(path)
+          } catch {
+            return null
+          }
+        },
+        isDirectory: (path) => stat(path)?.isDirectory === true,
+        isFile: (path) => stat(path)?.isFile === true,
+      },
+      home: process.env['HOME'] || homedir(),
+      trusted: () => {
+        const dir = this.#registry.desktop.package.dir
+        try {
+          return [sys().realpath(dir)]
+        } catch {
+          return [dir]
+        }
+      },
+      start: (ask, ready, ended) => this.#startWallpaper(ask, ready, ended),
+      inks: (path, areas) => {
+        const read = sys().imageInks
+        return read ? read(path, areas) : Promise.reject(refusal(501, 'unsupported', 'backend.setWallImage: this runtime cannot read pictures'))
+      },
+      toned: (output, tone) => this.#appearance.wallTone(output, tone),
+      tell: (event) => this.#backend.tell(event),
+    })
     this.#backend = new DesktopBackend({
       target: () => ({ dir: this.#registry.desktop.package.dir, program: this.#registry.desktop.desktop.backend?.program ?? null }),
       changed: (up) => this.#tellBackend(up),
@@ -134,6 +169,11 @@ export class LocalSession implements PeerSide {
         ['backend.setAppearance', (args) => this.#appearance.set(args[0])],
         ['backend.setThemes', (args) => checkThemes(args[0])],
         ['backend.setLockLook', (args) => checkLockLook(args[0])],
+        ['backend.openWallpaper', (args) => this.#wallpapers.open(args[0])],
+        ['backend.closeWallpaper', (args) => this.#wallpapers.close(args[0])],
+        ['backend.pauseWallpaper', (args) => this.#wallpapers.pause(args[0])],
+        ['backend.setWallpaperWindow', (args) => this.#wallpapers.window(args[0])],
+        ['backend.setWallImage', (args) => this.#wallpapers.image(args[0])],
       ]),
       ...host.desktopBackend,
     })
@@ -220,6 +260,7 @@ export class LocalSession implements PeerSide {
 
   async #shutdown(): Promise<void> {
     this.#ending = true
+    this.#wallpapers.closeAll()
     await Promise.allSettled(this.#apps().map((r) => r.launcher.close(true)))
     for (const { link } of this.#services.running.values()) link.close()
     this.#desktop?.link.close()
@@ -438,6 +479,8 @@ export class LocalSession implements PeerSide {
 
   call(peer: Peer, service: string, method: string, args: readonly unknown[]): Promise<unknown> {
     try {
+      const wallpaper = this.#wallpaperPeers.get(peer.id)
+      if (wallpaper) return Promise.resolve(this.#answerWallpaper(wallpaper, service, method))
       if (peer.kind === 'service') {
         this.#grants.serviceMay(peer, service, method)
         return Promise.resolve(this.#answer(peer, service, method, args))
@@ -446,6 +489,53 @@ export class LocalSession implements PeerSide {
       return Promise.resolve(this.#answer(peer, service, method, args))
     } catch (error) {
       return Promise.reject(error as Error)
+    }
+  }
+
+  #answerWallpaper(ready: () => void, service: string, method: string): null {
+    const call = `${service}.${method}`
+    if (call === 'window.ready') ready()
+    if (call === 'window.ready' || call === 'page.shown' || call === 'window.setTitle') return null
+    throw forbidden(`${call}: a wallpaper page has no acde: modules`)
+  }
+
+  #startWallpaper(ask: WallpaperAsk, ready: () => void, ended: () => void): WallpaperPage {
+    const name = `backend:${ask.id}`
+    const instance = (this.#instances.get(name) ?? 0) + 1
+    this.#instances.set(name, instance)
+    const peer = this.#peer('app', name, null, instance)
+    const welcome = this.#grants.wallpaperWelcome(ask, instance)
+    const window = { kind: 'window' as const, id: ask.id, instance, pid: process.pid }
+    const link = new LocalLink(welcome, peer, this, () => this.#backend.connect('window', window, peer.id))
+    const view = this.hub.view()
+    const seat: Seat = {
+      shell: view.shell, devtools: this.#devtools(peer), grant: () => ({ background: true }), windows: this.windows,
+      appearance: this.#appearance.portalFor(peer.id), fresh: () => null,
+    }
+    const launcher = this.host.launcher(sessionOf(welcome, 'app'), link, seat)
+    this.#wallpaperPeers.set(peer.id, ready)
+    const gone = () => {
+      if (!this.#wallpaperPeers.delete(peer.id)) return
+      this.#appearance.forget(peer.id)
+      this.#backend.forget(peer.id)
+      link.close()
+      view.releaseAll()
+      if (this.#targets.delete(peer.id)) this.host.devtools?.targets([...this.#targets.values()].flat())
+      ended()
+    }
+    try {
+      launcher.start()
+    } catch (error) {
+      gone()
+      throw refusal(503, 'unavailable', `${ask.id}: ${(error as Error).message}`)
+    }
+    void launcher.run().then(gone, (error: Error) => {
+      process.stderr.write(`acdev: ${ask.id}: ${error.message}\n`)
+      gone()
+    })
+    return {
+      close: () => void launcher.close(true).finally(gone),
+      visible: (on) => link.push({ type: 'visibility', visible: on }),
     }
   }
 

@@ -270,6 +270,8 @@ acdes 一列按 acdes 的代码核对过; 宿主窗口一列取自 `docs/agents/
 | 能力 | acdes 会话 | acdev 宿主窗口 |
 | --- | --- | --- |
 | 虚拟桌面 (`addDesk` …)、`setWallpaper` | 有 | 没有 (模拟: `hide` / `show`) |
+| 后台给的网页壁纸 (`backend.openWallpaper` …) | 每块屏一页, 在合成器的壁纸层 | 有: 宿主窗口算一块屏 (`host`), 壁纸页铺满放在桌面页下面 (本地会话, 见 layout.md) |
+| `acde:display` | 合成器的各块屏 | 一块: 宿主窗口 (`id` 为 `host`, 尺寸、缩放、工作区随窗口变; `configure` 拒绝, 没有背光与夜间模式) |
 | `place` | 有 (只挪 `normal` 的窗口) | 有 |
 | `kill` | 结束窗口的进程 | 同 `close` |
 | `animate` | 立即完成, 不动 | 合成器逐帧插值 |

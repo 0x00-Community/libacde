@@ -6,6 +6,7 @@ import { mkdirSync } from '../../../page/src/sys/fs'
 import { process } from '../../../page/src/sys/process'
 import { badRequest, forbidden, unsupported, type Peer } from './link'
 import type { LocalApp, LocalRegistry, LocalService } from './registry'
+import type { WallpaperAsk } from './wallpapers'
 import { RESERVED, SYSTEM_CAPABILITIES, type LocalServices } from './services'
 
 const PRIVILEGED = ['terminal', 'system', 'bluetooth', 'devices', 'power', 'input', 'display', 'office'] as const
@@ -65,6 +66,23 @@ export class LocalGrants {
       services: this.#services.shapes('app', app),
     }
     return shell.includes('session') ? { ...welcome, session: { own: true } } : welcome
+  }
+
+  wallpaperWelcome(ask: WallpaperAsk, instance: number): Welcome {
+    const raw = Manifest.app({ id: ask.id, label: ask.id, icon: 'preferences-desktop-wallpaper', entry: `/${ask.entry}` })
+    if (typeof raw === 'string') throw badRequest(`backend.openWallpaper: ${raw}`)
+    const app = { ...raw, id: `backend:${ask.id}`, capabilities: {} } as Welcome['app'] & object
+    const resources = [{ prefix: '/', dirs: [join(ask.dir, '/')] }, ...(ask.media ? [{ prefix: '/media/', dirs: [join(ask.media, '/')] }] : [])]
+    const nothing = Object.fromEntries(PRIVILEGED.map((capability) => [capability, false]))
+    const grants = {
+      app: app.id, fs: null, network: false, audio: false, processes: null, ...nothing, camera: false, microphone: false,
+      storage: { key: `backend-${ask.id}`, dir: '', legacy: null },
+    }
+    return {
+      api: API_LEVEL, kind: 'app', level: 'third-party', dir: ask.dir, app, resources,
+      tier: { level: API_LEVEL, system: false, shell: [], refused: {} } as unknown as Welcome['tier'],
+      grants: grants as unknown as Welcome['grants'], request: null, instance, services: {}, port: { data: ask.data },
+    }
   }
 
   serviceWelcome(spec: LocalService): Welcome {
