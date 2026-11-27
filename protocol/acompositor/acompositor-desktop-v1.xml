@@ -11,7 +11,7 @@
     background use wlr-layer-shell.
   </description>
 
-  <interface name="acompositor_desktop_v1" version="21">
+  <interface name="acompositor_desktop_v1" version="22">
     <description summary="the desktop's handle on acompositor">
       On bind acompositor sends a window event for every toplevel already shown, then
       work_area, then done. Later windows come as they are shown. From version 2 the
@@ -44,7 +44,9 @@
       dev-level client also hears window state changes, configures and their acks, keep-on-top
       changes and activations, each with who asked for it and whether acompositor took it.
       From version 21 the desktop sets which touchpad gestures acompositor keeps for itself
-      (set_touchpad_gestures) and hears them as they happen (gesture).
+      (set_touchpad_gestures) and hears them as they happen (gesture). From version 22 swiping
+      left or right is two gestures: between the full-screen windows of the current desktop
+      (fullscreens, set by set_touchpad_fullscreens) and between desktops (desktops).
     </description>
 
     <enum name="error">
@@ -249,13 +251,25 @@
         go to the app under the pointer (zwp_pointer_gestures_v1). By default secondary_click is two_fingers, flags are zoom,
         smart_zoom, rotate, launcher, show_desktop and notifications, desktops and overview are
         three and app_windows is 0. Three-finger drag takes three-finger swipes away from
-        both the desktop and the apps.
+        both the desktop and the apps. It leaves the fullscreens setting as it is.
       </description>
       <arg name="secondary_click" type="uint" enum="secondary_click"/>
       <arg name="flags" type="uint" enum="gesture_flag"/>
       <arg name="desktops" type="uint" enum="fingers"/>
       <arg name="overview" type="uint" enum="fingers"/>
       <arg name="app_windows" type="uint" enum="fingers"/>
+    </request>
+
+    <request name="set_touchpad_fullscreens" since="22">
+      <description summary="with how many fingers a swipe sideways goes between full-screen windows">
+        A swipe left or right with these fingers is the desktop's fullscreens gesture: between
+        the full-screen windows of the current desktop. It comes before desktops: fingers both
+        name are fullscreens. Three by default, so a desktop that switches desktops with four
+        fingers sets desktops to four. The gesture exists only while a desktop bound at version
+        22 or later is there; with none, swipes sideways are desktops as before, and fullscreens
+        is sent only to version 22 and later.
+      </description>
+      <arg name="fingers" type="uint" enum="fingers"/>
     </request>
 
     <enum name="gesture_action" since="21">
@@ -265,6 +279,7 @@
       <entry name="launcher" value="3" summary="the thumb and three fingers pinching together"/>
       <entry name="show_desktop" value="4" summary="the thumb and three fingers spreading apart"/>
       <entry name="notifications" value="5" summary="two fingers swiping in from the right edge"/>
+      <entry name="fullscreens" value="6" summary="fingers swiping left or right: to the next or previous full-screen window of the current desktop" since="22"/>
     </enum>
 
     <enum name="gesture_phase" since="21">
