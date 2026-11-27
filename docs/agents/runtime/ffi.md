@@ -5,6 +5,10 @@
 - 入口: `acde_start(script, argc, argv, platform)` (script 为 NULL 即 Broker; argv 是 script 之后的参数) / `acde_common(argc, argv, platform, &code)`
   (argv 是整条命令行, 返回是否处理了) / `acde_version(program)` (用 `acde_string_free` 释放) / `acde_api_level()` / `acde_exit(code)`.
   `platform` 为 NULL 即 `Headless`.
+- `acde_exit(code)` 同 `acde::exit`: 停掉子进程、挂断终端、存储和日志写盘、写出标准输出, 然后在 Unix 上用 `_exit` 结束, 不跑 C 的 atexit
+  (Windows 照旧 `std::process::exit`). 原因: Mesa 的 libEGL 在 atexit 里释放所有 EGLDisplay (`_eglFiniDisplay`), 这时前端别的线程 (如 acdes 的光栅线程)
+  可能还在用 wgpu 的 GL 设备, 之后的 `eglMakeCurrent` 回 `BadDisplay`, wgpu-hal 在那里 `unwrap` 而 panic. 要在退出时做的事都写进 `acde::exit`, 不靠 atexit
+  和析构.
 - `AcdePlatform`: `ctx` + 回调表 (`claim` / `content_type` / `choose_folder` / `open_files` / `save_file` / `release`); 表按值拷进去, `ctx` 归 libacde,
   最后一个引用没了时调 `release(ctx)`; 回调可能在任意线程上来. 没给的回调走 Rust 的缺省 (claim 拒绝, 文件选择器走 portal, 内容类型无).
   选择器返回 `AcdeChoice` (CHOSEN / CANCELLED / FAILED), 路径或错误用 `acde_strings_push` 写进给的 `AcdeStrings`.

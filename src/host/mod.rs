@@ -91,5 +91,17 @@ pub fn exit(code: i32) -> ! {
     crate::terminal::close_all();
     crate::storage::flush_all();
     crate::log::flush();
-    std::process::exit(code);
+    leave(code)
+}
+
+#[cfg(unix)]
+fn leave(code: i32) -> ! {
+    use std::io::Write;
+    _ = std::io::stdout().flush();
+    unsafe { libc::_exit(code) }
+}
+
+#[cfg(not(unix))]
+fn leave(code: i32) -> ! {
+    std::process::exit(code)
 }
