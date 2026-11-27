@@ -5,15 +5,18 @@ import type { Rpc } from '../src/rpc.ts'
 
 type Call = readonly [string, ...unknown[]]
 
+type Edges = { left: number; top: number; right: number; bottom: number; width: number; height: number }
+
 function harness(opacity = '1', anchors = false, popped: boolean | undefined = undefined) {
   const calls: Call[] = []
+  const nodes = new Map<number, { layoutBox: () => Edges }>()
   const listeners = new Map<string, (event: { target: unknown }) => void>()
   let answer: { resolve: (value: unknown) => void; reject: (error: Error) => void } | null = null
   const style = { pointerEvents: 'auto', visibility: 'visible', opacity }
   const element = {
     isConnected: true,
     parentElement: null,
-    getBoundingClientRect: () => ({ left: 10, top: 20, right: 110, bottom: 70, width: 100, height: 50 }),
+    layoutBox: () => ({ left: 10, top: 20, right: 110, bottom: 70, width: 100, height: 50 }),
     addEventListener: (type: string, fn: (event: { target: unknown }) => void) => listeners.set(type, fn),
     removeEventListener: (type: string) => listeners.delete(type),
   }
@@ -32,7 +35,11 @@ function harness(opacity = '1', anchors = false, popped: boolean | undefined = u
       requestAnimationFrame: () => 0,
       getComputedStyle: () => style,
     },
-    idOf: (node: { panelId?: number }) => node.panelId ?? 7,
+    idOf: (node: { panelId?: number; layoutBox: () => Edges }) => {
+      const id = node.panelId ?? 7
+      nodes.set(id, node)
+      return id
+    },
   }
   const rpc = {
     call: (service: string, method: string, args: unknown[]) => {
@@ -53,7 +60,13 @@ function harness(opacity = '1', anchors = false, popped: boolean | undefined = u
     closePanel: (...args: unknown[]) => calls.push(['closePanel', ...args]),
     reservePanel: (...args: unknown[]) => calls.push(['reservePanel', ...args]),
   }
-  const dom = { setPanel: (...args: number[]) => calls.push(['setPanel', ...args]) }
+  const dom = {
+    setPanel: (...args: number[]) => calls.push(['setPanel', ...args]),
+    layoutRect: (id: number) => {
+      const box = nodes.get(id)?.layoutBox()
+      return box ? Float64Array.of(box.left, box.top, box.width, box.height) : new Float64Array(4)
+    },
+  }
   const pinned = new Pinned(rpc, surface as never, dom, page as never, anchors)
   return { calls, listeners, style, element, pinned, page, answer: () => answer! }
 }
@@ -70,6 +83,17 @@ test('once the panel opens it is placed with the input box of the element', asyn
   answer().resolve({ window: 1048577, token: 5n })
   await Promise.resolve()
   assert.deepEqual(calls.find((c) => c[0] === 'openPanel'), ['openPanel', 7, 5n, 10, 20, 100, 50, false, false, false, 0, 1])
+  assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 100, 50])
+})
+
+test('a transform animating the element keeps the panel at its layout box', async () => {
+  const { calls, element, pinned, answer } = harness()
+  const shrunk = { left: 60, top: 45, right: 60, bottom: 45, width: 0, height: 0 }
+  Object.assign(element, { getBoundingClientRect: () => shrunk })
+  pinned.pin(element as unknown as Element)
+  answer().resolve({ window: 1048577, token: 5n })
+  await Promise.resolve()
+  pinned.update()
   assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 100, 50])
 })
 
@@ -142,7 +166,7 @@ test('after the viewport shrinks, an extent drawn before it is dropped and the p
   assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1)?.slice(0, 6), ['placePanel', 7, 0, 0, 700, 90])
   page.window.innerWidth = 533
   page.window.devicePixelRatio = 1.5
-  element.getBoundingClientRect = () => ({ left: 200, top: 20, right: 300, bottom: 70, width: 100, height: 50 })
+  element.layoutBox = () => ({ left: 200, top: 20, right: 300, bottom: 70, width: 100, height: 50 })
   handle.update()
   assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 200, 20, 100, 50, 0, 0, 100, 50])
 })
@@ -266,7 +290,7 @@ test('a panel reserving the bottom edge stays symmetric about the middle when it
   const { calls, element, pinned, answer, page } = harness()
   page.window.innerWidth = 1280
   page.window.innerHeight = 800
-  element.getBoundingClientRect = () => ({ left: 319, top: 708, right: 961, bottom: 784, width: 642, height: 76 })
+  element.layoutBox = () => ({ left: 319, top: 708, right: 961, bottom: 784, width: 642, height: 76 })
   pinned.pin(element as unknown as Element, { margin: 16, reserve: { edge: 'bottom', thickness: 92 } })
   answer().resolve({ window: 1048577, token: 5n })
   await Promise.resolve()
@@ -280,7 +304,7 @@ test('a panel reserving the bottom edge stays symmetric about the middle when it
 
 test('a panel reserving the left edge stays symmetric about the middle along it; a free panel stays where it draws', async () => {
   const side = harness()
-  side.element.getBoundingClientRect = () => ({ left: 0, top: 100, right: 60, bottom: 300, width: 60, height: 200 })
+  side.element.layoutBox = () => ({ left: 0, top: 100, right: 60, bottom: 300, width: 60, height: 200 })
   side.pinned.pin(side.element as unknown as Element, { reserve: { edge: 'left' } })
   side.answer().resolve({ window: 1048577, token: 5n })
   await Promise.resolve()

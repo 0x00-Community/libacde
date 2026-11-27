@@ -123,6 +123,10 @@ impl Dom {
         })
     }
 
+    pub fn layout_rect(&self, id: u32) -> Result<Quad> {
+        self.on(id, |e, n| e.resolved().get_client_bounding_rect(n).map_or([0.0; 4], |r| quad(r.into())))
+    }
+
     pub fn svg_bbox(&self, id: u32) -> Result<Option<Quad>> {
         self.on(id, |e, n| {
             e.resolved();

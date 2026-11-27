@@ -52,6 +52,9 @@ export class MockDom extends MockTree implements DomNative {
     const b = this._box(id)
     return b ? Float64Array.of(b.x, b.y, b.width, b.height) : new Float64Array(4)
   }
+  layoutRect(id: number): Float64Array {
+    return this.rect(id)
+  }
   svgBBox(_id: number): Float64Array | null {
     return null
   }

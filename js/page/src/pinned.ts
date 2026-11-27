@@ -8,6 +8,7 @@ type PanelSurface = Pick<NativeSurface, 'openPanel' | 'placePanel' | 'closePanel
 
 interface PanelDom {
   setPanel(id: number, x: number, y: number, width: number, height: number): void
+  layoutRect(id: number): Float64Array
 }
 
 interface PinnedPage {
@@ -288,8 +289,13 @@ export class Pinned {
     void this.#rpc.call('panel', 'close', [panel.window]).catch(() => undefined)
   }
 
+  #box(panel: Panel): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+    const [left = 0, top = 0, width = 0, height = 0] = this.#dom.layoutRect(panel.id)
+    return { left, top, right: left + width, bottom: top + height, width, height }
+  }
+
   #measure(panel: Panel): { rect: Box; input: Box } | null {
-    const box = panel.element.getBoundingClientRect()
+    const box = this.#box(panel)
     if (!panel.element.isConnected || box.width <= 0 || box.height <= 0) return null
     const { innerWidth, innerHeight } = this.#page.window
     const e = this.#extent(panel)
@@ -315,7 +321,7 @@ export class Pinned {
     const measured = this.#measure(panel)
     const same = (a: Box | null, b: Box | null) => !!a && !!b && a.every((v, i) => v === b[i])
     if (!measured) {
-      if (!panel.element.isConnected || panel.element.getBoundingClientRect().width <= 0) panel.extent = null
+      if (!panel.element.isConnected || this.#box(panel).width <= 0) panel.extent = null
       if (panel.rect === null) return
       panel.rect = null
       if (panel.window !== null) void this.#rpc.call('panel', 'place', [panel.window, [0, 0, 0, 0]]).catch(() => undefined)
