@@ -746,7 +746,7 @@ mod tests {
     #[test]
     fn the_titlebar_area_is_the_bar_beside_the_buttons_on_either_side() {
         let deco = Decoration::new();
-        let m = FrameMetrics::default();
+        let m = deco.metrics;
         let mac = FrameTheme { style: Some(FrameStyle::Mac), ..FrameTheme::default() };
         assert_eq!(deco.titlebar_area(&mac, 640.0, 40.0), [m.buttons(), 0.0, 640.0 - m.buttons(), 40.0]);
         let windows = FrameTheme { style: Some(FrameStyle::Windows), ..FrameTheme::default() };
