@@ -15,7 +15,7 @@ import { PageCalls } from './app/page'
 import { Lending } from './app/lending'
 import type { WireMenu } from '../../page/src/contract'
 import { LaunchArgs } from './args'
-import { refused, route, unsupported, wallpaperOf } from './app/calls'
+import { refused, route, shotData, unsupported, wallpaperOf, wantsData, type ShotSize } from './app/calls'
 import { rejectingCalls, sessionOf, windowGrant, type ManagerEvent, type ManagerLink, type ServiceShape, type Session } from './manager/manager'
 import { WindowSnapshots, type ShellEvent } from './app/events'
 import { holdTheLoop, ServiceHost } from './manager/service'
@@ -561,8 +561,8 @@ class Launcher {
         return shell.setState(id, String(args[1]) as WindowState)
       case 'screenshot':
         if (typeof args[0] === 'string') return shell.screenshot(args[0])
-        if (this.manager) return this.manager.call('windows', 'screenshot', args)
-        return this.#screenshot(args[0])
+        if (wantsData(args[0])) return shotData(args[0], (options) => this.#screenshotTo(options) as Promise<ShotSize>)
+        return this.#screenshotTo(args[0])
       case 'animate':
         return shell.animate?.(id, (args[1] ?? {}) as object)
       case 'stats':
@@ -599,6 +599,10 @@ class Launcher {
         if (this.manager) return this.manager.call('windows', 'invokeMenu', args)
     }
     throw unsupported('windows', method)
+  }
+
+  #screenshotTo(options: unknown): Promise<unknown> {
+    return this.manager ? this.manager.call('windows', 'screenshot', [options]) : this.#screenshot(options)
   }
 
   async #screenshot(given: unknown): Promise<{ path: string; width: number; height: number }> {

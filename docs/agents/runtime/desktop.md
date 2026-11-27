@@ -227,7 +227,9 @@
 
 - 桌面页拿着键盘时按 PrintScreen, 运行时截主屏 (不含光标) 存成 `$XDG_PICTURES_DIR/截图 <时间>.png`, 再给桌面发 `acde:desktop` 的 `on('screenshot')`:
   `{path, width, height}` 或 `{path, error}`. 截图之后的提示、预览、打开由桌面做.
-- 主动截图: `acde:windows.screenshot?({screen?, window?, cursor?, path?})` (SDK `ScreenshotOptions`), 回 `{path, width, height}` (`Screenshot`), 存成 PNG.
+- 主动截图: `acde:windows.screenshot?({screen?, window?, cursor?, path?, max?, data?})` (SDK `ScreenshotOptions`), 回 `{path, width, height}` (`Screenshot`), 存成 PNG.
+  `data: true` 时不留文件, 回 `{data, contentType, width, height}` (`ScreenshotData`, `data` 是 PNG 的 `Uint8Array`), 给页面直接显示 (任务栏窗口预览);
+  启动器 (`js/launcher/src/app/calls.ts` 的 `shotData`) 让管家把图写到 `<运行时目录>/acde/shots/` 下的临时文件, 读回字节后删掉, 管家和合成器不用改; 和 `path` 同给 400.
   不给 `screen`、`window` 时截主屏 (`screen` 是屏的序号, 0 是主屏), `window` 是 `list()` 里的窗口号 (只截这个窗口自己的画面), 两个不能同给;
   `cursor: true` 把指针也画进去 (默认不画); `path` 是绝对路径, 不给时存成 `$XDG_PICTURES_DIR/截图 <时间>.png`. 屏或窗口不存在 404, 锁屏时截单个窗口 403 `locked`
   (整屏照截, 截到的是锁屏), 写不进 `path` 400. 桌面页、声明了 `windows` 的系统应用和 `modules` 列了 `windows` 的服务能调; 单个窗口只有桌面页能截

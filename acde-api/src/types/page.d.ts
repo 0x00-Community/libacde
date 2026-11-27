@@ -229,6 +229,7 @@ export interface AcdeWindows extends WindowsEvents {
   showDesk?(desk: number): Promise<void>
   moveToDesk?(window: number, desk: number): Promise<void>
   setWallpaper?(wallpaper: DisplayWallpaper): Promise<void>
+  screenshot?(options: ScreenshotOptions & { readonly data: true }): Promise<ScreenshotData>
   screenshot?(options?: ScreenshotOptions): Promise<Screenshot>
 }
 
@@ -238,10 +239,18 @@ export interface ScreenshotOptions {
   readonly cursor?: boolean
   readonly path?: string
   readonly max?: number
+  readonly data?: boolean
 }
 
 export interface Screenshot {
   readonly path: string
+  readonly width: number
+  readonly height: number
+}
+
+export interface ScreenshotData {
+  readonly data: Uint8Array
+  readonly contentType: 'image/png'
   readonly width: number
   readonly height: number
 }
