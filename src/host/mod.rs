@@ -21,6 +21,7 @@ mod gpuwatch;
 mod host;
 mod idb;
 mod iframe;
+pub mod ink;
 mod inspector;
 mod languages;
 mod modules;

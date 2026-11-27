@@ -395,6 +395,31 @@ fn run_argv(argv: &[String], timeout: f64) -> Result<binding::Value, Error> {
     Ok(binding::Value::Object(vec![("status", status.into()), ("stdout", stdout.into()), ("stderr", stderr.into())]))
 }
 
+fn image_areas(given: Option<&Value>) -> Result<Vec<(String, crate::host::ink::Area)>, Error> {
+    let refused = || Error::new(ErrorKind::Type, "imageInks: the areas are {<name>: [x, y, w, h]} inside 0 to 1");
+    let Some(named) = given.and_then(Value::as_object) else { return Ok(Vec::new()) };
+    named
+        .iter()
+        .map(|(name, area)| {
+            let numbers: Option<Vec<f64>> = area.as_array().map(|parts| parts.iter().filter_map(Value::as_f64).collect());
+            match numbers.as_deref() {
+                Some(&[x, y, w, h]) if x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= 1.0 + 1e-9 && y + h <= 1.0 + 1e-9 => {
+                    Ok((name.clone(), crate::host::ink::Area { left: x, right: (x + w).min(1.0), top: y, bottom: (y + h).min(1.0) }))
+                }
+                _ => Err(refused()),
+            }
+        })
+        .collect()
+}
+
+fn inks_of(path: &Path, areas: &[(String, crate::host::ink::Area)]) -> Value {
+    let mut asked = vec![("", crate::host::ink::WHOLE)];
+    asked.extend(areas.iter().map(|(name, area)| (name.as_str(), *area)));
+    let read = crate::host::ink::inks(path, &asked);
+    let ink = |name: &str| read.as_ref().and_then(|r| r.get(name)).map_or(Value::Null, |ink| Value::from(*ink));
+    Value::Object(asked.iter().map(|(name, _)| ((*name).to_owned(), ink(name))).collect())
+}
+
 binding::natives! { SYS:
     "env" => fn env(args) { Ok(env_fields()) }
     "proxyEnv" => fn proxy_env(args) {
@@ -445,6 +470,11 @@ binding::natives! { SYS:
         at_path(&args.string(0), |path| remove_path(path, recursive))
     }
     "privateDir" => fn make_private_dir(args) { at_path(&args.string(0), private_dir) }
+    "imageInks" => fn image_inks(args) {
+        let path = PathBuf::from(args.string(0));
+        let areas = image_areas(args.json(1).as_ref())?;
+        Ok(binding::Value::Later(binding::Later::new("acde-ink", move || Ok(binding::Value::Json(inks_of(&path, &areas))))))
+    }
     "chmod" => fn chmod(args) {
         let mode = args.f64(1) as u32;
         at_path(&args.string(0), |path| set_mode(path, mode))

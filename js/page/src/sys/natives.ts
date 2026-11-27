@@ -41,6 +41,7 @@ export interface SysNative {
   /** makes `path` (its parent must exist) a folder only this user can use: 0700, not a link, owned by this user; throws
    * when it cannot be (unix hosts only) */
   privateDir?(path: string): void
+  imageInks?(path: string, areas: Readonly<Record<string, readonly number[]>>): Promise<Readonly<Record<string, 'dark' | 'light' | null>>>
   realpath(path: string): string
   stdout(text: string): void
   stderr(text: string): void
