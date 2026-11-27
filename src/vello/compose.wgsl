@@ -67,27 +67,12 @@ fn fs_opaque(in: VsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_down(in: VsOut) -> @location(0) vec4<f32> {
-    let h = params.texel * params.offset;
-    var sum = textureSample(src, samp, in.uv) * 4.0;
-    sum += textureSample(src, samp, in.uv - h);
-    sum += textureSample(src, samp, in.uv + h);
-    sum += textureSample(src, samp, in.uv + vec2<f32>(h.x, -h.y));
-    sum += textureSample(src, samp, in.uv - vec2<f32>(h.x, -h.y));
-    return sum / 8.0;
+    return acde_kawase_down(src, samp, in.uv, params.texel * params.offset);
 }
 
 @fragment
 fn fs_up(in: VsOut) -> @location(0) vec4<f32> {
-    let h = params.texel * params.offset;
-    var sum = textureSample(src, samp, in.uv + vec2<f32>(-h.x * 2.0, 0.0));
-    sum += textureSample(src, samp, in.uv + vec2<f32>(-h.x, h.y)) * 2.0;
-    sum += textureSample(src, samp, in.uv + vec2<f32>(0.0, h.y * 2.0));
-    sum += textureSample(src, samp, in.uv + vec2<f32>(h.x, h.y)) * 2.0;
-    sum += textureSample(src, samp, in.uv + vec2<f32>(h.x * 2.0, 0.0));
-    sum += textureSample(src, samp, in.uv + vec2<f32>(h.x, -h.y)) * 2.0;
-    sum += textureSample(src, samp, in.uv + vec2<f32>(0.0, -h.y * 2.0));
-    sum += textureSample(src, samp, in.uv + vec2<f32>(-h.x, -h.y)) * 2.0;
-    return sum / 12.0;
+    return acde_kawase_up(src, samp, in.uv, params.texel * params.offset);
 }
 
 @fragment

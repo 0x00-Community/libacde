@@ -1,4 +1,3 @@
-mod blur_plan;
 mod compose;
 #[cfg(target_os = "linux")]
 mod device;
@@ -16,7 +15,6 @@ use std::sync::Arc;
 use crate::gpu::{Filter, Gpu, Scene};
 use kurbo::Affine;
 
-pub use blur_plan::Blur;
 pub use compose::{Composer, Op};
 #[cfg(target_os = "linux")]
 pub use device::{Backend, Device, Export, Exported, Fence, Signals};

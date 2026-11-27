@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::Blur;
+use crate::gpu::blur::kawase::{self, Kawase};
 use crate::gpu::glass::Glass;
 use crate::gpu::glass::group::{GlassGroup, UNIFORM_BYTES};
 use crate::gpu::glass::lens::{self, Key, LensTable};
@@ -477,7 +477,7 @@ impl Composer {
     }
 
     fn blur_tagged(&mut self, encoder: &mut wgpu::CommandEncoder, src: &wgpu::Texture, [x0, y0, w, h]: [u32; 4], sigma: f32, tag: u32) -> wgpu::TextureView {
-        let blur = Blur::of(sigma);
+        let blur = Kawase::of(sigma);
         let levels = blur.map_or(0, |b| b.levels);
         let views = self.textures(w, h, levels, tag);
         encoder.copy_texture_to_texture(
@@ -756,7 +756,7 @@ impl Composer {
 }
 
 fn shader_source() -> String {
-    [crate::gpu::corner::WGSL, crate::gpu::glass::WGSL, crate::gpu::glass::group::WGSL, lens::TABLE_WGSL, include_str!("compose.wgsl")].join("\n")
+    [crate::gpu::corner::WGSL, kawase::WGSL, crate::gpu::glass::WGSL, crate::gpu::glass::group::WGSL, lens::TABLE_WGSL, include_str!("compose.wgsl")].join("\n")
 }
 
 fn lens_rows(device: &wgpu::Device) -> wgpu::TextureView {

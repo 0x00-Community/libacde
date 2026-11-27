@@ -1,10 +1,12 @@
 # 模糊与系统玻璃
 
-模糊是降采样 / 升采样链, 半径由 `Blur::of(sigma)` 一处决定; 系统玻璃 (`--acde-glass`) 的预设、材质表、玻璃组与透镜都写在这里, 参数只此一份.
+模糊是双重 Kawase 降采样 / 升采样链, 层数、偏移由 acde-scene `blur::kawase::Kawase::of(sigma)` 一处决定; 系统玻璃 (`--acde-glass`) 的预设、材质表、玻璃组与透镜都写在这里, 参数只此一份.
 
 ## 模糊链与系统玻璃
 
-模糊 (src/vello `Composer`、shell `effects.rs`) 是降采样 / 升采样链, 几层、采样偏移多大由 acde-model `Blur::of(sigma)` 一处决定
+模糊 (src/vello `Composer`、shell `effects.rs`) 是双重 Kawase 降采样 / 升采样链, 几层、采样偏移多大由 acde-scene `blur::kawase::Kawase::of(sigma)` 一处决定,
+两段着色器 (`acde_kawase_down` / `acde_kawase_up`) 也在 acde-scene (`kawase::WGSL`), `compose.wgsl` 的 `fs_down` / `fs_up` 只是调用它们; 留边计算 (`model::plan`) 用同一个 `Kawase::margin()`.
+acdes 合成器的 GPU 路改用同一份是 Akira-TL/acdes#20; CPU 合成路仍是 `acde_scene::blur` 的多遍方框模糊, 原因见 acde-scene 的 README
 系统玻璃: 元素有 `backdrop-filter` 又声明了作者自定义属性 `--acde-glass` (`regular`、`clear`; `blur` (`Glass::BLUR`) 是和窗口材质 `blur` 同一份的背景模糊: 取 `Glass::blur(档位, 深浅)`, 没有透镜、高光、轮廓和折射, 跟着系统档位、深浅和"减少透明度" (此时是 `Opaque` 档, 着色不透明) 变, 页面的菜单、提示条、搜索框用它; 其余分项
 `--acde-glass-refraction`、`-blur`、`-bleed`、`-highlight`、`-white-point`、`-smoothing`、`-tint` 盖在预设上; `-highlight: <角度> <强度> [<宽度>]` 的角度按 CSS
 的约定, 0deg 朝上、顺时针, 表示光从哪边来, 打亮朝向光源的边, 对侧的边另有一条约三分之一强度的亮线; 宽度是从边缘往里的一条细带 (长度, 随缩放, 不写沿用预设),
