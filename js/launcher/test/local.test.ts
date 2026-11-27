@@ -641,6 +641,22 @@ test('ShellHub: a view owns the windows it was granted until it releases them', 
   assert.deepEqual(routed, [['windowcloserequest', true], ['windowcloserequest', false]])
 })
 
+describe('development reloads in the local session', () => {
+  test('a reload of an app takes the manifest as it is now: a capability added while it runs is granted', async () => {
+    const tree: Record<string, string> = { ...TREE }
+    const { desktop, launchers, local } = await started(tree)
+    await desktop.link.call('apps', 'open', ['appa'])
+    const appa = launchers[1]!
+    assert.equal(appa.seat.fresh()!.grants.network, false)
+    tree['/work/appa/package.json'] = pkg('appa', { apps: [app('appa', { capabilities: { network: true, fs: { roots: ['documents'] } } })] })
+    const fresh = appa.seat.fresh()!
+    assert.equal(fresh.grants.network, true)
+    assert.equal(fresh.found.app.capabilities.network, true)
+    assert.deepEqual(fresh.tier?.shell, [])
+    local.end(0)
+  })
+})
+
 describe('the desktop backend in the local session (#59)', () => {
   const backendDesk = pkg('desk', {
     desktops: [{

@@ -2,6 +2,8 @@ import type { ShellEvent } from '../app/events'
 import type { Found } from '../app/app'
 import { sessionOf, windowGrant, type Session, type Welcome } from '../manager/manager'
 import type { GrantOptions, LauncherShell } from '../shell'
+import type { WebGrants } from '../../../page/src/sys/natives'
+import type { WebTier } from '../../../page/src/contract'
 import type { Rpc } from '../../../page/src/rpc'
 import type { NativeDevTools, NativeDevToolsTarget } from '../dev/devtools'
 import { process } from '../../../page/src/sys/process'
@@ -39,7 +41,13 @@ export interface Seat {
   readonly grant: (() => GrantOptions) | null
   readonly windows: SessionWindows
   readonly appearance?: AppearancePortal
-  fresh(): Found | null
+  fresh(): Fresh | null
+}
+
+export interface Fresh {
+  readonly found: Found
+  readonly grants: WebGrants
+  readonly tier: WebTier | null
 }
 
 export interface SeatedLauncher {
@@ -852,7 +860,12 @@ export class LocalSession implements PeerSide {
     }
     const seat: Seat = {
       shell: view.shell, devtools: this.#devtools(peer), grant, windows: this.windows, appearance: this.#appearance.portalFor(peer.id),
-      fresh: () => this.host.rescan().app(id) ?? null,
+      fresh: () => {
+        const now = this.host.rescan().app(id)
+        if (!now) return null
+        const again = this.#grants.appWelcome(now, instance, null)
+        return { found: { dir: now.dir, app: now.app, resources: now.resources }, grants: again.grants, tier: again.tier }
+      },
     }
     const launcher = this.host.launcher(sessionOf(welcome, 'app'), link, seat)
     const web = `${id}#${instance}`

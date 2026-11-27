@@ -147,6 +147,8 @@ HTML 去掉样式和脚本引用后一样时发 `hot: true`. Broker 给那个应
    V8 LiveEdit 的 diff 把文件末尾追加的代码当成没变. 改了模块顶层 (`BlockedByTopLevelEsModuleChange`)、函数在栈上、classic 脚本变了都整页重载.
    退回整页重载时页面线程调 `page.devreload`, 单应用启动器在路由里 (`js/launcher/src/app/calls.ts`, 有没有管家都留在本进程) 接住走 `#devReload(false)`
    (原来这条没进路由, 报 unsupported 被吞掉, 页面停在旧代码).
+   整页重载 (`#devReload`) 按现在的清单重来: 单应用重读清单并重算授权 (`standalone()`), 本地会话的应用经 `Seat.fresh()` 拿到新清单和按它算的授权、
+   `tier`; 新页面用这份授权起 (原来授权留着会话开始时的, 运行中加的能力或 `fs.roots` 要重启才有, 新人走查 11-27).
    运行时自己的脚本 (`web.js`、`broker.js`) 在 DevTools 里是忽略列表里的脚本, 前端在控制台消息、异常和单步时跳过它们的帧, 位置落在页面代码上:
    dev 构建 (`scripts/bundle.mjs`) 给 `web.js.map` / `broker.js.map` 的每个源加 `ignoreList` / `x_google_ignoreList`; 没有自己 source map 的
    (正式构建) 在 dev 模式下由 `inspector/ignore.rs` 在源码末尾接一个 data: URL 的 source map, 整个文件映射到一个忽略列表里的源 `acde-runtime`.
