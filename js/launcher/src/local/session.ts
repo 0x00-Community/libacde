@@ -8,7 +8,7 @@ import { process } from '../../../page/src/sys/process'
 import { ShellHub, type ShellView } from './hub'
 import { LocalLink, badRequest, forbidden, notFound, refusal, unsupported, type Peer, type PeerSide } from './link'
 import { LocalRegistry, type LocalApp } from './registry'
-import { DESKTOP_SUFFIX, LocalOpener, UNKNOWN, type Chosen } from './open'
+import { DESKTOP_SUFFIX, LocalOpener, SCHEME_HANDLER, UNKNOWN, type Chosen, type Native } from './open'
 import { LocalServices } from './services'
 import { LocalGrants, declares } from './grants'
 import { sys } from '../../../page/src/sys/natives'
@@ -76,6 +76,7 @@ interface Running {
 
 const SERVICE_READY_MS = 5000
 const WEBS_MS = 1500
+const WEB_SCHEMES: ReadonlySet<string> = new Set(['http', 'https'])
 export class LocalSession implements PeerSide {
   readonly hub: ShellHub
   #registry: LocalRegistry
@@ -366,8 +367,14 @@ export class LocalSession implements PeerSide {
     try {
       if (url !== null) {
         if (!/^https?:/i.test(url)) return { ok: false, text: `open: ${url}: only http and https links open here` }
-        const opened = this.#openLink(url, name === null ? null : (this.#registry.byName(name)?.app.id ?? name), false) as { app: string }
-        return { ok: true, text: `opened ${url} with ${opened.app}`, app: opened.app }
+        return this.#openLink(url, name === null ? null : (this.#registry.byName(name)?.app.id ?? name), false, true).then(
+          (opened) => {
+            const { app, id } = opened as { app?: string; id?: string | null }
+            const by = app ?? id ?? null
+            return { ok: true, text: `opened ${url} with ${by ?? 'the system'}`, app: by }
+          },
+          (error: Error) => ({ ok: false, text: `open: ${error.message}` }),
+        )
       }
       if (path !== null) {
         if (!path.startsWith('/') || !this.host.opener?.files.exists(path)) return { ok: false, text: `open: ${path} is not an absolute path that exists` }
@@ -427,6 +434,10 @@ export class LocalSession implements PeerSide {
     }
   }
 
+  #nativesFor(peer: Peer): boolean {
+    return peer.kind === 'desktop' || this.#recordOf(peer)?.app?.package.system === true
+  }
+
   #recordOf(peer: Peer): Running | null {
     if (this.#desktop?.peer.id === peer.id) return this.#desktop
     return this.#running.find((r) => r.peer.id === peer.id) ?? null
@@ -453,7 +464,7 @@ export class LocalSession implements PeerSide {
         return null
       }
       case 'window.openUrl':
-        return this.#openLink(String(args[0] ?? ''), null, false)
+        return this.#openLink(String(args[0] ?? ''), null, false, this.#nativesFor(peer))
       case 'page.notify': {
         const options = (args[0] ?? {}) as Record<string, unknown>
         const clip = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : '')
@@ -471,8 +482,7 @@ export class LocalSession implements PeerSide {
         return this.#handlers(String(args[0] ?? ''))
       case 'apps.openPath': {
         const options = (args[1] ?? {}) as { app?: unknown }
-        const natives = desktop || me?.app?.package.system === true
-        return this.#openFile(String(args[0] ?? ''), typeof options.app === 'string' ? options.app : null, false, natives, peer)
+        return this.#openFile(String(args[0] ?? ''), typeof options.app === 'string' ? options.app : null, false, this.#nativesFor(peer), peer)
       }
       case 'apps.setDefault':
         return this.#setDefault(args)
@@ -532,7 +542,7 @@ export class LocalSession implements PeerSide {
     const system = kind === 'open-link' || kind === 'open-file'
     if (root === null && (target === null || system)) {
       if (!request) throw badRequest('apps.open needs an app id or a system request')
-      if (kind === 'open-link') return this.#openLink(String(request['url'] ?? ''), target, newWindow)
+      if (kind === 'open-link') return this.#openLink(String(request['url'] ?? ''), target, newWindow, this.#nativesFor(peer))
       if (kind === 'open-file') {
         const path = request['path'] ?? request['file']
         if (typeof path !== 'string' || !path) throw badRequest('an open-file request needs a path here')
@@ -632,10 +642,7 @@ export class LocalSession implements PeerSide {
     }
     if (chosen?.kind === 'native') {
       if (!nativesAllowed) throw refusal(404, 'no_app', `no app opens ${mime} (${path})`)
-      const spawn = sys().spawn
-      if (!spawn) throw unsupported('apps', 'openPath with a program')
-      const pid = spawn(['gio', 'launch', chosen.native.file, path], { env: { ...process.env } as Record<string, string>, prefix: `[${chosen.native.id}] ` }, () => {})
-      return { kind: 'native', id: chosen.native.id, window: 0, pid }
+      return this.#launchNative(chosen.native, path, 'openPath with a program')
     }
     if (nativesAllowed && this.host.openDefault) {
       await this.host.openDefault(path)
@@ -674,13 +681,42 @@ export class LocalSession implements PeerSide {
     return handler
   }
 
-  #openLink(url: string, target: string | null, newWindow: boolean): unknown {
+  async #openLink(url: string, target: string | null, newWindow: boolean, nativesAllowed: boolean): Promise<unknown> {
     const colon = url.indexOf(':')
     if (colon <= 0) throw badRequest(`${url} is not a URL`)
     const scheme = url.slice(0, colon).toLowerCase()
-    const app = target !== null ? this.#registry.app(target) : this.#registry.forScheme(scheme)
-    if (!app) throw notFound(`no app opens ${scheme}: links`)
-    return this.#start(app, { kind: 'open-link', url }, newWindow)
+    const request = { kind: 'open-link', url }
+    if (target !== null) {
+      const app = this.#registry.app(target)
+      if (!app) throw notFound(`no app ${target}`)
+      return this.#start(app, request, newWindow)
+    }
+    const app = this.#registry.forScheme(scheme)
+    if (app) return this.#start(app, request, newWindow)
+    const mime = `${SCHEME_HANDLER}${scheme}`
+    const chosen = this.host.opener ? this.#chosen(mime, this.host.opener.natives(mime)) : null
+    if (chosen?.kind === 'acde') return this.#start(this.#registry.app(chosen.app)!, request, newWindow)
+    if (chosen?.kind === 'native' && nativesAllowed) return this.#launchNative(chosen.native, url, 'open-link with a program')
+    if (WEB_SCHEMES.has(scheme) && this.host.openDefault) {
+      await this.host.openDefault(LocalSession.#href(url))
+      return { kind: 'native', id: null, window: 0, pid: 0 }
+    }
+    throw refusal(404, 'no_app', `no app opens ${scheme}: links (${url})`)
+  }
+
+  static #href(url: string): string {
+    try {
+      return new globalThis.URL(url).href
+    } catch {
+      throw badRequest(`${url} is not a URL`)
+    }
+  }
+
+  #launchNative(native: Native, target: string, what: string): unknown {
+    const spawn = sys().spawn
+    if (!spawn) throw unsupported('apps', what)
+    const pid = spawn(['gio', 'launch', native.file, target], { env: { ...process.env } as Record<string, string>, prefix: `[${native.id}] ` }, () => {})
+    return { kind: 'native', id: native.id, window: 0, pid }
   }
 
   #start(app: LocalApp, request: Record<string, unknown> | null, newWindow: boolean, folder: string | null = null): unknown {

@@ -393,6 +393,51 @@ describe('opening files in the local session (as acdes defaults.rs)', () => {
     local.end(0)
   })
 
+  test('a link nobody in the packages opens goes to the system default (http and https only); otherwise 404 no_app; an app that lists the scheme wins', async () => {
+    const web = pkg('web', { apps: [app('web', { schemes: ['https'] })] })
+    const { desktop, launchers, local, handedToSystem, fake } = await started()
+    assert.deepEqual(await desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'https://example.com/a?b=c' }]), { kind: 'native', id: null, window: 0, pid: 0 })
+    await desktop.link.call('apps', 'open', ['appb'])
+    assert.deepEqual(await launchers[1]!.link.call('window', 'openUrl', ['http://example.com/']), { kind: 'native', id: null, window: 0, pid: 0 })
+    await desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'HTTPS://Example.COM' }])
+    assert.deepEqual(handedToSystem, ['https://example.com/a?b=c', 'http://example.com/', 'https://example.com/'])
+    await assert.rejects(desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'mailto:a@b.c' }]), { status: 404, code: 'no_app' } as never)
+    await assert.rejects(desktop.link.call('apps', 'open', ['nobody', { kind: 'open-link', url: 'https://example.com/' }]), { status: 404, message: /no app nobody/ } as never)
+    fake.emit({ type: 'devrequest', key: JSON.stringify({ id: 7, op: 'open', url: 'https://example.com/dev' }) })
+    for (let i = 0; i < 20 && !fake.responses.some((r) => r[0] === 7); i++) await tick()
+    assert.match(fake.responses.find((r) => r[0] === 7)![2], /opened https:\/\/example.com\/dev with the system/)
+    assert.equal(handedToSystem.length, 4)
+    local.end(0)
+
+    const own = await started({ ...TREE, '/work/web/package.json': web })
+    const opened = (await own.desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'https://example.com/' }])) as Record<string, unknown>
+    assert.equal(opened['app'], 'web')
+    assert.deepEqual(own.launchers[1]!.link.welcome.request, { kind: 'open-link', url: 'https://example.com/' })
+    assert.deepEqual(own.handedToSystem, [])
+    own.local.end(0)
+
+    const bare = await started(TREE, { openDefault: undefined })
+    await assert.rejects(bare.desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'https://example.com/' }]), { status: 404, code: 'no_app' } as never)
+    bare.local.end(0)
+  })
+
+  test('a program the system lists for the scheme opens links only for the desktop and system apps; other apps fall back to the system default', async () => {
+    const browser = '[Desktop Entry]\nType=Application\nName=Firefox\nMimeType=text/html;x-scheme-handler/https;\n'
+    const opener = new LocalOpener({
+      readText: (path) => (path === '/apps/firefox.desktop' ? browser : null),
+      readDir: (dir) => (dir === '/apps' ? ['firefox.desktop'] : []),
+      isDirectory: () => false,
+      exists: () => true,
+      writeText: () => undefined,
+    }, { data: [], config: '/cfg', configDirs: [], applications: ['/apps'] })
+    const { desktop, launchers, local, handedToSystem } = await started(TREE, { opener })
+    await assert.rejects(desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'https://example.com/' }]), { status: 501, message: /open-link with a program/ } as never)
+    await desktop.link.call('apps', 'open', ['appb'])
+    assert.deepEqual(await launchers[1]!.link.call('window', 'openUrl', ['https://example.com/']), { kind: 'native', id: null, window: 0, pid: 0 })
+    assert.deepEqual(handedToSystem, ['https://example.com/'])
+    local.end(0)
+  })
+
   test('pages hand over only paths they can reach on the host: the dev places and folders lent to them; the dev channel is not limited', async () => {
     const { desktop, launchers, fake, local } = await started()
     await assert.rejects(desktop.link.call('apps', 'openPath', ['/etc/passwd.md']), { status: 403, message: /outside what this session gives pages/ } as never)
