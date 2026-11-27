@@ -140,7 +140,7 @@ New here? Start with [docs/humans.md](docs/humans.md). The authoritative notes, 
 | 🖥️ [docs/agents/runtime/desktop.md](docs/agents/runtime/desktop.md) | Writing a desktop: windows, panels, lock screen, drag and drop, shortcuts |
 | 🕸️ [docs/agents/runtime/webs.md](docs/agents/runtime/webs.md) | Frames, `acde:` module injection, capabilities, sandboxing, web lifecycle |
 | 📘 [docs/agents/acde-api.md](docs/agents/acde-api.md) | The SDK `@acde/api` and the manifest rules |
-| 🎮 [docs/agents/graphics/render-gpu.md](docs/agents/graphics/render-gpu.md) | `src/render`, canvas 2D, blur, GPU devices |
+| 🎮 [docs/agents/graphics/render.md](docs/agents/graphics/render.md) | `src/render`, canvas 2D, blur, GPU devices |
 | 🌐 [docs/agents/web/](docs/agents/web) | Storage, fs, backends, default apps, accessibility tree (`acde:inspect`) |
 | 🔬 [docs/agents/dev/devtools.md](docs/agents/dev/devtools.md) | The DevTools endpoint and CDP domains |
 

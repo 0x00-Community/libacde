@@ -135,7 +135,7 @@ git clone --recursive https://github.com/Akira-TL/libacde-next.git
 | 🖥️ [docs/agents/runtime/desktop.md](docs/agents/runtime/desktop.md) | 写一个桌面: 窗口、面板、锁屏页、拖放、快捷键 |
 | 🕸️ [docs/agents/runtime/webs.md](docs/agents/runtime/webs.md) | 出帧、`acde:` 模块注入、能力、沙箱、web 生命周期 |
 | 📘 [docs/agents/acde-api.md](docs/agents/acde-api.md) | SDK `@acde/api` 和清单规则 |
-| 🎮 [docs/agents/graphics/render-gpu.md](docs/agents/graphics/render-gpu.md) | `src/render`、canvas 2D、模糊、GPU 设备 |
+| 🎮 [docs/agents/graphics/render.md](docs/agents/graphics/render.md) | `src/render`、canvas 2D、模糊、GPU 设备 |
 | 🌐 [docs/agents/web/](docs/agents/web) | 存储、fs、后端、默认应用、语义树 (`acde:inspect`) |
 | 🔬 [docs/agents/dev/devtools.md](docs/agents/dev/devtools.md) | DevTools 端点和 CDP 域 |
 
