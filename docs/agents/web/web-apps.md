@@ -562,5 +562,7 @@
   粘贴照常. 输入法: 告诉输入法这是密码框, 关掉预编辑、周边文字和候选面板 (`ime.ts` 的 `focus`, `text.ts` 的 `preedit` / `panel`),
   密码不再以周边文字的形式送给输入法; 输入法直接提交的文字照常插入.
 - **语音输入** (`src/runtime/voice/`, Linux): `listen(onEvent)` 从 PipeWire 默认输入录 16 kHz 单声道, 连豆包输入法的流式识别 (非官方接口,
-  身份存 `$XDG_STATE_HOME/acde/doubao-ime.json`). 事件 `partial {text}`、结束时恰好一个 `final` 或 `error`; `stop(id)` 等定稿 (最多 10 秒), 60 秒自动停,
+  身份存 `$XDG_STATE_HOME/acde/doubao-ime.json`). 事件 `level {value}` (录音音量, 0 到 1, 约每 50 ms 一次: 每 800 个样本的均方根换成
+  分贝, -60 dBFS 以下为 0、满幅为 1, 上升快下降慢地平滑; 用送去识别的同一份 PCM 算 (`voice/level.rs`), 连识别服务期间也有)、
+  `partial {text}`、结束时恰好一个 `final` 或 `error` (之后不再有 `level`); `stop(id)` 等定稿 (最多 10 秒), 60 秒自动停,
   新的 `listen` 取消上一个. 日志 target `acde_runtime::voice` (识别出的文字不进日志). 没有麦克风时用 PipeWire 的 `module-pipe-source` 喂 PCM.

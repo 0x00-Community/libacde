@@ -1,4 +1,5 @@
 mod doubao;
+mod level;
 mod mic;
 
 use std::sync::{Arc, Mutex};
@@ -36,7 +37,8 @@ impl Voice {
         Self { current: Arc::default() }
     }
 
-    #[napi(ts_args_type = "onEvent: (event: { type: 'partial', text: string } | { type: 'final', text: string } | { type: 'error', message: string }) => void")]
+    #[napi(ts_args_type = "onEvent: (event: { type: 'level', value: number } | { type: 'partial', text: string } \
+                           | { type: 'final', text: string } | { type: 'error', message: string }) => void")]
     pub fn listen(&self, env: Env, on_event: Unknown) -> Result<u32> {
         let sink: Arc<JsFn<Value>> = Arc::new(JsFn::new(&env, on_event)?);
         let (tx, rx) = async_channel::unbounded();
