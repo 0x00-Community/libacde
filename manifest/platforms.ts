@@ -8,6 +8,7 @@ const WINDOWS_MISSING = [
 const MACOS_MISSING = [
   'network', 'system', 'processes', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'idleDetection', 'office', ...HOST_WINDOW_ONLY,
 ]
+const MACOS_DESKTOP_MISSING = MACOS_MISSING.filter((name) => name !== 'display')
 const FULL = { backdrop: 'full' } as const
 
 export const RUNNING_MODES: readonly RunningMode[] = ['session', 'desktop', 'standalone']
@@ -23,7 +24,7 @@ export const PLATFORM_SUPPORT: Readonly<Record<Platform, Partial<Readonly<Record
     standalone: { unsupported: [...WINDOWS_MISSING, 'notifications'], window: FULL },
   },
   darwin: {
-    desktop: { unsupported: MACOS_MISSING, window: FULL },
+    desktop: { unsupported: MACOS_DESKTOP_MISSING, window: FULL },
     standalone: { unsupported: MACOS_MISSING, window: FULL },
   },
 }
