@@ -31,6 +31,39 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
 `acde:` 模块接口的版本化标准在 acde-RFC 仓库 (并排检出 `../acde-RFC`): 每个版本从 `acde-api/` 冻结一份声明, 配接口验证器和
 一致性测试. `acde-api/` 是正本, 在这里改; 运行时是否符合某个版本, 以 acde-RFC 的 `runner/` 在运行时里跑的结果为准.
 
+## 文件放哪
+
+顶层目录各放什么:
+
+- `src/`: 库本体 (Rust), 按子系统分模块: `host` (V8 宿主: 页面线程、Worker、iframe 与各模块绑定)、`runtime`、`render`、`vello`、`gpu`、`webgl`、
+  `media`、`storage`、`model`、`napi`、`log`; 只有一个文件的小子系统直接是 `src/<名>.rs`.
+- `js/`: 嵌进二进制的 TypeScript 组件, 三个包 `dom` (网页接口层)、`page` (页面胶水)、`launcher`; 各包的测试在包内 `test/`.
+- `tests/`: Rust 集成测试 (`<子系统>_<主题>.rs`), 共用代码在 `tests/common/`, 测试数据在 `tests/fixtures/`.
+- 跨仓契约, 位置固定, 别的仓按路径引用: `acde-api/` (SDK `@acde/api`)、`manifest/` (清单规则)、`protocol/` (`acde_*` 协议)、`include/` (C 头文件);
+  `wire/`、`dirs/` 是两个仓共用的小 crate (`acde-wire`、`acde-dirs`).
+- `scripts/`: 开发与验收脚本, 一项检查一个目录, 入口固定叫 `check.sh` (外壳) 和 `check.ts` (本体), 同一检查的辅助文件放同一目录
+  (`scripts/standalone/`、`scripts/backends/` …); 单个文件就能完成的工具直接放 `scripts/` (`scripts/plugin-api.ts`).
+- `vendor/`: 上游代码 (blitz 子模块、fontique、wgpu-hal), 保持上游布局.
+- `docs/`: `docs/agents/` 给 Agent, `docs/humans/` 给人.
+- 根目录只放入口、清单与配置: `Cargo.toml`、`build.rs`、`cbindgen.toml`、`rustfmt.toml`、`LICENSE`、README、本文件.
+
+新文件放哪: 先看它属于哪个子系统, 放进那个子系统的目录, 和同类文件放在一起; 只服务某一项检查的脚本、数据跟着那项检查走.
+测试按语言放: Rust 集成测试进 `tests/`, 单元测试写在被测模块里; JS 测试进对应包的 `test/`.
+
+不许放的地方:
+
+- 根目录 (新增配置要有工具规定它在根上).
+- `utils`、`common`、`misc`、`helpers` 这类杂物箱目录 (`tests/common/` 是 Rust 集成测试共用代码的惯例位置, 只放测试辅助).
+- `logs/`、`target/`、`dist/` 这类不进 Git 的目录: 脚本和要保留的数据不放进去.
+
+命名: Rust 文件、模块用 snake_case; 目录和脚本用小写加中划线 (`directory-picker`、`thread-audit`); 名字说明用途, 改了用途就跟着改名.
+
+一个目录直接放的文件一般不超过 8 个, 多了按职责分子目录; 一个文件一个网页接口的目录 (`js/dom/src/dom`、`src/webgl` …) 照接口的粒度平铺, 不受此限.
+
+以后再整理 (协作者正在改, 暂不搬): `js/page/src` 里开发模式的文件 (`devhot.ts`、`devlog.ts`、`devroutes.ts`、`devstate.ts`、`pageinspect.ts`)
+归到 `js/page/src/dev/`; `src/host` 的各模块绑定归到 `src/host/modules/`; `tests/render_*.rs` 合成一个测试二进制 `tests/render/`.
+在那之前新文件照现有布局放.
+
 ## 代码约定
 
 - 许可证: 自己的代码是 AGPL-3.0-only (`LICENSE`), package.json 写 `"license": "AGPL-3.0-only"`, Cargo.toml 经 `license.workspace = true` 继承.
