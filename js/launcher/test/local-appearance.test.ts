@@ -130,7 +130,13 @@ describe('wall tones on the host (#57): what setWallImage read of the wallpaper,
   test('no picture makes the tone unknown, kept and told once; unknown again changes nothing', async () => {
     const { kept, store: saved } = store()
     let writes = 0
-    const counted = { read: saved.read, write: (next: string) => void (writes++, saved.write(next)) }
+    const counted = {
+      read: saved.read,
+      write: (next: string) => {
+        writes++
+        saved.write(next)
+      },
+    }
     const appearance = new SessionAppearance(counted, undefined, () => {}, () => 'host')
     const desk = await opened(appearance, 1)
     appearance.wallTone('host', 'dark')
