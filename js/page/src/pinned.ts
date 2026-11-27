@@ -23,6 +23,7 @@ interface PinnedPage {
     getComputedStyle(element: Element): CSSStyleDeclaration
     DOMException?: typeof DOMException
   }
+  readonly document?: Node
   idOf(node: unknown): number
 }
 
@@ -57,6 +58,9 @@ export class Pinned {
   static readonly #EDGES: Record<WindowEdge, number> = { top: 1, bottom: 2, left: 4, right: 8 }
   static readonly #SETTLED = ['animationend', 'transitionend'] as const
   static readonly #SETTLE_MS = 700
+  static readonly #MOTION = [
+    'animationstart', 'animationiteration', 'animationend', 'animationcancel', 'transitionrun', 'transitionend', 'transitioncancel',
+  ] as const
   readonly #rpc: Rpc
   readonly #surface: PanelSurface
   readonly #dom: PanelDom
@@ -65,6 +69,7 @@ export class Pinned {
   readonly #handles = new WeakMap<PinnedPanel, Panel>()
   readonly #due = new Set<Panel>()
   #framed = false
+  #unwatch: (() => void) | null = null
 
   readonly #anchors: boolean
 
@@ -104,6 +109,7 @@ export class Pinned {
       window: null, opening: false, rect: null, input: null, extent: null, view: '', stops: [],
     }
     this.#panels.set(element, panel)
+    this.#watchDocument()
     const { ResizeObserver, MutationObserver } = this.#page.window
     const resized = new ResizeObserver(() => this.#place(panel))
     resized.observe(element)
@@ -184,6 +190,21 @@ export class Pinned {
   static #userOnly(userOnly: unknown): boolean {
     if (userOnly === undefined || typeof userOnly === 'boolean') return userOnly === true
     throw new TypeError(`pin: userOnly is true or false, not ${String(userOnly)}`)
+  }
+
+  #watchDocument(): void {
+    const document = this.#page.document
+    if (this.#unwatch || !document) return
+    const recheck = () => {
+      for (const panel of this.#panels.values()) this.#schedule(panel)
+    }
+    const changed = new this.#page.window.MutationObserver(recheck)
+    changed.observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+    for (const type of Pinned.#MOTION) document.addEventListener(type, recheck, true)
+    this.#unwatch = () => {
+      changed.disconnect()
+      for (const type of Pinned.#MOTION) document.removeEventListener(type, recheck, true)
+    }
   }
 
   update(): void {
@@ -280,6 +301,10 @@ export class Pinned {
   #unpin(panel: Panel, why: PinClosed): void {
     if (this.#panels.get(panel.element) !== panel) return
     this.#panels.delete(panel.element)
+    if (this.#panels.size === 0) {
+      this.#unwatch?.()
+      this.#unwatch = null
+    }
     for (const stop of panel.stops) stop()
     this.#dom.setPanel(panel.id, 0, 0, 0, 0)
     panel.end(why)
@@ -311,7 +336,7 @@ export class Pinned {
     if (edge === 'top' || edge === 'bottom') [x, right] = [Math.min(x, innerWidth - right), Math.max(right, innerWidth - x)]
     else if (edge) [y, bottom] = [Math.min(y, innerHeight - bottom), Math.max(bottom, innerHeight - y)]
     const style = this.#page.window.getComputedStyle(panel.element)
-    const inert = style.pointerEvents === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0
+    const inert = style.pointerEvents === 'none' || style.visibility === 'hidden'
     const input: Box = inert ? [0, 0, 0, 0] : [Math.floor(box.left) - x, Math.floor(box.top) - y, Math.ceil(box.width), Math.ceil(box.height)]
     return { rect: [x, y, right - x, bottom - y], input }
   }

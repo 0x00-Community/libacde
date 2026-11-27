@@ -7,12 +7,12 @@ type Call = readonly [string, ...unknown[]]
 
 type Edges = { left: number; top: number; right: number; bottom: number; width: number; height: number }
 
-function harness(opacity = '1', anchors = false, popped: boolean | undefined = undefined) {
+function harness(pointerEvents = 'auto', anchors = false, popped: boolean | undefined = undefined) {
   const calls: Call[] = []
   const nodes = new Map<number, { layoutBox: () => Edges }>()
   const listeners = new Map<string, (event: { target: unknown }) => void>()
   let answer: { resolve: (value: unknown) => void; reject: (error: Error) => void } | null = null
-  const style = { pointerEvents: 'auto', visibility: 'visible', opacity }
+  const style = { pointerEvents, visibility: 'visible', opacity: '1' }
   const element = {
     isConnected: true,
     parentElement: null,
@@ -20,9 +20,25 @@ function harness(opacity = '1', anchors = false, popped: boolean | undefined = u
     addEventListener: (type: string, fn: (event: { target: unknown }) => void) => listeners.set(type, fn),
     removeEventListener: (type: string) => listeners.delete(type),
   }
+  const frames: (() => void)[] = []
+  const watchers: (() => void)[] = []
+  const documentListeners = new Map<string, () => void>()
   class Observer {
-    observe(): void {}
-    disconnect(): void {}
+    constructor(readonly fn: () => void) {}
+    observe(target: unknown): void {
+      if (target === document) watchers.push(this.fn)
+    }
+    disconnect(): void {
+      const at = watchers.indexOf(this.fn)
+      if (at >= 0) watchers.splice(at, 1)
+    }
+  }
+  const document = {
+    addEventListener: (type: string, fn: () => void) => documentListeners.set(type, fn),
+    removeEventListener: (type: string) => documentListeners.delete(type),
+  }
+  const frame = () => {
+    for (const run of frames.splice(0)) run()
   }
   const page = {
     window: {
@@ -32,9 +48,10 @@ function harness(opacity = '1', anchors = false, popped: boolean | undefined = u
       ResizeObserver: Observer,
       MutationObserver: Observer,
       addEventListener: () => {},
-      requestAnimationFrame: () => 0,
+      requestAnimationFrame: (fn: () => void) => frames.push(fn),
       getComputedStyle: () => style,
     },
+    document,
     idOf: (node: { panelId?: number; layoutBox: () => Edges }) => {
       const id = node.panelId ?? 7
       nodes.set(id, node)
@@ -68,7 +85,7 @@ function harness(opacity = '1', anchors = false, popped: boolean | undefined = u
     },
   }
   const pinned = new Pinned(rpc, surface as never, dom, page as never, anchors)
-  return { calls, listeners, style, element, pinned, page, answer: () => answer! }
+  return { calls, listeners, style, element, pinned, page, frame, watchers, documentListeners, answer: () => answer! }
 }
 
 test('a pinned element leaves the page plane before the panel opens, so it is never shown where no input reaches it', () => {
@@ -106,17 +123,32 @@ test('a panel that could not open goes back into the page plane', async () => {
   assert.deepEqual(calls.at(-1), ['setPanel', 7, 0, 0, 0, 0])
 })
 
-test('the end of a fade-in places the panel again, so its input box is not left empty', async () => {
-  const { calls, listeners, style, element, pinned, answer } = harness('0')
+test('an element fading in from opacity 0 takes input from the start, as hit testing ignores opacity', async () => {
+  const { calls, style, element, pinned, answer } = harness()
+  style.opacity = '0'
+  pinned.pin(element as unknown as Element)
+  answer().resolve({ window: 1048577, token: 5n })
+  await Promise.resolve()
+  assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 100, 50])
+})
+
+test('a hit rule that changes without an attribute (pointer-events from none to auto) is measured again the next frame', async () => {
+  const { calls, style, element, pinned, answer, frame, watchers, documentListeners } = harness('none')
   pinned.pin(element as unknown as Element)
   answer().resolve({ window: 1048577, token: 5n })
   await Promise.resolve()
   assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 0, 0])
-  style.opacity = '1'
-  listeners.get('animationend')!({ target: {} })
-  assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 0, 0], 'a child\'s animation ending does not place it')
-  listeners.get('animationend')!({ target: element })
-  assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 100, 50])
+  style.pointerEvents = 'auto'
+  documentListeners.get('animationend')!()
+  frame()
+  assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 100, 50], 'an animation event anywhere')
+  style.visibility = 'hidden'
+  for (const changed of watchers) changed()
+  frame()
+  assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 0, 0], 'a DOM change anywhere')
+  pinned.pin(element as unknown as Element).unpin()
+  assert.equal(watchers.length, 0, 'the document is no longer watched once no panel is pinned')
+  assert.equal(documentListeners.size, 0)
 })
 
 test('keyboard: exclusive opens the panel with the keyboard all to itself; on-demand is the default', async () => {
@@ -177,7 +209,7 @@ const WIRE = { window: 12, x: 40, y: 8, width: 0, height: 0, edge: 'bottom', ali
 test('anchor: without anchored panels in the window system pin throws NotSupportedError, with reserve or an exclusive keyboard TypeError', () => {
   const plain = harness()
   assert.throws(() => plain.pinned.pin(plain.element as unknown as Element, { anchor: ANCHOR }), { name: 'NotSupportedError' })
-  const { element, pinned, calls } = harness('1', true)
+  const { element, pinned, calls } = harness('auto', true)
   assert.throws(() => pinned.pin(element as unknown as Element, { anchor: ANCHOR, reserve: { edge: 'top' } }), TypeError)
   assert.throws(() => pinned.pin(element as unknown as Element, { anchor: ANCHOR, keyboard: 'exclusive' }), TypeError)
   assert.throws(() => pinned.pin(element as unknown as Element, { anchor: { ...ANCHOR, edge: 'middle' as never } }), /anchor.edge is one of/)
@@ -186,7 +218,7 @@ test('anchor: without anchored panels in the window system pin throws NotSupport
 })
 
 test('anchor: the panel opens with the anchor filled in and the element box as what is visible; a new anchor goes to the window system', async () => {
-  const { calls, element, pinned, answer } = harness('1', true)
+  const { calls, element, pinned, answer } = harness('auto', true)
   const handle = pinned.pin(element as unknown as Element, { anchor: ANCHOR })
   assert.deepEqual(calls.find((c) => c[0] === 'rpc panel.open'), ['rpc panel.open', [10, 20, 100, 50], WIRE])
   answer().resolve({ window: 1048577, token: 5n })
@@ -203,7 +235,7 @@ test('closed: unpinned after unpin, parent-closed or refused when the window sys
   const pinnedPlain = plain.pinned.pin(plain.element as unknown as Element)
   pinnedPlain.unpin()
   assert.equal(await pinnedPlain.closed, 'unpinned')
-  const anchored = harness('1', true)
+  const anchored = harness('auto', true)
   const handle = anchored.pinned.pin(anchored.element as unknown as Element, { anchor: ANCHOR })
   anchored.answer().resolve({ window: 1048577, token: 5n })
   await Promise.resolve()
@@ -211,7 +243,7 @@ test('closed: unpinned after unpin, parent-closed or refused when the window sys
   assert.equal(await handle.closed, 'parent-closed')
   assert.ok(anchored.calls.some((c) => c[0] === 'closePanel'))
   assert.deepEqual(anchored.calls.filter((c) => c[0] === 'rpc panel.close').at(-1), ['rpc panel.close', 1048577])
-  const refused = harness('1', true)
+  const refused = harness('auto', true)
   const never = refused.pinned.pin(refused.element as unknown as Element, { anchor: ANCHOR })
   refused.answer().reject(new Error('no'))
   assert.equal(await never.closed, 'refused')
@@ -220,14 +252,14 @@ test('closed: unpinned after unpin, parent-closed or refused when the window sys
 const another = (element: object, panelId: number) => ({ ...element, panelId }) as unknown as Element
 
 test('a popup does not go with keyboard exclusive or with reserve; it goes with an anchor', () => {
-  const { element, pinned } = harness('1', true)
+  const { element, pinned } = harness('auto', true)
   assert.throws(() => pinned.pin(element as unknown as Element, { popup: true, keyboard: 'exclusive' }), TypeError)
   assert.throws(() => pinned.pin(element as unknown as Element, { popup: true, reserve: { edge: 'top' } }), TypeError)
   assert.doesNotThrow(() => pinned.pin(element as unknown as Element, { popup: true, anchor: ANCHOR }))
 })
 
 test('a popup opens with its parent panel\'s id, and handle.popup says whether it became one', async () => {
-  const { calls, element, pinned, answer } = harness('1', false, true)
+  const { calls, element, pinned, answer } = harness('auto', false, true)
   const parent = pinned.pin(element as unknown as Element)
   answer().resolve({ window: 1048577, token: 5n })
   await Promise.resolve()
@@ -242,7 +274,7 @@ test('a popup opens with its parent panel\'s id, and handle.popup says whether i
 })
 
 test('a popup the window system could not make is not one: handle.popup stays false', async () => {
-  const { element, pinned, answer } = harness('1', false, false)
+  const { element, pinned, answer } = harness('auto', false, false)
   const panel = pinned.pin(element as unknown as Element, { popup: true })
   answer().resolve({ window: 1048577, token: 5n })
   await Promise.resolve()
@@ -250,7 +282,7 @@ test('a popup the window system could not make is not one: handle.popup stays fa
 })
 
 test('a dismissed popup ends as dismissed and is closed like an unpin, and its child popups end with it', async () => {
-  const { calls, element, pinned, answer } = harness('1', false, true)
+  const { calls, element, pinned, answer } = harness('auto', false, true)
   const parent = pinned.pin(element as unknown as Element, { popup: true })
   answer().resolve({ window: 1048577, token: 5n })
   await Promise.resolve()
