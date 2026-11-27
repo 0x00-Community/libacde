@@ -165,6 +165,13 @@
 
 - acde 应用窗口 (清单 `frame` 不是 false) 的标题栏由运行时画、命中、拖动, **不在应用页面的文档里**, 也不在桌面的手里. 原生程序自己画 (CSD).
   `frame: false` 的应用自己画标题栏, 由 `acde:window.hostControls` 决定要不要画窗口按钮.
+- 浮层窗框 (清单 `frame: 'overlay'`, 网页标准「窗口控件浮层」, Akira-TL/dopame#25): 运行时不画标题栏底和标题, 只把窗口按钮浮在页面上方, 页面从窗口顶部开始
+  (窗口大小就是页面大小, `Frame.windowSize` 不加标题栏高). 启动器建窗时给原生 `claim(token, {frame, overlay: true})`, Rust 侧是
+  `acde::render::WindowFrame::Overlay { height }` (`None` 是 `frame: false`, `Bar { height }` 是通用顶栏; `Platform::claim` 收它, C 接口只收高度, 浮层按通用顶栏).
+  宿主 (acdes 的 `crates/window`) 用 `Decoration::controls_only(true)` 只画按钮, 按 `Decoration::titlebar_area(theme, width, height)` (按钮之外的那段, 和
+  `grab_hints` 标题栏那一格同一个出处) 发事件 `titlebararea {x, y, width, height}` (`Event::titlebar_area`, 页面 CSS 像素; 全屏时四项都没有, 表示按钮收起),
+  只发给浮层窗口, 值没变不发. 页面据此给出 `navigator.windowControlsOverlay` (`visible`、`getTitlebarAreaRect()`、`geometrychange`, `js/dom` 的 `dom/window.ts`) 和 CSS `env(titlebar-area-*)` (见 `docs/agents/runtime/webs.md`「窗框」).
+  约定写在 acdes `docs/agents/window-paint.md`「浮层窗框」.
 - 桌面只能**声明**样子和行为: `acde:desktop.setFrameTheme(theme | null)` (SDK `FrameTheme`: 活动 / 非活动的颜色、`buttonStyle`、`buttonSide`、
   `titleAlign`、给不支持深色的页面用的 `light`; 每次给整个主题, `null` 回到默认) 和 `setDoubleClick('fill' | 'minimize' | 'none')`.
   未知的键忽略并记 warn, 坏颜色抛 TypeError. 规则见 `docs/agents/runtime/webs.md`「窗框」.

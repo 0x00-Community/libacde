@@ -102,6 +102,11 @@ export class ShellInput {
       case 'panelclosed': return raw.key === 'dismissed' ? { type: 'panelended', id: raw.code ?? 0, why: 'dismissed' } : null
       case 'exit': return { type: 'exit' }
       case 'resize': return { type: 'resize', width: raw.width ?? 0, height: raw.height ?? 0, scale: raw.scale ?? this.#scale }
+      case 'titlebararea': {
+        const { x, y, width, height } = raw
+        const shown = x !== undefined && y !== undefined && width !== undefined && height !== undefined
+        return { type: 'titlebararea', area: shown ? [x, y, width, height] : null }
+      }
       case 'dndenter': return { type: 'dndenter', target: this.#hitTest(raw.x ?? 0, raw.y ?? 0), x: raw.x ?? 0, y: raw.y ?? 0, mime: raw.mime ?? [] }
       case 'dndmove': return { type: 'dndmove', target: this.#hitTest(raw.x ?? 0, raw.y ?? 0), x: raw.x ?? 0, y: raw.y ?? 0 }
       case 'dnddrop': {

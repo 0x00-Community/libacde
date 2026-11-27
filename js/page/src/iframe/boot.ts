@@ -43,7 +43,7 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
   const { host, init, port } = natives
   Host.label = init.name
   const dom = natives.createDocument(init.width, init.height, init.scale, { resources: init.resources, dark: init.dark })
-  const surface = claimSurface(natives.surface, '0', 0, host, natives.beforeWait)
+  const surface = claimSurface(natives.surface, '0', { frame: 0 }, host, natives.beforeWait)
   host.requestFrame = () => surface.requestFrame()
   const page = install(globalThis, dom, host, {
     url: init.url,

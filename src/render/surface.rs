@@ -69,6 +69,22 @@ pub struct WindowShadow {
     pub color: [u8; 4],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowFrame {
+    None,
+    Bar { height: u32 },
+    Overlay { height: u32 },
+}
+
+impl WindowFrame {
+    pub fn height(self) -> u32 {
+        match self {
+            WindowFrame::None => 0,
+            WindowFrame::Bar { height } | WindowFrame::Overlay { height } => height,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowLook {
     pub radius: f64,

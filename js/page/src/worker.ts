@@ -96,7 +96,9 @@ async function boot(natives: WebNatives): Promise<void> {
   if (init.accent) dom.setAccent?.(init.accent)
   if (init.reducedMotion) dom.setReducedMotion?.(true)
   const files = natives.sys !== undefined
-  const surface = claimSurface(natives.surface, init.token, init.kind === 'window' ? Frame.height(init.app, init.titlebar) : 0, host, natives.beforeWait)
+  const framed = init.kind === 'window'
+  const frame = { frame: framed ? Frame.height(init.app, init.titlebar) : 0, overlay: framed && Frame.overlay(init.app) }
+  const surface = claimSurface(natives.surface, init.token, frame, host, natives.beforeWait)
   const title = (text: string) => surface.setTitle(text || (init.app?.label ?? init.name))
   title('')
   host.requestFrame = () => surface.requestFrame()
@@ -171,6 +173,7 @@ async function boot(natives: WebNatives): Promise<void> {
   self?.tint(init.accent ?? null)
   self?.shade(init.wallTone ?? null)
   self?.useMaterial(init.app?.window?.material)
+  if (self) page.onDragRegions((rects) => self.dragRegions(rects))
   const windows = new WindowList(rpc, init.windows)
   const bridge = new RemoteBridge(rpc, init, self, windows, permits)
   const actions = self && init.app ? new Actions(init.app.actions ?? [], (event) => void rpc.call('actions', 'event', [event]).catch(() => undefined)) : null

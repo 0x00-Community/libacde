@@ -61,6 +61,8 @@ pub(crate) struct Engine {
     pub(crate) input: Option<crate::log::Trace>,
     pub(crate) held: Vec<crate::render::Cmd>,
     pub(crate) cursor: &'static str,
+    drag_regions: Vec<[f64; 4]>,
+    drag_changed: bool,
     pub(crate) animation_events: Vec<blitz_dom::AnimationEvent>,
     pub(crate) animation_events_wanted: bool,
     pub(crate) page_waker: Option<Box<dyn Fn() + Send>>,
@@ -133,6 +135,8 @@ impl Engine {
             input: None,
             held: Vec::new(),
             cursor: "default",
+            drag_regions: Vec::new(),
+            drag_changed: false,
             animation_events: Vec::new(),
             animation_events_wanted: false,
             page_waker: None,
@@ -584,6 +588,7 @@ impl Engine {
                 self.animation_events.extend(fresh);
             }
             self.cursor = crate::render::cursor::of(&self.doc);
+            self.note_drag_regions();
             self.stats.resolve_ms = crate::log::since_ms(start);
             self.stats.resolve.add(self.stats.resolve_ms);
             self.stats.resolves += 1;
@@ -595,6 +600,28 @@ impl Engine {
             }
         }
         &self.doc
+    }
+
+    fn note_drag_regions(&mut self) {
+        let regions = crate::render::geometry::Geometry { doc: &self.doc }.drag_regions();
+        if regions == self.drag_regions {
+            return;
+        }
+        self.drag_regions = regions;
+        self.drag_changed = true;
+        if self.in_task.is_none() {
+            self.wake_page();
+        }
+    }
+
+    pub(crate) fn take_drag_regions(&mut self) -> Option<Vec<[f64; 4]>> {
+        std::mem::take(&mut self.drag_changed).then(|| self.drag_regions.clone())
+    }
+
+    pub(crate) fn set_environment(&mut self, name: &str, value: Option<&str>) {
+        if self.doc.set_environment(name, value) {
+            self.touch();
+        }
     }
 }
 

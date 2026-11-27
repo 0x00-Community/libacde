@@ -502,7 +502,7 @@ impl CPlatform {
 }
 
 impl Platform for CPlatform {
-    fn claim(&self, token: u64, render: RenderHandle, frame: u32, app: Option<String>) -> Result<Box<dyn Window>, String> {
+    fn claim(&self, token: u64, render: RenderHandle, frame: crate::render::WindowFrame, app: Option<String>) -> Result<Box<dyn Window>, String> {
         let Some(claim) = self.0.claim else {
             return Headless.claim(token, render, frame, app);
         };
@@ -510,7 +510,7 @@ impl Platform for CPlatform {
         let app = app.as_deref().map_or(null(), |app| held.text(app));
         let render = Box::into_raw(Box::new(AcdeRender(render)));
         let (mut window, mut error) = (AcdeWindow::default(), AcdeStrings(Vec::new()));
-        match unsafe { claim(self.0.ctx, token, render, frame, app, &mut window, &mut error) } {
+        match unsafe { claim(self.0.ctx, token, render, frame.height(), app, &mut window, &mut error) } {
             true => Ok(Box::new(CWindow(window))),
             false => Err(error.first().unwrap_or_else(|| format!("claimSurface {token}: refused"))),
         }

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Later, Settle, Value};
 use crate::host::surface::{DragImage, Event, PanelOpening, Surface};
-use crate::render::ClipboardEntry;
+use crate::render::{ClipboardEntry, WindowFrame};
 
 use super::{STATE, traced};
 
@@ -188,7 +188,14 @@ crate::host::binding::natives! { pub(crate) SURFACE:
     "claim" => fn surface_claim(a) {
         let token = token(a, 0, "claimSurface")?;
         let render = crate::host::dom::render_handle().ok_or_else(|| Error::new(ErrorKind::Error, "claimSurface: this web has no document yet"))?;
-        let frame = number(a.input(1).get("frame")).filter(|height| *height >= 1.0).map_or(0, |height| height.round().min(f64::from(u16::MAX)) as u32);
+        let options = a.input(1);
+        let height = number(options.get("frame")).filter(|height| *height >= 1.0).map(|height| height.round().min(f64::from(u16::MAX)) as u32);
+        let overlay = options.get("overlay").is_some_and(Input::is_true);
+        let frame = match height {
+            None => WindowFrame::None,
+            Some(height) if overlay => WindowFrame::Overlay { height },
+            Some(height) => WindowFrame::Bar { height },
+        };
         let (app, platform) = STATE.with(|s| (s.borrow().app.clone(), s.borrow().platform.clone()));
         let platform = platform.ok_or_else(|| Error::new(ErrorKind::Error, "claimSurface: this web has no platform"))?;
         let surface = Surface::claim(&platform, token, render, frame, app).map_err(|e| Error::new(ErrorKind::Error, e))?;

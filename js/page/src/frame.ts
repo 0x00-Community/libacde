@@ -34,9 +34,13 @@ export class Frame {
     return app && app.frame !== false ? titlebar : 0
   }
 
+  static overlay(app: Pick<AppManifest, 'frame'> | null | undefined): boolean {
+    return app?.frame === 'overlay'
+  }
+
   static windowSize(app: Pick<AppManifest, 'frame' | 'size'>, titlebar: number = Frame.HEIGHT): readonly [number, number] {
     const [width, height] = app.size ?? Frame.#SIZE
-    return [width, height + Frame.height(app, titlebar)]
+    return [width, height + (Frame.overlay(app) ? 0 : Frame.height(app, titlebar))]
   }
 
   static grabs(surface: Pick<NativeSurface, 'requestGrab' | 'releaseGrab'>): {

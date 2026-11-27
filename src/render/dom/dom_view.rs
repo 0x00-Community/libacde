@@ -380,8 +380,15 @@ impl Dom {
     }
 
     pub fn take_frame(&self, animation_events: bool) -> FrameTake {
-        self.read(|e| Ok(FrameTake { scrolled: e.take_scrolled(), loaded: e.take_loaded(), animation: animation_events.then(|| e.take_animation_events()) }))
-            .unwrap_or_default()
+        self.read(|e| {
+            Ok(FrameTake {
+                scrolled: e.take_scrolled(),
+                loaded: e.take_loaded(),
+                animation: animation_events.then(|| e.take_animation_events()),
+                regions: e.take_drag_regions(),
+            })
+        })
+        .unwrap_or_default()
     }
 
     pub fn sheet_state(&self, id: u32) -> Result<u8> {

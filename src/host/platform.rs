@@ -2,7 +2,7 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::model::{Event, OpenRequest, SaveRequest, Waker};
-use crate::render::{RenderHandle, SurfaceCommand};
+use crate::render::{RenderHandle, SurfaceCommand, WindowFrame};
 
 pub trait Window {
     fn window(&self) -> u32;
@@ -59,7 +59,7 @@ pub trait Display: Send + Sync {
 }
 
 pub trait Platform: Send + Sync {
-    fn claim(&self, token: u64, render: RenderHandle, frame: u32, app: Option<String>) -> Result<Box<dyn Window>, String>;
+    fn claim(&self, token: u64, render: RenderHandle, frame: WindowFrame, app: Option<String>) -> Result<Box<dyn Window>, String>;
 
     fn exports(&self) -> crate::host::binding::Values {
         Vec::new()
@@ -126,7 +126,7 @@ impl Portal {
 pub struct Headless;
 
 impl Platform for Headless {
-    fn claim(&self, _: u64, _: RenderHandle, _: u32, _: Option<String>) -> Result<Box<dyn Window>, String> {
+    fn claim(&self, _: u64, _: RenderHandle, _: WindowFrame, _: Option<String>) -> Result<Box<dyn Window>, String> {
         Err("claimSurface: no windows here".into())
     }
 }

@@ -52,8 +52,15 @@ pub type EventName = String;
 pub type EventName = std::borrow::Cow<'static, str>;
 
 impl Event {
+    pub const TITLEBAR_AREA: &'static str = "titlebararea";
+
     pub fn named(kind: impl Into<EventName>) -> Self {
         Self { kind: kind.into(), ..Default::default() }
+    }
+
+    pub fn titlebar_area(area: Option<[f64; 4]>) -> Self {
+        let [x, y, width, height] = area.map_or([None; 4], |rect| rect.map(Some));
+        Self { x, y, width, height, ..Self::named(Self::TITLEBAR_AREA) }
     }
 }
 

@@ -38,6 +38,7 @@ export interface DomNative {
   document(): number
   parseDocument(html: string): void
   setBaseUrl(url: string): void
+  setEnvironment(name: string, value: string | null): void
   parseXmlDocument(text: string, contentType: string): void
   viewport(): { width: number; height: number; scale: number }
 
@@ -234,6 +235,7 @@ export interface FrameTake {
   readonly scrolled: Uint32Array
   readonly loaded: Uint32Array
   readonly animation: AnimationEvents | null
+  readonly regions: Float64Array | null
 }
 
 export interface AnimationEvents {

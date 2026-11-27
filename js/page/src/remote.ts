@@ -148,6 +148,45 @@ type OwnEvent = WindowEventName | 'accent' | 'wallTone'
 
 type PageLike = { dispatchEvent(event: Event): boolean; Event: typeof Event; document: Document }
 
+type GrabHint = readonly [x: number, y: number, width: number, height: number, edges: number]
+
+class GrabHints {
+  static readonly #MOST = 256
+  #script: GrabHint[] = []
+  #regions: GrabHint[] = []
+  #queued = false
+  readonly #send: (hint: GrabHint) => void
+
+  constructor(send: (hint: GrabHint) => void) {
+    this.#send = send
+  }
+
+  script(hint: GrabHint): void {
+    if (hint[2] <= 0 || hint[3] <= 0) this.#script = []
+    else if (this.#script.length < GrabHints.#MOST) this.#script.push(hint)
+    this.#queue()
+  }
+
+  regions(rects: Float64Array): void {
+    this.#regions = []
+    for (let i = 0; i + 3 < rects.length; i += 4) {
+      const [x, y] = [Math.floor(rects[i]!), Math.floor(rects[i + 1]!)]
+      this.#regions.push([x, y, Math.ceil(rects[i]! + rects[i + 2]!) - x, Math.ceil(rects[i + 1]! + rects[i + 3]!) - y, 0])
+    }
+    this.#queue()
+  }
+
+  #queue(): void {
+    if (this.#queued) return
+    this.#queued = true
+    globalThis.queueMicrotask(() => {
+      this.#queued = false
+      this.#send([0, 0, 0, 0, 0])
+      for (const hint of [...this.#regions, ...this.#script]) this.#send(hint)
+    })
+  }
+}
+
 export class WindowSelf {
   static readonly #EDGES: Record<WindowEdge, number> = { top: 1, bottom: 2, left: 4, right: 8 }
   static readonly #OWN: Record<OwnEvent, true> = {
@@ -170,6 +209,7 @@ export class WindowSelf {
   readonly #rpc: Rpc
   readonly #surface: NativeSurface
   readonly #page: PageLike
+  readonly #hints = new GrabHints((hint) => this.#surface.setGrabHint(...hint))
   #menus: AppMenu[] = []
   readonly #handlers = new Map<OwnEvent, Set<(value?: unknown) => unknown>>()
   #unmount: (() => void) | null = null
@@ -205,6 +245,10 @@ export class WindowSelf {
 
   get hostControls(): boolean {
     return this.#surface.hostControls === true
+  }
+
+  dragRegions(rects: Float64Array): void {
+    this.#hints.regions(rects)
   }
 
   changed(state: string, previous: string): void {
@@ -267,7 +311,7 @@ export class WindowSelf {
     requestMode: (mode: WindowMode) => this.#surface.requestMode(mode),
     requestState: (state: WindowState) => this.#surface.requestState(state),
     setGrabHint: (rect: WindowRect, edges: readonly WindowEdge[] = []) =>
-      this.#surface.setGrabHint(rect.x, rect.y, rect.width, rect.height, edges.reduce((bits, e) => bits | WindowSelf.#EDGES[e], 0)),
+      this.#hints.script([rect.x, rect.y, rect.width, rect.height, edges.reduce((bits, e) => bits | WindowSelf.#EDGES[e], 0)]),
     setBackdrop: (rect: WindowRect | null, effect: BackdropEffect = {}) => {
       const r = rect ?? { x: 0, y: 0, width: 0, height: 0 }
       const k = cornerShape('setBackdrop: shape', effect.shape)

@@ -42,7 +42,8 @@ pub use nested::Nesting;
 pub use net::{Load, Loader};
 pub(crate) use net::{resource_file, system_file};
 pub use surface::{
-    ClipboardEntry, ClipboardReadReply, ClipboardTypesReply, DragImage, IME_FLOAT_PANEL, ImeFloat, SurfaceCommand, WindowLook, WindowMaterial, WindowShadow,
+    ClipboardEntry, ClipboardReadReply, ClipboardTypesReply, DragImage, IME_FLOAT_PANEL, ImeFloat, SurfaceCommand, WindowFrame, WindowLook, WindowMaterial,
+    WindowShadow,
 };
 
 use std::panic::{AssertUnwindSafe, catch_unwind};

@@ -21,7 +21,7 @@ export interface WindowAppConfig {
   readonly heapMb?: number
   readonly size?: readonly [number, number]
   readonly multiple?: boolean
-  readonly frame?: boolean
+  readonly frame?: AppManifest['frame']
   readonly window?: AppManifest['window']
   readonly lifecycle?: AppManifest['lifecycle']
   readonly actions?: AppManifest['actions']
