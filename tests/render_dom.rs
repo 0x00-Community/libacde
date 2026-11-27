@@ -1011,6 +1011,7 @@ fn css_animation_and_transition_events() {
     for ms in (16..=400).step_by(16) {
         handle.tick(f64::from(ms));
         seen.extend(animation_events(&dom));
+        dom.commit();
     }
     assert_eq!(
         seen,
