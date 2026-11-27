@@ -25,6 +25,12 @@
     把 `env(titlebar-area-x / -y / -width / -height)` 设成那块区域 (页面 CSS 像素, 带 `px`), 再发 `geometrychange`, 事件处理里读到的样式已是新值;
     按钮收起 (四项都没有) 时收回这四个名字, `env()` 回到 acss 内置的 `0px`. 一路是 render `Dom::set_environment` → blitz
     `BaseDocument::set_environment` → acss `Engine::set_environment`, 只有用了 `env()` 的元素重算.
+  - **拖动区 (`app-region`)**: render 每次重算样式和排版后 (`Engine::resolved`) 按文档顺序走一遍元素 (`render/geometry.rs` 的 `Geometry::drag_regions`): `app-region: drag` 的元素
+    的边框盒 (页面 CSS 像素, 带变换的取外接矩形) 加进拖动区, `no-drag` 的从已有的矩形里挖掉, 结果最多 256 个矩形; 和上次不同时记下并叫醒页面,
+    页面下一帧经 `takeFrame` 的 `regions` 拿到, 交给 `WindowSelf.dragRegions`. 页面一侧把它和 `setGrabHint` 给的提示并成一张表 (`remote.ts`
+    的 `GrabHints`): 任一边变了就在微任务里先发一条空提示清空, 再发拖动区 (edges 为 0, 即移动窗口), 最后发 `setGrabHint` 的提示 (后发的在重叠处优先,
+    所以页面自己的改大小提示压过拖动区). `setGrabHint` 照旧: 宽或高 ≤ 0 清空页面给的那部分, 其余追加 (最多 256 条). SDK 里 `setGrabHint` 标为过时,
+    新代码用 CSS `app-region`.
 - **钉住的面板** (Dock、菜单栏、弹出层): 桌面页面调 `acde.desktop.pin(element, {margin?})` → `{update(), unpin()}`, 元素成为单独的 `pinned`
   窗口, 状态和 React 树还在同一个文档里. `pinned.ts` 量元素 (并上 render 报的绘制范围 `panelmove`, 页面坐标由 render 用画那一帧的面板矩形算 (`Panel.reach`); 绘制范围记在当时的视口坐标里, 视口宽高或 `devicePixelRatio` 变了就丢掉重量, 并完截到视口以内是裁边不是平移), 要令牌 (`Shell.grant({mode: 'pinned', rect})`),
   再开一个 toplevel (acdes 的 `crates/window` `panel.rs`; 宿主窗口里是 owner 为桌面的表项), `Dom::set_panel` 让 render 单独画它 (`Frame.panels`). 输入区域只是

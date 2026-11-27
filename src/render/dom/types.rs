@@ -41,6 +41,7 @@ pub struct FrameTake {
     pub scrolled: Vec<u32>,
     pub loaded: Vec<u32>,
     pub animation: Option<AnimationEvents>,
+    pub regions: Option<Vec<Quad>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

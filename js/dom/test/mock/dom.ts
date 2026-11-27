@@ -1,4 +1,4 @@
-import type { AnimationEventRecord, AnimationEvents, DomNative, Metrics } from '../../src/native.ts'
+import type { AnimationEventRecord, AnimationEvents, DomNative, FrameTake, Metrics } from '../../src/native.ts'
 import { parseColor } from './color.ts'
 import { MockTree, NONE, type HNode } from './tree.ts'
 
@@ -291,8 +291,12 @@ export class MockDom extends MockTree implements DomNative {
     return { animating: false, events: this.animationEvents.splice(0) }
   }
 
-  takeFrame(animationEvents: boolean): { scrolled: Uint32Array; loaded: Uint32Array; animation: AnimationEvents | null } {
-    return { scrolled: this.takeScrolled(), loaded: this.takeLoaded(), animation: animationEvents ? this.takeAnimationEvents() : null }
+  dragRegions: Float64Array | null = null
+
+  takeFrame(animationEvents: boolean): FrameTake {
+    const regions = this.dragRegions
+    this.dragRegions = null
+    return { scrolled: this.takeScrolled(), loaded: this.takeLoaded(), animation: animationEvents ? this.takeAnimationEvents() : null, regions }
   }
 
   takeLoaded(): Uint32Array {

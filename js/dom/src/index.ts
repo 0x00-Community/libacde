@@ -179,6 +179,7 @@ export interface WebInternals {
   setLifecycle(pace: Pace): void
   setActive(active: boolean): void
   setTitlebarArea(area: TitlebarArea | null): void
+  onDragRegions(handler: (rects: Float64Array) => void): void
   clock(request: ClockRequest): Promise<ClockState> | ClockState
   reportError(error: unknown, at?: ErrorPlace): void
   unhandledRejection(promise: Promise<unknown>, reason: unknown): boolean
@@ -293,6 +294,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   }
 
   let frameVersion = -1
+  let dragRegions = (_rects: Float64Array): void => {}
   onCssEventsWanted(() => frames.request())
   host.setModuleSource?.(moduleSource)
   inner(document, 'addEventListener').call(document, 'pointerdown', (event: Event) => lightDismiss(event.target as never), true)
@@ -335,6 +337,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       const taken = dom.takeFrame(cssEventsWanted())
       try {
         deliverScrolls(taken.scrolled)
+        if (taken.regions) dragRegions(taken.regions)
         animating = deliverCssEvents(taken.animation)
         if (framesPending() && !documentState.hidden && !documentState.suspended && !gpuFrames.behind()) runAnimationFrames(clockNow(), report)
         if (!documentState.hidden && !documentState.suspended) workerFrames.run(clockNow())
@@ -403,6 +406,9 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
     },
     setTitlebarArea(area) {
       WindowControlsOverlay.set(navigator.windowControlsOverlay, area)
+    },
+    onDragRegions(handler) {
+      dragRegions = handler
     },
     clock: (request) => clockHandle(request, adoptTimers),
     reportError,

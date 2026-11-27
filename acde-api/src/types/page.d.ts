@@ -471,6 +471,7 @@ export interface AcdeWindow {
   requestAttention(): Promise<void>
   requestState(state: WindowState): void
   requestMode(mode: WindowMode): void
+  /** @deprecated 改用 CSS app-region */
   setGrabHint(rect: WindowRect, edges?: readonly WindowEdge[]): void
   setBackdrop(
     rect: WindowRect | null,

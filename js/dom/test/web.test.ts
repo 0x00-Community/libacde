@@ -438,6 +438,16 @@ test('a new titlebar area fires geometrychange once with the rect and visible; t
   assert.equal(web.dom.environment.size, 0, 'hidden buttons give env() back its built-in values')
 })
 
+test('drag regions the render reports reach the onDragRegions handler once, on the next frame', async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  const seen: number[][] = []
+  web.internals.onDragRegions((rects) => seen.push([...rects]))
+  web.dom.dragRegions = new Float64Array([0, 0, 100, 30])
+  web.internals.frame(0)
+  web.internals.frame(16)
+  assert.deepEqual(seen, [[0, 0, 100, 30]])
+})
+
 test('WindowControlsOverlayGeometryChangeEvent needs a DOMRect and defaults visible to false', async () => {
   using web = await page('<!doctype html><html><body></body></html>')
   assert.equal(web.run("new WindowControlsOverlayGeometryChangeEvent('geometrychange', { titlebarAreaRect: new DOMRect(1, 2, 3, 4) }).visible"), false)

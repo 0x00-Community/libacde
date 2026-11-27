@@ -235,6 +235,7 @@ export interface FrameTake {
   readonly scrolled: Uint32Array
   readonly loaded: Uint32Array
   readonly animation: AnimationEvents | null
+  readonly regions: Float64Array | null
 }
 
 export interface AnimationEvents {

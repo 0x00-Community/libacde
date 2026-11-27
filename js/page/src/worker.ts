@@ -173,6 +173,7 @@ async function boot(natives: WebNatives): Promise<void> {
   self?.tint(init.accent ?? null)
   self?.shade(init.wallTone ?? null)
   self?.useMaterial(init.app?.window?.material)
+  if (self) page.onDragRegions((rects) => self.dragRegions(rects))
   const windows = new WindowList(rpc, init.windows)
   const bridge = new RemoteBridge(rpc, init, self, windows, permits)
   const actions = self && init.app ? new Actions(init.app.actions ?? [], (event) => void rpc.call('actions', 'event', [event]).catch(() => undefined)) : null

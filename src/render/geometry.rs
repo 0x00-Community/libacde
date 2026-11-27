@@ -1,7 +1,10 @@
+use blitz_dom::acss::properties::keywords::AppRegion;
 use blitz_dom::{BaseDocument, Node, NodeData, NodeId};
 use kurbo::Affine;
 
 use crate::render::Rect;
+
+const DRAG_RECTS: usize = 256;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Metrics {
@@ -149,5 +152,74 @@ impl Geometry<'_> {
             scroll_height: client_height.max(0.0) + f64::from(l.scroll_height()),
             offset_parent: None,
         })
+    }
+
+    pub(crate) fn drag_regions(&self) -> Vec<[f64; 4]> {
+        let mut drag = Vec::new();
+        let mut stack = vec![self.doc.root_node().id];
+        while let Some(id) = stack.pop() {
+            let Some(node) = self.doc.get_node(id) else { continue };
+            if let Some(style) = node.style() {
+                if style.is_display_none() {
+                    continue;
+                }
+                let region = *style.groups.app_region();
+                if region != AppRegion::None
+                    && let Some(r) = self.client_rect(id)
+                {
+                    mark(&mut drag, kurbo::Rect::new(r.x, r.y, r.x + r.width, r.y + r.height), region == AppRegion::Drag);
+                }
+            }
+            stack.extend(node.children.iter().rev().copied());
+        }
+        drag.into_iter().map(|r| [r.x0, r.y0, r.width(), r.height()]).collect()
+    }
+}
+
+fn mark(drag: &mut Vec<kurbo::Rect>, rect: kurbo::Rect, on: bool) {
+    if !solid(rect) {
+        return;
+    }
+    if on {
+        if drag.len() < DRAG_RECTS {
+            drag.push(rect);
+        }
+    } else {
+        *drag = drag.iter().flat_map(|&r| minus(r, rect)).take(DRAG_RECTS).collect();
+    }
+}
+
+fn minus(r: kurbo::Rect, hole: kurbo::Rect) -> Vec<kurbo::Rect> {
+    let cut = r.intersect(hole);
+    if !solid(cut) {
+        return vec![r];
+    }
+    let pieces = [
+        kurbo::Rect::new(r.x0, r.y0, r.x1, cut.y0),
+        kurbo::Rect::new(r.x0, cut.y1, r.x1, r.y1),
+        kurbo::Rect::new(r.x0, cut.y0, cut.x0, cut.y1),
+        kurbo::Rect::new(cut.x1, cut.y0, r.x1, cut.y1),
+    ];
+    pieces.into_iter().filter(|p| solid(*p)).collect()
+}
+
+fn solid(r: kurbo::Rect) -> bool {
+    r.width() > 0.0 && r.height() > 0.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_drag_cuts_a_hole_and_a_later_drag_fills_it_again() {
+        let hole = kurbo::Rect::new(40.0, 5.0, 60.0, 25.0);
+        let mut drag = Vec::new();
+        mark(&mut drag, kurbo::Rect::new(0.0, 0.0, 100.0, 30.0), true);
+        mark(&mut drag, hole, false);
+        assert_eq!(drag.iter().map(|r| r.area()).sum::<f64>(), 100.0 * 30.0 - 20.0 * 20.0);
+        assert!(drag.iter().all(|r| !solid(r.intersect(hole))));
+        mark(&mut drag, kurbo::Rect::new(45.0, 10.0, 55.0, 20.0), true);
+        assert_eq!(drag.len(), 5);
     }
 }
