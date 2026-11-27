@@ -220,6 +220,9 @@
   和只读的 `FileSystemHandle` (`items[i].getAsFileSystemHandle()`), **拿不到路径**: 本地文件的 `text/uri-list`、`text/plain` 被去掉. 要在 `drop` 里同步取
   `items`. 桌面要把拖来的东西放到哪里, 读内容后自己写 (见 `docs/agents/web/fs.md`「拖放和打开请求的句柄」「拖放不再授权」).
 - 从桌面页拖出去: `draggable="true"` 的元素照标准开始拖动, `dataTransfer` 里的字符串类型交给系统拖放, 别的窗口照常收.
+  源上 `dragend` 的 `dropEffect` 照规范定: 放在本页 (含本页的其他面, 如桌面主面) 时, 只有最后一次 `dragover` 被取消、`drop` 也被取消, 才是页面在
+  `dataTransfer.dropEffect` 里留下的值 (`dragover` 里没设时 `copy`), 否则 `none`, 不看窗口系统报的“已放下” (`DragDrop.landed`, js/page `dnd.ts`);
+  放到别的窗口时以窗口系统为准: 放下了是 `copy`, 没放下是 `none`. 拖进来的文件要先借出来, `drop` 晚一步派发, 这时以 `dragover` 是否被取消为准.
   上一次拖动的 `dragend` (窗口系统的拖放结束) 还没到时又按下鼠标, 页面先把上一次拖动当作没放成结束掉 (源上照发 `dragend`, `dropEffect` 为 `none`),
   再照常开始新的; 之后才到的那条结束在新拖动开始前到达时不起作用, 开始后才到会提前结束页面里的新拖动, 系统拖放不受影响 (js/page `host.ts`).
 

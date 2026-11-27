@@ -70,7 +70,10 @@ export class Host {
     }, scale)
     this.#text = new TextEntry(page, dom)
     this.#dnd = new DragDrop(page)
-    this.#drag = new DragSource(page, (data, icon) => this.#surface?.startDrag(data, icon), (element) => {
+    this.#drag = new DragSource(page, (data, icon) => {
+      this.#dnd.ownDragStarted()
+      this.#surface?.startDrag(data, icon)
+    }, (element) => {
       const id = page.idOf(element)
       try {
         return id < 0 ? null : dom.capture(id, 1)
@@ -149,7 +152,7 @@ export class Host {
         return this.#dnd.handle(event)
       case 'dragend':
         if (this.#drag.active) {
-          this.#drag.end(event.dropped)
+          this.#drag.end(event.dropped, this.#dnd.landed())
           this.#buttons = 0
         }
         return
@@ -177,7 +180,7 @@ export class Host {
       case 'pointerdown': {
         const button = event.button ?? 0
         if (this.#drag.active) {
-          this.#drag.end(false)
+          this.#drag.end(false, null)
           this.#buttons = 0
         }
         this.#buttons |= 1 << button
