@@ -85,7 +85,7 @@
     只给桌面; 别的名字是桌面服务 (应用要在清单 `services` 列出那个服务, 否则 403, 没起回 503). 被拒的形状同 acdes (`status`、`code`).
   - 本地会话自己回答: `apps.list`、`apps.open` (在跑的单例应用提到前面并收到请求 `{type: 'request', request, lent: []}`, 回 `running: true`;
     `newWindow` 只对 `multiple` 的应用开新的; 新起的回 `{kind: 'acde', id, app, window, pid, instance}`, 实例号逐应用递增; 请求要有清单 `requests` 里的
-    `kind`, 否则 400 `untyped_request` / 409 `not_accepted`; `open-link` 按 scheme 找应用), `window.setTitle` / `setMenus` (告诉桌面
+    `kind`, 否则 400 `untyped_request` / 409 `not_accepted`; `open-link` 见下面「打开链接」), `window.setTitle` / `setMenus` (告诉桌面
     `windowtitle` / `windowmenus`), `window.openUrl`、`page.notify` (桌面收 `notification`)、`windows.screenshot` (整个宿主窗口)、
     `windows.invokeMenu` (按窗口号给应用 `menuinvoke`)、`capabilities.request`、`permissions.list` / `pending` (空)、`desktops.list`、`session.others` (空)、
     `session.logout` (结束会话); 别的回 501 `unsupported`.
@@ -100,6 +100,10 @@
     `apps.setDefault(mime, 应用 id 或 .desktop)` (写 `acde-mimeapps.list`)、调试通道 `open {path, name?}` (绝对路径且存在) 都走这里.
     宿主上比 acdes 紧 (2026-11-24 的安全审查): 页面 (桌面和应用) 交来的路径解析软链后必须在 `ACDE_DEV_PLACES` (acdev dev 的隔离位置) 里, 或在借给这个调用方的文件夹里,
     否则 403; 只有调试通道 (开发者自己的 `acdev open`) 不受限. 带 `open-file` 请求的 `apps.open` 不论点没点名都要 `openFiles`.
+  - 打开链接 (`apps.open` 的 `open-link`、`window.openUrl`、dev 通道的 `open url`; 照 acdes `apps/defaults.rs` `open_link`): 点名了应用就交给它 (没有回 404);
+    否则清单 `schemes` 列了这个 scheme 的应用 → 按类型 `x-scheme-handler/<scheme>` 选 (记住的、`mimeTypes`; 原生程序 `gio launch` 同上只给桌面和系统应用) →
+    http / https 在 macOS / Windows 交给系统默认 (`Shell.openDefault`, 任何调用方; 先用 `URL` 规范成 `href`, 回 `{kind: 'native', id: null}`; headless 只打一行 info) →
+    404 `no_app` (桌面据此说明没有能打开网址的程序).
   - 借文件夹 (`apps.open(id, request, {root})`, 只给桌面, 应用要声明 `fs`, 否则 403 / 409): `lendPaths` 借给它, 请求带 `root: <借出名>`, 再给它的启动器推 `lend`,
     启动器给页面发 `fsroots` (加一个根); 在跑的应用同样先借再交请求. `apps.unlend(dir)` 给借过这个文件夹的应用推 `unlend` (启动器 `unlendRoot` 并发 `fsroots` 去掉), 回 `{revoked}`.
   - 应用开在桌面之上的 `free` 窗口里 (`grant({mode: 'free', size?})`, 尺寸同上), 起来后告诉桌面 `windowopen {window, appId, title, web, instance}`,
