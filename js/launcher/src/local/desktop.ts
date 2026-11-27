@@ -9,11 +9,13 @@ import { LocalOpener } from './open'
 import { LocalRegistry } from './registry'
 import { LocalSession, type LocalHost } from './session'
 
-export interface LocalDesktopParts extends Pick<LocalHost, 'launcher' | 'service'> {
+export interface LocalDesktopParts extends Pick<LocalHost, 'launcher' | 'service' | 'nativeAppearance'> {
   shell(title: string): LauncherShell
   readonly devtools?: NativeDevTools
   readonly signals: readonly ('SIGTERM' | 'SIGINT' | 'SIGHUP')[]
 }
+
+const APPEARANCE_FILE = () => join(xdgHome('state'), 'acde-local', 'appearance.json')
 
 export async function localDesktop(args: LaunchArgs, parts: LocalDesktopParts): Promise<number> {
   const files = { readText: (file: string) => readTextOr(file, null), readDir: readDirOr, isFile: (file: string) => stat(file)?.isFile === true }
@@ -27,16 +29,17 @@ export async function localDesktop(args: LaunchArgs, parts: LocalDesktopParts): 
   const shell = parts.shell(registry.desktop.desktop.name)
   const data = [xdgHome('data'), ...(process.env['XDG_DATA_DIRS'] || '/usr/local/share:/usr/share').split(':').filter(Boolean)]
   if (process.platform === 'darwin') data.push('/opt/homebrew/share', '/opt/local/share')
+  const writeText = (file: string, text: string) => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(`${file}.new`, text)
+    renameSync(`${file}.new`, file)
+  }
   const opener = new LocalOpener({
     readText: (file) => readTextOr(file, null),
     readDir: readDirOr,
     isDirectory: (path) => stat(path)?.isDirectory === true,
     exists: (path) => stat(path) !== null,
-    writeText: (file, text) => {
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(`${file}.new`, text)
-      renameSync(`${file}.new`, file)
-    },
+    writeText,
   }, {
     data,
     config: xdgHome('config'),
@@ -50,6 +53,8 @@ export async function localDesktop(args: LaunchArgs, parts: LocalDesktopParts): 
     ...(parts.devtools && { devtools: parts.devtools }),
     registry,
     rescan: scan,
+    appearanceStore: { read: () => readTextOr(APPEARANCE_FILE(), null), write: (text) => writeText(APPEARANCE_FILE(), text) },
+    ...(parts.nativeAppearance && { nativeAppearance: parts.nativeAppearance }),
     launcher: parts.launcher,
     service: parts.service,
   })

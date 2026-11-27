@@ -68,6 +68,7 @@ export interface DesktopBackendOptions {
   readonly bun?: () => string | null
   /** the runtime folder to give it when the session has no XDG_RUNTIME_DIR (tests) */
   readonly runtimeDir?: () => string
+  readonly calls?: ReadonlyMap<string, (args: readonly unknown[]) => unknown>
 }
 
 const START_MS = 1000
@@ -438,6 +439,8 @@ export class DesktopBackend {
     // no system confirmations here (acdes queues them from the system agent): nothing is ever waiting
     if (call === 'approvals.pending') return []
     if (call === 'approvals.show') throw refusal(404, 'not_found', 'no such approval: acdev dev has no system confirmations')
+    const answer = this.#options.calls?.get(call)
+    if (answer) return answer(args)
     throw unsupported(service, method)
   }
 }

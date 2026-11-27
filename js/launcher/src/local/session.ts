@@ -13,6 +13,8 @@ import { LocalServices } from './services'
 import { LocalGrants, declares } from './grants'
 import { sys } from '../../../page/src/sys/natives'
 import { DesktopBackend, type DesktopBackendOptions } from './backend'
+import { SessionAppearance, checkLockLook, checkThemes, type AppearanceStore } from './appearance'
+import type { AppearancePortal } from '../app/appearance'
 
 export interface SeatedPage {
   readonly window: number
@@ -33,6 +35,7 @@ export interface Seat {
   readonly devtools: NativeDevTools | undefined
   readonly grant: (() => GrantOptions) | null
   readonly windows: SessionWindows
+  readonly appearance?: AppearancePortal
   fresh(): Found | null
 }
 
@@ -60,6 +63,8 @@ export interface LocalHost {
   rescan(): LocalRegistry
   /** how the desktop backend is started (tests give fake processes) */
   readonly desktopBackend?: Pick<DesktopBackendOptions, 'processes' | 'bun' | 'env' | 'runtimeDir'>
+  readonly appearanceStore?: AppearanceStore
+  readonly nativeAppearance?: AppearancePortal
 }
 
 interface Running {
@@ -89,6 +94,7 @@ export class LocalSession implements PeerSide {
   })
   readonly #grants = new LocalGrants(() => this.#registry, this.#services, () => this.#backend.up)
   readonly #backend: DesktopBackend
+  readonly #appearance: SessionAppearance
   #generation = 0
   readonly #instances = new Map<string, number>()
   #desktop: Running | null = null
@@ -118,10 +124,17 @@ export class LocalSession implements PeerSide {
 
   constructor(readonly host: LocalHost) {
     this.#registry = host.registry
+    const log = (line: string) => void process.stderr.write(`acdev: ${line}\n`)
+    this.#appearance = new SessionAppearance(host.appearanceStore ?? null, host.nativeAppearance, log)
     this.#backend = new DesktopBackend({
       target: () => ({ dir: this.#registry.desktop.package.dir, program: this.#registry.desktop.desktop.backend?.program ?? null }),
       changed: (up) => this.#tellBackend(up),
-      log: (line) => process.stderr.write(`acdev: ${line}\n`),
+      log,
+      calls: new Map<string, (args: readonly unknown[]) => unknown>([
+        ['backend.setAppearance', (args) => this.#appearance.set(args[0])],
+        ['backend.setThemes', (args) => checkThemes(args[0])],
+        ['backend.setLockLook', (args) => checkLockLook(args[0])],
+      ]),
       ...host.desktopBackend,
     })
     this.hub = new ShellHub(host.shell, (event, owner) => this.#route(event, owner))
@@ -188,7 +201,9 @@ export class LocalSession implements PeerSide {
     const welcome = this.#grants.desktopWelcome()
     const link = new LocalLink(welcome, peer, this)
     const view = this.hub.view()
-    const seat: Seat = { shell: view.shell, devtools: this.#devtools(peer), grant: null, windows: this.windows, fresh: () => null }
+    const seat: Seat = {
+      shell: view.shell, devtools: this.#devtools(peer), grant: null, windows: this.windows, appearance: this.#appearance.portalFor(peer.id), fresh: () => null,
+    }
     const launcher = this.host.launcher(sessionOf(welcome, 'desktop'), link, seat)
     const running: Running = { peer, link, view, launcher, app: null, window: 0, title: desktop.desktop.name, menus: null, web: 'desktop' }
     this.#desktop = running
@@ -745,7 +760,10 @@ export class LocalSession implements PeerSide {
       const place = record && record.window !== 0 ? this.#places.get(record.window) : undefined
       return place ? { ...sized, rect: [...place] } : sized
     }
-    const seat: Seat = { shell: view.shell, devtools: this.#devtools(peer), grant, windows: this.windows, fresh: () => this.host.rescan().app(id) ?? null }
+    const seat: Seat = {
+      shell: view.shell, devtools: this.#devtools(peer), grant, windows: this.windows, appearance: this.#appearance.portalFor(peer.id),
+      fresh: () => this.host.rescan().app(id) ?? null,
+    }
     const launcher = this.host.launcher(sessionOf(welcome, 'app'), link, seat)
     const web = `${id}#${instance}`
     record = { peer, link, view, launcher, app, window: 0, title: app.app.label, menus: null, web }
@@ -777,6 +795,7 @@ export class LocalSession implements PeerSide {
     if (at < 0) return
     this.#running.splice(at, 1)
     this.#services.forget(record.peer)
+    this.#appearance.forget(record.peer.id)
     record.link.close()
     record.view.releaseAll()
     this.#refs.delete(record.window)

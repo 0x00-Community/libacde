@@ -121,7 +121,7 @@ describe('the desktop backend of acdev dev\'s local session (#59)', () => {
     processes.say({ type: 'call', id: 2, service: 'supervisor', method: 'connect', args: [{ versions: [2, 2] }] })
     processes.say({ type: 'call', id: 3, service: 'backend', method: 'serve', args: [{ roles: ['desktop'] }] })
     processes.say({ type: 'call', id: 4, service: 'backend', method: 'serve', args: [{ roles: ['desktop'] }] })
-    processes.say({ type: 'call', id: 5, service: 'backend', method: 'setThemes', args: [{}] })
+    processes.say({ type: 'call', id: 5, service: 'backend', method: 'setWallImage', args: [{}] })
     processes.say({ type: 'call', id: 6, service: 'approvals', method: 'pending', args: [{}] })
     processes.say({ type: 'call', id: 7, service: 'approvals', method: 'show', args: [{ id: 'a1' }] })
     const answers = processes.take().map((f) => [f['id'], (f['error'] as Frame | undefined)?.['status'] ?? f['ok']])

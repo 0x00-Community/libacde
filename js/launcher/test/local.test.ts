@@ -681,4 +681,36 @@ describe('the desktop backend in the local session (#59)', () => {
     assert.equal(await running, 0)
     assert.deepEqual(stopped, [77], 'the session stops the backend when it ends')
   })
+
+  test('backend.setAppearance (#57) is answered by the session and reaches the desktop and every open app; the choice is kept', async () => {
+    const lines: ((line: string) => void)[] = []
+    const written: string[] = []
+    const processes = {
+      spawn: (_argv: readonly string[], _env: unknown, _cwd: string, _exit: unknown, line: (l: string) => void) => (lines.push(line), 78),
+      write: (_pid: number, line: string) => written.push(line) > 0,
+      stop: () => {},
+    }
+    const kept = { text: null as string | null }
+    const appearanceStore = { read: () => kept.text, write: (text: string) => void (kept.text = text) }
+    const { desktop, launchers, local } = await started(tree, { desktopBackend: { processes, bun: () => '/bin/bun', env: { HOME: '/home/dev', XDG_RUNTIME_DIR: '/run/user/501' } }, appearanceStore })
+    await desktop.link.call('apps', 'open', ['appa'])
+    const heard = async (launcher: FakeLauncher) => {
+      const list: unknown[] = []
+      const portal = await launcher.seat.appearance!.open()
+      portal.watch((change) => list.push(change))
+      return list
+    }
+    const [deskHeard, appHeard] = [await heard(desktop), await heard(launchers[1]!)]
+    const answers = () => written.splice(0).map((l) => JSON.parse(l) as Record<string, unknown>).filter((f) => f['type'] === 'answer')
+    lines[0]!(JSON.stringify({ type: 'call', id: 1, service: 'backend', method: 'serve', args: [{ roles: ['desktop'] }] }))
+    lines[0]!(JSON.stringify({ type: 'call', id: 2, service: 'backend', method: 'setAppearance', args: [{ scheme: 'dark', accent: '#FF6F59', glass: 'medium', reducedTransparency: false }] }))
+    lines[0]!(JSON.stringify({ type: 'call', id: 3, service: 'backend', method: 'setAppearance', args: [{ scheme: 'dusk' }] }))
+    lines[0]!(JSON.stringify({ type: 'call', id: 4, service: 'backend', method: 'setThemes', args: [{ icons: 'Dopame' }] }))
+    lines[0]!(JSON.stringify({ type: 'call', id: 5, service: 'backend', method: 'setLockLook', args: [{ pending: 2 }] }))
+    assert.deepEqual(answers().slice(1).map((a) => [a['id'], (a['error'] as Record<string, unknown> | undefined)?.['status'] ?? a['ok']]), [[2, null], [3, 400], [4, null], [5, null]])
+    assert.deepEqual(deskHeard, [{ dark: true, accent: '#ff6f59', glass: 1 }])
+    assert.deepEqual(appHeard, deskHeard)
+    assert.equal(JSON.parse(kept.text!).scheme, 'dark')
+    local.end(0)
+  })
 })

@@ -147,7 +147,7 @@ class Launcher {
       production: !process.env['ACDE_DEV'],
       trace: this.#trace,
     }, fixed === true)
-    void followAppearance(natives.native.Appearance, fixed !== null, (change) => this.#appearance(change))
+    void followAppearance(seat?.appearance ?? natives.native.Appearance, fixed !== null, (change) => this.#appearance(change))
     this.#backend = session.kind === 'app' && session.found?.app.backend ? new AppBackend(session.found) : null
     const port = manager?.welcome.port
     this.#port = port ? new PagePort(port.data ?? null, manager.connectBackend?.bind(manager), (line) => process.stderr.write(`acdev: ${line}\n`)) : null
@@ -157,6 +157,7 @@ class Launcher {
     return {
       shell: (title) => Launcher.shell(natives, title),
       ...(natives.native.DevTools && { devtools: natives.native.DevTools }),
+      ...(natives.native.Appearance && { nativeAppearance: natives.native.Appearance }),
       launcher: (given, link, seat) => new Launcher(natives, given, link, args, seat),
       service: (link, welcome, generation) => new ServiceHost(link, welcome, natives.native as unknown as Record<string, unknown>, holdTheLoop, generation),
       signals: Launcher.SIGNALS,

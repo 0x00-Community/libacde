@@ -128,8 +128,14 @@
     (`data` 是 base64, 字节原样), 一方关掉发 `{type: 'end', conn}`. 不监听任何端口或套接字, 管道只在本进程手里.
     - 会话回答的调用: `backend.serve({roles})` 回 `{developer, dev: {packages, debug, relaxed}, relogin: []}` (有 `ACDE_DEV` 时全真), 一个进程只登记一次 (再登记 409);
       之后有角色的服务收到 `{type: 'backend', up: true}`, 它们的欢迎消息 `backend.up` 取当时的状态. `supervisor.connect` 回 503 (宿主上没有系统总管);
-      宿主上没有系统确认, 所以 `approvals.pending()` 回空表、`approvals.show` 回 404; 登记前别的调用 403, 登记后会话不支持的 (开窗口、主题、外观、锁屏外观等)
+      宿主上没有系统确认, 所以 `approvals.pending()` 回空表、`approvals.show` 回 404; 登记前别的调用 403, 登记后会话不支持的 (开窗口、壁纸等)
       立刻回 501, 不让后台干等超时.
+    - 外观 (`local/appearance.ts`, #57): `backend.setAppearance` 的键、校验和 400 的说法同 acdes (`docs/agents/manager/system.md`「系统外观」), 只改给了的键.
+      选择记进 `$XDG_STATE_HOME/acde-local/appearance.json` (不是 acdes 的 `acde/appearance.json`: 在 Dopame OS 上跑 `acdev dev` 不改系统的设置), 会话开始时读回,
+      所以桌面页一开始就是上次的深浅. 本地会话给它起的每个页面 (`Seat.appearance`) 一个外观来源代替原生的 `native.Appearance`: 后台给了值的键用后台的, 给 `null`
+      或没给过的键跟宿主 (Linux 宿主经设置门户读, 整个会话只开一次; macOS 读不到时是浅色、没有强调色、通透玻璃); 变了只把变了的键推给每个开着的页面,
+      页面关了就不再推. 开发模拟的深浅 (`emulate`) 仍压过它. `contrast` 记下但页面还没有用它的地方.
+      `backend.setThemes`、`backend.setLockLook` 按 acdes 的规则校验 (不合 400) 后回 `null`: 宿主会话不答 `icons` / `sounds` 的查找, 也没有锁屏, 所以不记也不生效.
     - 连接: 有角色的服务的 `ctx.backend.connect()` 经 `LocalLink.connectBackend`; 后台没登记时 503 `service_not_running`, 清单没有 `program` 时 501.
       给得出时先推给后台 `{type: 'event', event: {type: 'connection', role, peer, conn}}` (`peer` 同 acdes: `{kind: 'service', desktop, package, name, pid}`,
       角色只取清单给这个服务的), 再把连接交给服务; 后台先发来的字节攒到服务 `onData` 时一次交出. 服务结束时它的连接一并关掉 (给后台发 `end`).
