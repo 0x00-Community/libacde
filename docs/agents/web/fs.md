@@ -214,7 +214,7 @@ Linux 用 `openat2(RESOLVE_BENEATH)`, 其他平台由 `cap-std` 模拟; root 内
 - 两种都回 `{name, label}` 并给页面发 `fsroots {added}`; 页面的目录 handle 内部键是 `lent:<name>` (子项 `lent:<name>/<相对路径>`), 读写经 `natives.picker`
   到 runtime `fs/picked.rs` `PickedFolders`, 它按名字到这个应用的借出里找根 (`Workspace::lent_root`), 别的应用的借出找不到 (403 `EACCES`).
   新建 `O_EXCL | O_NOFOLLOW`; 整读整写一个文件最多 64 MiB, 更大的见「大文件」.
-`bash scripts/check-directory-picker.sh` 用预设选择结果验收.
+`bash scripts/directory-picker/check.sh` 用预设选择结果验收.
 借出的根同时出现在 `acde:fs` 的 `roots()` 里 (`source: 'lent'`). 默认的只读选择给只读网页句柄和只读的根 (`mode: 'read_only'`, 能列出和读, 写入、新建、mkdir、
 rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的各写入函数和 `copy` 开头的 `FinderRoot::writable`); `mode: 'readwrite'` 的选择提示明确读写授权, 根可写.
 桌面没有应用编号, 选不了文件夹.
@@ -247,9 +247,9 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
 - Windows 的类型过滤 (`dialog.rs` `specs`), 同 Chromium 的 `accept`: 过滤器有 `*.ext` 扩展名时只按扩展名映射成 `SetFileTypes`, 同一过滤器里的 MIME 忽略
   (`types: [{accept: {'image/png': ['.png']}}]` 只显示 .png). 只有没有扩展名的过滤器 (只有 MIME) 退回 All files, 因为 Windows 没有完整的 MIME 到扩展名表;
   一项扩展名换不了 (`*`、`report-*`、含 `;`) 也整体退回 All files, 不藏起页面接受的文件 (宁可多给不能少给, 和 macOS 同一规则).
-- 验收: 无头 `bash scripts/file-chooser/check-file-chooser.sh` 用 `choose` 的预设答复 (`answerOpen` / `answerSave`) 检查打开多选、取消、无答复时失败、
+- 验收: 无头 `bash scripts/file-chooser/check.sh` 用 `choose` 的预设答复 (`answerOpen` / `answerSave`) 检查打开多选、取消、无答复时失败、
   保存写入句柄、保存取消. 真对话框: `pwsh -NoProfile -ExecutionPolicy Bypass -File D:\Projects\AgentComputer\libacde\scripts\file-chooser\real-dialog-acceptance.ps1`
   (有界面的桌面, 会打开真的打开/保存对话框). 它用 dev 管道 (`ACDE_DEV`) 点探针页面的按钮、读结果行, 用 UI Automation 找到宿主窗口拥有的对话框
   (文件名框的值不对外暴露, 所以路径经剪贴板 Ctrl+V 贴进去, 确认 Enter, 取消 Esc; 每次按键前核对前台窗口是对话框, 否则不输入), 检查列表项和保存结果, 截图和
-  `summary.json` 写到 `logs/file-chooser-real.<时间戳>`. 人工探针 (`scripts/file-chooser/manual-file-chooser.ts`) 仍可用, 不带参数时新建
+  `summary.json` 写到 `logs/file-chooser-real.<时间戳>`. 人工探针 (`scripts/file-chooser/manual.ts`) 仍可用, 不带参数时新建
   `logs/manual-file-chooser.<时间戳>`; 它的 `--prepare-only` 只生成环境.

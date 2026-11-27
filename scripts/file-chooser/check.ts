@@ -3,7 +3,7 @@ import { mkdir, readdir, rename } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 const artifacts = process.argv[2]
-assert.ok(artifacts, 'Run this check through scripts/check-file-chooser.sh')
+assert.ok(artifacts, 'Run this check through scripts/file-chooser/check.sh')
 const run = resolve(artifacts)
 const pkg = join(run, 'package')
 const debug = join(run, 'debug')

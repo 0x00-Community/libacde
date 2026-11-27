@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize, relative, resolve } from 'node:path'
 
-const ROOT = resolve(import.meta.dir, '../..')
+const ROOT = resolve(import.meta.dir, '..')
 const COPY = join(ROOT, 'acde-api/vendor/plugin-api')
 const STAMP = 'SYNCED.json'
 const ENTRIES = ['src/tools.ts']
@@ -94,6 +94,6 @@ const command = process.argv[2]
 if (command === 'sync') sync()
 else if (command === 'check') process.exitCode = check()
 else {
-  console.error('usage: bun scripts/sdk/plugin-api.ts sync | check')
+  console.error('usage: bun scripts/plugin-api.ts sync | check')
   process.exitCode = 2
 }

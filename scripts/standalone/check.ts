@@ -3,7 +3,7 @@ import { mkdir, rename } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 const artifacts = process.argv[2]
-assert.ok(artifacts, 'Run this check through scripts/check-standalone.sh')
+assert.ok(artifacts, 'Run this check through scripts/standalone/check.sh')
 const run = resolve(artifacts)
 const pkg = join(run, 'fixture')
 const leveled = join(run, 'fixture-level2')

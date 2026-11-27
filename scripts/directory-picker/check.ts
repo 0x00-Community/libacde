@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const artifacts = process.argv[2]
-assert.ok(artifacts, 'Run this check through scripts/check-directory-picker.sh')
+assert.ok(artifacts, 'Run this check through scripts/directory-picker/check.sh')
 const run = resolve(artifacts)
 const pkg = join(run, 'package')
 const debug = join(run, 'debug')

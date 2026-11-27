@@ -3,7 +3,7 @@ import { mkdir, rename } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
 const artifacts = process.argv[2]
-assert.ok(artifacts, 'Run this audit through scripts/audit-thread-progress.sh')
+assert.ok(artifacts, 'Run this audit through scripts/thread-audit/check.sh')
 const run = resolve(artifacts)
 assert.equal(process.platform, 'win32', 'The thread audit needs a visible Windows session')
 const fixture = join(run, 'fixture')
@@ -60,7 +60,7 @@ const child = Bun.spawn([runtime, 'desktop', 'audit', '--seconds', '75'], {
   stderr: Bun.file(join(run, 'runtime.stderr.log')),
 })
 console.log(`Runtime PID ${child.pid}`)
-const ps = ['pwsh', '-NoProfile', '-File', 'scripts/audit-thread-win32.ps1', '-ProcessId', String(child.pid)]
+const ps = ['pwsh', '-NoProfile', '-File', 'scripts/thread-audit/win32.ps1', '-ProcessId', String(child.pid)]
 const trace = Bun.spawn([...ps, '-Mode', 'Trace'], {
   stdout: Bun.file(join(run, 'threads.jsonl')),
   stderr: Bun.file(join(run, 'threads.stderr.log')),

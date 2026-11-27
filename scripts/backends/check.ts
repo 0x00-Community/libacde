@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 assert.equal(process.platform, 'win32', 'This check covers the Windows app backends')
 const artifacts = process.argv[2]
-assert.ok(artifacts, 'Run this check through scripts/check-backends.sh')
+assert.ok(artifacts, 'Run this check through scripts/backends/check.sh')
 const run = resolve(artifacts)
 const pkg = join(run, 'fixture')
 const fixture = import.meta.dir
