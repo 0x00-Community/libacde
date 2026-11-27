@@ -11,7 +11,7 @@
     background use wlr-layer-shell.
   </description>
 
-  <interface name="acompositor_desktop_v1" version="22">
+  <interface name="acompositor_desktop_v1" version="23">
     <description summary="the desktop's handle on acompositor">
       On bind acompositor sends a window event for every toplevel already shown, then
       work_area, then done. Later windows come as they are shown. From version 2 the
@@ -47,6 +47,8 @@
       (set_touchpad_gestures) and hears them as they happen (gesture). From version 22 swiping
       left or right is two gestures: between the full-screen windows of the current desktop
       (fullscreens, set by set_touchpad_fullscreens) and between desktops (desktops).
+      From version 23 windows (acompositor_window_v1 version 11) tell when their client asks
+      for the window menu (window_menu).
     </description>
 
     <enum name="error">
@@ -663,7 +665,7 @@
     </request>
   </interface>
 
-  <interface name="acompositor_window_v1" version="10">
+  <interface name="acompositor_window_v1" version="11">
     <description summary="one toplevel of any client"/>
 
     <request name="destroy" type="destructor"/>
@@ -877,6 +879,20 @@
         Sent before done, in the first burst only when 1, and whenever it changes.
       </description>
       <arg name="on" type="uint"/>
+    </event>
+
+    <event name="window_menu" since="11">
+      <description summary="the window's client asks for the window menu">
+        Sent when the client sends xdg_toplevel.show_window_menu for this window, as
+        windows do on a right click on their title bar or on a part of their page that
+        drags the window. x and y are where the menu should open, in the logical
+        coordinates of geometry: the window's place plus the point the client gave.
+        The desktop shows its window menu there. Sent alone, not followed by done. The
+        window object has version 11 when the desktop bound acompositor_desktop_v1 at
+        version 23 or later.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
     </event>
 
     <enum name="easing" since="6">
