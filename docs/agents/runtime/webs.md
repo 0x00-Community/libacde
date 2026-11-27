@@ -86,7 +86,7 @@
   (手指离开: 桌面按走了多远决定做完还是退回) 或 `cancel` (又落下手指或锁屏: 退回); `dx` / `dy` 是从开始到现在手指走的逻辑像素 (手指的方向, 不受自然滚动影响),
   `scale` 是捏合相对开始时张开的倍数 (小于 1 是捏拢), 轻扫恒为 1, 桌面据此让动画跟手. 哪些手势归桌面、几根手指由 `acde:input` 的触控板设置定 (`swipeDesktops`、`swipeFullscreens`、
   `swipeOverview`、`swipeAppWindows`、`pinchLauncher`、`spreadDesktop`、`swipeNotifications`), 没归桌面的手势交给指针下的应用 (`zwp_pointer_gestures_v1`).
-  会话里来自 acompositor 的 `acompositor_desktop_v1.gesture` (版本 21), 由 acdes 的窗口客户端转成 `gesture` 通知; 宿主窗口没有.
+  会话里来自 acompositor 的 `acompositor_desktop_v1.gesture` (版本 21; `fullscreens` 动作从版本 22 起), 由 acdes 的窗口客户端转成 `gesture` 通知; 宿主窗口没有.
 - **帧**: `requestFrame` 之后, 上一帧交出去就给下一帧, 两帧之间至少隔最快输出刷新周期的 0.9 倍; 页面没出新帧时退回 wl_surface 的
   frame 回调. `ACDE_WEB_FPS` 指定帧率. 节奏由 `model::Pacer` 管: 默认按定时器 (`wait` / `tick`); 前端有显示器 vsync 时
   `set_synced(true)`, 由 `vsync` 在每个 vsync 出帧 (`wants`: 页面要帧或有动画), 定时器只在停了一阵后的第一帧和 vsync 4 个周期没来时出帧;
