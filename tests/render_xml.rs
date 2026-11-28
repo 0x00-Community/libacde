@@ -81,8 +81,11 @@ fn xhtml_elements_are_html_elements() {
     assert_eq!(dom.data(parts[2]).unwrap(), "data");
     assert_eq!(
         dom.outer_html(p).unwrap(),
-        r#"<p xmlns="http://www.w3.org/1999/xhtml" xmlns:ns1="http://www.idpf.org/2007/ops" ns1:type="footnote" CLASS="a">x&#160;中&amp;<![CDATA[<raw>]]><?pi data?></p>"#
-            .replace("&#160;", "\u{a0}")
+        concat!(
+            r#"<p xmlns="http://www.w3.org/1999/xhtml" xmlns:ns1="http://www.idpf.org/2007/ops" ns1:type="footnote" CLASS="a">x&#160;中&amp;<![CDATA[<raw>]]>"#,
+            r#"<?pi data?></p>"#,
+        )
+        .replace("&#160;", "\u{a0}")
     );
 }
 

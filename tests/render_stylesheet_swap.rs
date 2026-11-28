@@ -61,7 +61,12 @@ fn swapped_link_in_a_parsed_page_wins_over_an_earlier_style() {
     std::fs::write(dir.join("b.css"), "h1 { color: blue; font-size: 60px }").unwrap();
     let options = Options { resources: Some(vec![Resource { prefix: "/".into(), dirs: vec![dir.to_string_lossy().into_owned()] }]), ..Default::default() };
     let doc = Doc::new(400, 300, 1.0, &options).unwrap();
-    doc.dom.parse_document("<!doctype html><html><head><style>h1 { margin: 0; font-size: 22px }</style><link rel=stylesheet href=/a.css></head><body><h1>hello</h1></body></html>").unwrap();
+    doc.dom
+        .parse_document(
+            "<!doctype html><html><head><style>h1 { margin: 0; font-size: 22px }</style><link rel=stylesheet \
+                href=/a.css></head><body><h1>hello</h1></body></html>",
+        )
+        .unwrap();
     doc.commit();
     doc.sync();
     let h1 = doc.dom.query_selector(doc.dom.document(), "h1").unwrap();

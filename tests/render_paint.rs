@@ -39,7 +39,8 @@ fn body_background_image_is_painted() {
 #[test]
 fn data_url_image_is_loaded() {
     let doc = page(
-        ".bg { position: absolute; inset: 0; background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC); background-size: 100% 100%; }",
+        ".bg { position: absolute; inset: 0; background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHx\
+            kzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC); background-size: 100% 100%; }",
         true,
     );
     let start = std::time::Instant::now();

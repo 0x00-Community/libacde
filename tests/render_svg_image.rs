@@ -133,7 +133,8 @@ fn tiny_tiles_of_a_complex_svg_stay_bounded() {
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">{rects}</svg>"#);
     let url = data_url(&svg);
     let page = Page::new(&format!(
-        ".bg {{ position: absolute; left: 0; top: 0; width: 240px; height: 160px; background: url(\"{url}\") 0 0 / 4px 4px }} img {{ position: absolute; left: 0; top: 0; width: 40px; height: 40px }}"
+        ".bg {{ position: absolute; left: 0; top: 0; width: 240px; height: 160px; background: url(\"{url}\") 0 0 / 4px 4px }} img {{ position: \
+            absolute; left: 0; top: 0; width: 40px; height: 40px }}"
     ));
     page.element("div", &[("class", "bg")]);
     page.element("img", &[("src", &url)]);
@@ -165,47 +166,82 @@ fn pattern_fills_tile_as_in_chrome() {
     let cases: &[(&str, &str, &[(u32, u32, Seen)])] = &[
         (
             "user",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs>"##,
+                r##"<pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#f00"/></pattern>"##,
+                r##"</defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            ),
             &[(2, 2, Red), (7, 7, White), (12, 12, Red)],
         ),
         (
             "bbox",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width=".25" height=".25"><rect width="4" height="4" fill="#f00"/></pattern></defs><rect x="8" y="8" width="32" height="32" fill="url(#p)"/></svg>"##,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width=".25" height=".25">"##,
+                r##"<rect width="4" height="4" fill="#f00"/></pattern></defs><rect x="8" y="8" width="32" height="32" fill="url(#p)"/></svg>"##,
+            ),
             &[(10, 10, Red), (14, 14, White), (18, 10, Red), (4, 4, White)],
         ),
         (
             "viewbox",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="20" height="20" patternUnits="userSpaceOnUse" viewBox="0 0 2 2"><rect width="1" height="1" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs>"##,
+                r##"<pattern id="p" width="20" height="20" patternUnits="userSpaceOnUse" viewBox="0 0 2 2">"##,
+                r##"<rect width="1" height="1" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            ),
             &[(5, 5, Red), (15, 15, White), (25, 5, Red)],
         ),
         (
             "offset",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" x="5" y="5" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs>"##,
+                r##"<pattern id="p" x="5" y="5" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#f00"/>"##,
+                r##"</pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            ),
             &[(7, 7, Red), (2, 2, White), (12, 12, White), (17, 17, Red)],
         ),
         (
             "transform",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="translate(3 0)"><rect width="5" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs>"##,
+                r##"<pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="translate(3 0)">"##,
+                r##"<rect width="5" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            ),
             &[(4, 2, Red), (1, 2, White), (14, 2, Red)],
         ),
         (
             "opacity",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)" fill-opacity=".5"/></svg>"##,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs>"##,
+                r##"<pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#f00"/></pattern>"##,
+                r##"</defs><rect width="40" height="40" fill="url(#p)" fill-opacity=".5"/></svg>"##,
+            ),
             &[(2, 2, Half), (7, 7, White)],
         ),
         (
             "stroke",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="#f00"/></pattern></defs><path d="M0 20H40" stroke="url(#p)" stroke-width="10"/></svg>"##,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs>"##,
+                r##"<pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="#f00"/></pattern>"##,
+                r##"</defs><path d="M0 20H40" stroke="url(#p)" stroke-width="10"/></svg>"##,
+            ),
             &[(20, 20, Red), (20, 10, White), (20, 26, White)],
         ),
         (
             "overflow",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="5" width="10" height="5" fill="#f00"/></pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs>"##,
+                r##"<pattern id="p" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="5" width="10" height="5" fill="#f00"/>"##,
+                r##"</pattern></defs><rect width="40" height="40" fill="url(#p)"/></svg>"##,
+            ),
             &[(7, 2, Red), (2, 2, White), (12, 2, White)],
         ),
         (
             "issue",
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs><pattern id="p" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0L0 0 0 40" fill="none" stroke="red"/></pattern></defs><rect width="100%" height="100%" fill="url(#p)"/></svg>"##,
+            concat!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><defs>"##,
+                r##"<pattern id="p" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0L0 0 0 40" fill="none" stroke="red"/>"##,
+                r##"</pattern></defs><rect width="100%" height="100%" fill="url(#p)"/></svg>"##,
+            ),
             &[(20, 0, Half), (0, 20, Half), (20, 20, White), (20, 1, White)],
         ),
     ];
@@ -284,7 +320,10 @@ fn dark(p: [u8; 4]) -> bool {
     p[0] < 80 && p[1] < 80 && p[2] < 80
 }
 
-const SPRITE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30"><style>svg>[id]{display:none}svg>[id]:target{display:inline}</style><rect id="a" width="30" height="10"/><circle id="c" cx="15" cy="15" r="14"/></svg>"#;
+const SPRITE: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30"><style>svg>[id]{display:none}svg>[id]:target{display:inline}</style>"#,
+    r#"<rect id="a" width="30" height="10"/><circle id="c" cx="15" cy="15" r="14"/></svg>"#,
+);
 
 #[test]
 fn the_url_fragment_is_the_sprite_s_target() {
@@ -311,7 +350,12 @@ fn the_url_fragment_is_the_sprite_s_target() {
 
 fn line(root: &str, stroke: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" {root} width="40" height="40"><style>.s{{stroke:light-dark(#f00,#0f0)}}</style><path d="M0 20H40" stroke-width="8" fill="none" stroke="#00f" {stroke}/></svg>"##
+        concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" {root} width="40" height="40"><style>.s{{stroke:light-dark(#f00,#0f0)}}</style>"##,
+            r##"<path d="M0 20H40" stroke-width="8" fill="none" stroke="#00f" {stroke}/></svg>"##,
+        ),
+        root = root,
+        stroke = stroke,
     )
 }
 

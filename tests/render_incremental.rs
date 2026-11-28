@@ -9,7 +9,8 @@ const CSS: &str = "html, body { margin: 0; font: 14px sans-serif; }
     .scroller { height: 60px; overflow: auto; background: #efe; }
     .row { height: 24px; }
     .moved { transform: translate(30px, 4px) rotate(3deg); }
-    .bg { width: 20px; height: 20px; background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC); background-size: 100% 100%; }";
+    .bg { width: 20px; height: 20px; background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+\
+        AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC); background-size: 100% 100%; }";
 
 struct Page {
     doc: Doc,
