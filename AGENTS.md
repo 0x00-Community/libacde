@@ -58,7 +58,7 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
 
 命名: Rust 文件、模块用 snake_case; 目录和脚本用小写加中划线 (`directory-picker`、`thread-audit`); 名字说明用途, 改了用途就跟着改名.
 
-一个目录直接放的文件一般不超过 8 个, 多了按职责分子目录; 一个文件一个网页接口的目录 (`js/dom/src/dom`、`src/webgl` …) 照接口的粒度平铺, 不受此限.
+目录按职责分子目录, 东西多到难找时再拆, 不为凑数硬拆; 一个文件一个网页接口的目录 (`js/dom/src/dom`、`src/webgl` …) 照接口的粒度平铺.
 
 以后再整理 (协作者正在改, 暂不搬): `js/page/src` 里开发模式的文件 (`devhot.ts`、`devlog.ts`、`devroutes.ts`、`devstate.ts`、`pageinspect.ts`)
 归到 `js/page/src/dev/`; `src/host` 的各模块绑定归到 `src/host/modules/`; `tests/render_*.rs` 合成一个测试二进制 `tests/render/`.
