@@ -149,12 +149,9 @@ pub struct Raster {
 
 impl Raster {
     pub fn new(device: Device, poll: bool) -> Result<Self, String> {
-        let mut vello = Vello::new(&device.device, &device.queue)?;
+        let lock = crate::gpu::Gpu::get().flatten().filter(|gpu| gpu.device == device.device).map(|gpu| gpu.shared.clone());
+        let vello = Vello::warmed(&device.device, &device.queue, lock)?;
         let composer = Composer::new(&device.device, &device.queue);
-        let view = super::texture(&device.device, (64, 64), wgpu::TextureUsages::STORAGE_BINDING, "acde warm-up").create_view(&Default::default());
-        let _ = vello.render([], &mut Overrides::from(Arc::default()), &view, (64, 64), Color::TRANSPARENT, None);
-        let _ = device.device.poll(wgpu::PollType::wait_indefinitely());
-        super::pipelines::save(&device.device);
         Ok(Self {
             device,
             vello,

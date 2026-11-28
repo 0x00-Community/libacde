@@ -1,7 +1,7 @@
 use std::num::NonZeroUsize;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use super::{Overrides, Shared};
 use crate::gpu::{Filter, Glyph, NormalizedCoord, PaintRef, PaintScene, Scene};
@@ -12,12 +12,29 @@ static BUILDS: AtomicU64 = AtomicU64::new(1);
 
 struct VelloScene<'s>(&'s mut vello::Scene);
 
+struct Full {
+    renderer: vello::Renderer,
+    spent: Duration,
+}
+
+enum Pipelines {
+    Building(mpsc::Receiver<Result<Full, String>>),
+    Full,
+    Failed,
+}
+
+struct WarmUp {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    lock: Option<Arc<Shared>>,
+}
+
 pub struct Vello {
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: vello::Renderer,
+    pipelines: Pipelines,
     scene: vello::Scene,
-    threads: Option<NonZeroUsize>,
     build: u64,
     rendered: bool,
     fit: super::fit::Fit,
@@ -26,8 +43,10 @@ pub struct Vello {
 impl Vello {
     const STORAGE_BUFFERS: u32 = 8;
     const INVOCATIONS: u32 = 256;
+    #[cfg(target_os = "linux")]
+    const BACKGROUND_NICE: i32 = 10;
 
-    pub fn probe(device: &wgpu::Device, queue: &wgpu::Queue, downlevel: &wgpu::DownlevelCapabilities) -> Result<(), String> {
+    pub fn probe(device: &wgpu::Device, _queue: &wgpu::Queue, downlevel: &wgpu::DownlevelCapabilities) -> Result<(), String> {
         let limits = device.limits();
         if !downlevel.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
             return Err("no compute shaders".into());
@@ -38,48 +57,110 @@ impl Vello {
         if limits.max_compute_invocations_per_workgroup < Self::INVOCATIONS || limits.max_compute_workgroup_size_x < Self::INVOCATIONS {
             return Err(format!("workgroups of {} invocations, vello needs {}", limits.max_compute_invocations_per_workgroup, Self::INVOCATIONS));
         }
-        let started = std::time::Instant::now();
-        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let build = || Self::on_this_thread(device, queue).map(drop);
-        let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_or_else(|_| Err("building vello's pipelines panicked".into()));
-        let internal = pollster::block_on(internal.pop());
-        let validation = pollster::block_on(validation.pop());
-        let errors: Vec<String> = [built.err(), internal.map(|e| e.to_string()), validation.map(|e| e.to_string())].into_iter().flatten().collect();
-        if !errors.is_empty() {
-            return Err(format!("vello's pipelines do not build: {}", errors.join("; ")));
-        }
+        let started = Instant::now();
+        let single = NonZeroUsize::new(1);
+        Self::checked(device, || Self::renderer(device, false, single).map(drop)).map_err(|e| format!("vello's pipelines do not build: {e}"))?;
         log::info!("acde: vello's pipelines built in {:.1}ms", started.elapsed().as_secs_f64() * 1000.0);
         Ok(())
     }
 
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, String> {
-        Self::with_threads(device, queue, None)
+        let renderer = Self::renderer(device, true, None)?;
+        Ok(Self::with(device, queue, renderer, Self::build_full(device, None)))
     }
 
-    pub fn on_this_thread(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, String> {
-        Self::with_threads(device, queue, NonZeroUsize::new(1))
+    pub fn warmed(device: &wgpu::Device, queue: &wgpu::Queue, lock: Option<Arc<Shared>>) -> Result<Self, String> {
+        let mut renderer = Self::renderer(device, true, None)?;
+        let warm = WarmUp { device: device.clone(), queue: queue.clone(), lock };
+        if let Err(e) = warm.run(&mut renderer) {
+            log::warn!("vello warm-up on the CPU stages: {e}");
+        }
+        Ok(Self::with(device, queue, renderer, Self::build_full(device, Some(warm))))
     }
 
-    fn with_threads(device: &wgpu::Device, queue: &wgpu::Queue, threads: Option<NonZeroUsize>) -> Result<Self, String> {
+    fn with(device: &wgpu::Device, queue: &wgpu::Queue, renderer: vello::Renderer, pipelines: Pipelines) -> Self {
+        Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            renderer,
+            pipelines,
+            scene: vello::Scene::new(),
+            build: BUILDS.fetch_add(1, Ordering::Relaxed),
+            rendered: false,
+            fit: Default::default(),
+        }
+    }
+
+    fn renderer(device: &wgpu::Device, use_cpu: bool, threads: Option<NonZeroUsize>) -> Result<vello::Renderer, String> {
         let options = vello::RendererOptions {
-            use_cpu: false,
+            use_cpu,
             antialiasing_support: vello::AaSupport::area_only(),
             num_init_threads: threads,
             pipeline_cache: super::pipelines::of(device),
         };
-        let renderer = vello::Renderer::new(device, options).map_err(|e| format!("vello: {e}"))?;
-        let build = BUILDS.fetch_add(1, Ordering::Relaxed);
-        Ok(Self {
-            device: device.clone(),
-            queue: queue.clone(),
-            renderer,
-            scene: vello::Scene::new(),
-            threads,
-            build,
-            rendered: false,
-            fit: Default::default(),
-        })
+        vello::Renderer::new(device, options).map_err(|e| format!("vello: {e}"))
+    }
+
+    fn checked<T>(device: &wgpu::Device, build: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_or_else(|_| Err("building vello's pipelines panicked".into()));
+        let internal = pollster::block_on(internal.pop());
+        let validation = pollster::block_on(validation.pop());
+        let errors: Vec<String> = [internal, validation].into_iter().flatten().map(|e| e.to_string()).collect();
+        match built {
+            Ok(value) if errors.is_empty() => Ok(value),
+            Ok(_) => Err(errors.join("; ")),
+            Err(e) => Err([e].into_iter().chain(errors).collect::<Vec<_>>().join("; ")),
+        }
+    }
+
+    fn build_full(device: &wgpu::Device, warm: Option<WarmUp>) -> Pipelines {
+        let (ready, building) = mpsc::channel();
+        let device = device.clone();
+        let spawned = std::thread::Builder::new().name("acde-vello-full".into()).spawn(move || {
+            Self::lower_priority();
+            let started = Instant::now();
+            let full = Self::checked(&device, || {
+                let mut renderer = Self::renderer(&device, false, None)?;
+                warm.as_ref().map_or(Ok(()), |warm| warm.run(&mut renderer))?;
+                Ok(renderer)
+            });
+            super::pipelines::save(&device);
+            _ = ready.send(full.map(|renderer| Full { renderer, spent: started.elapsed() }));
+        });
+        if let Err(e) = spawned {
+            log::warn!("vello: no thread for the full GPU pipelines: {e}");
+        }
+        Pipelines::Building(building)
+    }
+
+    fn lower_priority() {
+        #[cfg(target_os = "linux")]
+        if let Err(e) = rustix::process::setpriority_process(None, Self::BACKGROUND_NICE) {
+            log::debug!("vello: the full pipelines build at the normal priority: {e}");
+        }
+    }
+
+    fn take_full(&mut self) {
+        let Pipelines::Building(building) = &self.pipelines else { return };
+        let ready = match building.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("the build thread is gone".to_string()),
+            Ok(ready) => ready,
+        };
+        match ready {
+            Ok(full) => {
+                self.renderer = full.renderer;
+                self.build = BUILDS.fetch_add(1, Ordering::Relaxed);
+                self.pipelines = Pipelines::Full;
+                log::info!("vello: full GPU pipelines ready after {:.1}ms", full.spent.as_secs_f64() * 1000.0);
+            }
+            Err(e) => {
+                self.pipelines = Pipelines::Failed;
+                log::warn!("vello: the full GPU pipelines did not build, staying on the CPU stages: {e}");
+            }
+        }
     }
 
     pub fn trim(&mut self) -> Result<bool, String> {
@@ -87,7 +168,10 @@ impl Vello {
             return Ok(false);
         }
         let started = Instant::now();
-        *self = Self::with_threads(&self.device, &self.queue, self.threads)?;
+        self.take_full();
+        let renderer = Self::renderer(&self.device, !matches!(self.pipelines, Pipelines::Full), None)?;
+        let pipelines = std::mem::replace(&mut self.pipelines, Pipelines::Failed);
+        *self = Self::with(&self.device, &self.queue, renderer, pipelines);
         let _ = self.device.poll(wgpu::PollType::Poll);
         log::debug!(target: "perf::raster", "vello trim ms={:.3}", started.elapsed().as_secs_f64() * 1000.0);
         Ok(true)
@@ -114,6 +198,7 @@ impl Vello {
         base: Color,
         lock: Option<&Shared>,
     ) -> Result<(), String> {
+        self.take_full();
         overrides.follow(self.build);
         overrides.forget(&mut self.renderer);
         self.scene.reset();
@@ -132,8 +217,7 @@ impl Vello {
                 self.scene.pop_layer();
             }
         }
-        let clear = peniko::Gradient::new_linear((0.0, 0.0), (1.0, 0.0)).with_stops([Color::TRANSPARENT, Color::TRANSPARENT]);
-        self.scene.fill(Fill::NonZero, Affine::IDENTITY, &clear, None, &Rect::new(0.0, 0.0, 1.0, 1.0));
+        pad_atlas(&mut self.scene);
         let params = vello::RenderParams { base_color: base, width, height, antialiasing_method: vello::AaConfig::Area };
         self.rendered = true;
         let rendered = {
@@ -149,6 +233,40 @@ impl Vello {
         overrides.submitted();
         Ok(())
     }
+}
+
+impl WarmUp {
+    const SIDE: u32 = 64;
+    const POLL: Duration = Duration::from_millis(2);
+
+    fn run(&self, renderer: &mut vello::Renderer) -> Result<(), String> {
+        let usage = wgpu::TextureUsages::STORAGE_BINDING;
+        let view = super::texture(&self.device, (Self::SIDE, Self::SIDE), usage, "acde warm-up").create_view(&Default::default());
+        let mut scene = vello::Scene::new();
+        pad_atlas(&mut scene);
+        let params = vello::RenderParams { base_color: Color::TRANSPARENT, width: Self::SIDE, height: Self::SIDE, antialiasing_method: vello::AaConfig::Area };
+        let rendered = {
+            let _lock = self.lock.as_deref().map(Shared::submit_lock);
+            renderer.render_to_texture(&self.device, &self.queue, &scene, &view, &params)
+        };
+        rendered.map_err(|e| format!("vello: {e}"))?;
+        self.settle();
+        Ok(())
+    }
+
+    fn settle(&self) {
+        let (done, waiting) = mpsc::channel();
+        self.queue.on_submitted_work_done(move || _ = done.send(()));
+        while matches!(waiting.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+            let _ = self.device.poll(wgpu::PollType::Poll);
+            std::thread::sleep(Self::POLL);
+        }
+    }
+}
+
+fn pad_atlas(scene: &mut vello::Scene) {
+    let clear = peniko::Gradient::new_linear((0.0, 0.0), (1.0, 0.0)).with_stops([Color::TRANSPARENT, Color::TRANSPARENT]);
+    scene.fill(Fill::NonZero, Affine::IDENTITY, &clear, None, &Rect::new(0.0, 0.0, 1.0, 1.0));
 }
 
 impl PaintScene for VelloScene<'_> {
@@ -216,5 +334,62 @@ impl PaintScene for VelloScene<'_> {
 
     fn draw_box_shadow(&mut self, transform: Affine, rect: Rect, color: Color, radius: f64, std_dev: f64) {
         self.0.draw_blurred_rounded_rect(transform, rect, color, radius, std_dev);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::{Pipelines, Vello};
+    use crate::gpu::{Gpu, GpuImage, PaintScene as _, Scene};
+    use crate::vello::Overrides;
+    use kurbo::{Affine, Circle, Rect};
+    use peniko::{Color, Fill};
+
+    const SIZE: (u32, u32) = (320, 200);
+    const SIDE: u32 = 32;
+
+    fn image(gpu: &Gpu) -> Arc<GpuImage> {
+        let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
+        let image = GpuImage::new(crate::gpu::texture(&gpu.device, (SIDE, SIDE), usage, "first frame test image"), &gpu.images);
+        let pixels: Vec<u8> = (0..SIDE * SIDE).flat_map(|i| [(i % SIDE * 8) as u8, (i / SIDE * 8) as u8, 160, 255]).collect();
+        gpu.write(&image, &pixels, (SIDE, SIDE), [0, 0], [0, 0, SIDE, SIDE]);
+        image
+    }
+
+    fn draw(vello: &mut Vello, overrides: &mut Overrides, gpu: &Gpu, image: &Arc<GpuImage>) -> Vec<u8> {
+        let mut scene = Scene::new();
+        scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(232, 238, 248), None, &Rect::new(0.0, 0.0, 320.0, 200.0));
+        scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgba8(255, 204, 0, 200), None, &Circle::new((90.0, 90.0), 60.0));
+        scene.draw_image(image.brush().as_ref(), Affine::translate((180.0, 40.0)) * Affine::scale(3.0));
+        let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
+        let target = crate::gpu::texture(&gpu.device, SIZE, usage, "first frame test target");
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        vello.render([(scene, Affine::IDENTITY)], overrides, &view, SIZE, Color::TRANSPARENT, Some(gpu.shared.as_ref())).expect("render");
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        gpu.read(&target, [0, 0, SIZE.0, SIZE.1]).expect("read back")
+    }
+
+    #[test]
+    fn the_cpu_stages_draw_the_first_frame_and_the_full_pipelines_the_same_pixels_after_the_swap() {
+        let (_, _, gpu) = Gpu::open("acde first frame test").expect("a GPU");
+        let image = image(&gpu);
+        let mut overrides = Overrides::from(gpu.images.clone());
+        let mut vello = Vello::new(&gpu.device, &gpu.queue).expect("vello");
+        let Pipelines::Building(building) = std::mem::replace(&mut vello.pipelines, Pipelines::Failed) else {
+            panic!("a new vello starts on the CPU stages while the full pipelines build");
+        };
+        let first = draw(&mut vello, &mut overrides, &gpu, &image);
+        let full = building.recv_timeout(Duration::from_secs(60)).expect("the full pipelines are built");
+        let (ready, building) = std::sync::mpsc::channel();
+        ready.send(full).expect("hand the full pipelines back");
+        vello.pipelines = Pipelines::Building(building);
+        let before = vello.build;
+        let after = draw(&mut vello, &mut overrides, &gpu, &image);
+        assert!(matches!(vello.pipelines, Pipelines::Full), "the frame after the build swaps to the full pipelines");
+        assert_ne!(vello.build, before, "the swap registers the GPU images with the new renderer again");
+        assert!(first == after, "the CPU stages and the full pipelines draw different pixels (or the GPU image was lost)");
     }
 }
