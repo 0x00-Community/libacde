@@ -27,6 +27,7 @@ export class Host {
     ['permissionprompt', ['permissions:prompt']],
     ['permissionanswered', ['permissions:answered']],
     ['softwarechanged', ['software:changed']],
+    ['imechanged', ['ime:changed']],
   ])
   static readonly #WINDOW_EVENTS = new Set<string>(WINDOW_EVENTS)
   static readonly MOVES_KEPT = 1024

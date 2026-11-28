@@ -107,6 +107,7 @@ export interface Capabilities {
   readonly desktop?: boolean
   readonly setDefault?: boolean
   readonly software?: boolean
+  readonly ime?: boolean
   readonly camera?: boolean
   readonly microphone?: boolean
   readonly [service: string]: unknown

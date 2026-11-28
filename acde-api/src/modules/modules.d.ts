@@ -108,6 +108,10 @@ declare module 'acde:software' {
   const software: import('@acde/api').AcdeModules['software']
   export { software, software as default }
 }
+declare module 'acde:ime' {
+  const ime: import('@acde/api').AcdeModules['ime']
+  export { ime, ime as default }
+}
 declare module 'acde:window' {
   const self: import('@acde/api').AcdeModules['window']
   export { self as window, self as default }

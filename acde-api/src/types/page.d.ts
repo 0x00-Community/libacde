@@ -3,6 +3,7 @@ import type { AcdeIcons } from './names'
 import type { AcdeOffice } from './office'
 import type { AcdePermissions } from './permissions'
 import type { SharedPlace } from './places'
+import type { AcdeIme } from './ime'
 import type { AcdeSoftware } from './software'
 import type { AcdeProcesses } from './processes'
 import type { AcdeTerminals } from './terminal/index'
@@ -15,6 +16,7 @@ export type * from './events'
 export type * from './office'
 export type * from './permissions'
 export type * from './software'
+export type * from './ime'
 export type * from './processes'
 export type * from './terminal/index'
 export type * from './lock/index'
@@ -622,6 +624,7 @@ export interface ShellModuleTypes {
   readonly setDefault: AcdeOpenFiles['setDefault']
   readonly permissions: AcdePermissions
   readonly software: AcdeSoftware
+  readonly ime: AcdeIme
 }
 
 export interface ServiceModuleTypes {
@@ -764,6 +767,7 @@ export interface AcdePage {
   readonly setDefault?: AcdeOpenFiles['setDefault']
   readonly permissions?: AcdePermissions
   readonly software?: AcdeSoftware
+  readonly ime?: AcdeIme
   readonly window?: AcdeWindow
   readonly services?: AcdeServices
   readonly capabilities?: import('./capabilities').AcdeCapabilities

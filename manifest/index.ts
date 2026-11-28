@@ -16,7 +16,9 @@ export { TOOL_NAME, TOOL_RISKS } from '../acde-api/vendor/plugin-api/src/tools'
 export const LEGACY_ICONS: Readonly<Record<string, string>> = legacyIcons
 
 
-export const SHELL_MODULES = ['windows', 'packages', 'session', 'desktops', 'inspect', 'desktop', 'setDefault', 'permissions', 'voice', 'software'] as const
+export const SHELL_MODULES = [
+  'windows', 'packages', 'session', 'desktops', 'inspect', 'desktop', 'setDefault', 'permissions', 'voice', 'software', 'ime',
+] as const
 
 export const APP_MODULES = ['launch', 'apps', 'open', 'openPath', 'handlers', 'window', 'services', 'actions', 'icons', 'sounds'] as const
 

@@ -55,7 +55,7 @@
 ## 结构
 
 `src/index.d.ts`、`src/app.d.ts`、`src/shell.d.ts` (入口); `src/modules/` (`declare module 'acde:…'`); `src/types/` (清单、配置、服务、能力、
-页面、事件、权限、软件包 (`software.d.ts`, `acde:software`)、office; `acde:inspect` 的类型 (`InspectNode`、`InspectWindow`、`InspectAction` 等) 在子目录 `types/inspect/` (`page.d.ts` 转出它们, 引用路径和放在 `page.d.ts` 里时一样); 窗口外观 `WindowLook` 在子目录 `types/window-look/` (它用模块扩充给 `AcdeDesktop` 加 `setWindowLook`, `page.d.ts` 不动)). 两组类型直接写成字面量联合: `types/names.d.ts` (`IconName`、`ShellModule`;
+页面、事件、权限、软件包 (`software.d.ts`, `acde:software`)、输入法个人数据 (`types/ime/`, `acde:ime`)、office; `acde:inspect` 的类型 (`InspectNode`、`InspectWindow`、`InspectAction` 等) 在子目录 `types/inspect/` (`page.d.ts` 转出它们, 引用路径和放在 `page.d.ts` 里时一样); 窗口外观 `WindowLook` 在子目录 `types/window-look/` (它用模块扩充给 `AcdeDesktop` 加 `setWindowLook`, `page.d.ts` 不动)). 两组类型直接写成字面量联合: `types/names.d.ts` (`IconName`、`ShellModule`;
 `IconName` 是任意 freedesktop 图标名的 `string`, 旧的 Dopame 私有名只在过渡用的 `legacy-icons.json` 里)、`types/places.d.ts` (`SharedPlace`、`PlaceCapability`);
 `types/modules.d.ts` 的 `AcdeModules`.
 
