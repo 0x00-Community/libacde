@@ -38,7 +38,8 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
 - `src/`: 库本体 (Rust), 按子系统分模块: `host` (V8 宿主: 页面线程、Worker、iframe 与各模块绑定)、`runtime`、`render`、`vello`、`gpu`、`webgl`、
   `media`、`storage`、`model`、`napi`、`log`; 只有一个文件的小子系统直接是 `src/<名>.rs`.
 - `js/`: 嵌进二进制的 TypeScript 组件, 三个包 `dom` (网页接口层)、`page` (页面胶水)、`launcher`; 各包的测试在包内 `test/`.
-- `tests/`: Rust 集成测试 (`<子系统>_<主题>.rs`), 共用代码在 `tests/common/`, 测试数据在 `tests/fixtures/`.
+- `tests/`: Rust 集成测试, 一个子系统一个测试程序 (`<子系统>_<主题>.rs`; 测试多的子系统是一个目录, 如 `tests/render/` 按主题分子目录, `main.rs` 列出各模块);
+  要整个进程只给自己的测试另成一个程序 (`tests/render_alone/`). 共用代码在 `tests/common/`, 测试数据在 `tests/fixtures/`.
 - 跨仓契约, 位置固定, 别的仓按路径引用: `acde-api/` (SDK `@acde/api`)、`manifest/` (清单规则)、`protocol/` (`acde_*` 协议)、`include/` (C 头文件);
   `wire/`、`dirs/` 是两个仓共用的小 crate (`acde-wire`、`acde-dirs`).
 - `scripts/`: 开发与验收脚本, 一项检查一个目录, 入口固定叫 `check.sh` (外壳) 和 `check.ts` (本体), 同一检查的辅助文件放同一目录
@@ -60,9 +61,8 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
 
 目录按职责分子目录, 东西多到难找时再拆, 不为凑数硬拆; 一个文件一个网页接口的目录 (`js/dom/src/dom`、`src/webgl` …) 照接口的粒度平铺.
 
-以后再整理 (协作者正在改, 暂不搬): `js/page/src` 里开发模式的文件 (`devhot.ts`、`devlog.ts`、`devroutes.ts`、`devstate.ts`、`pageinspect.ts`)
-归到 `js/page/src/dev/`; `src/host` 的各模块绑定归到 `src/host/modules/`; `tests/render_*.rs` 合成一个测试二进制 `tests/render/`.
-在那之前新文件照现有布局放.
+以后再整理: `src/host` 的图形绑定 (`webgl.rs`、`webgpu/`) 归到 `src/host/graphics/`, 媒体绑定 (`audio/`、`capture.rs`、`codecs.rs`) 归到
+`src/host/media/`, 等 `webgpu/mod.rs`、`audio/graph.rs` 拆小以后再搬. 在那之前新文件照现有布局放.
 
 ## 代码约定
 
