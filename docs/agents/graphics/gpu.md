@@ -123,4 +123,5 @@
   上游修了没有.
 - `ACDE_PAINT_VERIFY=1` 下机器忙时 `tests/render/frame/damage.rs` 偶发等帧超时, 单独重跑都过.
 - `tests/fixtures/replay/*.ops.gz` 是旧 acde-host 的 DOM 操作流 (`tests/render/frame/replay.rs` 回放, 格式见它), `svg/*.svg` 是简单 SVG 的对比用例, 元素的特殊渲染
-  在 `tests/render/paint/elements.rs`. `release_keeps_memory_flat` 只在 Linux 上跑.
+  在 `tests/render/paint/elements.rs`. 渲染测试是一个测试程序 (`--test render`), 测试在同一个进程里并行跑; 要整个进程只给自己的放在
+  `tests/render_alone/` (`--test render_alone`): `release_keeps_memory_flat` 读整个进程的常驻内存, 只在 Linux 上跑.
