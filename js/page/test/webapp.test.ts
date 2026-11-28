@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { bindHost } from '../../dom/src/core/host.ts'
 import { createWeb } from '../../dom/test/harness.ts'
 import { MockHost } from '../../dom/test/mock/host.ts'
-import { WebAppPage } from '../src/webapp.ts'
+import { WebAppPage, WindowTitle } from '../src/webapp.ts'
 
 bindHost({}, new MockHost())
 
@@ -93,3 +93,15 @@ test('a page that redefines NodeList length still has its title followed', async
   await nextTask()
   assert.deepEqual(calls.filter(([, method]) => method === 'setTitle').map(([, , args]) => args), [['second']])
 })
+
+test('the window title follows the page, and the manifest name only stands in until the page names itself', () => {
+  const shown: string[] = []
+  const title = new WindowTitle((text) => void shown.push(text), '设置')
+  title.show('')
+  title.show('Settings')
+  title.show('')
+  title.show('Settings')
+  title.show('Text Editor')
+  assert.deepEqual(shown, ['设置', 'Settings', 'Text Editor'], 'an empty title later keeps the last one, a repeat is not sent')
+})
+

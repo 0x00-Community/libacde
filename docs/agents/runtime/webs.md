@@ -17,7 +17,7 @@
   窗框的 hint (标题栏移动, 四边 4 px / 四角 10 px 改大小) 优先. 会话里是 acdes 的 `crates/window` `decoration.rs` 在页面 surface 上开的同步 `wl_subsurface`
   (`set_window_geometry(0, -H, W, 整高)`, 自己的画布 plane `usize::MAX`); 宿主窗口里见 `docs/agents/runtime/window-model.md`「宿主窗口」. 三个按钮 (样式见 render 的「窗框」, `ACDE_FRAME_STYLE`: 红绿灯或 Windows 的最小化 / 最大化 / 关闭) 按下和松开在同一个上时发
   `framebutton {key}` (`close` / `minimize` / `fullscreen` / `restore`), acde-host 调 `acde.window` 的 `close()` / `minimize()` / `requestMode`.
-  标题是 `document.title` 或 `acde.window.setTitle` (没有时用 `label`), 经 surface 的 `setTitle`. 高度由桌面经 `setWindowLook({titlebarHeight})` 声明
+  标题是 `document.title` 或 `acde.window.setTitle`, 经 surface 的 `setTitle` (`webapp.ts` 的 `WindowTitle`): 页面从没给过标题时才用 `label`, 之后标题短暂变空也保留上一个. 高度由桌面经 `setWindowLook({titlebarHeight})` 声明
   (见 `docs/agents/runtime/desktop.md`), 启动器从原生 `titlebarHeight()` 取, 没有时用 `frame.ts` 的缺省 `Frame.HEIGHT` (32), 经 `WebInit.titlebar` 和
   `claimSurface(token, {frame})` 交给 surface; 画法在 render 的 `Decoration`. 全屏时窗框照旧在. `acde:inspect` 看不到窗框
   (页面坐标加 `contentOffset`).

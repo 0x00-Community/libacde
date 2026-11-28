@@ -40,7 +40,7 @@ import { readFileSync, readTextOr } from './sys/fs'
 import { bindNatives, type Natives } from './sys/natives'
 import { process } from './sys/process'
 import { StartupTimeline } from './timeline'
-import { WebAppPage } from './webapp'
+import { WebAppPage, WindowTitle } from './webapp'
 import { LaunchPort } from './launchport'
 import { SourceMaps } from './dev/log'
 
@@ -97,7 +97,8 @@ async function boot(natives: WebNatives): Promise<void> {
   const framed = init.kind === 'window'
   const frame = { frame: framed ? Frame.height(init.app, init.titlebar) : 0, overlay: framed && Frame.overlay(init.app) }
   const surface = claimSurface(natives.surface, init.token, frame, host, natives.beforeWait)
-  const title = (text: string) => surface.setTitle(text || (init.app?.label ?? init.name))
+  const windowTitle = new WindowTitle((text) => surface.setTitle(text), init.app?.label ?? init.name)
+  const title = (text: string) => windowTitle.show(text)
   title('')
   host.requestFrame = () => surface.requestFrame()
 
