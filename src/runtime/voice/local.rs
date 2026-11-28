@@ -11,16 +11,20 @@ use serde_json::{Value, json};
 use super::heard::{ANSWER, FRAME, Heard, LIMIT};
 use super::{Ctl, Failure, mic};
 
+pub(super) async fn open() -> Result<(Service, String), Failure> {
+    let mut service = Service::connect().await?;
+    let model = service.hello().await?;
+    Ok((service, model))
+}
+
 pub(super) async fn session(
     id: u32,
+    mut service: Service,
     ctl: async_channel::Receiver<Ctl>,
     hotwords: Vec<String>,
     emit: &impl Fn(Value),
     heard: &mut Heard,
 ) -> Result<Option<String>, Failure> {
-    let mut service = Service::connect().await?;
-    let model = service.hello().await?;
-    log::info!("voice #{id}: local recognition with {model}");
     let (mic, pcm) = mic::open(id).await?;
     let mut mic = Some(mic);
     service.request(&Request::Start { hotwords }).await?;
@@ -87,12 +91,8 @@ pub(super) async fn session(
 }
 
 pub(super) async fn check() -> Value {
-    let checked = async {
-        let mut service = Service::connect().await?;
-        service.hello().await
-    };
-    match checked.await {
-        Ok(model) => json!({"available": true, "model": model}),
+    match open().await {
+        Ok((_, model)) => json!({"available": true, "model": model}),
         Err(failure) => json!({"available": false, "reason": failure.reason.map(Reason::as_str), "message": failure.message}),
     }
 }
@@ -104,7 +104,7 @@ enum Step {
     Timeout,
 }
 
-struct Service {
+pub(super) struct Service {
     stream: Async<UnixStream>,
     frames: Frames,
 }

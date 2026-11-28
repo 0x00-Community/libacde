@@ -636,7 +636,9 @@ export interface ServiceModuleTypes {
   readonly software: Omit<AcdeSoftware, 'on'>
 }
 
-export type VoiceBackend = 'local' | 'doubao'
+export type VoiceBackend = 'auto' | 'local' | 'doubao'
+
+export type VoiceRecognizer = 'local' | 'doubao'
 
 export type VoiceFailure = 'service-missing' | 'model-missing' | 'model-broken' | 'runtime-failed' | 'bad-request'
 
@@ -644,7 +646,18 @@ export type VoiceEvent =
   | { readonly type: 'level'; readonly value: number }
   | { readonly type: 'partial'; readonly text: string }
   | { readonly type: 'final'; readonly text: string }
-  | { readonly type: 'error'; readonly message: string; readonly reason?: VoiceFailure }
+  | {
+      readonly type: 'backend'
+      readonly backend: VoiceRecognizer
+      readonly model?: string
+      readonly fallback?: { readonly from: 'local'; readonly reason?: VoiceFailure; readonly message: string }
+    }
+  | {
+      readonly type: 'error'
+      readonly message: string
+      readonly reason?: VoiceFailure
+      readonly failures?: readonly { readonly backend: VoiceRecognizer; readonly reason?: VoiceFailure; readonly message: string }[]
+    }
 
 export interface VoiceOptions {
   readonly backend?: VoiceBackend
