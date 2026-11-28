@@ -1,15 +1,18 @@
 mod doubao;
+mod heard;
 mod level;
 mod mic;
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use napi::bindgen_prelude::Unknown;
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi::{Env, Result};
 use napi_derive::napi;
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use self::heard::Heard;
 use crate::runtime::js::JsFn;
 use crate::runtime::sync::Locked;
 
@@ -55,7 +58,7 @@ impl Voice {
         log::info!("voice #{id}: recording");
         let current = self.current.clone();
         crate::runtime::rt::spawn(async move {
-            crate::runtime::rt::local(move || doubao::run(id, rx, move |event| sink.notify(event, ThreadsafeFunctionCallMode::NonBlocking))).await;
+            crate::runtime::rt::local(move || run(id, rx, move |event| sink.notify(event, ThreadsafeFunctionCallMode::NonBlocking))).await;
             let mut current = current.locked();
             if current.id == id {
                 current.ctl = None;
@@ -74,5 +77,24 @@ impl Voice {
             log::info!("voice #{id}: stop requested, but it already ended (current #{})", current.id);
         }
         stopped
+    }
+}
+
+async fn run(id: u32, ctl: async_channel::Receiver<Ctl>, emit: impl Fn(Value)) {
+    let started = Instant::now();
+    let mut heard = Heard::default();
+    let result = doubao::session(id, ctl, &emit, &mut heard).await;
+    let took = started.elapsed().as_secs_f64();
+    let audio = heard.seconds();
+    match result {
+        Ok(Some(text)) => {
+            log::info!("voice #{id}: finished, recognized {} chars; took {took:.1} s, received {audio:.1} s of audio", text.chars().count());
+            emit(json!({"type": "final", "text": text}));
+        }
+        Ok(None) => log::info!("voice #{id}: cancelled; took {took:.1} s, received {audio:.1} s of audio"),
+        Err(message) => {
+            log::warn!("voice #{id}: ended with error: {message}; took {took:.1} s, received {audio:.1} s of audio");
+            emit(json!({"type": "error", "message": message}));
+        }
     }
 }

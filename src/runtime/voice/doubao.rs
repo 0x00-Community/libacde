@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures_lite::future::or;
 use ntex::time::{Millis, Seconds};
@@ -9,64 +9,17 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::Ctl;
-use super::level::Level;
-use super::mic;
+use super::heard::{ANSWER, FRAME, Heard, LIMIT};
+use super::{Ctl, mic};
 
 const ENDPOINT: &str = "wss://frontier-audio-ime-ws.doubao.com/ocean/api/v1/ws";
 const REGISTER: &str = "https://log.snssdk.com/service/2/device_register/";
 const APP_KEY: &str = "OrnqKvSSrs";
 const AID: u32 = 401734;
 const APP_VERSION: &str = "1.5.1";
-const FRAME: usize = (mic::RATE as usize / 100) * 2;
-const LIMIT: Duration = Duration::from_secs(60);
-const ANSWER: Duration = Duration::from_secs(10);
-const GAP: Duration = Duration::from_secs(1);
 const TT_CONSTANT: &str = "4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58";
 
-pub(super) async fn run(id: u32, ctl: async_channel::Receiver<Ctl>, emit: impl Fn(Value)) {
-    let started = Instant::now();
-    let mut heard = Heard::default();
-    let result = session(id, ctl, &emit, &mut heard).await;
-    let took = started.elapsed().as_secs_f64();
-    let audio = heard.bytes as f64 / f64::from(mic::RATE * 2);
-    match result {
-        Ok(Some(text)) => {
-            log::info!("voice #{id}: finished, recognized {} chars; took {took:.1} s, received {audio:.1} s of audio", text.chars().count());
-            emit(json!({"type": "final", "text": text}));
-        }
-        Ok(None) => log::info!("voice #{id}: cancelled; took {took:.1} s, received {audio:.1} s of audio"),
-        Err(message) => {
-            log::warn!("voice #{id}: ended with error: {message}; took {took:.1} s, received {audio:.1} s of audio");
-            emit(json!({"type": "error", "message": message}));
-        }
-    }
-}
-
-#[derive(Default)]
-struct Heard {
-    bytes: usize,
-    last: Option<Instant>,
-    pending: Vec<u8>,
-    level: Level,
-}
-
-impl Heard {
-    fn take(&mut self, id: u32, chunk: &[u8], emit: &impl Fn(Value)) {
-        let now = Instant::now();
-        if let Some(gap) = self.last.map(|last| now - last)
-            && gap > GAP
-        {
-            log::warn!("voice #{id}: no audio from the microphone for {:.1} s", gap.as_secs_f64());
-        }
-        self.last = Some(now);
-        self.bytes += chunk.len();
-        self.level.feed(chunk, |value| emit(json!({"type": "level", "value": value})));
-        self.pending.extend_from_slice(chunk);
-    }
-}
-
-async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &impl Fn(Value), heard: &mut Heard) -> Result<Option<String>, String> {
+pub(super) async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &impl Fn(Value), heard: &mut Heard) -> Result<Option<String>, String> {
     let opening = Instant::now();
     let (mic, pcm) = mic::open(id).await?;
     let mut mic = Some(mic);
