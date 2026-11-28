@@ -26,7 +26,7 @@ fn a_negative_z_index_child_paints_in_its_fixed_parents_stacking_context() {
     doc.append_child(body, bar).unwrap();
     let red = count(&doc, |p| p[0] > 200 && p[1] < 80 && p[2] < 80);
     let blue = count(&doc, |p| p[0] < 80 && p[1] < 80 && p[2] > 200);
-    assert!(red >= (W - 40) * 20 * 9 / 10, "{red} red px: the band must show above the page background");
-    assert!(blue >= 40 * 20 * 9 / 10, "{blue} blue px: the band must stay under the bar's own background");
-    assert!(red <= (W - 40) * 20 * 11 / 10, "{red} red px: the band must not cover the bar");
+    assert!(red >= W * 20 * 9 / 10, "{red} red px: the band must show above the page background and the bar's own background");
+    assert!(red <= W * 20 * 11 / 10, "{red} red px: the band is only as tall as the bar");
+    assert!(blue < 40 * 20 / 10, "{blue} blue px: the bar's background paints below its negative z-index child");
 }
