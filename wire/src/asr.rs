@@ -255,7 +255,7 @@ mod tests {
     fn bad_frames_are_named() {
         let too_long = ((MAX_FRAME + 1) as u32).to_le_bytes();
         assert_eq!(read_all(&too_long), [Err(FrameError::TooLong(MAX_FRAME + 1))]);
-        assert_eq!(read_all(&[3, 0, 0, 0, AUDIO, 1, 2]), [Err(FrameError::OddAudio(2))]);
+        assert_eq!(read_all(&[2, 0, 0, 0, AUDIO, 1]), [Err(FrameError::OddAudio(1))]);
         assert_eq!(read_all(&[1, 0, 0, 0, 9]), [Err(FrameError::Kind(9))]);
         assert!(matches!(read_all(&[3, 0, 0, 0, CONTROL, b'[', b']']).as_slice(), [Err(FrameError::Json(_))]));
     }
