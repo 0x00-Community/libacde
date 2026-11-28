@@ -136,7 +136,7 @@ export class Pinned {
     throw new TypeError(`pin: keyboard is 'exclusive' or 'on-demand', not ${String(keyboard)}`)
   }
 
-  static readonly #KINDS: readonly PanelKind[] = ['dock', 'floating', 'notice', 'confirm']
+  static readonly #KINDS: readonly PanelKind[] = ['dock', 'floating', 'notice', 'confirm', 'menubar']
 
   static #kind(kind: unknown): number {
     if (kind === undefined) return Pinned.#KINDS.indexOf('floating')

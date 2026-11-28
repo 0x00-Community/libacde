@@ -54,7 +54,7 @@ Menus, tooltips and drop-downs that belong to a spot inside some window use `anc
 
 ## Kinds of panel and stacking
 
-`kind` places the panel in a band of the shell layer, later bands covering earlier ones: `'dock'` (menu bars, Docks), `'floating'` (the default), `'notice'` (notifications) and `'confirm'` (cards that need an answer). Pop-ups always sit in the pop-up band regardless of `kind`. Unknown values throw `TypeError`.
+`kind` places the panel in a band of the shell layer, later bands covering earlier ones: `'dock'` (Docks and other docked panels), `'floating'` (the default), `'notice'` (notifications), `'confirm'` (cards that need an answer) and `'menubar'` (the menu bar: with the docked panels, but in acdes it slides out above a full-screen window when the pointer rests on the top edge of the screen; older systems treat it as `'dock'`). Pop-ups always sit in the pop-up band regardless of `kind`. Unknown values throw `TypeError`.
 
 ## When a panel ends
 

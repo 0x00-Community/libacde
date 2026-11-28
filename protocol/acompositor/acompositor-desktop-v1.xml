@@ -11,7 +11,7 @@
     background use wlr-layer-shell.
   </description>
 
-  <interface name="acompositor_desktop_v1" version="23">
+  <interface name="acompositor_desktop_v1" version="24">
     <description summary="the desktop's handle on acompositor">
       On bind acompositor sends a window event for every toplevel already shown, then
       work_area, then done. Later windows come as they are shown. From version 2 the
@@ -48,7 +48,9 @@
       left or right is two gestures: between the full-screen windows of the current desktop
       (fullscreens, set by set_touchpad_fullscreens) and between desktops (desktops).
       From version 23 windows (acompositor_window_v1 version 11) tell when their client asks
-      for the window menu (window_menu).
+      for the window menu (window_menu). From version 24 the desktop marks its menu bar
+      (panel_kind menubar), which acompositor raises above a full-screen window while the
+      top of that screen is revealed.
     </description>
 
     <enum name="error">
@@ -64,6 +66,8 @@
       <entry name="floating" value="1" summary="a floating shell panel (the default)"/>
       <entry name="notice" value="2" summary="a notice above the floating panels"/>
       <entry name="confirm" value="3" summary="a card that asks the person, above notices"/>
+      <entry name="menubar" value="4" since="24"
+        summary="the menu bar: with the dock panels, but above a full-screen window while the top of its screen is revealed"/>
     </enum>
 
     <event name="current_desktop" since="3">

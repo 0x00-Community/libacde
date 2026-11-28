@@ -22,6 +22,7 @@ impl PanelOpening {
     pub const FLOATING: u32 = 1;
     pub const NOTICE: u32 = 2;
     pub const CONFIRM: u32 = 3;
+    pub const MENUBAR: u32 = 4;
 }
 
 macro_rules! commands {

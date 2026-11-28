@@ -573,7 +573,7 @@ export interface PinOptions {
   readonly kind?: PanelKind
 }
 
-export type PanelKind = 'dock' | 'floating' | 'notice' | 'confirm'
+export type PanelKind = 'dock' | 'floating' | 'notice' | 'confirm' | 'menubar'
 
 export interface PinnedPanel {
   update(): void
