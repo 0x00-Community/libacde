@@ -62,7 +62,7 @@
     </enum>
 
     <enum name="panel_kind" since="17">
-      <entry name="dock" value="0" summary="docked shell furniture: menu bar, dock"/>
+      <entry name="dock" value="0" summary="docked shell furniture such as the dock"/>
       <entry name="floating" value="1" summary="a floating shell panel (the default)"/>
       <entry name="notice" value="2" summary="a notice above the floating panels"/>
       <entry name="confirm" value="3" summary="a card that asks the person, above notices"/>
