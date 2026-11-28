@@ -56,18 +56,17 @@
   `effect.shape` 收 `round` / `squircle` / `superellipse(k)` (k 取 1 到 3, 和 `setWindowLook` 的 `corners.shape` 同一个解析 `cornerShape`, `js/page/src/frametheme.ts`),
   胶水只传 k, 原生层 (`webnative.rs` `set_backdrop`) 用 `acde_scene::corner::exponent` 换成 n, `SurfaceCommand::Backdrop` 的效果是
   `[半径, 模糊, 饱和, 亮度, 指数]`; C 接口不改结构, 指数放在 `AcdeCommand.thickness` (Backdrop 本来不用它). 没写 shape 时是圆弧 (n = 2).
-- 输入法浮层: 页面自画的候选框 (`ImePanel`) 和预编辑文字挂在 `document.body` 上时只能画进页面所在的表面,
-  会被钉住的面板和更靠前的窗口盖住. 宿主的 `platform::Window::ime_float()` 返回 true 时 (surface 的 `imeFloat`, 默认 false; acdes 的窗口 crate 返回 true), 两者改挂到一个
-  `position:fixed; inset:0` 的容器 (`data-acde-ime-float`, `js/page/src/panel.ts` 的 `ImeLayer`) 里, 自身改 `position:absolute`. 候选框放下后量一次大小 (`ImePanel::fit`): 右边越出页面就往左挪到贴右沿, 下边放不下而上方放得下就翻到光标上方, 所以内容不出页面; 越出屏幕时合成器裁掉而不平移 (acdes).
-  每次变动后量出各子元素外框的并集 (CSS 像素, 页面坐标; 候选框外扩它阴影能画到的范围 `ImePanel.SHADOW_REACH`, 否则阴影被浮层边界切成一块硬边矩形; 并集再裁到页面内), 变了才发: dom `setImeFloat(容器, x, y, w, h)` 把容器的子树当作一块面板画, 面板号固定为
-  `render::IME_FLOAT_PANEL` (`u32::MAX`, 在 `Frame.panels` 里, 只在浮层显示的帧里有); surface `setImeFloat(x, y, w, h)` 发 `SurfaceCommand::Ime(Some(ImeFloat {x, y, width, height}))`
-  (整数, 逻辑像素, 原点是页面内容区左上角). 每次发出都记一行 info 日志 (target `acde::ime`, `ime float x=… y=… width=… height=…` 或 `hidden`), 取证用. 宽或高为 0 即 `Ime(None)`: 输入结束 (预编辑清空且候选框收起)、输入框失焦或窗口失去激活、候选框收起后都立刻发 None, 合成器看不到
-  输入框是否激活 (页面经 D-Bus 直连 fcitx5), 靠这条防止浮层残留. 宿主把这块面板画进 `acde_ime_surface_v1` 的表面 (acdes, 放在输入法段, 不收输入).
-  返回 false 的宿主 (acdev 的宿主窗口) 照旧画在文档里. C 接口不转发 `Ime`.
-  接上输入法的时机: 焦点进出元素 (`focusin` / `focusout`, 不管是点击、键盘还是脚本 `focus()`) 和窗口重新激活后, 当轮微任务里就查一次 (`TextEntry.report`), 不等下一帧或按键, 所以页面自己 `focus()` 的输入框不打字也已接上, 这时的 Ctrl+Space 不会落到页面.
-  取证: 页面 `InputMethod` 在状态变化时记 info 行 (target `acde_host`, 前缀 `input method:`): 文本框接上输入法、没有文本框持有、窗口变为激活或不激活; 按键时只在情形变化时各记一次: 没有文本框持有时按键直接给了页面、输入法把按键交还页面.
-  指针 (5.1 第 4 条): 合成器把落在浮层上的指针事件只交回本连接, 宿主把浮层表面内坐标加上 `ImeFloat` 的 x、y, 当作普通页面指针事件 (同钉住面板) 交给页面; 候选框就在文档里那个位置,
-  按下选中点到的词 (`mousedown` 取消默认, 不动键盘焦点), 滚轮翻页 (deltaY 大于 0 下一页). 宿主不为点浮层发激活或焦点变化.
+- 输入法 (text-input-v3): 网页和原生应用走同一条路, 页面不直连输入法、不画候选框 (候选框由输入法自己画在合成器的输入法弹出层). 宿主的
+  `platform::Window::text_input()` 返回 true 时 (surface 的 `textInput`; acdes 的窗口客户端绑到 `zwp_text_input_manager_v3` 时为 true), 页面胶水
+  `js/page/src/ime.ts` 的 `InputMethod.of` 用 surface `setTextInput(text, cursor, anchor, purpose, hints, x, y, w, h)` 报焦点输入框的状态,
+  不带参数是关掉. 原生层 (`render::TextInput::new`) 把 UTF-16 的文字和偏移换成 UTF-8 字节, 超过 4000 字节时以光标为中心截取 (落在字符边界),
+  发 `SurfaceCommand::TextInput(Some(TextInput {surrounding, cursor, anchor, purpose, hints, rect}))`, 关掉是 `TextInput(None)`; 窗口客户端照此
+  enable / set_surrounding_text / set_content_type / set_cursor_rectangle / commit (或 disable + commit). `purpose`、`hints` 照协议的
+  content_purpose / content_hint, 由 `TextEntry.contentType` 按 `type` 和 `inputmode` 定 (密钥输入框是 password 或 pin 加 hidden_text、sensitive_data,
+  不送周边文字). 输入法的结果每个 done 按协议的顺序成事件: `imedelete` (x、y 是光标前后要删的字节数, 页面按报出的文字换回字符)、
+  `imecommit` (key 是文字)、`imepreedit` (key 是预编辑文字, 空串是清掉; x、y 是预编辑里的光标, 字节). 预编辑文字由页面画在光标处 (带下划线,
+  `position: fixed` 挂在 `document.body` 上). 开着 text-input 时按键由合成器先交给输入法, 输入法不要的才回到窗口, 页面不再问输入法要不要某个键.
+  `text_input()` 为 false 的宿主 (acdev 的宿主窗口) 只用 `setImeArea` 给系统输入法定位, 结果同样以 `imecommit` / `imepreedit` 进来. C 接口不转发 `TextInput`.
 - 动画曲线 (`acde_scene::motion`): 合成器的窗口动画只用这一份. 两档 `Preset`: `Standard` 是临界阻尼的弹簧
   (响应 0.35 秒, 不过冲, 约 0.51 秒落到 0.1% 内, `Curve::length`), `Reduced` 是 0.15 秒线性淡入淡出且不缩放、不位移 (`moves()` 为假); 桌面只能选档, 不能给数值.
   `Ease` 是 CSS 的五个缓动关键字 (`linear`、`ease`、`ease-in`、`ease-out`、`ease-in-out`, 三次贝塞尔按 x 二分求 y), `acde:windows.animate` 的 `easing` 用它;

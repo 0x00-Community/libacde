@@ -12,7 +12,7 @@
 | `dirs/` | `acde-dirs`: XDG 用户目录 (`Place`: desktop、documents、downloads、music、pictures、videos 与变量名、缺省英文名的对照) 和 `~/.config/user-dirs.dirs` 的读法 (`listed`、`$HOME` 展开的 `expanded`、Unix 上的取法 `user_dir`: 列的值是绝对路径且不是主目录本身才用, 否则用缺省名). 本库 `runtime/fs/workspace/userdirs.rs` 与 acdes 的管家 (给受限应用挂公共位置)、会话 (截图的默认目录) 都用这一份, 不另写; 只用标准库, 发到 ac |
 | `protocol/acompositor/` | acompositor 的私有协议 `acompositor-desktop-v1.xml`、`acompositor-inject-v1.xml`, 合成器 (acdes, 服务端) 与客户端 (acdes 会话、acdev 代理, 经 `acde-wire`) 共用这一份. **协议的主人是 acdes**: 放在这里只因为两个仓都要用 (只此一份), 改协议要 acdes 一方同意, 改动和 acdes 的实现同一波推 |
 | `src/webgl` | `acde-webgl`: wgpu 上的 WebGL 1 / 2 (见 `docs/agents/graphics/webgl.md`「WebGL」). 检查: `cargo test --release -p libacde webgl` |
-| `src/runtime` | 系统接口 (napi 导出 + 注入用的 Rust 对象; 本机状态 (系统信息、电池) 在 `machine/`). 异步执行器 `rt.rs`: `acde-rt` 线程上的 ntex System (不用 tokio, TLS 用 rustls + ring (不用 aws-lc: Windows 要 NASM, 每个平台都多编一个 C 库), 证书校验用 rustls-platform-verifier). 检查: `cargo test -p libacde runtime` (含真 pty / Windows 伪控制台上的终端、unix socket 上的 HTTP / WebSocket)、`ime-check.sh`、`portal-check.sh`、`atspi-check.sh` (经 `tests/runtime/run.sh`) |
+| `src/runtime` | 系统接口 (napi 导出 + 注入用的 Rust 对象; 本机状态 (系统信息、电池) 在 `machine/`). 异步执行器 `rt.rs`: `acde-rt` 线程上的 ntex System (不用 tokio, TLS 用 rustls + ring (不用 aws-lc: Windows 要 NASM, 每个平台都多编一个 C 库), 证书校验用 rustls-platform-verifier). 检查: `cargo test -p libacde runtime` (含真 pty / Windows 伪控制台上的终端、unix socket 上的 HTTP / WebSocket)、`portal-check.sh`、`atspi-check.sh` (经 `tests/runtime/run.sh`) |
 | `src/model` | canvas / 窗口表、计划、快捷键、shell 事件 (`Event` / `Inbox`) |
 | `src/log` | `acde-log`: 日志和计时 |
 | `src/media` | `acde-media`: 解码音视频, 读摄像头和麦克风 (Linux GStreamer, macOS AVFoundation; 见 `docs/agents/web/web-apps.md`「视频」「摄像头和麦克风」). 检查: `cargo test --release -p libacde media` (`tests/fixtures` 是 ffmpeg 命令行生成的 1 秒小片段; `tests/media_capture.rs` 用假设备; `tests/media_devices.rs` 里 `--ignored` 的列出 / 读真设备、在 macOS 上问权限) |
@@ -178,8 +178,8 @@
   的菜单项注册成 `menu` 范围的快捷键, 宿主推来的 `menuselect` 和按下的菜单快捷键转成页面的 `window.menu` (`app/menus.ts`); `page.open` / `page.save`
   (页面的打开、保存文件选择器) 用 `sys.pickFiles` / `sys.pickSave` (见 `docs/agents/web/fs.md`「打开和保存文件」), `page.notify` 用 `Shell.notify` (`app/page.ts`); `page.download` 仍回 501.
 - **密钥输入框**: `type=password` 的 `<input>`, 以及 `autocomplete` 里有 `current-password` / `new-password` /
-  `one-time-code` 的 `<input>` / `<textarea>`, 算密钥输入框 (`TextEntry.secret`, `js/page/src/text.ts`): 所有页面里都不启用输入法 (`InputMethod.focus`
-  不发 `focusIn`, 即不发 text-input 的 enable; 从普通输入框切过来时发 `focusOut`), 没有预编辑和候选面板, 也不能复制、剪切出去; 普通输入框不变.
+  `one-time-code` 的 `<input>` / `<textarea>`, 算密钥输入框 (`TextEntry.secret`, `js/page/src/text.ts`): text-input-v3 照报, content purpose 是 `password` (`one-time-code` 是 `pin`),
+  hints 带 `hidden_text` 和 `sensitive_data`, 不送周边文字, 页面不显示预编辑, 也不能复制、剪切出去; 普通输入框不变.
 - **会话与桌面包** (`acde:session`、`acde:desktops`): 页面胶水 (`RemoteBridge`) 给桌面页定义这两个模块, 应用页在
   `tier.shell` 含 `session` / `desktops` 时定义. `session.logout/reboot/poweroff/setLanguage(tag)`、`desktops.list()` (回
   `{desktops: DesktopInfo[], current}`)、`desktops.choose(id, remember?)` 经 rpc 转出, 有管家时原样 `manager.call`. 同步的

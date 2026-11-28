@@ -178,25 +178,52 @@ impl WindowMaterial {
     }
 }
 
-pub const IME_FLOAT_PANEL: u32 = u32::MAX;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ImeFloat {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextInput {
+    pub surrounding: String,
+    pub cursor: u32,
+    pub anchor: u32,
+    pub purpose: u32,
+    pub hints: u32,
+    pub rect: [i32; 4],
 }
 
-impl ImeFloat {
-    pub fn of([x, y, width, height]: [f64; 4]) -> Option<Self> {
-        let whole = |v: f64| if v.is_finite() { v.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32 } else { 0 };
-        let float = Self { x: whole(x), y: whole(y), width: whole(width), height: whole(height) };
-        (float.width > 0 && float.height > 0).then_some(float)
+impl TextInput {
+    pub const SURROUNDING_MAX: usize = 4000;
+
+    pub fn new(text: &[u16], cursor: usize, anchor: usize, [purpose, hints]: [u32; 2], rect: [i32; 4]) -> Self {
+        let mut surrounding = String::with_capacity(text.len());
+        let (mut cursor_byte, mut anchor_byte) = (None, None);
+        let mut unit = 0;
+        for c in char::decode_utf16(text.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)) {
+            if unit >= cursor && cursor_byte.is_none() {
+                cursor_byte = Some(surrounding.len());
+            }
+            if unit >= anchor && anchor_byte.is_none() {
+                anchor_byte = Some(surrounding.len());
+            }
+            surrounding.push(c);
+            unit += c.len_utf16();
+        }
+        let cursor = cursor_byte.unwrap_or(surrounding.len());
+        let anchor = anchor_byte.unwrap_or(surrounding.len());
+        let (start, end) = Self::window(&surrounding, cursor);
+        let at = |offset: usize| (offset.clamp(start, end) - start) as u32;
+        Self { surrounding: surrounding[start..end].to_owned(), cursor: at(cursor), anchor: at(anchor), purpose, hints, rect }
     }
 
-    pub fn rect(self) -> [f64; 4] {
-        [self.x, self.y, self.width, self.height].map(f64::from)
+    fn window(text: &str, cursor: usize) -> (usize, usize) {
+        if text.len() <= Self::SURROUNDING_MAX {
+            return (0, text.len());
+        }
+        let boundary = |mut at: usize| {
+            while !text.is_char_boundary(at) {
+                at -= 1;
+            }
+            at
+        };
+        let start = boundary(cursor.saturating_sub(Self::SURROUNDING_MAX / 2).min(text.len() - Self::SURROUNDING_MAX));
+        (start, boundary((start + Self::SURROUNDING_MAX).min(text.len())))
     }
 }
 
@@ -225,22 +252,36 @@ pub enum SurfaceCommand {
     PageDark(bool),
     Title(String),
     ImeArea([f64; 4]),
-    Ime(Option<ImeFloat>),
+    TextInput(Option<TextInput>),
     WindowLook(Option<WindowLook>),
     Material(WindowMaterial),
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ClipboardEntry, ImeFloat, WindowLook, WindowShadow};
+    use super::{ClipboardEntry, TextInput, WindowLook, WindowShadow};
+
+    fn utf16(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
 
     #[test]
-    fn an_ime_float_is_a_whole_pixel_rect_and_an_empty_one_is_none() {
-        assert_eq!(ImeFloat::of([10.4, 20.6, 120.0, 48.2]), Some(ImeFloat { x: 10, y: 21, width: 120, height: 48 }));
-        assert_eq!(ImeFloat::of([1.0, 2.0, 0.0, 30.0]), None);
-        assert_eq!(ImeFloat::of([1.0, 2.0, 30.0, -4.0]), None);
-        assert_eq!(ImeFloat::of([f64::NAN, 2.0, 30.0, 4.0]).map(|f| f.x), Some(0));
-        assert_eq!(ImeFloat { x: 1, y: 2, width: 3, height: 4 }.rect(), [1.0, 2.0, 3.0, 4.0]);
+    fn text_input_offsets_are_utf8_bytes_of_the_utf16_positions() {
+        let state = TextInput::new(&utf16("a中😀b"), 4, 1, [8, 0xc0], [1, 2, 3, 4]);
+        assert_eq!(state.surrounding, "a中😀b");
+        assert_eq!((state.cursor, state.anchor), (8, 1));
+        assert_eq!((state.purpose, state.hints, state.rect), (8, 0xc0, [1, 2, 3, 4]));
+        assert_eq!(TextInput::new(&utf16("ab"), 9, 9, [0, 0], [0; 4]).cursor, 2);
+    }
+
+    #[test]
+    fn long_text_is_cut_around_the_cursor_on_character_boundaries() {
+        let text = "中".repeat(3000);
+        let state = TextInput::new(&utf16(&text), 1500, 1500, [0, 0], [0; 4]);
+        assert!(state.surrounding.len() <= TextInput::SURROUNDING_MAX);
+        assert!(state.surrounding.chars().all(|c| c == '中'));
+        assert!(state.surrounding.is_char_boundary(state.cursor as usize));
+        assert!((1900..2100).contains(&state.cursor), "the cursor sits near the middle: {}", state.cursor);
     }
 
     #[test]

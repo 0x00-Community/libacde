@@ -1,7 +1,6 @@
 import { allows, install, type IframesNative, type WebInternals } from '@acde/dom'
 import type { FrameInit } from '../contract'
 import { Host } from '../host'
-import { imeOf } from '../ime'
 import { FrameInput } from './input'
 import { claimSurface } from '../native'
 import { PageSource } from '../page'
@@ -62,7 +61,7 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
   if (natives.iframes) followInParent(page, natives.iframes, host)
   const rpc = new Rpc((message) => port.post(message))
   port.onMessage((message) => void rpc.receive(message))
-  const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), new WindowList(rpc), FrameInput.of(page, natives.iframes))
+  const web = new Host(page, dom, init.scale, new WindowList(rpc), FrameInput.of(page, natives.iframes))
   web.setActive(false)
   const source = await documentOf(init, host, page)
   await page.loadPage(source.text, source.type)

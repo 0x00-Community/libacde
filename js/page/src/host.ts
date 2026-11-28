@@ -3,7 +3,6 @@ import type { DomNative, Reporter, WebInternals } from '@acde/dom'
 import { DragDrop, DragSource } from './dnd'
 import type { HandOver } from './pagecalls'
 import type { FrameInput } from './iframe/input'
-import { InputMethod, type ImeEvent } from './ime'
 import { ShellInput, chordMatches } from './keys'
 import { WINDOW_EVENTS, type Modifiers, type Native, type NativeSurface, type PanelEnd, type RawShellEvent, type ShellEvent, type WindowEvent } from './native'
 import type { WindowList } from './remote'
@@ -37,7 +36,6 @@ export class Host {
   readonly #text: TextEntry
   readonly #dnd: DragDrop
   readonly #drag: DragSource
-  readonly #ime: InputMethod | null
   readonly #windows: WindowList
   readonly #frames: FrameInput | null
   #surface: NativeSurface | null = null
@@ -60,7 +58,7 @@ export class Host {
   }
   #framed = false
 
-  constructor(page: WebInternals, dom: DomNative, scale: number, Ime: Native['Ime'], windows: WindowList, frames: FrameInput | null) {
+  constructor(page: WebInternals, dom: DomNative, scale: number, windows: WindowList, frames: FrameInput | null) {
     this.#page = page
     this.#dom = dom
     this.#windows = windows
@@ -82,8 +80,6 @@ export class Host {
         return null
       }
     })
-    this.#ime = Ime ? new InputMethod(() => new Ime((event) => this.#onIme(event))) : null
-    if (this.#ime) this.#text.attachIme(this.#ime)
     page.input.onKeyDefault = (target, key, modifiers) => {
       const ctrl = !!(modifiers.ctrl || modifiers.meta)
       const lower = key.toLowerCase()
@@ -203,8 +199,7 @@ export class Host {
         return
       case 'keydown':
       case 'keyup':
-        if (event.type === 'keydown' && !event.fromIme && this.#menuKey(event.keycode ?? 0, event.modifiers)) return
-        if (!event.fromIme && this.#ime?.key(event.key, event.keycode ?? 0, event.modifiers, event.type === 'keyup')) return
+        if (event.type === 'keydown' && this.#menuKey(event.keycode ?? 0, event.modifiers)) return
         input.key(event.type, event.key, event.code, { modifiers: event.modifiers, repeat: event.repeat })
         return
     }
@@ -237,21 +232,6 @@ export class Host {
     if (chord === undefined) return false
     this.onMenuKey(chord)
     return true
-  }
-
-  #onIme(event: ImeEvent): void {
-    try {
-      if (event.type === 'preedit') this.#text.preedit(event.text)
-      else if (event.type === 'panel') this.#text.panel(event)
-      else if (event.type === 'commit') this.#text.commit(event.text)
-      else if (event.type === 'deleteSurrounding') this.#text.deleteSurrounding(event.offset, event.length)
-      else {
-        const modifiers = InputMethod.modifiers(event.state)
-        this.#input({ type: event.isRelease ? 'keyup' : 'keydown', key: InputMethod.key(event.keysym), code: '', modifiers, fromIme: true })
-      }
-    } catch (error) {
-      Host.report(error)
-    }
   }
 
   #frame(time: number): void {
@@ -324,11 +304,12 @@ export class Host {
           this.onState(raw.state ?? 'normal', raw.previous ?? 'normal')
           continue
         }
-        if (raw.type === 'imecommit' || raw.type === 'imepreedit') {
+        if (raw.type === 'imecommit' || raw.type === 'imepreedit' || raw.type === 'imedelete') {
           this.#flushMove(events)
           this.#handle(events.splice(0))
           if (raw.type === 'imecommit') this.#text.commit(raw.key ?? '')
-          else this.#text.preedit(raw.key ?? '')
+          else if (raw.type === 'imepreedit') this.#text.preedit(raw.key ?? '')
+          else this.#text.deleteSurrounding(raw.x ?? 0, raw.y ?? 0)
           continue
         }
         if (raw.type === 'pointermove') {
@@ -367,7 +348,7 @@ export class Host {
   }
 
   close(): void {
-    this.#ime?.close()
+    this.#text.close()
   }
 
   static hook(host: { onTaskEnd(fn: () => void): void; setReporter(fn: Reporter): void }, page: WebInternals): void {

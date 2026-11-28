@@ -37,7 +37,7 @@ pub trait Window {
         false
     }
 
-    fn ime_float(&self) -> bool {
+    fn text_input(&self) -> bool {
         false
     }
 }

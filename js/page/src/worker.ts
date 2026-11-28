@@ -12,7 +12,6 @@ import { WatchFeed } from './watched'
 import { nativeModules, type ModuleNatives } from './modules/index'
 import { FsModule } from './fsmodule'
 import { Host } from './host'
-import { imeOf, type ImeNatives } from './ime'
 import { claimSurface, type SurfaceNatives } from './native'
 import { DevHot } from './dev/hot'
 import { DevToolsPage } from './devtools'
@@ -62,7 +61,6 @@ export interface WebNatives extends Natives, ModuleNatives {
     options: { resources: { prefix: string; dirs: string[] }[]; dark: boolean },
   ): DomNative
   readonly surface: SurfaceNatives
-  readonly ime?: ImeNatives
   readonly gpu?: GpuNative
   readonly webgl?: WebglNative
   readonly audio?: AudioNative
@@ -179,7 +177,7 @@ async function boot(natives: WebNatives): Promise<void> {
   const actions = self && init.app ? new Actions(init.app.actions ?? [], (event) => void rpc.call('actions', 'event', [event]).catch(() => undefined)) : null
   if (actions) bridge.value['actions'] = actions.api
   if (natives.backend) installBackendTransport({ ...natives.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
-  const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), windows, FrameInput.of(page, natives.iframes))
+  const web = new Host(page, dom, init.scale, windows, FrameInput.of(page, natives.iframes))
   const debug = !!natives.env['ACDE_DEBUG_DIR'] || !!natives.env['ACDE_DEV']
   const inspect = new PageInspect(page, dom, web, surface.contentOffset)
   const rendering = new PageRenderReport(dom, surface.contentOffset, surface.hosted === true)

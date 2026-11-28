@@ -557,8 +557,8 @@
 - **密码框** (`<input type=password>`): 照成熟浏览器的做法. 显示: 渲染层给 blitz 的编辑器的是掩码 (`engine_state.rs` 的
   `show_form_state`, 每个 UTF-16 码元一个 `•`, 所以页面的选区偏移不用换算; 没改过值时也按 `value` 属性掩码, `type` 改掉后恢复明文),
   无障碍树里本来就只给 `•••`. 复制和剪切: 在密码框里不发 `copy` / `cut` 事件, 也不写剪贴板 (`js/page/src/text.ts` 的 `clipboard`),
-  粘贴照常. 输入法: 告诉输入法这是密码框, 关掉预编辑、周边文字和候选面板 (`ime.ts` 的 `focus`, `text.ts` 的 `preedit` / `panel`),
-  密码不再以周边文字的形式送给输入法; 输入法直接提交的文字照常插入.
+  粘贴照常. 输入法: 经 text-input-v3 告诉输入法这是密码框 (content purpose `password`, hints `hidden_text` 和 `sensitive_data`, `text.ts` 的 `contentType`),
+  不送周边文字, 也不显示预编辑 (`text.ts` 的 `preedit`); 输入法直接提交的文字照常插入.
 - **语音输入** (`src/runtime/voice/`, Linux): `listen(onEvent, {backend, hotwords})` 从 PipeWire 默认输入录 16 kHz 单声道, 交给识别后端. `backend`:
   `'auto'` (缺省) 先试本地, 本地开不起来 (连不上或答 `unavailable`) 就换豆包; `'local'`、`'doubao'` 只用那一个, 不换.
   录音前先发 `backend {backend, model?, fallback?}` 说实际用的是哪个: 换成豆包时 `fallback` 是 `{from: 'local', reason, message}`,

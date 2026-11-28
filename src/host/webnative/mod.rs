@@ -6,11 +6,9 @@ use crate::host::bind;
 use crate::host::surface::{Event, Surface};
 
 #[cfg(target_os = "linux")]
-mod ime;
 mod surface;
 
 #[cfg(target_os = "linux")]
-pub(crate) use ime::IME;
 pub(crate) use surface::SURFACE;
 
 #[derive(Default)]
@@ -20,8 +18,6 @@ struct State {
     surface: Option<Surface>,
     armed: Arc<AtomicBool>,
     wake: Arc<Mutex<surface::Wake>>,
-    #[cfg(target_os = "linux")]
-    imes: bind::Slab<crate::runtime::Ime>,
 }
 
 thread_local! {
@@ -32,12 +28,6 @@ pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
     let surface = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, surface, SURFACE);
     bind::set(scope, natives, "surface", surface.into());
-    #[cfg(target_os = "linux")]
-    {
-        let ime = v8::Object::new(scope);
-        crate::host::binding::v8::install(scope, ime, IME);
-        bind::set(scope, natives, "ime", ime.into());
-    }
 }
 
 pub fn release_surface() {

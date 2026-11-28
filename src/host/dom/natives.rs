@@ -425,10 +425,6 @@ dom_table! {
         let (id, x, y, w, h) = (args.id(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));
         dom.set_panel(id, (w > 0.0 && h > 0.0).then_some([x, y, w, h]))
     }
-    "setImeFloat" => fn set_ime_float(args, dom) {
-        let (id, x, y, w, h) = (args.id(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));
-        dom.set_ime_float(id, (w > 0.0 && h > 0.0).then_some([x, y, w, h]))
-    }
     "highlight" => fn highlight(args, dom) {
         let id = args.id(0);
         if crate::runtime::dev_mode() { dom.highlight(id) } else { Ok(()) }

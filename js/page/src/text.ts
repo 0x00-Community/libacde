@@ -1,7 +1,6 @@
 import { hostTime } from '@acde/dom'
 import type { DomNative, WebInternals } from '@acde/dom'
-import { InputMethod, type ImePanelEvent } from './ime'
-import { ImeLayer, ImePanel } from './panel'
+import { InputMethod } from './ime'
 import type { ClipboardBytes, Shell } from './native'
 
 type Field = HTMLInputElement | HTMLTextAreaElement
@@ -11,8 +10,13 @@ export interface TextInputState {
   readonly cursor: number
   readonly anchor: number
   readonly secret: boolean
+  readonly purpose: number
+  readonly hints: number
   readonly rect: { x: number; y: number; width: number; height: number }
 }
+
+const PURPOSE = { normal: 0, digits: 2, number: 3, phone: 4, url: 5, email: 6, password: 8, pin: 9, date: 10, time: 11, datetime: 12 } as const
+const HINT = { spellcheck: 0x2, hidden: 0x40, sensitive: 0x80, multiline: 0x200 } as const
 
 export class TextEntry {
   readonly #window: Window & typeof globalThis
@@ -31,8 +35,6 @@ export class TextEntry {
   #composing: Element | null = null
   #preedit: HTMLElement | null = null
   #placeholder: { field: Element; value: string } | null = null
-  readonly #panel: ImePanel
-  readonly #layer: ImeLayer
   readonly #editing: WebInternals['editing']
 
   constructor(page: WebInternals, dom: DomNative) {
@@ -41,8 +43,6 @@ export class TextEntry {
     this.#page = page
     this.#dom = dom
     this.#editing = page.editing
-    this.#layer = new ImeLayer(this.#document, dom, (node) => page.idOf(node))
-    this.#panel = new ImePanel(this.#document, this.#layer, { select: (index) => this.#ime?.select(index), page: (next) => this.#ime?.page(next) })
     for (const type of ['focusin', 'focusout']) this.#document.addEventListener(type, () => this.#reportSoon(), true)
   }
 
@@ -59,10 +59,13 @@ export class TextEntry {
     this.#ime = ime
   }
 
+  close(): void {
+    this.#ime?.close()
+  }
+
   attach(shell: Shell): void {
     this.#shell = shell
-    this.#layer.attach(shell)
-    if (!this.#ime && shell.setImeArea) this.#ime = InputMethod.area((rect) => shell.setImeArea?.(rect.x, rect.y, rect.width, rect.height))
+    this.#ime ??= InputMethod.of(shell)
     this.#page.env.clipboard = {
       writeText: async (text: string) => this.#write([TextEntry.#text(String(text))]),
       readText: async () => TextEntry.#decode(await this.#read(TextEntry.TEXT)),
@@ -130,9 +133,8 @@ export class TextEntry {
   set surfaceActive(active: boolean) {
     if (this.#inactive === !active) return
     this.#inactive = !active
-    this.#ime?.windowActive(active)
     if (!active && this.#reported) this.#ime?.blur()
-    if (!active) this.#hideFloat()
+    if (!active) this.#showPreedit(null, '')
     this.#reported = null
     this.#last = null
     if (active) this.#reportSoon()
@@ -145,7 +147,7 @@ export class TextEntry {
     if (!editable) {
       if (this.#reported) this.#ime.blur()
       this.#reported = null
-      this.#hideFloat()
+      this.#showPreedit(null, '')
       this.#last = null
       return
     }
@@ -154,25 +156,18 @@ export class TextEntry {
     const cursor = field ? (field.selectionEnd ?? text.length) : (this.#selection()?.focusOffset ?? 0)
     const anchor = field ? (field.selectionStart ?? cursor) : (this.#selection()?.anchorOffset ?? cursor)
     const secret = TextEntry.secret(editable)
+    const { purpose, hints } = TextEntry.contentType(editable, secret)
     const last = editable === this.#reported ? this.#last : null
     const same = !!last && last.text === text && last.cursor === cursor && last.anchor === anchor && last.secret === secret
+      && last.purpose === purpose && last.hints === hints
     const now = hostTime.now()
     if (same && now - this.#checked < TextEntry.RECHECK_MS) return
     const rect = this.#caretRect(editable)
     this.#checked = now
     if (same && last.rect.x === rect.x && last.rect.y === rect.y && last.rect.width === rect.width && last.rect.height === rect.height) return
     this.#reported = editable
-    this.#last = { text, cursor, anchor, secret, rect }
+    this.#last = { text, cursor, anchor, secret, purpose, hints, rect }
     this.#ime.focus(this.#last)
-  }
-
-  panel(event: ImePanelEvent): void {
-    const target = this.active()
-    if (!this.#editable(target) || TextEntry.secret(target!)) {
-      this.#panel.hide()
-      return
-    }
-    this.#panel.show(event, this.#caretRect(target!))
   }
 
   preedit(text: string): void {
@@ -198,8 +193,42 @@ export class TextEntry {
     this.#endComposition(text)
   }
 
-  deleteSurrounding(offset: number, length: number): void {
-    this.#editing.deleteSurrounding(this.active() as never, offset, length)
+  deleteSurrounding(beforeBytes: number, afterBytes: number): void {
+    const last = this.#last
+    if (!last) return
+    const before = TextEntry.#units(last.text.slice(0, last.cursor), beforeBytes, true)
+    const after = TextEntry.#units(last.text.slice(last.cursor), afterBytes, false)
+    this.#editing.deleteSurrounding(this.active() as never, -before, before + after)
+  }
+
+  static #units(text: string, bytes: number, fromEnd: boolean): number {
+    const chars = [...text]
+    let units = 0
+    let left = bytes
+    for (const char of fromEnd ? chars.reverse() : chars) {
+      if (left <= 0) break
+      left -= new globalThis.TextEncoder().encode(char).length
+      units += char.length
+    }
+    return units
+  }
+
+  static contentType(target: Element, secret: boolean): { purpose: number; hints: number } {
+    const multiline = target.localName === 'input' ? 0 : HINT.multiline
+    const spellcheck = target.getAttribute('spellcheck') === 'false' ? 0 : HINT.spellcheck
+    if (secret) {
+      const pin = (target.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/).includes('one-time-code')
+      return { purpose: pin ? PURPOSE.pin : PURPOSE.password, hints: HINT.hidden | HINT.sensitive }
+    }
+    const mode = (target.getAttribute('inputmode') ?? '').toLowerCase()
+    const byMode: Record<string, number> = { numeric: PURPOSE.digits, decimal: PURPOSE.number, tel: PURPOSE.phone, email: PURPOSE.email, url: PURPOSE.url }
+    const type = target.localName === 'input' ? (target as HTMLInputElement).type : ''
+    const byType: Record<string, number> = {
+      email: PURPOSE.email, url: PURPOSE.url, tel: PURPOSE.phone, number: PURPOSE.number,
+      date: PURPOSE.date, time: PURPOSE.time, 'datetime-local': PURPOSE.datetime,
+    }
+    const purpose = byMode[mode] ?? byType[type] ?? PURPOSE.normal
+    return { purpose, hints: (purpose === PURPOSE.normal ? spellcheck : 0) | multiline }
   }
 
   static secret(target: Element): boolean {
@@ -225,10 +254,8 @@ export class TextEntry {
       this.#placeholder = null
     }
     if (!target || !text) {
-      const shown = !!this.#preedit?.isConnected
       this.#preedit?.remove()
       this.#preedit = null
-      if (shown) this.#layer.changed()
       return
     }
     const placeholder = this.#field(target) ? target.getAttribute('placeholder') : null
@@ -239,16 +266,10 @@ export class TextEntry {
     const rect = this.#caretRect(target)
     this.#preedit ??= this.#document.createElement('span')
     this.#preedit.textContent = text
-    const place = `position:${this.#layer.position};left:${rect.x}px;top:${rect.y}px;height:${rect.height}px;line-height:${rect.height}px`
+    const place = `position:fixed;left:${rect.x}px;top:${rect.y}px;height:${rect.height}px;line-height:${rect.height}px`
     const look = 'z-index:2147483647;text-decoration:underline;background:Canvas;color:CanvasText;pointer-events:none;white-space:pre'
     this.#preedit.setAttribute('style', `${place};${look}`)
-    this.#layer.mount(this.#preedit)
-    this.#layer.changed()
-  }
-
-  #hideFloat(): void {
-    this.#panel.hide()
-    this.#showPreedit(null, '')
+    if (this.#preedit.parentNode !== this.#document.body) this.#document.body.append(this.#preedit)
   }
 
   #caretRect(target: Element): { x: number; y: number; width: number; height: number } {

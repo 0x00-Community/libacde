@@ -20,8 +20,6 @@ mod greetd;
 mod http;
 #[cfg(target_os = "linux")]
 mod idle;
-#[cfg(target_os = "linux")]
-mod ime;
 mod js;
 #[cfg(target_os = "linux")]
 mod machine;
@@ -66,8 +64,6 @@ pub use fs::{Dropped, EntryKind, Files, Finder, FsCall, FsError, FsReply, LentFi
 pub use greetd::{GreetUser, Greetd};
 #[cfg(target_os = "linux")]
 pub use idle::Idle;
-#[cfg(target_os = "linux")]
-pub use ime::{Ime, ImeCapability};
 #[cfg(target_os = "linux")]
 pub use machine::{Battery, ProcCall, Processes, SysCall, system_call};
 #[cfg(target_os = "linux")]

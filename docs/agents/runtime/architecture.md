@@ -136,7 +136,7 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   `acde:input` (能力 `input`, src/host `capabilities/hardware/input.rs`): 合成器的 xkb 布局 / 型号 / 选项、按键重复、NumLock 和鼠标 / 触控板的 libinput 设置;
   `state()` / `set(patch)` / `on('changed')` 走前端 `Platform::input()` 给的 `Input` (acdes 会话里由窗口客户端经 acompositor `acompositor_desktop_v1` v5 的输入设置提供, repo-split 第一阶段接上; 触控板手势的设置 (`secondaryClick`、`threeFingerDrag`、`pinchZoom`、`smartZoom`、`rotate`、`swipePages`、`swipeDesktops`、`swipeOverview`、`swipeAppWindows`、`pinchLauncher`、`spreadDesktop`、`swipeNotifications`, 照 macOS 触控板设置, 前端没有的不报) 经 v21 的 `set_touchpad_gestures`, 只有 `swipeFullscreens` 另经 v22 的 `set_touchpad_fullscreens` 下发 (`set_touchpad_gestures` 不动它; 桌面以低于 22 的版本绑定协议时没有这个手势, 左右轻扫都算 `desktops`);
   acdev runtime 没有, 调用就抛), `catalog()` 读 xkeyboard-config 的 `rules/evdev.xml` (runtime `XkbCatalog`).
-  输入法 (`ime`, runtime `fcitx.rs`, 和 `ime.rs` 同一条会话 D-Bus): `state()` 多一项 `ime {running, current, group}`, `set({ime: {current?, group?}})`、
+  输入法设置 (`ime`, runtime `fcitx.rs`, 会话 D-Bus; 只管切换和列出输入法, 打字走 text-input-v3, 见 `docs/agents/graphics/render.md`「输入法」): `state()` 多一项 `ime {running, current, group}`, `set({ime: {current?, group?}})`、
   `catalog()` 多一项 `imes`, 都经 fcitx5 的 `org.fcitx.Fcitx5` `/controller` `org.fcitx.Fcitx.Controller1`: 当前输入法 `CurrentInputMethod` /
   `SetCurrentIM`; 分组 `CurrentInputMethodGroup` 加 `InputMethodGroupInfo` / `SetInputMethodGroupInfo` (改分组时保留原有项的布局, 不认识的 id 报错);
   目录 `AvailableInputMethods` (名字取 nativeName, 没有时取 name; `short` 是 label; `languages` 是 languageCode). `on('changed')` 在分组变时

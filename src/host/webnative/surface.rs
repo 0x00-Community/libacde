@@ -215,7 +215,7 @@ crate::host::binding::natives! { pub(crate) SURFACE:
             ("hostControls", surface.host_controls().into()),
             ("minimizable", surface.minimizable().into()),
             ("pointerLock", surface.pointer_lock().into()),
-            ("imeFloat", surface.ime_float().into()),
+            ("textInput", surface.text_input().into()),
             ("contentOffset", Value::Array(vec![x.into(), y.into()])),
         ]);
         STATE.with(|s| s.borrow_mut().surface = Some(surface));
@@ -434,11 +434,13 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         surface(|surface| surface.set_ime_area(rect))?;
         Ok(Value::Undefined)
     }
-    "setImeFloat" => fn surface_set_ime_float(a) {
-        let float = crate::render::ImeFloat::of([0, 1, 2, 3].map(|i| a.f64(i)));
-        let told = float.map_or_else(|| "hidden".to_owned(), |f| format!("x={} y={} width={} height={}", f.x, f.y, f.width, f.height));
-        log::info!(target: "acde::ime", "ime float {told}");
-        surface(|surface| surface.set_ime_float(float))?;
+    "setTextInput" => fn surface_set_text_input(a) {
+        let state = a.given(0).then(|| {
+            let text = a.utf16(0);
+            let rect = round_rect(a, 5);
+            crate::render::TextInput::new(&text, a.f64(1) as usize, a.f64(2) as usize, [a.f64(3) as u32, a.f64(4) as u32], rect)
+        });
+        surface(|surface| surface.set_text_input(state))?;
         Ok(Value::Undefined)
     }
 }
