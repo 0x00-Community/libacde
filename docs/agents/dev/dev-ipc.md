@@ -43,7 +43,7 @@ MCP、driver) 都直连它, 中间没有转发. unix 上是 unix socket (地址�
     交给应用当链接打开; `path` 和 `url` 至多给一个, 应答 `{ok, text, app?}` (`DevChannel.opening` 查形状). 会话里由 acdes 管家做 (复用 `apps.openPath` 和 open-link).
     宿主窗口的单应用会话只有这一个应用: `name` 只能是它; `path` 经启动器 `sys.lendPaths` (src/host `web.rs` `lend_paths`, `Workspace::lend_path`: 能写就可写借出,
     不能写退回只读) 借给它, 照 openPath 的形状 `{kind: 'open-file', file, entry}` 经 `window.request` 交给页面; `url` 交 `{kind: 'open-link', url}`.
-  - `console {web?, since?, limit?, level?}` → `{entries, next, dropped}`: 页面的 `console.*` 和没人接的错误 (`devlog.ts`, 见下), `level` 是
+  - `console {web?, since?, limit?, level?}` → `{entries, next, dropped}`: 页面的 `console.*` 和没人接的错误 (`dev/log.ts`, 见下), `level` 是
     log / info / warn / error / debug, 或 errors (console.error 和错误); `web` 是 web 名、应用 id 或 desktop; `since` 是上次的 `next`, `dropped`
     是 since 之后已经丢掉的条数. 不给 since 时回最新的 `limit` 条 (默认 500), `skipped` 是更早而没回的条数; 给了 since 时从 since 起按先后回最多 `limit` 条,
     还有没回的就 `more: true`, `next` 指向下一条没回的, 跟随的一方接着用 next 问就不漏. 条目 `{seq, time (ms, 和日志同一个零点), web, app, kind: console | error | rejection | dialog | build, level, text}`.
@@ -63,7 +63,7 @@ MCP、driver) 都直连它, 中间没有转发. unix 上是 unix socket (地址�
     不许多选时这次回错; `save: 绝对路径` 答 `showSaveFilePicker`. napi `Shell.answerFolder` / `answerOpen` / `answerSave` → hostwin 的队列,
     acdev runtime 的 `src/chooser.rs` 先取队列再弹窗, 有窗口、headless、Linux 的 portal 都一样; 会话没有这个, 回错.
   - `route {url, method?, web?, times?, status?, statusText?, headers?, body?, abort?}` → `{id}`: 让页面的 fetch / XHR 拿到假的回应, 不到应用的
-    文件、后端或网络 (`devroutes.ts`). `url` 是 glob (`**` 任意, `*` 不含 `/`; `/` 开头的比路径加查询, 否则比整个 URL) 或 `{regex, flags}`;
+    文件、后端或网络 (`dev/routes.ts`). `url` 是 glob (`**` 任意, `*` 不含 `/`; `/` 开头的比路径加查询, 否则比整个 URL) 或 `{regex, flags}`;
     `body` 是 base64; `status` 200–599 (默认 200), `statusText` 默认按状态码; `abort: true | 文字` 让请求失败 (不能和回应一起给); `times` 用完就删.
     后加的先匹配. Broker 存着规则, 推给匹配 `web` 的页面 (`{type: 'devroutes'}`, 新起的页面在 `WebInit.devRoutes` 里拿); 页面按 acde-dom 的
     `observe({route})` 先问规则再走 `route()`, 带 `times` 的用一次 `port.post({devroute: id})` 给 Broker 减一 (各页面自己也减, 几个页面同时用可能多
@@ -121,7 +121,7 @@ MCP、driver) 都直连它, 中间没有转发. unix 上是 unix socket (地址�
   `console` (装上前的 `globalThis.console`, 同名方法, 每次一份), 由它报给 inspector (`Runtime.consoleAPICalled`, 真的 RemoteObject 和调用栈);
   V8 的 console 不打日志, 所以 dev 日志不重复; 没人接的 `error` / `unhandledrejection` (交给 `host.reportError` 的那些) 报 `error(kind, text)`
   (Error 的 stack, 别的 realm 来的按 `stack` / `name` + `message` 认; 栈和 console 文字里 `http(s)://…/x.js:行:列` 的帧, 包里有这个文件的 source map 时
-  换成源码位置, 如 `src/main.js:8:9`: acde-host `devlog.ts` `SourceMaps` 读文件末尾的 `sourceMappingURL` (同源文件或 data: URL), 按文件缓存,
+  换成源码位置, 如 `src/main.js:8:9`: acde-host `dev/log.ts` `SourceMaps` 读文件末尾的 `sourceMappingURL` (同源文件或 data: URL), 按文件缓存,
   map 经 host 的 `readSourceMap` 读 (src/host `dom.rs`: 页面的 `readAsset` / fetch 仍拿不到 `.map`); 没有 map 的帧原样留. 交给
   `host.reportError` 的 "page error" 日志也用换过的栈); `fetch` / XHR / EventSource (都经 `exchange`, 加上本地资源和够不着的地址)
   和 WebSocket 报 `request`: start → response (WebSocket 是 101) → end (收到的字节) 或 error (中止是 `aborted`; 够不着时说清是「应用里没有这个
@@ -133,7 +133,7 @@ MCP、driver) 都直连它, 中间没有转发. unix 上是 unix socket (地址�
   (启动器里没有它的页面时是应用 id, 桌面是 `desktop` / null), 所以 `console --level errors` 和按 web 筛都看得到它.
 
 **热重载** (acdev 构建时不压缩, `NODE_ENV` 是 development). acdev 比较构建前后的产物 (acdev-next 的 `npm/src/changes.ts`): 只有 `.css` / `.js` 变了、
-HTML 去掉样式和脚本引用后一样时发 `hot: true`. Broker 给那个应用的窗口 (或桌面) 发 `devhot`, web (acde-host `devhot.ts`) 重读入口 HTML,
+HTML 去掉样式和脚本引用后一样时发 `hot: true`. Broker 给那个应用的窗口 (或桌面) 发 `devhot`, web (acde-host `dev/hot.ts`) 重读入口 HTML,
 都能热替换才动手, 否则整页重载:
 
 1. 样式: 新旧 HTML 的 `<style>` / `<link rel=stylesheet>` 按顺序和页面里的对上, 换文字或 `href` (加 `acde-dev=<n>` 让 render 重读).
@@ -152,7 +152,7 @@ HTML 去掉样式和脚本引用后一样时发 `hot: true`. Broker 给那个应
    dev 构建 (`scripts/bundle.mjs`) 给 `web.js.map` / `broker.js.map` 的每个源加 `ignoreList` / `x_google_ignoreList`; 没有自己 source map 的
    (正式构建) 在 dev 模式下由 `inspector/ignore.rs` 在源码末尾接一个 data: URL 的 source map, 整个文件映射到一个忽略列表里的源 `acde-runtime`.
    正式构建的文件本身不变. 前端的“自动把已知第三方脚本加入忽略列表”关掉时不起作用.
-3. 整页重载保留状态 (所有 reload): 关窗口前问旧页面要快照 (`dev.state`, 最多 0.5 秒, `devstate.ts`): 表单值、滚动位置、焦点和选区, 元素按 id
+3. 整页重载保留状态 (所有 reload): 关窗口前问旧页面要快照 (`dev.state`, 最多 0.5 秒, `dev/state.ts`): 表单值、滚动位置、焦点和选区, 元素按 id
    或 `nth-child` 路径认; 新页面加载完在 0 / 50 / 200 / 600 / 1500 ms 各放回一次, 值经原型上的 setter 写再发 `input` / `change`.
 
 **客户机里 (有会话管家时)** (单应用 15, 和 acdes 管家对齐): 运行时不听 `ACDE_DEV`, 调试请求由 acdes 管家的调试服务端

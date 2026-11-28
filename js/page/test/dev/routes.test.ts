@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { DevRoutes, type DevRoute } from '../src/devroutes.ts'
-import { SourceMaps } from '../src/devlog.ts'
-import { DevToolsPage } from '../src/devtools/index.ts'
-import { CssDomain } from '../src/devtools/css.ts'
-import { DomDomain, type DomNode, type DomRecord } from '../src/devtools/dom.ts'
+import { DevRoutes, type DevRoute } from '../../src/dev/routes.ts'
+import { SourceMaps } from '../../src/dev/log.ts'
+import { DevToolsPage } from '../../src/devtools/index.ts'
+import { CssDomain } from '../../src/devtools/css.ts'
+import { DomDomain, type DomNode, type DomRecord } from '../../src/devtools/dom.ts'
 import { NO_NETWORK } from '@acde/dom'
-import { NetworkDomain } from '../src/devtools/network.ts'
-import { PageDomain } from '../src/devtools/page.ts'
+import { NetworkDomain } from '../../src/devtools/network.ts'
+import { PageDomain } from '../../src/devtools/page.ts'
 
 const route = (args: Record<string, unknown>, id = 1): DevRoute => DevRoutes.parse(args, id)
 const text = (reply: unknown) => {

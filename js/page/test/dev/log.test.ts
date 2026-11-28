@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { DevLog } from '../../src/devlog.ts'
+import { DevLog } from '../../src/dev/log.ts'
 
 function logged(count: number): DevLog {
   const log = new DevLog()

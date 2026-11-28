@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { Inspect, type InspectHost, type ShellWindow } from '../../src/dev/inspect.ts'
 import type { Rpc } from '../../../page/src/rpc.ts'
-import type { PageMatch } from '../../../page/src/pageinspect.ts'
+import type { PageMatch } from '../../../page/src/dev/inspect.ts'
 
 const row = (id: number, z: number, rect: [number, number, number, number], extra: Partial<ShellWindow> = {}): ShellWindow => ({
   id, window: id, canvas: 0, mode: 'window', x: rect[0], y: rect[1], width: rect[2], height: rect[3], z, focus: false, ...extra,

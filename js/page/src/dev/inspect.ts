@@ -1,6 +1,6 @@
 import { hostTime } from '@acde/dom'
 import type { DomNative, WebInternals } from '@acde/dom'
-import type { Host } from './host'
+import type { Host } from '../host'
 
 export interface PageNode {
   readonly id: number

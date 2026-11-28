@@ -1,5 +1,5 @@
-import { DevLog, type DevPost, type DevQuery } from '../../../page/src/devlog'
-import { DevRoutes, type DevRoute } from '../../../page/src/devroutes'
+import { DevLog, type DevPost, type DevQuery } from '../../../page/src/dev/log'
+import { DevRoutes, type DevRoute } from '../../../page/src/dev/routes'
 import { isAbsolute } from '../../../page/src/sys/path'
 import type { ConsoleLevel } from '@acde/dom'
 import type { InspectArg } from '@acde/api'

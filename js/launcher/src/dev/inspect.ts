@@ -2,7 +2,7 @@ import type { InspectAction, InspectArg, InspectMatch, InspectNode, InspectWindo
 import { Outline, type Line } from './outline'
 import { looked, type ActResult, type InspectStep, type Query, type QueryOptions, type Snapshot, type SnapshotOptions } from './answers'
 import { chordCodes, keyCode } from '../../../page/src/keys'
-import type { PageNode, PagePoint, PageQuery, PageTree } from '../../../page/src/pageinspect'
+import type { PageNode, PagePoint, PageQuery, PageTree } from '../../../page/src/dev/inspect'
 import type { Rpc } from '../../../page/src/rpc'
 import { Placing } from './inspect/place'
 import { Hit, type HitAnswer } from './inspect/hit'

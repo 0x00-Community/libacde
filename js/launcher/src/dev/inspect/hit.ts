@@ -1,5 +1,5 @@
 import type { InspectNode, InspectWindow } from '@acde/api'
-import type { PageHit, PageMatch } from '../../../../page/src/pageinspect'
+import type { PageHit, PageMatch } from '../../../../page/src/dev/inspect'
 import { Outline, type Line } from '../outline'
 import type { InspectHost, ShellWindow } from './types'
 
