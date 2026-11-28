@@ -491,7 +491,7 @@
   `data` 在调用时复制 (之后改原数组不影响结果), 在 `acde-digest` 线程池 (2 个线程, 第一次用时建, `offload::Pool`) 算, 结果是新的 `ArrayBuffer`.
   `crypto.subtle` 是 `Crypto` 原型上的取值器, 每次同一个对象 (`[SameObject]`); 全局有 `SubtleCrypto` 接口, `new SubtleCrypto()` 是
   `TypeError: Illegal constructor` (同浏览器). 页面和 worker 都有 (`installCore`). sha1 用 `sha1` 包 (digest 0.10), 其余用 `sha2` (digest 0.11).
-- **压缩流** (acde-dom `core/streams/compression.ts` 的 `CompressionStream` / `DecompressionStream`, src/host `compression/` 的 `COMPRESSION` 表): 格式是 `gzip`、`deflate`、
+- **压缩流** (acde-dom `core/streams/compression.ts` 的 `CompressionStream` / `DecompressionStream`, src/host `compression.rs` 的 `COMPRESSION` 表): 格式是 `gzip`、`deflate`、
   `deflate-raw`, 别的在构造时抛 `TypeError`. 每个流在原生一侧开一个 flate2 的编码器或解码器 (`open`, 线程局部的表里按编号存), 每块经 `push` 交过去,
   当场拿回已经产出的字节 (空的不入队), 结束时 `finish` 取出剩下的并关掉; 数据损坏、被截断或结束后还有多余字节时 `push` / `finish` 报 `TypeError`,
   流随之出错, 原生一侧同时关掉; 流被取消 (transformer 的 `cancel`) 时 `close`. 表在 `host.compression` 上 (`host::object`),

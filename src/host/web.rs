@@ -471,8 +471,8 @@ fn clear_page() {
     crate::host::dom::clear_loads();
     crate::host::offload::clear();
     crate::host::binding::v8::clear();
-    crate::host::idb::clear();
-    crate::host::caches::clear();
+    crate::host::storage::idb::clear();
+    crate::host::storage::caches::clear();
     crate::host::storage::clear();
     crate::host::host::clear();
     crate::host::audio::clear();

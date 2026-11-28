@@ -1,3 +1,6 @@
+pub(super) mod caches;
+pub(super) mod idb;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -30,8 +33,8 @@ pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, place: 
     let local = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, local, LOCAL);
     bind::set(scope, storage, "local", local.into());
-    crate::host::idb::install(scope, storage, lease.clone());
-    crate::host::caches::install(scope, storage, lease);
+    idb::install(scope, storage, lease.clone());
+    caches::install(scope, storage, lease);
     let cookies = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, cookies, COOKIES);
     bind::set(scope, storage, "cookies", cookies.into());
