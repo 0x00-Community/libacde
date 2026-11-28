@@ -312,7 +312,18 @@ test('pin hands the panel kind to the runtime, floating by default, and refuses 
   await Promise.resolve()
   assert.deepEqual(calls.find((c) => c[0] === 'openPanel')?.at(-1), 2)
   const other = harness()
-  assert.throws(() => other.pinned.pin(other.element as unknown as Element, { kind: 'banner' as never }), /kind is one of dock, floating, notice, confirm/)
+  assert.throws(
+    () => other.pinned.pin(other.element as unknown as Element, { kind: 'banner' as never }),
+    /kind is one of dock, floating, notice, confirm, menubar/,
+  )
+})
+
+test('the menu bar kind goes to the runtime as 4', async () => {
+  const { calls, element, pinned, answer } = harness()
+  pinned.pin(element as unknown as Element, { kind: 'menubar' })
+  answer().resolve({ window: 1048577, token: 5n })
+  await Promise.resolve()
+  assert.deepEqual(calls.find((c) => c[0] === 'openPanel')?.at(-1), 4)
 })
 
 test('a panel reserving the bottom edge stays symmetric about the middle when it draws further to one side', async () => {
