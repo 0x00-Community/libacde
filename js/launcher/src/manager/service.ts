@@ -236,7 +236,7 @@ export class ServiceHost {
       const Voice = this.native['Voice'] as (new () => AcdeVoice) | undefined
       if (typeof Voice !== 'function') throw new TypeError('acde:voice: this acde has no speech recognition')
       const voice = new Voice()
-      return { listen: (onEvent) => voice.listen(onEvent), stop: (id) => voice.stop(id) }
+      return { listen: (onEvent, options) => voice.listen(onEvent, options), stop: (id) => voice.stop(id), check: () => voice.check() }
     })()
     return this.#voiceOnce
   }

@@ -559,8 +559,14 @@
   无障碍树里本来就只给 `•••`. 复制和剪切: 在密码框里不发 `copy` / `cut` 事件, 也不写剪贴板 (`js/page/src/text.ts` 的 `clipboard`),
   粘贴照常. 输入法: 告诉输入法这是密码框, 关掉预编辑、周边文字和候选面板 (`ime.ts` 的 `focus`, `text.ts` 的 `preedit` / `panel`),
   密码不再以周边文字的形式送给输入法; 输入法直接提交的文字照常插入.
-- **语音输入** (`src/runtime/voice/`, Linux): `listen(onEvent)` 从 PipeWire 默认输入录 16 kHz 单声道, 连豆包输入法的流式识别 (非官方接口,
-  身份存 `$XDG_STATE_HOME/acde/doubao-ime.json`). 事件 `level {value}` (录音音量, 0 到 1, 约每 50 ms 一次: 每 800 个样本的均方根换成
+- **语音输入** (`src/runtime/voice/`, Linux): `listen(onEvent, {backend, hotwords})` 从 PipeWire 默认输入录 16 kHz 单声道, 交给所选的识别后端
+  (`backend`, 缺省 `'local'`; 选了哪个就只用哪个, 一个不可用时不换另一个):
+  - `'local'` (`voice/local.rs`): acdes 的本地识别服务, 套接字与帧格式是 `acde-wire` 的 `asr` (见 `docs/agents/runtime/layout.md`「wire/」). 先 `hello`,
+    答 `unavailable` 或连不上就以 `error` 结束, `reason` 是 `model-missing` / `model-broken` / `runtime-failed` / `service-missing`; 能用才开麦克风、
+    发 `start` (带 `hotwords`, 至多 200 个). 服务每断一句发一个 `final`, 这里把它们接起来: 中途的 `partial` 是已定的加正在识别的, 收到 `done` 时发唯一的 `final`.
+    `check()` 只做 `hello`, 答 `{available: true, model}` 或 `{available: false, reason, message}`, 桌面据此决定显不显示语音按钮.
+  - `'doubao'` (`voice/doubao.rs`): 豆包输入法的流式识别 (非官方接口, 身份存 `$XDG_STATE_HOME/acde/doubao-ime.json`), 只在用户明确选它时用; 不看 `hotwords`.
+  两个后端共用录音、音量和结果上报 (`voice/heard.rs`、`voice/mod.rs`). 事件 `level {value}` (录音音量, 0 到 1, 约每 50 ms 一次: 每 800 个样本的均方根换成
   分贝, -60 dBFS 以下为 0、满幅为 1, 上升快下降慢地平滑; 用送去识别的同一份 PCM 算 (`voice/level.rs`), 连识别服务期间也有)、
-  `partial {text}`、结束时恰好一个 `final` 或 `error` (之后不再有 `level`); `stop(id)` 等定稿 (最多 10 秒), 60 秒自动停,
+  `partial {text}`、结束时恰好一个 `final` 或 `error {message, reason?}` (之后不再有 `level`); `stop(id)` 等定稿 (最多 10 秒), 60 秒自动停,
   新的 `listen` 取消上一个. 日志 target `acde_runtime::voice` (识别出的文字不进日志). 没有麦克风时用 PipeWire 的 `module-pipe-source` 喂 PCM.

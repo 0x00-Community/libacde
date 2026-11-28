@@ -636,15 +636,29 @@ export interface ServiceModuleTypes {
   readonly software: Omit<AcdeSoftware, 'on'>
 }
 
+export type VoiceBackend = 'local' | 'doubao'
+
+export type VoiceFailure = 'service-missing' | 'model-missing' | 'model-broken' | 'runtime-failed' | 'bad-request'
+
 export type VoiceEvent =
   | { readonly type: 'level'; readonly value: number }
   | { readonly type: 'partial'; readonly text: string }
   | { readonly type: 'final'; readonly text: string }
-  | { readonly type: 'error'; readonly message: string }
+  | { readonly type: 'error'; readonly message: string; readonly reason?: VoiceFailure }
+
+export interface VoiceOptions {
+  readonly backend?: VoiceBackend
+  readonly hotwords?: readonly string[]
+}
+
+export type VoiceCheck =
+  | { readonly available: true; readonly model: string }
+  | { readonly available: false; readonly reason: VoiceFailure | null; readonly message: string }
 
 export interface AcdeVoice {
-  listen(onEvent: (event: VoiceEvent) => void): number
+  listen(onEvent: (event: VoiceEvent) => void, options?: VoiceOptions): number
   stop(id: number): boolean
+  check(): Promise<VoiceCheck>
 }
 
 export interface SystemInfo {
