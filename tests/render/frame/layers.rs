@@ -5,7 +5,7 @@ use acde::gpu::{ColorMatrix, Effect};
 use acde::gpu::{PaintScene, Scene};
 use acde::render::{Frame, Options};
 
-mod common;
+use crate::common;
 use common::{Doc, Handle};
 
 const CSS: &str = "html, body { margin: 0; height: 100%; }

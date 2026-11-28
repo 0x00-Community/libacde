@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use acde::render::{Options, Resource};
 use common::Doc;

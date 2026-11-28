@@ -5,7 +5,7 @@
 use acde::gpu::RenderCommand;
 use acde::render::Options;
 
-mod common;
+use crate::common;
 use common::Doc;
 
 fn glyph_ids(html: &str) -> Vec<u32> {

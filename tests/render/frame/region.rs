@@ -4,7 +4,7 @@ use acde::gpu::Scene;
 use acde::render::{Frame, Options};
 use kurbo::Rect;
 
-mod common;
+use crate::common;
 use common::Doc;
 
 const W: u32 = 480;

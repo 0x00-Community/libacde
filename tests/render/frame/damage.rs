@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use acde::gpu::Scene;
 use acde::render::{Frame, Options, Rect};
 
-mod common;
+use crate::common;
 use common::{Doc, Handle};
 
 const W: u32 = 400;

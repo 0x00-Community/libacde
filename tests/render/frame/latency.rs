@@ -1,7 +1,7 @@
 use acde::render::Options;
 use std::time::{Duration, Instant};
 
-mod common;
+use crate::common;
 use common::Doc;
 #[test]
 #[ignore = "benchmark, run explicitly"]

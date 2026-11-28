@@ -1,6 +1,6 @@
 use acde::render::{Capture, Options};
 
-mod common;
+use crate::common;
 use common::Doc;
 
 struct Page {

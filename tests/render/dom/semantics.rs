@@ -1,7 +1,7 @@
 use acde::render::{NONE, Options};
 use serde_json::Value;
 
-mod common;
+use crate::common;
 use common::Doc;
 
 fn page(html: &str) -> Doc {

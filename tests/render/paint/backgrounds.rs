@@ -1,6 +1,6 @@
 use acde::render::Options;
 
-mod common;
+use crate::common;
 use common::Doc;
 
 const W: u32 = 120;

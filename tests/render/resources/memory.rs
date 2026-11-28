@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use acde::render::{Options, Resource};
 
-mod common;
+use crate::common;
 use common::Doc;
 
 fn page() -> (Doc, u32) {

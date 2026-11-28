@@ -3,7 +3,7 @@ use std::io::Read;
 use acde::render::Options;
 use flate2::read::GzDecoder;
 
-mod common;
+use crate::common;
 use common::Doc;
 
 struct Recording(Vec<u8>);

@@ -1,11 +1,12 @@
 use acde::render::{Document, Dom, NONE, Options};
 
-#[path = "../common/mod.rs"]
-mod common;
-
 mod layout;
+mod semantics;
 mod style;
+mod stylesheet_swap;
 mod tree;
+mod undisplayed_style;
+mod xml;
 
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEUlEQVR4nGP4z8DwH4QZMBgAoXkL9U3EmgcAAAAASUVORK5CYII=";
 

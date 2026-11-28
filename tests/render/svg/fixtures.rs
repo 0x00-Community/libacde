@@ -1,7 +1,7 @@
 use acde::render::Options;
 use acde::render::blitz_dom::node::SvgImageData;
 
-mod common;
+use crate::common;
 use common::Doc;
 
 const SIZE: u32 = 96;

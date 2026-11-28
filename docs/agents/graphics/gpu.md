@@ -121,6 +121,6 @@
   4096² 位图, 放不下新的一张; 大于 4096 的走 `Fit`, 没有这个问题). 修改前后一样, 还没修.
 - vello 0.11 没有图片的场景把图集当 1x1 重建、已上传的图片画空; 每个场景垫一块 1x1 渐变绕开 (src/vello `Vello::render`), 升级 vello 时看
   上游修了没有.
-- `ACDE_PAINT_VERIFY=1` 下机器忙时 `tests/render_damage.rs` 偶发等帧超时, 单独重跑都过.
-- `tests/fixtures/replay/*.ops.gz` 是旧 acde-host 的 DOM 操作流 (`tests/render_replay.rs` 回放, 格式见它), `svg/*.svg` 是简单 SVG 的对比用例, 元素的特殊渲染
-  在 `tests/render_elements.rs`. `release_keeps_memory_flat` 只在 Linux 上跑.
+- `ACDE_PAINT_VERIFY=1` 下机器忙时 `tests/render/frame/damage.rs` 偶发等帧超时, 单独重跑都过.
+- `tests/fixtures/replay/*.ops.gz` 是旧 acde-host 的 DOM 操作流 (`tests/render/frame/replay.rs` 回放, 格式见它), `svg/*.svg` 是简单 SVG 的对比用例, 元素的特殊渲染
+  在 `tests/render/paint/elements.rs`. `release_keeps_memory_flat` 只在 Linux 上跑.

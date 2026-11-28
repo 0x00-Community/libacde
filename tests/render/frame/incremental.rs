@@ -1,6 +1,6 @@
 use acde::render::{Options, Stats};
 
-mod common;
+use crate::common;
 use common::{Doc, Handle};
 
 const CSS: &str = "html, body { margin: 0; font: 14px sans-serif; }

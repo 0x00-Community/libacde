@@ -36,13 +36,13 @@
   嵌套的 backdrop-filter 只做滤镜本身, 不带系统玻璃 (`--acde-glass`) 的形状和折射; 超过 4096² 的区域不套滤镜, 照原样画.
   带 `mask-image` 的元素 (隔离层的不透明度略小于 1, 直接子层里有 DestIn 遮罩层) 里面的后代有 filter / backdrop-filter 时, 整棵带遮罩的子树一次展开成图, 留在同一段里
   (后代各自切成段的话遮罩只落在最后一段, 前面几段不受遮罩: dopame 启动台的应用图标带 drop-shadow, 网格底部的淡出整个不见),
-  遮罩照规范盖在滤镜之后 (遮罩元素自己的 filter 仍走上面的 `masked_after`). 测试在 `tests/render_layers.rs`.
+  遮罩照规范盖在滤镜之后 (遮罩元素自己的 filter 仍走上面的 `masked_after`). 测试在 `tests/render/frame/layers.rs`.
   同一元素既有 `mask-image` 又有 filter: 规范的顺序是先滤镜、再遮罩、最后 clip-path, 但段模型里滤镜由前端在合成时套用, 没有"滤镜之后
   再套遮罩"这一步 (滤镜层一弹出就切段的话, 遮罩的 DestIn 落进下一段新开的空隔离层, 遮罩丢掉, 整块显示: dopame 菜单栏充电闪电成白方块). 所以 `Split` 在滤镜层之后紧跟着
   DestIn 层时 (`masked_after`) 把这层遮罩并进滤镜那一段 (段到遮罩层弹出为止), 并去掉滤镜里的 drop-shadow (`unshadowed`; 只剩 drop-shadow 时不切段).
   内容在遮罩内不透明时 (按规范投影全被遮罩裁掉) 和规范逐像素相同. 和规范不一致的两处: 模糊在遮罩之后做, 遮罩边缘会被柔化; 内容在遮罩内半透明时看不到本该透出的投影.
   按规范的完整修法 (跨 libacde、acdes、acdev: Part 加滤镜之后的遮罩, 各合成器先把阴影和内容画到临时图上再套遮罩), 留作后续.
-  回归测试在 `tests/render_layers.rs` (遮罩外的像素和没有这个元素时相同; 模糊保留、遮罩在段内).
+  回归测试在 `tests/render/frame/layers.rs` (遮罩外的像素和没有这个元素时相同; 模糊保留、遮罩在段内).
   `text-shadow` (vendor/blitz `blitz-paint/src/text/shadow.rs`): 每个阴影是同一段字形按偏移再画一遍, 颜色用阴影的, 写在后面的画在下面, 都在文字之前;
   有模糊时这段字形放进一个 GaussianBlur 滤镜图层 (标准差为模糊半径的一半, 同 box-shadow 和 drop-shadow), 所以带模糊的文字阴影也走上面的 filter 段
   (已有 filter 的元素里面同样就地画成图); 装饰线和 "…" 不带阴影, `background-clip: text` 的蒙版不画阴影.
@@ -130,7 +130,7 @@
 - 窗框 (`decoration.rs`): `Decoration::scene(&Bar {title, width, height, scale, style, fullscreen})` → 物理像素的场景 (背景 #f4f2f7; `FrameStyle::Mac`:
   左边三个 12 px 圆点 (关闭 / 最小化 / 全屏), 标题居中截断; `FrameStyle::Windows`: 右边三个 46 px 宽的按钮 (最小化 / 最大化 / 关闭, 1 px 线画的图标,
   `fullscreen` 时最大化换成还原), 标题靠左截断; 没有悬停效果). `FrameStyle::current()`: `ACDE_FRAME_STYLE` (`mac` / `windows`), 没设或别的值时
-  Windows 上的单应用是 `Windows`, 别处是 `Mac` (宿主窗口给出完整桌面时 `FrameStyle::follow_session`, 跟 Linux 会话一样). `Bar::button_at(x, y)` 是按钮命中, `FrameStyle::grab_hints` 是标题栏 (按钮区外) 和四边四角的 hint. 测试 `tests/render_decoration.rs`.
+  Windows 上的单应用是 `Windows`, 别处是 `Mac` (宿主窗口给出完整桌面时 `FrameStyle::follow_session`, 跟 Linux 会话一样). `Bar::button_at(x, y)` 是按钮命中, `FrameStyle::grab_hints` 是标题栏 (按钮区外) 和四边四角的 hint. 测试 `tests/render/paint/decoration.rs`.
   `Bar.theme` (`FrameTheme`: `active` / `inactive` 两组 `FrameColors {background, title, line, buttons}`, RGBA, 没给的用默认; 失焦的组没给的项用
   有焦点的; `style` / `side` (`ButtonSide`) / `align` (`TitleAlign`) 没给时按 `Bar.style`: `Mac` 是左边、居中, `Windows` 是右边、靠左) 和
   `Bar.active` 只改样子; 按钮放在哪一边时命中和 `FrameTheme::grab_hints` 跟着换边. `buttons` 给圆点上色 (不给是红黄绿), 给图标上色 (不给是标题色).

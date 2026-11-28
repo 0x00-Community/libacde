@@ -1,7 +1,7 @@
 use acde::gpu::RenderCommand;
 use acde::render::Options;
 
-mod common;
+use crate::common;
 use common::Doc;
 
 const WORDS: [&str; 12] = ["Retry", "Cancel", "Install", "Open", "Update", "Remove", "Settings", "Delete", "Rename", "Share", "Export", "Import"];

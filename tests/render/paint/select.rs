@@ -1,6 +1,6 @@
 use acde::render::{NONE, Options, Rect};
 
-mod common;
+use crate::common;
 use common::{Doc, WaitFrame};
 
 const W: u32 = 480;

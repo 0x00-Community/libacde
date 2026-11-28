@@ -1,7 +1,7 @@
 use acde::gpu::RenderCommand;
 use acde::render::{Bar, ButtonSide, Decoration, FrameButton, FrameColors, FrameMetrics, FrameStyle, FrameTheme, MenuList, MenuRow, TitleAlign};
 
-mod common;
+use crate::common;
 
 fn bar(title: &str, width: f64, scale: f64) -> Bar {
     Bar {

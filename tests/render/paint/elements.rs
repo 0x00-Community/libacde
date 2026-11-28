@@ -1,7 +1,7 @@
 use acde::gpu::RenderCommand;
 use acde::render::{Options, Rect};
 
-mod common;
+use crate::common;
 use common::{Doc, near};
 
 const W: u32 = 480;
