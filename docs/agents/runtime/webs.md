@@ -23,7 +23,7 @@
   (页面坐标加 `contentOffset`).
   - **CSS 环境变量**: 浮层窗口 (`frame: 'overlay'`) 收到 `titlebararea` 时, js/dom 的 `WindowControlsOverlay.set` 先经 DomNative `setEnvironment`
     把 `env(titlebar-area-x / -y / -width / -height)` 设成那块区域 (页面 CSS 像素, 带 `px`), 再发 `geometrychange`, 事件处理里读到的样式已是新值;
-    按钮收起 (四项都没有) 时收回这四个名字, `env()` 回到 acss 内置的 `0px`. 一路是 render `Dom::set_environment` → blitz
+    按钮收起 (四项都没有) 时收回这四个名字, `env()` 用页面写的后备值 (没写后备时整条声明无效), 和浏览器一样. 一路是 render `Dom::set_environment` → blitz
     `BaseDocument::set_environment` → acss `Engine::set_environment`, 只有用了 `env()` 的元素重算.
   - **拖动区 (`app-region`)**: render 每次重算样式和排版后 (`Engine::resolved`) 按文档顺序走一遍元素 (`render/geometry.rs` 的 `Geometry::drag_regions`): `app-region: drag` 的元素
     的边框盒 (页面 CSS 像素, 带变换的取外接矩形) 加进拖动区, `no-drag` 的从已有的矩形里挖掉, 结果最多 256 个矩形; 和上次不同时记下并叫醒页面,
