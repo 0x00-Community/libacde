@@ -86,23 +86,37 @@ export class DevLog {
   take(source: Source, post: DevPost): void {
     switch (post.devlog) {
       case 'console':
-        return this.#log({ seq: this.#nextConsole++, time: post.time, web: source.name, app: source.app, kind: 'console', level: post.level, text: DevLog.text(post.text) })
+        return this.#log({
+          seq: this.#nextConsole++, time: post.time, web: source.name, app: source.app,
+          kind: 'console', level: post.level, text: DevLog.text(post.text),
+        })
       case 'error':
-        return this.#log({ seq: this.#nextConsole++, time: post.time, web: source.name, app: source.app, kind: post.kind, level: 'error', text: DevLog.text(post.text) })
+        return this.#log({
+          seq: this.#nextConsole++, time: post.time, web: source.name, app: source.app,
+          kind: post.kind, level: 'error', text: DevLog.text(post.text),
+        })
       case 'request':
         return this.#request(source, post.time, post.event)
       case 'dialog': {
         const d = post.dialog
-        const outcome = d.type === 'alert' ? (d.answered ? 'dismissed' : 'shown') : d.accept ? `accepted${d.type === 'prompt' ? ` with ${JSON.stringify(d.text ?? '')}` : ''}` : 'dismissed'
+        const outcome = d.type === 'alert' ? (d.answered ? 'dismissed' : 'shown')
+          : d.accept ? `accepted${d.type === 'prompt' ? ` with ${JSON.stringify(d.text ?? '')}` : ''}`
+          : 'dismissed'
         const text = `${d.type}(${JSON.stringify(d.message)}) ${outcome}${d.answered ? '' : ' (no answer was given)'}`
-        return this.#log({ seq: this.#nextConsole++, time: post.time, web: source.name, app: source.app, kind: 'dialog', level: 'info', text: DevLog.text(text), dialog: { ...d, message: DevLog.text(d.message) } })
+        return this.#log({
+          seq: this.#nextConsole++, time: post.time, web: source.name, app: source.app,
+          kind: 'dialog', level: 'info', text: DevLog.text(text), dialog: { ...d, message: DevLog.text(d.message) },
+        })
       }
     }
   }
 
   build(source: Source, time: number, error: string | null): void {
     const text = error === null ? 'built again after a failed build' : `build failed, the window still runs the last good build: ${error}`
-    this.#log({ seq: this.#nextConsole++, time, web: source.name, app: source.app, kind: 'build', level: error === null ? 'info' : 'error', text: DevLog.text(text) })
+    this.#log({
+      seq: this.#nextConsole++, time, web: source.name, app: source.app,
+      kind: 'build', level: error === null ? 'info' : 'error', text: DevLog.text(text),
+    })
   }
 
   gone(web: string): void {
@@ -175,11 +189,14 @@ export class DevLog {
     this.#open.delete(key)
   }
 
-  #page<T extends { readonly seq: number; readonly web: string; readonly app: string | null }>(all: readonly T[], next: number, query: DevQuery, keep: (entry: T) => boolean): DevPage<T> {
+  #page<T extends { readonly seq: number; readonly web: string; readonly app: string | null }>(
+    all: readonly T[], next: number, query: DevQuery, keep: (entry: T) => boolean,
+  ): DevPage<T> {
     const since = query.since ?? 0
     const limit = Math.max(1, Math.min(query.limit ?? DevLog.LIMIT, DevLog.KEEP))
     const web = query.web
-    const matching = all.filter((e) => e.seq >= since && (web === undefined || e.web === web || e.app === web || (web === 'desktop' && e.app === null)) && keep(e))
+    const matching = all.filter((e) =>
+      e.seq >= since && (web === undefined || e.web === web || e.app === web || (web === 'desktop' && e.app === null)) && keep(e))
     const first = all[0]?.seq ?? next
     const dropped = since > 0 && since < first ? first - since : 0
     if (since === 0) return { entries: matching.slice(-limit), next, dropped, skipped: Math.max(0, matching.length - limit), more: false }

@@ -68,7 +68,9 @@ export class DevState {
     const all = doc.querySelectorAll('body *')
     for (let i = 0; i < all.length && i < DevState.MAX_SCROLL_SCAN; i++) {
       const element = all[i]!
-      if ((element.scrollTop || element.scrollLeft) && DevState.#ours(element)) scrolls.push({ path: DevState.path(element), top: element.scrollTop, left: element.scrollLeft })
+      if ((element.scrollTop || element.scrollLeft) && DevState.#ours(element)) {
+        scrolls.push({ path: DevState.path(element), top: element.scrollTop, left: element.scrollLeft })
+      }
     }
     const active = doc.activeElement
     let focus: Focus | null = null

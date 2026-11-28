@@ -108,12 +108,25 @@ export class DevRoutes {
     } catch (error) {
       fail(`url: ${(error as Error).message}`)
     }
-    const method = args['method'] === undefined || args['method'] === null ? null : typeof args['method'] === 'string' && /^[A-Za-z]+$/.test(args['method']) ? args['method'].toUpperCase() : fail('method is an HTTP method like GET')
-    const web = args['web'] === undefined || args['web'] === null ? null : typeof args['web'] === 'string' && args['web'] ? args['web'] : fail('web is a web name or app id')
-    const times = args['times'] === undefined || args['times'] === null ? null : Number.isInteger(args['times']) && (args['times'] as number) > 0 ? (args['times'] as number) : fail('times is a whole number above 0')
-    const abort = args['abort'] === undefined || args['abort'] === null ? null : typeof args['abort'] === 'string' ? args['abort'] || 'aborted' : args['abort'] === true ? 'aborted' : fail('abort is true or the error text')
-    const status = args['status'] === undefined ? 200 : Number.isInteger(args['status']) && (args['status'] as number) >= 200 && (args['status'] as number) <= 599 ? (args['status'] as number) : fail('status is a whole number from 200 to 599')
-    const statusText = args['statusText'] === undefined ? DevRoutes.statusText(status) : typeof args['statusText'] === 'string' ? args['statusText'] : fail('statusText is a string')
+    const method = args['method'] === undefined || args['method'] === null ? null
+      : typeof args['method'] === 'string' && /^[A-Za-z]+$/.test(args['method']) ? args['method'].toUpperCase()
+      : fail('method is an HTTP method like GET')
+    const web = args['web'] === undefined || args['web'] === null ? null
+      : typeof args['web'] === 'string' && args['web'] ? args['web']
+      : fail('web is a web name or app id')
+    const times = args['times'] === undefined || args['times'] === null ? null
+      : Number.isInteger(args['times']) && (args['times'] as number) > 0 ? (args['times'] as number)
+      : fail('times is a whole number above 0')
+    const abort = args['abort'] === undefined || args['abort'] === null ? null
+      : typeof args['abort'] === 'string' ? args['abort'] || 'aborted'
+      : args['abort'] === true ? 'aborted'
+      : fail('abort is true or the error text')
+    const status = args['status'] === undefined ? 200
+      : Number.isInteger(args['status']) && (args['status'] as number) >= 200 && (args['status'] as number) <= 599 ? (args['status'] as number)
+      : fail('status is a whole number from 200 to 599')
+    const statusText = args['statusText'] === undefined ? DevRoutes.statusText(status)
+      : typeof args['statusText'] === 'string' ? args['statusText']
+      : fail('statusText is a string')
     const rawHeaders = args['headers'] ?? {}
     if (typeof rawHeaders !== 'object' || rawHeaders === null || Array.isArray(rawHeaders)) fail('headers is an object of header names to values')
     const headers = Object.entries(rawHeaders as Record<string, unknown>).map(([name, value]) => {
