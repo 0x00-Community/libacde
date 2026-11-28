@@ -4,7 +4,9 @@ import { bindNatives } from '../../page/src/sys/natives.ts'
 import { AppLookup, hostNavigator, webInit } from '../src/app/app.ts'
 import { LaunchArgs } from '../src/args.ts'
 import { route, unsupported } from '../src/app/calls.ts'
-import { nativeArgs, rejectingCalls, sessionOf, windowGrant, windowSize, withCallbacks, withoutUndefined, type Welcome } from '../src/manager/manager.ts'
+import {
+  APP_PAGE_EVENTS, nativeArgs, rejectingCalls, sessionOf, windowGrant, windowSize, withCallbacks, withoutUndefined, type Welcome,
+} from '../src/manager/manager.ts'
 import { WindowSnapshots } from '../src/app/events.ts'
 import { WallToneOf } from '../src/app/appearance.ts'
 import { backendUp, Callbacks, incomingCall, released, ServiceHost, shapeOf } from '../src/manager/service.ts'
@@ -367,6 +369,12 @@ describe('a call the manager refuses at once', () => {
     calls.send!({ ready: true })
     assert.deepEqual(sent, [{ ready: true }])
     assert.equal(calls.connectBackend, undefined)
+  })
+})
+
+describe('manager events an app process hands its page', () => {
+  test('include the language change, so open app pages follow a new system language', () => {
+    for (const type of ['languages', 'softwarechanged', 'imechanged']) assert.ok(APP_PAGE_EVENTS.has(type), type)
   })
 })
 
