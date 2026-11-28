@@ -78,12 +78,15 @@
   来由: virgl 的驱动到第一次派发才编着色器, 原先 `Raster::new` 建管线 (约 176 ms) 加预热要等约 0.9 s, 新窗口这么久才出第一帧 (vello issue #485).
   - 换上: 每帧开头 (`render_clipped`) 看后台好了没有, 好了就换上并换编号 (GPU 图片照下面的 `follow` 重登), 记一行 `vello: full GPU pipelines ready after …ms`;
     建不出来 (错误作用域里有错或 panic) 记 warn, 一直用 CPU 阶段. 后台线程在 Linux 上 nice 10, vello 建管线的线程随它.
+  - `Vello::full_pipelines(等多久)` 最多等这么久, 后台建好就换上, 回答现在是否在用全 GPU 管线; `tests/vello_trim.rs` 先用它等到全 GPU, 免得前后两次画跨了两种 renderer.
   - `Vello::warmed` (会话的 `Raster::new`) 在两个 renderer 上各画一次 64×64 预热: CPU 阶段的在调用线程上, 全 GPU 的在后台线程里. `Vello::new`
     (`Offscreen`、宿主窗口) 不预热: 预热会让 renderer 提前占上下面那 165 MiB 中间缓冲.
   - 预热的提交拿着出帧用的提交锁 (`Raster::new` 找发布的、设备相同的 `Gpu` 的 `Shared`): Vulkan 的 `arm` 把信号量挂在下一次提交上, 别的线程插进来的提交会把它带走.
   - 等预热画完用 `on_submitted_work_done` 加每 2 ms 一次非阻塞 `poll`, 不用阻塞的 `poll`: wgpu GLES 等 fence 时拿着 GL 上下文锁, 会卡住出帧线程.
   - CPU 阶段每帧要按 `BufferSizes` 写死的大小新分配并清零 CPU 缓冲, 再把细光栅化读的 (segments 48 MiB、ptcl 32 MiB 等) 整块上传, 只用在后台建好之前的几帧.
-    换上前后画出的像素相同 (`vello_scene.rs` 的单元测试, 要 GPU).
+    换上前后只在形状边缘的抗锯齿覆盖率上有差别: CPU 阶段 (flatten、path_tiling 等) 和 GPU 着色器的浮点运算不完全一样, vello 0.3–0.6 的
+    `vello_tests/tests/compare_gpu_cpu.rs` 也只要求两者的 FLIP 平均误差小于 0.01. `vello_scene.rs` 的单元测试 (要 GPU) 因此只要求离边缘 2 像素以外的像素
+    和 GPU 图片内部逐字节相同, 边缘上的差别只打印出来.
 - **vello 的中间缓冲** (闲时放掉): vello 0.12 每次画都按写死的大小 (`vello_encoding` `BufferSizes::new`, 和场景、目标尺寸无关) 从 renderer 自己的缓冲池
   取 bump 分配的中间缓冲: lines、segments 各 48 MiB, ptcl 32 MiB, tiles、seg_counts 各 16 MiB, blend_spill 4 MiB, bin_data 1 MiB, 共 165 MiB; 画完放回池里,
   池只增不减, vello 没有放掉它的接口. 场景里有图片时 renderer 还留着图片图集 (从 1024² 起翻倍, 页面上有铺满窗口的 WebGPU canvas 时 4096², 64 MiB).

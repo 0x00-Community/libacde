@@ -142,11 +142,16 @@ impl Vello {
         }
     }
 
-    fn take_full(&mut self) {
+    pub fn full_pipelines(&mut self, wait: Duration) -> bool {
+        self.take_full(wait);
+        matches!(self.pipelines, Pipelines::Full)
+    }
+
+    fn take_full(&mut self, wait: Duration) {
         let Pipelines::Building(building) = &self.pipelines else { return };
-        let ready = match building.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("the build thread is gone".to_string()),
+        let ready = match building.recv_timeout(wait) {
+            Err(mpsc::RecvTimeoutError::Timeout) => return,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err("the build thread is gone".to_string()),
             Ok(ready) => ready,
         };
         match ready {
@@ -168,7 +173,7 @@ impl Vello {
             return Ok(false);
         }
         let started = Instant::now();
-        self.take_full();
+        self.take_full(Duration::ZERO);
         let renderer = Self::renderer(&self.device, !matches!(self.pipelines, Pipelines::Full), None)?;
         let pipelines = std::mem::replace(&mut self.pipelines, Pipelines::Failed);
         *self = Self::with(&self.device, &self.queue, renderer, pipelines);
@@ -198,7 +203,7 @@ impl Vello {
         base: Color,
         lock: Option<&Shared>,
     ) -> Result<(), String> {
-        self.take_full();
+        self.take_full(Duration::ZERO);
         overrides.follow(self.build);
         overrides.forget(&mut self.renderer);
         self.scene.reset();
@@ -350,6 +355,9 @@ mod tests {
 
     const SIZE: (u32, u32) = (320, 200);
     const SIDE: u32 = 32;
+    const CIRCLE: ((f64, f64), f64) = ((90.0, 90.0), 60.0);
+    const IMAGE: Rect = Rect::new(180.0, 40.0, 276.0, 136.0);
+    const EDGE: f64 = 2.0;
 
     fn image(gpu: &Gpu) -> Arc<GpuImage> {
         let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
@@ -359,11 +367,19 @@ mod tests {
         image
     }
 
-    fn draw(vello: &mut Vello, overrides: &mut Overrides, gpu: &Gpu, image: &Arc<GpuImage>) -> Vec<u8> {
+    fn scene(image: Option<&Arc<GpuImage>>) -> Scene {
         let mut scene = Scene::new();
+        let (center, radius) = CIRCLE;
         scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(232, 238, 248), None, &Rect::new(0.0, 0.0, 320.0, 200.0));
-        scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgba8(255, 204, 0, 200), None, &Circle::new((90.0, 90.0), 60.0));
-        scene.draw_image(image.brush().as_ref(), Affine::translate((180.0, 40.0)) * Affine::scale(3.0));
+        scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgba8(255, 204, 0, 200), None, &Circle::new(center, radius));
+        if let Some(image) = image {
+            let scale = IMAGE.width() / f64::from(SIDE);
+            scene.draw_image(image.brush().as_ref(), Affine::translate((IMAGE.x0, IMAGE.y0)) * Affine::scale(scale));
+        }
+        scene
+    }
+
+    fn draw(vello: &mut Vello, overrides: &mut Overrides, gpu: &Gpu, scene: Scene) -> Vec<u8> {
         let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let target = crate::gpu::texture(&gpu.device, SIZE, usage, "first frame test target");
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
@@ -372,24 +388,76 @@ mod tests {
         gpu.read(&target, [0, 0, SIZE.0, SIZE.1]).expect("read back")
     }
 
-    #[test]
-    fn the_cpu_stages_draw_the_first_frame_and_the_full_pipelines_the_same_pixels_after_the_swap() {
-        let (_, _, gpu) = Gpu::open("acde first frame test").expect("a GPU");
-        let image = image(&gpu);
+    fn before_and_after_the_swap(image: Option<&Arc<GpuImage>>, gpu: &Gpu) -> (Vec<u8>, Vec<u8>) {
         let mut overrides = Overrides::from(gpu.images.clone());
         let mut vello = Vello::new(&gpu.device, &gpu.queue).expect("vello");
         let Pipelines::Building(building) = std::mem::replace(&mut vello.pipelines, Pipelines::Failed) else {
             panic!("a new vello starts on the CPU stages while the full pipelines build");
         };
-        let first = draw(&mut vello, &mut overrides, &gpu, &image);
+        let first = draw(&mut vello, &mut overrides, gpu, scene(image));
         let full = building.recv_timeout(Duration::from_secs(60)).expect("the full pipelines are built");
         let (ready, building) = std::sync::mpsc::channel();
         ready.send(full).expect("hand the full pipelines back");
         vello.pipelines = Pipelines::Building(building);
         let before = vello.build;
-        let after = draw(&mut vello, &mut overrides, &gpu, &image);
+        let after = draw(&mut vello, &mut overrides, gpu, scene(image));
         assert!(matches!(vello.pipelines, Pipelines::Full), "the frame after the build swaps to the full pipelines");
         assert_ne!(vello.build, before, "the swap registers the GPU images with the new renderer again");
-        assert!(first == after, "the CPU stages and the full pipelines draw different pixels (or the GPU image was lost)");
+        (first, after)
+    }
+
+    fn near_an_edge(x: f64, y: f64, image: bool) -> bool {
+        let ((cx, cy), radius) = CIRCLE;
+        let near_circle = ((x - cx).hypot(y - cy) - radius).abs() <= EDGE;
+        let inside_image = IMAGE.inflate(EDGE, EDGE).contains((x, y));
+        let deep_in_image = IMAGE.inflate(-EDGE, -EDGE).contains((x, y));
+        near_circle || (image && inside_image && !deep_in_image)
+    }
+
+    #[derive(Debug, Default)]
+    struct Differences {
+        pixels: usize,
+        most: u8,
+        on_edges: usize,
+        in_image: usize,
+        elsewhere: Vec<(u32, u32, [u8; 4], [u8; 4])>,
+    }
+
+    fn differences(first: &[u8], after: &[u8], image: bool) -> Differences {
+        let mut found = Differences::default();
+        let pixels = first.as_chunks::<4>().0.iter().zip(after.as_chunks::<4>().0);
+        for (i, (a, b)) in pixels.enumerate().filter(|(_, (a, b))| a != b) {
+            let (x, y) = (i as u32 % SIZE.0, i as u32 / SIZE.0);
+            let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+            found.pixels += 1;
+            found.most = found.most.max(a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0));
+            if near_an_edge(px, py, image) {
+                found.on_edges += 1;
+            } else if image && IMAGE.contains((px, py)) {
+                found.in_image += 1;
+            } else if found.elsewhere.len() < 8 {
+                found.elsewhere.push((x, y, *a, *b));
+            }
+        }
+        eprintln!("CPU stages vs full pipelines: {found:?}");
+        found
+    }
+
+    #[test]
+    fn the_cpu_stages_and_the_full_pipelines_differ_only_in_edge_coverage() {
+        let (_, _, gpu) = Gpu::open("acde first frame test").expect("a GPU");
+        let (first, after) = before_and_after_the_swap(None, &gpu);
+        let found = differences(&first, &after, false);
+        assert!(found.elsewhere.is_empty(), "pixels away from any edge differ: {found:?}");
+    }
+
+    #[test]
+    fn a_gpu_image_draws_the_same_after_the_swap() {
+        let (_, _, gpu) = Gpu::open("acde first frame test").expect("a GPU");
+        let image = image(&gpu);
+        let (first, after) = before_and_after_the_swap(Some(&image), &gpu);
+        let found = differences(&first, &after, true);
+        assert_eq!(found.in_image, 0, "the GPU image draws differently after the swap (lost or not registered again): {found:?}");
+        assert!(found.elsewhere.is_empty(), "pixels away from any edge differ: {found:?}");
     }
 }

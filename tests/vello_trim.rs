@@ -21,7 +21,8 @@ struct Bench {
 impl Bench {
     fn new() -> Self {
         let (_, _, gpu) = Gpu::open("acde trim test").expect("a GPU");
-        let vello = Vello::new(&gpu.device, &gpu.queue).expect("vello");
+        let mut vello = Vello::new(&gpu.device, &gpu.queue).expect("vello");
+        assert!(vello.full_pipelines(Duration::from_secs(60)), "the full GPU pipelines build");
         let overrides = Overrides::from(gpu.images.clone());
         let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let target = acde::gpu::texture(&gpu.device, (W, H), usage, "trim test target");
