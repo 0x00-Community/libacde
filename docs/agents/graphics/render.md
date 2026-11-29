@@ -59,7 +59,10 @@
 - 输入法 (text-input-v3): 网页和原生应用走同一条路, 页面不直连输入法、不画候选框 (候选框由输入法自己画在合成器的输入法弹出层). 宿主的
   `platform::Window::text_input()` 返回 true 时 (surface 的 `textInput`; acdes 的窗口客户端绑到 `zwp_text_input_manager_v3` 时为 true), 页面胶水
   `js/page/src/ime.ts` 的 `InputMethod.of` 用 surface `setTextInput(text, cursor, anchor, purpose, hints, x, y, w, h)` 报焦点输入框的状态,
-  不带参数是关掉. 原生层 (`render::TextInput::new`) 把 UTF-16 的文字和偏移换成 UTF-8 字节, 超过 4000 字节时以光标为中心截取 (落在字符边界),
+  不带参数是关掉. 输入框和文本域报 `value` 与选区; contenteditable 报的是整个编辑区的纯文字 (`js/page/src/text.ts` 的 `surrounding`:
+  从光标起按文档顺序向前、向后各走到 4000 个 UTF-16 单元或编辑区边界为止, 不拼全文; 块级元素 (按标签名单) 之间和 `<br>` 处换行, 偏移在这个窗口里算), 选区的点可以落在元素上
+  (`(行元素, 子节点序号)`, CodeMirror 打字后常这样放), 照规范按子节点边界换算; 光标矩形用 `textPoint` 换成旁边的文本节点和字符偏移,
+  空行没有文本节点时取那一行元素的盒子. 原生层 (`render::TextInput::new`) 把 UTF-16 的文字和偏移换成 UTF-8 字节, 超过 4000 字节时以光标为中心截取 (落在字符边界),
   发 `SurfaceCommand::TextInput(Some(TextInput {surrounding, cursor, anchor, purpose, hints, rect}))`, 关掉是 `TextInput(None)`; 窗口客户端照此
   enable / set_surrounding_text / set_content_type / set_cursor_rectangle / commit (或 disable + commit). `purpose`、`hints` 照协议的
   content_purpose / content_hint, 由 `TextEntry.contentType` 按 `type` 和 `inputmode` 定 (密钥输入框是 password 或 pin 加 hidden_text、sensitive_data,
