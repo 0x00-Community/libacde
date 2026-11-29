@@ -48,16 +48,6 @@ fn token(a: &mut dyn Args, i: usize, name: &str) -> Result<u64, Error> {
     a.string(i).parse().map_err(|_| type_error(format!("{name}: not a token")))
 }
 
-pub(super) fn truthy(input: Option<&Input>) -> bool {
-    match input {
-        None | Some(Input::Undefined | Input::Null) => false,
-        Some(Input::Bool(b)) => *b,
-        Some(Input::Number(n)) => *n != 0.0 && !n.is_nan(),
-        Some(Input::String(s)) => !s.is_empty(),
-        Some(Input::Bytes(_) | Input::Array(_) | Input::Object(_) | Input::Other) => true,
-    }
-}
-
 fn number(input: Option<&Input>) -> Option<f64> {
     match input {
         Some(Input::Number(n)) if n.is_finite() => Some(*n),

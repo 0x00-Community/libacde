@@ -88,6 +88,7 @@ impl Output {
 pub(crate) trait Session {
     fn push(&mut self, input: Input, out: &mut dyn FnMut(Output) -> bool) -> Result<(), String>;
     fn flush(&mut self, out: &mut dyn FnMut(Output) -> bool) -> Result<(), String>;
+    #[cfg(target_os = "macos")]
     fn poll(&mut self, _: &mut dyn FnMut(Output) -> bool) -> Result<(), String> {
         Ok(())
     }
@@ -95,15 +96,33 @@ pub(crate) trait Session {
 
 #[derive(Clone)]
 pub(crate) struct Waker {
+    #[cfg(target_os = "macos")]
     tx: Sender<Command>,
+    #[cfg(target_os = "macos")]
     scheduled: Arc<AtomicBool>,
 }
 
 impl Waker {
+    #[cfg(target_os = "macos")]
+    fn new(tx: &Sender<Command>) -> Self {
+        Self { tx: tx.clone(), scheduled: Arc::new(AtomicBool::new(false)) }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn new(_: &Sender<Command>) -> Self {
+        Self {}
+    }
+
+    #[cfg(target_os = "macos")]
     pub(crate) fn wake(&self) {
         if !self.scheduled.swap(true, Ordering::SeqCst) {
             _ = self.tx.send(Command::Poll);
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn polled(&self) {
+        self.scheduled.store(false, Ordering::SeqCst);
     }
 }
 
@@ -146,6 +165,7 @@ pub trait Sink: Send + 'static {
 enum Command {
     Push(Input),
     Flush(u32),
+    #[cfg(target_os = "macos")]
     Poll,
     Stop,
 }
@@ -162,7 +182,7 @@ impl Instance {
 
     pub fn start_with(config: Config, stopping: Arc<AtomicBool>, mut sink: impl Sink) -> Result<Self, String> {
         let (tx, rx) = channel();
-        let waker = Waker { tx: tx.clone(), scheduled: Arc::new(AtomicBool::new(false)) };
+        let waker = Waker::new(&tx);
         let stop = stopping.clone();
         std::thread::Builder::new()
             .name("acde-codec".into())
@@ -194,8 +214,7 @@ impl Drop for Instance {
 }
 
 fn run(config: Config, rx: Receiver<Command>, waker: Waker, stopping: &AtomicBool, sink: &mut dyn Sink) {
-    let scheduled = waker.scheduled.clone();
-    let mut session = match open(&config, waker) {
+    let mut session = match open(&config, waker.clone()) {
         Ok(session) => session,
         Err(message) => return sink.failed(message),
     };
@@ -224,8 +243,9 @@ fn run(config: Config, rx: Receiver<Command>, waker: Waker, stopping: &AtomicBoo
                 }
                 result.map(|_| ())
             }
+            #[cfg(target_os = "macos")]
             Command::Poll => {
-                scheduled.store(false, Ordering::SeqCst);
+                waker.polled();
                 session.poll(&mut out)
             }
             Command::Stop => return,

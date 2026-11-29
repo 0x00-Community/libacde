@@ -87,7 +87,6 @@ pub fn notify<A: 'static + JsValuesTupleIntoVec>(sink: &Sink<A>, value: A) {
 pub trait JsText {
     fn js_trim(&self) -> &str;
     fn uri_component(&self) -> String;
-    fn units_before(&self, bytes: usize) -> usize;
 }
 
 impl JsText for str {
@@ -101,8 +100,5 @@ impl JsText for str {
                 _ => format!("%{b:02X}"),
             })
             .collect()
-    }
-    fn units_before(&self, bytes: usize) -> usize {
-        self.char_indices().take_while(|(i, _)| *i < bytes).map(|(_, c)| c.len_utf16()).sum()
     }
 }
