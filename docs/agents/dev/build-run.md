@@ -81,6 +81,7 @@ Bun 的本代目录在默认 base 下, DACL 读回只有 SYSTEM 和当前用户,
   **语言** (`language.ts`): 有 `LANGUAGE` 时它就是首选语言列表 (冒号分隔, 原样, 只去重, 不补基础语言), 没有时取 `LC_ALL` / `LC_MESSAGES` / `LANG` 那一项; 都没设时用系统的首选语言 (sys `languages()`, hostwin `system/languages.rs`:
   Windows `GetUserPreferredUILanguages`、macOS `NSLocale.preferredLanguages`, Linux 读系统区域 `/etc/locale.conf` 或 `/etc/default/locale`);
   还是没有时 `en-US` (acde-dom 的默认同样是 `en-US`). 这张列表就是 `navigator.languages`; 改语言由管家做 (`acde:session`), 宿主会话没有.
+  请求头 `Accept-Language` 由它生成 (acde-dom `core/net/language.ts` `acceptLanguage`): 按顺序, q 值每项减 0.1、最低 0.1, 像 Chrome 那样给列表里没有基础语言的地区标签在同一语言的最后一项后补上基础语言 (`[zh-CN, en-US]` → `zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7`).
   运行时自己的文字跟着页面语言 (acde-host `language.ts` `HostStrings`, 中文或英文, 别的语言用英文): `acde:fs` / `acde:office` 的根的 `label`
   (runtime 给英文, web 侧按 `source` / `place` 换: 应用数据、桌面、文档…; 选的文件夹用文件夹名不换), 文件夹 / 打开 / 保存选择器的标题.
 - **远程桌面**: `ACDE_BACKEND=rdp` 离屏合成用 RDP 送出 (acdes 的 shell `compositor/rdp.rs`, 见它的 `docs/agents/rdp.md`). 要 `ACDE_RDP_USER` / `ACDE_RDP_PASSWORD` 和证书

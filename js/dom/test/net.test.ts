@@ -654,3 +654,11 @@ test('compression streams: each format round-trips, and bad input or formats fai
   const expected = { deflate: true, 'deflate-raw': true, gzip: true, corrupt: 'TypeError', format: 'TypeError', kinds: ['function', 'function'] }
   assert.deepEqual(web.json('out'), expected)
 })
+
+test('Accept-Language lists the languages in order and adds each missing base after its last region, as Chrome does', async () => {
+  const { acceptLanguage } = await import('../src/core/net/language.ts')
+  assert.equal(acceptLanguage(['zh-CN', 'en-US']), 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7')
+  assert.equal(acceptLanguage(['en-US', 'en-GB', 'de']), 'en-US,en-GB;q=0.9,en;q=0.8,de;q=0.7')
+  assert.equal(acceptLanguage(['zh-CN', 'zh', 'en-US']), 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7')
+  assert.equal(acceptLanguage(['a-A', 'b-B', 'c-C', 'd-D', 'e-E', 'f-F']).split(',').at(-1), 'f;q=0.1')
+})

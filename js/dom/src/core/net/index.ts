@@ -18,6 +18,7 @@ import { mocked, Tracked, type MockReply, type RequestKind } from '../observe'
 import { bytesOf, TextDecoder, unbase64 } from '../encoding'
 import { DOMException } from '../exception'
 import { G, host, tag } from '../host'
+import { acceptLanguage } from './language'
 import { isDisturbed, readAllBytes, ReadableStream, streamOfBytes, type ReadableStreamDefaultController } from '../streams'
 import { objectUrls, URL, URLSearchParams } from '../url'
 import { Headers, type HeadersInit } from './headers'
@@ -63,16 +64,12 @@ export function backendFailed(method: string, url: string, message: string): voi
   warnOnce(method, url, target && !isRemote(target) ? `the app's backend: ${message}` : message)
 }
 
-function quality(languages: readonly string[]): string {
-  return languages.map((tag, i) => (i ? `${tag};q=${Math.max(0.1, 1 - i * 0.1).toFixed(1)}` : tag)).join(',')
-}
-
 export function browserHeaders(page: readonly Header[], accept: boolean): Header[] {
   const out: Header[] = [...page]
   const has = (name: string) => out.some(([n]) => n.toLowerCase() === name)
   const navigator = G['navigator'] as { userAgent?: string; languages?: readonly string[] } | undefined
   if (accept && !has('accept')) out.push(['accept', '*/*'])
-  if (!has('accept-language') && navigator?.languages?.length) out.push(['accept-language', quality(navigator.languages)])
+  if (!has('accept-language') && navigator?.languages?.length) out.push(['accept-language', acceptLanguage(navigator.languages)])
   if (!has('user-agent') && navigator?.userAgent) out.push(['user-agent', navigator.userAgent])
   return out
 }
