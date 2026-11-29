@@ -66,7 +66,7 @@
   发 `SurfaceCommand::TextInput(Some(TextInput {surrounding, cursor, anchor, purpose, hints, rect}))`, 关掉是 `TextInput(None)`; 窗口客户端照此
   enable / set_surrounding_text / set_content_type / set_cursor_rectangle / commit (或 disable + commit). `purpose`、`hints` 照协议的
   content_purpose / content_hint, 由 `TextEntry.contentType` 按 `type` 和 `inputmode` 定 (密钥输入框是 password 或 pin 加 hidden_text、sensitive_data,
-  不送周边文字). 输入法的结果每个 done 按协议的顺序成事件: `imedelete` (x、y 是光标前后要删的字节数, 页面按报出的文字换回字符)、
+  不送周边文字). 输入法的结果每个 done 按协议的顺序成事件: `imedelete` (x、y 是光标前后要删的字节数, 页面按报出的文字换回字符; 输入框和文本域直接删, contenteditable 按上报时同样的走法从光标定出要删的范围, 选中后经 `deleteText` 删, 编辑器收到 `beforeinput` / `input` (`deleteContentBackward`), 不直接改 DOM)、
   `imecommit` (key 是文字)、`imepreedit` (key 是预编辑文字, 空串是清掉; x、y 是预编辑里的光标, 字节). 预编辑文字由页面画在光标处 (带下划线,
   `position: fixed` 挂在 `document.body` 上). 开着 text-input 时按键由合成器先交给输入法, 输入法不要的才回到窗口, 页面不再问输入法要不要某个键.
   `text_input()` 为 false 的宿主 (acdev 的宿主窗口) 只用 `setImeArea` 给系统输入法定位, 结果同样以 `imecommit` / `imepreedit` 进来. C 接口不转发 `TextInput`.

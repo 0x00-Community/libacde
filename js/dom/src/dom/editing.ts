@@ -127,19 +127,10 @@ export function deleteText(target: Element, forward: boolean, before = true): bo
 
 export function deleteSurrounding(target: Element, offset: number, length: number): void {
   const field = textField(target)
-  if (field) {
-    const cursor = fieldSelection(field).end
-    const from = Math.max(0, cursor + offset)
-    return replaceField(field, '', from, Math.min(field.value.length, from + length), 'deleteContent', true)
-  }
-  const selection = getSelection()
-  const node = selection.focusNode
-  if (!selection.isCollapsed || (node && inner(node, 'nodeType')) !== NodeType.Text) return
-  const from = Math.max(0, selection.focusOffset + offset), to = Math.min((node as Text).length, from + length)
-  editRange(target, 'deleteContent', null, true, () => {
-    ;(node as Text).deleteData(from, to - from)
-    selection.collapse(node, from)
-  })
+  if (!field) return
+  const cursor = fieldSelection(field).end
+  const from = Math.max(0, cursor + offset)
+  replaceField(field, '', from, Math.min(field.value.length, from + length), 'deleteContent', true)
 }
 
 export function selectAll(target: Element): boolean {

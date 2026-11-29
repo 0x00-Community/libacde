@@ -195,7 +195,16 @@ export class TextEntry {
     if (!last) return
     const before = TextEntry.#units(last.text.slice(0, last.cursor), beforeBytes, true)
     const after = TextEntry.#units(last.text.slice(last.cursor), afterBytes, false)
-    this.#editing.deleteSurrounding(this.active() as never, -before, before + after)
+    const target = this.active()
+    if (this.#field(target)) {
+      this.#editing.deleteSurrounding(target as never, -before, before + after)
+      return
+    }
+    const selection = this.#selection()
+    if (!selection?.focusNode || !(before + after)) return
+    const { start, end } = new EditorText(target, SURROUNDING_LIMIT).span({ node: selection.focusNode, offset: selection.focusOffset }, before, after)
+    selection.setBaseAndExtent(start.node, start.offset, end.node, end.offset)
+    this.#editing.deleteText(target as never, false)
   }
 
   static #units(text: string, bytes: number, fromEnd: boolean): number {
@@ -399,6 +408,60 @@ class EditorText {
     return { text, cursor, anchor: focus.node.compareDocumentPosition(anchor.node) & 2 ? 0 : text.length }
   }
 
+  span(focus: Boundary, before: number, after: number): { start: Boundary; end: Boundary } {
+    return { start: this.#reach(focus, before, false), end: this.#reach(focus, after, true) }
+  }
+
+  #reach(focus: Boundary, units: number, forward: boolean): Boundary {
+    if (focus.node.nodeType === 3) {
+      const text = focus.node as Text
+      const room = forward ? text.data.length - focus.offset : focus.offset
+      if (units <= room) return { node: text, offset: focus.offset + (forward ? units : -units) }
+      return this.#walk(this.#step({ kind: 'text', node: text }, forward), units - room, forward)
+    }
+    if (!units) return focus
+    const at = EditorText.#stepAt(focus)
+    return this.#walk(forward ? at : this.#previous(at), units, forward)
+  }
+
+  #walk(from: Step | null, units: number, forward: boolean): Boundary {
+    let left = units
+    for (let step = from; step; step = this.#step(step, forward)) {
+      const landed = this.#land(step, left, forward)
+      if (typeof landed !== 'number') return landed
+      left = landed
+    }
+    return { node: this.#root, offset: forward ? this.#root.childNodes.length : 0 }
+  }
+
+  #land(step: Step, left: number, forward: boolean): Boundary | number {
+    if (step.kind === 'text') {
+      const length = (step.node as Text).data.length
+      return left <= length ? { node: step.node, offset: forward ? left : length - left } : left - length
+    }
+    if (!this.#pieces(step, null).length) return left
+    if (left > 1) return left - 1
+    return forward ? EditorText.#boundaryAfter(step) : EditorText.#boundaryBefore(step)
+  }
+
+  #step(step: Step, forward: boolean): Step | null {
+    return forward ? this.#next(step) : this.#previous(step)
+  }
+
+  static #boundaryBefore(step: Step): Boundary {
+    if (step.kind === 'exit') return { node: step.node, offset: step.node.childNodes.length }
+    return { node: step.node.parentNode!, offset: EditorText.#index(step.node) }
+  }
+
+  static #boundaryAfter(step: Step): Boundary {
+    if (step.kind === 'enter') return { node: step.node, offset: 0 }
+    return { node: step.node.parentNode!, offset: EditorText.#index(step.node) + 1 }
+  }
+
+  static #index(node: Node): number {
+    return Array.prototype.indexOf.call(node.parentNode!.childNodes, node)
+  }
+
   #collect(focus: Boundary, anchor: Boundary | null, forward: boolean): [Piece[], boolean] {
     const pieces: Piece[] = []
     let count = 0
@@ -412,14 +475,14 @@ class EditorText {
     if (focus.node.nodeType === 3) {
       const node = focus.node as Text
       add(this.#textPieces(node, anchor, forward ? focus.offset : 0, forward ? node.data.length : focus.offset))
-      step = forward ? this.#next({ kind: 'text', node }) : this.#previous({ kind: 'text', node })
+      step = this.#step({ kind: 'text', node }, forward)
     } else {
       const at = EditorText.#stepAt(focus)
       step = forward ? at : this.#previous(at)
     }
     while (step && count < this.#limit) {
       add(this.#pieces(step, anchor))
-      step = forward ? this.#next(step) : this.#previous(step)
+      step = this.#step(step, forward)
     }
     return [pieces, !step]
   }

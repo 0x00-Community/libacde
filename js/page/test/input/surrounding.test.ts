@@ -62,3 +62,23 @@ test('an editor caret on a line element reaches the input method with the whole 
   assert.deepEqual(at(3, 1), [TEXT, 10, 10], 'after 你好 the cursor is after both characters')
   assert.deepEqual(at(2, 0), [TEXT, 7, 7], 'on the empty line')
 })
+
+test('deleting around an editor caret removes the text through the editor\'s input events', async () => {
+  using web = await page(EDITOR)
+  const ime = InputMethod.of({ textInput: true, setTextInput: () => undefined })!
+  const entry = new TextEntry(web.internals, web.dom as never)
+  entry.attachIme(ime)
+  web.run(`const ed = document.getElementById('ed'); ed.focus(); globalThis.seen = []
+    ed.addEventListener('beforeinput', (e) => seen.push(e.inputType)); ed.addEventListener('input', (e) => seen.push('input'))`)
+  const line = (n: number) => web.run(`document.getElementById('ed').children[${n}].textContent`)
+  web.run(`getSelection().collapse(document.getElementById('ed').children[3], 1)`)
+  entry.report()
+  entry.deleteSurrounding(6, 0)
+  assert.equal(line(3), '', 'the caret on the line element: 你好 (6 bytes) before it is gone')
+  assert.equal(web.run(`seen.join()`), 'deleteContentBackward,input')
+  web.run(`getSelection().collapse(document.getElementById('ed').children[1].firstChild, 2)`)
+  entry.report()
+  entry.deleteSurrounding(1, 0)
+  assert.equal(line(1), 'x', 'the caret in a text node')
+  assert.equal(line(0), 'abc', 'nothing else changes')
+})
