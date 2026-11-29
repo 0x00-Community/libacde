@@ -78,9 +78,9 @@ Bun 的本代目录在默认 base 下, DACL 读回只有 SYSTEM 和当前用户,
   原生 `Appearance.walls()` 一次取两项, 变化随 `watch` 来 (`wallTones`、`primaryOutput`). 启动器的 `WallToneOf` (`appearance.ts`) 按自己窗口在 `shell.windows()` 那一行的 `output`
   取值, 这块屏没有值时用主屏, 都没有是 `null`; 门户变了、或每批窗口事件之后 (窗口可能换了屏) 重算, 值变了才发 `{type: 'walltone', tone}`, 页面交 `acde:window` 的
   `wallTone()` / `on('wallTone')` (见 `docs/agents/acde-api.md`). 宿主会话没有门户, 一直是 `null`.
-  **语言** (`language.ts`): 按 `LANGUAGE` / `LC_ALL` / `LC_MESSAGES` / `LANG`; 都没设时用系统的首选语言 (sys `languages()`, hostwin `system/languages.rs`:
+  **语言** (`language.ts`): 有 `LANGUAGE` 时它就是首选语言列表 (冒号分隔, 原样, 只去重, 不补基础语言), 没有时取 `LC_ALL` / `LC_MESSAGES` / `LANG` 那一项; 都没设时用系统的首选语言 (sys `languages()`, hostwin `system/languages.rs`:
   Windows `GetUserPreferredUILanguages`、macOS `NSLocale.preferredLanguages`, Linux 读系统区域 `/etc/locale.conf` 或 `/etc/default/locale`);
-  还是没有时 `en-US` (acde-dom 的默认同样是 `en-US`). `acde:session` 的 `setLanguage(tag)` 写 `locale.conf` 并发 `languagechange`.
+  还是没有时 `en-US` (acde-dom 的默认同样是 `en-US`). 这张列表就是 `navigator.languages`; 改语言由管家做 (`acde:session`), 宿主会话没有.
   运行时自己的文字跟着页面语言 (acde-host `language.ts` `HostStrings`, 中文或英文, 别的语言用英文): `acde:fs` / `acde:office` 的根的 `label`
   (runtime 给英文, web 侧按 `source` / `place` 换: 应用数据、桌面、文档…; 选的文件夹用文件夹名不换), 文件夹 / 打开 / 保存选择器的标题.
 - **远程桌面**: `ACDE_BACKEND=rdp` 离屏合成用 RDP 送出 (acdes 的 shell `compositor/rdp.rs`, 见它的 `docs/agents/rdp.md`). 要 `ACDE_RDP_USER` / `ACDE_RDP_PASSWORD` 和证书
