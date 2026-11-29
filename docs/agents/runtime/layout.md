@@ -184,6 +184,7 @@
   `tier.shell` 含 `session` / `desktops` 时定义. `session.logout/reboot/poweroff/setLanguage(tag)`、`desktops.list()` (回
   `{desktops: DesktopInfo[], current}`)、`desktops.choose(id, remember?)` 经 rpc 转出, 有管家时原样 `manager.call`. 同步的
   `session.lock()` 同样经 rpc 转出 (管家调 logind 的 Lock). `session.own()` 取 `WebInit.session.own`: 启动器把 welcome 顶层的 `session: {own}` 带进去, 没有这一项或没有管家时为 false. `session.others()`  回别的用户还开着的会话 `[{user, uid, place, remote}]` (SDK 类型 `SessionOther`, `place` 是座位或终端, 可为 null), 关机、重启前先问它; `session.switchUser()` 锁定本会话并切到登录页去换人 (登录页在别的终端上按需起, 原会话留在后台可切回). 两者都由管家 (acdes) 实现, 页面胶水原样转发; 旧版管家以 RPC 错误拒绝, 页面要 catch.
+  `session.languages()` 回首选语言列表 (语言-地区标签, 按顺序), `session.setLanguages(tags)` 整张替换 (不能为空, 重复的去掉, 不合法回 `bad_request`), `session.setLanguage(tag)` 把这个语言放到第一位 (已在列表里就移到最前); 都由管家实现、原样转发, 存成 `locale.conf` 的 `LANGUAGE` (`LANG` 取第一项), 管家的 `languages` 事件带整张列表, 不补基础语言.
   `session.formats()` 回 `{region, effective}` (SDK `SessionFormats`; `region` 是 `en-GB` 这样的语言-地区标签, null 表示跟随界面语言, `effective` 是实际生效的), `session.setFormats(region | null)` 改区域格式; 同样由管家实现、原样转发. 管家改完在 `languages` 事件里带 `formats` (生效的标签); 页面不据此改 Intl: Intl 的默认区域设置在进程起来时由 `src/host/engine.rs` 按环境定一次 (`languages::formats()`: `LC_ALL`, 再 `LC_TIME`, 再 `LANG`, 都没有时取系统首选语言, 再没有是 `en-US`; v8 crate 没有绑定 `LocaleConfigurationChangeNotification`, 运行中改不了), 所以只对新开的窗口生效.
   管家 (acdes) 推来的服务里若也有 `session` / `desktops`, 会盖掉这两个模块.
 - **锁屏页** (`acde:lock`; 管家一侧见 acdes `docs/agents/manager/screens.md`「锁屏」): 管家以锁屏模式起的进程收到的 welcome 是桌面的形状

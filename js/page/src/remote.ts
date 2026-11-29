@@ -464,7 +464,8 @@ export class RemoteBridge {
       launch: () => ({ ...Rpc.calls(() => rpc, 'launch', 'start', 'embed', 'close'), list: windows.api.list, on: windows.api.on }),
       session: () => ({
         own: () => init.session?.own === true,
-        ...Rpc.calls(() => rpc, 'session', 'lock', 'logout', 'reboot', 'poweroff', 'setLanguage', 'formats', 'setFormats', 'others', 'switchUser'),
+        ...Rpc.calls(() => rpc, 'session', 'lock', 'logout', 'reboot', 'poweroff', 'others', 'switchUser'),
+        ...Rpc.calls(() => rpc, 'session', 'languages', 'setLanguages', 'setLanguage', 'formats', 'setFormats'),
       }),
       desktops: () => Rpc.calls(() => rpc, 'desktops', 'list', 'choose'),
       software: () => ({

@@ -3,16 +3,17 @@ import { describe, test } from 'node:test'
 import { HostStrings, SessionLanguage } from '../src/language.ts'
 
 describe('SessionLanguage.of', () => {
-  test('the locale variables decide when one is set', () => {
-    assert.deepEqual(SessionLanguage.of({ LANG: 'zh_CN.UTF-8' }, ['en-US']), { language: 'zh-CN', languages: ['zh-CN', 'zh'] })
-    assert.deepEqual(SessionLanguage.of({ LANGUAGE: 'de_DE:fr', LANG: 'C' }, ['ja-JP']), { language: 'de-DE', languages: ['de-DE', 'de', 'fr', 'en-US', 'en'] })
+  test('LANGUAGE is the list as given, else the locale variable', () => {
+    assert.deepEqual(SessionLanguage.of({ LANG: 'zh_CN.UTF-8' }, ['en-US']), { language: 'zh-CN', languages: ['zh-CN'] })
+    assert.deepEqual(SessionLanguage.of({ LANGUAGE: 'de_DE:fr:de_DE', LANG: 'C' }, ['ja-JP']), { language: 'de-DE', languages: ['de-DE', 'fr'] })
+    assert.deepEqual(SessionLanguage.of({ LANGUAGE: 'zh_CN:en_US', LANG: 'zh_CN.UTF-8' }), { language: 'zh-CN', languages: ['zh-CN', 'en-US'] })
   })
 
   test("without them the operating system's preferred languages are used", () => {
-    assert.deepEqual(SessionLanguage.of({}, ['zh-CN', 'en-US']), { language: 'zh-CN', languages: ['zh-CN', 'zh', 'en-US', 'en'] })
-    assert.deepEqual(SessionLanguage.of({ LANG: '' }, ['zh-Hans-CN', 'en']), { language: 'zh-CN', languages: ['zh-CN', 'zh', 'en'] })
-    assert.deepEqual(SessionLanguage.of({}, ['zh-Hant-TW', 'zh-Hans']), { language: 'zh-TW', languages: ['zh-TW', 'zh', 'zh-Hans'] })
-    assert.deepEqual(SessionLanguage.of({}, []), { language: 'en-US', languages: ['en-US', 'en'] })
+    assert.deepEqual(SessionLanguage.of({}, ['zh-CN', 'en-US']), { language: 'zh-CN', languages: ['zh-CN', 'en-US'] })
+    assert.deepEqual(SessionLanguage.of({ LANG: '' }, ['zh-Hans-CN', 'en']), { language: 'zh-CN', languages: ['zh-CN', 'en'] })
+    assert.deepEqual(SessionLanguage.of({}, ['zh-Hant-TW', 'zh-Hans']), { language: 'zh-TW', languages: ['zh-TW', 'zh-Hans'] })
+    assert.deepEqual(SessionLanguage.of({}, []), { language: 'en-US', languages: ['en-US'] })
   })
 })
 
