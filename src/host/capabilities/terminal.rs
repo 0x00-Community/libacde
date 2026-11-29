@@ -57,6 +57,12 @@ pub(crate) fn adopt(terminals: Arc<dyn TerminalHost>) {
     STATE.with(|s| s.borrow_mut().terminals = Some(terminals));
 }
 
+#[cfg(feature = "engine-j8")]
+pub fn clear() {
+    let state = STATE.with(|s| std::mem::take(&mut *s.borrow_mut()));
+    drop(state);
+}
+
 fn queue(s: &mut State) -> Result<Arc<dyn Executor>, Error> {
     if let Some(queue) = &s.queue {
         return Ok(queue.clone());

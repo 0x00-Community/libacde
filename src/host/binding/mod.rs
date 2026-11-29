@@ -10,8 +10,12 @@ pub use args::Args;
 pub use buffer::{Buffer, Element, Store, View};
 pub use error::{Error, ErrorKind};
 pub use input::{DEPTH, Input};
+#[cfg(feature = "engine-j8")]
+pub use later::After;
 #[allow(unused_imports)]
 pub use later::Settle;
+#[cfg(feature = "engine-j8")]
+pub use later::Slot;
 pub use later::{Callback, Delivery, Done, Executor, Hold, Later, Post, Runner};
 pub use value::{Floats, Id, Ids, Value};
 

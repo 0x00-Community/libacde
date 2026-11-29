@@ -21,8 +21,13 @@ mod host;
 mod iframe;
 pub mod ink;
 mod inspector;
+#[cfg(feature = "engine-j8")]
+mod j8web;
+#[cfg(feature = "engine-j8")]
+mod launcher;
 mod languages;
 mod modules;
+#[cfg(not(feature = "engine-j8"))]
 mod napi;
 mod offload;
 mod picker;

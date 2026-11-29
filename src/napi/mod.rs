@@ -5,12 +5,14 @@
 #![allow(clippy::undocumented_unsafe_blocks, reason = "pervasive FFI unsafe blocks throughout NAPI implementation")]
 #![allow(clippy::missing_safety_doc, reason = "Node-API entry points, called by addons")]
 
+#[cfg(not(feature = "engine-j8"))]
 macro_rules! put {
     ($ptr:expr, $value:expr) => {
         unsafe { *$ptr = $value }
     };
 }
 
+#[cfg(not(feature = "engine-j8"))]
 macro_rules! put_opt {
     ($ptr:expr, $value:expr) => {
         if !$ptr.is_null() {
@@ -19,6 +21,7 @@ macro_rules! put_opt {
     };
 }
 
+#[cfg(not(feature = "engine-j8"))]
 macro_rules! object {
     ($scope:expr, $value:expr) => {
         match $value.and_then(|o| o.to_object($scope)) {
@@ -28,6 +31,7 @@ macro_rules! object {
     };
 }
 
+#[cfg(not(feature = "engine-j8"))]
 macro_rules! napi_is {
     ($($name:ident $test:ident;)*) => {$(
         #[napi_sym]
@@ -41,13 +45,20 @@ macro_rules! napi_is {
     )*};
 }
 
+#[cfg(not(feature = "engine-j8"))]
 mod env;
+#[cfg(not(feature = "engine-j8"))]
 pub mod function;
+#[cfg(not(feature = "engine-j8"))]
 pub mod js_native_api;
+#[cfg(not(feature = "engine-j8"))]
 pub mod node_api;
+#[cfg(not(feature = "engine-j8"))]
 pub mod util;
+#[cfg(not(feature = "engine-j8"))]
 mod value;
 
+#[cfg(not(feature = "engine-j8"))]
 pub use env::*;
 
 use std::rc::Rc;
@@ -104,3 +115,9 @@ unsafe extern "C" {
 }
 
 pub(crate) const REGISTER: unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void) -> *mut std::ffi::c_void = napi_register_module_v1;
+
+#[cfg(feature = "engine-j8")]
+pub fn open<'scope>(a: &mut j8::frame::Scope<'scope, '_>) -> Result<j8::frame::Value<'scope>, j8::frame::Error> {
+    let register: j8::napi::RegisterFn = unsafe { std::mem::transmute(REGISTER) };
+    j8::napi::Env::open(a, register)
+}

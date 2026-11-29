@@ -22,6 +22,12 @@ pub(crate) fn adopt(networks: Networks) {
     NETWORKS.with(|n| *n.borrow_mut() = Some(networks));
 }
 
+#[cfg(feature = "engine-j8")]
+pub fn clear() {
+    let networks = NETWORKS.with(|n| n.borrow_mut().take());
+    drop(networks);
+}
+
 fn networks() -> Result<Networks, Error> {
     NETWORKS.with(|n| n.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, NOT_GIVEN))
 }
