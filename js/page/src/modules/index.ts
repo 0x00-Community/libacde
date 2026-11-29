@@ -55,17 +55,17 @@ function fsModule(natives: NonNullable<ModuleNatives['fs']>, setup: ModuleSetup)
 
 function systemModule(natives: object): object {
   type Setters = Record<'setHostname' | 'setTimezone' | 'setNtp' | 'setTime' | 'syncNow', (value?: unknown) => Promise<unknown>>
-  const system = natives as SystemSource & Setters & Modules
+  const system = natives as SystemSource & Setters & Modules & { readonly changes?: boolean }
+  const { changes, setHostname: _h, setTimezone: _z, setNtp: _n, setTime: _t, syncNow: _s, ...reads } = system
   const watch = new SystemWatch(system)
-  return {
-    ...system,
+  const setters = {
     setHostname: (name: unknown) => watch.after(system.setHostname(name)),
     setTimezone: (zone: unknown) => watch.after(system.setTimezone(zone)),
     setNtp: (on: unknown) => watch.after(system.setNtp(on)),
     setTime: (epochMs: unknown) => watch.after(system.setTime(epochMs)),
     syncNow: () => watch.after(system.syncNow()),
-    on: (type: string, handler: unknown) => watch.on(type, handler),
   }
+  return { ...reads, ...(changes === true && setters), on: (type: string, handler: unknown) => watch.on(type, handler) }
 }
 
 function officeModule(natives: object, setup: ModuleSetup): object {

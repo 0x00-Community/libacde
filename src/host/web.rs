@@ -102,7 +102,7 @@ pub(crate) struct Grants {
     #[cfg(target_os = "linux")]
     pub(crate) office: Option<crate::runtime::OfficeService>,
     #[cfg(target_os = "linux")]
-    pub(crate) system: bool,
+    pub(crate) system: Option<capabilities::system::Access>,
     #[cfg(target_os = "linux")]
     pub(crate) processes: Option<crate::runtime::Processes>,
     #[cfg(target_os = "linux")]
@@ -148,7 +148,7 @@ impl Webs {
         #[cfg(target_os = "linux")]
         let office = on("office");
         #[cfg(target_os = "linux")]
-        let computer = on("system");
+        let computer = on("system").then_some(capabilities::system::Access::Read);
         #[cfg(target_os = "linux")]
         let processes = match wanted.get("processes") {
             Some(serde_json::Value::Bool(true)) => Some(false),
@@ -206,6 +206,10 @@ impl Webs {
 pub(crate) fn grants_of(init: &serde_json::Value, wanted: &serde_json::Value) -> Grants {
     let mut grants = WEBS.with(|w| w.borrow_mut().grants(wanted));
     grants.backend = crate::host::backend::config_of(init);
+    #[cfg(target_os = "linux")]
+    if init["tier"]["system"] == true {
+        grants.system = grants.system.map(|_| capabilities::system::Access::Change);
+    }
     grants
 }
 
@@ -343,8 +347,8 @@ impl Grants {
             capabilities::office::install(scope, natives, office);
         }
         #[cfg(target_os = "linux")]
-        if self.system {
-            capabilities::system::install(scope, natives);
+        if let Some(access) = self.system {
+            capabilities::system::install(scope, natives, access);
         }
         #[cfg(target_os = "linux")]
         if let Some(processes) = self.processes {

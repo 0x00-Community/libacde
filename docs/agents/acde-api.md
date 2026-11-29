@@ -156,3 +156,6 @@
   `canNtp` 是 timedated 的 `CanNTP`, `synchronized` 是 `NTPSynchronized`; `lastSync` 是 timesync1 `NTPMessage` 的目标时间戳 (毫秒, spike 的不算), `server` 是 timesync1 `ServerName`,
   timesyncd 刚起、还没收到应答时两者是 null. `setTime(epochMs)` 调 timedated `SetTime`, 自动设置时间开着时回 `bad_request`. `syncNow()` 经 systemd1 `RestartUnit("systemd-timesyncd.service", "replace")`
   让 timesyncd 立刻再查一次 (要 polkit 放行这一个单元的 restart, 规则在系统镜像里), 自动设置时间关着时回 `bad_request`.
+- **`acde:system` 的写方法** (`setTimezone`、`setNtp`、`setTime`、`syncNow`、`setHostname`) 只给系统应用和桌面 (欢迎消息 `tier.system`): src/host `capabilities/system.rs` 按
+  进程起来时的 `tier.system` 定 `Access`, 不是系统应用时写方法回 `forbidden`; 页面胶水只在原生对象的 `changes` 为真时挂这几个方法, 第三方应用的 `acde:system` 上没有它们.
+  最后一道仍是 polkit, 它只按用户判断.

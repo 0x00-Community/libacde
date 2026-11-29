@@ -29,7 +29,7 @@ NetworkManager, connected on first use: `state()` (devices, connections, whether
 ## `acde:system` (capability `system`, Linux)
 
 - `info()`: host name, operating system, CPU, GPU, NPU, memory, uptime and serial number. `storage()`: the volumes and their capacity. `time()` and `timezones()`: time zone, automatic time, whether it is synchronized, when and from which server it last was (timedated and timesyncd). `user()`: the current user.
-- `setTimezone(zone)`, `setNtp(on)`, `setTime(epochMs)` and `setHostname(name)` change them through timedated and hostnamed, which ask polkit for authorisation. `setTime` needs automatic time off. `syncNow()` makes timesyncd ask its server again at once.
+- `setTimezone(zone)`, `setNtp(on)`, `setTime(epochMs)` and `setHostname(name)` change them through timedated and hostnamed, which ask polkit for authorisation. `setTime` needs automatic time off. `syncNow()` makes timesyncd ask its server again at once. These changing methods are only there for system apps and the desktop; a third-party app that declares `system` can read but not change.
 - `on('changed', handler)` delivers `{storage, hostname, timezone, ntp, synchronized, lastSync}`. While someone listens, the page checks every 30 seconds and right after its own setters succeed, and only reports real changes.
 
 ## `acde:bluetooth` (capability `bluetooth`, Linux)
