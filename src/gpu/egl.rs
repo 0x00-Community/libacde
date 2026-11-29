@@ -372,7 +372,7 @@ mod tests {
 
     #[test]
     fn a_vulkan_dma_buf_imports_renders_and_signals_a_fence_that_can_be_waited_for() {
-        let vulkan = crate::vello::Device::open_hardware().expect("a Vulkan device that exports dma-bufs");
+        let Some(vulkan) = crate::vello::Device::exporting() else { return };
         let (_kept, exported) = crate::vello::Exported::texture(&vulkan.device, SIZE).expect("an exported image");
         let (device, queue) = gles();
         let egl = Egl::new(&device).expect("EGL dma-buf import");
