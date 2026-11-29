@@ -117,6 +117,7 @@ class Launcher {
     this.#lending = new Lending({ manager, app: () => this.session.found?.app.id, post: (message) => this.#thread?.post(message) })
     this.#pages = new PageCalls({
       label: session.label,
+      title: () => this.#title,
       language: () => SessionLanguage.of(process.env, sys().languages()).language,
       openFiles: (title: string, multiple: boolean, filters: readonly FileFilter[]) => this.#lending.openFiles(title, multiple, filters),
       saveFile: (title: string, name: string, filters: readonly FileFilter[]) => this.#lending.saveFile(title, name, filters),
@@ -391,7 +392,7 @@ class Launcher {
       case 'acknowledge':
         return undefined
       case 'title':
-        this.#title = String(args[0] ?? '') || this.session.label
+        this.#title = String(args[0] ?? '') || this.#title
         return undefined
       case 'menus':
         return this.#menus.set((Array.isArray(args[0]) ? args[0] : []) as WireMenu[])
@@ -415,6 +416,7 @@ class Launcher {
         return this.#windowsCall(method, args)
       case 'manager':
         if (service === 'window' && method === 'setMenus') this.#menus.remember((Array.isArray(args[0]) ? args[0] : []) as WireMenu[])
+        if (service === 'window' && method === 'setTitle') this.#title = String(args[0] ?? '') || this.#title
         return this.manager!.call(service, method, args)
       case 'session':
         if (service === 'desktops' && method === 'list') return { desktops: [], current: '' }

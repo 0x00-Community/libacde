@@ -4,6 +4,7 @@ import { HostStrings } from '../../../page/src/language'
 
 export interface PageCallsHost {
   readonly label: string
+  readonly title: () => string
   readonly language: () => string | undefined
   openFiles(title: string, multiple: boolean, filters: readonly FileFilter[]): Promise<readonly LentFile[] | null>
   saveFile(title: string, name: string, filters: readonly FileFilter[]): Promise<LentFile | null>
@@ -29,8 +30,8 @@ export class PageCalls {
     if (method === 'folder') return this.#host.folder(PageCalls.#text(options['title'], 300), options['writable'] === true)
     const strings = HostStrings.of(this.#host.language())
     const filters = PageCalls.#filters(options['filters'])
-    if (method === 'open') return this.#host.openFiles(`${this.#host.label}: ${strings.open}`, options['multiple'] === true, filters)
-    return this.#host.saveFile(`${this.#host.label}: ${strings.save}`, PageCalls.#text(options['name'], 255), filters)
+    if (method === 'open') return this.#host.openFiles(`${this.#host.title()}: ${strings.open}`, options['multiple'] === true, filters)
+    return this.#host.saveFile(`${this.#host.title()}: ${strings.save}`, PageCalls.#text(options['name'], 255), filters)
   }
 
   #notify(options: Record<string, unknown>): boolean {

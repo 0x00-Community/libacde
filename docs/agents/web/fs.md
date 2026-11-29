@@ -220,7 +220,7 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
 桌面没有应用编号, 选不了文件夹.
 
 **打开和保存文件**: `showOpenFilePicker` / `<input type=file>` / `showSaveFilePicker` (acde-dom `dom/picker.ts`、`dom/forms.ts`) → `env.files.open` /
-`save` → acde-host `pagecalls.ts` 的页面调用 `open` / `save` → 启动器 (`launcher/src/app/page.ts` `PageCalls` 拼标题 `<应用名>: 打开/保存`、
+`save` → acde-host `pagecalls.ts` 的页面调用 `open` / `save` → 启动器 (`launcher/src/app/page.ts` `PageCalls` 拼标题 `<窗口当前标题>: 打开/保存`、
 清理 filter, `main.ts` `#openFiles` / `#saveFile`), filter 是 `{name, globs, mimes}` (页面的 `types` / `accept` 换来的). 选中的文件交出的是
 文件描述符, 页面和 libacde 都拿不到路径; 取消时页面得到 `AbortError` / `cancel`.
 - 会话里调管家 `fs.pick({kind: 'open', title, multiple, filters})` → `{files: Lent[]}` + `fds` (只读描述符), `fs.pick({kind: 'save', title, name, filters})`
