@@ -104,15 +104,6 @@ The full rules are in [docs/agents/runtime/packages.md](docs/agents/runtime/pack
 | ⚙️ `vendor/blitz` | Our Blitz fork (git submodule) |
 | 📚 `docs/agents/` | Design notes per area (in Chinese) |
 
-## 🌿 Branches
-
-| branch | JS engine | build |
-| --- | --- | --- |
-| `main` | V8 | `cargo build` |
-| `for-j8` | [j8](https://github.com/0x00-Community/j8) only, no V8; the branch for Windows on Arm (aarch64-pc-windows-msvc) | `cargo build` (default feature `engine-j8`) |
-
-`for-j8` is `main` plus the j8 commits; `main` is merged into it after each push. acdev-next's `main` pins this repository's `main`, its `for-j8` pins `for-j8`.
-
 ## 🚀🛫 Getting started
 
 ```sh

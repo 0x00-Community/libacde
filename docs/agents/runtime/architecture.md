@@ -20,8 +20,8 @@ runtime 的手动检查脚本 `tests/runtime/`), Wayland 协议在 `protocol/`. 
 C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agents/dev/release.md`.
 
 前端给启动器的原生对象 (`Platform::exports`) 用和引擎无关的绑定接口 `acde::binding` 写 (`natives!` 表、`Args`、`Value`、`Error`、`Later`、`Callback`, 见
-`docs/agents/runtime/engine/interface.md`), 启动器装它. lib 根上平铺导出的 V8 工具 (`acde::{string, get, set, offload, failure, current, Msg, methods!, …}`)
-是迁移前的写法.
+`docs/agents/runtime/engine/interface.md`), 同一份在 V8 和 j8 的启动器上都装. lib 根上平铺导出的 V8 工具 (`acde::{string, get, set, offload, failure, current, Msg, methods!, …}`)
+是迁移前的写法, 删 V8 时一起删.
 会话里的合成器、窗口客户端与光栅化在 acdes; vendor (只剩 blitz 子模块) 仍在本仓库, 前端的 Cargo.toml 里不再 `[patch]` 它.
 
 运行时和开发者命令行 `acdev` 的关系像 workerd 和 wrangler: 运行时跑桌面和应用, `acdev` 建工程、构建、装包, `acdev dev` 拉起调试运行时.
@@ -58,7 +58,7 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
 
 - **会话进程**: 在 acdes 的 `crates/session`, 起停和重起运行时子进程的规则见它的 `docs/agents/architecture.md`「失败域」.
 - **web** (src/host `web.rs` `spawnWeb`): runtime 里的一条 JS 线程 `acdev` (栈 8 MiB), 自己的 isolate (堆上限 `heapMb`) 和事件循环.
-  和 Broker 之间是结构化克隆的字节, 投进对方事件循环 (没有 socket). `terminate` 置停止并 `terminate_execution` (退出码 137); 堆超过 `heapMb` 时同样停下, 退出码 137, 原因 `memory`;
+  和 Broker 之间是结构化克隆的字节, 投进对方事件循环 (没有 socket). `terminate` 置停止并 `terminate_execution` (退出码 137); 堆超过 `heapMb` 时同样停下, 退出码 137, 原因 `memory` (j8 页面一样);
   线程 panic 只结束这个 web (134, `panic: …`). 句柄带 `busyMs` (当前任务跑了多久, 判卡死) 和 `cpuMs` (`/proc/self/task/<tid>/schedstat`).
   段错误、abort 带掉整个 runtime (主进程重起它), 所以共享的 Rust 状态里不写 `unsafe`, 绑定层不 `unwrap`, 每个绑定在边界上
   `catch_unwind`.
@@ -67,8 +67,8 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   唯一的 `unsafe` 是 `envelope.rs` 的 `Moved` 实现 `Send`: v8 的 `SharedRef<BackingStore>` 不是 `Send` (`BackingStore` 不是 `Sync`), 但转移后
   发送方已把 ArrayBuffer 分离、不再碰这块内存, 引用计数是 `std::shared_ptr` 的原子计数, 内存由 isolate 共享持有的分配器释放 (rusty_v8 总是
   设 `array_buffer_allocator_shared`), 所以交给别的线程安全; `envelope.rs` 的测试覆盖发送方 isolate 先没了的情况.
-- **iframe** (src/host `iframe/`, 见 `docs/agents/web/web-apps.md`「iframe」): web 线程为每个连进文档的 `<iframe>` 起一条线程 (
-  `acde-frame`), 自己的 isolate (堆上限沿用父页面的 `heapMb`)、事件循环和渲染文档, 不经 Broker; 子文档没有
+- **iframe** (src/host `iframe/`, 见 `docs/agents/web/web-apps.md`「iframe」): web 线程为每个连进文档的 `<iframe>` 起一条线程 (V8 上是
+  `acde-frame`, j8 构建里是 j8 页面线程), 自己的 isolate (堆上限沿用父页面的 `heapMb`)、事件循环和渲染文档, 不经 Broker; 子文档没有
   `sys` 和任何 `acde:` 模块, 画面由父文档的 render 取走嵌进 `<iframe>`. `<iframe>` 断开或父页面结束时停掉它.
 - **一个 V8, 每个窗口一个 isolate**: 内存 (各自的堆上限)、生死 (一个死了只掉它的窗口)、CPU (每个 isolate 一个线程, 同一优先级) 各管各的.
 - **注入的系统能力** (`spawnWeb` 第 7 个参数 `{app, fs, terminal, network, system, office}`, Broker `#grants`: 桌面全给, 应用按清单): fs、terminal、

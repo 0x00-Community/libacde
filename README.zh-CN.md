@@ -100,15 +100,6 @@ import self from 'acde:window'
 | ⚙️ `vendor/blitz` | 我们的 Blitz fork (git 子模块) |
 | 📚 `docs/agents/` | 各部分的设计说明 (中文) |
 
-## 🌿 分支
-
-| 分支 | JS 引擎 | 构建 |
-| --- | --- | --- |
-| `main` | V8 | `cargo build` |
-| `for-j8` | 只有 [j8](https://github.com/0x00-Community/j8), 不带 V8; Windows on Arm (aarch64-pc-windows-msvc) 只从这个分支出 | `cargo build` (默认特性 `engine-j8`) |
-
-`for-j8` 是 `main` 加上 j8 的提交, `main` 每推一次就合进它. acdev-next 的 `main` 钉本仓库的 `main`, 它的 `for-j8` 钉 `for-j8`.
-
 ## 🚀🛫 开始
 
 ```sh

@@ -122,7 +122,7 @@
 - 帧预算: 120 fps 下每帧 8 ms. 盯 acde-dom `test/cost.test.ts` / `test/caches.test.ts`、dom 原生的 `stats`; 提交里写测到的数.
 - WebGPU (`navigator.gpu`, Linux 和 macOS; Windows 上还关着 (没编过也没跑过)): src/host `webgpu/`, 跑在光栅化线程的设备上; 页面的 `mapAsync` / `onSubmittedWorkDone` 回调由 `acde-gpu-poll` 线程办: 设备能导出 sync file 时 (会话里 `VK_KHR_external_semaphore_fd`, src/gpu `Gpu::wait_fence`) 它在提交锁里挂一个 `vello::Signals` 信号量、空提交一次、取出 sync file, `poll` 等它可读后非阻塞 `poll` 一次设备, 不用定时器; 没有时 (宿主窗口、没开这个扩展的设备) 才每 2 ms 非阻塞轮询. canvas 的帧数在途不经它 (见 `docs/agents/graphics/webgl.md`) (每帧路径上不用
   `poll(Wait)`, 它拿着 snatch 读锁会卡住别的线程的提交). WebGL 也只经 wgpu, 见 `docs/agents/graphics/webgl.md`.
-  原生函数是引擎接口上的两张表 (`webgpu::GPU`、`canvas::CANVAS`). 写映射 (`mapAsync(WRITE)`) 的 `getMappedRange` 直接把 wgpu 映射出来的那段交给页面
+  原生函数是引擎接口上的两张表 (`webgpu::GPU`、`canvas::CANVAS`), V8 和 j8 都装. 写映射 (`mapAsync(WRITE)`) 的 `getMappedRange` 直接把 wgpu 映射出来的那段交给页面
   (`Store::from_raw`, 不拷贝), 那段的 `BufferViewMut` 由页面的 ArrayBuffer 和 `Buffer.views` 共同持有; `unmap` 先 detach 页面交回的每一段, 再清掉
   `views` 里的视图, 最后 `buffer.unmap()`, 所以 wgpu 不会在还有视图时 unmap (它会 panic), 页面也碰不到已失效的内存. 还有页面没交回的视图时
   `destroy` / 设备销毁不 destroy 这块缓冲区 (留给视图释放后回收). 读映射和 `mappedAtCreation` 仍拷一份: 读映射写回会被丢掉, 拷贝避免写只读映射;
