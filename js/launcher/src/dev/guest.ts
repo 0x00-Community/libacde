@@ -146,8 +146,12 @@ export class GuestWindows {
       shell,
       web: (id) => (this.placed && !own(id) ? null : base.web(to(id))),
       record: (id) => {
-        if (!this.placed || own(id)) return base.record(to(id))
+        if (!this.placed) return base.record(id)
         const row = this.row(id)
+        if (own(id)) {
+          const record = base.record(local())
+          return record && row?.title ? { ...record, title: row.title } : record
+        }
         return row && !row.desktop ? { kind: row.page ? 'web' : 'native', app: row.app_id, title: row.title } : null
       },
       elsewhere: (id) => this.placed && !own(id) && (id === 0 || this.row(id)?.page === true),
