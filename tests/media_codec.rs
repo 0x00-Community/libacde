@@ -1,13 +1,19 @@
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
-use acde::media::codec::{Chunk, Config, Encoded, Input, Instance, Output, Picture, Sink, Sound, supported};
+use acde::media::codec::{Chunk, Config, Input, Instance, Output, Sink, supported};
+#[cfg(target_os = "macos")]
+use acde::media::codec::{Encoded, Picture, Sound};
 
 struct Packets {
     codec: String,
+    #[cfg(target_os = "macos")]
     width: u32,
+    #[cfg(target_os = "macos")]
     height: u32,
+    #[cfg(target_os = "macos")]
     sample_rate: u32,
+    #[cfg(target_os = "macos")]
     channels: u32,
     description: Vec<u8>,
     chunks: Vec<Chunk>,
@@ -33,9 +39,13 @@ fn packets(name: &str) -> Packets {
         .collect();
     Packets {
         codec: json["codec"].as_str().unwrap().to_owned(),
+        #[cfg(target_os = "macos")]
         width: json["width"].as_u64().unwrap_or(0) as u32,
+        #[cfg(target_os = "macos")]
         height: json["height"].as_u64().unwrap_or(0) as u32,
+        #[cfg(target_os = "macos")]
         sample_rate: json["sampleRate"].as_u64().unwrap_or(0) as u32,
+        #[cfg(target_os = "macos")]
         channels: json["channels"].as_u64().unwrap_or(0) as u32,
         description: hex(json["description"].as_str().unwrap_or("")),
         chunks,
@@ -81,6 +91,7 @@ fn decode(config: Config, chunks: &[Chunk]) -> Result<Vec<acde::media::codec::Pi
     }
 }
 
+#[cfg(target_os = "macos")]
 fn mean(rgba: &[u8]) -> [u32; 3] {
     let n = (rgba.len() / 4) as u32;
     let mut sum = [0u32; 3];
@@ -92,6 +103,7 @@ fn mean(rgba: &[u8]) -> [u32; 3] {
     sum.map(|s| s / n)
 }
 
+#[cfg(target_os = "macos")]
 fn near(a: [u32; 3], b: [u32; 3], tolerance: u32) -> bool {
     a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= tolerance)
 }
@@ -220,6 +232,7 @@ fn closing_a_codec_ends_its_thread_while_the_page_is_not_reading() {
     ended.recv_timeout(Duration::from_secs(5)).expect("the codec thread ended and dropped its sink");
 }
 
+#[cfg(target_os = "macos")]
 fn decode_audio(config: Config, chunks: &[Chunk]) -> Result<Vec<Sound>, String> {
     let (tx, rx) = channel();
     let codec = Instance::start(config, Collect(tx))?;
@@ -239,6 +252,7 @@ fn decode_audio(config: Config, chunks: &[Chunk]) -> Result<Vec<Sound>, String> 
     }
 }
 
+#[cfg(target_os = "macos")]
 fn audio_config(p: &Packets, description: bool) -> Config {
     Config::AudioDecoder {
         codec: p.codec.clone(),
@@ -248,19 +262,23 @@ fn audio_config(p: &Packets, description: bool) -> Config {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn plane(sound: &Sound, channel: u32) -> &[f32] {
     let frames = sound.frames as usize;
     &sound.planar[channel as usize * frames..(channel as usize + 1) * frames]
 }
 
+#[cfg(target_os = "macos")]
 fn rms(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt()
 }
 
+#[cfg(target_os = "macos")]
 fn joined(sounds: &[Sound], channel: u32) -> Vec<f32> {
     sounds.iter().flat_map(|s| plane(s, channel).to_vec()).collect()
 }
 
+#[cfg(target_os = "macos")]
 fn frequency(samples: &[f32], rate: u32) -> f32 {
     let loud: Vec<f32> = samples.iter().copied().skip(samples.len() / 8).take(samples.len() * 3 / 4).collect();
     let crossings = loud.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
@@ -373,6 +391,7 @@ fn audio_decoders_answer_for_what_this_system_has() {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn encode_video(config: Config, pictures: Vec<Picture>) -> Result<Vec<Encoded>, String> {
     let (tx, rx) = channel();
     let codec = Instance::start(config, Collect(tx))?;
@@ -392,6 +411,7 @@ fn encode_video(config: Config, pictures: Vec<Picture>) -> Result<Vec<Encoded>, 
     }
 }
 
+#[cfg(target_os = "macos")]
 fn hsl(hue: f32) -> [u8; 3] {
     let c = 0.8f32;
     let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
@@ -407,6 +427,7 @@ fn hsl(hue: f32) -> [u8; 3] {
     [r, g, b].map(|v| ((v + m) * 255.0).round() as u8)
 }
 
+#[cfg(target_os = "macos")]
 fn scene(width: u32, height: u32, count: u32, key_at: Option<u32>) -> Vec<Picture> {
     (0..count)
         .map(|i| {
@@ -524,6 +545,7 @@ fn video_encoders_answer_like_chrome() {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn encode_audio(config: Config, sounds: Vec<Sound>) -> Result<Vec<Encoded>, String> {
     let (tx, rx) = channel();
     let codec = Instance::start(config, Collect(tx))?;
@@ -543,6 +565,7 @@ fn encode_audio(config: Config, sounds: Vec<Sound>) -> Result<Vec<Encoded>, Stri
     }
 }
 
+#[cfg(target_os = "macos")]
 fn sine(rate: u32, channels: u32) -> Vec<Sound> {
     let per = rate / 100;
     (0..100)
@@ -557,6 +580,7 @@ fn sine(rate: u32, channels: u32) -> Vec<Sound> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
 fn aac_encoder(rate: u32, channels: u32, adts: bool) -> Config {
     Config::AudioEncoder { codec: "mp4a.40.2".into(), sample_rate: rate, channels, bitrate: Some(128_000), adts, frame_duration: None }
 }
@@ -672,10 +696,12 @@ fn a_stream_tagged_bt601_keeps_its_matrix() {
     assert!(near(mean(&pictures[0].rgba), [48, 101, 201], 3), "ffmpeg's BT.601 colour: {:?}", mean(&pictures[0].rgba));
 }
 
+#[cfg(target_os = "macos")]
 fn opus_encoder(rate: u32, channels: u32, frame_duration: Option<u32>) -> Config {
     Config::AudioEncoder { codec: "opus".into(), sample_rate: rate, channels, bitrate: Some(96_000), adts: false, frame_duration }
 }
 
+#[cfg(target_os = "macos")]
 fn lag(reference: &[f32], decoded: &[f32]) -> (i64, f32) {
     let window = &reference[4800..9600];
     (-1000i64..1000)
@@ -696,6 +722,7 @@ fn lag(reference: &[f32], decoded: &[f32]) -> (i64, f32) {
         .unwrap()
 }
 
+#[cfg(target_os = "macos")]
 fn noise(rate: u32, channels: u32) -> Vec<Sound> {
     let per = rate / 100;
     let mut state = 12345u32;
@@ -718,6 +745,7 @@ fn noise(rate: u32, channels: u32) -> Vec<Sound> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
 fn delay(input: &[f32], decoded: &[f32]) -> i64 {
     let window = &input[9600..14400];
     (-200i64..3000)
@@ -737,6 +765,7 @@ fn delay(input: &[f32], decoded: &[f32]) -> i64 {
         .0
 }
 
+#[cfg(target_os = "macos")]
 fn click(rate: u32) -> Vec<Sound> {
     let per = rate / 100;
     (0..100)
@@ -752,6 +781,7 @@ fn click(rate: u32) -> Vec<Sound> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
 fn decode_back(codec: &str, rate: u32, channels: u32, chunks: &[Encoded]) -> Vec<Sound> {
     let config = Config::AudioDecoder { codec: codec.into(), sample_rate: rate, channels, description: chunks[0].description.clone() };
     decode_audio(config, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded")
