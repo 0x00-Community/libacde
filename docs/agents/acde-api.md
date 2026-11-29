@@ -148,7 +148,11 @@
   - `details(pid)`: `command` 是 argv 数组; `executable`、`cwd` 读不到时是 null; `files` 是打开的文件 (`/proc/<pid>/fd` 的指向, 最多 200 个, 余下的个数在 `moreFiles`),
     读不到 (别的用户的进程) 时是 null. 进程不在了是 `failed`.
   - `signal(pid, signal)`: 没有 `{"signal": true}` 或不是自己用户的进程是 `forbidden`, pid 不是正整数、`signal` 不是 `terminate` / `kill` 是 `bad_request`, 进程不在了是 `failed`.
-- **`acde:system` 的 `on('changed', handler)`**: 载荷 `SystemChange {storage, hostname, timezone, ntp}`, 每次是完整的一份. 有订阅者时页面胶水
-  (`SystemWatch`) 每 30 秒一起读 `storage()`、`info().hostname`、`time()` 的 `timezone` 与 `ntp` (只比较这几项, 运行时间之类会变的字段不算),
-  任一和上一次不同才发; 本页面 `setHostname` / `setTimezone` / `setNtp` 成功后立刻再查一次, 不等 30 秒. 最后一个订阅者取消就停,
+- **`acde:system` 的 `on('changed', handler)`**: 载荷 `SystemChange {storage, hostname, timezone, ntp, synchronized, lastSync}`, 每次是完整的一份. 有订阅者时页面胶水
+  (`SystemWatch`) 每 30 秒一起读 `storage()`、`info().hostname`、`time()` 的 `timezone`、`ntp`、`synchronized`、`lastSync` (只比较这几项, 运行时间之类会变的字段不算),
+  任一和上一次不同才发; 本页面 `setHostname` / `setTimezone` / `setNtp` / `setTime` / `syncNow` 成功后立刻再查一次, 不等 30 秒. 最后一个订阅者取消就停,
   推送频率不会高过这个.
+- **`acde:system` 的时间** (`machine/time.rs`): `time()` 回 `SystemTime {timezone, ntp, canSetTime, canNtp, synchronized, lastSync, server}`. `canSetTime` 是 timedated 可达,
+  `canNtp` 是 timedated 的 `CanNTP`, `synchronized` 是 `NTPSynchronized`; `lastSync` 是 timesync1 `NTPMessage` 的目标时间戳 (毫秒, spike 的不算), `server` 是 timesync1 `ServerName`,
+  timesyncd 刚起、还没收到应答时两者是 null. `setTime(epochMs)` 调 timedated `SetTime`, 自动设置时间开着时回 `bad_request`. `syncNow()` 经 systemd1 `RestartUnit("systemd-timesyncd.service", "replace")`
+  让 timesyncd 立刻再查一次 (要 polkit 放行这一个单元的 restart, 规则在系统镜像里), 自动设置时间关着时回 `bad_request`.

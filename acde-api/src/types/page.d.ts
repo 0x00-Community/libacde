@@ -702,6 +702,10 @@ export interface SystemTime {
   readonly timezone: string
   readonly ntp: boolean
   readonly canSetTime: boolean
+  readonly canNtp: boolean
+  readonly synchronized: boolean
+  readonly lastSync: number | null
+  readonly server: string | null
 }
 
 export interface SystemUser {
@@ -717,6 +721,8 @@ export interface AcdeSystem {
   timezones(): Promise<string[]>
   setTimezone(zone: string): Promise<void>
   setNtp(on: boolean): Promise<void>
+  setTime(epochMs: number): Promise<void>
+  syncNow(): Promise<void>
   setHostname(name: string): Promise<void>
   user(): Promise<SystemUser>
   on(type: 'changed', handler: (change: SystemChange) => void): () => boolean
@@ -727,6 +733,8 @@ export interface SystemChange {
   readonly hostname: string
   readonly timezone: string
   readonly ntp: boolean
+  readonly synchronized: boolean
+  readonly lastSync: number | null
 }
 
 export type AcdeErrorCode = 'bad_request' | 'forbidden' | 'unsupported' | 'service_not_running' | 'failed'

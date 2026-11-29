@@ -14,6 +14,8 @@ pub enum SysCall {
     Timezones,
     SetTimezone { zone: String },
     SetNtp { on: bool },
+    SetTime { epoch_ms: f64 },
+    SyncNow,
     SetHostname { name: String },
     User,
 }
@@ -26,6 +28,8 @@ pub fn system_call(call: SysCall) -> Result<Value, String> {
         SysCall::Timezones => time::timezones(),
         SysCall::SetTimezone { zone } => time::set_timezone(&zone),
         SysCall::SetNtp { on } => time::set_ntp(on),
+        SysCall::SetTime { epoch_ms } => time::set_time(epoch_ms),
+        SysCall::SyncNow => time::sync_now(),
         SysCall::SetHostname { name } => set_hostname(&name),
         SysCall::User => Ok(user()),
     }

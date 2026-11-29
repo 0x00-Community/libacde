@@ -20,6 +20,8 @@ crate::host::binding::natives! { pub(crate) SYSTEM:
     "timezones" => fn timezones(args) { send(SysCall::Timezones) }
     "setTimezone" => fn set_timezone(args) { send(SysCall::SetTimezone { zone: args.string(0) }) }
     "setNtp" => fn set_ntp(args) { send(SysCall::SetNtp { on: args.bool(0) }) }
+    "setTime" => fn set_time(args) { send(SysCall::SetTime { epoch_ms: args.f64(0) }) }
+    "syncNow" => fn sync_now(args) { send(SysCall::SyncNow) }
     "setHostname" => fn set_hostname(args) { send(SysCall::SetHostname { name: args.string(0) }) }
     "user" => fn user(args) { send(SysCall::User) }
 }

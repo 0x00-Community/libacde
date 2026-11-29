@@ -79,7 +79,7 @@ test('storage, hostname, time zone or automatic time changing reaches subscriber
       return [{ path: '/', label: 'disk', size: 1000, free }]
     },
     info: async () => ({ hostname, uptimeSeconds: reads }),
-    time: async () => ({ timezone: 'Asia/Shanghai', ntp: true, canSetTime: true }),
+    time: async () => ({ timezone: 'Asia/Shanghai', ntp: true, canSetTime: true, synchronized: true, lastSync: 1700000000000 }),
   }
   const watch = new SystemWatch(source, 60_000)
   const seen: unknown[] = []
@@ -90,11 +90,12 @@ test('storage, hostname, time zone or automatic time changing reaches subscriber
   free = 90
   await watch.check(false)
   const storage = [{ path: '/', label: 'disk', size: 1000, free: 90 }]
-  assert.deepEqual(seen, [{ storage, hostname: 'dopame', timezone: 'Asia/Shanghai', ntp: true }])
+  const clock = { timezone: 'Asia/Shanghai', ntp: true, synchronized: true, lastSync: 1700000000000 }
+  assert.deepEqual(seen, [{ storage, hostname: 'dopame', ...clock }])
   await watch.after((async () => {
     hostname = 'studio'
   })())
-  assert.deepEqual(seen[1], { storage, hostname: 'studio', timezone: 'Asia/Shanghai', ntp: true }, 'a change made here is checked at once')
+  assert.deepEqual(seen[1], { storage, hostname: 'studio', ...clock }, 'a change made here is checked at once')
   assert.equal(off(), true)
   assert.ok(reads >= 4)
   assert.throws(() => watch.on('mounted', () => undefined), /no mounted event/)

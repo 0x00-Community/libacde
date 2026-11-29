@@ -97,6 +97,8 @@ export interface SystemSnapshot {
   readonly hostname: string
   readonly timezone: string
   readonly ntp: boolean
+  readonly synchronized: boolean
+  readonly lastSync: number | null
 }
 
 export class SystemWatch {
@@ -145,8 +147,10 @@ export class SystemWatch {
   async #read(): Promise<SystemSnapshot> {
     const [storage, info, time] = await Promise.all([this.#source.storage(), this.#source.info(), this.#source.time()])
     const { hostname } = (info ?? {}) as { hostname?: unknown }
-    const { timezone, ntp } = (time ?? {}) as { timezone?: unknown; ntp?: unknown }
-    return { storage, hostname: String(hostname ?? ''), timezone: String(timezone ?? ''), ntp: ntp === true }
+    const read = (time ?? {}) as { timezone?: unknown; ntp?: unknown; synchronized?: unknown; lastSync?: unknown }
+    const lastSync = typeof read.lastSync === 'number' ? read.lastSync : null
+    const clock = { timezone: String(read.timezone ?? ''), ntp: read.ntp === true, synchronized: read.synchronized === true, lastSync }
+    return { storage, hostname: String(hostname ?? ''), ...clock }
   }
 
   async check(first: boolean): Promise<void> {

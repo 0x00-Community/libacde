@@ -54,7 +54,7 @@ function fsModule(natives: NonNullable<ModuleNatives['fs']>, setup: ModuleSetup)
 }
 
 function systemModule(natives: object): object {
-  type Setters = Record<'setHostname' | 'setTimezone' | 'setNtp', (value: unknown) => Promise<unknown>>
+  type Setters = Record<'setHostname' | 'setTimezone' | 'setNtp' | 'setTime' | 'syncNow', (value?: unknown) => Promise<unknown>>
   const system = natives as SystemSource & Setters & Modules
   const watch = new SystemWatch(system)
   return {
@@ -62,6 +62,8 @@ function systemModule(natives: object): object {
     setHostname: (name: unknown) => watch.after(system.setHostname(name)),
     setTimezone: (zone: unknown) => watch.after(system.setTimezone(zone)),
     setNtp: (on: unknown) => watch.after(system.setNtp(on)),
+    setTime: (epochMs: unknown) => watch.after(system.setTime(epochMs)),
+    syncNow: () => watch.after(system.syncNow()),
     on: (type: string, handler: unknown) => watch.on(type, handler),
   }
 }
