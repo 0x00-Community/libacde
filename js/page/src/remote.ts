@@ -472,7 +472,7 @@ export class RemoteBridge {
         on: windows.notices.for('software', ['changed']),
       }),
       ime: () => ({
-        ...Rpc.calls(() => rpc, 'ime', 'state', 'list', 'remove', 'clear', 'setLearning', 'export', 'importRime', 'hotwords', 'setHotwords'),
+        ...Rpc.calls(() => rpc, 'ime', 'state', 'list', 'remove', 'clear', 'setLearning', 'setLayout', 'export', 'importRime', 'hotwords', 'setHotwords'),
         on: windows.notices.for('ime', ['changed']),
       }),
     }
@@ -482,7 +482,8 @@ export class RemoteBridge {
       const unlend = Rpc.calls(() => rpc, 'apps', 'unlend')
       this.value['apps'] = { ...apps, ...files, ...unlend, on: windows.notices.for('apps', ['changed']) }
       const events = ['download', 'notification', 'screenshot', 'shortcut', 'edge', 'gesture', 'windowmenu']
-      this.value['desktop'] = { apps: async () => ({ apps: await apps.list() }), on: windows.notices.for('desktop', events) }
+      const imeLook = Rpc.calls(() => rpc, 'desktop', 'setImeLook')
+      this.value['desktop'] = { apps: async () => ({ apps: await apps.list() }), on: windows.notices.for('desktop', events), ...imeLook }
       this.value['windows'] = { ...globalWindows(), ...Rpc.calls(() => rpc, 'windows', 'setAside', 'setTopmost') }
       Object.assign(this.value, {
         packages: tier.packages(), launch: tier.launch(), session: tier.session(), desktops: tier.desktops(), software: tier.software(), ime: tier.ime(),

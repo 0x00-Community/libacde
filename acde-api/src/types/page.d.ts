@@ -3,7 +3,7 @@ import type { AcdeIcons } from './names'
 import type { AcdeOffice } from './office'
 import type { AcdePermissions } from './permissions'
 import type { SharedPlace } from './places'
-import type { AcdeIme } from './ime'
+import type { AcdeIme, ImeLook } from './ime'
 import type { AcdeSoftware } from './software'
 import type { AcdeProcesses } from './processes'
 import type { AcdeTerminals } from './terminal/index'
@@ -609,6 +609,7 @@ export interface AcdeDesktop {
   pin?(element: Element, options?: PinOptions): PinnedPanel
   setDoubleClick?(action: DoubleClickAction): void
   setFrameTheme?(theme: FrameTheme | null): void
+  setImeLook?(look: ImeLook | null): Promise<void>
   requestGrab?(kind: 'pointer' | 'keyboard'): void
   releaseGrab?(kind: 'pointer' | 'keyboard'): void
   on<K extends keyof DesktopEventMap>(type: K, handler: (event: DesktopEventMap[K]) => void): () => boolean

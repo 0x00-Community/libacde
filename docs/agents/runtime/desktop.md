@@ -44,7 +44,7 @@
 | 桌面服务 | `ctx.import` 只能拿 `services[].modules` 列出的外壳模块, 形状是 SDK `ServiceModuleTypes` (见 `docs/agents/runtime/packages.md`) |
 
 - **外壳模块** (`ShellModule`, 只给桌面一侧): `acde:windows` (所有窗口)、`acde:desktop` (钉面板、窗框主题、桌面事件)、`acde:packages` (重扫包、原生程序)、
-  `acde:session` (锁屏、注销、重启、关机、语言)、`acde:desktops` (列出、换桌面)、`acde:permissions` (回答权限询问)、`acde:setDefault`、`acde:inspect`、`acde:software` (系统的 pacman 包: 列出、刷新、装卸社区商店的包、全量更新, 经 acdes 管家交系统总管执行, 见 acdes `docs/agents/manager/system.md`「软件包」)、`acde:ime` (输入法的个人数据: `state`、`list`、`remove`、`clear`、`setLearning`、`export`、`importRime`、`hotwords`、`setHotwords`, 事件 `on('changed')` (`imechanged`); 经管家的 `ime` 模块, 只给桌面和声明了 `ime` 的系统应用, 别的调用方回 403; `export` 由管家直接回导出对象 (`dopame-ime-export` 第 1 版), 帧大时通道自己改走 memfd 再还原, 页面拿到的就是对象; 见 acdes 的 Akira-TL/acdes#50).
+  `acde:session` (锁屏、注销、重启、关机、语言)、`acde:desktops` (列出、换桌面)、`acde:permissions` (回答权限询问)、`acde:setDefault`、`acde:inspect`、`acde:software` (系统的 pacman 包: 列出、刷新、装卸社区商店的包、全量更新, 经 acdes 管家交系统总管执行, 见 acdes `docs/agents/manager/system.md`「软件包」)、`acde:ime` (输入法的个人数据: `state`、`list`、`remove`、`clear`、`setLearning`、`setLayout` (候选框横排或竖排, `state` 和 `imechanged` 带 `layout`)、`export`、`importRime`、`hotwords`、`setHotwords`, 事件 `on('changed')` (`imechanged`); 经管家的 `ime` 模块, 只给桌面和声明了 `ime` 的系统应用, 别的调用方回 403; `export` 由管家直接回导出对象 (`dopame-ime-export` 第 1 版), 帧大时通道自己改走 memfd 再还原, 页面拿到的就是对象; 见 acdes 的 Akira-TL/acdes#50).
 - **应用模块** (`AppModules`, 谁都有): `acde:apps` (list / open)、`acde:open`、`acde:window`、`acde:services`、`acde:capabilities`; 要声明的: `acde:launch`、
   `acde:openPath` / `acde:handlers` (`openFiles`) 和各系统能力.
 
@@ -180,6 +180,8 @@
   各键都可省: 只改给了的键, 没给的保持上一次的 (起初是方角、无阴影、`standard`; `setWindowLook(null)` 回到这个状态), 所以可以单独 `setWindowLook({motion})`.
   `look.motion` 选窗口动画的档 (`'standard'` 缺省、`'reduced'`), 只能选档不能给数值; 档的定义只在 `acde_scene::motion` (见 `docs/agents/graphics/render.md`「动画曲线」),
   经 `WindowLook.motion` (Rust `acde_scene::motion::Preset`, 页面交出的数列里紧跟阴影层的那个数是它的线上编号) 交给合成器.
+- 输入法候选框与语音面板的样子也只能声明: `acde:desktop.setImeLook(look | null)` (SDK `ImeLook`, 各键可省; 颜色 `#RRGGBB` / `#RRGGBBAA`, 长度是 px, `fonts` 的 `text` / `digits` 是字体文件在桌面包内的相对路径, 如 `dist/ui/kit/Geist-Variable.woff2`, 管家按桌面包目录补成绝对路径并校验),
+  只给桌面页; libacde 只转给管家, 校验和绘制在 acdes, 不合法回 `bad_request`. 宿主窗口里没有管家, 回 unsupported.
   `look.titlebarHeight`  是运行时画的窗框标题栏高度, CSS px, 24 到 64 的整数 (小数四舍五入), 由桌面声明 (Dopame 取 uikit 令牌 `--dp-titlebar-h`, 40);
   没给过时用运行时缺省 `Frame.HEIGHT` (32). 它是数列的最后一个数 (可省; Rust `WindowLook.titlebar`, `None` 是没给), 经合成器交给各应用进程的窗口一侧,
   各应用进程的启动器在建窗时问原生 `titlebarHeight()` (没有这个方法的宿主, 如 acdev, 用缺省), 窗框画多高、内容区往下让多少都按它.

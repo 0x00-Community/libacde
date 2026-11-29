@@ -7,8 +7,11 @@ export interface ImeCounts {
   readonly hotwords: number
 }
 
+export type ImeLayout = 'horizontal' | 'vertical'
+
 export interface ImeState {
   readonly paused: boolean
+  readonly layout: ImeLayout
   readonly counts: ImeCounts
   readonly bytes: number
   readonly importedAt: number | null
@@ -59,6 +62,7 @@ export interface ImeChangedEvent {
   readonly type: 'imechanged'
   readonly counts: ImeCounts
   readonly paused: boolean
+  readonly layout: ImeLayout
 }
 
 export interface AcdeIme {
@@ -67,9 +71,38 @@ export interface AcdeIme {
   remove(ids: readonly string[]): Promise<{ removed: number }>
   clear(kinds?: readonly ImeEntryKind[]): Promise<{ removed: number }>
   setLearning(paused: boolean): Promise<{ paused: boolean }>
+  setLayout(layout: ImeLayout): Promise<void>
   export(): Promise<ImeExport>
   importRime(options?: { readonly dir?: string }): Promise<{ words: number; skipped: number }>
   hotwords(): Promise<{ hotwords: ImeHotword[] }>
   setHotwords(list: readonly string[]): Promise<{ hotwords: ImeHotword[] }>
   on(type: 'changed', handler: (event: ImeChangedEvent) => void): () => boolean
+}
+
+export interface ImeLookShadow {
+  readonly color?: string
+  readonly blur?: number
+  readonly y?: number
+}
+
+export interface ImeLook {
+  readonly surface?: string
+  readonly line?: string
+  readonly divider?: string
+  readonly shadow?: ImeLookShadow
+  readonly blur?: number
+  readonly text?: string
+  readonly textMuted?: string
+  readonly textDisabled?: string
+  readonly accent?: string
+  readonly onAccent?: string
+  readonly hover?: string
+  readonly danger?: string
+  readonly gradient?: readonly [string, string]
+  readonly radius?: { readonly panel?: number; readonly item?: number; readonly small?: number }
+  readonly font?: { readonly candidate?: number; readonly body?: number; readonly small?: number }
+  readonly rowHeight?: number
+  readonly buttonHeight?: number
+  readonly space?: number
+  readonly fonts?: { readonly text?: string; readonly digits?: string }
 }
