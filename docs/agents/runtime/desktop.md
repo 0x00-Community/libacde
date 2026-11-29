@@ -44,7 +44,7 @@
 | 桌面服务 | `ctx.import` 只能拿 `services[].modules` 列出的外壳模块, 形状是 SDK `ServiceModuleTypes` (见 `docs/agents/runtime/packages.md`) |
 
 - **外壳模块** (`ShellModule`, 只给桌面一侧): `acde:windows` (所有窗口)、`acde:desktop` (钉面板、窗框主题、桌面事件)、`acde:packages` (重扫包、原生程序)、
-  `acde:session` (锁屏、注销、重启、关机、语言)、`acde:desktops` (列出、换桌面)、`acde:permissions` (回答权限询问)、`acde:setDefault`、`acde:inspect`、`acde:software` (系统的 pacman 包: 列出、刷新、装卸社区商店的包、全量更新, 经 acdes 管家交系统总管执行, 见 acdes `docs/agents/manager/system.md`「软件包」)、`acde:ime` (输入法的个人数据: `state`、`list`、`remove`、`clear`、`setLearning`、`setLayout` (候选框横排或竖排, `state` 和 `imechanged` 带 `layout`)、`export`、`importRime`、`hotwords`、`setHotwords`, 事件 `on('changed')` (`imechanged`); 经管家的 `ime` 模块, 只给桌面和声明了 `ime` 的系统应用, 别的调用方回 403; `export` 由管家直接回导出对象 (`dopame-ime-export` 第 1 版), 帧大时通道自己改走 memfd 再还原, 页面拿到的就是对象; 见 acdes 的 Akira-TL/acdes#50).
+  `acde:session` (锁屏、注销、重启、关机、语言、区域格式)、`acde:desktops` (列出、换桌面)、`acde:permissions` (回答权限询问)、`acde:setDefault`、`acde:inspect`、`acde:software` (系统的 pacman 包: 列出、刷新、装卸社区商店的包、全量更新, 经 acdes 管家交系统总管执行, 见 acdes `docs/agents/manager/system.md`「软件包」)、`acde:ime` (输入法的个人数据: `state`、`list`、`remove`、`clear`、`setLearning`、`setLayout` (候选框横排或竖排, `state` 和 `imechanged` 带 `layout`)、`export`、`importRime`、`hotwords`、`setHotwords`, 事件 `on('changed')` (`imechanged`); 经管家的 `ime` 模块, 只给桌面和声明了 `ime` 的系统应用, 别的调用方回 403; `export` 由管家直接回导出对象 (`dopame-ime-export` 第 1 版), 帧大时通道自己改走 memfd 再还原, 页面拿到的就是对象; 见 acdes 的 Akira-TL/acdes#50).
 - **应用模块** (`AppModules`, 谁都有): `acde:apps` (list / open)、`acde:open`、`acde:window`、`acde:services`、`acde:capabilities`; 要声明的: `acde:launch`、
   `acde:openPath` / `acde:handlers` (`openFiles`) 和各系统能力.
 

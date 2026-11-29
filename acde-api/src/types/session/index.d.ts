@@ -5,8 +5,15 @@ export interface AcdeSession {
   reboot(): Promise<void>
   poweroff(): Promise<void>
   setLanguage(tag: string): Promise<void>
+  formats(): Promise<SessionFormats>
+  setFormats(region: string | null): Promise<void>
   others(): Promise<SessionOther[]>
   switchUser(): Promise<void>
+}
+
+export interface SessionFormats {
+  readonly region: string | null
+  readonly effective: string
 }
 
 export interface SessionOther {
