@@ -4,6 +4,8 @@ export interface AcdeSession {
   logout(): Promise<void>
   reboot(): Promise<void>
   poweroff(): Promise<void>
+  languages(): Promise<string[]>
+  setLanguages(tags: readonly string[]): Promise<void>
   setLanguage(tag: string): Promise<void>
   formats(): Promise<SessionFormats>
   setFormats(region: string | null): Promise<void>
