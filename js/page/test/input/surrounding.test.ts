@@ -82,3 +82,19 @@ test('deleting around an editor caret removes the text through the editor\'s inp
   assert.equal(line(1), 'x', 'the caret in a text node')
   assert.equal(line(0), 'abc', 'nothing else changes')
 })
+
+test('a preedit right after deleting around an editor caret is placed on the caret\'s line, not the editor\'s top', async () => {
+  using web = await page(EDITOR)
+  const editor = web.run(`document.getElementById('ed')`) as Element
+  const fourth = editor.children[3]!
+  const lineId = web.internals.idOf(fourth as never)
+  const dom = { caretRect: () => [0, 0, 0, 0], rect: (id: number) => (id === lineId ? [40, 80, 300, 20] : [40, 10, 300, 400]) }
+  const entry = new TextEntry(web.internals, dom as never)
+  entry.attachIme(InputMethod.of({ textInput: true, setTextInput: () => undefined })!)
+  web.run(`document.getElementById('ed').focus(); getSelection().collapse(document.getElementById('ed').children[3], 1)`)
+  entry.report()
+  entry.deleteSurrounding(6, 0)
+  entry.preedit('you d')
+  const style = String(web.run(`[...document.body.children].find((e) => e.textContent === 'you d')?.getAttribute('style')`))
+  assert.match(style, /left:40px;top:80px;/, `the preedit sits on line 4, where the emptied text node is: ${style}`)
+})

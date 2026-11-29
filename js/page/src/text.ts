@@ -299,7 +299,8 @@ export class TextEntry {
     try {
       const caret = point && id >= 0 ? this.#dom.caretRect(id, point.offset) : null
       if (caret && caret[3]! > 0) return { x: caret[0]!, y: caret[1]!, width: caret[2]!, height: caret[3]! }
-      const box = this.#page.idOf(!point && focus?.node.nodeType === 1 ? focus.node : target)
+      const line = focus && (focus.node.nodeType === 1 ? focus.node : focus.node.parentNode)
+      const box = this.#page.idOf(line ?? target)
       if (box >= 0) {
         const [x = 0, y = 0, , height = 0] = this.#dom.rect(box)
         return { x, y, width: 1, height: Math.min(height, 24) || 20 }
