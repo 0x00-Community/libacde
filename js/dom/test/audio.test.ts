@@ -60,7 +60,8 @@ function fakeAudio() {
     start: record('start'),
     stop: record('stop'),
     release: record('release'),
-    decode(buffer: number, bytes: Uint8Array, rate: number) {
+    decode(buffer: number, data: ArrayBuffer, rate: number) {
+      const bytes = new Uint8Array(data)
       calls.push({ name: 'decode', args: [buffer, bytes.length, rate] })
       if (bytes[0] !== 0x52) return Promise.reject(new Error('unsupported audio'))
       return Promise.resolve({ length: 4800, sampleRate: 48000, numberOfChannels: 2 })
@@ -83,7 +84,8 @@ function fakeAudio() {
     mediaTime: (id: number) => media.get(id) ?? 0,
     closeMedia: record('closeMedia'),
     videoTypes: ['video/mp4'],
-    openVideo(id: number, node: number, bytes: Uint8Array) {
+    openVideo(id: number, node: number, bytes: Uint8Array | string) {
+      if (typeof bytes === 'string') return null
       calls.push({ name: 'openVideo', args: [id, node, bytes.length] })
       if (bytes[0] !== 0x52) return Promise.reject(new Error('unsupported video'))
       media.set(id, 0)
