@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use zbus::blocking::{Connection, Proxy};
 
+use super::time;
+
 pub enum SysCall {
     Info,
     Storage,
@@ -20,10 +22,10 @@ pub fn system_call(call: SysCall) -> Result<Value, String> {
     match call {
         SysCall::Info => Ok(info()),
         SysCall::Storage => Ok(storage()),
-        SysCall::Time => Ok(time()),
-        SysCall::Timezones => timezones(),
-        SysCall::SetTimezone { zone } => set_timezone(&zone),
-        SysCall::SetNtp { on } => timedate()?.call::<_, _, ()>("SetNTP", &(on, false)).map(|()| Value::Null).map_err(said),
+        SysCall::Time => Ok(time::time()),
+        SysCall::Timezones => time::timezones(),
+        SysCall::SetTimezone { zone } => time::set_timezone(&zone),
+        SysCall::SetNtp { on } => time::set_ntp(on),
         SysCall::SetHostname { name } => set_hostname(&name),
         SysCall::User => Ok(user()),
     }
@@ -31,14 +33,14 @@ pub fn system_call(call: SysCall) -> Result<Value, String> {
 
 const SKIP_GIB: u64 = 1 << 30;
 
-fn said(error: zbus::Error) -> String {
+pub(super) fn said(error: zbus::Error) -> String {
     match error {
         zbus::Error::MethodError(_, Some(text), _) => text,
         other => other.to_string(),
     }
 }
 
-fn read(path: impl AsRef<Path>) -> Option<String> {
+pub(super) fn read(path: impl AsRef<Path>) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
@@ -262,48 +264,8 @@ fn storage() -> Value {
     Value::Array(volumes)
 }
 
-fn system_bus() -> Result<Connection, String> {
+pub(super) fn system_bus() -> Result<Connection, String> {
     Connection::system().map_err(said)
-}
-
-fn timedate() -> Result<Proxy<'static>, String> {
-    let bus = system_bus()?;
-    Proxy::new(&bus, "org.freedesktop.timedate1", "/org/freedesktop/timedate1", "org.freedesktop.timedate1").map_err(said)
-}
-
-fn local_zone() -> String {
-    fs::read_link("/etc/localtime")
-        .ok()
-        .and_then(|target| {
-            let target = target.to_string_lossy().into_owned();
-            target.split_once("zoneinfo/").map(|(_, zone)| zone.to_owned())
-        })
-        .or_else(|| read("/etc/timezone"))
-        .unwrap_or_else(|| "UTC".to_owned())
-}
-
-fn time() -> Value {
-    match timedate() {
-        Ok(proxy) => {
-            let zone = proxy.get_property::<String>("Timezone").ok().filter(|z| !z.is_empty()).unwrap_or_else(local_zone);
-            let ntp = proxy.get_property::<bool>("NTP").unwrap_or(false);
-            let can_ntp = proxy.get_property::<bool>("CanNTP").unwrap_or(false);
-            json!({ "timezone": zone, "ntp": ntp, "canSetTime": can_ntp })
-        }
-        Err(_) => json!({ "timezone": local_zone(), "ntp": false, "canSetTime": false }),
-    }
-}
-
-fn timezones() -> Result<Value, String> {
-    let zones: Vec<String> = timedate()?.call("ListTimezones", &()).map_err(said)?;
-    Ok(json!(zones))
-}
-
-fn set_timezone(zone: &str) -> Result<Value, String> {
-    if zone.is_empty() || zone.contains("..") {
-        return Err(crate::runtime::bad_request(format!("not a time zone: {zone}")));
-    }
-    timedate()?.call::<_, _, ()>("SetTimezone", &(zone, false)).map(|()| Value::Null).map_err(said)
 }
 
 fn set_hostname(name: &str) -> Result<Value, String> {
@@ -368,7 +330,7 @@ mod tests {
         println!("{info}");
         assert!(info["cores"].as_u64().unwrap_or(0) > 0);
         assert!(info["memory"].as_u64().unwrap_or(0) > 0);
-        println!("{}", time());
+        println!("{}", time::time());
         println!("{}", user());
     }
 
