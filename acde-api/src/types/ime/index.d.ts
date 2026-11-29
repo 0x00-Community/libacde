@@ -9,9 +9,15 @@ export interface ImeCounts {
 
 export type ImeLayout = 'horizontal' | 'vertical'
 
+export interface ImeInputMethod {
+  readonly kind: 'acdes' | 'fcitx5' | 'none' | 'custom'
+  readonly running: boolean
+}
+
 export interface ImeState {
   readonly paused: boolean
   readonly layout: ImeLayout
+  readonly inputMethod: ImeInputMethod
   readonly counts: ImeCounts
   readonly bytes: number
   readonly importedAt: number | null
@@ -63,10 +69,12 @@ export interface ImeChangedEvent {
   readonly counts: ImeCounts
   readonly paused: boolean
   readonly layout: ImeLayout
+  readonly inputMethod: ImeInputMethod
 }
 
 export interface AcdeIme {
   state(): Promise<ImeState>
+  inputMethod(): Promise<ImeInputMethod>
   list(options: ImeListOptions): Promise<ImeList>
   remove(ids: readonly string[]): Promise<{ removed: number }>
   clear(kinds?: readonly ImeEntryKind[]): Promise<{ removed: number }>
