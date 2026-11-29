@@ -14,6 +14,7 @@ import {
   DelayNode,
   DynamicsCompressorNode,
   GainNode,
+  MediaStreamAudioDestinationNode,
   MediaStreamAudioSourceNode,
   OscillatorNode,
   PeriodicWave,
@@ -210,8 +211,8 @@ export class AudioContext extends BaseAudioContext {
   createMediaStreamSource(mediaStream: MediaStream): MediaStreamAudioSourceNode {
     return new MediaStreamAudioSourceNode(this, { mediaStream })
   }
-  createMediaStreamDestination(): never {
-    throw new DOMException('MediaStreamAudioDestinationNode is not supported', 'NotSupportedError')
+  createMediaStreamDestination(): MediaStreamAudioDestinationNode {
+    return new MediaStreamAudioDestinationNode(this)
   }
 }
 getters(AudioContext.prototype, { sinkId: '' })

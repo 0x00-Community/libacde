@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::host::binding::{Args, Error, ErrorKind, Value};
+use crate::host::capabilities::{self, hardware};
 
 #[cfg(feature = "engine-v8")]
 mod v8;
@@ -84,7 +85,9 @@ pub(crate) struct Grants {
     #[cfg(target_os = "linux")]
     pub(crate) office: Option<crate::runtime::OfficeService>,
     #[cfg(target_os = "linux")]
-    pub(crate) system: bool,
+    pub(crate) system: Option<capabilities::system::Access>,
+    #[cfg(target_os = "linux")]
+    pub(crate) processes: Option<crate::runtime::Processes>,
     #[cfg(target_os = "linux")]
     pub(crate) bluetooth: Option<crate::runtime::Bluetooths>,
     #[cfg(target_os = "linux")]
@@ -94,11 +97,20 @@ pub(crate) struct Grants {
     #[cfg(target_os = "linux")]
     pub(crate) power: Option<crate::runtime::Power>,
     pub(crate) input: Option<Option<Arc<dyn crate::host::Input>>>,
-    #[cfg(target_os = "linux")]
-    pub(crate) display: Option<(Option<Arc<dyn crate::host::Display>>, crate::runtime::Power)>,
+    pub(crate) display: Option<(Option<Arc<dyn crate::host::Display>>, hardware::display::Backlight)>,
 }
 
 impl System {
+    #[cfg(target_os = "linux")]
+    fn backlight(system: &System) -> hardware::display::Backlight {
+        system.power.clone()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn backlight(_: &System) -> hardware::display::Backlight {
+        hardware::display::Backlight
+    }
+
     fn grants(&mut self, wanted: &serde_json::Value) -> Grants {
         let on = |name: &str| wanted.get(name).and_then(serde_json::Value::as_bool) == Some(true);
         let strings = |value: &serde_json::Value| -> Option<Vec<String>> { value.as_array()?.iter().map(|v| v.as_str().map(str::to_owned)).collect() };
@@ -119,7 +131,14 @@ impl System {
         #[cfg(target_os = "linux")]
         let office = on("office");
         #[cfg(target_os = "linux")]
-        let computer = on("system");
+        let computer = on("system").then_some(capabilities::system::Access::Read);
+        #[cfg(target_os = "linux")]
+        let processes = match wanted.get("processes") {
+            Some(serde_json::Value::Bool(true)) => Some(false),
+            Some(grant @ serde_json::Value::Object(_)) => Some(grant.get("signal").and_then(serde_json::Value::as_bool) == Some(true)),
+            _ => None,
+        }
+        .map(crate::runtime::Processes::new);
         #[cfg(target_os = "linux")]
         let bluetooth = on("bluetooth");
         #[cfg(target_os = "linux")]
@@ -129,7 +148,6 @@ impl System {
         #[cfg(target_os = "linux")]
         let power = on("power");
         let input = on("input");
-        #[cfg(target_os = "linux")]
         let display = on("display");
         let system = self;
         let workspace = system.workspace.get_or_insert_with(crate::runtime::Workspace::new);
@@ -153,6 +171,8 @@ impl System {
             #[cfg(target_os = "linux")]
             system: computer,
             #[cfg(target_os = "linux")]
+            processes,
+            #[cfg(target_os = "linux")]
             bluetooth: bluetooth.then(|| system.bluetooth.clone()),
             #[cfg(target_os = "linux")]
             audio: audio.then(|| system.sounds.clone()),
@@ -161,8 +181,7 @@ impl System {
             #[cfg(target_os = "linux")]
             power: power.then(|| system.power.clone()),
             input: input.then(|| crate::host::sys::platform().ok().and_then(|platform| platform.input())),
-            #[cfg(target_os = "linux")]
-            display: display.then(|| (crate::host::sys::platform().ok().and_then(|platform| platform.display()), system.power.clone())),
+            display: display.then(|| (crate::host::sys::platform().ok().and_then(|platform| platform.display()), Self::backlight(system))),
         }
     }
 }
@@ -170,6 +189,10 @@ impl System {
 pub(crate) fn grants_of(init: &serde_json::Value, wanted: &serde_json::Value) -> Grants {
     let mut grants = SYSTEM.with(|s| s.borrow_mut().grants(wanted));
     grants.backend = crate::host::backend::config_of(init);
+    #[cfg(target_os = "linux")]
+    if init["tier"]["system"] == true {
+        grants.system = grants.system.map(|_| capabilities::system::Access::Change);
+    }
     grants
 }
 

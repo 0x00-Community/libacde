@@ -148,6 +148,45 @@ type OwnEvent = WindowEventName | 'accent' | 'wallTone'
 
 type PageLike = { dispatchEvent(event: Event): boolean; Event: typeof Event; document: Document }
 
+type GrabHint = readonly [x: number, y: number, width: number, height: number, edges: number]
+
+class GrabHints {
+  static readonly #MOST = 256
+  #script: GrabHint[] = []
+  #regions: GrabHint[] = []
+  #queued = false
+  readonly #send: (hint: GrabHint) => void
+
+  constructor(send: (hint: GrabHint) => void) {
+    this.#send = send
+  }
+
+  script(hint: GrabHint): void {
+    if (hint[2] <= 0 || hint[3] <= 0) this.#script = []
+    else if (this.#script.length < GrabHints.#MOST) this.#script.push(hint)
+    this.#queue()
+  }
+
+  regions(rects: Float64Array): void {
+    this.#regions = []
+    for (let i = 0; i + 3 < rects.length; i += 4) {
+      const [x, y] = [Math.floor(rects[i]!), Math.floor(rects[i + 1]!)]
+      this.#regions.push([x, y, Math.ceil(rects[i]! + rects[i + 2]!) - x, Math.ceil(rects[i + 1]! + rects[i + 3]!) - y, 0])
+    }
+    this.#queue()
+  }
+
+  #queue(): void {
+    if (this.#queued) return
+    this.#queued = true
+    globalThis.queueMicrotask(() => {
+      this.#queued = false
+      this.#send([0, 0, 0, 0, 0])
+      for (const hint of [...this.#regions, ...this.#script]) this.#send(hint)
+    })
+  }
+}
+
 export class WindowSelf {
   static readonly #EDGES: Record<WindowEdge, number> = { top: 1, bottom: 2, left: 4, right: 8 }
   static readonly #OWN: Record<OwnEvent, true> = {
@@ -170,6 +209,7 @@ export class WindowSelf {
   readonly #rpc: Rpc
   readonly #surface: NativeSurface
   readonly #page: PageLike
+  readonly #hints = new GrabHints((hint) => this.#surface.setGrabHint(...hint))
   #menus: AppMenu[] = []
   readonly #handlers = new Map<OwnEvent, Set<(value?: unknown) => unknown>>()
   #unmount: (() => void) | null = null
@@ -205,6 +245,10 @@ export class WindowSelf {
 
   get hostControls(): boolean {
     return this.#surface.hostControls === true
+  }
+
+  dragRegions(rects: Float64Array): void {
+    this.#hints.regions(rects)
   }
 
   changed(state: string, previous: string): void {
@@ -267,7 +311,7 @@ export class WindowSelf {
     requestMode: (mode: WindowMode) => this.#surface.requestMode(mode),
     requestState: (state: WindowState) => this.#surface.requestState(state),
     setGrabHint: (rect: WindowRect, edges: readonly WindowEdge[] = []) =>
-      this.#surface.setGrabHint(rect.x, rect.y, rect.width, rect.height, edges.reduce((bits, e) => bits | WindowSelf.#EDGES[e], 0)),
+      this.#hints.script([rect.x, rect.y, rect.width, rect.height, edges.reduce((bits, e) => bits | WindowSelf.#EDGES[e], 0)]),
     setBackdrop: (rect: WindowRect | null, effect: BackdropEffect = {}) => {
       const r = rect ?? { x: 0, y: 0, width: 0, height: 0 }
       const k = cornerShape('setBackdrop: shape', effect.shape)
@@ -420,12 +464,16 @@ export class RemoteBridge {
       launch: () => ({ ...Rpc.calls(() => rpc, 'launch', 'start', 'embed', 'close'), list: windows.api.list, on: windows.api.on }),
       session: () => ({
         own: () => init.session?.own === true,
-        ...Rpc.calls(() => rpc, 'session', 'lock', 'logout', 'reboot', 'poweroff', 'setLanguage', 'others', 'switchUser'),
+        ...Rpc.calls(() => rpc, 'session', 'lock', 'logout', 'reboot', 'poweroff', 'setLanguage', 'formats', 'setFormats', 'others', 'switchUser'),
       }),
       desktops: () => Rpc.calls(() => rpc, 'desktops', 'list', 'choose'),
       software: () => ({
         ...Rpc.calls(() => rpc, 'software', 'state', 'refresh', 'install', 'remove', 'update', 'model'),
         on: windows.notices.for('software', ['changed']),
+      }),
+      ime: () => ({
+        ...Rpc.calls(() => rpc, 'ime', 'state', 'list', 'remove', 'clear', 'setLearning', 'setLayout', 'export', 'importRime', 'hotwords', 'setHotwords'),
+        on: windows.notices.for('ime', ['changed']),
       }),
     }
     if (init.lock) {
@@ -433,10 +481,13 @@ export class RemoteBridge {
     } else if (init.kind === 'desktop') {
       const unlend = Rpc.calls(() => rpc, 'apps', 'unlend')
       this.value['apps'] = { ...apps, ...files, ...unlend, on: windows.notices.for('apps', ['changed']) }
-      const events = ['download', 'notification', 'screenshot', 'shortcut', 'edge']
-      this.value['desktop'] = { apps: async () => ({ apps: await apps.list() }), on: windows.notices.for('desktop', events) }
+      const events = ['download', 'notification', 'screenshot', 'shortcut', 'edge', 'gesture', 'windowmenu']
+      const imeLook = Rpc.calls(() => rpc, 'desktop', 'setImeLook')
+      this.value['desktop'] = { apps: async () => ({ apps: await apps.list() }), on: windows.notices.for('desktop', events), ...imeLook }
       this.value['windows'] = { ...globalWindows(), ...Rpc.calls(() => rpc, 'windows', 'setAside', 'setTopmost') }
-      Object.assign(this.value, { packages: tier.packages(), launch: tier.launch(), session: tier.session(), desktops: tier.desktops(), software: tier.software() })
+      Object.assign(this.value, {
+        packages: tier.packages(), launch: tier.launch(), session: tier.session(), desktops: tier.desktops(), software: tier.software(), ime: tier.ime(),
+      })
       Object.assign(this.value, { open: apps.open, permissions: permissions(), ...files })
     } else {
       const caps = init.app?.capabilities ?? {}
@@ -451,6 +502,7 @@ export class RemoteBridge {
       if (shell.has('setDefault')) this.value['setDefault'] = files.setDefault
       if (shell.has('permissions')) this.value['permissions'] = permissions()
       if (shell.has('software')) this.value['software'] = tier.software()
+      if (shell.has('ime')) this.value['ime'] = tier.ime()
       if (shell.has('desktop')) {
         this.value['desktop'] = { apps: async () => ({ apps: await apps.list() }), on: windows.notices.for('desktop', ['download', 'notification', 'edge']) }
       }

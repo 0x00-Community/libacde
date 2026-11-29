@@ -42,7 +42,8 @@ pub use nested::Nesting;
 pub use net::{Load, Loader};
 pub(crate) use net::{resource_file, system_file};
 pub use surface::{
-    ClipboardEntry, ClipboardReadReply, ClipboardTypesReply, DragImage, IME_FLOAT_PANEL, ImeFloat, SurfaceCommand, WindowLook, WindowMaterial, WindowShadow,
+    ClipboardEntry, ClipboardReadReply, ClipboardTypesReply, DragImage, SurfaceCommand, TextInput, WindowFrame, WindowLook, WindowMaterial,
+    WindowShadow,
 };
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -180,12 +181,19 @@ pub(crate) struct Shown {
     size: (u32, u32),
     scale: u64,
     commit: u64,
+    animating: bool,
     panels: Vec<(u32, (u32, u32))>,
 }
 
 impl Frame {
     pub(crate) fn shown(&self) -> Shown {
-        Shown { size: self.size, scale: self.scale.to_bits(), commit: self.commit, panels: self.panels.iter().map(|p| (p.id, p.size)).collect() }
+        Shown {
+            size: self.size,
+            scale: self.scale.to_bits(),
+            commit: self.commit,
+            animating: self.animating,
+            panels: self.panels.iter().map(|p| (p.id, p.size)).collect(),
+        }
     }
 
     fn still(&self) -> bool {

@@ -5,6 +5,17 @@ export const canvasRealm = {
   limits: (): ArrayLike<number> => dom.canvasLimits(),
 }
 
+const versions = new WeakMap<object, number>()
+
+export const canvasVersions = {
+  bump(canvas: object): void {
+    versions.set(canvas, (versions.get(canvas) ?? 0) + 1)
+  },
+  of(canvas: object): number {
+    return versions.get(canvas) ?? 0
+  },
+}
+
 export const canvasSources = {
   present(_canvas: CanvasElement): void {},
   resolve(image: unknown): unknown {

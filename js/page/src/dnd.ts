@@ -9,17 +9,31 @@ export type DragInput =
   | { type: 'dnddrop'; target: number | null; x: number; y: number; data: Readonly<Record<string, string>>; files?: readonly string[] }
   | { type: 'dndleave' }
 
+export type DropEffect = DataTransfer['dropEffect']
+
 export class DragDrop {
   readonly #window: PageWindow
   readonly #page: WebInternals
   #mime: readonly string[] = []
   #target: Element | null = null
   #taken = false
+  #effect: DropEffect = 'none'
+  #landed: DropEffect | null = null
   handOver: HandOver | null = null
 
   constructor(page: WebInternals) {
     this.#window = page.window as unknown as PageWindow
     this.#page = page
+  }
+
+  ownDragStarted(): void {
+    this.#landed = null
+  }
+
+  landed(): DropEffect | null {
+    const landed = this.#landed
+    this.#landed = null
+    return landed
   }
 
   handle(event: DragInput): void {
@@ -62,7 +76,9 @@ export class DragDrop {
   }
 
   #over(target: Element, x: number, y: number): void {
-    this.#taken = DragDrop.over(this.#window, this.#target, target, x, y, this.#transfer(null))
+    const transfer = this.#transfer(null)
+    this.#taken = DragDrop.over(this.#window, this.#target, target, x, y, transfer)
+    this.#effect = transfer.dropEffect === 'none' ? 'copy' : transfer.dropEffect
     this.#target = target
   }
 
@@ -74,17 +90,26 @@ export class DragDrop {
   #reset(): void {
     this.#target = null
     this.#taken = false
+    this.#effect = 'none'
     this.#mime = []
   }
 
   #drop(target: Element, x: number, y: number, data: Readonly<Record<string, string>>, files: readonly string[]): void {
-    const [taken, mime] = [this.#taken, this.#mime]
+    const [taken, mime, effect] = [this.#taken, this.#mime, this.#effect]
     if (!taken && target.isConnected) DragDrop.fire(this.#window, target, 'dragleave', x, y, this.#transfer(null))
     this.#reset()
+    this.#landed = taken ? effect : 'none'
     if (!taken) return
-    if (!files.length || !this.handOver) return void DragDrop.fire(this.#window, target, 'drop', x, y, this.#transfer(data, [], mime))
+    const dropOn = (transfer: DataTransfer): DropEffect => {
+      transfer.dropEffect = effect
+      return DragDrop.fire(this.#window, target, 'drop', x, y, transfer) ? 'none' : transfer.dropEffect
+    }
+    if (!files.length || !this.handOver) {
+      this.#landed = dropOn(this.#transfer(data, [], mime))
+      return
+    }
     const { 'text/uri-list': uris, 'text/plain': _plain, ...rest } = data
-    void this.handOver.dropped(uris ?? null).then((dropped) => DragDrop.fire(this.#window, target, 'drop', x, y, this.#transfer(rest, dropped, mime)))
+    void this.handOver.dropped(uris ?? null).then((dropped) => dropOn(this.#transfer(rest, dropped, mime)))
   }
 
 }
@@ -207,12 +232,12 @@ export class DragSource {
     return true
   }
 
-  end(dropped: boolean): void {
+  end(dropped: boolean, landed: DropEffect | null): void {
     this.#pressed = null
     const drag = this.#drag
     if (!drag) return
     if (drag.target?.isConnected) DragDrop.fire(this.#window, drag.target, 'dragleave', 0, 0, drag.transfer)
-    drag.transfer.dropEffect = dropped ? 'copy' : 'none'
+    drag.transfer.dropEffect = dropped ? (landed ?? 'copy') : 'none'
     DragDrop.fire(this.#window, drag.source, 'dragend', 0, 0, drag.transfer)
     this.#drag = null
   }

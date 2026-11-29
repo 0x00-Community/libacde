@@ -1,6 +1,6 @@
 export type IconName = string
 
-export type ShellModule = 'windows' | 'packages' | 'session' | 'desktops' | 'inspect' | 'desktop' | 'setDefault' | 'permissions' | 'voice' | 'software'
+export type ShellModule = 'windows' | 'packages' | 'session' | 'desktops' | 'inspect' | 'desktop' | 'setDefault' | 'permissions' | 'voice' | 'software' | 'ime'
 
 export interface IconsChangedEvent {
   readonly theme: string

@@ -17,6 +17,7 @@ export interface GuestRow {
   readonly confirm: boolean
   readonly stage?: boolean
   readonly topmost?: boolean
+  readonly page?: boolean
 }
 
 export type GuestRole = 'app' | 'desktop' | 'lock' | 'confirm'
@@ -145,10 +146,15 @@ export class GuestWindows {
       shell,
       web: (id) => (this.placed && !own(id) ? null : base.web(to(id))),
       record: (id) => {
-        if (!this.placed || own(id)) return base.record(to(id))
+        if (!this.placed) return base.record(id)
         const row = this.row(id)
-        return row && !row.desktop ? { kind: 'native', app: row.app_id, title: row.title } : null
+        if (own(id)) {
+          const record = base.record(local())
+          return record && row?.title ? { ...record, title: row.title } : record
+        }
+        return row && !row.desktop ? { kind: row.page ? 'web' : 'native', app: row.app_id, title: row.title } : null
       },
+      elsewhere: (id) => this.placed && !own(id) && (id === 0 || this.row(id)?.page === true),
       panel: (id) => base.panel(to(id)),
       close,
       hide: (id, hidden) => {
@@ -183,6 +189,7 @@ export class GuestWindows {
       lock: given.lock === true,
       confirm: given.confirm === true,
       stage: given.stage === true,
+      page: given.page === true,
     }
   }
 }

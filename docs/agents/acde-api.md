@@ -5,12 +5,12 @@
 `@acde/api` 是运行时删掉的 `web/` 的替代品 (群里结论): 学 workerd, npm 包是薄壳, **只有类型声明, 没有 JS 逻辑** (plugin-api 副本例外, 见下「plugin-api 副本」).
 它描述运行时给应用的东西: `acde:*` 模块 (运行时注入页面, 包里只是 `declare module`)、包清单、`acde.config.jsonc`、服务、能力、页面对象和事件的类型.
 来源是删除前的 `web/packages/acde-api` (acdert `91e7dd1e` 的父提交, 本仓库的历史), 只取纯类型声明. 它和清单规则 `manifest/` 原在 acdev 的
-`npm/` 里, 2026-11-18 随运行时库一起拆进本仓库: 运行时编译时要读它们, acdes 不该为此检出 acdev.
+`npm/` 里, 随运行时库一起拆进本仓库: 运行时编译时要读它们, acdes 不该为此检出 acdev.
 
 ## 怎么引用
 
 - 仓内: `js/tsconfig.json` 的 paths 把 `@acde/api` 指到 `acde-api/src/index.d.ts`; `manifest/` 用相对路径 `import type`.
-- acdev 的命令行 (并排检出): `"@acde/api": "file:../../libacde/acde-api"` (acdev 的 `npm/package.json`), 用 `import type { … } from '@acde/api'`.
+- acdev-next 的命令行 (子模块): `"@acde/api": "file:../vendor/libacde-next/acde-api"` (acdev-next 的 `npm/package.json`), 用 `import type { … } from '@acde/api'`.
 - 别的仓库或工程在本机: `"@acde/api": "file:<libacde 检出>/acde-api"`.
 - 入口 (`package.json` 的 `exports`, 只有 `types` 条件, 没有 `default`): `.` (全部类型和全部 `acde:*` 模块)、`./app` (应用能导入的模块)、
   `./shell` (桌面和它自己的应用另外能导入的外壳模块). 页面里用 `/// <reference types="@acde/api/app" />` 拿到 `acde:*` 模块的类型.
@@ -26,16 +26,16 @@
   `ActionHandler`、`AcdeActions`、`ActionTarget` 仍在本仓库.
 - 副本只读, 放在 `acde-api/` 里 (`package.json` 的 `files` 含 `vendor`), acdev 拷 acde-api 时一并带走. 只放类型和校验用得到的源码: 从 `src/tools.ts`
   出发顺着相对 import 取到的文件 (现在 4 个), 不带测试、例子和一致性用例. 这几个是 `.ts` 源码, 本包因此不再是纯 `.d.ts`, 但仍只供 `import type` 和清单规则用.
-- `acde-api/vendor/plugin-api/SYNCED.json` 记源提交. 更新: 在 plugin-api 检出里提交好 (没有未提交改动), 然后 `bun scripts/sdk/plugin-api.ts sync`
+- `acde-api/vendor/plugin-api/SYNCED.json` 记源提交. 更新: 在 plugin-api 检出里提交好 (没有未提交改动), 然后 `bun scripts/plugin-api.ts sync`
   (源目录取 `PLUGIN_API_DIR`, 默认仓库旁边的 `../plugin-api`), 跑类型检查和 page、launcher 的单测后连同 `SYNCED.json` 一起提交.
-  `bun scripts/sdk/plugin-api.ts check` 核对副本和记下的提交一致 (源目录不在就跳过); 不一致说明有人直接改了副本: 改 plugin-api, 再 sync. 只复制 git 跟踪的文件,
+  `bun scripts/plugin-api.ts check` 核对副本和记下的提交一致 (源目录不在就跳过); 不一致说明有人直接改了副本: 改 plugin-api, 再 sync. 只复制 git 跟踪的文件,
   跳过 `AGENTS.md` 和 `.gitignore`.
 
 ## 版本与兼容
 
 - 版本号跟 `acde-api/package.json` 的 `version`; 小版本 (含补丁) 只增不删: 新增类型、方法、事件、字段可以, 不删、不改名、不收窄已有的.
 - 要替换的接口先标过时并保留可用: 运行时照旧实现, 旧事件照旧发出 (可以由新事件推出来). 标法两处都要:
-  - 声明文件里, 在它上方写一行 `/** @deprecated 改用 <替代者> */`, 让编辑器划线. 这是代码不写注释的唯一例外 (用户定), 只限 `acde-api/` 的 `.d.ts`,
+  - 声明文件里, 在它上方写一行 `/** @deprecated 改用 <替代者> */`, 让编辑器划线. 这是代码不写注释的唯一例外, 只限 `acde-api/` 的 `.d.ts`,
     只写这一行;
   - 登记在下面的「已过时」清单: 替代者、从哪个版本起过时.
 - 升大版本时统一清理已标过时的接口, 清理清单写进发版说明.
@@ -45,7 +45,7 @@
 
 | 接口 | 替代者 | 起于 |
 | --- | --- | --- |
-| `ServiceContext.backendToken()`、`onBackendToken()` | `ServiceContext.backend` 的 `connect()`、`up`、`onChange()` (连接由管家代办, 不再交令牌) | 下一个小版本 (系统代办连接 R3, 用户定) |
+| `ServiceContext.backendToken()`、`onBackendToken()` | `ServiceContext.backend` 的 `connect()`、`up`、`onChange()` (连接由管家代办, 不再交令牌) | 下一个小版本 (系统代办连接 R3) |
 | `acde:windows` 事件 `open`、`title`、`state`、`activate`、`parent`、`desk`、`geometry` | `window` (每个窗口一批变化后的完整快照, `first` 表示新窗口, `changed` 列出变了的字段, `previous` 是上一个状态) | 0.1.0 之后的下一个小版本 (repo-split 04) |
 
 运行时照旧发这 7 个事件: page 一层收到 `window` 快照后按 `first` / `changed` 推出来再发. `backendToken()` 运行时保留, 但永远回 null, `onBackendToken()` 永不回调.
@@ -55,36 +55,35 @@
 ## 结构
 
 `src/index.d.ts`、`src/app.d.ts`、`src/shell.d.ts` (入口); `src/modules/` (`declare module 'acde:…'`); `src/types/` (清单、配置、服务、能力、
-页面、事件、权限、软件包 (`software.d.ts`, `acde:software`)、office; `acde:inspect` 的类型 (`InspectNode`、`InspectWindow`、`InspectAction` 等) 在子目录 `types/inspect/` (2026-11-23 从 `page.d.ts` 原样搬出, 为行数门禁; `page.d.ts` 照旧转出, 引用路径不变); 窗口外观 `WindowLook` 在子目录 `types/window-look/` (它用模块扩充给 `AcdeDesktop` 加 `setWindowLook`, `page.d.ts` 不动)). 删除前是由 JS 常量推出来的两组类型, 现在直接写成字面量联合: `types/names.d.ts` (`IconName`、`ShellModule`,
-原来是 `validate.ts` 里 `SHELL_MODULES` 的元素类型; `IconName` 是任意 freedesktop 图标名的 `string`, 旧的 Dopame 私有名表 `ICON_NAMES`、`LegacyIconName` 2026-11-23 删掉, 过渡只留 `legacy-icons.json`)、`types/places.d.ts` (`SharedPlace`、`PlaceCapability`, 原来出自
-`runtime/places.js` 的 `SHARED_PLACES`); `types/modules.d.ts` 的 `AcdeModules` 原在 `runtime/load.d.ts`.
+页面、事件、权限、软件包 (`software.d.ts`, `acde:software`)、输入法个人数据 (`types/ime/`, `acde:ime`)、office; `acde:inspect` 的类型 (`InspectNode`、`InspectWindow`、`InspectAction` 等) 在子目录 `types/inspect/` (`page.d.ts` 转出它们, 引用路径和放在 `page.d.ts` 里时一样); 窗口外观 `WindowLook` 在子目录 `types/window-look/` (它用模块扩充给 `AcdeDesktop` 加 `setWindowLook`, `page.d.ts` 不动)). 两组类型直接写成字面量联合: `types/names.d.ts` (`IconName`、`ShellModule`;
+`IconName` 是任意 freedesktop 图标名的 `string`, 旧的 Dopame 私有名只在过渡用的 `legacy-icons.json` 里)、`types/places.d.ts` (`SharedPlace`、`PlaceCapability`);
+`types/modules.d.ts` 的 `AcdeModules`.
 
 ## 没有进这个包的 (不是纯类型声明)
 
-命令行要用的那部分搬进了命令行自己的源码 (用户定): Vite 插件在 acdev 的 `npm/src/vite-plugin.ts`; 清单校验原在 acdev 的
-`npm/src/manifest/`, 运行时 (`js/page`) 也用它, 2026-11-18 拆仓时搬到本仓库的 `manifest/`, acdev 的 `npm/src/manifest/` 只剩转出它的薄壳.
+命令行要用的那部分在命令行自己的源码里: Vite 插件在 acdev-next 的 `npm/src/vite-plugin.ts`. 清单校验运行时 (`js/page`) 也用, 在本仓库的
+`manifest/`, acdev-next 的 `npm/src/manifest/` 只是转出它的薄壳. 删掉的旧 SDK 文件各自的去向:
 
-| 原文件 | 原来做什么 | 现在 |
+| 旧文件 | 做什么 | 去向 |
 | --- | --- | --- |
 | `src/runtime/load.js` (`load()`, 及各入口里 `load` 的声明) | 可选的 `acde:*` 模块: `import('acde:<name>')` 的默认导出, 拿不到时是 null | 没有: 应用直接写 `import('acde:<name>')`, 拿不到时 reject; `acdev check` 只拦可选模块的静态导入 |
 | `src/runtime/level.js` (`API_LEVEL`) | 契约级别 (值 1); 运行时编译时读它, Broker 和 `acdev check/build/dev/doctor` 也用 | 值移到本包的 `api-level` (只写一个数字的纯数据, 随包发布); `src/host/mod.rs` 编译时 `include_str!` 读, `manifest/level.ts` 读同一文件 |
 | `src/runtime/places.js` (`SHARED_PLACES`) | 共享位置的列表 (类型留下了) | `manifest/places.ts` |
 | `src/runtime/platforms.js` (`PLATFORM_SUPPORT`、`RUNNING_MODES`、`platformSupport()`) | 各平台、各跑法下有哪些模块 | `manifest/platforms.ts` |
-| `src/vite.js` (`@acde/api/vite`) | Vite 插件: 构建时把 `acde:*` 留作外部模块, dev 时换成会 reject 的替身 | acdev 的 `npm/src/vite-plugin.ts` (`acdev build` 用) |
+| `src/vite.js` (`@acde/api/vite`) | Vite 插件: 构建时把 `acde:*` 留作外部模块, dev 时换成会 reject 的替身 | acdev-next 的 `npm/src/vite-plugin.ts` (`acdev build` 用) |
 | `src/validate.ts` (`@acde/api/manifest`) | 清单校验 (`Manifest`、`LEGACY_ICONS` (过渡用, 读 `legacy-icons.json`)、`SHELL_MODULES`、`APP_MODULES`、能力列表、导入规则), Broker 和 `acdev check/build` 共用 | `manifest/index.ts` |
 | `src/frame.ts` (`FrameThemes`) | 窗框主题的颜色、样式解析成传给原生的格式 | 没有 (运行时一侧的逻辑) |
 | `src/index.js` | 上面那些值的再导出 | 没有 |
 | `scripts/build.mjs` | esbuild 打 `dist/` 并检查产物 | 没有 |
-| `config.schema.json` | `acde.config.jsonc` 的 JSON Schema (编辑器补全) | acdev 的 `npm/templates/config.schema.json`, `acdev new` 拷进工程成 `acde.config.schema.json`, 模板的 `$schema` 指向它 |
+| `config.schema.json` | `acde.config.jsonc` 的 JSON Schema (编辑器补全) | acdev-next 的 `npm/templates/config.schema.json`, `acdev new` 拷进工程成 `acde.config.schema.json`, 模板的 `$schema` 指向它 |
 | `test/` | 上面逻辑的测试 | 没有 |
 
 `acde-dom` (DOM, 改用 blitz, 属系统侧) 和 `acde-host` (窗口表与策略归 acompositor; 应用登记、权限、服务宿主、应用互相打开归 acdes)
 是实现, 不搬.
 
-## 现在因此不通的
+## 发版
 
-- 发版: acdev 的 `npm/scripts/dist.ts` 要求 `--api` 是带 `src/index.js` 的构建产物, 和只有声明的包对不上. 这个包暂不发 npm, 按路径引用
-  (用户定).
+- 这个包不单独发 npm: 工程按路径引用它, acdev-next 的 `npm/scripts/dist.ts` (`--api`) 把它的声明打进命令行的发布包.
 
 ## 成员说明 (原声明里的注释)
 
@@ -118,11 +117,11 @@
 - `AcdeWindow.on('suspend' | 'resume')` (J3): 系统挂起、恢复这扇窗口的应用时发; 收到 `suspend` 后页面的计时器和动画帧被节流, 清单
   `lifecycle.suspendable: true` 的应用会被冻结 (这之后不再跑任何代码, 所以要存的东西在处理函数里同步存好). 清单的 `lifecycle: {suspendable?, endsAnytime?}`
   (缺省都为 false) 见 `docs/agents/runtime/webs.md`「挂起与恢复」; `endsAnytime` 告诉系统这个应用可以不经询问直接结束.
-- `AcdeWindow.on('beforeclose')`: 原来是一个签名 `() => boolean | void | Promise<boolean | void>`, 拆成返回 `boolean` 和返回 `void` 的两个重载, 能传的函数不变.
+- `AcdeWindow.on('beforeclose')`: 两个重载, 处理函数返回 `boolean` (或它的 Promise) 或 `void`; 等同于签名 `() => boolean | void | Promise<boolean | void>`.
 
 ## 系统模块的错误与事件
 
-- **统一错误** (`AcdeError`, `AcdeErrorCode`): `acde:network`、`acde:system`、`acde:bluetooth`、`acde:audio`、`acde:devices`、`acde:power`、`acde:input`、
+- **统一错误** (`AcdeError`, `AcdeErrorCode`): `acde:network`、`acde:system`、`acde:processes`、`acde:bluetooth`、`acde:audio`、`acde:devices`、`acde:power`、`acde:input`、
   `acde:display` 的方法失败时 (同步抛出或 Promise 拒绝) 都是 `name === 'AcdeError'` 的 `Error`, 带 `status`、`code`、`module`, 原错误放在 `cause`;
   原错误自己的代码 (如 napi 一侧 `network_failed`) 放在可选的 `reason`. 这个包只有类型, 判别用 `error.name === 'AcdeError'`.
   页面胶水 `js/page/src/sysmodules.ts` 的 `checkedModule` 统一换: 原错误的消息是 `{"code", "message"}` 的 JSON (runtime `failure()` 和 `bad_request()`
@@ -138,7 +137,25 @@
   `service_not_running` / 503. 别的模块解析错误照旧是 `TypeError`.
 - **`acde:network` 的 `on('changed', handler)`**: 返回取消函数, 和别的系统模块一样; `watch(callback)` 保留作兼容写法.
 - **`acde:power` 的事件载荷**: `PowerPromptEvent` (`prompt`)、`PowerCriticalEvent` (`critical`, `action` 和 `seconds`) 具名导出.
-- **`acde:system` 的 `on('changed', handler)`**: 载荷 `SystemChange {storage, hostname, timezone, ntp}`, 每次是完整的一份. 有订阅者时页面胶水
-  (`SystemWatch`) 每 30 秒一起读 `storage()`、`info().hostname`、`time()` 的 `timezone` 与 `ntp` (只比较这几项, 运行时间之类会变的字段不算),
-  任一和上一次不同才发; 本页面 `setHostname` / `setTimezone` / `setNtp` 成功后立刻再查一次, 不等 30 秒. 最后一个订阅者取消就停,
+- **`acde:processes`** (类型在 `types/processes/index.d.ts`, 实现见 `docs/agents/runtime/architecture.md`): 方法失败同样是 `AcdeError`.
+  - `sample()`: `at` 是取样时刻 (毫秒), `interval` 是距同一页面上一次 `sample()` 的毫秒数, 第一次是 0, 这时所有速率都是 0.
+    `ProcessEntry.cpu` 是占一个核的百分比 (同 top, 多线程可超过 100); `cpuTime` 是累计 CPU 秒数; `memory` 是常驻内存 (RSS) 字节; `started` 是启动时刻 (毫秒);
+    `read` / `written` 是每秒读写磁盘的字节 (`/proc/<pid>/io`), 读不到 (别的用户的进程) 时是 null; `own` 是和页面同一个用户; `name` 是 comm, 被截断时换成 argv[0] 的文件名;
+    `command` 是用空格连起来的命令行 (最多 1024 个字符, 内核线程为空). `CpuLoad.usage` / `user` / `system` / `cores` 是整机或每个核的 0 到 100, `load` 是 1 / 5 / 15 分钟的平均负载.
+    `MemoryLoad.used` 是总量减可用 (`MemAvailable`), `cached` 是 Cached + Buffers + SReclaimable, `pressure` 是 PSI 内存 `some avg10` 的百分比, 内核没有 PSI 时是 null.
+    `DiskLoad` 只算 `/sys/block` 下有 `device` 的整块盘 (不算分区、loop、zram), 单位是每秒字节和每秒次数. `network` 每块网卡一项 (不含 `lo`), 没有按进程的网络数据.
+    `power` 是第一块电池的功率 (瓦, `power_now` 或电流乘电压) 和电量, 没有电池时是 null.
+  - `details(pid)`: `command` 是 argv 数组; `executable`、`cwd` 读不到时是 null; `files` 是打开的文件 (`/proc/<pid>/fd` 的指向, 最多 200 个, 余下的个数在 `moreFiles`),
+    读不到 (别的用户的进程) 时是 null. 进程不在了是 `failed`.
+  - `signal(pid, signal)`: 没有 `{"signal": true}` 或不是自己用户的进程是 `forbidden`, pid 不是正整数、`signal` 不是 `terminate` / `kill` 是 `bad_request`, 进程不在了是 `failed`.
+- **`acde:system` 的 `on('changed', handler)`**: 载荷 `SystemChange {storage, hostname, timezone, ntp, synchronized, lastSync}`, 每次是完整的一份. 有订阅者时页面胶水
+  (`SystemWatch`) 每 30 秒一起读 `storage()`、`info().hostname`、`time()` 的 `timezone`、`ntp`、`synchronized`、`lastSync` (只比较这几项, 运行时间之类会变的字段不算),
+  任一和上一次不同才发; 本页面 `setHostname` / `setTimezone` / `setNtp` / `setTime` / `syncNow` 成功后立刻再查一次, 不等 30 秒. 最后一个订阅者取消就停,
   推送频率不会高过这个.
+- **`acde:system` 的时间** (`machine/time.rs`): `time()` 回 `SystemTime {timezone, ntp, canSetTime, canNtp, synchronized, lastSync, server}`. `canSetTime` 是 timedated 可达,
+  `canNtp` 是 timedated 的 `CanNTP`, `synchronized` 是 `NTPSynchronized`; `lastSync` 是 timesync1 `NTPMessage` 的目标时间戳 (毫秒, spike 的不算), `server` 是 timesync1 `ServerName`,
+  timesyncd 刚起、还没收到应答时两者是 null. `setTime(epochMs)` 调 timedated `SetTime`, 自动设置时间开着时回 `bad_request`. `syncNow()` 经 systemd1 `RestartUnit("systemd-timesyncd.service", "replace")`
+  让 timesyncd 立刻再查一次 (要 polkit 放行这一个单元的 restart, 规则在系统镜像里), 自动设置时间关着时回 `bad_request`.
+- **`acde:system` 的写方法** (`setTimezone`、`setNtp`、`setTime`、`syncNow`、`setHostname`) 只给系统应用和桌面 (欢迎消息 `tier.system`): src/host `capabilities/system.rs` 按
+  进程起来时的 `tier.system` 定 `Access`, 不是系统应用时写方法回 `forbidden`; 页面胶水只在原生对象的 `changes` 为真时挂这几个方法, 第三方应用的 `acde:system` 上没有它们.
+  最后一道仍是 polkit, 它只按用户判断.

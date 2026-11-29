@@ -3,7 +3,9 @@ import type { AcdeIcons } from './names'
 import type { AcdeOffice } from './office'
 import type { AcdePermissions } from './permissions'
 import type { SharedPlace } from './places'
+import type { AcdeIme, ImeLook } from './ime'
 import type { AcdeSoftware } from './software'
+import type { AcdeProcesses } from './processes'
 import type { AcdeTerminals } from './terminal/index'
 import type { AcdeLock } from './lock/index'
 import type { AcdeSession } from './session/index'
@@ -14,6 +16,8 @@ export type * from './events'
 export type * from './office'
 export type * from './permissions'
 export type * from './software'
+export type * from './ime'
+export type * from './processes'
 export type * from './terminal/index'
 export type * from './lock/index'
 export type * from './session/index'
@@ -227,6 +231,7 @@ export interface AcdeWindows extends WindowsEvents {
   showDesk?(desk: number): Promise<void>
   moveToDesk?(window: number, desk: number): Promise<void>
   setWallpaper?(wallpaper: DisplayWallpaper): Promise<void>
+  screenshot?(options: ScreenshotOptions & { readonly data: true }): Promise<ScreenshotData>
   screenshot?(options?: ScreenshotOptions): Promise<Screenshot>
 }
 
@@ -235,10 +240,19 @@ export interface ScreenshotOptions {
   readonly window?: number
   readonly cursor?: boolean
   readonly path?: string
+  readonly max?: number
+  readonly data?: boolean
 }
 
 export interface Screenshot {
   readonly path: string
+  readonly width: number
+  readonly height: number
+}
+
+export interface ScreenshotData {
+  readonly data: Uint8Array
+  readonly contentType: 'image/png'
   readonly width: number
   readonly height: number
 }
@@ -469,6 +483,7 @@ export interface AcdeWindow {
   requestAttention(): Promise<void>
   requestState(state: WindowState): void
   requestMode(mode: WindowMode): void
+  /** @deprecated 改用 CSS app-region */
   setGrabHint(rect: WindowRect, edges?: readonly WindowEdge[]): void
   setBackdrop(
     rect: WindowRect | null,
@@ -560,7 +575,7 @@ export interface PinOptions {
   readonly kind?: PanelKind
 }
 
-export type PanelKind = 'dock' | 'floating' | 'notice' | 'confirm'
+export type PanelKind = 'dock' | 'floating' | 'notice' | 'confirm' | 'menubar'
 
 export interface PinnedPanel {
   update(): void
@@ -594,6 +609,7 @@ export interface AcdeDesktop {
   pin?(element: Element, options?: PinOptions): PinnedPanel
   setDoubleClick?(action: DoubleClickAction): void
   setFrameTheme?(theme: FrameTheme | null): void
+  setImeLook?(look: ImeLook | null): Promise<void>
   requestGrab?(kind: 'pointer' | 'keyboard'): void
   releaseGrab?(kind: 'pointer' | 'keyboard'): void
   on<K extends keyof DesktopEventMap>(type: K, handler: (event: DesktopEventMap[K]) => void): () => boolean
@@ -609,6 +625,7 @@ export interface ShellModuleTypes {
   readonly setDefault: AcdeOpenFiles['setDefault']
   readonly permissions: AcdePermissions
   readonly software: AcdeSoftware
+  readonly ime: AcdeIme
 }
 
 export interface ServiceModuleTypes {
@@ -623,14 +640,42 @@ export interface ServiceModuleTypes {
   readonly software: Omit<AcdeSoftware, 'on'>
 }
 
+export type VoiceBackend = 'auto' | 'local' | 'doubao'
+
+export type VoiceRecognizer = 'local' | 'doubao'
+
+export type VoiceFailure = 'service-missing' | 'model-missing' | 'model-broken' | 'runtime-failed' | 'bad-request'
+
 export type VoiceEvent =
+  | { readonly type: 'level'; readonly value: number }
   | { readonly type: 'partial'; readonly text: string }
   | { readonly type: 'final'; readonly text: string }
-  | { readonly type: 'error'; readonly message: string }
+  | {
+      readonly type: 'backend'
+      readonly backend: VoiceRecognizer
+      readonly model?: string
+      readonly fallback?: { readonly from: 'local'; readonly reason?: VoiceFailure; readonly message: string }
+    }
+  | {
+      readonly type: 'error'
+      readonly message: string
+      readonly reason?: VoiceFailure
+      readonly failures?: readonly { readonly backend: VoiceRecognizer; readonly reason?: VoiceFailure; readonly message: string }[]
+    }
+
+export interface VoiceOptions {
+  readonly backend?: VoiceBackend
+  readonly hotwords?: readonly string[]
+}
+
+export type VoiceCheck =
+  | { readonly available: true; readonly model: string }
+  | { readonly available: false; readonly reason: VoiceFailure | null; readonly message: string }
 
 export interface AcdeVoice {
-  listen(onEvent: (event: VoiceEvent) => void): number
+  listen(onEvent: (event: VoiceEvent) => void, options?: VoiceOptions): number
   stop(id: number): boolean
+  check(): Promise<VoiceCheck>
 }
 
 export interface SystemInfo {
@@ -657,6 +702,10 @@ export interface SystemTime {
   readonly timezone: string
   readonly ntp: boolean
   readonly canSetTime: boolean
+  readonly canNtp: boolean
+  readonly synchronized: boolean
+  readonly lastSync: number | null
+  readonly server: string | null
 }
 
 export interface SystemUser {
@@ -672,6 +721,8 @@ export interface AcdeSystem {
   timezones(): Promise<string[]>
   setTimezone(zone: string): Promise<void>
   setNtp(on: boolean): Promise<void>
+  setTime(epochMs: number): Promise<void>
+  syncNow(): Promise<void>
   setHostname(name: string): Promise<void>
   user(): Promise<SystemUser>
   on(type: 'changed', handler: (change: SystemChange) => void): () => boolean
@@ -682,6 +733,8 @@ export interface SystemChange {
   readonly hostname: string
   readonly timezone: string
   readonly ntp: boolean
+  readonly synchronized: boolean
+  readonly lastSync: number | null
 }
 
 export type AcdeErrorCode = 'bad_request' | 'forbidden' | 'unsupported' | 'service_not_running' | 'failed'
@@ -700,6 +753,7 @@ export interface AcdePage {
   readonly terminal?: AcdeTerminals
   readonly network?: AcdeNetwork
   readonly system?: AcdeSystem
+  readonly processes?: AcdeProcesses
   readonly bluetooth?: AcdeBluetooth
   readonly audio?: AcdeAudio
   readonly devices?: AcdeDevices
@@ -722,6 +776,7 @@ export interface AcdePage {
   readonly setDefault?: AcdeOpenFiles['setDefault']
   readonly permissions?: AcdePermissions
   readonly software?: AcdeSoftware
+  readonly ime?: AcdeIme
   readonly window?: AcdeWindow
   readonly services?: AcdeServices
   readonly capabilities?: import('./capabilities').AcdeCapabilities

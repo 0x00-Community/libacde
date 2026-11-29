@@ -1,6 +1,6 @@
 import type { NativeAccessibility } from './contract'
 import type { DragIcon, DragInput } from './dnd'
-import type { ImeEvent, NativeIme } from './ime'
+import type { TextInputArgs } from './ime'
 
 export interface Modifiers {
   readonly shift?: boolean
@@ -32,8 +32,9 @@ export type ShellEvent =
   | { type: 'pointermove' | 'pointerdown' | 'pointerup'; target?: number | null; x: number; y: number; button?: number; movement?: readonly [number, number]; modifiers?: Modifiers; time?: number; samples?: readonly PointerSample[]; pen?: PenState }
   | { type: 'pointerleave'; modifiers?: Modifiers }
   | { type: 'wheel'; target: number | null; x: number; y: number; deltaX: number; deltaY: number; modifiers?: Modifiers }
-  | { type: 'keydown' | 'keyup'; key: string; code: string; keycode?: number; repeat?: boolean; modifiers?: Modifiers; fromIme?: boolean }
+  | { type: 'keydown' | 'keyup'; key: string; code: string; keycode?: number; repeat?: boolean; modifiers?: Modifiers }
   | { type: 'resize'; width: number; height: number; scale: number }
+  | { type: 'titlebararea'; area: readonly [number, number, number, number] | null }
   | DragInput
   | { type: 'dragend'; dropped: boolean }
   | { type: 'close' }
@@ -90,8 +91,8 @@ export interface NativeSurface {
   readonly contentOffset: readonly [number, number]
   setTitle(title: string): void
   setImeArea?(x: number, y: number, width: number, height: number): void
-  readonly imeFloat?: boolean
-  setImeFloat?(x: number, y: number, width: number, height: number): void
+  readonly textInput?: boolean
+  setTextInput?(...args: TextInputArgs): void
   pump(): RawShellEvent[]
   wait(): Promise<void>
   waitThen?(callback: () => void): void
@@ -124,10 +125,15 @@ export interface NativeSurface {
   setPageDark?(dark: boolean): void
 }
 
-export type SurfaceShape = Pick<NativeSurface, 'window' | 'hosted' | 'hostControls' | 'minimizable' | 'pointerLock' | 'imeFloat' | 'contentOffset'>
+export type SurfaceShape = Pick<NativeSurface, 'window' | 'hosted' | 'hostControls' | 'minimizable' | 'pointerLock' | 'textInput' | 'contentOffset'>
 
 export type SurfaceNatives = Required<Omit<NativeSurface, keyof SurfaceShape>> & {
-  claim(token: string, options: { frame: number }): SurfaceShape
+  claim(token: string, options: SurfaceFrame): SurfaceShape
+}
+
+export interface SurfaceFrame {
+  readonly frame: number
+  readonly overlay?: boolean
 }
 
 export interface SurfaceClock {
@@ -135,9 +141,9 @@ export interface SurfaceClock {
   clock(): number
 }
 
-export function claimSurface(n: SurfaceNatives, token: bigint | string, frame: number, clock: SurfaceClock, beforeWait?: () => void): NativeSurface {
+export function claimSurface(n: SurfaceNatives, token: bigint | string, frame: SurfaceFrame, clock: SurfaceClock, beforeWait?: () => void): NativeSurface {
   const { claim, pump, wait, ...methods } = n
-  const shape = claim(String(token), { frame })
+  const shape = claim(String(token), frame)
   return {
     ...methods,
     ...shape,
@@ -164,7 +170,7 @@ export interface ClipboardBytes {
   readonly data: Uint8Array
 }
 
-export type Shell = Pick<NativeSurface, 'setClipboard' | 'clipboardTypes' | 'readClipboard' | 'setImeArea' | 'imeFloat' | 'setImeFloat'>
+export type Shell = Pick<NativeSurface, 'setClipboard' | 'clipboardTypes' | 'readClipboard' | 'setImeArea' | 'textInput' | 'setTextInput'>
 
 export interface NativeDevToolsTarget {
   readonly id: string
@@ -183,7 +189,6 @@ export interface Native {
   Shell: { broker(options?: { title?: string }): unknown; readonly hosted?: boolean }
   DevTools?: NativeDevTools
   Finder?: new () => object
-  Ime?: new (callback: (event: ImeEvent) => void) => NativeIme
   Appearance?: { open(): Promise<NativeAppearance> }
   Greetd?: NativeGreetd
   Accessibility?: { open(): Promise<NativeAccessibility> }

@@ -7,7 +7,7 @@
 **🧬 The hyper-integrated runtime engine behind acde: ⚡ embedded V8 · 🌳 its own DOM and layout · 🎮 GPU-native painting · 🔌 `acde:` system modules. 🦀 All in ONE Rust crate.**
 
 [![Rust](https://img.shields.io/badge/Rust-2024-orange?style=for-the-badge&logo=rust)](https://www.rust-lang.org)
-[![Version](https://img.shields.io/badge/version-1.0.0-blue?style=for-the-badge)](https://github.com/0x00-Community/libacde/releases/tag/v1.0.0)
+[![Version](https://img.shields.io/badge/version-1.0.0-blue?style=for-the-badge)](https://github.com/Akira-TL/libacde-next/releases/tag/v1.0.0)
 [![License](https://img.shields.io/badge/License-AGPL--3.0--only-brightgreen?style=for-the-badge)](LICENSE)
 
 [![V8](https://img.shields.io/badge/JS-V8%20embedded-4B8BF5?style=flat-square&logo=v8)](#-what-is-libacde)
@@ -116,12 +116,11 @@ The full rules are in [docs/agents/runtime/packages.md](docs/agents/runtime/pack
 ## 🚀🛫 Getting started
 
 ```sh
-git clone --recursive https://github.com/0x00-Community/libacde.git
+git clone --recursive https://github.com/Akira-TL/libacde-next.git
 ```
 
-> **Build prerequisites — coming soon.** libacde 1.0.0 still resolves the Blitz fork (`vendor/blitz`), its companion crates
-> and prebuilt V8 archives from our own package sources, which are not public yet. We are publishing them; until then a
-> clean public build is not expected to work. Watch this repository for the update.
+> **Build prerequisites.** The Blitz fork (`vendor/blitz`) and its companion crates (acss, acde-scene) come from private
+> repositories on GitHub, fetched over ssh; without access to them a clean build does not resolve its dependencies.
 
 What you can read and use today:
 
@@ -141,7 +140,7 @@ New here? Start with [docs/humans.md](docs/humans.md). The authoritative notes, 
 | 🖥️ [docs/agents/runtime/desktop.md](docs/agents/runtime/desktop.md) | Writing a desktop: windows, panels, lock screen, drag and drop, shortcuts |
 | 🕸️ [docs/agents/runtime/webs.md](docs/agents/runtime/webs.md) | Frames, `acde:` module injection, capabilities, sandboxing, web lifecycle |
 | 📘 [docs/agents/acde-api.md](docs/agents/acde-api.md) | The SDK `@acde/api` and the manifest rules |
-| 🎮 [docs/agents/graphics/render-gpu.md](docs/agents/graphics/render-gpu.md) | `src/render`, canvas 2D, blur, GPU devices |
+| 🎮 [docs/agents/graphics/render.md](docs/agents/graphics/render.md) | `src/render`, canvas 2D, blur, GPU devices |
 | 🌐 [docs/agents/web/](docs/agents/web) | Storage, fs, backends, default apps, accessibility tree (`acde:inspect`) |
 | 🔬 [docs/agents/dev/devtools.md](docs/agents/dev/devtools.md) | The DevTools endpoint and CDP domains |
 

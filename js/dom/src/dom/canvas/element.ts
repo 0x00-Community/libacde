@@ -98,11 +98,17 @@ export class HTMLCanvasElement extends HTMLElement {
     if (transferred.has(this)) throw new DOMException('The canvas control has been transferred to an OffscreenCanvas', 'InvalidStateError')
   }
 
-  captureStream(): never {
-    throw new DOMException('captureStream is not supported', 'NotSupportedError')
+  captureStream(frameRate?: number): unknown {
+    return canvasCapture.stream(this, frameRate)
   }
 }
 register(HTMLCanvasElement, 'canvas')
+
+export const canvasCapture = {
+  stream(_canvas: HTMLCanvasElement, _frameRate?: number): unknown {
+    throw new DOMException('captureStream is not supported', 'NotSupportedError')
+  },
+}
 
 export function useElementSurfaces(): void {
   offscreen.surface = (width, height) => {

@@ -28,9 +28,9 @@ NetworkManager, connected on first use: `state()` (devices, connections, whether
 
 ## `acde:system` (capability `system`, Linux)
 
-- `info()`: host name, operating system, CPU, GPU, NPU, memory, uptime and serial number. `storage()`: the volumes and their capacity. `time()` and `timezones()`: time zone and NTP, through timedated. `user()`: the current user.
-- `setTimezone(zone)`, `setNtp(on)` and `setHostname(name)` change them through timedated and hostnamed, which ask polkit for authorisation.
-- `on('changed', handler)` delivers `{storage, hostname, timezone, ntp}`. While someone listens, the page checks every 30 seconds and right after its own setters succeed, and only reports real changes.
+- `info()`: host name, operating system, CPU, GPU, NPU, memory, uptime and serial number. `storage()`: the volumes and their capacity. `time()` and `timezones()`: time zone, automatic time, whether it is synchronized, when and from which server it last was (timedated and timesyncd). `user()`: the current user.
+- `setTimezone(zone)`, `setNtp(on)`, `setTime(epochMs)` and `setHostname(name)` change them through timedated and hostnamed, which ask polkit for authorisation. `setTime` needs automatic time off. `syncNow()` makes timesyncd ask its server again at once. These changing methods are only there for system apps and the desktop; a third-party app that declares `system` can read but not change.
+- `on('changed', handler)` delivers `{storage, hostname, timezone, ntp, synchronized, lastSync}`. While someone listens, the page checks every 30 seconds and right after its own setters succeed, and only reports real changes.
 
 ## `acde:bluetooth` (capability `bluetooth`, Linux)
 
@@ -48,7 +48,7 @@ PipeWire's output and input devices, their ports and the cards' profiles, and ea
 ## `acde:power` (capability `power`, Linux)
 
 - `state()` reports the battery (UPower), the power profile (power-profiles-daemon), the policy settings grouped by mains / battery / low battery (idle action, screen off, lid, power button, brightness), the backlight and the charge limit.
-- `setProfile`, `configure(patch)`, `setScreenOff`, `setSleep`, `setBrightness`, `setChargeLimit`, `suspend()` and `hibernate()` (through logind).
+- `setProfile` (rejects with `code: 'unsupported'` when the system has no power-profiles-daemon; `state().profiles` is then empty), `configure(patch)`, `setScreenOff`, `setSleep`, `setBrightness`, `setChargeLimit`, `suspend()` and `hibernate()` (through logind).
 - The **policy** itself (what the power button, the lid, idleness and a low battery do) is not decided here: acdes's session runs it, using these settings. Settings are saved in `$XDG_CONFIG_HOME/acde/power.json` and every process watches that file, so a change in the settings app takes effect at once. `state().policy` says whether a policy process is running.
 - When the policy needs the user (`prompt`, or `critical` with the action and seconds left), the event goes to the desktop page through this module.
 

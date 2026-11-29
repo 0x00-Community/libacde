@@ -46,3 +46,7 @@ declare module 'acde:software' {
   const software: import('../types/page').AcdeSoftware
   export { software, software as default }
 }
+declare module 'acde:ime' {
+  const ime: import('../types/page').AcdeIme
+  export { ime, ime as default }
+}

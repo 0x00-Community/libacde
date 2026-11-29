@@ -6,15 +6,16 @@ members = ["wire"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.1.1"
 license = "AGPL-3.0-only"
 edition = "2024"
 repository = "https://github.com/Akira-TL/libacde-next"
 
 [workspace.dependencies]
 # acde-scene: Akira-TL/acde-scene, the same commit the blitz fork pins
-acde-scene = { git = "ssh://git@github.com/Akira-TL/acde-scene.git", rev = "d7a919d56800841ba1a78f7b8cb94a82178d699d" }
+acde-scene = { git = "ssh://git@github.com/Akira-TL/acde-scene.git", rev = "ddc9a179ae35f673c81205e3b983d6a4882e4596" }
 acde-dirs = { path = "dirs" }
+acde-wire = { path = "wire" }
 # blitz: our fork (submodule vendor/blitz, Akira-TL/blitz)
 blitz-dom = { path = "vendor/blitz/packages/blitz-dom", default-features = false }
 blitz-paint = { path = "vendor/blitz/packages/blitz-paint", default-features = false }
@@ -24,7 +25,7 @@ blitz-traits = { path = "vendor/blitz/packages/blitz-traits", default-features =
 # (C 接口在 src/ffi.rs, 头文件 include/acde.h 由 build.rs 经 cbindgen 生成). acdev 和 acdes 并排检出本仓库, 以 path 依赖 "../libacde" 链它
 [package]
 name = "libacde"
-version = "1.0.0"
+version.workspace = true
 edition.workspace = true
 repository.workspace = true
 license.workspace = true
@@ -63,6 +64,8 @@ blitz-traits = { workspace = true, default-features = true }
 html5ever = "=0.40.1"
 data-url = "=0.3.2"
 png = "=0.18.1"
+# host/ink.rs: how light a wallpaper is (the version blitz-dom and acdes use)
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 # render: canvas measureText ink bounds from glyph boxes (the version blitz-dom uses)
 skrifa = "=0.44.0"
 bytemuck = "=1.25.2"
@@ -127,7 +130,11 @@ j8 = { git = "https://github.com/0x00-Community/j8", rev = "8107e7bb17ed04bc3591
 [target.'cfg(target_os = "linux")'.dependencies]
 wgpu = { version = "=30.0.2", default-features = false, features = ["vulkan", "gles"] }
 ash = "=0.38.0+1.3.281"
+khronos-egl = { version = "=6.0.0", features = ["dynamic"] }
+glow = "=0.17.0"
 pipewire = { version = "=0.10.1", features = ["v0_3_49"] }
+# runtime/voice/local.rs: the wire format of the acdes speech service (acde-wire asr)
+acde-wire = { workspace = true }
 zbus = "=5.19.0"
 roxmltree = "=0.21.2"
 gstreamer = "=0.25.4"
@@ -137,7 +144,7 @@ gstreamer-audio = "=0.25.4"
 gio = "=0.22.11"
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "=1.1.6", features = ["event", "fs", "process", "pty", "termios", "stdio", "thread"] }
+rustix = { version = "=1.1.6", features = ["event", "fs", "param", "process", "pty", "termios", "stdio", "thread"] }
 libc = "=0.2.191"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
@@ -172,8 +179,12 @@ dispatch2 = { version = "=0.3.1", default-features = false, features = ["std", "
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSLocale", "NSObject", "NSString", "NSURL", "NSValue"] }
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-media", "objc2-core-video", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetResourceLoader", "AVAssetTrack", "AVAsynchronousKeyValueLoading", "AVMediaFormat", "AVAudioSettings", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureVideoDataOutput", "AVCaptureAudioDataOutput", "AVCaptureSession"] }
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-video", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "CMTimeRange"] }
-objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+# src/media/codec: WebCodecs on the system's codecs (VideoToolbox for video, AudioToolbox's AudioConverter for audio)
+objc2-video-toolbox = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-media", "objc2-core-video", "VTBase", "VTDecompressionSession", "VTDecompressionProperties", "VTCompressionSession", "VTCompressionProperties", "VTErrors", "VTSession", "VTVideoEncoderList", "VTUtilities"] }
+objc2-audio-toolbox = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-audio-types", "AudioConverter", "AudioFormat", "AudioCodec"] }
+objc2-core-audio-types = { version = "=0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
 # src/memory.rs: large blocks straight from the Mach VM
 mach2 = "=0.6.0"
 

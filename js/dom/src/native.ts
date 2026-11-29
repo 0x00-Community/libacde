@@ -38,6 +38,7 @@ export interface DomNative {
   document(): number
   parseDocument(html: string): void
   setBaseUrl(url: string): void
+  setEnvironment(name: string, value: string | null): void
   parseXmlDocument(text: string, contentType: string): void
   viewport(): { width: number; height: number; scale: number }
 
@@ -147,6 +148,7 @@ export interface DomNative {
   setSelection(anchorNode: number, anchorOffset: number, focusNode: number, focusOffset: number): void
 
   rect(id: number): Float64Array
+  layoutRect(id: number): Float64Array
   svgBBox(id: number): Float64Array | null
   clientRects(id: number): Float64Array
   metrics(id: number): Metrics | null
@@ -208,7 +210,6 @@ export interface DomNative {
   ): { x: number; y: number; width: number; height: number; pixelWidth: number; pixelHeight: number; scale: number; picture: number } | null
 
   setPanel(id: number, x: number, y: number, width: number, height: number): void
-  setImeFloat?(id: number, x: number, y: number, width: number, height: number): void
   highlight?(id: number): void
   unpin(id: number): void
   pinnedIn(root: number): Uint32Array
@@ -234,6 +235,7 @@ export interface FrameTake {
   readonly scrolled: Uint32Array
   readonly loaded: Uint32Array
   readonly animation: AnimationEvents | null
+  readonly regions: Float64Array | null
 }
 
 export interface AnimationEvents {
@@ -579,6 +581,7 @@ export interface CaptureNative {
   onPermission?(callback: () => void): void
   open(kind: 'audioinput' | 'videoinput', deviceId: string, width: number, height: number, frameRate: number): Promise<CaptureOpened>
   close(source: number): void
+  frame?(source: number, seen: number): { seq: number; width: number; height: number; data: Uint8Array } | null
   onEnded(callback: (source: number, reason: string) => void): void
 }
 
@@ -587,6 +590,24 @@ export interface OpenedVideo {
   width: number
   height: number
   audio: number
+}
+
+export type CodecEvent =
+  | { type: 'picture'; width: number; height: number; timestamp: number; duration: number | null; data: Uint8Array }
+  | { type: 'sound'; timestamp: number; sampleRate: number; channels: number; frames: number; data: Float32Array }
+  | { type: 'chunk'; timestamp: number; duration: number | null; key: boolean; data: Uint8Array; description?: Uint8Array; codedWidth: number | null; codedHeight: number | null }
+  | { type: 'taken' }
+  | { type: 'flushed'; id: number; error?: string }
+  | { type: 'error'; message: string }
+
+export interface CodecsNative {
+  supported(config: object): boolean
+  open(config: object, onEvent: (event: CodecEvent) => void): number
+  decode(id: number, data: Uint8Array, timestamp: number, duration: number | undefined, key: boolean): boolean
+  encodeVideo(id: number, rgba: Uint8Array, width: number, height: number, timestamp: number, duration: number | undefined, key: boolean): boolean
+  encodeAudio(id: number, planar: Float32Array, timestamp: number, sampleRate: number, channels: number, frames: number): boolean
+  flush(id: number, flush: number): boolean
+  close(id: number): void
 }
 
 export interface AudioNative {
@@ -639,4 +660,11 @@ export interface AudioNative {
   openStream(media: number, node: number, videoSource: number, audioSource: number): { duration: number; width: number; height: number; audio: number }
   streamEnabled(media: number, enabled: boolean): void
   streamNode(node: number, source: number): void
+  streamOut(node: number): number
+  videoSource(): number
+  pushFrame(source: number, rgba: Uint8Array, width: number, height: number): void
+  releaseSource(source: number): void
+  tapOpen(source: number): number
+  tapRead(tap: number): Float32Array
+  tapClose(tap: number): void
 }

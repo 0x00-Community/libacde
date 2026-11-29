@@ -26,7 +26,7 @@ import {
   WritableStreamDefaultWriter,
 } from './core/streams'
 import { objectUrlOrigin, URL } from './core/url'
-import type { AudioNative, CaptureNative, DomNative, ErrorPlace, GpuNative, HostNative, StorageNative } from './native'
+import type { AudioNative, CaptureNative, CodecsNative, DomNative, ErrorPlace, GpuNative, HostNative, StorageNative } from './native'
 import { installDevice, type DeviceNative } from './device'
 import { installStorage, Storage } from './storage/webstorage'
 import { idbTaskEnded, installIndexedDB } from './storage/idb/idb'
@@ -36,12 +36,15 @@ import { contexts as gpuContexts, installGpu } from './gpu/index'
 import { gpuFrames } from './gpu/frames'
 import { installWebgl, webglContexts, type WebglNative } from './webgl/index'
 import { installAudio } from './audio/index'
+import { BlobEvent, MediaRecorder, useRecorderAudio } from './media/recorder/recorder'
+import { installWebCodecs } from './media/webcodecs/index'
 import { NodeType } from './native'
 import { Animation, AnimationEffect, AnimationPlaybackEvent, AnimationTimeline, animate, animationsOf, DocumentTimeline, KeyframeEffect } from './dom/animation'
 import { CanvasContext2d, CanvasGradient, CanvasPattern, canvases, OffscreenContext2d, Path2D, TextMetrics, type CanvasElement } from './dom/canvas'
 import { ImageData } from './core/imagedata'
 import { bitmaps, ImageBitmap, OffscreenCanvas } from './dom/bitmap'
-import { useElementSurfaces } from './dom/canvas/element'
+import { canvasCapture, useElementSurfaces } from './dom/canvas/element'
+import { CanvasCaptureMediaStreamTrack, captureCanvas, collectCanvasFrames, useCanvasCaptureNative } from './media/canvas-capture'
 import { VideoColorSpace, VideoFrame, videoFrames } from './dom/videoframe'
 import { CustomElementRegistry } from './dom/custom'
 import * as editing from './dom/editing'
@@ -74,7 +77,9 @@ import {
 } from './media/stream'
 import { MutationObserver, MutationRecord } from './dom/mutation'
 import { CDATASection, CharacterData, Comment, DocumentFragment, DocumentType, HTMLCollection, Node, NodeList, ProcessingInstruction, Text } from './dom/node'
-import { deliverObservations, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, watching } from './dom/observers'
+import {
+  deliverObservations, deliverResizes, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, watching,
+} from './dom/observers'
 import { loadPage } from './dom/page'
 import { handedOver, pickedOf, type Mode } from './dom/picker'
 import { AbstractRange, CaretPosition, getSelection, Range, Selection, StaticRange } from './dom/range'
@@ -102,16 +107,20 @@ import {
   setNavigatorStorage,
   VisualViewport,
   Window,
+  WindowControlsOverlay,
+  WindowControlsOverlayGeometryChangeEvent,
   type NavigatorOptions,
+  type TitlebarArea,
 } from './dom/window'
 import { clockHandle, now as clockNow, type ClockRequest, type ClockState } from './core/clock'
+import { markPaints } from './dom/paint'
 import { adoptTimers, setPace, type Pace } from './core/timers'
 
 export { hostTime, type ClockRequest, type ClockState } from './core/clock'
 export type { Pace } from './core/timers'
 export type { DeviceNative } from './device'
 export type {
-  AudioNative, CaptureNative, CompressionNative, DomNative, ErrorPlace, GpuNative, HostNative, Reporter, StorageAreaNative, StorageNative,
+  AudioNative, CaptureNative, CodecsNative, CompressionNative, DomNative, ErrorPlace, GpuNative, HostNative, Reporter, StorageAreaNative, StorageNative,
 } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
@@ -141,6 +150,7 @@ export interface InstallOptions extends CoreOptions, NavigatorOptions {
   readonly gpu?: GpuNative
   readonly webgl?: WebglNative
   readonly audio?: AudioNative
+  readonly codecs?: CodecsNative
   readonly capture?: CaptureNative
   readonly device?: DeviceNative
   readonly screen?: { width: number; height: number }
@@ -170,6 +180,8 @@ export interface WebInternals {
   setVisible(visible: boolean): void
   setLifecycle(pace: Pace): void
   setActive(active: boolean): void
+  setTitlebarArea(area: TitlebarArea | null): void
+  onDragRegions(handler: (rects: Float64Array) => void): void
   clock(request: ClockRequest): Promise<ClockState> | ClockState
   reportError(error: unknown, at?: ErrorPlace): void
   unhandledRejection(promise: Promise<unknown>, reason: unknown): boolean
@@ -199,6 +211,8 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   installCore(global, hostNative, { ...options, window: true })
   bindDom(domNative)
   useElementSurfaces()
+  canvasCapture.stream = (canvas, frameRate) => captureCanvas(canvas, frameRate)
+  useCanvasCaptureNative(options.audio)
   domNative.setLoader((id, url, destination, cors, served, cached) => {
     if (served) return reportServed(url, destination, cached === true)
     loadResource(url, destination, cors, (bytes, opaque) => {
@@ -263,6 +277,9 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   if (options.gpu) globals(global, installGpu(global, options.gpu, externalPixels))
   if (options.webgl) globals(global, installWebgl(options.webgl, () => frames.request()))
   if (options.audio) globals(global, installAudio(options.audio))
+  useRecorderAudio(options.audio)
+  globals(global, { MediaRecorder, BlobEvent })
+  if (options.codecs) globals(global, installWebCodecs(options.codecs))
   installCapture(options.capture)
   installWorkers(options.workers)
   workerFrames.request = () => frames.request()
@@ -279,6 +296,8 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   }
 
   let frameVersion = -1
+  let resizedVersion = -1
+  let dragRegions = (_rects: Float64Array): void => {}
   onCssEventsWanted(() => frames.request())
   host.setModuleSource?.(moduleSource)
   inner(document, 'addEventListener').call(document, 'pointerdown', (event: Event) => lightDismiss(event.target as never), true)
@@ -321,6 +340,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       const taken = dom.takeFrame(cssEventsWanted())
       try {
         deliverScrolls(taken.scrolled)
+        if (taken.regions) dragRegions(taken.regions)
         animating = deliverCssEvents(taken.animation)
         if (framesPending() && !documentState.hidden && !documentState.suspended && !gpuFrames.behind()) runAnimationFrames(clockNow(), report)
         if (!documentState.hidden && !documentState.suspended) workerFrames.run(clockNow())
@@ -334,16 +354,23 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       webglContexts.endTask()
       canvases.flush()
       gpuContexts.present()
+      collectCanvasFrames(clockNow())
       frameVersion = version
       dom.commit()
+      markPaints(clockNow())
       if ((framesWanted() && !documentState.hidden && !documentState.suspended) || loading || playing || animating) frames.request()
     },
     endTask() {
       idbTaskEnded()
       webglContexts.endTask()
       moved()
+      if (version !== frameVersion && version !== resizedVersion) {
+        resizedVersion = version
+        deliverResizes()
+      }
       canvases.flush()
       gpuContexts.present()
+      collectCanvasFrames(clockNow())
       if (version !== frameVersion && (watching() || cssEventsWanted())) frames.request()
       dom.commit()
     },
@@ -383,6 +410,12 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       for (const hook of activeHooks) hook(focus.id, active)
       focus.revision++
       fire(global as unknown as EventTarget, new events.FocusEvent(active ? 'focus' : 'blur'))
+    },
+    setTitlebarArea(area) {
+      WindowControlsOverlay.set(navigator.windowControlsOverlay, area)
+    },
+    onDragRegions(handler) {
+      dragRegions = handler
     },
     clock: (request) => clockHandle(request, adoptTimers),
     reportError,
@@ -518,10 +551,11 @@ function interfaces(): Record<string, unknown> {
     DOMRect, DOMRectReadOnly, DOMRectList, DOMPoint, DOMPointReadOnly, DOMMatrix, DOMMatrixReadOnly, DOMQuad,
     SVGMatrix: DOMMatrix, SVGPoint: DOMPoint, SVGRect: DOMRect,
     CanvasRenderingContext2D: CanvasContext2d, CanvasGradient, CanvasPattern, Path2D, ImageData, TextMetrics, ImageBitmap, VideoFrame, VideoColorSpace,
+    CanvasCaptureMediaStreamTrack,
     OffscreenCanvas, OffscreenCanvasRenderingContext2D: OffscreenContext2d,
     Animation, AnimationEffect, KeyframeEffect, AnimationTimeline, DocumentTimeline, AnimationPlaybackEvent,
     CustomElementRegistry, Location, History, Navigator, UserActivation, Screen, ScreenOrientation, VisualViewport, Storage, MediaQueryList, Clipboard,
-    ClipboardItem, MediaDevices,
+    ClipboardItem, MediaDevices, WindowControlsOverlay, WindowControlsOverlayGeometryChangeEvent,
     Headers, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, WebSocket, EventSource,
     ReadableStream, ReadableStreamDefaultReader, ReadableStreamDefaultController, WritableStream, WritableStreamDefaultWriter,
     WritableStreamDefaultController, TransformStream, TransformStreamDefaultController, TextDecoderStream, TextEncoderStream,

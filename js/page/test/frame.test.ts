@@ -67,6 +67,9 @@ describe('Frame.desktop', () => {
     assert.equal(Frame.height({ frame: true }), Frame.HEIGHT)
     assert.equal(Frame.height({ frame: false }, 40), 0)
     assert.deepEqual(Frame.windowSize({ frame: true, size: [800, 600] } as never, 40), [800, 640])
+    assert.equal(Frame.height({ frame: 'overlay' }, 40), 40, 'an overlay frame keeps the controls as tall as the titlebar')
+    assert.deepEqual(Frame.windowSize({ frame: 'overlay', size: [800, 600] } as never, 40), [800, 600], 'the page is the whole window')
+    assert.deepEqual([Frame.overlay({ frame: 'overlay' }), Frame.overlay({ frame: true }), Frame.overlay(null)], [true, false, false])
   })
 
   test('setWindowLook passes the window controls and title metrics after the titlebar, -1 where the runtime keeps its own', () => {

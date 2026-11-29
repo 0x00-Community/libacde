@@ -419,6 +419,7 @@ impl Start {
             bind::set(scope, natives, "worker", worker.into());
             crate::host::binding::v8::add(scope, natives, "offscreen", crate::host::dom::offscreen::OFFSCREEN_CANVAS);
             crate::host::binding::v8::add(scope, natives, "webgl", crate::host::webgl::WEBGL);
+            crate::host::binding::v8::add(scope, natives, "codecs", crate::host::codecs::CODECS);
             crate::host::sys::boot_module(scope, crate::host::bundle::WORKER_URL, natives.into());
         });
         runtime.lp.keep_alive(true);
@@ -434,11 +435,17 @@ impl Start {
         crate::host::offload::clear();
         crate::host::dom::offscreen::clear();
         crate::host::webgl::clear();
+        crate::host::codecs::clear();
         crate::host::host::clear();
         bind::clear_promises();
         drop(runtime);
         drop((guard, grant));
     }
+}
+
+/// the stopping flag of the worker running on this thread; `None` on a page's thread (which must never block)
+pub(crate) fn stopping() -> Option<Arc<AtomicBool>> {
+    SELF.with(|s| s.borrow().as_ref().map(|inside| inside.stopping.clone()))
 }
 
 fn inside(scope: &mut v8::PinScope, event: Event) {

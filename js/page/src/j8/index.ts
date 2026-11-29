@@ -1,6 +1,5 @@
 import type { AudioNative, BackendTransport, DomNative, GpuNative, IframesNative, StorageNative, WebglNative, WorkersNative } from '@acde/dom'
 import type { ModuleNatives } from '../modules/index'
-import type { ImeNatives } from '../ime'
 import type { SurfaceNatives } from '../native'
 import start, { type PageNatives, type WebNatives } from '../worker'
 import { StructuredClone } from './clone'
@@ -16,7 +15,6 @@ interface J8Natives extends ModuleNatives {
   readonly tasks: J8Tasks
   readonly dom: DomNative
   readonly surface: SurfaceNatives
-  readonly ime?: ImeNatives
   readonly backend?: Omit<BackendTransport, 'port'>
   readonly port?: J8Port
   readonly workers?: WorkersNative

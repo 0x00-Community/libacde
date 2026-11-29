@@ -2,9 +2,9 @@
 
 libacde 是 Dopame 运行时库: 内嵌 V8、自研 DOM 与排版绘制
 (Blitz fork + acde-scene / vello)、网页存储、媒体、WebGPU / WebGL 绑定和 `acde:` 系统模块, 拥有全部跨仓契约 (包清单与清单规则、SDK `@acde/api`、
-`acde_*` 协议). 对外是 Rust 包 `libacde` (库名 `acde`, 代码里 `use acde::…`; rlib + `libacde.so` + `include/acde.h`), 两个前端都和本仓库并排检出、以 path 依赖 `../libacde` 链它:
+`acde_*` 协议). 对外是 Rust 包 `libacde` (库名 `acde`, 代码里 `use acde::…`; rlib + `libacde.so` + `include/acde.h`), 两个前端以 path 依赖链它 (acdes 并排检出 `../libacde-next`, acdev-next 用子模块 `vendor/libacde-next`):
 
-- acdev: 跨平台调试运行时 (宿主窗口)、多平台模拟器和开发者命令行 `acdev`.
+- acdev-next: 跨平台调试运行时 (宿主窗口)、多平台模拟器和开发者命令行 `acdev`.
 - acdes: Dopame OS 的系统态运行时 (Wayland 合成器、DRM/KMS、会话、RDP), 只在 Linux.
 
 两边都用的放这里, 只有一边用的放那一边. 以 AGPL-3.0-only 开源 (`LICENSE`), 仓库是 GitHub `Akira-TL/libacde-next`.
@@ -26,10 +26,43 @@ libacde 是 Dopame 运行时库: 内嵌 V8、自研 DOM 与排版绘制
 
 契约级别只有一个来源: `acde-api/api-level` (只写一个数字的纯数据文件; 最低支持级别在旁边的 `min-api-level`), `src/host` 编译时 `include_str!` 读它,
 清单规则 `manifest/level.ts` 也读它. SDK `@acde/api` 在 `acde-api/`, 只有类型声明 (见 `docs/agents/acde-api.md`). 清单规则在 `manifest/`, 运行时的页面一侧和
-acdev 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运行时内部组件嵌进二进制 (见 `docs/agents/runtime/layout.md`「js」).
+acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运行时内部组件嵌进二进制 (见 `docs/agents/runtime/layout.md`「js」).
 
 `acde:` 模块接口的版本化标准在 acde-RFC 仓库 (并排检出 `../acde-RFC`): 每个版本从 `acde-api/` 冻结一份声明, 配接口验证器和
 一致性测试. `acde-api/` 是正本, 在这里改; 运行时是否符合某个版本, 以 acde-RFC 的 `runner/` 在运行时里跑的结果为准.
+
+## 文件放哪
+
+顶层目录各放什么:
+
+- `src/`: 库本体 (Rust), 按子系统分模块: `host` (V8 宿主: 页面线程、Worker、iframe 与各模块绑定)、`runtime`、`render`、`vello`、`gpu`、`webgl`、
+  `media`、`storage`、`model`、`napi`、`log`; 只有一个文件的小子系统直接是 `src/<名>.rs`.
+- `js/`: 嵌进二进制的 TypeScript 组件, 三个包 `dom` (网页接口层)、`page` (页面胶水)、`launcher`; 各包的测试在包内 `test/`.
+- `tests/`: Rust 集成测试, 一个子系统一个测试程序 (`<子系统>_<主题>.rs`; 测试多的子系统是一个目录, 如 `tests/render/` 按主题分子目录, `main.rs` 列出各模块);
+  要整个进程只给自己的测试另成一个程序 (`tests/render_alone/`). 共用代码在 `tests/common/`, 测试数据在 `tests/fixtures/`.
+- 跨仓契约, 位置固定, 别的仓按路径引用: `acde-api/` (SDK `@acde/api`)、`manifest/` (清单规则)、`protocol/` (`acde_*` 协议)、`include/` (C 头文件);
+  `wire/`、`dirs/` 是两个仓共用的小 crate (`acde-wire`、`acde-dirs`).
+- `scripts/`: 开发与验收脚本, 一项检查一个目录, 入口固定叫 `check.sh` (外壳) 和 `check.ts` (本体), 同一检查的辅助文件放同一目录
+  (`scripts/standalone/`、`scripts/backends/` …); 单个文件就能完成的工具直接放 `scripts/` (`scripts/plugin-api.ts`).
+- `vendor/`: 上游代码 (blitz 子模块、fontique、wgpu-hal), 保持上游布局.
+- `docs/`: `docs/agents/` 给 Agent, `docs/humans/` 给人.
+- 根目录只放入口、清单与配置: `Cargo.toml`、`build.rs`、`cbindgen.toml`、`rustfmt.toml`、`LICENSE`、README、本文件.
+
+新文件放哪: 先看它属于哪个子系统, 放进那个子系统的目录, 和同类文件放在一起; 只服务某一项检查的脚本、数据跟着那项检查走.
+测试按语言放: Rust 集成测试进 `tests/`, 单元测试写在被测模块里; JS 测试进对应包的 `test/`.
+
+不许放的地方:
+
+- 根目录 (新增配置要有工具规定它在根上).
+- `utils`、`common`、`misc`、`helpers` 这类杂物箱目录 (`tests/common/` 是 Rust 集成测试共用代码的惯例位置, 只放测试辅助).
+- `logs/`、`target/`、`dist/` 这类不进 Git 的目录: 脚本和要保留的数据不放进去.
+
+命名: Rust 文件、模块用 snake_case; 目录和脚本用小写加中划线 (`directory-picker`、`thread-audit`); 名字说明用途, 改了用途就跟着改名.
+
+目录按职责分子目录, 东西多到难找时再拆, 不为凑数硬拆; 一个文件一个网页接口的目录 (`js/dom/src/dom`、`src/webgl` …) 照接口的粒度平铺.
+
+以后再整理: `src/host` 的图形绑定 (`webgl.rs`、`webgpu/`) 归到 `src/host/graphics/`, 媒体绑定 (`audio/`、`capture.rs`、`codecs.rs`) 归到
+`src/host/media/`, 等 `webgpu/mod.rs`、`audio/graph.rs` 拆小以后再搬. 在那之前新文件照现有布局放.
 
 ## 代码约定
 
@@ -38,7 +71,7 @@ acdev 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运行时�
 - Rust 和 TypeScript 代码不写注释, 要说明的写进 `docs/agents/` 里对应的文件. 例外: 版权和许可证行 (`src/napi` 的 Deno 版权)、工具指令
   (`/// <reference>`, `@ts-expect-error`)、`vendor/` 改动处的 `acrender:` (blitz fork 里) / `acde:` 标记、SDK 声明文件 (`acde-api/` 的 `.d.ts`) 里过时接口上方单行的
   `/** @deprecated 改用 … */` (见 `docs/agents/acde-api.md`「版本与兼容」). derive 要读的文字写成属性.
-- 改了包清单、`acde:` 模块或别的对外可见的行为, 同时告知 acdev (它的命令行和 skill `npm/skills/acdev/` 要跟着改).
+- 改了包清单、`acde:` 模块或别的对外可见的行为, 同时告知 acdev-next (它的命令行和 skill `npm/skills/acdev/` 要跟着改).
 - 系统调用走 rustix, 不直接依赖 libc; rustix 没有的用专门的 crate (signal-hook、jiff). 按平台的代码用 `#[cfg]` / `cfg_select!`, 先用 std.
 - 依赖版本在 `Cargo.toml` 里精确锁定 (`wgpu = "=30.0.2"`), 和并排的 acdes 共用的包锁同一个版本; 升级就是改这些版本号 (本仓库与 acdes 一起改), 单独一个提交.
   blitz-* 锁 `=0.3.0-beta.5` (path 依赖). stylo (`style`、`style_dom`、`style_traits`)、parley、cssparser 不自己写版本, 经 blitz-dom 的重新导出用
@@ -61,7 +94,8 @@ acdev 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运行时�
   每次合完先在 `for-j8` 上跑 j8 的编译检查和测试 (默认特性 `cargo check --all-targets`, `cargo test --lib --test napi_j8 -- j8`),
   过了才提交、推送; 之后 acdev-next 的 `for-j8` 合它自己的 `main`, 子模块取本仓库 `for-j8` 的新头.
 - 提交信息英文 Conventional Commits, 每行不超过 72 字符, 正文写原因和验证情况 (性能数字注明负载), 不加 Co-Authored-By. 只提交自己改的路径.
-- 改了 acdev / acdes 跟着要改的接口 (Rust 公开项、C 接口、`protocol/`、清单规则、`acde-api/`), 先推本仓库, 再推它们的配套提交; 两个前端都按 `../libacde` 的 main 编.
+- 改了 acdev-next / acdes 跟着要改的接口 (Rust 公开项、C 接口、`protocol/`、清单规则、`acde-api/`), 先推本仓库, 再推它们的配套提交; acdes 按并排 `../libacde-next` 的 main 编,
+  acdev-next 按子模块钉的提交编.
 - 改了 `js/` 时在 `js/` 跑 `bun run typecheck`. 构建、运行和测试见 `docs/agents/dev/testing.md`, 做了就在提交信息里写清已验证 / 未验证.
 
 ## 文件路由

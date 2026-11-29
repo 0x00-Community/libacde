@@ -59,64 +59,71 @@ impl Grants {
             let lease = crate::host::storage::adopt(place);
             let storage = add(scope, natives, "storage", crate::host::storage::STORAGE);
             add(scope, storage, "local", crate::host::storage::LOCAL);
-            crate::host::idb::adopt(lease.clone());
-            add(scope, storage, "idb", crate::host::idb::IDB);
-            crate::host::caches::adopt(lease);
-            add(scope, storage, "caches", crate::host::caches::CACHES);
+            crate::host::storage::idb::adopt(lease.clone());
+            add(scope, storage, "idb", crate::host::storage::idb::IDB);
+            crate::host::storage::caches::adopt(lease);
+            add(scope, storage, "caches", crate::host::storage::caches::CACHES);
             add(scope, storage, "cookies", crate::host::storage::COOKIES);
         }
         if let Some(workspace) = self.fs {
-            crate::host::fs::adopt(workspace);
-            add(scope, natives, "fs", crate::host::fs::FS);
+            crate::host::capabilities::fs::adopt(workspace);
+            add(scope, natives, "fs", crate::host::capabilities::fs::FS);
         }
         crate::host::picker::adopt_picker(self.picker);
         add(scope, natives, "picker", crate::host::picker::PICKER_NATIVES);
         if let Some(terminals) = self.terminal {
-            crate::host::terminal::adopt(terminals);
-            add(scope, natives, "terminal", crate::host::terminal::TERMINAL);
+            crate::host::capabilities::terminal::adopt(terminals);
+            add(scope, natives, "terminal", crate::host::capabilities::terminal::TERMINAL);
         }
         #[cfg(target_os = "linux")]
         if let Some(networks) = self.network {
-            crate::host::network::adopt(networks);
-            add(scope, natives, "network", crate::host::network::NETWORK);
+            crate::host::capabilities::network::adopt(networks);
+            add(scope, natives, "network", crate::host::capabilities::network::NETWORK);
         }
         #[cfg(target_os = "linux")]
         if let Some(office) = self.office {
-            crate::host::office::adopt(office);
-            add(scope, natives, "office", crate::host::office::OFFICE);
+            crate::host::capabilities::office::adopt(office);
+            add(scope, natives, "office", crate::host::capabilities::office::OFFICE);
         }
         #[cfg(target_os = "linux")]
-        if self.system {
-            add(scope, natives, "system", crate::host::system::SYSTEM);
+        if let Some(access) = self.system {
+            let values = crate::host::capabilities::system::adopt(access);
+            let system = add(scope, natives, "system", crate::host::capabilities::system::SYSTEM);
+            crate::host::binding::v8::set_values(scope, system, values);
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(processes) = self.processes {
+            let values = crate::host::capabilities::processes::adopt(processes);
+            let object = add(scope, natives, "processes", crate::host::capabilities::processes::PROCESSES);
+            crate::host::binding::v8::set_values(scope, object, values);
         }
         #[cfg(target_os = "linux")]
         if let Some(bluetooth) = self.bluetooth {
-            crate::host::bluetooth::adopt(bluetooth);
-            add(scope, natives, "bluetooth", crate::host::bluetooth::BLUETOOTH);
+            crate::host::capabilities::hardware::bluetooth::adopt(bluetooth);
+            add(scope, natives, "bluetooth", crate::host::capabilities::hardware::bluetooth::BLUETOOTH);
         }
         #[cfg(target_os = "linux")]
         if let Some(sounds) = self.audio {
-            crate::host::sound::adopt(sounds);
-            add(scope, natives, "sound", crate::host::sound::SOUND);
+            crate::host::capabilities::hardware::sound::adopt(sounds);
+            add(scope, natives, "sound", crate::host::capabilities::hardware::sound::SOUND);
         }
         #[cfg(target_os = "linux")]
         if let Some(devices) = self.devices {
-            crate::host::devices::adopt(devices);
-            add(scope, natives, "devices", crate::host::devices::DEVICES);
+            crate::host::capabilities::hardware::devices::adopt(devices);
+            add(scope, natives, "devices", crate::host::capabilities::hardware::devices::DEVICES);
         }
         #[cfg(target_os = "linux")]
         if let Some(power) = self.power {
-            crate::host::power::adopt(power);
-            add(scope, natives, "power", crate::host::power::POWER);
+            crate::host::capabilities::hardware::power::adopt(power);
+            add(scope, natives, "power", crate::host::capabilities::hardware::power::POWER);
         }
         if let Some(input) = self.input {
-            crate::host::input::adopt(input);
-            add(scope, natives, "input", crate::host::input::INPUT);
+            crate::host::capabilities::hardware::input::adopt(input);
+            add(scope, natives, "input", crate::host::capabilities::hardware::input::INPUT);
         }
-        #[cfg(target_os = "linux")]
         if let Some((display, power)) = self.display {
-            crate::host::display::adopt(display, power);
-            add(scope, natives, "display", crate::host::display::DISPLAY);
+            crate::host::capabilities::hardware::display::adopt(display, power);
+            add(scope, natives, "display", crate::host::capabilities::hardware::display::DISPLAY);
         }
     }
 }
@@ -210,14 +217,15 @@ impl Spec {
 fn clear_page() {
     ON_MESSAGE.with(|m| *m.borrow_mut() = None);
     crate::host::worker::clear();
+    crate::host::codecs::clear();
     crate::host::iframe::clear();
     crate::host::webnative::clear();
     crate::host::backend::clear();
     crate::host::dom::clear_loads();
     crate::host::offload::clear();
     crate::host::binding::v8::clear();
-    crate::host::idb::clear();
-    crate::host::caches::clear();
+    crate::host::storage::idb::clear();
+    crate::host::storage::caches::clear();
     crate::host::storage::clear();
     crate::host::host::clear();
     crate::host::audio::clear();
@@ -227,16 +235,17 @@ fn clear_page() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     crate::host::webgpu::clear();
     #[cfg(target_os = "linux")]
-    crate::host::bluetooth::clear();
+    crate::host::capabilities::hardware::bluetooth::clear();
     #[cfg(target_os = "linux")]
-    crate::host::sound::clear();
+    crate::host::capabilities::hardware::sound::clear();
     #[cfg(target_os = "linux")]
-    crate::host::devices::clear();
+    crate::host::capabilities::hardware::devices::clear();
     #[cfg(target_os = "linux")]
-    crate::host::power::clear();
-    crate::host::input::clear();
+    crate::host::capabilities::hardware::power::clear();
     #[cfg(target_os = "linux")]
-    crate::host::display::clear();
+    crate::host::capabilities::processes::clear();
+    crate::host::capabilities::hardware::input::clear();
+    crate::host::capabilities::hardware::display::clear();
     bind::clear_promises();
 }
 
@@ -366,8 +375,6 @@ impl Init {
 fn install_natives<'s>(scope: &mut v8::PinScope<'s, '_>, natives: v8::Local<'s, v8::Object>, grants: Grants) {
     use crate::host::binding::v8::{add, install, set_values};
     add(scope, natives, "surface", crate::host::webnative::SURFACE);
-    #[cfg(target_os = "linux")]
-    add(scope, natives, "ime", crate::host::webnative::IME);
     grants.install(scope, natives);
     add(scope, natives, "webgl", crate::host::webgl::WEBGL);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -378,6 +385,7 @@ fn install_natives<'s>(scope: &mut v8::PinScope<'s, '_>, natives: v8::Local<'s, 
     let audio = add(scope, natives, "audio", crate::host::audio::AUDIO);
     set_values(scope, audio, crate::host::audio::values());
     crate::host::worker::install(scope, natives);
+    add(scope, natives, "codecs", crate::host::codecs::CODECS);
     add(scope, natives, "iframes", crate::host::iframe::IFRAMES);
 }
 

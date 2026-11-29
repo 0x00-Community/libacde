@@ -23,7 +23,17 @@ export interface DesktopManifest {
 }
 
 export interface DesktopBackend {
+  /** the systemd unit template (ending in `@`) acdes starts the backend as */
   readonly unit: string
+  /** on hosts without acdes (acdev dev on macOS, or Linux without acdes; not on Windows yet): the module Bun runs as the backend, its channel to the
+   * session on stdin / stdout */
+  readonly program?: DesktopBackendProgram
+}
+
+export interface DesktopBackendProgram {
+  /** a path inside the package, such as `dist/backend/main.js` */
+  readonly entry: string
+  readonly args?: readonly string[]
 }
 
 export interface DesktopService {
@@ -31,6 +41,9 @@ export interface DesktopService {
   readonly modules?: readonly ShellModule[]
   readonly backend?: string
 }
+
+/** The window frame: true (the runtime's titlebar, the default), false (none), or 'overlay' (no titlebar, the window controls float over the page). */
+export type AppFrame = boolean | 'overlay'
 
 export interface AppManifest {
   readonly id: string
@@ -41,7 +54,7 @@ export interface AppManifest {
   readonly heapMb?: number
   readonly size?: readonly [number, number]
   readonly multiple?: boolean
-  readonly frame?: boolean
+  readonly frame?: AppFrame
   readonly mimeTypes?: readonly string[]
   readonly schemes?: readonly string[]
   readonly requests?: readonly string[]
@@ -73,6 +86,7 @@ export interface Capabilities {
   readonly terminal?: boolean
   readonly network?: boolean
   readonly system?: boolean
+  readonly processes?: boolean | { readonly signal?: boolean }
   readonly bluetooth?: boolean
   readonly audio?: boolean
   readonly devices?: boolean
@@ -93,6 +107,7 @@ export interface Capabilities {
   readonly desktop?: boolean
   readonly setDefault?: boolean
   readonly software?: boolean
+  readonly ime?: boolean
   readonly camera?: boolean
   readonly microphone?: boolean
   readonly [service: string]: unknown

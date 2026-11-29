@@ -1,10 +1,11 @@
 declare const ACDEV_RUNTIME_VERSION: string | undefined
 const VERSION = typeof ACDEV_RUNTIME_VERSION === 'string' ? ACDEV_RUNTIME_VERSION : '0.0.0'
+import { forStorage } from '../core/clone'
 import { defineHandlers, Event, EventTarget, fire, LISTENERS, windowEvent } from '../core/event'
 import { userActivation } from './activation'
 import { DOMException } from '../core/exception'
 import { dialogAnswer } from '../core/observe'
-import { G, getters, globals, host, KEY, tag } from '../core/host'
+import { G, getters, globals, host, illegal, KEY, tag } from '../core/host'
 import { capturePermission, MediaDevices, Permissions } from '../media/stream'
 import { idlePermission } from '../device/idle'
 import { structuredClone, transferList } from '../core/message'
@@ -19,6 +20,7 @@ import { HashChangeEvent, MediaQueryListEvent, PopStateEvent } from './events'
 import { HANDLER_TYPES } from './element'
 import { createImageBitmap } from './bitmap'
 import { rootScroll } from './layout'
+import { DOMRect } from './geometry'
 import { FileSystemDirectoryHandle, FileSystemFileHandle, FileSystemHandle, FileSystemWritableFileStream, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker } from './picker'
 import { documentId, dom, rootElementId, wrap } from './realm'
 import { urlParts } from './reflect'
@@ -160,6 +162,12 @@ Object.defineProperty(Location.prototype, 'hash', {
 getters(Location.prototype, { ancestorOrigins: () => ({ length: 0 }) })
 tag(Location)
 
+const REPLACEABLE = new Set([
+  'self', 'frames', 'parent', 'event', 'length', 'clientInformation', 'screen', 'visualViewport', 'origin', 'devicePixelRatio',
+  'innerWidth', 'innerHeight', 'outerWidth', 'outerHeight', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'scrollX', 'scrollY',
+  'pageXOffset', 'pageYOffset',
+])
+
 export class History {
   scrollRestoration = 'auto'
 
@@ -180,14 +188,14 @@ export class History {
   pushState(state: unknown, _unused: string, url?: string | URL | null): void {
     const href = this.#url(url)
     entries.splice(index + 1)
-    entries.push({ url: href, state: structuredClone(state) })
+    entries.push({ url: href, state: forStorage(() => structuredClone(state)) })
     index = entries.length - 1
     env.url = href
   }
 
   replaceState(state: unknown, _unused: string, url?: string | URL | null): void {
     const href = this.#url(url)
-    entries[index] = { url: href, state: structuredClone(state) }
+    entries[index] = { url: href, state: forStorage(() => structuredClone(state)) }
     env.url = href
   }
 
@@ -460,11 +468,66 @@ function permissionState(name: string): string {
   }
 }
 
+export type TitlebarArea = readonly [x: number, y: number, width: number, height: number]
+
+const TITLEBAR_ENVIRONMENT = ['titlebar-area-x', 'titlebar-area-y', 'titlebar-area-width', 'titlebar-area-height'] as const
+
+export interface WindowControlsOverlayGeometryChangeEventInit extends EventInit {
+  titlebarAreaRect: DOMRect
+  visible?: boolean
+}
+
+export class WindowControlsOverlayGeometryChangeEvent extends Event {
+  readonly titlebarAreaRect: DOMRect
+  readonly visible: boolean
+
+  constructor(type: string, init: WindowControlsOverlayGeometryChangeEventInit) {
+    if (!(init?.titlebarAreaRect instanceof DOMRect)) throw new TypeError("WindowControlsOverlayGeometryChangeEvent: init.titlebarAreaRect is a DOMRect")
+    super(type, init)
+    this.titlebarAreaRect = init.titlebarAreaRect
+    this.visible = init.visible ?? false
+  }
+}
+tag(WindowControlsOverlayGeometryChangeEvent)
+
+export class WindowControlsOverlay extends EventTarget {
+  #area: TitlebarArea | null = null
+
+  constructor(token?: unknown) {
+    illegal(token)
+    super()
+  }
+
+  get visible(): boolean {
+    return this.#area !== null
+  }
+
+  getTitlebarAreaRect(): DOMRect {
+    return new DOMRect(...(this.#area ?? [0, 0, 0, 0]))
+  }
+
+  static set(overlay: WindowControlsOverlay, area: TitlebarArea | null): void {
+    const same = area === null ? overlay.#area === null : overlay.#area?.every((n, i) => n === area[i])
+    if (same) return
+    overlay.#area = area === null ? null : [...area]
+    for (const [i, name] of TITLEBAR_ENVIRONMENT.entries()) dom.setEnvironment(name, area === null ? null : `${area[i]}px`)
+    const init = { titlebarAreaRect: overlay.getTitlebarAreaRect(), visible: overlay.visible }
+    fire(overlay, new WindowControlsOverlayGeometryChangeEvent('geometrychange', init))
+  }
+
+  static create(): WindowControlsOverlay {
+    return new WindowControlsOverlay(KEY)
+  }
+}
+tag(WindowControlsOverlay)
+defineHandlers(WindowControlsOverlay.prototype, ['geometrychange'])
+
 export class Navigator {
   readonly #options: NavigatorOptions
   readonly #clipboard = new Clipboard()
   readonly #media = new MediaDevices()
   readonly #permissions = new Permissions(KEY, (name) => permissionState(name))
+  readonly #overlay = WindowControlsOverlay.create()
 
   constructor(options: NavigatorOptions) {
     this.#options = options
@@ -500,6 +563,9 @@ export class Navigator {
   }
   get permissions(): Permissions {
     return this.#permissions
+  }
+  get windowControlsOverlay(): WindowControlsOverlay {
+    return this.#overlay
   }
   javaEnabled(): boolean {
     return false
@@ -636,8 +702,10 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     pageXOffset: () => rootScroll(0),
     pageYOffset: () => rootScroll(1),
   }
+  const replace = (name: string) => (value: unknown) => Object.defineProperty(global, name, { value, writable: true, enumerable: true, configurable: true })
   for (const [name, get] of Object.entries(getters)) {
-    Object.defineProperty(global, name, { get, set: name === 'location' ? (v: string) => parts.location.assign(v) : undefined, enumerable: true, configurable: true })
+    const set = name === 'location' ? (v: string) => parts.location.assign(v) : REPLACEABLE.has(name) ? replace(name) : undefined
+    Object.defineProperty(global, name, { get, set, enumerable: true, configurable: true })
   }
   let name = ''
   Object.defineProperty(global, 'name', { get: () => name, set: (v: string) => void (name = String(v)), enumerable: true, configurable: true })

@@ -3,6 +3,7 @@ use std::path::Path;
 
 use crate::gpu::DeviceRequest;
 use crate::gpu::Dmabuf;
+use crate::gpu::egl::{DRM_FORMAT_ABGR8888, Egl};
 
 use ash::vk;
 use wgpu::hal::vulkan::Api as Vk;
@@ -18,7 +19,10 @@ const SEMAPHORES: usize = 8;
 const WAITS: usize = 64;
 
 #[derive(Clone, Copy)]
-pub struct Fence(vk::Semaphore);
+pub enum Fence {
+    Vulkan(vk::Semaphore),
+    Gles,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
@@ -46,6 +50,7 @@ pub struct Device {
     downlevel: wgpu::DownlevelCapabilities,
     vello: Result<(), String>,
     signals: Signals,
+    egl: Result<Egl, String>,
 }
 
 pub struct Signals {
@@ -120,14 +125,32 @@ impl Device {
             flag("INDIRECT_EXECUTION", wgpu::DownlevelFlags::INDIRECT_EXECUTION),
             vello,
         ]
+        .into_iter()
+        .chain(self.egl_described())
+        .collect::<Vec<_>>()
         .join(", ")
+    }
+
+    fn egl_described(&self) -> Option<String> {
+        (self.backend == Backend::Gles).then(|| match &self.egl {
+            Ok(egl) => format!("egl=dma-buf import (storage {}), fences {}", egl.storage(), egl.fences()),
+            Err(e) => format!("egl=no ({e})"),
+        })
+    }
+
+    pub fn draws_pages(&self) -> bool {
+        self.fits_vello() && (self.backend == Backend::Vulkan || self.egl.as_ref().is_ok_and(Egl::storage))
     }
 
     fn assemble(adapter: &wgpu::Adapter, (device, queue, tier): Opened, backend: Backend, vello: Result<(), String>) -> Self {
         let downlevel = adapter.get_downlevel_capabilities();
         let signals = Signals::new(&device, &queue);
+        let egl = match backend {
+            Backend::Gles => Egl::new(&device),
+            Backend::Vulkan => Err("a Vulkan device".into()),
+        };
         super::pipelines::open(&device, &adapter.get_info());
-        Self { device, queue, info: adapter.get_info(), backend, tier, downlevel, vello, signals }
+        Self { device, queue, info: adapter.get_info(), backend, tier, downlevel, vello, signals, egl }
     }
 
     fn adapters(backend: Backend) -> Vec<wgpu::Adapter> {
@@ -269,18 +292,41 @@ impl Device {
     }
 
     pub fn wait_for(&mut self, sync_file: OwnedFd) -> Result<(), OwnedFd> {
-        self.signals.wait_for(sync_file)
+        match &self.egl {
+            Ok(egl) => egl.wait(sync_file),
+            Err(_) => self.signals.wait_for(sync_file),
+        }
     }
 
     pub fn arm(&mut self) -> Option<Fence> {
-        self.signals.arm()
+        match &self.egl {
+            Ok(egl) => egl.fences().then_some(Fence::Gles),
+            Err(_) => self.signals.arm(),
+        }
     }
 
     pub fn sync_file(&self, fence: Fence) -> Option<OwnedFd> {
-        self.signals.sync_file(fence)
+        match fence {
+            Fence::Gles => self.egl.as_ref().ok()?.signal(),
+            Fence::Vulkan(_) => self.signals.sync_file(fence),
+        }
     }
 
-    pub fn import(&self, dmabuf: Dmabuf<'_>, (width, height): (u32, u32)) -> Result<wgpu::Texture, String> {
+    const CANVAS: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
+        .union(wgpu::TextureUsages::TEXTURE_BINDING)
+        .union(wgpu::TextureUsages::COPY_DST)
+        .union(wgpu::TextureUsages::COPY_SRC)
+        .union(wgpu::TextureUsages::RENDER_ATTACHMENT);
+
+    pub fn import(&self, dmabuf: Dmabuf<'_>, size: (u32, u32)) -> Result<wgpu::Texture, String> {
+        match (self.backend, &self.egl) {
+            (Backend::Vulkan, _) => self.import_vulkan(dmabuf, size),
+            (Backend::Gles, Ok(egl)) => egl.import(dmabuf, DRM_FORMAT_ABGR8888, size, Self::CANVAS),
+            (Backend::Gles, Err(e)) => Err(format!("no dma-buf import on this OpenGL ES device: {e}")),
+        }
+    }
+
+    fn import_vulkan(&self, dmabuf: Dmabuf<'_>, (width, height): (u32, u32)) -> Result<wgpu::Texture, String> {
         unsafe {
             let hal_device = self.device.as_hal::<Vk>().ok_or("not a Vulkan device")?;
             let raw = hal_device.raw_device();
@@ -350,11 +396,7 @@ impl Device {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUses::STORAGE_READ_WRITE
-                    | wgpu::TextureUses::RESOURCE
-                    | wgpu::TextureUses::COPY_DST
-                    | wgpu::TextureUses::COPY_SRC
-                    | wgpu::TextureUses::COLOR_TARGET,
+                usage: crate::gpu::hal_uses(Self::CANVAS),
                 memory_flags: wgpu::hal::MemoryFlags::empty(),
                 view_formats: vec![],
             };
@@ -369,11 +411,7 @@ impl Device {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: wgpu::TextureFormat::Rgba8Unorm,
-                    usage: wgpu::TextureUsages::STORAGE_BINDING
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_DST
-                        | wgpu::TextureUsages::COPY_SRC
-                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    usage: Self::CANVAS,
                     view_formats: &[],
                 },
                 wgpu::TextureUses::UNINITIALIZED,
@@ -386,11 +424,19 @@ pub struct Exported {
     pub fd: OwnedFd,
     pub offset: u32,
     pub stride: u32,
+    pub modifier: u64,
+}
+
+pub struct Export<'a> {
+    pub size: (u32, u32),
+    pub format: wgpu::TextureFormat,
+    pub modifiers: &'a [u64],
+    pub usage: wgpu::TextureUsages,
 }
 
 impl Exported {
     pub fn dmabuf(&self) -> Dmabuf<'_> {
-        Dmabuf { fd: self.fd.as_fd(), offset: self.offset, stride: self.stride, modifier: Dmabuf::LINEAR }
+        Dmabuf { fd: self.fd.as_fd(), offset: self.offset, stride: self.stride, modifier: self.modifier }
     }
 
     const IMAGE: wgpu::TextureUsages = wgpu::TextureUsages::STORAGE_BINDING
@@ -399,32 +445,44 @@ impl Exported {
         .union(wgpu::TextureUsages::COPY_SRC);
 
     pub fn texture(device: &wgpu::Device, size: (u32, u32)) -> Result<(wgpu::Texture, Exported), String> {
-        Self::with_usage(device, size, Self::IMAGE)
+        Self::export(device, &Export { size, format: wgpu::TextureFormat::Rgba8Unorm, modifiers: &[Dmabuf::LINEAR], usage: Self::IMAGE })
     }
 
-    pub fn with_usage(device: &wgpu::Device, (width, height): (u32, u32), usage: wgpu::TextureUsages) -> Result<(wgpu::Texture, Exported), String> {
-        use wgpu::{TextureUsages as U, TextureUses as H};
-        const USES: [(U, vk::ImageUsageFlags, H); 5] = [
-            (U::COPY_SRC, vk::ImageUsageFlags::TRANSFER_SRC, H::COPY_SRC),
-            (U::COPY_DST, vk::ImageUsageFlags::TRANSFER_DST, H::COPY_DST),
-            (U::TEXTURE_BINDING, vk::ImageUsageFlags::SAMPLED, H::RESOURCE),
-            (U::STORAGE_BINDING, vk::ImageUsageFlags::STORAGE, H::STORAGE_READ_WRITE),
-            (U::RENDER_ATTACHMENT, vk::ImageUsageFlags::COLOR_ATTACHMENT, H::COLOR_TARGET),
+    fn vk_format(format: wgpu::TextureFormat) -> Result<vk::Format, String> {
+        match format {
+            wgpu::TextureFormat::Rgba8Unorm => Ok(vk::Format::R8G8B8A8_UNORM),
+            wgpu::TextureFormat::Bgra8Unorm => Ok(vk::Format::B8G8R8A8_UNORM),
+            other => Err(format!("an exportable image in {other:?} (Rgba8Unorm or Bgra8Unorm)")),
+        }
+    }
+
+    pub fn export(device: &wgpu::Device, request: &Export<'_>) -> Result<(wgpu::Texture, Exported), String> {
+        let Export { size: (width, height), format, modifiers, usage } = *request;
+        let vk_format = Self::vk_format(format)?;
+        if modifiers.is_empty() {
+            return Err("an exportable image needs at least one modifier".into());
+        }
+        use wgpu::TextureUsages as U;
+        const USES: [(U, vk::ImageUsageFlags); 5] = [
+            (U::COPY_SRC, vk::ImageUsageFlags::TRANSFER_SRC),
+            (U::COPY_DST, vk::ImageUsageFlags::TRANSFER_DST),
+            (U::TEXTURE_BINDING, vk::ImageUsageFlags::SAMPLED),
+            (U::STORAGE_BINDING, vk::ImageUsageFlags::STORAGE),
+            (U::RENDER_ATTACHMENT, vk::ImageUsageFlags::COLOR_ATTACHMENT),
         ];
-        if !USES.iter().fold(U::empty(), |all, (u, ..)| all | *u).contains(usage) {
+        if !USES.iter().fold(U::empty(), |all, (u, _)| all | *u).contains(usage) {
             return Err(format!("an exportable image with usage {usage:?}"));
         }
-        let (vk_usage, hal_usage) =
-            USES.iter().filter(|(u, ..)| usage.contains(*u)).fold((vk::ImageUsageFlags::empty(), H::empty()), |(v, h), (_, vu, hu)| (v | *vu, h | *hu));
+        let vk_usage = USES.iter().filter(|(u, _)| usage.contains(*u)).fold(vk::ImageUsageFlags::empty(), |all, (_, v)| all | *v);
+        let hal_usage = crate::gpu::hal_uses(usage);
         unsafe {
             let hal_device = device.as_hal::<Vk>().ok_or("not a Vulkan device")?;
             let raw = hal_device.raw_device();
-            let modifiers = [Dmabuf::LINEAR];
-            let mut list = vk::ImageDrmFormatModifierListCreateInfoEXT::default().drm_format_modifiers(&modifiers);
+            let mut list = vk::ImageDrmFormatModifierListCreateInfoEXT::default().drm_format_modifiers(modifiers);
             let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
             let info = vk::ImageCreateInfo::default()
                 .image_type(vk::ImageType::TYPE_2D)
-                .format(vk::Format::R8G8B8A8_UNORM)
+                .format(vk_format)
                 .extent(vk::Extent3D { width, height, depth: 1 })
                 .mip_levels(1)
                 .array_layers(1)
@@ -462,6 +520,10 @@ impl Exported {
                 what
             };
             raw.bind_image_memory(image, memory, 0).map_err(|e| fail(format!("binding the memory: {e}")))?;
+            let mut chosen = vk::ImageDrmFormatModifierPropertiesEXT::default();
+            ash::ext::image_drm_format_modifier::Device::new(hal_device.shared_instance().raw_instance(), raw)
+                .get_image_drm_format_modifier_properties(image, &mut chosen)
+                .map_err(|e| fail(format!("the image's modifier: {e}")))?;
             let fd_ext = ash::khr::external_memory_fd::Device::new(hal_device.shared_instance().raw_instance(), raw);
             let fd = fd_ext
                 .get_memory_fd(&vk::MemoryGetFdInfoKHR::default().memory(memory).handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT))
@@ -480,7 +542,7 @@ impl Exported {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
+                format,
                 usage: hal_usage,
                 memory_flags: wgpu::hal::MemoryFlags::empty(),
                 view_formats: vec![],
@@ -495,13 +557,13 @@ impl Exported {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    format,
                     usage,
                     view_formats: &[],
                 },
                 wgpu::TextureUses::UNINITIALIZED,
             );
-            Ok((texture, Exported { fd, offset, stride }))
+            Ok((texture, Exported { fd, offset, stride, modifier: chosen.drm_format_modifier }))
         }
     }
 }
@@ -570,10 +632,11 @@ impl Signals {
         let queue = unsafe { self.queue.as_hal::<Vk>() }?;
         queue.add_signal_semaphore(semaphore, None);
         self.next = (self.next + 1) % self.semaphores.len();
-        Some(Fence(semaphore))
+        Some(Fence::Vulkan(semaphore))
     }
 
-    pub fn sync_file(&self, Fence(semaphore): Fence) -> Option<OwnedFd> {
+    pub fn sync_file(&self, fence: Fence) -> Option<OwnedFd> {
+        let Fence::Vulkan(semaphore) = fence else { return None };
         let fd = unsafe {
             let hal_device = self.device.as_hal::<Vk>()?;
             let ext = ash::khr::external_semaphore_fd::Device::new(hal_device.shared_instance().raw_instance(), hal_device.raw_device());
@@ -581,5 +644,46 @@ impl Signals {
             ext.get_semaphore_fd(&info).ok()?
         };
         (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: (u32, u32) = (64, 32);
+
+    fn device() -> Device {
+        Device::open_hardware().expect("a Vulkan device that exports dma-bufs")
+    }
+
+    #[test]
+    fn the_default_export_stays_a_linear_rgba_image() {
+        let device = device();
+        let (texture, exported) = Exported::texture(&device.device, SIZE).expect("an exported image");
+        assert_eq!(texture.format(), wgpu::TextureFormat::Rgba8Unorm);
+        assert_eq!(exported.dmabuf().modifier, Dmabuf::LINEAR);
+        assert!(exported.stride >= SIZE.0 * 4, "a row holds the width: stride {}", exported.stride);
+    }
+
+    #[test]
+    fn a_render_target_exports_in_the_format_and_modifier_asked_for() {
+        let device = device();
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
+        let request = Export { size: SIZE, format: wgpu::TextureFormat::Bgra8Unorm, modifiers: &[Dmabuf::LINEAR], usage };
+        let (texture, exported) = Exported::export(&device.device, &request).expect("an exported render target");
+        assert_eq!((texture.format(), texture.usage()), (wgpu::TextureFormat::Bgra8Unorm, usage));
+        assert_eq!(exported.modifier, Dmabuf::LINEAR, "the only modifier offered is the one chosen");
+        assert!(exported.stride >= SIZE.0 * 4, "a row holds the width: stride {}", exported.stride);
+    }
+
+    #[test]
+    fn an_export_without_a_modifier_or_in_another_format_is_refused() {
+        let device = device();
+        let usage = wgpu::TextureUsages::COPY_SRC;
+        let none = Export { size: SIZE, format: wgpu::TextureFormat::Rgba8Unorm, modifiers: &[], usage };
+        assert!(Exported::export(&device.device, &none).is_err());
+        let float = Export { size: SIZE, format: wgpu::TextureFormat::Rgba16Float, modifiers: &[Dmabuf::LINEAR], usage };
+        assert!(Exported::export(&device.device, &float).is_err());
     }
 }

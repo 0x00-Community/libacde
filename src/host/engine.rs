@@ -53,7 +53,7 @@ fn delayed(isolate: *mut c_void, task: v8::Task, delay: f64) {
 pub fn init() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        v8::icu::set_default_locale("zh-Hans");
+        v8::icu::set_default_locale(&crate::host::languages::formats());
         v8::V8::set_flags_from_string("--js-float16array --js-explicit-resource-management");
         if crate::runtime::dev_mode() {
             v8::V8::set_flags_from_string("--inspector-live-edit");

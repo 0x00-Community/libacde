@@ -23,8 +23,7 @@
   所以那条不生效). 还没有: 页面自己的 `@media (scripting)` / `matchMedia('(scripting)')`.
 - **相对地址**: 都按文档的地址解析, 和浏览器一样: acde-dom 的 `env.url` 一变 (加载、`pushState` / `replaceState`、前进后退) 就经 DomNative
   `setBaseUrl` 交给 render (blitz `set_base_url`), 所以 HTML 里写的、JS 设的属性 (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的
-  `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文 (2026-11-19 以前
-  `PageSource.html` 用正则把静态的 `src` / `href` / `poster` 改成绝对路径, 子目录页面里别的写法都按根目录解析). 还没有: `<base href>`.
+  `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 还没有: `<base href>`.
 - **样式表和别的子资源** (`<link rel=stylesheet>`、`<img>`、`@font-face`、CSS 背景图): 应用包里的文件 render 直接读盘; 读不到的 http / https /
   `blob:` 地址 render 的 `Loader` 发到页面线程, 经页面的网络栈取 (acde-dom `core/resources.ts` `loadResource`: 和 `fetch` 同一套路由、代理、
   证书、重定向, `acdev network` 里是 `image` / `stylesheet` / `font`). 规则按 destination 照浏览器: 图片和样式表 no-cors (不带 `Origin`, body 照用),
@@ -61,7 +60,7 @@
   (HTML、脚本、样式、JSON、wasm、字体、图片、音视频), 固定、和系统无关; 别的 (文稿、表格、压缩包、`.md` …) 是 `application/octet-stream`.
   用户文件的类型不走这张表, 走宿主系统 (`env.fileType`).
 - **浏览器接口 → 窗口** (acde-host `webapp.ts` / `pagecalls.ts` / `downloads.ts`): `window.close()` / `location.reload()` 关闭 / 重启这个 web;
-  桌面页也接 `location.reload()` (2026-11-24 起, 之前桌面页没接, 重载什么也不做), F5、Ctrl+R 在桌面页上也重载 (页面自己 `preventDefault` 了就不管; 只在桌面页, 应用窗口不抢这两个键, 终端要用 Ctrl+R): `WebAppPage.reloadable` 先派 `beforeunload`, 没被拦下就发 `window.reload`, 启动器按桌面重新拿面再起页面;
+  桌面页也接 `location.reload()`, F5、Ctrl+R 在桌面页上也重载 (页面自己 `preventDefault` 了就不管; 只在桌面页, 应用窗口不抢这两个键, 终端要用 Ctrl+R): `WebAppPage.reloadable` 先派 `beforeunload`, 没被拦下就发 `window.reload`, 启动器按桌面重新拿面再起页面;
   `localStorage` / `sessionStorage` 见 `docs/agents/web/storage.md`「网页存储」; `alert` 画在窗口里 (`confirm` / `prompt` 返回 false / null; acdev dev 里能事先答复, 见
   `docs/agents/dev/dev-ipc.md`「acdev dev」的 `dialog`. 页面可以等用户回答的模态对话框还没有);
   外部链接交给浏览器应用 (宿主窗口里要 slots 的浏览器应用跑不了, 不打开, 见 `docs/agents/web/default-apps.md`「默认应用」), 下载 (`<a download>` 等, `pagecalls.ts` `#download`) 由页面胶水取到内容后经 rpc 发 `page.download`, 但会话和单应用宿主窗口的启动器都没接这个方法 (回 501 unsupported), 所以现在不存文件, 页面只记一行 `download of …` 日志; 桌面的 `on('download')` 事件也就收不到; 打开 / 保存文件的选择器见 `docs/agents/web/fs.md`「打开和保存文件」; 隐藏 / 显示是 `visibilitychange`;
@@ -107,7 +106,7 @@
   属性名和 `getElementsByTagName` 只在 HTML 文档里的 HTML 元素上转小写, `tagName` 同理. XML 文档里元素的 `innerHTML` / `outerHTML` 用 XML
   序列化 (require well-formed, 不良构抛 `InvalidStateError`), 赋值用 XML 片段解析 (上下文元素的命名空间声明都在作用域里, 出错 `SyntaxError`).
   `XMLSerializer` 照 DOM Parsing 的 XML 序列化 (命名空间前缀表、`ns1` 生成前缀、空元素 `/>`), 和 WPT 记的浏览器行为一致的几处: 去掉没有命名空间的
-  `xmlns` 属性、命名空间相同的元素也保留显式的 `xmlns=""`、属性的命名空间没声明过时总是生成新前缀. WPT 2026-11-09 macOS: `domparsing`
+  `xmlns` 属性、命名空间相同的元素也保留显式的 `xmlns=""`、属性的命名空间没声明过时总是生成新前缀. WPT macOS 上 `domparsing`
   147 → 277 / 2369 (`DOMParser-parseFromString-xml-parsererror` 23 / 23、`XMLSerializer-serializeToString` 29 / 33、实体、CDATA、往返全过;
   剩下的大多是 `innerHTML` 的 Trusted Types、`createContextualFragment`、`positional-methods` 那批和 iframe); `dom/nodes` 3066 → 4114 / 6112
   (62 个文件变好, 没有变差的; `createElementNS`、`createDocument`、`*NS` 的属性和集合、处理指令、选择器大小写).
@@ -193,7 +192,7 @@
     - 尾巴 (`Node::tail`): 输入静了以后节点还会出声的帧数 (延迟 = `maxDelayTime`, 压缩器 1.625 s, 卷积 = 冲激响应长度, 滤波器到输出低于 1e-7),
       尾巴没完的节点不回收、算作还活着.
     - 对 Chrome: 同一段脚本 (`OfflineAudioContext`, 每种节点) 在 Chrome 和 acdev 里各跑一遍, 结果对比见 libacde 提交信息.
-- **视频** (src/media `acde-media`): 用系统的框架解码, 不随包带编解码器 (用户定; 不链接 ffmpeg).
+- **视频** (src/media `acde-media`): 用系统的框架解码, 不随包带编解码器 (不链接 ffmpeg).
   - `Player::open(source)` (`Source::Bytes` 内存里的字节, 或 `Source::File` 打开的文件, 按字节范围读, 不整份读进内存) 探出 `Info {duration, width, height, audio, video}`, 每个轨一条读线程 (`acde-video` / `acde-video-audio`) 各自往
     有界队列里解: 视频 RGBA 帧 (领先 4 帧), 音频 48 kHz 立体声 f32 交错 (领先半秒). 两个轨分开读, 不会一个轨满了卡住解封装器让另一个轨饿死.
     `seek(t)`: 清队列, 两条线程都停下后由最后一条重启解码器. 消费方拉: `take_audio` (混音器线程)、`frame_at(t)` (取到时间的最后一帧,
@@ -223,7 +222,7 @@
   - 视频从哪读 : 同源的本地资源 (包内文件、借出的目录, 如壁纸页的 `/media/`) 按文件开: JS 把地址交给 `openVideo(media, node, url)`,
     src/host `dom.rs` `open_asset` 用和 `fetch` 同一个 `Assets::file` 找文件 (解开符号链接后核对仍在目录里), 打开后交 `Source::File`,
     播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 找不到 (别的源、`blob:` / `data:`、后端路径) 时 `openVideo` 同步回 `null`,
-    退回原来的路: `fetch` 整份取来再交字节. 开发工具 `route` 拦了这个地址时也走 `fetch`, 让假的回应生效. 按文件开的不经 `fetch`,
+    退回 `fetch`: 整份取来再交字节. 开发工具 `route` 拦了这个地址时也走 `fetch`, 让假的回应生效. 按文件开的不经 `fetch`,
     所以不出现在网络记录里. `file:` 地址的视频还没有 (`fetch` 不给 `file:`). `<audio>` 仍整份取 (symphonia 从内存解).
   - 解析出来的 (`loadPage`、`innerHTML` / `outerHTML` / `insertAdjacentHTML`) 和克隆出来的 (`cloneNode` / `importNode`) `<video>` /
     `<audio>` 有 `src` 或 `<source>` 就自己开始加载 (标准: 设了 `src` 就跑加载算法), `preload="none"` 且没有 `autoplay` 时发 `loadstart` 和
@@ -231,7 +230,7 @@
   - 帧现在在 CPU 内存里, 送进 GPU 要上传一次; 硬解的零拷贝 (Linux dmabuf、macOS IOSurface) 还没有.
 - **设备的标准接口** (acde-dom `src/device/`, src/host `device.rs`, 每个 web 都有的原生 `device`): 系统的状态只经 web 标准接口给网页,
   改设置的不在这里 (标准里没有, 那些归 `acde:power` 等模块). `navigator.getBattery()` (Battery Status): Linux 上读 UPower 的 DisplayDevice
-  (runtime `battery.rs`), 属性变了经 PropertiesChanged 推给同一个 `BatteryManager` 并发 `chargingchange` / `levelchange` / `chargingtimechange` /
+  (runtime `machine/battery.rs`), 属性变了经 PropertiesChanged 推给同一个 `BatteryManager` 并发 `chargingchange` / `levelchange` / `chargingtimechange` /
   `dischargingtimechange`; 没有电池、没有 UPower 或别的平台按规范给接着电源的默认值 (charging true, level 1, chargingTime 0, dischargingTime Infinity).
   每个 navigator 只有一个 BatteryManager, `getBattery()` 回同一个 promise.
   `navigator.wakeLock.request('screen')` (Screen Wake Lock, 只在 Linux; 别处没有 `navigator.wakeLock`): runtime `wakelock.rs` 拿 logind 的
@@ -241,6 +240,104 @@
   PropertiesChanged; `userState` 是 idle 当且仅当会话标了空闲且已空闲到 threshold (不到就定时补算), `screenState` 看 LockedHint. 空闲提示由桌面写给
   logind (acdes 的合成器、宿主桌面的会话管理器), 所以比 threshold 更早的空闲要等桌面先标. 授权是审批能力 `idleDetection` (清单声明,
   `IdleDetector.requestPermission()` 弹 acdev 的批准提示, `permissions.query({name: 'idle-detection'})` 看它); threshold 小于 1 分钟 TypeError.
+- **WebCodecs** (libacde-next #15; src/media `codec/`, src/host `codecs.rs` (`natives.codecs`), acde-dom `src/media/webcodecs/`): 包级别的编解码,
+  和上面按整个文件放的 `Player` 分开; 同样只用系统的编解码器. 现在有 `VideoDecoder`、`VideoEncoder`、`AudioDecoder`、`AudioData`、
+  `AudioEncoder`、`EncodedVideoChunk` / `EncodedAudioChunk`, 页面和专用 worker 里都有 (worker 的 `natives.codecs` 是它自己线程上的一套,
+  随 worker 结束). `VideoFrame` 内部的画布用 `OffscreenCanvas`, 所以 worker 里也能用, 也收 `OffscreenCanvas` 作源.
+  `VideoFrame`、`AudioData`、`EncodedVideoChunk` / `EncodedAudioChunk` 能经 `postMessage` / `structuredClone` 传 (按值复制, 两边各关各的;
+  已关闭的抛 DataCloneError), 前两个还能转移 (源对象随后关闭); 存储用的序列化 (IndexedDB、`history.pushState`, 包在 `core/clone` 的
+  `forStorage` 里) 对它们抛 DataCloneError, 和规范一致. 能编什么看平台: macOS 只有 H.264 / HEVC 编码器
+  (所以导出 MP4, 不能出 VP9 的 WebM), Linux 按 GStreamer 装的插件 (用户 11-26 定的: 接受各平台格式不同, 不自带 libvpx).
+  - 每次 `configure` 起一个 `acde::media::codec::Instance`, 在自己的 `acde-codec` 线程上按顺序处理输入; 输出经 `open` 给的回调回页面,
+    页面还没处理完的最多 2 个 (且合计 64 MB), 多了编解码线程等着 (`Callback::call_then` 的回执), 所以解码快过页面时不会堆帧.
+    每取走一个输入回一个 `taken`, `decodeQueueSize` 减一并 (每批) 发 `dequeue`. `close` / `reset` / 页面或 worker 结束时线程结束,
+    在等页面的也照样结束 (停止标志); `reset` 和出错把挂着的 `flush` 分别以 AbortError 和那个错误拒绝.
+    VideoToolbox 在自己的线程上异步交出帧和块, 回调里经 `Waker` 给编解码线程发一个 `Poll` (多次唤醒合成一个), 由编解码线程照常
+    (按序、受上面的回执约束) 交给页面: 不 `flush` 的实时编解码也一块不落、不晚一帧. `Waker` 握着命令通道的发送端, 所以关闭时显式发 `Stop`.
+  - macOS: VideoToolbox 解 H.264 / HEVC (`avcC` / `hvcC` 描述, 或没有描述时从第一个关键帧的 Annex B 里取参数集)、VP9 (按 codec 字符串造
+    `vpcC`)、AV1 (`av1C`), 出 BGRA 再在 Rust 里换成紧排的 RGBA, 页面拿到 `format: 'RGBA'` 的 `VideoFrame`. VideoToolbox 按解码顺序给帧,
+    所以按 SPS 允许的重排深度 (`max_num_reorder_frames`, 没有时按 level 的 DPB; HEVC 的 `sps_max_num_reorder_pics`; 最多 16) 扣住再按时间戳
+    放, `flush` 时全放. 硬件 VP9 解码器有最小尺寸 (M3 Pro 上 64x48 起不来, 96x72 可以), 所以给了 coded size 时 `isConfigSupported`
+    真的按这个尺寸开一次会话来答. 这台 Mac 能解 h264 / hevc / vp9 / av1 (vp8 不行), 只能编 h264 / hevc.
+  - 色彩: H.264 / HEVC 的码流没标矩阵 / 原色 / 传递函数时 (VUI 里没有, 格式描述的扩展里就没有), 照 Chrome 按 BT.709 补进格式描述的扩展再开会话,
+    否则 VideoToolbox 给标清尺寸默认 BT.601, 颜色和 Chrome 差几个色阶 (clip.mp4: 50,102,202 对 Chrome 的 44,103,208). 标了的照码流的, 只补缺的那几项.
+    VP9 的帧头自带色彩空间, 不补.
+  - 交给 VideoToolbox 的每一帧带一个序号当 refcon (不是装箱的指针), 时长按序号记在表里; 回调和被拒的那一帧谁先把序号取出来谁处理,
+    所以不会重复释放. 没有描述的 H.264 / HEVC 是 Annex B, 送进去前改成 4 字节长度前缀; 描述里的 NAL 长度不是 4 的也照样改写.
+  - 页面一侧: `EncodedVideoChunk` / `EncodedAudioChunk` 自己留一份字节, 交给原生的就是这一份 (原生那边再复制), 不经公开成员.
+    `dequeue` 每批取走的输入发一次 (微任务合并), 页面的 `output` 回调抛的异常照未捕获异常报, 不关编解码器.
+  - 音频解码 (macOS, AudioToolbox 的 `AudioConverter`, 一包一包喂, 出 f32 交错再在 Rust 里拆成平面): AAC-LC (`mp4a.40.2` / `mp4a.67`;
+    描述是 AudioSpecificConfig, 包成 `esds` 当 magic cookie; 没有描述时块是 ADTS, 去掉头再送)、HE-AAC / HE-AACv2 (`mp4a.40.5` / `40.29`,
+    要描述: 输入格式取 `kAudioFormatProperty_FormatList` 的第一项, 输出才是 SBR 加倍后的采样率; ADTS 里的隐式 SBR 没测过, 答不支持)、
+    Opus (单声道和立体声, 映射族 0; 包的帧数从 TOC 算, 写进包描述)、MP3、FLAC (16 / 24 位, 不给 cookie, 帧头自带参数). Vorbis 系统没有, 不支持.
+    页面拿到 `format: 'f32-planar'` 的 `AudioData` (Chrome 给 Opus 是 `f32`, 格式本来由实现定, 页面按 `copyTo` 取).
+    - 和 Chrome 对齐的几处 (`chrome-raw` 逐块比过): 时间戳是帧计数的钟, 起点是 configure / flush 后第一块的时间戳, 之后按已出的帧数累加,
+      不看后面各块自己的时间戳 (Opus 第二块是 13000 不是块上的 14000). Opus 有 OpusHead 时开头扔掉 pre-skip 那么多帧, 扔掉的也算进钟
+      (第一块 648 帧在 -500); 没有描述不扔. AAC 不剪 priming (第一块在 -21333). 解码器都设 `kAudioConverterPrimeInfo` 为 0, 不然 Apple 的
+      Opus 解码器自己再扔开头 120 帧, 和 libopus 错开 2.5 ms.
+    - 还不一样的: Apple 的 MP3 解码器自己扔掉 529 帧解码延迟 (PrimeInfo 管不到, PrimeMethod 不可设), Chrome 不扔: 我们的 MP3 比 Chrome
+      早 11 ms, 结尾也少这 529 帧.
+    - 测试数据 `tests/fixtures/media/tone2*` (左 440 Hz 右 660 Hz) 由 ffmpeg (aac、libopus `-frame_duration 60`、libmp3lame、flac) 和
+      `afconvert -d aach` / `aacp` 生成, `packets.py` 抽包; 测试按左右声道的频率、和 ffmpeg 解码结果的对齐 (Opus、FLAC 逐样本一致) 来判.
+  - 视频编码 (macOS, VideoToolbox 的 `VTCompressionSession`): H.264 (Baseline / Main / High, 按 codec 字符串) 和 HEVC Main. 帧在 JS 里取可见区域的
+    RGBA (`videoFrames.rgba`; 尺寸和配置不同时先画到配置大小的画布上缩放), Rust 换成 BGRA 写进会话自己的 IOSurface 像素缓冲池. 不重排帧 (没有 B 帧),
+    关键帧只在第一帧和页面要的时候出 (`MaxKeyFrameInterval` 设得很大, 和 Chrome 一样); 码率按 `AverageBitRate`, `bitrateMode: 'constant'` 用
+    `ConstantBitRate`; `quantizer`、`alpha: 'keep'`、L1T1 以外的 `scalabilityMode` 答不支持. H.264 照 Chrome 按 codec 字符串的 level 查尺寸
+    (level 的最大帧宏块数和边长), 所以 `avc1.42001f` 的 1080p 不支持; HEVC 不查 (Chrome 也不查). 色彩: 会话和像素缓冲都标 bt709 原色、sRGB 传递、
+    bt709 矩阵、有限范围, `decoderConfig.colorSpace` 报同样的值 (Chrome 报的就是这个). 输出: 长度前缀的块 + `avcC` / `hvcC` 当描述 (从输出格式的
+    `SampleDescriptionExtensionAtoms` 取, 变了才再给); `avc.format` / `hevc.format` 是 `annexb` 时换成起始码, 关键帧前带上参数集, 不给描述.
+    关键帧按 NAL 类型认 (H.264 IDR, HEVC IRAP). `metadata` 和 Chrome 一样: 第一块 (和描述变了的块) 有 `decoderConfig` (成员按字母序, 描述是
+    `ArrayBuffer`), 其余是 `{}`; `isConfigSupported` 交回的配置也按字母序并补上默认值.
+  - 音频编码 (macOS, `AudioConverter` 从交错 f32 到 AAC-LC): 单声道和立体声, 系统编码器收的 AAC 采样率都行 (Chrome 只给 44.1 / 48 kHz,
+    我们多给不碍事); 码率取编码器列出的最接近的一档. AudioSpecificConfig 从编码器的 `esds` cookie 里取, 随第一块给; `aac.format: 'adts'`
+    时每包加 ADTS 头, 不给描述. 时间戳照 Chrome: 第一个输入的时间戳起按帧数算, 每包 1024 帧, 48 kHz 下时长 21333 / 21334 交替.
+    和 Chrome 不同: Chrome 结尾多出一个静音包 (48 kHz 一秒是 50 包, 我们 49 包), 我们的已经含 priming 和全部输入帧 (解回来结尾完整),
+    所以导出的 MP4 比 Chrome 的短 21 ms. `decoderConfig` 在第一块上 (不管有没有描述), 成员按字母序. `bitrateMode: 'constant'` 还没有 (答不支持);
+    `isConfigSupported` 交回的 `opus` 也按 Chrome 补上默认值.
+  - Opus 编码 (macOS, 同一个 `AudioConverter`): 单声道 / 立体声, 输入的采样率在转换器里转成 48 kHz, `opus.frameDuration` 2.5-60 ms. 描述是
+    OpusHead: pre-skip 取编码器的 `kAudioConverterPrimeInfo` (312, 和 Chrome 的 libopus 一样), 输入采样率照写; 时间戳按 48 kHz 的帧钟.
+    一秒 48 kHz 立体声 51 包, OpusHead 和 Chrome 的逐字节相同; 按 pre-skip 剪掉后与输入逐样本对齐. 非 48 kHz 输入多出转换器的延迟
+    (44.1 kHz 8 帧, 16 kHz 23 帧, 都在 1 ms 内). `opus.format: 'ogg'`、`usedtx`、`useinbandfec`、`packetlossperc` 系统编码器做不到, 答不支持;
+    `complexity`、`signal`、`application` 是调优提示, 接受但不生效.
+  - `AudioData` 的格式互转照 Chrome 的规则, 逐字节一样: 整数转浮点正半边除以最大值、负半边除以最小值的绝对值; 浮点转整数先夹到 [-1, 1],
+    按同样的不对称比例乘, 在 float32 里算完截断, 再夹到上限 (u8 先加 128 再截断).
+  - 别的系统暂时都答不支持 (Linux 的 GStreamer 那一半在后面).
+  - 限制: 在还有输入没处理完时再 `configure`, 没处理的那些按 `reset` 丢掉 (规范要求按旧配置处理完).
+- **合成的媒体来源** (`MediaStreamAudioDestinationNode`、`canvas.captureStream()`; src/media `capture/` 的 `Capture::synthetic`, src/host
+  `capture.rs` 的 `register` / `tap_*`, `audio/live.rs` 的 `LiveOut`, acde-dom `src/media/stream.ts` 的 `syntheticSource`):
+  - `AudioContext.createMediaStreamDestination()`: 音频图里一个 `StreamOut` 节点 (种类 16, 一个输入、没有输出, 和别的节点一样每个量子都处理), 把输入
+    (单声道复制成双声道, 上下文不是 48 kHz 时线性重采样) 写进一个合成的音频 `Capture`, 登记在和麦克风同一张来源表里. 所以它的轨道在别处就像麦克风:
+    另一个上下文的 `createMediaStreamSource`、`<audio srcObject>` 都能用, 录制器经 `tapOpen` / `tapRead` / `tapClose` (`natives.audio`) 读 PCM.
+    轨道全部停下时释放来源. `channelCountMode` 是 `explicit`, 收 `channelCount` 等选项.
+  - `HTMLCanvasElement.captureStream(frameRate?)`: 一个 `CanvasCaptureMediaStreamTrack` (`canvas`、`requestFrame()`), 来源是合成的 (没有设备, 不经
+    原生). 画布每次画了新东西版本号加一 (2D 在 `canvases.writing`、改尺寸; WebGL 在 present 出了新帧时; WebGPU 在 present 等着的上下文),
+    2D 的版本在 `flush` 里按每个画过的上下文加一 (不是每条命令), 页面每个任务结束和每帧末尾 (`collectCanvasFrames`) 看版本变了才出一帧 `VideoFrame`
+    (构造帧或交给录制器时出的异常按未捕获异常报, 不打断任务末尾的其余步骤), 所以静止的画布只出一帧 (和 Chrome 一样);
+    `frameRate` 给了就按它限 (间隔留 0.8 倍的余量, rAF 节奏的抖动不丢帧), 0 只在 `requestFrame()` 后出. 帧只交给订阅了的录制器, 没人要时不读像素.
+    `getSettings()` 的宽高跟着画布. 每个画布捕获还登记一个合成的视频来源 (`natives.audio.videoSource`), 所以 `<video srcObject>` 像播摄像头一样播它:
+    只在有媒体元素播着时才订阅帧, 经 `pushFrame` 把 RGBA 推给这个来源 (订阅时先推一帧当前画面), 不播了就退订. 还没有: `HTMLMediaElement.captureStream()`;
+    `drawImage(video)` 对实时流 (摄像头和画布流都是) 画不出像素.
+- **MediaRecorder** (acde-dom `src/media/recorder/`): 在我们自己的 `VideoEncoder` / `AudioEncoder` 上, 自己写分片 MP4 (`mp4.ts`: ftyp + moov
+  (每轨一个 trak, mvex/trex), 之后每段 moof + mdat; 视频时间刻度微秒, 音频按采样率; AAC 写 `esds` 和跳过 2112 帧 priming 的 `elst`, Opus 写 `dOps`).
+  - 格式只有 MP4: `isTypeSupported` 认 `video/mp4` / `audio/mp4`, codecs 是 `avc1[.xxxxxx]`、`mp4a.40.2`、`opus`, 并且要这台机器的
+    `natives.codecs` 真的能编 (所以没有编码器的系统一律 false, 构造和 `start()` 抛 NotSupportedError); WebM 一律 false (macOS 编不了 VP8 / VP9,
+    也没写 WebM 封装; 用户 11-26 定的平台差异). 不给 mimeType 时出 `video/mp4;codecs=avc1,mp4a.40.2` (Chrome 默认 WebM). `mimeType` 在 `start` 事件时
+    才补上 codecs (和 Chrome 一样).
+  - 视频: 画布轨道直接拿捕获的帧; 别的视频轨道 (摄像头) 按轨道帧率的两倍轮询 `natives.capture.frame(source, seen)`, 有新帧就做成 RGBA 的
+    `VideoFrame` 交给同一个编码器 (每帧的 RGBA 要过一次 V8, 1080p 30 fps 约 240 MB/s; 以后可以改成原生直接编码). 读不到帧的视频轨道
+    `start()` 抛 NotSupportedError. 开发模式 (standalone) 不给 camera 授权, 所以摄像头录制只有 JS 单元测试 (假的 capture 原生) 覆盖. 第一帧决定尺寸 (奇数加一成偶数, 帧缩放到这个尺寸, 不是裁切), level 按尺寸挑最小的 Baseline
+    (`avc1.42E0xx`); 关键帧默认每秒一个 (Chrome 约 0.6 秒), `videoKeyFrameIntervalDuration` / `Count` 照用, 两个都给抛 NotSupportedError;
+    编码队列超过 2 帧就丢帧. 每个关键帧开一段新分片, 分片里最后一帧的时长用下一帧补上, 停止时最后一帧延到停止时刻.
+  - 音频: 每 20 ms 从来源的 Tap 拉一次 (48 kHz 立体声) 交给 AAC (或 Opus) 编码器. 测过的来源是 `MediaStreamAudioDestinationNode`; 麦克风轨道走同一条
+    Tap 路, 但还没在真机上录过. 时间线按真实时间对齐: 拉到的样本比流逝的时间落后超过 50 ms
+    (上下文刚开始是 suspended、中途挂起) 就先补静音. 实测画面闪白和同时的咔哒声在录出的文件里相差 0-40 ms (视频略晚, 画布帧在任务末尾才取).
+  - 事件和时间: `start` / `dataavailable` (`BlobEvent`, `timecode` 从开始算, 默认 NaN) / `stop` / `pause` / `resume` / `error` (`ErrorEvent`,
+    轨道集合变了是 InvalidModificationError, 在任务里检查, 同步 `stop()` 掉的不报); 所有轨道结束后在下一个任务里停. `start(timeslice)` 按时把已有的样本
+    切成分片交出 (第一块是初始化段), `start(0)` 当最小间隔 (10 ms); 暂停的时间从时间线里去掉.
+  - 还不一样: Chrome 在 `start` 时就写好容器头, 所以刚开始的 `requestData()` 有数据; 我们的 moov 要等编码器给出 avcC / ASC, 那时是空块.
+  - 验证: WPT `mediacapture-record` (非 https 的) 加 `mediacapture-fromelement`、`the-mediastreamaudiodestinationnode-interface` 在 Mac 上 598 / 669;
+    录出的文件 ffmpeg 解码无错: 2D / WebGL / WebGL2 / WebGPU 画布 (真实颜色)、MP4 里的 Opus、纯音频 `audio/mp4`、321x241 和 2560x1440、
+    暂停一秒 (文件 2.0 s, 画面和声音都没有空洞)、300 ms 一块的 7 块拼起来; 目标节点的轨道进另一个上下文的分析器 (RMS 0.70) 和 `<audio srcObject>` 都有声.
 - **摄像头和麦克风** (`getUserMedia`; src/media `capture/`, src/host `capture.rs` / `audio/live.rs`, acde-dom `src/media/stream.ts`):
   - 权限: 清单 `capabilities` 写了 `camera` / `microphone` 的应用才拿得到 (Broker `#grants` → web 的 grant →
     `natives.capture` 只装给有的 web, 桌面两个都有); 没写的: `getUserMedia` `NotAllowedError`、`enumerateDevices` 不列这一类、
@@ -308,6 +405,11 @@
   - 消息走 v8 的 ValueSerializer (`Envelope`): `postMessage` 当场序列化, 转移列表先整体检查 (重复、已分离、不可分离如 wasm 内存、不能转移的
     类型都是 `DataCloneError`, 这时什么都不分离), 写完才分离; 转移的 ArrayBuffer 把 backing store 原样交给对方 isolate, 不复制 (发送方的
     isolate 没了也照样能读). 反序列化失败发 `messageerror`.
+  - `importScripts` 同步地取、跑脚本: 应用的文件、`blob:`、`data:` 当场读; 后端的经 `exchangeSync` (acde-dom `core/net`) 走和 `fetch` 同一套交换
+    (重定向、cookie、CORS), 只是每个后端请求用阻塞的 `backend.requestSync` (src/host `backend.rs`): 请求照样在运行时的执行线程上跑, worker 的线程
+    等它的事件到 `end` / `error`, 每 20 ms 看一次 worker 是不是在停, 在停就放弃这个请求 (`terminate_execution` 打断不了原生的等待), 所以页面没了、
+    `terminate()` 时卡在一个不回应的后端上的 worker 也照样结束. 页面的线程调 `requestSync` 抛错 (只有 worker 能阻塞). 状态码不是 2xx 时抛
+    `NetworkError`; 跑脚本时用重定向后的地址. 别的源的脚本 (CDN 上的库) 也照样取来跑, 不要 CORS, 同 Chrome. WPT 的 `.any.worker.html` 变体都由后端 (wptserve) 给, 靠这条才能在第一行 `importScripts` 里取到脚本.
   - 错误: worker 里没捕获的异常先在 worker 的全局上发可取消的 `ErrorEvent` (见下面「未捕获的错误」), 没取消就到页面的 `Worker` 上再发一次
     (`message`、`filename`、`lineno`、`colno`), 还没取消就按页面的未捕获错误报告; 找不到位置时 `filename` 是 worker 的地址.
     未处理的 rejection 在 worker 里发 `unhandledrejection`, 不转给页面.
@@ -322,7 +424,7 @@
   - 对 Chrome: 同一页测试 (早到的消息、`name` / `location` / `navigator`、worker 里 `fetch` 和 `importScripts`、Float32Array 转移 300 次来回、错误
     事件、`close`、模块 worker、`blob:` worker 里跑 wasm、`terminate` 打断死循环、各种拒绝) 结果一致; 256 KB 转移来回一次 0.016 ms (Chrome 0.017).
   - 还没有: 把 `MessagePort` 转给 worker (抛 `DataCloneError`)、`SharedArrayBuffer`、克隆 `WebAssembly.Module`、worker 里的
-    WebGPU / IndexedDB / Cache API / cookie、`OffscreenCanvas` 的 `webgpu` 和 `bitmaprenderer` 上下文、嵌套 worker、`importScripts` 后端的脚本和页面建的 `blob:` URL
+    WebGPU / IndexedDB / Cache API / cookie、`OffscreenCanvas` 的 `webgpu` 和 `bitmaprenderer` 上下文、嵌套 worker、`importScripts` 页面建的 `blob:` URL
     (`NetworkError`)、worker 里的同步 XHR; DevTools 看不到 worker (没有 worker 目标, Network 面板不记它的请求), dev 的 console 记录不含 worker 的输出.
 - **iframe** (src/host `iframe/`, acde-dom `dom/iframe/`, 页面胶水 `page/src/iframe/`):
   - 每个连进文档的 `<iframe>` 一个子文档, 跑在父页面起的自己的线程上 (V8 `acde-frame`, 8 MiB 栈; j8 构建里是 j8 页面线程), 自己的 isolate、
@@ -371,15 +473,27 @@
   - 全局对象上没有任何私有字段, 也没有额外的 `acde:` 模块.
 - **User Timing** (acde-dom `core/performance.ts`, 页面和 worker 共用): `performance.mark` / `measure` 照 User Timing 3 换算时刻: 数原样用 (负数是
   `TypeError`), 字符串取最近一个同名的 mark, 没有就是 `SyntaxError` (和浏览器一样). 只在页面 (`installCore` 的 `window`) 上, PerformanceTiming 的属性名
-  另算: `navigationStart` 是 0, 别的我们不记导航时刻, 按规范对取值为 0 的处理报 `InvalidAccessError`; 这些名字不能拿来 `mark` (`SyntaxError`).
+  另算: `navigationStart` 是 0, 已经到了的导航时刻 (下条) 取它的值, 还没到或我们不记的 (取值为 0) 按规范报 `InvalidAccessError`; 这些名字不能拿来 `mark` (`SyntaxError`).
   `measure` 的选项对象照规范校验 (同时给了第三个参数、`start` 和 `end` 都没有、三项都有, 都是 `TypeError`), 结束和开始时刻按规范的先后取.
+- **Performance Timeline / Navigation Timing / Paint Timing** (同一文件, 页面另有 `dom/paint.ts`): 条目缓冲区按 `startTime` 排序 (`getEntries*`);
+  `PerformanceObserver` 照 Performance Timeline 2: `observe({entryTypes})` 和 `observe({type, buffered})` 二选一 (都没有、混用是 `TypeError`, 换用另一种是
+  `InvalidModificationError`), 不支持的类型忽略, `buffered` 交出已有的同类条目, 条目攒着在一个任务里交给回调 (`takeRecords`、`disconnect` 照规范);
+  `supportedEntryTypes` 在页面是 mark / measure / navigation / paint, worker 只有 mark / measure. 页面加载 (`dom/page.ts` `loadPage`) 一开始建
+  `PerformanceNavigationTiming` (名字是页面 URL, `startTime` 0, `duration` 是 `loadEventEnd`), 加载中依次填 `responseEnd` (拿到页面源码)、`domInteractive`、
+  `domContentLoadedEventStart/End`、`domComplete`、`loadEventStart/End`; 网络各段 (DNS、连接、请求) 我们不分, 都是 0, `type` 总是 `navigate`
+  (启动器重载页面时没告诉页面, 缺口). 旧的 `performance.timing` / `performance.navigation` 由它换算 (纪元毫秒, 没到的是 0). 每帧提交后 (`frame`
+  里 `dom.commit()` 之后) 到记下 `first-contentful-paint` 为止, `markPaints` 看文档有没有画出有内容的东西: 非空白文字 (`textRects` 有面积)、加载好的
+  `<img>` / SVG `<image>`、有子节点的 `<svg>`、`<canvas>`、有 poster 或已有帧的 `<video>`、`background-image` 是 `url()` 的元素, 都要有盒子、
+  `visibility` 可见、自己和祖先的 `opacity` 不是 0 (跳过 `display: none` 的子树; 每帧最多看 3000 个节点, 没看完下一帧接着看;
+  看完而 DOM 没变 (`realm` 的 `version`) 就不再看, 只每 30 帧再看一遍, 因为图片和网页字体加载完不改 DOM; 没看的帧也不查背景); 有就记 `first-paint` 和
+  `first-contentful-paint` (时刻是这次渲染更新的), 根元素或 `<body>` 背景不是透明也不是白色时 `first-paint` 先记. 页面隐藏时不记.
 - **`crypto.subtle`** (acde-dom `core/crypto.ts` `SubtleCrypto`, src/host `crypto.rs`): 只有 `digest(algorithm, data)`, SHA-1 / SHA-256 / SHA-384 /
   SHA-512. 照 WebCrypto: `algorithm` 是字符串或 `{name}`, 名字按 ASCII 不分大小写规范化, 不认识的 reject `NotSupportedError`, `{}` (没有 `name`)、
   `data` 不是 `ArrayBuffer` / 视图 (共享或可变长的也不行)、参数不够、`this` 不是 `SubtleCrypto` 都 reject `TypeError`, 不同步抛.
   `data` 在调用时复制 (之后改原数组不影响结果), 在 `acde-digest` 线程池 (2 个线程, 第一次用时建, `offload::Pool`) 算, 结果是新的 `ArrayBuffer`.
   `crypto.subtle` 是 `Crypto` 原型上的取值器, 每次同一个对象 (`[SameObject]`); 全局有 `SubtleCrypto` 接口, `new SubtleCrypto()` 是
   `TypeError: Illegal constructor` (同浏览器). 页面和 worker 都有 (`installCore`). sha1 用 `sha1` 包 (digest 0.10), 其余用 `sha2` (digest 0.11).
-- **压缩流** (acde-dom `core/streams/compression.ts` 的 `CompressionStream` / `DecompressionStream`, src/host `compression/` 的 `COMPRESSION` 表): 格式是 `gzip`、`deflate`、
+- **压缩流** (acde-dom `core/streams/compression.ts` 的 `CompressionStream` / `DecompressionStream`, src/host `compression.rs` 的 `COMPRESSION` 表): 格式是 `gzip`、`deflate`、
   `deflate-raw`, 别的在构造时抛 `TypeError`. 每个流在原生一侧开一个 flate2 的编码器或解码器 (`open`, 线程局部的表里按编号存), 每块经 `push` 交过去,
   当场拿回已经产出的字节 (空的不入队), 结束时 `finish` 取出剩下的并关掉; 数据损坏、被截断或结束后还有多余字节时 `push` / `finish` 报 `TypeError`,
   流随之出错, 原生一侧同时关掉; 流被取消 (transformer 的 `cancel`) 时 `close`. 表在两个引擎的 `host.compression` 上 (V8 的 `host::object`,
@@ -397,7 +511,7 @@
   从它自己的整数倾斜算. 换设备: 鼠标和笔是两个指针, hover 状态按最近一次进入时的 `pointerId` 记 (`Input.#hoverInit`); 下一个事件的 `pointerId`
   不同时, 先给旧指针 `pointerout` + 整条祖先链的 `pointerleave` (旧指针最后的 `pointerType` / 位置 / 压力, `relatedTarget` null), 再给新指针
   `pointerover` + `pointerenter` (`relatedTarget` null); 兼容的 `mouseover` / `mouseout` / `mouseenter` / `mouseleave` 只跟着元素走 (屏幕上只有一个光标), 元素没变就不发,
-  变了照常按旧 → 新发. 同一个指针时和原来完全一样. 页面里等帧的移动遇到换设备先把前面的派发掉 (page `host.ts` 的 `#turn`), 一个
+  变了照常按旧 → 新发. 同一个指针时只看元素变没变. 页面里等帧的移动遇到换设备先把前面的派发掉 (page `host.ts` 的 `#turn`), 一个
   `pointermove` 的样本只属于一个指针. 笔离开接近范围时宿主不发事件, 所以笔的 out / leave 要等下一次鼠标事件才发. `pointermove` 按帧派发 (`docs/agents/runtime/webs.md`「输入」), 两次派发之间宿主送来的每个位置都留着: 派发的事件是
   最后一个样本, `getCoalescedEvents()` 按先后给出全部样本 (至少一个). 每个样本是单独的可信 `PointerEvent`: `target` 和派发的那个相同,
   不冒泡、不可取消, 有自己的 `clientX` / `offsetX` / `movementX` / `buttons` / `pressure` / `timeStamp` (笔还有自己的 `pointerType` / 倾斜 / `twist`),
@@ -410,13 +524,13 @@
   只有页面卡住时才会碰到. 和规范的差别 (还没改): `pointermove` 的 `button` 是 0 (规范是 -1), 没有 `pointerrawupdate`. 笔的来源: model `Event`
   的 `pen: Option<Pen>` (`pressure` 0–1、`tangential_pressure` -1–1、`tilt_x` / `tilt_y` -90–90 度、`twist` 0–359 度、`eraser`), 宿主在
   pointermove / pointerdown / pointerup 上填, `webnative.rs` 的 `event_value` 交给页面作 `pen: {pressure, tangentialPressure, tiltX, tiltY,
-  twist, eraser}`; 注入用 model `Injected::Pen(Option<Pen>)` 设当前的笔 (之后的移动和按键都带它). acdev 宿主窗口在 macOS 上填 (acdev
+  twist, eraser}`; 注入用 model `Injected::Pen(Option<Pen>)` 设当前的笔 (之后的移动和按键都带它). acdev 宿主窗口在 macOS 上填 (acdev-next
   `docs/agents/hostwin.md`「数位板」); 会话的 crates/window 只接 `wl_pointer`, 不填; C 接口 (`AcdeEvent`) 没有笔的字段.
 - **光标** (CSS UI `cursor`, `src/render/cursor.rs`): render 取指针下的节点 (render 线程的 hover, 每次 `RenderHandle::pointer` 和每次重算样式之后)
   最近的元素的计算值 `cursor` 的关键字; `auto` 照 CSS UI 4 定: 在链接 (`a[href]` / `area[href]` 和它们里面, 和浏览器一样) 上是 `pointer`, 在可编辑的地方 (有
   文字输入的 input、textarea、`contenteditable` 不是 false 的, disabled 的除外) 或可选的文字 (命中在文字上, `user-select` 用到的值不是 none: 自己是 `auto` 就往上看祖先) 上是 `text`, 别处是
   `default`. `url(…)` 只用后面的关键字 (图片光标还没有). 指针停着、页面改了样式或布局时也跟着变. 交给前端: `docs/agents/graphics/render.md` 的
-  `RenderHandle::on_cursor`; 宿主窗口见 acdev `docs/agents/hostwin.md`「光标」; 会话 (acdes 的 crates/window) 和 C 接口还没接, 一直是默认箭头.
+  `RenderHandle::on_cursor`; 宿主窗口见 acdev-next `docs/agents/hostwin.md`「光标」; 会话 (acdes 的 crates/window) 和 C 接口还没接, 一直是默认箭头.
 - **指针锁定** (https://w3c.github.io/pointerlock/, acde-dom `dom/pointerlock.ts`): `Element.requestPointerLock(options?)` 返回 promise,
   `document.pointerLockElement` / `ShadowRoot.pointerLockElement` (和 `activeElement` 一样不往影子宿主换), `document.exitPointerLock()`,
   `pointerlockchange` / `pointerlockerror` 发在 document 上 (同一个任务里先发事件再落定 promise). 拒绝: 元素不在文档里或窗口没有焦点
@@ -424,7 +538,7 @@
   `NotAllowedError`, 没有用户激活 (见下条) 也 `NotAllowedError`, 除非上一次锁是页面自己 `exitPointerLock` 放开的; 宿主收回 (Esc 等) 之后要比收回更晚的一次激活, 页面不能在
   `pointerlockchange` 里拿锁前那次点击马上再锁回去;
   已经锁着时换元素直接成功, 不问宿主. Esc 由宿主收回, 页面拦不住. 窗口能不能锁看
-  surface 的 `pointerLock` (`platform::Window::pointer_lock`, 缺省 false: 会话和 C 接口没有; 宿主窗口见 acdev `docs/agents/hostwin.md`「输入」),
+  surface 的 `pointerLock` (`platform::Window::pointer_lock`, 缺省 false: 会话和 C 接口没有; 宿主窗口见 acdev-next `docs/agents/hostwin.md`「输入」),
   能锁时 acde-host `host.ts` 把 `env.pointerLock` 接到 `surface.lockPointer(on)` (`SurfaceCommand::PointerLock`). 宿主的回答是
   `pointerlock {code: 1 | 0, title: 'request'}` (每个请求恰好一次), 宿主收回 (Esc、失焦、焦点给了别的窗口) 是 `pointerlock {code: 0, title: 'lost'}`;
   页面自己 `exitPointerLock` 不等回答. 锁着时 `pointermove` 带 `deltaX` / `deltaY` 成为 `movementX` / `movementY` (每个样本是自己的, 派发的事件是一帧里的和), 位置停在锁定时的点,
@@ -441,12 +555,23 @@
   `read()` (一项 `ClipboardItem`, 剪贴板空时空数组) / `write([item])` (只写第一项; 有不认的类型时 `NotAllowedError`), `ClipboardItem`
   (`types`、`getType` (没有时 `NotFoundError`)、`presentationStyle`、`supports()` 认上面三种). `paste` 事件的 `clipboardData` 带上剪贴板的全部类型:
   文字类型照旧 `setData`, 图片是一个 `kind: 'file'`、`type: 'image/png'` 的项 (`files` 里是 `image.png`); 页面自己处理的 `copy` / `cut` 写
-  `text/plain` 和 `text/uri-list`. 权限照旧 (`clipboard-read` / `clipboard-write`). 宿主各平台的限制见 acdev `docs/agents/hostwin.md`.
+  `text/plain` 和 `text/uri-list`. 权限照旧 (`clipboard-read` / `clipboard-write`). 宿主各平台的限制见 acdev-next `docs/agents/hostwin.md`.
 - **密码框** (`<input type=password>`): 照成熟浏览器的做法. 显示: 渲染层给 blitz 的编辑器的是掩码 (`engine_state.rs` 的
   `show_form_state`, 每个 UTF-16 码元一个 `•`, 所以页面的选区偏移不用换算; 没改过值时也按 `value` 属性掩码, `type` 改掉后恢复明文),
   无障碍树里本来就只给 `•••`. 复制和剪切: 在密码框里不发 `copy` / `cut` 事件, 也不写剪贴板 (`js/page/src/text.ts` 的 `clipboard`),
-  粘贴照常. 输入法: 告诉输入法这是密码框, 关掉预编辑、周边文字和候选面板 (`ime.ts` 的 `focus`, `text.ts` 的 `preedit` / `panel`),
-  密码不再以周边文字的形式送给输入法; 输入法直接提交的文字照常插入.
-- **语音输入** (`src/runtime/voice/`, Linux): `listen(onEvent)` 从 PipeWire 默认输入录 16 kHz 单声道, 连豆包输入法的流式识别 (非官方接口,
-  身份存 `$XDG_STATE_HOME/acde/doubao-ime.json`). 事件 `partial {text}`、结束时恰好一个 `final` 或 `error`; `stop(id)` 等定稿 (最多 10 秒), 60 秒自动停,
+  粘贴照常. 输入法: 经 text-input-v3 告诉输入法这是密码框 (content purpose `password`, hints `hidden_text` 和 `sensitive_data`, `text.ts` 的 `contentType`),
+  不送周边文字, 也不显示预编辑 (`text.ts` 的 `preedit`); 输入法直接提交的文字照常插入.
+- **语音输入** (`src/runtime/voice/`, Linux): `listen(onEvent, {backend, hotwords})` 从 PipeWire 默认输入录 16 kHz 单声道, 交给识别后端. `backend`:
+  `'auto'` (缺省) 先试本地, 本地开不起来 (连不上或答 `unavailable`) 就换豆包; `'local'`、`'doubao'` 只用那一个, 不换.
+  录音前先发 `backend {backend, model?, fallback?}` 说实际用的是哪个: 换成豆包时 `fallback` 是 `{from: 'local', reason, message}`,
+  桌面据此提示“云端识别”. 只在开始录音前换: 本地录到一半出错就以 `error` 结束, 不中途换. 两个都失败时 `error` 的 `message` 写两个原因,
+  `reason` 是本地的, `failures` 逐个列出 `{backend, reason?, message}`.
+  - `'local'` (`voice/local.rs`): acdes 的本地识别服务, 套接字与帧格式是 `acde-wire` 的 `asr` (见 `docs/agents/runtime/layout.md`「wire/」). 先 `hello`,
+    答 `unavailable` 或连不上算开不起来 (`'local'` 时以 `error` 结束), 原因 `reason` 是 `model-missing` / `model-broken` / `runtime-failed` / `service-missing`; 能用才开麦克风、
+    发 `start` (带 `hotwords`, 至多 200 个). 服务每断一句发一个 `final`, 这里把它们接起来: 中途的 `partial` 是已定的加正在识别的, 收到 `done` 时发唯一的 `final`.
+    `check()` 只做 `hello`, 答 `{available: true, model}` 或 `{available: false, reason, message}`, 桌面据此决定显不显示语音按钮.
+  - `'doubao'` (`voice/doubao.rs`): 豆包输入法的流式识别 (非官方接口, 身份存 `$XDG_STATE_HOME/acde/doubao-ime.json`); 不看 `hotwords`.
+  两个后端共用录音、音量和结果上报 (`voice/heard.rs`、`voice/mod.rs`). 事件 `level {value}` (录音音量, 0 到 1, 约每 50 ms 一次: 每 800 个样本的均方根换成
+  分贝, -60 dBFS 以下为 0、满幅为 1, 上升快下降慢地平滑; 用送去识别的同一份 PCM 算 (`voice/level.rs`), 连识别服务期间也有)、
+  `partial {text}`、结束时恰好一个 `final` 或 `error {message, reason?, failures?}` (之后不再有 `level`); `stop(id)` 等定稿 (最多 10 秒), 60 秒自动停,
   新的 `listen` 取消上一个. 日志 target `acde_runtime::voice` (识别出的文字不进日志). 没有麦克风时用 PipeWire 的 `module-pipe-source` 喂 PCM.

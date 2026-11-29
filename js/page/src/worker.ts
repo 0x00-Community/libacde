@@ -1,7 +1,7 @@
 import { Notices } from './notices'
 import { install, installBackendTransport, linePort, observe } from '@acde/dom'
 import type {
-  AudioNative, BackendTransport, CaptureNative, DeviceNative, DomNative, GpuNative, HostNative, IframesNative, Reporter, StorageNative, WebglNative,
+  AudioNative, BackendTransport, CaptureNative, CodecsNative, DeviceNative, DomNative, GpuNative, HostNative, IframesNative, Reporter, StorageNative, WebglNative,
   WorkersNative,
 } from '@acde/dom'
 import type { FrameInit, ServiceShape, WebInit } from './contract'
@@ -12,9 +12,8 @@ import { WatchFeed } from './watched'
 import { nativeModules, type ModuleNatives } from './modules/index'
 import { FsModule } from './fsmodule'
 import { Host } from './host'
-import { imeOf, type ImeNatives } from './ime'
 import { claimSurface, type SurfaceNatives } from './native'
-import { DevHot } from './devhot'
+import { DevHot } from './dev/hot'
 import { DevToolsPage } from './devtools'
 import { CssDomain } from './devtools/css'
 import { DomDomain } from './devtools/dom'
@@ -22,12 +21,12 @@ import { PageDom } from './devtools/pagedom'
 import { NetworkDomain } from './devtools/network'
 import { PageDomain } from './devtools/page'
 import { OverlayDomain } from './devtools/overlay'
-import { DevRoutes, type DevRoute } from './devroutes'
-import { DevState, type DevSnapshot } from './devstate'
+import { DevRoutes, type DevRoute } from './dev/routes'
+import { DevState, type DevSnapshot } from './dev/state'
 import { Level, Log } from './log'
 import { PageSource } from './page'
 import { PageCalls, type FolderPicker } from './pagecalls'
-import { PageInspect } from './pageinspect'
+import { PageInspect } from './dev/inspect'
 import { PageRenderReport } from './dev/render'
 import { Pinned } from './pinned'
 import { RemoteBridge, WindowList, WindowSelf } from './remote'
@@ -41,9 +40,9 @@ import { readFileSync, readTextOr } from './sys/fs'
 import { bindNatives, type Natives } from './sys/natives'
 import { process } from './sys/process'
 import { StartupTimeline } from './timeline'
-import { WebAppPage } from './webapp'
+import { WebAppPage, WindowTitle } from './webapp'
 import { LaunchPort } from './launchport'
-import { SourceMaps } from './devlog'
+import { SourceMaps } from './dev/log'
 
 export interface WebNatives extends Natives, ModuleNatives {
   readonly host: HostNative & {
@@ -62,10 +61,10 @@ export interface WebNatives extends Natives, ModuleNatives {
     options: { resources: { prefix: string; dirs: string[] }[]; dark: boolean },
   ): DomNative
   readonly surface: SurfaceNatives
-  readonly ime?: ImeNatives
   readonly gpu?: GpuNative
   readonly webgl?: WebglNative
   readonly audio?: AudioNative
+  readonly codecs?: CodecsNative
   readonly workers?: WorkersNative
   readonly capture?: CaptureNative
   readonly device?: DeviceNative
@@ -95,8 +94,11 @@ async function boot(natives: WebNatives): Promise<void> {
   if (init.accent) dom.setAccent?.(init.accent)
   if (init.reducedMotion) dom.setReducedMotion?.(true)
   const files = natives.sys !== undefined
-  const surface = claimSurface(natives.surface, init.token, init.kind === 'window' ? Frame.height(init.app, init.titlebar) : 0, host, natives.beforeWait)
-  const title = (text: string) => surface.setTitle(text || (init.app?.label ?? init.name))
+  const framed = init.kind === 'window'
+  const frame = { frame: framed ? Frame.height(init.app, init.titlebar) : 0, overlay: framed && Frame.overlay(init.app) }
+  const surface = claimSurface(natives.surface, init.token, frame, host, natives.beforeWait)
+  const windowTitle = new WindowTitle((text) => surface.setTitle(text), init.app?.label ?? init.name)
+  const title = (text: string) => windowTitle.show(text)
   title('')
   host.requestFrame = () => surface.requestFrame()
 
@@ -135,6 +137,7 @@ async function boot(natives: WebNatives): Promise<void> {
     gpu: natives.gpu,
     webgl: natives.webgl,
     audio: natives.audio,
+    codecs: natives.codecs,
     workers: natives.workers,
     iframes: natives.iframes && frameOpener(natives.iframes, init),
     ...(natives.capture && { capture: permits.capture(natives.capture, access) }),
@@ -169,12 +172,13 @@ async function boot(natives: WebNatives): Promise<void> {
   self?.tint(init.accent ?? null)
   self?.shade(init.wallTone ?? null)
   self?.useMaterial(init.app?.window?.material)
+  if (self) page.onDragRegions((rects) => self.dragRegions(rects))
   const windows = new WindowList(rpc, init.windows)
   const bridge = new RemoteBridge(rpc, init, self, windows, permits)
   const actions = self && init.app ? new Actions(init.app.actions ?? [], (event) => void rpc.call('actions', 'event', [event]).catch(() => undefined)) : null
   if (actions) bridge.value['actions'] = actions.api
   if (natives.backend) installBackendTransport({ ...natives.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
-  const web = new Host(page, dom, init.scale, natives.ime && imeOf(natives.ime), windows, FrameInput.of(page, natives.iframes))
+  const web = new Host(page, dom, init.scale, windows, FrameInput.of(page, natives.iframes))
   const debug = !!natives.env['ACDE_DEBUG_DIR'] || !!natives.env['ACDE_DEV']
   const inspect = new PageInspect(page, dom, web, surface.contentOffset)
   const rendering = new PageRenderReport(dom, surface.contentOffset, surface.hosted === true)

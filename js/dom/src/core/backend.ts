@@ -16,6 +16,9 @@ export type WsEvent =
 export interface BackendTransport {
   readonly port: number | null
   request(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | null, onEvent: (event: HttpEvent) => void): number
+  /** the same request, waited for: its events up to `end` or `error`. Blocks the thread, so only a worker has it (a page's call
+   * throws); a worker that is stopping gets an `error` at once */
+  requestSync?(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | null): HttpEvent[]
   abort(id: number): unknown
   websocket(to: number | string, path: string, headers: Header[], protocols: string[], onEvent: (event: WsEvent) => void): number
   send(id: number, data: string | Uint8Array): unknown

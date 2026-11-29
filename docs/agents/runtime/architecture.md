@@ -3,18 +3,18 @@
 | 仓库 | 是什么 | 产出 |
 | --- | --- | --- |
 | libacde (本仓库, 包名 `libacde`, 库名 `acde`) | 通用运行时逻辑: V8、DOM、render、存储、媒体、WebGPU / WebGL 绑定; 平台特化的接口 (`src/host/platform.rs` 的 `Platform` / `Window`, 合成器接口) | 根包 `libacde`: rlib + `libacde.so` + `include/acde.h` |
-| acdev | 根上的 `src/`、`crates/hostwin` 是跨平台调试运行时 (宿主窗口、DevTools, `acdev dev` 拉起的就是它); `npm/` 是开发者命令行 `acdev`; 另有在 QEMU 里跑 Dopame OS 的模拟器 | 二进制 `acdev runtime`、命令行 `acdev` |
+| acdev-next | 根上的 `src/`、`crates/hostwin` 是跨平台调试运行时 (宿主窗口、DevTools, `acdev dev` 拉起的就是它); `npm/` 是开发者命令行 `acdev`; 另有在 QEMU 里跑 Dopame OS 的模拟器 | 二进制 `acdev runtime`、命令行 `acdev` |
 | acdes | Dopame OS 的系统态运行时: 合成器与窗口管理 acompositor、DRM/KMS、会话、管家、RDP、系统服务; 网页的光栅化 (`crates/paint`) 用本库的 wgpu / vello 或 detour, 没有 GPU 时在 CPU 上画 | 二进制与 Arch 包 `acdes` |
 
 winman 是正在开发的独立窗口管理器, 还没接管; 会话里的合成与窗口管理现在都在 acdes 的 acompositor.
 
 平台特化的部分只经接口进来: 前端 (acdev runtime / acdes 的 main) 实现 `Platform` (认领窗口 surface、文件选择器、`native` 上多挂的导出、内容类型),
 交给 `acde::start` / `acde::common`; 运行时把它放在每个事件循环上 (`rt::Loop::platform`, web 线程从 Broker 那里继承), 不用全局变量.
-根包 `libacde` (仓库根的 `Cargo.toml` + `src/`) 是对外唯一的包, 前端只依赖它 (acdev 和 acdes 并排检出本仓库: `libacde = { path = "../libacde" }`, 代码里 `use acde::…`). 代码都在这一个包里:
+根包 `libacde` (仓库根的 `Cargo.toml` + `src/`) 是对外唯一的包, 前端只依赖它 (acdes 并排检出: `libacde = { path = "../libacde-next" }`; acdev-next 用子模块: `path = "vendor/libacde-next"`; 代码里 `use acde::…`). 代码都在这一个包里:
 `src/host` 的公开项由 `src/lib.rs` 平铺导出, 其余是公开模块 `acde::log` / `media` / `model` / `napi` / `render` / `runtime` / `storage` / `vello` /
 `webgl` / `gpu` (模块内互相引用写 `crate::render::…`); `acde::gpu` (src/gpu) 是设备登记 (`Gpu`) 和合成器接口, 平铺导出
-2D 场景类型 (git 依赖 `acde-scene`, 独立仓库 `Akira-TL/acde-scene`); blitz fork 直接画进这个场景. GPU 后端按 feature 选 (用户定): wgpu (src/vello, acdev 只开它, 管三个平台的一致) 和 detour
-(还没有, acdes 开 detour 加 wgpu: Xe3 上走 detour, 别的 GPU 走 wgpu); 以前的 acgpu / detour-gpu 0.1 不再用. feature `napi` 打开 model 的 `#[napi(object)]`. 测试在根 `tests/` (`<原模块>_<名字>.rs`, 夹具 `tests/fixtures`,
+2D 场景类型 (git 依赖 `acde-scene`, 独立仓库 `Akira-TL/acde-scene`); blitz fork 直接画进这个场景. GPU 后端按 feature 选: wgpu (src/vello, acdev 只开它, 管三个平台的一致) 和 detour
+(还没有, acdes 开 detour 加 wgpu: Xe3 上走 detour, 别的 GPU 走 wgpu); 不用 acgpu / detour-gpu 0.1. feature `napi` 打开 model 的 `#[napi(object)]`. 测试在根 `tests/` (`<原模块>_<名字>.rs`, 夹具 `tests/fixtures`,
 runtime 的手动检查脚本 `tests/runtime/`), Wayland 协议在 `protocol/`. crate-type 是 rlib + cdylib, cdylib 即 `libacde.so`.
 
 C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agents/dev/release.md`.
@@ -74,7 +74,7 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   `sys` 和任何 `acde:` 模块, 画面由父文档的 render 取走嵌进 `<iframe>`. `<iframe>` 断开或父页面结束时停掉它.
 - **一个 V8, 每个窗口一个 isolate**: 内存 (各自的堆上限)、生死 (一个死了只掉它的窗口)、CPU (每个 isolate 一个线程, 同一优先级) 各管各的.
 - **注入的系统能力** (`spawnWeb` 第 7 个参数 `{app, fs, terminal, network, system, office}`, Broker `#grants`: 桌面全给, 应用按清单): fs、terminal、
-  network、office 和选文件夹在各 web 里绑定同一份 Rust 对象 (src/host `fs.rs` / `terminal.rs` / `network.rs` / `office.rs` /
+  network、office 和选文件夹在各 web 里绑定同一份 Rust 对象 (src/host `capabilities/` 下的 `fs.rs` / `terminal.rs` / `network.rs` / `office.rs` 和
   `picker.rs`; 阻塞的活经 `offload.rs` 交给别的线程, promise 在这个 web 的事件循环上落定; `acde:fs` 的改动 (mkdir、copy、rename、delete、
   writeFile、revoke) 在每个 web 一条的有序队列 `acde-fs-changes` 上按调用顺序跑, 读在全进程 4 条线程的 `acde-fs-<n>` 池里跑, 这个 web 还有改动
   没做完时读也排进有序队列, 所以没等的写之后的读看得到写的结果). 限制 (fs 的 roots) 在注入时绑进去, 没给的
@@ -84,7 +84,9 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   默认配置的 `commandline` (`settings.json`, 商店版、预览版、非打包版三处)、PATH 上的 `pwsh.exe`、Windows PowerShell、`%ComSpec%`; 子进程不继承
   任何句柄, 整棵进程树放进一个关句柄即结束的作业对象: 关终端时先关伪控制台 (shell 收到 `CTRL_CLOSE_EVENT`), 3 秒后还在就结束整个作业, 会话
   线程退出时作业句柄关闭, 后台留下的进程一并结束; 没有 `cwd` 事件, `exit` 的 `signal` 总是 null.
-  终端的实现可由前端提供 (用户定, 伪终端挪到 acdes): 库里的接缝是 `acde::terminal` 的 trait `TerminalHost` (`open` / `input` /
+  终端归打开它的页面: 绑定 (src/host `terminal.rs`) 在页面线程局部的 `State` 里记着这个页面开过、还没关的终端, 页面线程结束 (关窗、重载、崩溃) 时
+  `State` 析构, 逐个 `close`; 页面结束后才回来的 `open` 当场关掉, 回 410 `gone`. 页面自己不必在关窗前收尾 (关窗时页面直接结束, 来不及跑清理).
+  终端的实现可由前端提供 (伪终端在 acdes): 库里的接缝是 `acde::terminal` 的 trait `TerminalHost` (`open` / `input` /
   `resize` / `close` / `listen` / `shells` / `limits` / `close_all`), 类型都是强类型: `open` 回终端编号, `resize` 回实际的 `(cols, rows)`, `shells`
   回 `Shell {path, name, login}`, `limits` 回 `Limits {max, open}`, 事件是枚举 `TerminalEvent` (`Output` / `Cwd` / `Exit` / `Foreground`), 由绑定
   转成页面的 JSON 形状 (`acde-api` 的 `types/terminal/index.d.ts`、`events.d.ts`). 前端在 `acde::start` 之前调一次 `acde::terminal::provide(Box<dyn TerminalHost>)`
@@ -96,23 +98,36 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   表示, 页面拿到 `code` 与 `message`. 没有登记时用上面这份旧实现作缺省 (不收 `open` 的选项, 给了回 400 `unsupported`; `shells()` 回空表,
   `limits()` 回 `{max: 8, open}`); acdes 登记自己的实现并验收后, 旧实现与 ConPTY 删掉, 宿主窗口方式不再提供终端.
   network 第一次调用时连 NetworkManager; office 由启动器在会话授予 office 时 (`grants.office`, 起页面前) 调
-  `sys.openOffice()` 开 (桥的套接字 `$XDG_RUNTIME_DIR/acde/office/office.sock` 一个会话只有一个, 同时有两个声明 office 的进程时后起的那个桥起不来; 文档服务另需 ONLYOFFICE Document Server; `office.state` 的 `server.problem`: `unreachable` 连不上, `missing` 是本机地址连不上而且没有 docker / podman 能起它, `unhealthy` 还没就绪, `secret` 没有共用的 JWT 密钥, `rejected` 密钥不对, `bridge` 桥没监听上, `runtime` 是运行时自己查状态失败 (例如执行器停了), 和 Document Server 无关; 起停脚本是 acdes 包里的 `/usr/lib/acdes/office-ds.sh`) (network / office / system 只在 Linux). `acde:system` (清单能力 `system`, src/host `system.rs` → runtime `system.rs`):
+  `sys.openOffice()` 开 (桥的套接字 `$XDG_RUNTIME_DIR/acde/office/office.sock` 一个会话只有一个, 同时有两个声明 office 的进程时后起的那个桥起不来; 文档服务另需 ONLYOFFICE Document Server; `office.state` 的 `server.problem`: `unreachable` 连不上, `missing` 是本机地址连不上而且没有 docker / podman 能起它, `unhealthy` 还没就绪, `secret` 没有共用的 JWT 密钥, `rejected` 密钥不对, `bridge` 桥没监听上, `runtime` 是运行时自己查状态失败 (例如执行器停了), 和 Document Server 无关; 起停脚本是 acdes 包里的 `/usr/lib/acdes/office-ds.sh`) (network / office / system 只在 Linux). `acde:system` (清单能力 `system`, src/host `capabilities/system.rs` → runtime `machine/system.rs`, 时间与时区在 `machine/time.rs`):
   这台电脑的信息 (主机名、系统、CPU、GPU、NPU、内存、开机时长、序列号)、各卷容量、时区和 NTP (经 timedated)、改时区 /
   NTP / 主机名 (经 hostnamed, 要 polkit 授权)、当前用户; 每次调用在 offload 线程上现读; 运行时一侧没有推送, `on('changed')` 由页面胶水 `SystemWatch` (`js/page/src/sysmodules.ts`) 在有订阅者时每 30 秒查一次, 有变化才发 (见 [acde-api.md](../acde-api.md)).
-  `acde:bluetooth` (能力 `bluetooth`, src/host `bluetooth.rs` → runtime `bluetooth.rs`): BlueZ 的适配器和设备 (开关、可见、改名、
+  `acde:processes` (清单能力 `processes`, 只在 Linux, src/host `capabilities/processes.rs` → runtime `machine/processes.rs`; 给任务管理器一类应用): 读 `/proc` 和 `/sys`,
+  `sample()` 一次给出进程表和整机负载 (CPU、内存与内存压力、磁盘和网络吞吐、电池功率), `details(pid)` 给一个进程的命令行、可执行文件、工作目录和打开的文件,
+  `signal(pid, 'terminate' | 'kill')` 发 SIGTERM / SIGKILL. 字段和取值见 `docs/agents/acde-api.md`「`acde:processes`」. 清单写 `"processes": true` 只能读;
+  写 `{"signal": true}` 才给 `signal` (`canSignal` 为真), 而且只能发给和页面同一个用户的进程 (先比 `/proc/<pid>` 的属主, 再由内核把关), 不提权.
+  速率按同一个页面上一次 `sample()` 算, 状态 (上一次的 CPU 节拍、各进程节拍与读写量、磁盘和网卡计数、各 DRM 客户端的引擎计数) 跟着页面线程走, 页面不调就没有任何开销.
+  显卡 (`machine/gpu.rs`): 读每个进程指向 `/dev/dri/*` 的 fd 的 `/proc/<pid>/fdinfo` (内核文档 drm-usage-stats), 按 (`drm-pdev`, 没有时 `drm-driver`;
+  `drm-client-id`) 去重. 引擎占用率: `drm-engine-<名>` 的忙碌纳秒差除以间隔, 有 `drm-cycles-<名>` 和 `drm-total-cycles-<名>` (xe 等) 时用两者之差的比,
+  再除以 `drm-engine-capacity-<名>` (缺省 1), 截在 0 到 100. 进程的 `gpu` 是它各引擎占用里最大的一项 (和 Windows 任务管理器同一口径),
+  `gpuMemory` 是它各客户端的显卡内存之和 (按区域求和, 优先 `drm-resident-*`, 没有用 `drm-memory-*`, 再没有用 `drm-total-*`; 集成显卡上就是它占的系统内存);
+  没有 DRM 客户端的进程没有这两个字段. `gpus` 每张卡一项 (`/sys/class/drm/card<N>`): `id` 是 PCI 地址, `engines` 是这张卡上所有能读到的客户端
+  各引擎占用之和, `usage` 是其中最大的一项, 一个客户端也读不到时为 `null`; `memory` 只在驱动在 sysfs 公布显存时有 (amdgpu 的 `mem_info_vram_used` /
+  `mem_info_vram_total`), 否则 `null`. 别的用户的进程的 fdinfo 读不到 (内核要 ptrace 权限), 所以整卡占用只算页面能读到的进程; 驱动没有 fdinfo
+  (如 virtio_gpu、NVIDIA 专有驱动) 又没有 sysfs 显存的卡不出现, 一张卡都没有时整个 `gpus` 字段省略.
+  `acde:bluetooth` (能力 `bluetooth`, src/host `capabilities/hardware/bluetooth.rs` → runtime `bluetooth.rs`): BlueZ 的适配器和设备 (开关、可见、改名、
   扫描、配对 / 应答、连接、信任、屏蔽、忘记), 自己注册配对代理; `on('changed' | 'pairing')` 由 acde-host `bluetooth.ts` 包在原生 `watch` / `pairing` 上.
   登录时的开关 (`setOnLogin`: remember / on / off, 存在 `$XDG_CONFIG_HOME`) 只在自己的会话里由 Broker 调 `sys.restoreBluetooth()` 应用, 宿主窗口和登录页不碰.
-  `acde:audio` (能力 `audio`, 原生名 `sound`, src/host `sound.rs` → runtime `sound.rs`): PipeWire 上的输出 / 输入设备、端口、
+  `acde:audio` (能力 `audio`, 原生名 `sound`, src/host `capabilities/hardware/sound.rs` → runtime `sound.rs`): PipeWire 上的输出 / 输入设备、端口、
   声卡配置和各应用的流 (默认设备、音量、静音、平衡、端口、配置、把流挪到别的设备); `on('changed')` 由 acde-host `watched.ts` (`Watched.module`,
   只有 changed 事件的模块共用) 包在原生 `watch` 上.
-  `acde:devices` (能力 `devices`, src/host `devices.rs` → runtime `devices/`): UDisks2 上的可移动驱动器 (挂载、卸载、弹出)、
-  CUPS 打印机 (经 IPP: 默认打印机、暂停 / 恢复、任务和取消)、自动挂载设置 (登录时 / 插入时 / 未知设备, 每个设备单独设; 存在 `~/.config/acde/automount.json`, 默认插入时挂载、未知设备也挂, 登录时不挂, 用户定, 设置里可关; 文件里缺的键按默认); 事件 `changed` / `added`
+  `acde:devices` (能力 `devices`, src/host `capabilities/hardware/devices.rs` → runtime `devices/`): UDisks2 上的可移动驱动器 (挂载、卸载、弹出: 先卸载这块盘上的全部卷, 驱动器能断电 (`CanPowerOff`) 就只 `PowerOff`, 不能才 `Eject`; 不先 `Eject` 再断电, 因为弹出后介质已移走, `PowerOff` 同步时报 I/O 错误)、
+  CUPS 打印机 (经 IPP: 默认打印机、暂停 / 恢复、任务和取消)、自动挂载设置 (登录时 / 插入时 / 未知设备, 每个设备单独设; 存在 `~/.config/acde/automount.json`, 默认插入时挂载、未知设备也挂, 登录时不挂, 设置里可关; 文件里缺的键按默认); 事件 `changed` / `added`
   (新插入的驱动器) 由 acde-host `devices.ts` 包在原生 `watch(type)` / `unwatch(id)` 上. 自动挂载的监视只在自己的会话里由 Broker 调
   `sys.startDevices()` 起.
-  `acde:power` (能力 `power`, src/host `power.rs` → runtime `power/`): UPower 的电池、power-profiles-daemon 的模式、
-  按交流 / 电池 / 低电量分组的策略设置 (空闲动作、熄屏、合盖、电源键、亮度) 的读写, logind 挂起 / 休眠, 背光亮度, 充电上限; 事件 `changed` /
+  `acde:power` (能力 `power`, src/host `capabilities/hardware/power.rs` → runtime `power/`): UPower 的电池、power-profiles-daemon 的模式、
+  按交流 / 电池 / 低电量分组的策略设置 (空闲动作、熄屏、合盖、电源键、亮度) 的读写, logind 挂起 / 休眠, 背光亮度, 充电上限 (没有 power-profiles-daemon 时 `state().profiles` 为空, `setProfile` reject `code: 'unsupported'`, 界面据此说明系统没有电源方案服务); 事件 `changed` /
   `prompt` / `critical` 由页面胶水 `Watched.typed` 按 `type` 分发. 系统总线连接挂在 `Power` 上.
-  **策略不在 libacde** (用户定): 电源键、合盖、空闲、低电量由 acdes 的会话总管决定并执行, 它用这里公开的底层件
+  **策略不在 libacde**: 电源键、合盖、空闲、低电量由 acdes 的会话总管决定并执行, 它用这里公开的底层件
   (`acde::runtime::power::{backlight, bus, settings, shared}`, 机器能力用 `settings::Machine::probe`). 要问用户时 (`prompt`、`critical`)
   管家给桌面页推 `{type: 'power', event}`, 启动器原样转给页面, 页面 (`worker.ts` 交给 `nativeModules` 的 `WatchFeed`) 把 `event` 交给 `acde:power` 的监听者,
   和原生 `watch` 来的事件一样; 页面拿不到 `acde:power` 时丢掉.
@@ -120,19 +135,19 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   (`power/shared.rs` 的 `watch`, acdes 也用它), 文件被写或换掉就重读, 所以桌面页改的设置在会话总管里立即生效.
   会话总管跑策略时写标记 `$XDG_RUNTIME_DIR/acde/power-policy` (`shared::PolicyMark`, 内容是 pid, 停时删); 页面的
   `PowerState.policy` 是标记里的进程还活着.
-  `acde:input` (能力 `input`, src/host `input.rs`): 合成器的 xkb 布局 / 型号 / 选项、按键重复、NumLock 和鼠标 / 触控板的 libinput 设置;
-  `state()` / `set(patch)` / `on('changed')` 走前端 `Platform::input()` 给的 `Input` (acdes 会话里由窗口客户端经 acompositor `acompositor_desktop_v1` v5 的输入设置提供, repo-split 第一阶段接上;
+  `acde:input` (能力 `input`, src/host `capabilities/hardware/input.rs`): 合成器的 xkb 布局 / 型号 / 选项、按键重复、NumLock 和鼠标 / 触控板的 libinput 设置;
+  `state()` / `set(patch)` / `on('changed')` 走前端 `Platform::input()` 给的 `Input` (acdes 会话里由窗口客户端经 acompositor `acompositor_desktop_v1` v5 的输入设置提供, repo-split 第一阶段接上; 触控板手势的设置 (`secondaryClick`、`threeFingerDrag`、`pinchZoom`、`smartZoom`、`rotate`、`swipePages`、`swipeDesktops`、`swipeOverview`、`swipeAppWindows`、`pinchLauncher`、`spreadDesktop`、`swipeNotifications`, 照 macOS 触控板设置, 前端没有的不报) 经 v21 的 `set_touchpad_gestures`, 只有 `swipeFullscreens` 另经 v22 的 `set_touchpad_fullscreens` 下发 (`set_touchpad_gestures` 不动它; 桌面以低于 22 的版本绑定协议时没有这个手势, 左右轻扫都算 `desktops`);
   acdev runtime 没有, 调用就抛), `catalog()` 读 xkeyboard-config 的 `rules/evdev.xml` (runtime `XkbCatalog`).
-  输入法 (`ime`, runtime `fcitx.rs`, 和 `ime.rs` 同一条会话 D-Bus): `state()` 多一项 `ime {running, current, group}`, `set({ime: {current?, group?}})`、
+  输入法设置 (`ime`, runtime `fcitx.rs`, 会话 D-Bus; 只管切换和列出输入法, 打字走 text-input-v3, 见 `docs/agents/graphics/render.md`「输入法」): `state()` 多一项 `ime {running, current, group}`, `set({ime: {current?, group?}})`、
   `catalog()` 多一项 `imes`, 都经 fcitx5 的 `org.fcitx.Fcitx5` `/controller` `org.fcitx.Fcitx.Controller1`: 当前输入法 `CurrentInputMethod` /
   `SetCurrentIM`; 分组 `CurrentInputMethodGroup` 加 `InputMethodGroupInfo` / `SetInputMethodGroupInfo` (改分组时保留原有项的布局, 不认识的 id 报错);
   目录 `AvailableInputMethods` (名字取 nativeName, 没有时取 name; `short` 是 label; `languages` 是 languageCode). `on('changed')` 在分组变时
   (`InputMethodGroupsChanged` 信号) 和当前输入法变时 (约 1 秒一次轮询, 只在页面订阅了才起) 也发. fcitx5 不在 (登录页会话不起它、没有会话总线)
   时 `running: false`、`group: []`、`imes: []`, 写 `ime` 报错; 其余设置照常.
-  `acde:display` (能力 `display`, src/host `display.rs`): `state()` 是前端 `Platform::display()` 给的输出表 (acdes 会话里来自 `wl_output` / `xdg_output`),
+  `acde:display` (能力 `display`, src/host `capabilities/hardware/display.rs`): `state()` 是前端 `Platform::display()` 给的输出表 (acdes 会话里来自 `wl_output` / `xdg_output`; acdev 宿主窗口给一块 `host`, 即宿主窗口本身, #57),
   每个输出可带 `bounds` (在整个桌面坐标里的位置和大小) 与 `workArea` (去掉面板预留边后的可用区域), 都是 `{x, y, width, height}`, 没有时为 null 或不带 (SDK `DisplayInfo`, 多屏方案 A, 数据由 acdes 写出), 这里原样转交不改;
   内置屏的 `brightness` 由这里用 `acde:power` 的背光补上; `configure(id, {scale})` 在 acdes 会话里经 acompositor `acompositor_desktop_v1` v5 的 `set_scale` (acompositor 所有屏共用一个缩放),
-  `setBrightness(id, v)` 只对内置屏 (logind 背光), `setNightLight` 还没有. 两者都是进程内模块, 不经 Broker; Linux only. `acde:office` 的根就是调用方 `acde:fs` 的根 (`OfficeService::for_web` 带上这个 web 的 `Workspace`,
+  `setBrightness(id, v)` 只对内置屏 (logind 背光, 只有 Linux; 别的系统 `brightness` 为 null), `setNightLight` 还没有. 两者都是进程内模块, 不经 Broker; `acde:display` 各平台都有, `acde:input` 见上. `acde:office` 的根就是调用方 `acde:fs` 的根 (`OfficeService::for_web` 带上这个 web 的 `Workspace`,
   runtime `Workspace::finder_roots`): 第 1 级应用是 `private`、点名的公共位置和选的文件夹, 按 `id` 认, 不给路径; 没有 `fs` 的应用没有根. 没批准或撤销了的
   公共位置和文件夹和 `acde:fs` 一样经 `FileAccess.guard` 拒绝 403 `denied`、从 `state().roots` 去掉. `state(handle)` 打开借来的文件 (web 侧 `PageCalls.lentFile` 只认
   `lent-file:` 句柄, 交名字给原生 `office.openLent(name)` → runtime `OfficeCall::Lent`, 按本应用的借出名找 `LentFile`), 文稿的 `root` 是空的, 只读借出只能查看;
@@ -153,7 +168,7 @@ macOS 26 的系统分配器 (xzone malloc) 把释放掉的大块 (1 MiB 以上) 
 大小一轮换, 每种大小各留一批, 开发进程跑久了多出几百 MB. 所以 macOS 上 ≥ 1 MiB 的块不经 malloc, 直接向 Mach VM 要, 释放时立刻还
 (`src/memory.rs`, 只在 macOS 编译):
 
-- **Rust 全局分配器** `acde::memory::Alloc`: libacde 只提供, 由前端设成 `#[global_allocator]` (acdev 的 `src/main.rs` 在 macOS 上设; Linux 的 acdev
+- **Rust 全局分配器** `acde::memory::Alloc`: libacde 只提供, 由前端设成 `#[global_allocator]` (acdev-next 的 `src/main.rs` 在 macOS 上设; Linux 的 acdev-next
   用 jemalloc, acdes 自己选). 小于 1 MiB 或对齐大于 4 KiB 的交给 `std::alloc::System`; 其余按 16 KiB 取整 `mach_vm_allocate`, 释放用
   `mach_vm_deallocate`. 两边都是大块的 `realloc`: 变小还掉尾巴; 变大先在原块后面接着要 (`VM_FLAGS_FIXED`, 那里已有映射时失败而不覆盖),
   接不上再搬. 跨过 1 MiB 的 `realloc` 是分配、拷贝、释放. 分配和释放按同一个 `Layout` 判断走哪条路, 两边一致.
@@ -168,4 +183,4 @@ macOS 26 的系统分配器 (xzone malloc) 把释放掉的大块 (1 MiB 以上) 
 - 别的平台不变: Linux、Windows 的 V8 用默认分配器.
 
 后端请求体从 JS 只拷一次: `host/backend.rs` 的 `request` 直接把 `Uint8Array` 的内容拷进 ntex 的 `Bytes` (`Bytes::copy_from_slice`), 交给
-`FetchClient::request`; 原来先拷成 `Vec<u8>`, ntex 的 `Bytes::from(Vec)` 又拷一次.
+`FetchClient::request`; 不先拷成 `Vec<u8>` (那样 ntex 的 `Bytes::from(Vec)` 又拷一次).

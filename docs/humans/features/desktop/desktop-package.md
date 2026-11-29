@@ -39,7 +39,7 @@ The same package needs an `apiLevel`, and may carry `apps` (apps in a desktop's 
 | Lock page | `acde:lock` and `acde:services` only. |
 | Desktop service | Through `ctx.import`, only the shell modules listed in its `modules`. |
 
-The shell modules are: `acde:windows` (every window), `acde:desktop` (panels, title bar theme, desktop events), `acde:packages` (rescan packages, list and run native programs), `acde:session` (lock, log out, reboot, power off, language), `acde:desktops` (list and switch desktops), `acde:permissions` (answer permission prompts), `acde:setDefault`, `acde:inspect` (see [inspecting the desktop](inspect.md)), `acde:software` (the system's packages: list, refresh, install and remove community store packages, update everything, executed by acdes's system steward) and `acde:voice` (speech input, services only).
+The shell modules are: `acde:windows` (every window), `acde:desktop` (panels, title bar theme, desktop events), `acde:packages` (rescan packages, list and run native programs), `acde:session` (lock, log out, reboot, power off, language), `acde:desktops` (list and switch desktops), `acde:permissions` (answer permission prompts), `acde:setDefault`, `acde:inspect` (see [inspecting the desktop](inspect.md)), `acde:software` (the system's packages: list, refresh, install and remove community store packages, update everything, executed by acdes's system steward), `acde:ime` (the input method's personal data: see what it learned, delete, clear, pause learning, export, import a Rime user dictionary, and the voice hotwords; only for the desktop and system apps that declare `ime`) and `acde:voice` (speech input, services only).
 
 ## The desktop page's life
 

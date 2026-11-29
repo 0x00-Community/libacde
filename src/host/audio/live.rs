@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::media::capture::{Capture, Tap};
+use crate::media::capture::{Capture, Tap, Writer};
 use crate::media::{CHANNELS, RATE};
 
 use super::graph::{Bus, QUANTUM};
@@ -130,5 +130,82 @@ mod tests {
         assert!((frequency - fake::TONE).abs() < 25.0, "frequency {frequency}");
         graph.node(9, NodeOp::Stream(None));
         assert!(!graph.active());
+    }
+
+    fn bus(left: f32, right: f32) -> Bus {
+        [[left; QUANTUM], [right; QUANTUM]]
+    }
+
+    #[test]
+    fn a_stream_out_writes_what_reaches_it_as_48_khz_stereo() {
+        let (capture, writer) = Capture::synthetic(capture::Kind::Microphone, "test");
+        let mut tap = capture.tap();
+        let mut out = LiveOut::new(writer);
+        out.write(&bus(0.5, -0.25), false, false, f64::from(RATE));
+        out.write(&bus(0.75, 0.0), true, false, f64::from(RATE));
+        out.write(&bus(1.0, 1.0), false, true, f64::from(RATE));
+        let mut samples = vec![0.0; tap.available()];
+        assert_eq!(tap.take(&mut samples), QUANTUM * CHANNELS * 3);
+        assert_eq!(&samples[..2], &[0.5, -0.25]);
+        assert_eq!(&samples[QUANTUM * CHANNELS..QUANTUM * CHANNELS + 2], &[0.75, 0.75], "mono goes to both channels");
+        assert!(samples[QUANTUM * CHANNELS * 2..].iter().all(|s| *s == 0.0), "a silent input writes silence");
+    }
+
+    #[test]
+    fn a_stream_out_resamples_another_context_rate() {
+        let (capture, writer) = Capture::synthetic(capture::Kind::Microphone, "test");
+        let mut tap = capture.tap();
+        let mut out = LiveOut::new(writer);
+        let quanta = 441;
+        for _ in 0..quanta {
+            out.write(&bus(0.5, 0.5), false, false, 44_100.0);
+        }
+        let frames = tap.available() / CHANNELS;
+        let expected = quanta * QUANTUM * RATE as usize / 44_100;
+        assert!(frames.abs_diff(expected) <= 1, "{frames} frames for {expected}");
+        let mut samples = vec![0.0; tap.available()];
+        tap.take(&mut samples);
+        assert!(samples[CHANNELS * 10..].iter().all(|s| (*s - 0.5).abs() < 1e-6));
+    }
+}
+
+pub struct LiveOut {
+    writer: Writer,
+    position: f64,
+    last: [f32; CHANNELS],
+    chunk: Vec<f32>,
+}
+
+impl LiveOut {
+    pub fn new(writer: Writer) -> LiveOut {
+        LiveOut { writer, position: 0.0, last: [0.0; CHANNELS], chunk: Vec::with_capacity(QUANTUM * CHANNELS * 2) }
+    }
+
+    pub fn write(&mut self, input: &Bus, mono: bool, silent: bool, rate: f64) {
+        let sample = |c: usize, i: usize| if silent { 0.0 } else { input[if mono { 0 } else { c }][i] };
+        self.chunk.clear();
+        if (rate - f64::from(RATE)).abs() < 0.5 {
+            for i in 0..QUANTUM {
+                self.chunk.extend((0..CHANNELS).map(|c| sample(c, i)));
+            }
+        } else {
+            let step = rate / f64::from(RATE);
+            let at = |c: usize, i: isize, last: &[f32; CHANNELS]| if i < 0 { last[c] } else { sample(c, i as usize) };
+            while self.position < (QUANTUM - 1) as f64 {
+                let i = self.position.floor();
+                let t = (self.position - i) as f32;
+                let i = i as isize;
+                for c in 0..CHANNELS {
+                    let (a, b) = (at(c, i, &self.last), at(c, i + 1, &self.last));
+                    self.chunk.push(a + (b - a) * t);
+                }
+                self.position += step;
+            }
+            self.position -= QUANTUM as f64;
+            for c in 0..CHANNELS {
+                self.last[c] = sample(c, QUANTUM - 1);
+            }
+        }
+        self.writer.audio(&self.chunk);
     }
 }

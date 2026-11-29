@@ -123,6 +123,10 @@ impl Dom {
         })
     }
 
+    pub fn layout_rect(&self, id: u32) -> Result<Quad> {
+        self.on(id, |e, n| e.resolved().get_client_bounding_rect(n).map_or([0.0; 4], |r| quad(r.into())))
+    }
+
     pub fn svg_bbox(&self, id: u32) -> Result<Option<Quad>> {
         self.on(id, |e, n| {
             e.resolved();
@@ -380,8 +384,15 @@ impl Dom {
     }
 
     pub fn take_frame(&self, animation_events: bool) -> FrameTake {
-        self.read(|e| Ok(FrameTake { scrolled: e.take_scrolled(), loaded: e.take_loaded(), animation: animation_events.then(|| e.take_animation_events()) }))
-            .unwrap_or_default()
+        self.read(|e| {
+            Ok(FrameTake {
+                scrolled: e.take_scrolled(),
+                loaded: e.take_loaded(),
+                animation: animation_events.then(|| e.take_animation_events()),
+                regions: e.take_drag_regions(),
+            })
+        })
+        .unwrap_or_default()
     }
 
     pub fn sheet_state(&self, id: u32) -> Result<u8> {
@@ -476,10 +487,6 @@ impl Dom {
 
     pub fn set_panel(&self, id: u32, rect: Option<[f64; 4]>) -> Result<()> {
         self.write(|e| e.n(id).map(|n| e.set_panel(n, id, rect)))
-    }
-
-    pub fn set_ime_float(&self, id: u32, rect: Option<[f64; 4]>) -> Result<()> {
-        self.write(|e| e.n(id).map(|n| e.set_panel(n, crate::render::IME_FLOAT_PANEL, rect)))
     }
 
     pub fn pin(&self, id: u32) -> Result<()> {

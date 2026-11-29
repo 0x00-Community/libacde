@@ -7,6 +7,7 @@ const DEFAULTS = '[Default Applications]'
 const ENTRY = '[Desktop Entry]'
 const ACDE_PREFIX = 'acde-'
 export const DESKTOP_SUFFIX = '.desktop'
+export const SCHEME_HANDLER = 'x-scheme-handler/'
 
 const EXTENSIONS: Readonly<Record<string, string>> = {
   txt: 'text/plain', log: 'text/plain', conf: 'text/plain', ini: 'text/plain', md: 'text/markdown', markdown: 'text/markdown',

@@ -44,7 +44,7 @@ public static class AcceptWin {
 '@
 
 $pipeName = "acde-file-chooser-$stamp"
-$prepared = & bun (Join-Path $repo 'scripts\file-chooser\manual-file-chooser.ts') $Run --prepare-only
+$prepared = & bun (Join-Path $repo 'scripts\file-chooser\manual.ts') $Run --prepare-only
 if ($LASTEXITCODE -ne 0) { throw "could not prepare the probe: $prepared" }
 $pkg = Join-Path $Run 'package'
 $homeDir = Join-Path $Run 'home'

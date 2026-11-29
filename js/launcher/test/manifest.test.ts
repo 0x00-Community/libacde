@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { API_LEVEL, MIN_API_LEVEL, Manifest, type PackageManifest } from '@acde/api/manifest'
+import { API_LEVEL, MIN_API_LEVEL, Manifest, platformSupport, type PackageManifest } from '@acde/api/manifest'
 
-const files = new Set(['desktop/index.html', 'desktop/lock.html'])
+const files = new Set(['desktop/index.html', 'desktop/lock.html', 'dist/backend/main.js'])
 
 function errors(desktop: Record<string, unknown>, isFile: ((path: string) => boolean) | undefined = (path) => files.has(path)): string[] {
   const manifest = { apiLevel: API_LEVEL, desktops: [{ id: 'dopame', name: 'Dopame', ...desktop }] } as unknown as PackageManifest
@@ -46,8 +46,23 @@ describe('the backend of a desktop', () => {
     for (const backend of [{ unit: 'acdes-session-agent' }, { unit: 'a/b@' }, { unit: '@' }, { unit: 3 }, 'acdes-session-agent@', []]) {
       const found = errors({ ...entry, backend })
       assert.equal(found.length, 1, JSON.stringify(backend))
-      assert.match(found[0]!, /desktop "dopame": backend is \{unit\}/)
+      assert.match(found[0]!, /desktop "dopame": backend is \{unit, program\?\}/)
     }
+  })
+
+  test('may name the program Bun runs where there is no systemd, a module inside the package', () => {
+    const unit = 'acdes-session-agent@'
+    assert.deepEqual(errors({ ...entry, backend: { unit, program: { entry: 'dist/backend/main.js', args: ['serve'] } } }), [])
+    assert.deepEqual(Manifest.desktopBackend({ unit, program: { entry: 'dist/backend/main.js' } }), { unit, program: { entry: 'dist/backend/main.js', args: [] } })
+    assert.deepEqual(errors({ ...entry, backend: { unit, program: { entry: 'dist/backend/gone.js' } } }), ['desktop "dopame": no backend.program.entry dist/backend/gone.js'])
+    const outside = ['/usr/lib/dopame/backend/main.js', '../backend/main.js', 'dist/../../main.js', '', 3]
+    const shapes = [{ entry: 'dist/backend/main.js', args: 'serve' }, { entry: 'dist/backend/main.js', args: [1] }, 'dist/backend/main.js', []]
+    for (const program of [...outside.map((path) => ({ entry: path })), ...shapes]) {
+      const found = errors({ ...entry, backend: { unit, program } })
+      assert.equal(found.length, 1, JSON.stringify(program))
+      assert.match(found[0]!, /desktop "dopame": backend.program is \{entry, args\?\}/)
+    }
+    assert.match(errors({ ...entry, backend: { program: { entry: 'dist/backend/main.js' } } })[0]!, /backend is \{unit, program\?\}/, 'unit stays required')
   })
 
   test('a service role is a name, and a role without a desktop backend is a warning', () => {
@@ -95,6 +110,30 @@ describe('shell modules outside a desktop package', () => {
   })
 })
 
+describe('the processes an app may see and signal', () => {
+  const check = (processes: unknown) =>
+    Manifest.check(
+      {
+        apiLevel: API_LEVEL,
+        apps: [{ id: 'monitor', label: 'Monitor', icon: 'utilities-system-monitor', entry: '/m/index.html', capabilities: { processes } }],
+        assets: { '/m/': ['web'] },
+      } as unknown as PackageManifest,
+      () => true, () => true, () => true,
+    ).errors
+  test('true reads, {signal: true} also signals, and any other shape is refused', () => {
+    assert.deepEqual([check(true), check({ signal: true }), check({ signal: false }), check({})], [[], [], [], []])
+    assert.ok(check({ signal: 'yes' }).some((e) => e.includes('processes is true or {"signal": true}')))
+    assert.ok(check({ kill: true }).some((e) => e.includes('processes is true or {"signal": true}')))
+    assert.deepEqual([Manifest.signals({ processes: { signal: true } }), Manifest.signals({ processes: true }), Manifest.signals({})], [true, false, false])
+  })
+  test('processes is a capability module that only Linux has', () => {
+    const app = Manifest.app({ id: 'monitor', label: 'Monitor', icon: 'utilities-system-monitor', entry: '/index.html', capabilities: { processes: true } })
+    assert.equal(typeof app === 'string' ? app : Manifest.importRule('processes', app, { system: false }).allowed, true)
+    const lacks = (platform: string) => platformSupport(platform, 'desktop')?.unsupported.includes('processes')
+    assert.deepEqual([lacks('linux'), lacks('darwin'), lacks('win32')], [false, true, true])
+  })
+})
+
 describe('the lifecycle an app declares', () => {
   test('suspendable and endsAnytime are false unless the app says true; anything else is refused', () => {
     assert.deepEqual(Manifest.lifecycle(undefined), { suspendable: false, endsAnytime: false })
@@ -129,5 +168,18 @@ describe('the actions an app declares', () => {
     assert.match(String(app([{ ...action, annotations: { toolRisk: 'scary' } }])), /toolRisk is one of readOnly, risky, destructive/)
     assert.match(String(app([action, action])), /declared twice/)
     assert.match(String(app({})), /actions lists/)
+  })
+})
+
+describe('the window frame an app asks for', () => {
+  const base = { id: 'term', label: 'Terminal', icon: 'utilities-terminal', entry: '/index.html' }
+  const app = (frame: unknown) => Manifest.app(frame === undefined ? base : { ...base, frame })
+  test('true when left out, false and overlay as given, anything else refused', () => {
+    const frames = [undefined, true, false, 'overlay'].map((given) => {
+      const read = app(given)
+      return typeof read === 'string' ? read : read.frame
+    })
+    assert.deepEqual(frames, [true, true, false, 'overlay'])
+    assert.equal(app('hidden'), "app term: frame is true, false or 'overlay'")
   })
 })

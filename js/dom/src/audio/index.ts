@@ -13,6 +13,7 @@ import {
   DelayNode,
   DynamicsCompressorNode,
   GainNode,
+  MediaStreamAudioDestinationNode,
   MediaStreamAudioSourceNode,
   OscillatorNode,
   PeriodicWave,
@@ -26,7 +27,7 @@ import { AudioListener, PannerNode } from './spatial'
 export { audioNative, mediaEvents } from './shared'
 export { AudioBuffer } from './buffer'
 export { AudioContext, BaseAudioContext, OfflineAudioCompletionEvent, OfflineAudioContext } from './context'
-export { AudioBufferSourceNode, MediaStreamAudioSourceNode } from './nodes'
+export { AudioBufferSourceNode, MediaStreamAudioDestinationNode, MediaStreamAudioSourceNode } from './nodes'
 export { AudioListener, PannerNode } from './spatial'
 
 export function installAudio(audio: AudioNative): Record<string, unknown> {
@@ -41,7 +42,7 @@ export function installAudio(audio: AudioNative): Record<string, unknown> {
   return {
     AudioContext, BaseAudioContext, OfflineAudioContext, OfflineAudioCompletionEvent, AudioNode, AudioParam, AudioDestinationNode, AudioScheduledSourceNode,
     OscillatorNode, GainNode, AudioBufferSourceNode, StereoPannerNode, ConstantSourceNode, AudioBuffer, PeriodicWave,
-    BiquadFilterNode, DynamicsCompressorNode, DelayNode, WaveShaperNode, ConvolverNode, AnalyserNode, MediaStreamAudioSourceNode,
+    BiquadFilterNode, DynamicsCompressorNode, DelayNode, WaveShaperNode, ConvolverNode, AnalyserNode, MediaStreamAudioSourceNode, MediaStreamAudioDestinationNode,
     PannerNode, AudioListener,
   }
 }

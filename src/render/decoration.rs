@@ -187,15 +187,18 @@ impl FrameTheme {
         self.grab_hints_by(&FrameMetrics::current(), w, h, top)
     }
 
-    pub fn grab_hints_by(&self, m: &FrameMetrics, w: f64, h: f64, top: f64) -> [([f64; 4], u32); 9] {
-        let (e, c) = (Bar::EDGE, Bar::CORNER);
+    pub fn titlebar_area(&self, m: &FrameMetrics, w: f64, top: f64) -> [f64; 4] {
         let reserved = self.style().reserved(m);
-        let bar = match self.side() {
+        match self.side() {
             ButtonSide::Left => [reserved, 0.0, w - reserved, top],
             ButtonSide::Right => [0.0, 0.0, w - reserved, top],
-        };
+        }
+    }
+
+    pub fn grab_hints_by(&self, m: &FrameMetrics, w: f64, h: f64, top: f64) -> [([f64; 4], u32); 9] {
+        let (e, c) = (Bar::EDGE, Bar::CORNER);
         [
-            (bar, 0),
+            (self.titlebar_area(m, w, top), 0),
             ([0.0, 0.0, w, e], 1),
             ([0.0, h - e, w, e], 2),
             ([0.0, 0.0, e, h], 4),
@@ -420,6 +423,7 @@ pub struct Decoration {
     layouts: LayoutContext<()>,
     widths: Option<(Vec<String>, Vec<f64>)>,
     glass_dots: bool,
+    controls_only: bool,
     metrics: FrameMetrics,
 }
 
@@ -449,11 +453,19 @@ impl Decoration {
 
     pub fn new() -> Self {
         let fonts = blitz_dom::system_font_ctx();
-        Self { fonts, layouts: LayoutContext::new(), widths: None, glass_dots: false, metrics: FrameMetrics::current() }
+        Self { fonts, layouts: LayoutContext::new(), widths: None, glass_dots: false, controls_only: false, metrics: FrameMetrics::current() }
     }
 
     pub fn glass_dots(&mut self, on: bool) {
         self.glass_dots = on;
+    }
+
+    pub fn controls_only(&mut self, on: bool) {
+        self.controls_only = on;
+    }
+
+    pub fn titlebar_area(&self, theme: &FrameTheme, width: f64, height: f64) -> [f64; 4] {
+        theme.titlebar_area(&self.metrics, width, height)
     }
 
     pub fn dots(&self, bar: &Bar) -> Vec<Dot> {
@@ -484,8 +496,10 @@ impl Decoration {
         let paint = |rgba: Rgba| Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
         let text = colors.title.map_or(Color::TRANSPARENT, paint);
         let off = text.multiply_alpha(Self::OFF_ALPHA);
-        scene.fill(Fill::EvenOdd, scale, colors.background.map_or(Color::TRANSPARENT, paint), None, &self.ground(bar));
-        scene.fill(Fill::NonZero, scale, colors.line.map_or(Color::TRANSPARENT, paint), None, &Rect::new(0.0, h - 1.0, w, h));
+        if !self.controls_only {
+            scene.fill(Fill::EvenOdd, scale, colors.background.map_or(Color::TRANSPARENT, paint), None, &self.ground(bar));
+            scene.fill(Fill::NonZero, scale, colors.line.map_or(Color::TRANSPARENT, paint), None, &Rect::new(0.0, h - 1.0, w, h));
+        }
         let (style, side) = (bar.style(), bar.side());
         for dot in self.dots(bar).into_iter().filter(|_| !self.glass_dots) {
             scene.fill(Fill::NonZero, scale, paint(dot.color), None, &Circle::new(dot.centre, dot.radius));
@@ -496,6 +510,9 @@ impl Decoration {
             let glyph = Self::glyph(button, bar.fullscreen, ((from + to) / 2.0 - Self::GLYPH / 2.0).round(), ((h - Self::GLYPH) / 2.0).round());
             let ink = if bar.minimize || button != FrameButton::Minimize { colors.buttons.map_or(text, paint) } else { off };
             scene.stroke(&Stroke::new(1.0), scale, ink, None, &glyph);
+        }
+        if self.controls_only {
+            return scene;
         }
         let labels = self.menu_labels(bar);
         for (i, (label, [x, y, w, h])) in bar.menus.iter().zip(&labels).enumerate() {
@@ -649,6 +666,7 @@ impl Decoration {
     }
 
     fn styled(&mut self, text: &str, weight: f32, scale: f64) -> Layout<()> {
+        blitz_dom::seed_text_fallbacks(&mut self.fonts, text);
         let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, scale as f32, true);
         builder.push_default(StyleProperty::FontFamily(FontFamily::from(Self::FAMILY)));
         builder.push_default(StyleProperty::FontSize(self.metrics.title_size));
@@ -723,5 +741,18 @@ mod tests {
         let theme = FrameTheme { style: Some(FrameStyle::Mac), ..FrameTheme::default() };
         assert_eq!(open.grab_hints(&theme, 640.0, 480.0, 32.0)[0].0[0], FrameMetrics::default().buttons());
         assert_eq!(later.grab_hints(&theme, 640.0, 480.0, 32.0)[0].0[0], FrameMetrics::default().buttons() + 16.0);
+    }
+
+    #[test]
+    fn the_titlebar_area_is_the_bar_beside_the_buttons_on_either_side() {
+        let deco = Decoration::new();
+        let m = deco.metrics;
+        let mac = FrameTheme { style: Some(FrameStyle::Mac), ..FrameTheme::default() };
+        assert_eq!(deco.titlebar_area(&mac, 640.0, 40.0), [m.buttons(), 0.0, 640.0 - m.buttons(), 40.0]);
+        let windows = FrameTheme { style: Some(FrameStyle::Windows), ..FrameTheme::default() };
+        assert_eq!(deco.titlebar_area(&windows, 640.0, 40.0), [0.0, 0.0, 640.0 - 3.0 * m.caption, 40.0]);
+        let right = FrameTheme { side: Some(ButtonSide::Right), ..mac };
+        assert_eq!(deco.titlebar_area(&right, 640.0, 40.0), [0.0, 0.0, 640.0 - m.buttons(), 40.0]);
+        assert_eq!(deco.grab_hints(&mac, 640.0, 480.0, 40.0)[0], (deco.titlebar_area(&mac, 640.0, 40.0), 0), "the bar's move hint is the same area");
     }
 }

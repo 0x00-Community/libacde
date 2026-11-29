@@ -23,7 +23,7 @@
 | `entry` | 是 | 桌面页: 包里的 HTML (相对路径, 不以 `/` 起头, 不含 `..`) |
 | `lock` | 否 | 锁屏页, 写法同 `entry`; 不写时运行时用自带的锁屏页 (见「锁屏页」) |
 | `services` | 否 | 随桌面起停的后台服务名; 写成 `{name, modules, backend}` 时另给这个服务列出它能 `ctx.import` 的外壳模块, `backend` 是它连桌面后台时的角色名 (有了才有 `ctx.backend`) |
-| `backend` | 否 | 桌面后台: `{unit}`, 后台进程的 systemd 系统单元模板名, 以 `@` 结尾、不含 `/` (如 `"acdes-session-agent@"`); 管家按 `<unit><UID>.service` 的主进程认它, 只认系统包 |
+| `backend` | 否 | 桌面后台: `{unit, program?}`. `unit` 必填, 后台进程的 systemd 系统单元模板名, 以 `@` 结尾、不含 `/` (如 `"acdes-session-agent@"`); 管家按 `<unit><UID>.service` 的主进程认它, 只认系统包. `program` 是没有 acdes 的宿主 (`acdev dev` 在 macOS 上, 或没装 acdes 的 Linux; Windows 还没做) 怎么起它: `{entry, args?}`, `entry` 是包里的模块 (相对路径, 不含 `..`, 实际路径也不出包; 如 `dist/backend/main.js`), 本地会话用 PATH 上的 Bun 跑它, 管家通道走它的标准输入输出 (见 [layout.md](layout.md)「本地会话」的「桌面后台」); acdes 只读 `unit` |
 | `heapMb` | 否 | 桌面页的 JS 堆 (MB). acdes 会话里不写或低于 32 时取 1024 (acdes 管家 `registry.rs` `DESKTOP_HEAP_MB`); acdev 的宿主窗口 (`acdev dev`、单应用) 不写时取启动器的 256 (`js/launcher/src/main.ts` `HEAP_MB`), 写多少用多少 |
 
 同一个包里还要有 `apiLevel` (和运行时的契约级别相同, 否则整个包不加载), 可以有 `apps` (和桌面同包的应用是**系统应用**, 可以声明外壳模块; 不带桌面的包里应用全是 `SYSTEM_APPS` (`manifest/index.ts`, 现在只有社区商店 `community-store`, 同 acdes 的 `registry.rs`) 时也是, acdes 另要求这个包归 root)、
@@ -44,7 +44,7 @@
 | 桌面服务 | `ctx.import` 只能拿 `services[].modules` 列出的外壳模块, 形状是 SDK `ServiceModuleTypes` (见 `docs/agents/runtime/packages.md`) |
 
 - **外壳模块** (`ShellModule`, 只给桌面一侧): `acde:windows` (所有窗口)、`acde:desktop` (钉面板、窗框主题、桌面事件)、`acde:packages` (重扫包、原生程序)、
-  `acde:session` (锁屏、注销、重启、关机、语言)、`acde:desktops` (列出、换桌面)、`acde:permissions` (回答权限询问)、`acde:setDefault`、`acde:inspect`、`acde:software` (系统的 pacman 包: 列出、刷新、装卸社区商店的包、全量更新, 经 acdes 管家交系统总管执行, 见 acdes `docs/agents/manager/system.md`「软件包」).
+  `acde:session` (锁屏、注销、重启、关机、语言、区域格式)、`acde:desktops` (列出、换桌面)、`acde:permissions` (回答权限询问)、`acde:setDefault`、`acde:inspect`、`acde:software` (系统的 pacman 包: 列出、刷新、装卸社区商店的包、全量更新, 经 acdes 管家交系统总管执行, 见 acdes `docs/agents/manager/system.md`「软件包」)、`acde:ime` (输入法的个人数据: `state`、`list`、`remove`、`clear`、`setLearning`、`setLayout` (候选框横排或竖排, `state` 和 `imechanged` 带 `layout`)、`export`、`importRime`、`hotwords`、`setHotwords`, 事件 `on('changed')` (`imechanged`); 经管家的 `ime` 模块, 只给桌面和声明了 `ime` 的系统应用, 别的调用方回 403; `export` 由管家直接回导出对象 (`dopame-ime-export` 第 1 版), 帧大时通道自己改走 memfd 再还原, 页面拿到的就是对象; 见 acdes 的 Akira-TL/acdes#50).
 - **应用模块** (`AppModules`, 谁都有): `acde:apps` (list / open)、`acde:open`、`acde:window`、`acde:services`、`acde:capabilities`; 要声明的: `acde:launch`、
   `acde:openPath` / `acde:handlers` (`openFiles`) 和各系统能力.
 
@@ -146,8 +146,8 @@
   元素仍要在桌面页可见范围里布局. 已钉住的用 `anchor(next)` 换锚点 (下拉框跟着输入框滚动). 不能和 `reserve` 同给, 也不能和
   `keyboard: 'exclusive'` 同给 (`TypeError`; 菜单要键盘走 `requestGrab`). 窗口系统不会放锚定面板 (老 acdes、acdev 宿主窗口) 时 `pin` 当场抛
   `NotSupportedError`, 桌面可以退回自己换算坐标.
-- **面板种类** (`kind`): `'dock'` (菜单栏、Dock)、`'floating'` (缺省)、`'notice'` (提示)、`'confirm'` (要人回答的卡片),
-  决定面板在外壳段里的子段, 后者盖前者. 原生 `openPanel` 最后一个参数是它的编号 (0–3, Rust `PanelOpening::DOCK` … `CONFIRM`), 窗口一侧建好 layer 面后发
+- **面板种类** (`kind`): `'dock'` (Dock 这类停靠的面板)、`'floating'` (缺省)、`'notice'` (提示)、`'confirm'` (要人回答的卡片)、`'menubar'` (菜单栏: 和 `dock` 同一子段, 但全屏窗口所在屏的顶边被揭开时留在全屏窗口之上, 桌面协议 v24 起; 更旧的合成器上按 `dock` 处理),
+  决定面板在外壳段里的子段, 后者盖前者. 原生 `openPanel` 最后一个参数是它的编号 (0–4, Rust `PanelOpening::DOCK` … `MENUBAR`), 窗口一侧建好 layer 面后发
   `acompositor_desktop_v1.set_panel_kind` (v17). 弹出窗口不看 `kind`, 一律在弹出段. 不认识的取值抛 `TypeError`.
 - **弹出窗口** (`popup: true`, `parent?: PinnedPanel`): 菜单、下拉框、启动台这类“点外面就收起”的弹层, 交给窗口系统做成标准弹出窗口
   (xdg_popup 那一类), 由合成器负责点到外面时收起, 页面不再自己判断点击落在哪. `parent` 是挂在哪个已钉住的面板上 (运行时换成它的面板号交给窗口系统),
@@ -165,6 +165,13 @@
 
 - acde 应用窗口 (清单 `frame` 不是 false) 的标题栏由运行时画、命中、拖动, **不在应用页面的文档里**, 也不在桌面的手里. 原生程序自己画 (CSD).
   `frame: false` 的应用自己画标题栏, 由 `acde:window.hostControls` 决定要不要画窗口按钮.
+- 浮层窗框 (清单 `frame: 'overlay'`, 网页标准「窗口控件浮层」, Akira-TL/dopame#25): 运行时不画标题栏底和标题, 只把窗口按钮浮在页面上方, 页面从窗口顶部开始
+  (窗口大小就是页面大小, `Frame.windowSize` 不加标题栏高). 启动器建窗时给原生 `claim(token, {frame, overlay: true})`, Rust 侧是
+  `acde::render::WindowFrame::Overlay { height }` (`None` 是 `frame: false`, `Bar { height }` 是通用顶栏; `Platform::claim` 收它, C 接口只收高度, 浮层按通用顶栏).
+  宿主 (acdes 的 `crates/window`) 用 `Decoration::controls_only(true)` 只画按钮, 按 `Decoration::titlebar_area(theme, width, height)` (按钮之外的那段, 和
+  `grab_hints` 标题栏那一格同一个出处) 发事件 `titlebararea {x, y, width, height}` (`Event::titlebar_area`, 页面 CSS 像素; 全屏时四项都没有, 表示按钮收起),
+  只发给浮层窗口, 值没变不发. 页面据此给出 `navigator.windowControlsOverlay` (`visible`、`getTitlebarAreaRect()`、`geometrychange`, `js/dom` 的 `dom/window.ts`) 和 CSS `env(titlebar-area-*)` (见 `docs/agents/runtime/webs.md`「窗框」).
+  约定写在 acdes `docs/agents/window-paint.md`「浮层窗框」.
 - 桌面只能**声明**样子和行为: `acde:desktop.setFrameTheme(theme | null)` (SDK `FrameTheme`: 活动 / 非活动的颜色、`buttonStyle`、`buttonSide`、
   `titleAlign`、给不支持深色的页面用的 `light`; 每次给整个主题, `null` 回到默认) 和 `setDoubleClick('fill' | 'minimize' | 'none')`.
   未知的键忽略并记 warn, 坏颜色抛 TypeError. 规则见 `docs/agents/runtime/webs.md`「窗框」.
@@ -173,15 +180,17 @@
   各键都可省: 只改给了的键, 没给的保持上一次的 (起初是方角、无阴影、`standard`; `setWindowLook(null)` 回到这个状态), 所以可以单独 `setWindowLook({motion})`.
   `look.motion` 选窗口动画的档 (`'standard'` 缺省、`'reduced'`), 只能选档不能给数值; 档的定义只在 `acde_scene::motion` (见 `docs/agents/graphics/render.md`「动画曲线」),
   经 `WindowLook.motion` (Rust `acde_scene::motion::Preset`, 页面交出的数列里紧跟阴影层的那个数是它的线上编号) 交给合成器.
+- 输入法候选框与语音面板的样子也只能声明: `acde:desktop.setImeLook(look | null)` (SDK `ImeLook`, 各键可省; 颜色 `#RRGGBB` / `#RRGGBBAA`, 长度是 px, `fonts` 的 `text` / `digits` 是字体文件在桌面包内的相对路径, 如 `dist/ui/kit/Geist-Variable.woff2`, 管家按桌面包目录补成绝对路径并校验),
+  只给桌面页; libacde 只转给管家, 校验和绘制在 acdes, 不合法回 `bad_request`. 宿主窗口里没有管家, 回 unsupported.
   `look.titlebarHeight`  是运行时画的窗框标题栏高度, CSS px, 24 到 64 的整数 (小数四舍五入), 由桌面声明 (Dopame 取 uikit 令牌 `--dp-titlebar-h`, 40);
   没给过时用运行时缺省 `Frame.HEIGHT` (32). 它是数列的最后一个数 (可省; Rust `WindowLook.titlebar`, `None` 是没给), 经合成器交给各应用进程的窗口一侧,
   各应用进程的启动器在建窗时问原生 `titlebarHeight()` (没有这个方法的宿主, 如 acdev, 用缺省), 窗框画多高、内容区往下让多少都按它.
   `look.controls` (`{inset, size, gap, caption}`: 红绿灯离边距离、直径、间距, Windows 样式每个按钮的宽度) 和 `look.title` (`{size, weight}`: 标题字号、字重)
   同样由桌面声明 , 各项都可省, 省掉的用运行时缺省 (`FrameMetrics::default()`, `src/render/decoration.rs`: 12、12、8、46, 13、600, 只此一份).
   范围: inset 0–48, size 6–32, gap 0–32, caption 24–80, title.size 9–24, title.weight 100–900. 线上是标题栏高度之后再跟 6 个数 (没给的写 -1, 标题栏没给写 0),
-  Rust 进 `WindowLook.frame`; 宿主 (各应用进程的窗口一侧) 拿到后调 `FrameMetrics::set(Some(..))`, 它只改进程里给之后新建窗框用的值: 每个 `Decoration` 建立时存一份 `FrameMetrics::current()` (2026-11-24), 之后画窗框、按钮位置 (`Decoration::dots`、`button_at`、`grab_hints`) 都只用这一份, 所以和标题栏高度一样只对新开的窗口生效, 已开的窗口不会变成旧栏高配新按钮尺寸. `FrameTheme::grab_hints` (没有 `Decoration` 的宿主用) 取当前值.
-  mac 样式三个按钮的圆心、半径和颜色由 `Decoration::dots(bar)` 给 (`Dot {button, centre, radius, color}`, 2026-11-24; 颜色同 `Decoration` 画的: 主题的按钮色或红黄绿, 失焦按主题, 最小化不可用时是标题色的 16%), 只此一份;
-  宿主能让合成器画玻璃时 (acdes 会话) 调 `Decoration::glass_dots(true)`, `Decoration` 不再画这三个圆点和描边, 并在标题栏背景上把这三个圆挖空 (背景按奇偶规则填, 2026-11-24 修: 不挖空时不透明的标题栏背景盖住合成器画在下面的玻璃, 按钮整个看不见), 由宿主按 `Decoration::dots` 在每个按钮处加一块 clear 玻璃, 着色取按钮色.
+  Rust 进 `WindowLook.frame`; 宿主 (各应用进程的窗口一侧) 拿到后调 `FrameMetrics::set(Some(..))`, 它只改进程里给之后新建窗框用的值: 每个 `Decoration` 建立时存一份 `FrameMetrics::current()`, 之后画窗框、按钮位置 (`Decoration::dots`、`button_at`、`grab_hints`) 都只用这一份, 所以和标题栏高度一样只对新开的窗口生效, 已开的窗口不会变成旧栏高配新按钮尺寸. `FrameTheme::grab_hints` (没有 `Decoration` 的宿主用) 取当前值.
+  mac 样式三个按钮的圆心、半径和颜色由 `Decoration::dots(bar)` 给 (`Dot {button, centre, radius, color}`; 颜色同 `Decoration` 画的: 主题的按钮色或红黄绿, 失焦按主题, 最小化不可用时是标题色的 16%), 只此一份;
+  宿主能让合成器画玻璃时 (acdes 会话) 调 `Decoration::glass_dots(true)`, `Decoration` 不再画这三个圆点和描边, 并在标题栏背景上把这三个圆挖空 (背景按奇偶规则填; 不挖空的话不透明的标题栏背景会盖住合成器画在下面的玻璃, 按钮整个看不见), 由宿主按 `Decoration::dots` 在每个按钮处加一块 clear 玻璃, 着色取按钮色.
   `acde:desktop.motion(preset?)` 同步返回 `{preset, duration, easing}`: `duration` 毫秒, `easing` 是 CSS `linear(…)` 缓动 (24 段采样), 页面要和合成器的动画对齐时用它,
   不另存数值; 不给 `preset` 时是上一次 `setWindowLook` 选的档 (没设过或设成 null 时 `standard`). 不认识的档名抛 TypeError. 取值来自原生 `surface.motion(name)` (`webnative.rs`).
 - 想让自己画标题栏的应用跟着桌面的主题, 由桌面自己经服务发布 (dopame 的做法), 运行时不管.
@@ -213,6 +222,9 @@
   和只读的 `FileSystemHandle` (`items[i].getAsFileSystemHandle()`), **拿不到路径**: 本地文件的 `text/uri-list`、`text/plain` 被去掉. 要在 `drop` 里同步取
   `items`. 桌面要把拖来的东西放到哪里, 读内容后自己写 (见 `docs/agents/web/fs.md`「拖放和打开请求的句柄」「拖放不再授权」).
 - 从桌面页拖出去: `draggable="true"` 的元素照标准开始拖动, `dataTransfer` 里的字符串类型交给系统拖放, 别的窗口照常收.
+  源上 `dragend` 的 `dropEffect` 照规范定: 放在本页 (含本页的其他面, 如桌面主面) 时, 只有最后一次 `dragover` 被取消、`drop` 也被取消, 才是页面在
+  `dataTransfer.dropEffect` 里留下的值 (`dragover` 里没设时 `copy`), 否则 `none`, 不看窗口系统报的“已放下” (`DragDrop.landed`, js/page `dnd.ts`);
+  放到别的窗口时以窗口系统为准: 放下了是 `copy`, 没放下是 `none`. 拖进来的文件要先借出来, `drop` 晚一步派发, 这时以 `dragover` 是否被取消为准.
   上一次拖动的 `dragend` (窗口系统的拖放结束) 还没到时又按下鼠标, 页面先把上一次拖动当作没放成结束掉 (源上照发 `dragend`, `dropEffect` 为 `none`),
   再照常开始新的; 之后才到的那条结束在新拖动开始前到达时不起作用, 开始后才到会提前结束页面里的新拖动, 系统拖放不受影响 (js/page `host.ts`).
 
@@ -220,7 +232,9 @@
 
 - 桌面页拿着键盘时按 PrintScreen, 运行时截主屏 (不含光标) 存成 `$XDG_PICTURES_DIR/截图 <时间>.png`, 再给桌面发 `acde:desktop` 的 `on('screenshot')`:
   `{path, width, height}` 或 `{path, error}`. 截图之后的提示、预览、打开由桌面做.
-- 主动截图: `acde:windows.screenshot?({screen?, window?, cursor?, path?})` (SDK `ScreenshotOptions`), 回 `{path, width, height}` (`Screenshot`), 存成 PNG.
+- 主动截图: `acde:windows.screenshot?({screen?, window?, cursor?, path?, max?, data?})` (SDK `ScreenshotOptions`), 回 `{path, width, height}` (`Screenshot`), 存成 PNG.
+  `data: true` 时不留文件, 回 `{data, contentType, width, height}` (`ScreenshotData`, `data` 是 PNG 的 `Uint8Array`), 给页面直接显示 (任务栏窗口预览);
+  启动器 (`js/launcher/src/app/calls.ts` 的 `shotData`) 让管家把图写到 `<运行时目录>/acde/shots/` 下的临时文件, 读回字节后删掉, 管家和合成器不用改; 和 `path` 同给 400.
   不给 `screen`、`window` 时截主屏 (`screen` 是屏的序号, 0 是主屏), `window` 是 `list()` 里的窗口号 (只截这个窗口自己的画面), 两个不能同给;
   `cursor: true` 把指针也画进去 (默认不画); `path` 是绝对路径, 不给时存成 `$XDG_PICTURES_DIR/截图 <时间>.png`. 屏或窗口不存在 404, 锁屏时截单个窗口 403 `locked`
   (整屏照截, 截到的是锁屏), 写不进 `path` 400. 桌面页、声明了 `windows` 的系统应用和 `modules` 列了 `windows` 的服务能调; 单个窗口只有桌面页能截
@@ -265,11 +279,13 @@
 ## 各运行时的现状
 
 acdes 一列按 acdes 的代码核对过; 宿主窗口一列取自 `docs/agents/runtime/webs.md`、`docs/agents/runtime/window-model.md` 的记载, 没有逐项实测, 只有标了
-「(实测)」的几行在 2026-11-24 用 `acdev dev` 的本地会话 (`docs/agents/runtime/layout.md`「本地会话」) 在 macOS 上试过.
+「(实测)」的几行用 `acdev dev` 的本地会话 (`docs/agents/runtime/layout.md`「本地会话」) 在 macOS 上试过.
 
 | 能力 | acdes 会话 | acdev 宿主窗口 |
 | --- | --- | --- |
 | 虚拟桌面 (`addDesk` …)、`setWallpaper` | 有 | 没有 (模拟: `hide` / `show`) |
+| 后台给的网页壁纸 (`backend.openWallpaper` …) | 每块屏一页, 在合成器的壁纸层 | 有: 宿主窗口算一块屏 (`host`), 壁纸页铺满放在桌面页下面 (本地会话, 见 layout.md) |
+| `acde:display` | 合成器的各块屏 | 一块: 宿主窗口 (`id` 为 `host`, 尺寸、缩放、工作区随窗口变; `configure` 拒绝, 没有背光与夜间模式) |
 | `place` | 有 (只挪 `normal` 的窗口) | 有 |
 | `kill` | 结束窗口的进程 | 同 `close` |
 | `animate` | 立即完成, 不动 | 合成器逐帧插值 |
@@ -285,6 +301,7 @@ acdes 一列按 acdes 的代码核对过; 宿主窗口一列取自 `docs/agents/
 | 快照的 `rect`、`list()` 的位置 | 有 | 有 (宿主窗口每帧比较后发 `windowgeometry`, 实测) |
 | `apps.open`、`windowopen` / `windowclose`、`windowmenus` | 有 | 有 (本地会话, 实测) |
 | `apps.openPath`、`open-file`、`handlers`、`setDefault`、借文件夹 | 有 | 有 (本地会话, 实测打开 Markdown、文件夹); 没有 acde 应用时 macOS / Windows 交给系统默认 |
+| `open-link`、`window.openUrl` | 有 | 有 (本地会话); 没有应用登记这个 scheme 时 macOS / Windows 把 http / https 交给系统默认浏览器, 别的回 404 `no_app` |
 
 acdes 里系统应用声明的外壳模块现在只有 `session`、`desktops`、`setDefault`、`packages.refresh`、`software` 能用, `windows`、`permissions`、`inspect` 回 501;
 要这些能力的界面先放在桌面页里.

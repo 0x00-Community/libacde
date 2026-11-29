@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Later, Settle, Value};
 use crate::host::surface::{DragImage, Event, PanelOpening, Surface};
-use crate::render::ClipboardEntry;
+use crate::render::{ClipboardEntry, WindowFrame};
 
 use super::{STATE, traced};
 
@@ -188,7 +188,14 @@ crate::host::binding::natives! { pub(crate) SURFACE:
     "claim" => fn surface_claim(a) {
         let token = token(a, 0, "claimSurface")?;
         let render = crate::host::dom::render_handle().ok_or_else(|| Error::new(ErrorKind::Error, "claimSurface: this web has no document yet"))?;
-        let frame = number(a.input(1).get("frame")).filter(|height| *height >= 1.0).map_or(0, |height| height.round().min(f64::from(u16::MAX)) as u32);
+        let options = a.input(1);
+        let height = number(options.get("frame")).filter(|height| *height >= 1.0).map(|height| height.round().min(f64::from(u16::MAX)) as u32);
+        let overlay = options.get("overlay").is_some_and(Input::is_true);
+        let frame = match height {
+            None => WindowFrame::None,
+            Some(height) if overlay => WindowFrame::Overlay { height },
+            Some(height) => WindowFrame::Bar { height },
+        };
         let (app, platform) = STATE.with(|s| (s.borrow().app.clone(), s.borrow().platform.clone()));
         let platform = platform.ok_or_else(|| Error::new(ErrorKind::Error, "claimSurface: this web has no platform"))?;
         let surface = Surface::claim(&platform, token, render, frame, app).map_err(|e| Error::new(ErrorKind::Error, e))?;
@@ -208,7 +215,7 @@ crate::host::binding::natives! { pub(crate) SURFACE:
             ("hostControls", surface.host_controls().into()),
             ("minimizable", surface.minimizable().into()),
             ("pointerLock", surface.pointer_lock().into()),
-            ("imeFloat", surface.ime_float().into()),
+            ("textInput", surface.text_input().into()),
             ("contentOffset", Value::Array(vec![x.into(), y.into()])),
         ]);
         STATE.with(|s| s.borrow_mut().surface = Some(surface));
@@ -427,11 +434,13 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         surface(|surface| surface.set_ime_area(rect))?;
         Ok(Value::Undefined)
     }
-    "setImeFloat" => fn surface_set_ime_float(a) {
-        let float = crate::render::ImeFloat::of([0, 1, 2, 3].map(|i| a.f64(i)));
-        let told = float.map_or_else(|| "hidden".to_owned(), |f| format!("x={} y={} width={} height={}", f.x, f.y, f.width, f.height));
-        log::info!(target: "acde::ime", "ime float {told}");
-        surface(|surface| surface.set_ime_float(float))?;
+    "setTextInput" => fn surface_set_text_input(a) {
+        let state = a.given(0).then(|| {
+            let text = a.utf16(0);
+            let rect = round_rect(a, 5);
+            crate::render::TextInput::new(&text, a.f64(1) as usize, a.f64(2) as usize, [a.f64(3) as u32, a.f64(4) as u32], rect)
+        });
+        surface(|surface| surface.set_text_input(state))?;
         Ok(Value::Undefined)
     }
 }

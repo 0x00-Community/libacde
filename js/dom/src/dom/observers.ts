@@ -234,8 +234,12 @@ export function watching(): boolean {
   return resizeObservers.size > 0 || intersectionObservers.size > 0
 }
 
-export function deliverObservations(): void {
+export function deliverResizes(): void {
   for (const observer of [...resizeObservers]) gatherResize(observer)
+}
+
+export function deliverObservations(): void {
+  deliverResizes()
   if (intersectionObservers.size) {
     const time = clockNow()
     for (const observer of [...intersectionObservers]) gatherIntersection(observer, time)

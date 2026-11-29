@@ -5,6 +5,10 @@
 - 入口: `acde_start(script, argc, argv, platform)` (script 为 NULL 即 Broker; argv 是 script 之后的参数) / `acde_common(argc, argv, platform, &code)`
   (argv 是整条命令行, 返回是否处理了) / `acde_version(program)` (用 `acde_string_free` 释放) / `acde_api_level()` / `acde_exit(code)`.
   `platform` 为 NULL 即 `Headless`.
+- `acde_exit(code)` 同 `acde::exit`: 停掉子进程、挂断终端、存储和日志写盘、写出标准输出, 然后在 Unix 上用 `_exit` 结束, 不跑 C 的 atexit
+  (Windows 照旧 `std::process::exit`). 原因: Mesa 的 libEGL 在 atexit 里释放所有 EGLDisplay (`_eglFiniDisplay`), 这时前端别的线程 (如 acdes 的光栅线程)
+  可能还在用 wgpu 的 GL 设备, 之后的 `eglMakeCurrent` 回 `BadDisplay`, wgpu-hal 在那里 `unwrap` 而 panic. 要在退出时做的事都写进 `acde::exit`, 不靠 atexit
+  和析构.
 - `AcdePlatform`: `ctx` + 回调表 (`claim` / `content_type` / `choose_folder` / `open_files` / `save_file` / `release`); 表按值拷进去, `ctx` 归 libacde,
   最后一个引用没了时调 `release(ctx)`; 回调可能在任意线程上来. 没给的回调走 Rust 的缺省 (claim 拒绝, 文件选择器走 portal, 内容类型无).
   选择器返回 `AcdeChoice` (CHOSEN / CANCELLED / FAILED), 路径或错误用 `acde_strings_push` 写进给的 `AcdeStrings`.
@@ -22,4 +26,4 @@
 - Windows 上 N-API 的导出 : 链进 libacde 的可执行文件 (acdev) 要导出 `napi_*` / `node_api_*`, napi-rs 在 MSVC 上总是经 `GetProcAddress`
   从本进程找这些函数 (`napi-sys` 的 `setup`), 找不到就 `LoadLibraryExW failed` 并在启动时 panic. `build.rs` 从 `src/napi/*.rs` 收 `#[napi_sym]` /
   `#[unsafe(no_mangle)]` 的函数和带 `#[napi_sym]` 的宏 (`napi_is!` 等) 列出的名字, 写进 `OUT_DIR/napi.def`, 经 `links = "acde"` 的元数据交给依赖方
-  (`DEP_ACDE_NAPI_DEF`); acdev 的 `build.rs` 拿它加 `/DEF:`. 9605b20 并成一个包时丢了原来 `crates/host/build.rs` 的这一步, Windows 运行时从那时起启动即崩.
+  (`DEP_ACDE_NAPI_DEF`); acdev-next 的 `src/build.rs` 拿它加 `/DEF:`, 少了这一步 Windows 运行时启动即崩.

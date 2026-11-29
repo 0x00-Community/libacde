@@ -13,6 +13,7 @@ export interface ModuleNatives {
   readonly terminal?: object
   readonly network?: object
   readonly system?: object
+  readonly processes?: object
   readonly bluetooth?: BluetoothNatives
   readonly sound?: WatchNatives
   readonly devices?: DevicesNatives
@@ -53,16 +54,18 @@ function fsModule(natives: NonNullable<ModuleNatives['fs']>, setup: ModuleSetup)
 }
 
 function systemModule(natives: object): object {
-  type Setters = Record<'setHostname' | 'setTimezone' | 'setNtp', (value: unknown) => Promise<unknown>>
-  const system = natives as SystemSource & Setters & Modules
+  type Setters = Record<'setHostname' | 'setTimezone' | 'setNtp' | 'setTime' | 'syncNow', (value?: unknown) => Promise<unknown>>
+  const system = natives as SystemSource & Setters & Modules & { readonly changes?: boolean }
+  const { changes, setHostname: _h, setTimezone: _z, setNtp: _n, setTime: _t, syncNow: _s, ...reads } = system
   const watch = new SystemWatch(system)
-  return {
-    ...system,
+  const setters = {
     setHostname: (name: unknown) => watch.after(system.setHostname(name)),
     setTimezone: (zone: unknown) => watch.after(system.setTimezone(zone)),
     setNtp: (on: unknown) => watch.after(system.setNtp(on)),
-    on: (type: string, handler: unknown) => watch.on(type, handler),
+    setTime: (epochMs: unknown) => watch.after(system.setTime(epochMs)),
+    syncNow: () => watch.after(system.syncNow()),
   }
+  return { ...reads, ...(changes === true && setters), on: (type: string, handler: unknown) => watch.on(type, handler) }
 }
 
 function officeModule(natives: object, setup: ModuleSetup): object {
@@ -94,6 +97,7 @@ export function nativeModules(natives: ModuleNatives, setup: ModuleSetup): Modul
     checked('network', { ...Watched.module('network', network), watch: network.watch })
   }
   if (natives.system) checked('system', systemModule(natives.system))
+  if (natives.processes) checked('processes', natives.processes)
   if (natives.bluetooth) checked('bluetooth', BluetoothModule.wrap(natives.bluetooth))
   if (natives.sound) checked('audio', Watched.module('audio', natives.sound))
   if (natives.devices) checked('devices', DevicesModule.wrap(natives.devices))

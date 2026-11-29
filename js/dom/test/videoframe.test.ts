@@ -68,4 +68,7 @@ test('a VideoFrame draws into a 2D canvas as the canvas it stands for', async ()
     try { document.getElementById('c').getContext('2d').drawImage(f, 0, 0); return 'ok' } catch (e) { return String(e) }
   })()`)
   assert.equal(thrown, 'ok')
+  const bitmap = await web.run<Promise<string>>(`createImageBitmap(new VideoFrame(new Uint8Array(16).fill(255), { format: 'RGBA', codedWidth: 2, codedHeight: 2, timestamp: 0 }))
+    .then((b) => b.width + 'x' + b.height, (e) => String(e))`)
+  assert.equal(bitmap, '2x2')
 })

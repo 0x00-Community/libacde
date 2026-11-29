@@ -8,11 +8,29 @@ const CLONE = Symbol('clone')
 type Payload = readonly unknown[]
 
 const revivers = new Map<string, (payload: Payload) => object>()
+let storing = false
 
-export function serializable<T extends object>(cls: { prototype: T }, kind: string, write: (value: T) => unknown[], revive: (payload: Payload) => object): void {
+export function forStorage<T>(run: () => T): T {
+  const was = storing
+  storing = true
+  try {
+    return run()
+  } finally {
+    storing = was
+  }
+}
+
+export function serializable<T extends object>(
+  cls: { prototype: T },
+  kind: string,
+  write: (value: T) => unknown[],
+  revive: (payload: Payload) => object,
+  options: { storable?: boolean } = {},
+): void {
   Object.defineProperty(cls.prototype, CLONE, {
     configurable: true,
     value(this: T) {
+      if (storing && options.storable === false) throw new DOMException(`${kind} object could not be cloned.`, 'DataCloneError')
       return [kind, ...write(this)]
     },
   })

@@ -5,7 +5,7 @@
 | 层 | 什么时候 | 内容 |
 | --- | --- | --- |
 | 守门 | 每次改动 (手动跑 `wpt.sh run --tests` 守门表) | `js/` 的 typecheck 和 `bun run test`; WPT 里期望文件说能过、且三次结果一致的那些 (gate) |
-| 全量 | 每晚 / 发版前 (`full`) | 全部适用的 WPT (testharness、reftest、crashtest), 结果按目录出通过率; 并排克隆 acde-demo 跑它全部应用的 e2e (含回归用例那一页) |
+| 全量 | 每晚 / 发版前 (`full`) | 全部适用的 WPT (testharness、reftest、crashtest), 结果按目录出通过率; 并排克隆 acdemo 跑它全部应用的 e2e (含回归用例那一页) |
 | 回归 | 修每个 bug 时 | 网页接口的行为: 能用 WPT 表达的就是 WPT 的那一项 (期望文件里从 FAIL 变成通过); WPT 没有的, 照 WPT 的写法 (testharness 或 reftest) 写进 acde-dom 的 `test/` 或 `tests/`; `acde:` 模块、窗口、命令行这类 WPT 管不到的, 写 acde-demo `apps/regressions` 的一格或 acdev `npm/` 的 e2e |
 
 **WPT** (`scripts/wpt/`, `wpt.sh` 是入口; 状态目录 `logs/wpt/`, `WPT_STATE` / `WPT_DIR` 可改):
@@ -35,4 +35,7 @@
 - 期望文件 `scripts/wpt/expectations/<platform>/<目录>.json`: 每个测试一行, 全过的写状态, 否则 `{status, fail: [没过的子测试], flaky}`. 平台分开
   (字体、GPU 不同, reftest 结果不同): `linux` 在 Linux 上照样生成 (跑全量, 再跑两遍 gate, 三次合并, 写出的 `expectations/linux` 提交),
   `darwin` 在 Mac 上照样做. 修好东西后跑 `update` 把改进记下来, 一起提交.
+- 现有的 `expectations/linux` 由三次运行合并而成, 只覆盖五组: `dom/nodes`、`css/cssom`、`html/webappapis/timers`、
+  `url` 和 `encoding` (`encoding` 不含 `legacy-mb*`): 992 个测试, 时好时坏的 6 个标了 flaky, 守门表 898 个, 6 个工作进程约 60 秒跑完.
+  其余目录还没有期望, 跑全量后再补.
 - 没有 CI: 守门和全量都手动跑; 全量可以用 `run --shard i/n` (按分块的名字分) 分到几台机器上跑, 再合并结果.

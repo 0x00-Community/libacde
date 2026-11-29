@@ -1,13 +1,13 @@
 # 构建、运行、平台
 
-本仓库只出库 (rlib + `libacde.so`), 没有可执行文件. 跑起来用前端: 开发机上是 acdev (`acdev dev`, 调试运行时 `acdev runtime`), Dopame OS 上是 acdes.
+本仓库只出库 (rlib + `libacde.so`), 没有可执行文件. 跑起来用前端: 开发机上是 acdev-next 的 `acdev` (`acdev dev`, 调试运行时 `acdev runtime`), Dopame OS 上是 acdes.
 
 ```sh
 cargo check -p libacde
 cargo test -p libacde
 ```
 
-页面包和单应用启动器构建时打进二进制 (见 `docs/agents/runtime/layout.md`「js」), 运行时不再找 `broker.js`、`web.js`, `ACDE_APP` 不再有用.
+页面包和单应用启动器构建时打进二进制 (见 `docs/agents/runtime/layout.md`「js」), 不读外面的 `broker.js`、`web.js`, 也不看 `ACDE_APP`.
 验证平台: macOS 和 Windows 11 LTSC x64 (宿主窗口); Linux 的会话在有 GPU 的真机上, Linux 的宿主窗口只写不验.
 
 **Windows**: 只出一个 x64 binary, MSVC v143 编. 要 VS 2022 17.11 以上 (MSVC 14.41+) 的 C++ 工具和 ATL 组件
@@ -16,17 +16,17 @@ CRT 静态链接 (`.cargo/config.toml` 的 `+crt-static`). arm64 暂不做 (没�
 D3D12 调试层 (要装「图形工具」可选功能). 没有: 通知、WebGPU、network / office / 语音. 依赖里不要 winapi
 (fslock、async-dnssd 现在是 crates.io 原版, 经 v8 / sspi 会带进 winapi).
 
-编好运行时和网页宿主后, 在有 GPU 的机器上用 `bash scripts/check-standalone.sh` 验证独立应用启动、重载、退出和服务清理.
+编好运行时和网页宿主后, 在有 GPU 的机器上用 `bash scripts/standalone/check.sh` 验证独立应用启动、重载、退出和服务清理.
 脚本以无窗口模式运行, 测试包和日志写到 `logs/standalone.*`.
 
-Windows 上用 `bash scripts/check-backends.sh` 验收应用后端 (见 `docs/agents/web/backend.md`「Windows 后端契约」). 测试包 (`scripts/backends/`) 有 Node、Bun 两个带后端的应用和一个旧预加载的;
+Windows 上用 `bash scripts/backends/check.sh` 验收应用后端 (见 `docs/agents/web/backend.md`「Windows 后端契约」). 测试包 (`scripts/backends/`) 有 Node、Bun 两个带后端的应用和一个旧预加载的;
 预加载从并排检出的 acdev (`../acde/src/listen.ts`, 或设 `ACDE_SRC` / 直接给成品 `ACDE_LISTEN`) 现场打包. 每个后端: 页面跑 GET、带体 POST、分块、8 个并发、
 2 MiB 双向、WebSocket 文本和二进制 (Bun 另有 1 MiB 消息和发布订阅); 运行时、后端和后端的子进程没有 TCP 监听、UDP 端点、名字带它们 pid 的新命名管道;
 Bun 的本代目录在默认 base 下, DACL 读回只有 SYSTEM 和当前用户, 启动时扫掉了预先放的残留目录; 杀后端后重起、子进程一起没了、旧目录删了、场景再跑一遍
 (WebSocket 重连); 经 Broker 停止 3 秒内 (SHUTDOWN) 结束、子进程和目录没了; 关窗后运行时退 0, 进程和本代目录都不在. 旧预加载的 node 不起, 打 warn.
 不设 `XDG_RUNTIME_DIR` (环境里有就沿用). 结果写到 `logs/backends.*/report.json`. 第二个本地账户打不开套接字目录这一项要手工验证, 脚本不做.
 
-有图形会话的 Windows 上用 `bash scripts/audit-thread-progress.sh` 复查双窗口的 JavaScript 与出帧进展. 脚本会调整并关闭自己的宿主窗口,
+有图形会话的 Windows 上用 `bash scripts/thread-audit/check.sh` 复查双窗口的 JavaScript 与出帧进展. 脚本会调整并关闭自己的宿主窗口,
 在 `logs/thread-audit.*` 保存运行时日志、线程采样、截图和各步骤用时.
 
 ## 命令
@@ -53,11 +53,11 @@ Bun 的本代目录在默认 base 下, DACL 读回只有 SYSTEM 和当前用户,
 <运行时> --launch foot --seconds 10 --stats # 起一个程序; 10 秒后停; 打印 stats 和窗口表
 ```
 
-前端的 `doctor` 子命令见 acdev 的 `docs/agents/acde-doctor.md`「运行时自检」.
+前端的 `doctor` 子命令见 acdev-next 的 `docs/agents/acde-doctor.md`「运行时自检」.
 
 环境变量: `ACDE_PATH`、`ACDE_DESKTOP`、`ACDE_STORAGE` (网页存储的根目录, 默认 `$XDG_DATA_HOME/acde/storage`, 空: 只在
 内存, 见 `docs/agents/web/storage.md`「网页存储」)、`ACDE_AUTOSTART=1/0`、`ACDE_DEBUG_DIR`、`ACDE_BUS_NAMES=1/0`、`ACDE_COLOR_SCHEME=light/dark`、`ACDE_SIZE`、
-`ACDE_DEV`、`ACDE_HOST_DUMP`、`ACDE_HOST_FAULT`、`ACDE_HUD=1` (宿主窗口开着帧率面板起来, 见 acdev `docs/agents/hostwin.md`「帧率面板」)、`ACDE_GPU_ALLOW_CPU=1` (只为开发和测量: 没有硬件 GPU 时允许用 lavapipe 这类 CPU 设备, 见 `docs/agents/graphics/gpu.md`)、`ACDE_HEADLESS=1`、`ACDE_INSPECT_BACKEND=<端口>` (开发模式下后端带调试器起, 0 是空闲端口, 见 `docs/agents/web/backend.md`「后端的调试器」)、`ACDE_SCALE` (headless 的缩放)、`ACDE_AUDIO=null`; shell 的见 `docs/agents/graphics/shell.md`「shell」.
+`ACDE_DEV`、`ACDE_HOST_DUMP`、`ACDE_HOST_FAULT`、`ACDE_HUD=1` (宿主窗口开着帧率面板起来, 见 acdev-next `docs/agents/hostwin.md`「帧率面板」)、`ACDE_GPU_ALLOW_CPU=1` (只为开发和测量: 没有硬件 GPU 时允许用 lavapipe 这类 CPU 设备, 见 `docs/agents/graphics/gpu.md`)、`ACDE_GPU_CACHE_DIR` (按用户共享的 GPU 管线缓存目录, 绝对路径, 由启动方给, 默认 `$XDG_CACHE_HOME/acde/gpu`; 见 `docs/agents/graphics/gpu.md`)、`ACDE_HEADLESS=1`、`ACDE_INSPECT_BACKEND=<端口>` (开发模式下后端带调试器起, 0 是空闲端口, 见 `docs/agents/web/backend.md`「后端的调试器」)、`ACDE_SCALE` (headless 的缩放)、`ACDE_AUDIO=null`; shell 的见 `docs/agents/graphics/shell.md`「shell」.
 
 - **配色** (launcher `js/launcher/src/app/appearance.ts`): `ACDE_COLOR_SCHEME` (light / dark), 否则 portal 的 `org.freedesktop.appearance` `color-scheme` (原生 `Appearance`, 只有 Linux; 读不到时浅色),
   进页面的初始化参数 `dark`, 变了发 `colorscheme` 给页面 (`matchMedia` 发 change). 开发通道的 `emulate` 设了值时它优先, 设回 null 时回到系统的值.

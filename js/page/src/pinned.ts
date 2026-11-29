@@ -8,6 +8,7 @@ type PanelSurface = Pick<NativeSurface, 'openPanel' | 'placePanel' | 'closePanel
 
 interface PanelDom {
   setPanel(id: number, x: number, y: number, width: number, height: number): void
+  layoutRect(id: number): Float64Array
 }
 
 interface PinnedPage {
@@ -22,6 +23,7 @@ interface PinnedPage {
     getComputedStyle(element: Element): CSSStyleDeclaration
     DOMException?: typeof DOMException
   }
+  readonly document?: Node
   idOf(node: unknown): number
 }
 
@@ -54,8 +56,9 @@ interface Panel {
 
 export class Pinned {
   static readonly #EDGES: Record<WindowEdge, number> = { top: 1, bottom: 2, left: 4, right: 8 }
-  static readonly #SETTLED = ['animationend', 'transitionend'] as const
-  static readonly #SETTLE_MS = 700
+  static readonly #MOTION = [
+    'animationstart', 'animationiteration', 'animationend', 'animationcancel', 'transitionrun', 'transitionend', 'transitioncancel',
+  ] as const
   readonly #rpc: Rpc
   readonly #surface: PanelSurface
   readonly #dom: PanelDom
@@ -64,6 +67,7 @@ export class Pinned {
   readonly #handles = new WeakMap<PinnedPanel, Panel>()
   readonly #due = new Set<Panel>()
   #framed = false
+  #unwatch: (() => void) | null = null
 
   readonly #anchors: boolean
 
@@ -103,34 +107,10 @@ export class Pinned {
       window: null, opening: false, rect: null, input: null, extent: null, view: '', stops: [],
     }
     this.#panels.set(element, panel)
-    const { ResizeObserver, MutationObserver } = this.#page.window
-    const resized = new ResizeObserver(() => this.#place(panel))
+    this.#watchDocument()
+    const resized = new this.#page.window.ResizeObserver(() => this.#place(panel))
     resized.observe(element)
-    let settle: number | null = null
-    let settleAt = 0
-    const settled = () => {
-      const left = settleAt - hostTime.now()
-      if (left > 0) {
-        settle = hostTime.setTimeout(settled, left)
-        return
-      }
-      settle = null
-      this.#place(panel)
-    }
-    const changed = new MutationObserver(() => {
-      this.#schedule(panel)
-      settleAt = hostTime.now() + Pinned.#SETTLE_MS
-      if (settle === null) settle = hostTime.setTimeout(settled, Pinned.#SETTLE_MS)
-    })
-    for (let at: Element | null = element; at; at = at.parentElement) changed.observe(at, { attributes: true, attributeFilter: ['style', 'class', 'hidden'] })
-    panel.stops.push(() => resized.disconnect(), () => changed.disconnect(), () => settle !== null && hostTime.clearTimeout(settle), () => this.#due.delete(panel))
-    const ended = (event: Event) => {
-      if (event.target === element) this.#place(panel)
-    }
-    for (const type of Pinned.#SETTLED) element.addEventListener(type, ended)
-    panel.stops.push(() => {
-      for (const type of Pinned.#SETTLED) element.removeEventListener(type, ended)
-    })
+    panel.stops.push(() => resized.disconnect(), () => this.#due.delete(panel))
     this.#place(panel)
     return this.#handle(panel)
   }
@@ -156,7 +136,7 @@ export class Pinned {
     throw new TypeError(`pin: keyboard is 'exclusive' or 'on-demand', not ${String(keyboard)}`)
   }
 
-  static readonly #KINDS: readonly PanelKind[] = ['dock', 'floating', 'notice', 'confirm']
+  static readonly #KINDS: readonly PanelKind[] = ['dock', 'floating', 'notice', 'confirm', 'menubar']
 
   static #kind(kind: unknown): number {
     if (kind === undefined) return Pinned.#KINDS.indexOf('floating')
@@ -183,6 +163,21 @@ export class Pinned {
   static #userOnly(userOnly: unknown): boolean {
     if (userOnly === undefined || typeof userOnly === 'boolean') return userOnly === true
     throw new TypeError(`pin: userOnly is true or false, not ${String(userOnly)}`)
+  }
+
+  #watchDocument(): void {
+    const document = this.#page.document
+    if (this.#unwatch || !document) return
+    const recheck = () => {
+      for (const panel of this.#panels.values()) this.#schedule(panel)
+    }
+    const changed = new this.#page.window.MutationObserver(recheck)
+    changed.observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+    for (const type of Pinned.#MOTION) document.addEventListener(type, recheck, true)
+    this.#unwatch = () => {
+      changed.disconnect()
+      for (const type of Pinned.#MOTION) document.removeEventListener(type, recheck, true)
+    }
   }
 
   update(): void {
@@ -272,11 +267,17 @@ export class Pinned {
     }
     if (this.#panels.get(panel.element) !== panel) return
     panel.reserve = reserve
-    if (panel.rect) this.#reserve(panel, panel.rect)  }
+    if (panel.window !== null) this.#place(panel)
+    if (panel.rect) this.#reserve(panel, panel.rect)
+  }
 
   #unpin(panel: Panel, why: PinClosed): void {
     if (this.#panels.get(panel.element) !== panel) return
     this.#panels.delete(panel.element)
+    if (this.#panels.size === 0) {
+      this.#unwatch?.()
+      this.#unwatch = null
+    }
     for (const stop of panel.stops) stop()
     this.#dom.setPanel(panel.id, 0, 0, 0, 0)
     panel.end(why)
@@ -286,21 +287,29 @@ export class Pinned {
     void this.#rpc.call('panel', 'close', [panel.window]).catch(() => undefined)
   }
 
+  #box(panel: Panel): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+    const [left = 0, top = 0, width = 0, height = 0] = this.#dom.layoutRect(panel.id)
+    return { left, top, right: left + width, bottom: top + height, width, height }
+  }
+
   #measure(panel: Panel): { rect: Box; input: Box } | null {
-    const box = panel.element.getBoundingClientRect()
+    const box = this.#box(panel)
     if (!panel.element.isConnected || box.width <= 0 || box.height <= 0) return null
     const { innerWidth, innerHeight } = this.#page.window
     const e = this.#extent(panel)
-    const x = Math.max(0, Math.floor(Math.min(box.left - panel.margin, e?.[0] ?? Infinity)))
-    const y = Math.max(0, Math.floor(Math.min(box.top - panel.margin, e?.[1] ?? Infinity)))
-    const right = Math.min(innerWidth, Math.ceil(Math.max(box.right + panel.margin, e ? e[0] + e[2] : -Infinity)))
-    const bottom = Math.min(innerHeight, Math.ceil(Math.max(box.bottom + panel.margin, e ? e[1] + e[3] : -Infinity)))
+    let x = Math.max(0, Math.floor(Math.min(box.left - panel.margin, e?.[0] ?? Infinity)))
+    let y = Math.max(0, Math.floor(Math.min(box.top - panel.margin, e?.[1] ?? Infinity)))
+    let right = Math.min(innerWidth, Math.ceil(Math.max(box.right + panel.margin, e ? e[0] + e[2] : -Infinity)))
+    let bottom = Math.min(innerHeight, Math.ceil(Math.max(box.bottom + panel.margin, e ? e[1] + e[3] : -Infinity)))
     if (right <= x || bottom <= y) {
       const [left, top] = [Math.floor(box.left - panel.margin), Math.floor(box.top - panel.margin)]
       return { rect: [left, top, Math.ceil(box.right + panel.margin) - left, Math.ceil(box.bottom + panel.margin) - top], input: [0, 0, 0, 0] }
     }
+    const edge = panel.reserve?.edge
+    if (edge === 'top' || edge === 'bottom') [x, right] = [Math.min(x, innerWidth - right), Math.max(right, innerWidth - x)]
+    else if (edge) [y, bottom] = [Math.min(y, innerHeight - bottom), Math.max(bottom, innerHeight - y)]
     const style = this.#page.window.getComputedStyle(panel.element)
-    const inert = style.pointerEvents === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0
+    const inert = style.pointerEvents === 'none' || style.visibility === 'hidden'
     const input: Box = inert ? [0, 0, 0, 0] : [Math.floor(box.left) - x, Math.floor(box.top) - y, Math.ceil(box.width), Math.ceil(box.height)]
     return { rect: [x, y, right - x, bottom - y], input }
   }
@@ -310,7 +319,7 @@ export class Pinned {
     const measured = this.#measure(panel)
     const same = (a: Box | null, b: Box | null) => !!a && !!b && a.every((v, i) => v === b[i])
     if (!measured) {
-      if (!panel.element.isConnected || panel.element.getBoundingClientRect().width <= 0) panel.extent = null
+      if (!panel.element.isConnected || this.#box(panel).width <= 0) panel.extent = null
       if (panel.rect === null) return
       panel.rect = null
       if (panel.window !== null) void this.#rpc.call('panel', 'place', [panel.window, [0, 0, 0, 0]]).catch(() => undefined)

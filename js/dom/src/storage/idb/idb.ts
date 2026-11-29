@@ -1,3 +1,4 @@
+import { forStorage } from '../../core/clone'
 import { BUILD_PATH, defineHandlers, Event, EventTarget, fireFromTask as fire, hooks, listenerThrows, type EventInit } from '../../core/event'
 import { DOMException } from '../../core/exception'
 import { host, illegal, KEY, queueTask, tag } from '../../core/host'
@@ -50,7 +51,7 @@ function serialize(value: unknown, txn: Txn): Uint8Array {
   const state = txn.state
   txn.state = 'inactive'
   try {
-    return host.serialize(value)
+    return forStorage(() => host.serialize(value))
   } catch (error) {
     throw cloneFailure(error)
   } finally {
@@ -864,7 +865,7 @@ class StoreCore extends SourceCore {
           generated = current >= MAX_GENERATOR ? Infinity : current + 1
           if (inline) {
             keys.injectKey(clone, finalKey, meta.keyPath as string)
-            finalBytes = host.serialize(clone)
+            finalBytes = forStorage(() => host.serialize(clone))
           }
         } else if (keys.isNumberKey(finalKey)) {
           const n = keys.numberOfKey(finalKey)

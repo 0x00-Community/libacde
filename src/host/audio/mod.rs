@@ -53,6 +53,7 @@ struct State {
     buffers: HashMap<u32, Arc<AudioData>>,
     media: HashMap<u32, Arc<AtomicU64>>,
     videos: HashMap<u32, Video>,
+    writers: HashMap<u32, crate::media::capture::Writer>,
     offline: Mixer,
     offline_contexts: HashMap<u32, Offline>,
     offline_nodes: HashMap<u32, u32>,
@@ -653,6 +654,47 @@ crate::host::binding::natives! { pub(crate) AUDIO:
         let (node, source) = (args.u32(0), args.u32(1));
         let tap = crate::host::capture::source(source).map(|capture| Box::new(live::LiveTap::new(capture)));
         sent(Cmd::Node { node, op: NodeOp::Stream(tap) })
+    }
+    "streamOut" => fn stream_out(args) {
+        let node = args.u32(0);
+        let (capture, writer) = crate::media::capture::Capture::synthetic(crate::media::capture::Kind::Microphone, "MediaStreamAudioDestinationNode");
+        let source = crate::host::capture::register(Arc::new(capture));
+        sent(Cmd::Node { node, op: NodeOp::StreamOut(Some(Box::new(live::LiveOut::new(writer)))) })?;
+        Ok(source.into())
+    }
+    "videoSource" => fn video_source(_args) {
+        let (capture, writer) = crate::media::capture::Capture::synthetic(crate::media::capture::Kind::Camera, "canvas");
+        let source = crate::host::capture::register(Arc::new(capture));
+        with_state(|s| s.writers.insert(source, writer));
+        Ok(source.into())
+    }
+    "pushFrame" => fn push_frame(args) {
+        let (source, width, height) = (args.u32(0), args.u32(2), args.u32(3));
+        let Some(rgba) = args.bytes(1) else { return Err(Error::new(ErrorKind::Type, "audio.pushFrame: the pixels are a BufferSource")) };
+        if rgba.len() != width as usize * height as usize * 4 {
+            return Err(Error::new(ErrorKind::Range, format!("audio.pushFrame: {width}x{height} RGBA is not {} bytes", rgba.len())));
+        }
+        let writer = with_state(|s| s.writers.get(&source).cloned());
+        if let Some(writer) = writer {
+            writer.frame(crate::media::Frame { time: 0.0, width, height, rgba });
+        }
+        Ok(Value::Undefined)
+    }
+    "releaseSource" => fn release_source(args) {
+        with_state(|s| s.writers.remove(&args.u32(0)));
+        crate::host::capture::unregister(args.u32(0));
+        Ok(Value::Undefined)
+    }
+    "tapOpen" => fn tap_open(args) {
+        Ok(crate::host::capture::tap_open(args.u32(0)).unwrap_or(0).into())
+    }
+    "tapRead" => fn tap_read(args) {
+        let samples = crate::host::capture::tap_read(args.u32(0)).unwrap_or_default();
+        Ok(Value::Buffer(Buffer::elements(samples)))
+    }
+    "tapClose" => fn tap_close(args) {
+        crate::host::capture::tap_close(args.u32(0));
+        Ok(Value::Undefined)
     }
 }
 

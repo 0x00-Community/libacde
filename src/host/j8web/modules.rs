@@ -96,6 +96,10 @@ impl Pool for WebPlatform {
 }
 
 impl Platform for WebPlatform {
+    fn locale(&self) -> Option<String> {
+        Some(crate::host::languages::formats())
+    }
+
     fn now(&self) -> Duration {
         self.inner.now()
     }

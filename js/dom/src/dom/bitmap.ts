@@ -319,4 +319,5 @@ export async function createImageBitmap(source: unknown, ...args: unknown[]): Pr
   return copyOf(image, rect, { flip: options.imageOrientation === 'flipY', size: [outW, outH], premultiplied: options.premultiplyAlpha === 'premultiply' })
 }
 
-canvasSources.resolve = (image) => (image instanceof ImageBitmap ? (bitmaps.canvas(image) as unknown) : image)
+const resolveBefore = canvasSources.resolve
+canvasSources.resolve = (image) => (image instanceof ImageBitmap ? (bitmaps.canvas(image) as unknown) : resolveBefore(image))

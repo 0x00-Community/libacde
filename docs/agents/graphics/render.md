@@ -26,17 +26,26 @@
   `Dom::set_panel` 钉住的元素 `Panel {id, size, plane, extent, reach}`: extent 是面板里实际画到的范围 (物理像素, 相对这一帧的面板矩形), reach 是同一块换成页面坐标 (CSS 像素, 用这一帧画面板时的矩形和缩放算, 前端报 `panelmove` 用它, 不拿自己记的矩形去拼: 缩放切换时两边不同步, 拼出来的位置是错的; 尺寸或缩放和窗口现在的不一样的帧是改之前画的, 前端不报它的范围, 不然页面会拿旧布局的范围去并新的盒子). `Plane {drawing, layers, damage, damage_rects (最多 8 块), bounds}`;
   layers 是有 backdrop-filter / filter 时切成的段, 每段 `{drawing, bounds, backdrop, filter}` (`Drawing` 出 `scene` / `scene_for`): backdrop 先处理画布上已画的那块再画这段, filter
   先画进临时纹理再合成. 光栅化方 (src/vello) 做 filter 的 drop-shadow、模糊、颜色矩阵, backdrop 的模糊和所有颜色函数 (`Backdrop::effect`:
-  按顺序合成一个颜色矩阵, 几个 blur 按平方和开方合并); backdrop-filter 里的 drop-shadow 不做; 只切最外层: 已有 filter 的元素里面再有 filter / backdrop-filter 时不做;
-  这两种同一组滤镜只记一次 warn (最多记 64 组).
+  按顺序合成一个颜色矩阵, 几个 blur 按平方和开方合并); backdrop-filter 里的 drop-shadow 不做 (同一组滤镜只记一次 warn, 最多记 64 组). 只切最外层; 已有 filter 的元素 (或并进滤镜段的遮罩) 里面再有
+  filter / backdrop-filter 时, `Split` 把里面那棵子树交给 `render/layers/flatten.rs` 的 `Flatten` 就地画成图: filter 的子树 (去掉滤镜和混合模式的那层加里面的内容,
+  更深的嵌套先展开) 经 `render::gpu::filtered` 离屏画进「内容盒加滤镜外扩、截到视口」的纹理再套滤镜 (参数乘设备缩放), 换成一条画这张图的 Fill
+  (有混合模式时外包一层带它的图层); backdrop-filter 的背景按规范只到最近的滤镜祖先 (Backdrop Root): 把这棵子树里它之前已画的部分 (补齐没关的层) 离屏画出、
+  套滤镜, 裁到元素的形状, 画在元素内容下面. 外层滤镜段里有嵌套效果时整段一次展开. 离屏图按 (命令、滤镜、区域) 留最近 24 张, 合计不超过 32 M 像素 (`KEPT_PIXELS`, 约 128 MiB, 超了先扔最旧的, 最新的一张总留着), 内容没变的帧不重画.
+  嵌套最多展开 8 层 (`MAX_DEPTH`), 更深的滤镜照旧不画; 一帧的分段 (`Split`) 共用一个 `Flatten`, 合计最多新画 32 张离屏图 (`MAX_RENDERS`, 用上留着的不算), 超出的照原样画; 两种各记一次 warn.
+  这样页面写几千层带滤镜的嵌套元素也不会把栈压爆、不会一帧画几千张离屏图.
+  嵌套的 backdrop-filter 只做滤镜本身, 不带系统玻璃 (`--acde-glass`) 的形状和折射; 超过 4096² 的区域不套滤镜, 照原样画.
+  带 `mask-image` 的元素 (隔离层的不透明度略小于 1, 直接子层里有 DestIn 遮罩层) 里面的后代有 filter / backdrop-filter 时, 整棵带遮罩的子树一次展开成图, 留在同一段里
+  (后代各自切成段的话遮罩只落在最后一段, 前面几段不受遮罩: dopame 启动台的应用图标带 drop-shadow, 网格底部的淡出整个不见),
+  遮罩照规范盖在滤镜之后 (遮罩元素自己的 filter 仍走上面的 `masked_after`). 测试在 `tests/render/frame/layers.rs`.
   同一元素既有 `mask-image` 又有 filter: 规范的顺序是先滤镜、再遮罩、最后 clip-path, 但段模型里滤镜由前端在合成时套用, 没有"滤镜之后
-  再套遮罩"这一步; 原来滤镜层弹出就切段, 遮罩的 DestIn 落进下一段新开的空隔离层, 遮罩丢掉, 整块显示 (dopame 菜单栏充电闪电成白方块). 现在 `Split` 在滤镜层之后紧跟着
+  再套遮罩"这一步 (滤镜层一弹出就切段的话, 遮罩的 DestIn 落进下一段新开的空隔离层, 遮罩丢掉, 整块显示: dopame 菜单栏充电闪电成白方块). 所以 `Split` 在滤镜层之后紧跟着
   DestIn 层时 (`masked_after`) 把这层遮罩并进滤镜那一段 (段到遮罩层弹出为止), 并去掉滤镜里的 drop-shadow (`unshadowed`; 只剩 drop-shadow 时不切段).
   内容在遮罩内不透明时 (按规范投影全被遮罩裁掉) 和规范逐像素相同. 和规范不一致的两处: 模糊在遮罩之后做, 遮罩边缘会被柔化; 内容在遮罩内半透明时看不到本该透出的投影.
   按规范的完整修法 (跨 libacde、acdes、acdev: Part 加滤镜之后的遮罩, 各合成器先把阴影和内容画到临时图上再套遮罩), 留作后续.
-  回归测试在 `tests/render_layers.rs` (遮罩外的像素和没有这个元素时相同; 模糊保留、遮罩在段内).
+  回归测试在 `tests/render/frame/layers.rs` (遮罩外的像素和没有这个元素时相同; 模糊保留、遮罩在段内).
   `text-shadow` (vendor/blitz `blitz-paint/src/text/shadow.rs`): 每个阴影是同一段字形按偏移再画一遍, 颜色用阴影的, 写在后面的画在下面, 都在文字之前;
-  有模糊时这段字形放进一个 GaussianBlur 滤镜图层 (标准差为模糊半径的一半, 同 box-shadow 和 drop-shadow), 所以带模糊的文字阴影也走上面的 filter 段, 受同样的限制
-  (已有 filter 的元素里面不做); 装饰线和 "…" 不带阴影, `background-clip: text` 的蒙版不画阴影.
+  有模糊时这段字形放进一个 GaussianBlur 滤镜图层 (标准差为模糊半径的一半, 同 box-shadow 和 drop-shadow), 所以带模糊的文字阴影也走上面的 filter 段
+  (已有 filter 的元素里面同样就地画成图); 装饰线和 "…" 不带阴影, `background-clip: text` 的蒙版不画阴影.
   窗口之间的毛玻璃 (`setBackdrop`、面板的 `backdrops`) 仍只带 blur / saturate / brightness.
   磨砂的角形: blitz-paint 推带 `backdrop-filter` 的图层时用 `push_shaped_layer` 带上元素的 `Corners {radius, exponent}`
   (`acde-scene` 的 `corner`; `exponent` 是超椭圆指数 `n = 2^k`, 2 是圆弧, CSS `squircle` 是 4), `render::Backdrop` 记下它: `radius()` 有声明时
@@ -47,18 +56,17 @@
   `effect.shape` 收 `round` / `squircle` / `superellipse(k)` (k 取 1 到 3, 和 `setWindowLook` 的 `corners.shape` 同一个解析 `cornerShape`, `js/page/src/frametheme.ts`),
   胶水只传 k, 原生层 (`webnative.rs` `set_backdrop`) 用 `acde_scene::corner::exponent` 换成 n, `SurfaceCommand::Backdrop` 的效果是
   `[半径, 模糊, 饱和, 亮度, 指数]`; C 接口不改结构, 指数放在 `AcdeCommand.thickness` (Backdrop 本来不用它). 没写 shape 时是圆弧 (n = 2).
-- 输入法浮层: 页面自画的候选框 (`ImePanel`) 和预编辑文字原来挂在 `document.body` 上, 只能画进页面所在的表面,
-  会被钉住的面板和更靠前的窗口盖住. 宿主的 `platform::Window::ime_float()` 返回 true 时 (surface 的 `imeFloat`, 默认 false; acdes 的窗口 crate 返回 true), 两者改挂到一个
-  `position:fixed; inset:0` 的容器 (`data-acde-ime-float`, `js/page/src/panel.ts` 的 `ImeLayer`) 里, 自身改 `position:absolute`. 候选框放下后量一次大小 (`ImePanel::fit`, 2026-11-24): 右边越出页面就往左挪到贴右沿, 下边放不下而上方放得下就翻到光标上方, 所以内容不出页面; 越出屏幕时合成器裁掉而不平移 (acdes).
-  每次变动后量出各子元素外框的并集 (CSS 像素, 页面坐标; 候选框外扩它阴影能画到的范围 `ImePanel.SHADOW_REACH`, 否则阴影被浮层边界切成一块硬边矩形, 2026-11-24; 并集再裁到页面内), 变了才发: dom `setImeFloat(容器, x, y, w, h)` 把容器的子树当作一块面板画, 面板号固定为
-  `render::IME_FLOAT_PANEL` (`u32::MAX`, 在 `Frame.panels` 里, 只在浮层显示的帧里有); surface `setImeFloat(x, y, w, h)` 发 `SurfaceCommand::Ime(Some(ImeFloat {x, y, width, height}))`
-  (整数, 逻辑像素, 原点是页面内容区左上角). 每次发出都记一行 info 日志 (target `acde::ime`, `ime float x=… y=… width=… height=…` 或 `hidden`), 取证用. 宽或高为 0 即 `Ime(None)`: 输入结束 (预编辑清空且候选框收起)、输入框失焦或窗口失去激活、候选框收起后都立刻发 None, 合成器看不到
-  输入框是否激活 (页面经 D-Bus 直连 fcitx5), 靠这条防止浮层残留. 宿主把这块面板画进 `acde_ime_surface_v1` 的表面 (acdes, 放在输入法段, 不收输入).
-  返回 false 的宿主 (acdev 的宿主窗口) 照旧画在文档里. C 接口不转发 `Ime`.
-  接上输入法的时机 (2026-11-24): 焦点进出元素 (`focusin` / `focusout`, 不管是点击、键盘还是脚本 `focus()`) 和窗口重新激活后, 当轮微任务里就查一次 (`TextEntry.report`), 不等下一帧或按键; 原来只在帧里和打字时查, 页面自己 `focus()` 的输入框要等打字才接上, 这之前的 Ctrl+Space 会落到页面.
-  取证 (2026-11-24): 页面 `InputMethod` 在状态变化时记 info 行 (target `acde_host`, 前缀 `input method:`): 文本框接上输入法、没有文本框持有、窗口变为激活或不激活; 按键时只在情形变化时各记一次: 没有文本框持有时按键直接给了页面、输入法把按键交还页面.
-  指针 (5.1 第 4 条): 合成器把落在浮层上的指针事件只交回本连接, 宿主把浮层表面内坐标加上 `ImeFloat` 的 x、y, 当作普通页面指针事件 (同钉住面板) 交给页面; 候选框就在文档里那个位置,
-  按下选中点到的词 (`mousedown` 取消默认, 不动键盘焦点), 滚轮翻页 (deltaY 大于 0 下一页). 宿主不为点浮层发激活或焦点变化.
+- 输入法 (text-input-v3): 网页和原生应用走同一条路, 页面不直连输入法、不画候选框 (候选框由输入法自己画在合成器的输入法弹出层). 宿主的
+  `platform::Window::text_input()` 返回 true 时 (surface 的 `textInput`; acdes 的窗口客户端绑到 `zwp_text_input_manager_v3` 时为 true), 页面胶水
+  `js/page/src/ime.ts` 的 `InputMethod.of` 用 surface `setTextInput(text, cursor, anchor, purpose, hints, x, y, w, h)` 报焦点输入框的状态,
+  不带参数是关掉. 原生层 (`render::TextInput::new`) 把 UTF-16 的文字和偏移换成 UTF-8 字节, 超过 4000 字节时以光标为中心截取 (落在字符边界),
+  发 `SurfaceCommand::TextInput(Some(TextInput {surrounding, cursor, anchor, purpose, hints, rect}))`, 关掉是 `TextInput(None)`; 窗口客户端照此
+  enable / set_surrounding_text / set_content_type / set_cursor_rectangle / commit (或 disable + commit). `purpose`、`hints` 照协议的
+  content_purpose / content_hint, 由 `TextEntry.contentType` 按 `type` 和 `inputmode` 定 (密钥输入框是 password 或 pin 加 hidden_text、sensitive_data,
+  不送周边文字). 输入法的结果每个 done 按协议的顺序成事件: `imedelete` (x、y 是光标前后要删的字节数, 页面按报出的文字换回字符)、
+  `imecommit` (key 是文字)、`imepreedit` (key 是预编辑文字, 空串是清掉; x、y 是预编辑里的光标, 字节). 预编辑文字由页面画在光标处 (带下划线,
+  `position: fixed` 挂在 `document.body` 上). 开着 text-input 时按键由合成器先交给输入法, 输入法不要的才回到窗口, 页面不再问输入法要不要某个键.
+  `text_input()` 为 false 的宿主 (acdev 的宿主窗口) 只用 `setImeArea` 给系统输入法定位, 结果同样以 `imecommit` / `imepreedit` 进来. C 接口不转发 `TextInput`.
 - 动画曲线 (`acde_scene::motion`): 合成器的窗口动画只用这一份. 两档 `Preset`: `Standard` 是临界阻尼的弹簧
   (响应 0.35 秒, 不过冲, 约 0.51 秒落到 0.1% 内, `Curve::length`), `Reduced` 是 0.15 秒线性淡入淡出且不缩放、不位移 (`moves()` 为假); 桌面只能选档, 不能给数值.
   `Ease` 是 CSS 的五个缓动关键字 (`linear`、`ease`、`ease-in`、`ease-out`、`ease-in-out`, 三次贝塞尔按 x 二分求 y), `acde:windows.animate` 的 `easing` 用它;
@@ -95,7 +103,9 @@
 - `createImageBitmap` / `ImageBitmap` (acde-dom `dom/bitmap.ts`): 把 `<img>`、`Blob`、`ImageData`、canvas、`OffscreenCanvas`、`ImageBitmap` 画进一个
   `OffscreenCanvas`, 支持裁剪矩形、`resizeWidth` / `resizeHeight`、`imageOrientation: 'flipY'`、`premultiplyAlpha` (WebGL 上传时按它, 不看
   `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源报 `NotSupportedError`. 2D `drawImage` 和 WebGPU 外部拷贝收它.
-  `ImageBitmap` 可以克隆 (按像素), 也可以经 `postMessage` / `structuredClone` 转移 (照样按像素复制, 原来的随后关闭).
+  `ImageBitmap` 可以克隆 (按像素), 也可以经 `postMessage` / `structuredClone` 转移 (照样按像素复制, 源对象随后关闭).
+  `drawImage` 和 `createImageBitmap` 经同一个钩子 `canvasSources.resolve` 把图片源换成画布; `ImageBitmap` 和 `VideoFrame` (`dom/videoframe.ts`)
+  各自往上接一层, 都是接在已有钩子的后面, 不是替换: 模块有环 (bitmap → webgl → videoframe → bitmap), 谁先跑说不准, 替换会把先接上的那个丢掉.
 - `OffscreenCanvas` (`dom/bitmap.ts`, 有 2D 和 WebGL 1 / 2; `webgpu`、`bitmaprenderer` 还没有, `getContext` 给 `null`): 页面和 Worker 用同一份
   2D 上下文代码 (`dom/canvas.ts` 的 `Context2d`, 对外是 `CanvasRenderingContext2D` 和 `OffscreenCanvasRenderingContext2D`) 和同一份 WebGL
   (见 [webgl.md](webgl.md)), 区别只在画布背后的「面」(`SURFACE`: 编号加原生接口).
@@ -119,14 +129,14 @@
 - 窗框 (`decoration.rs`): `Decoration::scene(&Bar {title, width, height, scale, style, fullscreen})` → 物理像素的场景 (背景 #f4f2f7; `FrameStyle::Mac`:
   左边三个 12 px 圆点 (关闭 / 最小化 / 全屏), 标题居中截断; `FrameStyle::Windows`: 右边三个 46 px 宽的按钮 (最小化 / 最大化 / 关闭, 1 px 线画的图标,
   `fullscreen` 时最大化换成还原), 标题靠左截断; 没有悬停效果). `FrameStyle::current()`: `ACDE_FRAME_STYLE` (`mac` / `windows`), 没设或别的值时
-  Windows 上的单应用是 `Windows`, 别处是 `Mac` (宿主窗口给出完整桌面时 `FrameStyle::follow_session`, 跟 Linux 会话一样). `Bar::button_at(x, y)` 是按钮命中, `FrameStyle::grab_hints` 是标题栏 (按钮区外) 和四边四角的 hint. 测试 `tests/render_decoration.rs`.
+  Windows 上的单应用是 `Windows`, 别处是 `Mac` (宿主窗口给出完整桌面时 `FrameStyle::follow_session`, 跟 Linux 会话一样). `Bar::button_at(x, y)` 是按钮命中, `FrameStyle::grab_hints` 是标题栏 (按钮区外) 和四边四角的 hint. 测试 `tests/render/paint/decoration.rs`.
   `Bar.theme` (`FrameTheme`: `active` / `inactive` 两组 `FrameColors {background, title, line, buttons}`, RGBA, 没给的用默认; 失焦的组没给的项用
   有焦点的; `style` / `side` (`ButtonSide`) / `align` (`TitleAlign`) 没给时按 `Bar.style`: `Mac` 是左边、居中, `Windows` 是右边、靠左) 和
   `Bar.active` 只改样子; 按钮放在哪一边时命中和 `FrameTheme::grab_hints` 跟着换边. `buttons` 给圆点上色 (不给是红黄绿), 给图标上色 (不给是标题色).
-- 帧率面板 (`hud.rs`, 宿主窗口的调试用, 谁画、数从哪来见 acdev `docs/agents/hostwin.md`「帧率面板」): `Hud::scene(Option<&HudStats>, scale)` → `Hud::SIZE`
+- 帧率面板 (`hud.rs`, 宿主窗口的调试用, 谁画、数从哪来见 acdev-next `docs/agents/hostwin.md`「帧率面板」): `Hud::scene(Option<&HudStats>, scale)` → `Hud::SIZE`
   (236 × 112 逻辑像素, `Hud::pixels(scale)` 是物理像素) 的场景: 圆角深色底, 大字 FPS (按平均帧间隔着色: 不超过预算的 1.25 倍绿、2 倍以内黄、
   更长红), 平均 / 最长帧间隔和每帧光栅化时间, 下面是最近 `Hud::BARS` (120) 帧的帧间隔柱 (同样着色, 高度到 3 倍预算封顶) 和 1 倍、2 倍预算两条线.
   `None` 是「idle」(一秒内没有新帧). 字和窗框共用 `draw_line`, 等宽字体 `ui-monospace, SF Mono, Menlo, monospace`.
-- 构建失败的横幅 (也在 `hud.rs`, 宿主窗口在 acdev dev 的构建失败时画, 见 acdev `docs/agents/hostwin.md`「构建失败的横幅」): `Hud::banner(标题, 行, 宽, scale)` →
+- 构建失败的横幅 (也在 `hud.rs`, 宿主窗口在 acdev dev 的构建失败时画, 见 acdev-next `docs/agents/hostwin.md`「构建失败的横幅」): `Hud::banner(标题, 行, 宽, scale)` →
   宽 × `Hud::banner_height(行数)` 逻辑像素的场景: 圆角深红底、左边一条红, 13 px 粗体白色标题, 下面每行 12 px 浅红, 同一种等宽字体.
   放不下的行截断加省略号, 和窗框标题共用 `decoration.rs` 的 `fitted` (按字二分找最长的前缀).

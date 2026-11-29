@@ -2,15 +2,12 @@ use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use crate::host::binding::Slab;
 use crate::host::surface::{Event, Surface};
 
 #[cfg(target_os = "linux")]
-mod ime;
 mod surface;
 
 #[cfg(target_os = "linux")]
-pub(crate) use ime::IME;
 pub(crate) use surface::SURFACE;
 
 #[derive(Default)]
@@ -20,8 +17,6 @@ struct State {
     surface: Option<Surface>,
     armed: Arc<AtomicBool>,
     wake: Arc<Mutex<surface::Wake>>,
-    #[cfg(target_os = "linux")]
-    imes: Slab<crate::runtime::Ime>,
 }
 
 thread_local! {

@@ -169,7 +169,12 @@ impl From<crate::render::Metrics> for Value {
 
 impl From<crate::render::FrameTake> for Value {
     fn from(f: crate::render::FrameTake) -> Self {
-        Self::Object(vec![("scrolled", Ids(f.scrolled).into()), ("loaded", Ids(f.loaded).into()), ("animation", f.animation.into())])
+        Self::Object(vec![
+            ("scrolled", Ids(f.scrolled).into()),
+            ("loaded", Ids(f.loaded).into()),
+            ("animation", f.animation.into()),
+            ("regions", f.regions.map(|r| Floats(r.into_iter().flatten().collect())).into()),
+        ])
     }
 }
 

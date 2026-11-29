@@ -9,7 +9,7 @@ libacde is the runtime library behind the Dopame desktop. A desktop is a web pag
 - **acdev** runs the runtime in a native window on Linux, Windows and macOS, for development (`acdev dev`).
 - **acdes** runs it as the Dopame OS session: compositor, DRM/KMS, login, lock screen.
 
-Both link libacde as a path dependency (`../libacde`). Anything both need lives here; anything only one needs lives in that front end. See [runtime/architecture.md](../../agents/runtime/architecture.md).
+Both link libacde as a path dependency (acdes checks it out beside itself as `../libacde-next`, acdev-next as the submodule `vendor/libacde-next`). Anything both need lives here; anything only one needs lives in that front end. See [runtime/architecture.md](../../agents/runtime/architecture.md).
 
 ## The first rule
 

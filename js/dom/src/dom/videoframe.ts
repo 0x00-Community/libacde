@@ -2,20 +2,20 @@
 // drawImage, WebGL texture uploads, WebGPU copyExternalImageToTexture and createImageBitmap. No codecs (VideoDecoder /
 // VideoEncoder): a frame holds either a canvas (image sources) or the raw planes it was built from (buffer sources), and a
 // buffer frame turns into a canvas only when something draws it.
+import { serializable } from '../core/clone'
 import { DOMException } from '../core/exception'
+import { transferable } from '../core/message'
 import { tag } from '../core/host'
-import { bitmaps, ImageBitmap } from './bitmap'
+import { bitmaps, ImageBitmap, OffscreenCanvas } from './bitmap'
 import { ImageData } from '../core/imagedata'
 import { canvasSources } from './canvas'
 import { DOMRectReadOnly } from './geometry'
-import { createHtml } from './html'
 
 const TOKEN = Symbol('token')
 
 interface Canvas {
   width: number
   height: number
-  readonly localName: string
   getContext(kind: '2d'): Context2d
 }
 
@@ -218,6 +218,7 @@ function sourceSize(source: unknown): [number, number, number | undefined] {
     if (!canvas) throw new DOMException("Failed to construct 'VideoFrame': The image bitmap is closed.", 'InvalidStateError')
     return [canvas.width, canvas.height, undefined]
   }
+  if (source instanceof OffscreenCanvas) return [source.width, source.height, undefined]
   const element = source as { localName?: string; width?: number; height?: number; naturalWidth?: number; naturalHeight?: number; videoWidth?: number; videoHeight?: number; complete?: boolean; currentTime?: number }
   switch (element?.localName) {
     case 'canvas':
@@ -234,6 +235,7 @@ function sourceSize(source: unknown): [number, number, number | undefined] {
 /** For the consumers of image sources (drawImage, WebGL, WebGPU, createImageBitmap): the frame's pixels as a canvas. */
 export const videoFrames = {} as {
   canvas(frame: VideoFrame): Canvas | null
+  rgba(frame: VideoFrame): { width: number; height: number; data: Uint8ClampedArray } | null
 }
 
 export class VideoFrame {
@@ -255,9 +257,7 @@ export class VideoFrame {
     if (!width || !height) throw new DOMException("Failed to construct 'VideoFrame': The source has no pixels.", 'InvalidStateError')
     const timestamp = init.timestamp ?? time
     if (timestamp === undefined) throw new TypeError("Failed to construct 'VideoFrame': timestamp is required.")
-    const canvas = createHtml('canvas') as unknown as Canvas
-    canvas.width = width
-    canvas.height = height
+    const canvas = new OffscreenCanvas(width, height) as unknown as Canvas
     canvas.getContext('2d').drawImage(canvasSources.resolve(source), 0, 0)
     const visible = VideoFrame.#rect(init.visibleRect, width, height)
     this.#s = {
@@ -441,6 +441,52 @@ export class VideoFrame {
   }
 
   static {
+    const opened = (frame: VideoFrame): State => {
+      if (!frame.#s) throw new DOMException('A VideoFrame could not be cloned because it was closed.', 'DataCloneError')
+      return frame.#s
+    }
+    const write = (frame: VideoFrame): unknown[] => {
+      const s = opened(frame)
+      const [w, h] = s.coded
+      const pixels = s.canvas ? s.canvas.getContext('2d').getImageData(0, 0, w, h).data : s.data!
+      const planes = s.canvas ? planesOf('RGBA', w, h) : s.planes
+      const v = s.visible
+      return [
+        s.canvas ? 'RGBA' : s.format,
+        w,
+        h,
+        new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength).slice(),
+        planes.map((p) => [p.offset, p.stride]),
+        [v.x, v.y, v.width, v.height],
+        s.display,
+        s.timestamp,
+        s.duration,
+        { ...s.space },
+      ]
+    }
+    const revive = ([format, w, h, data, layout, visible, display, timestamp, duration, space]: readonly unknown[]): VideoFrame => {
+      const [x, y, width, height] = visible as number[]
+      const [displayWidth, displayHeight] = display as number[]
+      const frame = new VideoFrame(data, {
+        format: format as Format,
+        codedWidth: w as number,
+        codedHeight: h as number,
+        layout: (layout as number[][]).map(([offset, stride]) => ({ offset: offset!, stride: stride! })),
+        visibleRect: { x, y, width, height },
+        displayWidth,
+        displayHeight,
+        timestamp: timestamp as number,
+        ...(duration !== null && { duration: duration as number }),
+      })
+      frame.#s!.space = { ...(space as ColorSpaceInit) }
+      return frame
+    }
+    serializable(VideoFrame, 'VideoFrame', write, revive, { storable: false })
+    transferable(VideoFrame, { check: opened, detach: (frame) => frame.close() })
+    videoFrames.rgba = (frame) => {
+      const s = frame.#s
+      return s && { width: s.visible.width, height: s.visible.height, data: frame.#rgba(s) }
+    }
     // the visible rect as a canvas: the frame's own canvas when it shows all of it, else a copy made once and kept
     videoFrames.canvas = (frame) => {
       const s = frame.#s
@@ -448,9 +494,7 @@ export class VideoFrame {
       const whole = s.visible.x === 0 && s.visible.y === 0 && s.visible.width === s.coded[0] && s.visible.height === s.coded[1]
       if (s.canvas && whole) return s.canvas
       if (!s.drawable) {
-        const canvas = createHtml('canvas') as unknown as Canvas
-        canvas.width = s.visible.width
-        canvas.height = s.visible.height
+        const canvas = new OffscreenCanvas(s.visible.width, s.visible.height) as unknown as Canvas
         canvas.getContext('2d').putImageData(new ImageData(frame.#rgba(s), s.visible.width, s.visible.height), 0, 0)
         s.drawable = canvas
       }

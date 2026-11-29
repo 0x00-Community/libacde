@@ -48,8 +48,7 @@
 ## 窗口协议
 
 acdes 会话里窗口、桌面与注入的协议都归 acdes 的合成器 acompositor (`acompositor_desktop_v1`、`acompositor_window_v1`、`acompositor_inject_v1` 和标准协议; 两份私有协议文件在本仓 `protocol/acompositor/`, 两个仓都用), winman 是正在开发的独立窗口管理器, 还没接管;
-页面窗口就是标准 `xdg_toplevel`, 面板与桌面是 wlr-layer-shell 的面. 原来的 `acde_window` (客户端 ↔ 框架) 与 `acde_shell` (Broker ↔ 旧合成器)
-两份协议连同 acdes 的旧合成器已删.
+页面窗口就是标准 `xdg_toplevel`, 面板与桌面是 wlr-layer-shell 的面.
 
 ## 宿主窗口
 

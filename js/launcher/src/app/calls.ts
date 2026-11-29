@@ -1,3 +1,7 @@
+import { mkdirSync, readFileSync, rmSync } from '../../../page/src/sys/fs'
+import { ownRuntimeDir } from '../../../page/src/sys/os'
+import { join } from '../../../page/src/sys/path'
+
 export type Route =
   | 'acknowledge'
   | 'close'
@@ -68,4 +72,37 @@ export function wallpaperOf(given: unknown): { color: string; image?: string | n
     throw refused('windows.setWallpaper: image is an absolute path or null')
   }
   return { color, ...(image !== undefined && { image }) }
+}
+
+export interface ShotSize {
+  readonly width: number
+  readonly height: number
+}
+
+export interface ShotData extends ShotSize {
+  readonly data: Uint8Array
+  readonly contentType: 'image/png'
+}
+
+let taken = 0
+
+export function wantsData(options: unknown): options is Record<string, unknown> & { data: true } {
+  return typeof options === 'object' && options !== null && (options as { data?: unknown }).data === true
+}
+
+export async function shotData(
+  options: Record<string, unknown>,
+  shoot: (options: Record<string, unknown>) => Promise<ShotSize>,
+  dir = join(ownRuntimeDir(), 'shots'),
+): Promise<ShotData> {
+  const { data: _, ...rest } = options
+  if (rest['path'] !== undefined && rest['path'] !== null) throw refused('windows.screenshot: data: true answers the picture itself, so path is not taken')
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const path = join(dir, `${Date.now()}-${taken++}.png`)
+  try {
+    const { width, height } = await shoot({ ...rest, path })
+    return { data: readFileSync(path), contentType: 'image/png', width, height }
+  } finally {
+    rmSync(path, { force: true })
+  }
 }

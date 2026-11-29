@@ -277,16 +277,19 @@ impl Udisks {
         let d = self.proxy(drive, DRIVE)?;
         let ejectable = d.get_property::<bool>("Ejectable").unwrap_or(false);
         let can_power_off = d.get_property::<bool>("CanPowerOff").unwrap_or(false);
-        if ejectable && let Err(e) = d.call::<_, _, ()>("Eject", &(options(),)) {
-            if volume.kind == "disc" {
-                return Err(said(e));
+        let last = match (can_power_off, ejectable) {
+            (true, _) => "PowerOff",
+            (false, true) => "Eject",
+            (false, false) => return Ok(()),
+        };
+        match d.call::<_, _, ()>(last, &(options(),)) {
+            Err(e) if volume.kind == "disc" => Err(said(e)),
+            Err(e) => {
+                log::info!("acde.devices: {last} {drive}: {}", said(e));
+                Ok(())
             }
-            log::info!("acde.devices: eject {drive}: {}", said(e));
+            Ok(()) => Ok(()),
         }
-        if can_power_off && let Err(e) = d.call::<_, _, ()>("PowerOff", &(options(),)) {
-            log::info!("acde.devices: power off {drive}: {}", said(e));
-        }
-        Ok(())
     }
 }
 

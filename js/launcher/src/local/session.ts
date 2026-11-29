@@ -1,19 +1,25 @@
-import { API_LEVEL, Manifest, SHARED_PLACES, SHELL_MODULES } from '@acde/api/manifest'
 import type { ShellEvent } from '../app/events'
 import type { Found } from '../app/app'
-import { CALLBACK, sessionOf, windowGrant, type ServiceShape, type Session, type Welcome } from '../manager/manager'
+import { sessionOf, windowGrant, type Session, type Welcome } from '../manager/manager'
 import type { GrantOptions, LauncherShell } from '../shell'
+import type { WebGrants } from '../../../page/src/sys/natives'
+import type { WebTier } from '../../../page/src/contract'
 import type { Rpc } from '../../../page/src/rpc'
 import type { NativeDevTools, NativeDevToolsTarget } from '../dev/devtools'
-import { join } from '../../../page/src/sys/path'
-import { xdgHome } from '../../../page/src/sys/os'
-import { mkdirSync } from '../../../page/src/sys/fs'
 import { process } from '../../../page/src/sys/process'
 import { ShellHub, type ShellView } from './hub'
-import { LocalLink, type Peer, type PeerSide } from './link'
-import { LocalRegistry, type LocalApp, type LocalService } from './registry'
-import { DESKTOP_SUFFIX, LocalOpener, UNKNOWN, type Chosen } from './open'
+import { LocalLink, badRequest, forbidden, notFound, refusal, unsupported, type Peer, type PeerSide } from './link'
+import { LocalRegistry, type LocalApp } from './registry'
+import { DESKTOP_SUFFIX, LocalOpener, SCHEME_HANDLER, UNKNOWN, type Chosen, type Native } from './open'
+import { LocalServices } from './services'
+import { LocalGrants, declares } from './grants'
 import { sys } from '../../../page/src/sys/natives'
+import { DesktopBackend, type DesktopBackendOptions } from './backend'
+import { SessionAppearance, checkLockLook, checkThemes, type AppearanceStore } from './appearance'
+import type { AppearancePortal } from '../app/appearance'
+import { LocalWallpapers, type WallpaperAsk, type WallpaperPage } from './wallpapers'
+import { stat } from '../../../page/src/sys/fs'
+import { homedir } from '../../../page/src/sys/os'
 
 export interface SeatedPage {
   readonly window: number
@@ -34,7 +40,14 @@ export interface Seat {
   readonly devtools: NativeDevTools | undefined
   readonly grant: (() => GrantOptions) | null
   readonly windows: SessionWindows
-  fresh(): Found | null
+  readonly appearance?: AppearancePortal
+  fresh(): Fresh | null
+}
+
+export interface Fresh {
+  readonly found: Found
+  readonly grants: WebGrants
+  readonly tier: WebTier | null
 }
 
 export interface SeatedLauncher {
@@ -59,6 +72,10 @@ export interface LocalHost {
   launcher(session: Session, link: LocalLink, seat: Seat): SeatedLauncher
   service(link: LocalLink, welcome: Welcome, generation: number): ServiceRunner
   rescan(): LocalRegistry
+  /** how the desktop backend is started (tests give fake processes) */
+  readonly desktopBackend?: Pick<DesktopBackendOptions, 'processes' | 'bun' | 'env' | 'runtimeDir'>
+  readonly appearanceStore?: AppearanceStore
+  readonly nativeAppearance?: AppearancePortal
 }
 
 interface Running {
@@ -73,53 +90,25 @@ interface Running {
   web: string
 }
 
-interface Provided {
-  readonly namespace: string
-  readonly service: string
-  readonly peer: Peer
-  readonly shape: ServiceShape
-}
-
-interface Forward {
-  readonly caller: Peer
-  readonly resolve: (value: unknown) => void
-  readonly reject: (error: Error) => void
-  readonly service: Peer
-}
-
-interface LentFn {
-  readonly page: Peer
-  readonly number: number
-  readonly services: Set<number>
-}
-
-const RESERVED = new Set(['lock', 'supervisor', 'windows', 'apps', 'window', 'open', 'desktop', 'desktops', 'session', 'debug', 'inspect', 'packages', 'launch',
-  'openPath', 'handlers', 'setDefault', 'capabilities', 'permissions', 'icons', 'sounds', 'dev'])
-const SYSTEM_CAPABILITIES = new Set(['fs', 'terminal', 'network', 'system', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'office', 'launch', 'slots',
-  'open', 'openFiles', 'camera', 'microphone', 'idleDetection'])
-const PRIVILEGED = ['terminal', 'system', 'bluetooth', 'devices', 'power', 'input', 'display', 'office'] as const
 const SERVICE_READY_MS = 5000
 const WEBS_MS = 1500
-const SERVICE_ANSWER_MS = 30000
-
-function refusal(status: number, code: string, message: string): Error {
-  return Object.assign(new Error(message), { status, code })
-}
-
-const unsupported = (service: string, method: string) => refusal(501, 'unsupported', `${service}.${method} is not supported by acdev dev's local session`)
-const notFound = (message: string) => refusal(404, 'not_found', message)
-const badRequest = (message: string) => refusal(400, 'bad_request', message)
-const forbidden = (message: string) => refusal(403, 'forbidden', message)
-
+const WEB_SCHEMES: ReadonlySet<string> = new Set(['http', 'https'])
 export class LocalSession implements PeerSide {
   readonly hub: ShellHub
   #registry: LocalRegistry
   readonly #running: Running[] = []
-  readonly #services = new Map<string, { peer: Peer; link: LocalLink; spec: LocalService; ended: Promise<void> }>()
+  readonly #services = new LocalServices({
+    next: () => ++this.#next,
+    app: (id) => this.#registry.app(id),
+    pageLink: (page) => this.#recordOf(page)?.link ?? null,
+    shapesChanged: () => this.#tellShapes(),
+  })
+  readonly #grants = new LocalGrants(() => this.#registry, this.#services, () => this.#backend.up)
+  readonly #backend: DesktopBackend
+  readonly #appearance: SessionAppearance
+  readonly #wallpapers: LocalWallpapers
+  readonly #wallpaperPeers = new Map<number, () => void>()
   #generation = 0
-  readonly #provided: Provided[] = []
-  readonly #forwards = new Map<number, Forward>()
-  readonly #functions = new Map<number, LentFn>()
   readonly #instances = new Map<string, number>()
   #desktop: Running | null = null
   readonly #refs = new Map<number, string>()
@@ -148,6 +137,54 @@ export class LocalSession implements PeerSide {
 
   constructor(readonly host: LocalHost) {
     this.#registry = host.registry
+    const log = (line: string) => void process.stderr.write(`acdev: ${line}\n`)
+    this.#appearance = new SessionAppearance(host.appearanceStore ?? null, host.nativeAppearance, log, () => host.shell.outputs?.()[0] ?? null)
+    this.#wallpapers = new LocalWallpapers({
+      outputs: () => host.shell.outputs?.() ?? [],
+      files: {
+        realpath: (path) => {
+          try {
+            return sys().realpath(path)
+          } catch {
+            return null
+          }
+        },
+        isDirectory: (path) => stat(path)?.isDirectory === true,
+        isFile: (path) => stat(path)?.isFile === true,
+      },
+      home: process.env['HOME'] || homedir(),
+      trusted: () => {
+        const dir = this.#registry.desktop.package.dir
+        try {
+          return [sys().realpath(dir)]
+        } catch {
+          return [dir]
+        }
+      },
+      start: (ask, ready, ended) => this.#startWallpaper(ask, ready, ended),
+      inks: (path, areas) => {
+        const read = sys().imageInks
+        return read ? read(path, areas) : Promise.reject(refusal(501, 'unsupported', 'backend.setWallImage: this runtime cannot read pictures'))
+      },
+      toned: (output, tone) => this.#appearance.wallTone(output, tone),
+      tell: (event) => this.#backend.tell(event),
+    })
+    this.#backend = new DesktopBackend({
+      target: () => ({ dir: this.#registry.desktop.package.dir, program: this.#registry.desktop.desktop.backend?.program ?? null }),
+      changed: (up) => this.#tellBackend(up),
+      log,
+      calls: new Map<string, (args: readonly unknown[]) => unknown>([
+        ['backend.setAppearance', (args) => this.#appearance.set(args[0])],
+        ['backend.setThemes', (args) => checkThemes(args[0])],
+        ['backend.setLockLook', (args) => checkLockLook(args[0])],
+        ['backend.openWallpaper', (args) => this.#wallpapers.open(args[0])],
+        ['backend.closeWallpaper', (args) => this.#wallpapers.close(args[0])],
+        ['backend.pauseWallpaper', (args) => this.#wallpapers.pause(args[0])],
+        ['backend.setWallpaperWindow', (args) => this.#wallpapers.window(args[0])],
+        ['backend.setWallImage', (args) => this.#wallpapers.image(args[0])],
+      ]),
+      ...host.desktopBackend,
+    })
     this.hub = new ShellHub(host.shell, (event, owner) => this.#route(event, owner))
     for (const line of this.#registry.refused) process.stderr.write(`acdev: ${line}\n`)
   }
@@ -164,6 +201,7 @@ export class LocalSession implements PeerSide {
     const done = new Promise<number>((resolve) => {
       this.#ended = resolve
     })
+    this.#backend.start()
     await this.#startServices()
     this.#startDesktop()
     const code = await done
@@ -180,30 +218,26 @@ export class LocalSession implements PeerSide {
   async #startServices(): Promise<void> {
     const started = this.#registry.desktop.services.map(async (spec) => {
       const peer = this.#peer('service', null, spec.grant.name)
-      const welcome = this.#serviceWelcome(spec)
-      const link = new LocalLink(welcome, peer, this)
+      const welcome = this.#grants.serviceWelcome(spec)
+      const role = spec.grant.backend
+      const { desktop, package: pkg } = this.#registry.desktop
+      const who = { kind: 'service', desktop: desktop.id, package: pkg.name, name: spec.grant.name, pid: process.pid } as const
+      const link = new LocalLink(welcome, peer, this, role === undefined ? undefined : () => this.#backend.connect(role, who, peer.id))
       const runner = this.host.service(link, welcome, this.#generation)
       let ended: () => void = () => {}
-      this.#services.set(spec.grant.name, { peer, link, spec, ended: new Promise<void>((done) => (ended = done)) })
+      this.#services.running.set(spec.grant.name, { peer, link, spec, ended: new Promise<void>((done) => (ended = done)) })
+      const gone = (error?: Error) => {
+        if (error) process.stderr.write(`acdev: service ${spec.grant.name}: ${error.message}\n`)
+        this.#backend.forget(peer.id)
+        this.#services.gone(peer)
+        ended()
+      }
       try {
         await runner.start()
       } catch (error) {
-        process.stderr.write(`acdev: service ${spec.grant.name}: ${(error as Error).message}\n`)
-        this.#serviceGone(peer)
-        ended()
-        return
+        return gone(error as Error)
       }
-      void runner.run().then(
-        () => {
-          this.#serviceGone(peer)
-          ended()
-        },
-        (error: Error) => {
-          process.stderr.write(`acdev: service ${spec.grant.name}: ${error.message}\n`)
-          this.#serviceGone(peer)
-          ended()
-        },
-      )
+      void runner.run().then(() => gone(), (error: Error) => gone(error))
     })
     const late = new Promise<void>((done) => setTimeout(done, SERVICE_READY_MS))
     await Promise.race([Promise.allSettled(started), late])
@@ -212,10 +246,12 @@ export class LocalSession implements PeerSide {
   #startDesktop(): void {
     const { desktop } = this.#registry
     const peer = this.#peer('desktop', null, null)
-    const welcome = this.#desktopWelcome()
+    const welcome = this.#grants.desktopWelcome()
     const link = new LocalLink(welcome, peer, this)
     const view = this.hub.view()
-    const seat: Seat = { shell: view.shell, devtools: this.#devtools(peer), grant: null, windows: this.windows, fresh: () => null }
+    const seat: Seat = {
+      shell: view.shell, devtools: this.#devtools(peer), grant: null, windows: this.windows, appearance: this.#appearance.portalFor(peer.id), fresh: () => null,
+    }
     const launcher = this.host.launcher(sessionOf(welcome, 'desktop'), link, seat)
     const running: Running = { peer, link, view, launcher, app: null, window: 0, title: desktop.desktop.name, menus: null, web: 'desktop' }
     this.#desktop = running
@@ -232,9 +268,11 @@ export class LocalSession implements PeerSide {
 
   async #shutdown(): Promise<void> {
     this.#ending = true
+    this.#wallpapers.closeAll()
     await Promise.allSettled(this.#apps().map((r) => r.launcher.close(true)))
-    for (const { link } of this.#services.values()) link.close()
+    for (const { link } of this.#services.running.values()) link.close()
     this.#desktop?.link.close()
+    await this.#backend.stop()
   }
 
   #devtools(peer: Peer): NativeDevTools | undefined {
@@ -263,78 +301,16 @@ export class LocalSession implements PeerSide {
     return this.#all().find((r) => r.window === window || r.view.windows.has(window)) ?? null
   }
 
-  static #declares(app: LocalApp, capability: string): boolean {
-    return !!(app.app.capabilities as Record<string, unknown>)[capability]
-  }
-
-  #grants(app: LocalApp | null, key: string): Record<string, unknown> {
-    const trusted = app === null || app.package.system
-    const has = (capability: string) => app === null || LocalSession.#declares(app, capability)
-    const privileged = (capability: (typeof PRIVILEGED)[number]) => trusted && has(capability)
-    const root = process.env['ACDE_STORAGE'] || join(xdgHome('data'), 'acde', 'storage')
-    const sandbox = !!process.env['ACDE_DEV_PLACES']
-    const fs = app === null ? { places: sandbox ? [...SHARED_PLACES] : [], paths: false } : LocalSession.#declares(app, 'fs') ? { places: sandbox ? Manifest.places(app.app.capabilities) : [], paths: false } : null
-    return {
-      app: app?.app.id ?? null, fs, network: has('network'), audio: has('audio'),
-      ...Object.fromEntries(PRIVILEGED.map((capability) => [capability, privileged(capability)])),
-      camera: app !== null && has('camera'), microphone: app !== null && has('microphone'),
-      storage: { key, dir: join(root, key), legacy: null },
-    }
-  }
-
-  #desktopWelcome(): Welcome {
-    const { desktop } = this.#registry
-    const pkg = desktop.package
-    return {
-      api: API_LEVEL, kind: 'desktop', level: 'desktop', dir: pkg.dir, desktop: desktop.desktop,
-      resources: [...pkg.resources, ...this.#registry.packageResources()],
-      tier: { level: API_LEVEL, system: true, shell: [...SHELL_MODULES], refused: {} } as unknown as Welcome['tier'],
-      grants: this.#grants(null, `desktop-${desktop.desktop.id}`) as unknown as Welcome['grants'],
-      request: null, services: this.#shapesFor('desktop', null), session: { own: true },
-    }
-  }
-
-  #appWelcome(app: LocalApp, instance: number, request: Record<string, unknown> | null): Welcome {
-    const system = app.package.system
-    const caps = app.app.capabilities as Record<string, unknown>
-    const shell = SHELL_MODULES.filter((m) => system && !!caps[m])
-    const tier = { level: API_LEVEL, system, shell, refused: {} }
-    const welcome: Welcome = {
-      api: API_LEVEL, kind: 'app', level: system ? 'system' : 'third-party', dir: app.dir, app: app.app, resources: app.resources,
-      tier: tier as unknown as Welcome['tier'], grants: this.#grants(app, `app-${app.app.id}`) as unknown as Welcome['grants'], request, instance,
-      services: this.#shapesFor('app', app),
-    }
-    return shell.includes('session') ? { ...welcome, session: { own: true } } : welcome
-  }
-
-  #serviceWelcome(spec: LocalService): Welcome {
-    const { desktop } = this.#registry
-    const pkg = desktop.package
-    const state = join(xdgHome('state'), 'acde', pkg.name, spec.grant.name)
-    try {
-      mkdirSync(state, { recursive: true, mode: 0o700 })
-    } catch (error) {
-      process.stderr.write(`acdev: the state folder of service ${spec.grant.name}: ${(error as Error).message}\n`)
-    }
-    return {
-      api: API_LEVEL, kind: 'service', level: 'service', name: spec.grant.name, dir: pkg.dir, module: spec.module, modules: spec.grant.modules,
-      stateDir: state, resources: pkg.resources,
-      tier: { level: API_LEVEL, system: true, shell: spec.grant.modules, refused: {} } as unknown as Welcome['tier'],
-      grants: this.#grants(null, `service-${spec.grant.name}`) as unknown as Welcome['grants'], request: null,
-      ...(spec.grant.backend && { backend: { role: spec.grant.backend, up: false } }),
-    }
-  }
-
-  #shapesFor(kind: 'desktop' | 'app', app: LocalApp | null): Record<string, ServiceShape> {
-    const allowed = (service: string) => kind === 'desktop' || (app?.app.services ?? []).includes(service)
-    return Object.fromEntries(this.#provided.filter((p) => allowed(p.service)).map((p) => [p.namespace, p.shape]))
+  /** the desktop backend came up or went away: services with a backend role hear it (acdes: `{type: 'backend', up}`) */
+  #tellBackend(up: boolean): void {
+    for (const { link, spec } of this.#services.running.values()) if (spec.grant.backend !== undefined) link.push({ type: 'backend', up })
   }
 
   #tellShapes(): void {
     const desktop = this.#desktop
-    if (desktop) desktop.link.push({ type: 'services', services: this.#shapesFor('desktop', null) })
+    if (desktop) desktop.link.push({ type: 'services', services: this.#services.shapes('desktop', null) })
     for (const running of this.#apps()) {
-      if ((running.app!.app.services ?? []).length) running.link.push({ type: 'services', services: this.#shapesFor('app', running.app) })
+      if ((running.app!.app.services ?? []).length) running.link.push({ type: 'services', services: this.#services.shapes('app', running.app) })
     }
   }
 
@@ -392,7 +368,8 @@ export class LocalSession implements PeerSide {
   }
 
   async #restartServices(): Promise<void> {
-    const old = [...this.#services.values()]
+    await this.#backend.reload()
+    const old = [...this.#services.running.values()]
     for (const service of old) service.link.close()
     await Promise.all(old.map((service) => service.ended))
     this.#generation++
@@ -454,8 +431,14 @@ export class LocalSession implements PeerSide {
     try {
       if (url !== null) {
         if (!/^https?:/i.test(url)) return { ok: false, text: `open: ${url}: only http and https links open here` }
-        const opened = this.#openLink(url, name === null ? null : (this.#registry.byName(name)?.app.id ?? name), false) as { app: string }
-        return { ok: true, text: `opened ${url} with ${opened.app}`, app: opened.app }
+        return this.#openLink(url, name === null ? null : (this.#registry.byName(name)?.app.id ?? name), false, true).then(
+          (opened) => {
+            const { app, id } = opened as { app?: string; id?: string | null }
+            const by = app ?? id ?? null
+            return { ok: true, text: `opened ${url} with ${by ?? 'the system'}`, app: by }
+          },
+          (error: Error) => ({ ok: false, text: `open: ${error.message}` }),
+        )
       }
       if (path !== null) {
         if (!path.startsWith('/') || !this.host.opener?.files.exists(path)) return { ok: false, text: `open: ${path} is not an absolute path that exists` }
@@ -504,70 +487,68 @@ export class LocalSession implements PeerSide {
 
   call(peer: Peer, service: string, method: string, args: readonly unknown[]): Promise<unknown> {
     try {
+      const wallpaper = this.#wallpaperPeers.get(peer.id)
+      if (wallpaper) return Promise.resolve(this.#answerWallpaper(wallpaper, service, method))
       if (peer.kind === 'service') {
-        this.#serviceMay(peer, service, method)
+        this.#grants.serviceMay(peer, service, method)
         return Promise.resolve(this.#answer(peer, service, method, args))
       }
-      if (this.#admit(peer, service, method, args) === 'service') return this.#callService(peer, service, method, args)
+      if (this.#grants.admit(peer, service, method, args) === 'service') return this.#services.call(peer, service, method, args)
       return Promise.resolve(this.#answer(peer, service, method, args))
     } catch (error) {
       return Promise.reject(error as Error)
     }
   }
 
-  #admit(peer: Peer, service: string, method: string, args: readonly unknown[]): 'manager' | 'service' {
-    const desktop = peer.kind === 'desktop'
-    const app = peer.app ? (this.#registry.app(peer.app) ?? null) : null
-    const label = app?.app.label ?? 'the desktop'
-    const declares = (capability: string) => desktop || (app !== null && LocalSession.#declares(app, capability))
-    const needs = (what: string, capability: string) => forbidden(`${what} needs "${capability}" in the capabilities of ${label}`)
-    const shell = (module: string) => {
-      if (desktop) return
-      if (!app?.package.system) throw forbidden(`acde:${module} is a shell module: only the desktop, its services and system apps may import it, and ${label} is not a system app`)
-      if (!declares(module)) throw forbidden(`acde:${module} is a shell module: declare "${module}" in the capabilities of ${label}`)
-    }
+  #answerWallpaper(ready: () => void, service: string, method: string): null {
     const call = `${service}.${method}`
-    if (service === 'session' || service === 'desktops') {
-      shell(service)
-      return 'manager'
-    }
-    if (['window.ready', 'window.setTitle', 'window.setMenus', 'window.requestAttention', 'window.openUrl', 'page.shown', 'page.notify', 'apps.list'].includes(call)) return 'manager'
-    if (call === 'apps.open') {
-      this.#mayOpen(peer, args)
-      return 'manager'
-    }
-    if (call === 'apps.openPath' || call === 'apps.handlers') {
-      if (!declares('openFiles')) throw needs(`acde:${method}`, 'openFiles')
-      return 'manager'
-    }
-    if (call === 'apps.setDefault') return shell('setDefault'), 'manager'
-    if (service === 'apps' || service === 'packages') return shell('packages'), 'manager'
-    if (call === 'capabilities.request') {
-      const name = args[0]
-      if (typeof name !== 'string') throw badRequest('capabilities.request needs a capability name')
-      if (!declares(name)) throw needs(`capabilities.request(${JSON.stringify(name)})`, name)
-      return 'manager'
-    }
-    if (service === 'launch') {
-      if (!declares('launch') && !declares('slots')) throw needs('acde:launch', 'launch" or "slots')
-      return 'manager'
-    }
-    if (service === 'windows' || service === 'permissions' || service === 'software') return shell(service), 'manager'
-    if ((SHELL_MODULES as readonly string[]).includes(service)) return shell(service), 'manager'
-    if (service === 'inspect' || service === 'debug' || service === 'dev') {
-      if (!desktop) throw forbidden(`${call}: only the desktop or a development session`)
-      return 'manager'
-    }
-    if (RESERVED.has(service) || SYSTEM_CAPABILITIES.has(service)) throw unsupported(service, method)
-    if (desktop || (app?.app.services ?? []).length > 0) return 'service'
-    throw forbidden(`acde:${service} is not a system module; if a desktop service provides it, list that service's name in the services of ${label}`)
+    if (call === 'window.ready') ready()
+    if (call === 'window.ready' || call === 'page.shown' || call === 'window.setTitle') return null
+    throw forbidden(`${call}: a wallpaper page has no acde: modules`)
   }
 
-  #serviceMay(peer: Peer, service: string, method: string): void {
-    if (service === 'apps' && method === 'list') return
-    const granted = this.#services.get(peer.service ?? '')?.spec.grant.modules ?? []
-    if ((SHELL_MODULES as readonly string[]).includes(service) && (granted as readonly string[]).includes(service)) return
-    throw forbidden(`service ${peer.service} may call acde:${service} only if the desktop lists it in the service's modules`)
+  #startWallpaper(ask: WallpaperAsk, ready: () => void, ended: () => void): WallpaperPage {
+    const name = `backend:${ask.id}`
+    const instance = (this.#instances.get(name) ?? 0) + 1
+    this.#instances.set(name, instance)
+    const peer = this.#peer('app', name, null, instance)
+    const welcome = this.#grants.wallpaperWelcome(ask, instance)
+    const window = { kind: 'window' as const, id: ask.id, instance, pid: process.pid }
+    const link = new LocalLink(welcome, peer, this, () => this.#backend.connect('window', window, peer.id))
+    const view = this.hub.view()
+    const seat: Seat = {
+      shell: view.shell, devtools: this.#devtools(peer), grant: () => ({ background: true }), windows: this.windows,
+      appearance: this.#appearance.portalFor(peer.id), fresh: () => null,
+    }
+    const launcher = this.host.launcher(sessionOf(welcome, 'app'), link, seat)
+    this.#wallpaperPeers.set(peer.id, ready)
+    const gone = () => {
+      if (!this.#wallpaperPeers.delete(peer.id)) return
+      this.#appearance.forget(peer.id)
+      this.#backend.forget(peer.id)
+      link.close()
+      view.releaseAll()
+      if (this.#targets.delete(peer.id)) this.host.devtools?.targets([...this.#targets.values()].flat())
+      ended()
+    }
+    try {
+      launcher.start()
+    } catch (error) {
+      gone()
+      throw refusal(503, 'unavailable', `${ask.id}: ${(error as Error).message}`)
+    }
+    void launcher.run().then(gone, (error: Error) => {
+      process.stderr.write(`acdev: ${ask.id}: ${error.message}\n`)
+      gone()
+    })
+    return {
+      close: () => void launcher.close(true).finally(gone),
+      visible: (on) => link.push({ type: 'visibility', visible: on }),
+    }
+  }
+
+  #nativesFor(peer: Peer): boolean {
+    return peer.kind === 'desktop' || this.#recordOf(peer)?.app?.package.system === true
   }
 
   #recordOf(peer: Peer): Running | null {
@@ -596,7 +577,7 @@ export class LocalSession implements PeerSide {
         return null
       }
       case 'window.openUrl':
-        return this.#openLink(String(args[0] ?? ''), null, false)
+        return this.#openLink(String(args[0] ?? ''), null, false, this.#nativesFor(peer))
       case 'page.notify': {
         const options = (args[0] ?? {}) as Record<string, unknown>
         const clip = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : '')
@@ -614,8 +595,7 @@ export class LocalSession implements PeerSide {
         return this.#handlers(String(args[0] ?? ''))
       case 'apps.openPath': {
         const options = (args[1] ?? {}) as { app?: unknown }
-        const natives = desktop || me?.app?.package.system === true
-        return this.#openFile(String(args[0] ?? ''), typeof options.app === 'string' ? options.app : null, false, natives, peer)
+        return this.#openFile(String(args[0] ?? ''), typeof options.app === 'string' ? options.app : null, false, this.#nativesFor(peer), peer)
       }
       case 'apps.setDefault':
         return this.#setDefault(args)
@@ -675,7 +655,7 @@ export class LocalSession implements PeerSide {
     const system = kind === 'open-link' || kind === 'open-file'
     if (root === null && (target === null || system)) {
       if (!request) throw badRequest('apps.open needs an app id or a system request')
-      if (kind === 'open-link') return this.#openLink(String(request['url'] ?? ''), target, newWindow)
+      if (kind === 'open-link') return this.#openLink(String(request['url'] ?? ''), target, newWindow, this.#nativesFor(peer))
       if (kind === 'open-file') {
         const path = request['path'] ?? request['file']
         if (typeof path !== 'string' || !path) throw badRequest('an open-file request needs a path here')
@@ -686,7 +666,7 @@ export class LocalSession implements PeerSide {
     if (target === null) throw badRequest('lending a folder names the app: apps.open(app, request, {root})')
     const app = this.#registry.app(target)
     if (!app) throw notFound(`no app ${target}`)
-    if (root && !LocalSession.#declares(app, 'fs')) throw refusal(409, 'not_accepted', `${target} does not declare "fs" in its capabilities: it cannot take a folder`)
+    if (root && !declares(app, 'fs')) throw refusal(409, 'not_accepted', `${target} does not declare "fs" in its capabilities: it cannot take a folder`)
     if (request && !system) {
       if (typeof kind !== 'string') throw refusal(400, 'untyped_request', `a request to ${target} needs a kind`)
       if (!app.app.requests.includes(kind)) throw refusal(409, 'not_accepted', `${target} does not accept ${kind} requests (its manifest's requests)`)
@@ -775,10 +755,7 @@ export class LocalSession implements PeerSide {
     }
     if (chosen?.kind === 'native') {
       if (!nativesAllowed) throw refusal(404, 'no_app', `no app opens ${mime} (${path})`)
-      const spawn = sys().spawn
-      if (!spawn) throw unsupported('apps', 'openPath with a program')
-      const pid = spawn(['gio', 'launch', chosen.native.file, path], { env: { ...process.env } as Record<string, string>, prefix: `[${chosen.native.id}] ` }, () => {})
-      return { kind: 'native', id: chosen.native.id, window: 0, pid }
+      return this.#launchNative(chosen.native, path, 'openPath with a program')
     }
     if (nativesAllowed && this.host.openDefault) {
       await this.host.openDefault(path)
@@ -817,32 +794,42 @@ export class LocalSession implements PeerSide {
     return handler
   }
 
-  #mayOpen(peer: Peer, args: readonly unknown[]): void {
-    if (peer.kind === 'desktop') return
-    const caller = peer.app ? (this.#registry.app(peer.app) ?? null) : null
-    const label = caller?.app.label ?? 'this caller'
-    const [target, request] = typeof args[0] === 'string' ? [args[0], args[1]] : [null, args[0]]
-    const kind = (request as { kind?: unknown } | null | undefined)?.kind
-    if (target === null) {
-      if (kind !== 'open-file' && kind !== 'open-link') throw badRequest('apps.open needs an app id or a system request (open-file, open-link)')
-      if (caller && LocalSession.#declares(caller, 'openFiles')) return
-      throw forbidden(`opening files and links by type needs "openFiles" in the capabilities of ${label}`)
-    }
-    if (kind === 'open-file' && !(caller && LocalSession.#declares(caller, 'openFiles'))) {
-      throw forbidden(`handing a file to ${target} needs "openFiles" in the capabilities of ${label}`)
-    }
-    const open = (caller?.app.capabilities as Record<string, unknown> | undefined)?.['open']
-    if (open === true || (Array.isArray(open) && open.includes(target))) return
-    throw forbidden(`open ${target} needs "open" (true or a list with ${target}) in the capabilities of ${label}`)
-  }
-
-  #openLink(url: string, target: string | null, newWindow: boolean): unknown {
+  async #openLink(url: string, target: string | null, newWindow: boolean, nativesAllowed: boolean): Promise<unknown> {
     const colon = url.indexOf(':')
     if (colon <= 0) throw badRequest(`${url} is not a URL`)
     const scheme = url.slice(0, colon).toLowerCase()
-    const app = target !== null ? this.#registry.app(target) : this.#registry.forScheme(scheme)
-    if (!app) throw notFound(`no app opens ${scheme}: links`)
-    return this.#start(app, { kind: 'open-link', url }, newWindow)
+    const request = { kind: 'open-link', url }
+    if (target !== null) {
+      const app = this.#registry.app(target)
+      if (!app) throw notFound(`no app ${target}`)
+      return this.#start(app, request, newWindow)
+    }
+    const app = this.#registry.forScheme(scheme)
+    if (app) return this.#start(app, request, newWindow)
+    const mime = `${SCHEME_HANDLER}${scheme}`
+    const chosen = this.host.opener ? this.#chosen(mime, this.host.opener.natives(mime)) : null
+    if (chosen?.kind === 'acde') return this.#start(this.#registry.app(chosen.app)!, request, newWindow)
+    if (chosen?.kind === 'native' && nativesAllowed) return this.#launchNative(chosen.native, url, 'open-link with a program')
+    if (WEB_SCHEMES.has(scheme) && this.host.openDefault) {
+      await this.host.openDefault(LocalSession.#href(url))
+      return { kind: 'native', id: null, window: 0, pid: 0 }
+    }
+    throw refusal(404, 'no_app', `no app opens ${scheme}: links (${url})`)
+  }
+
+  static #href(url: string): string {
+    try {
+      return new globalThis.URL(url).href
+    } catch {
+      throw badRequest(`${url} is not a URL`)
+    }
+  }
+
+  #launchNative(native: Native, target: string, what: string): unknown {
+    const spawn = sys().spawn
+    if (!spawn) throw unsupported('apps', what)
+    const pid = spawn(['gio', 'launch', native.file, target], { env: { ...process.env } as Record<string, string>, prefix: `[${native.id}] ` }, () => {})
+    return { kind: 'native', id: native.id, window: 0, pid }
   }
 
   #start(app: LocalApp, request: Record<string, unknown> | null, newWindow: boolean, folder: string | null = null): unknown {
@@ -861,7 +848,7 @@ export class LocalSession implements PeerSide {
     const peer = this.#peer('app', id, null, instance)
     const lent = folder === null ? null : sys().lendPaths?.(id, [folder])?.[0] ?? null
     if (folder !== null && (!lent || lent.kind !== 'directory')) throw badRequest(`${folder} is not a folder this session can lend`)
-    const welcome = this.#appWelcome(app, instance, request && lent ? { ...request, root: lent.name } : request)
+    const welcome = this.#grants.appWelcome(app, instance, request && lent ? { ...request, root: lent.name } : request)
     const link = new LocalLink(welcome, peer, this)
     const view = this.hub.view()
     const sized: GrantOptions = { mode: 'free', ...windowGrant(welcome, app.app.size) }
@@ -871,7 +858,15 @@ export class LocalSession implements PeerSide {
       const place = record && record.window !== 0 ? this.#places.get(record.window) : undefined
       return place ? { ...sized, rect: [...place] } : sized
     }
-    const seat: Seat = { shell: view.shell, devtools: this.#devtools(peer), grant, windows: this.windows, fresh: () => this.host.rescan().app(id) ?? null }
+    const seat: Seat = {
+      shell: view.shell, devtools: this.#devtools(peer), grant, windows: this.windows, appearance: this.#appearance.portalFor(peer.id),
+      fresh: () => {
+        const now = this.host.rescan().app(id)
+        if (!now) return null
+        const again = this.#grants.appWelcome(now, instance, null)
+        return { found: { dir: now.dir, app: now.app, resources: now.resources }, grants: again.grants, tier: again.tier }
+      },
+    }
     const launcher = this.host.launcher(sessionOf(welcome, 'app'), link, seat)
     const web = `${id}#${instance}`
     record = { peer, link, view, launcher, app, window: 0, title: app.app.label, menus: null, web }
@@ -902,7 +897,8 @@ export class LocalSession implements PeerSide {
     const at = this.#running.indexOf(record)
     if (at < 0) return
     this.#running.splice(at, 1)
-    this.#forgetCallbacksOf(record.peer)
+    this.#services.forget(record.peer)
+    this.#appearance.forget(record.peer.id)
     record.link.close()
     record.view.releaseAll()
     this.#refs.delete(record.window)
@@ -912,123 +908,9 @@ export class LocalSession implements PeerSide {
     if (record.window && !this.#ending) this.#toDesktop({ type: 'windowclose', window: record.window })
   }
 
-  #callService(caller: Peer, namespace: string, method: string, args: readonly unknown[]): Promise<unknown> {
-    const app = caller.app ? this.#registry.app(caller.app) : null
-    const allowed = (service: string) => caller.kind !== 'app' || (app?.app.services ?? []).includes(service)
-    const provided = this.#provided.find((p) => p.namespace === namespace && allowed(p.service))
-    if (!provided) {
-      if (caller.kind !== 'app' || (app?.app.services ?? []).includes(namespace)) return Promise.reject(refusal(503, 'unavailable', `acde.${namespace} is not running`))
-      const label = app?.app.label ?? 'the desktop'
-      return Promise.reject(forbidden(`acde:${namespace} is not a system module; if a desktop service provides it, list that service's name in the services of ${label}`))
-    }
-    const service = this.#services.get(provided.service)
-    if (!service) return Promise.reject(refusal(503, 'unavailable', `acde.${namespace} is not running`))
-    const forward = ++this.#next
-    const lent = args.map((a) => this.#lendFunctions(caller, provided.peer, a))
-    const callerJson = caller.kind === 'app' ? { kind: 'app', app: caller.app, instance: caller.instance } : { kind: 'desktop' }
-    return new Promise<unknown>((resolve, reject) => {
-      this.#forwards.set(forward, { caller, resolve, reject, service: provided.peer })
-      const timer = setTimeout(() => {
-        if (this.#forwards.delete(forward)) reject(refusal(504, 'timeout', `acde.${namespace}.${method} did not answer within ${SERVICE_ANSWER_MS} ms`))
-      }, SERVICE_ANSWER_MS)
-      const settle = this.#forwards.get(forward)!
-      this.#forwards.set(forward, {
-        ...settle,
-        resolve: (value) => {
-          clearTimeout(timer)
-          resolve(value)
-        },
-        reject: (error) => {
-          clearTimeout(timer)
-          reject(error)
-        },
-      })
-      service.link.push({ type: 'call', id: forward, service: namespace, method, args: lent, caller: callerJson })
-    })
-  }
-
-  #lendFunctions(page: Peer, service: Peer, value: unknown): unknown {
-    if (Array.isArray(value)) return value.map((v) => this.#lendFunctions(page, service, v))
-    if (typeof value !== 'object' || value === null) return value
-    const record = value as Record<string, unknown>
-    const keys = Object.keys(record)
-    if (keys.length === 1 && typeof record[CALLBACK] === 'number') {
-      const number = record[CALLBACK] as number
-      const known = [...this.#functions].find(([, f]) => f.page.id === page.id && f.number === number)
-      if (known) {
-        known[1].services.add(service.id)
-        return { [CALLBACK]: known[0] }
-      }
-      const global = ++this.#next
-      this.#functions.set(global, { page, number, services: new Set([service.id]) })
-      return { [CALLBACK]: global }
-    }
-    return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, this.#lendFunctions(page, service, v)]))
-  }
-
   frame(peer: Peer, frame: Record<string, unknown>): void {
-    if (peer.kind === 'service') return this.#serviceFrame(peer, frame)
+    if (peer.kind === 'service') return this.#services.frame(peer, frame)
     const release = (frame['release'] as { fn?: unknown } | undefined)?.fn
-    if (typeof release === 'number') this.#release(peer, release)
-  }
-
-  #serviceFrame(peer: Peer, frame: Record<string, unknown>): void {
-    const ready = frame['ready'] as { provides?: Record<string, ServiceShape> } | undefined
-    if (ready) return this.#serviceReady(peer, ready.provides ?? {})
-    const invoke = frame['invoke'] as { fn?: unknown; args?: unknown } | undefined
-    if (invoke && typeof invoke.fn === 'number') return this.#invoke(peer, invoke.fn, invoke.args ?? [])
-    if (typeof frame['id'] === 'number') {
-      const forward = this.#forwards.get(frame['id'])
-      if (!forward || forward.service.id !== peer.id) return
-      this.#forwards.delete(frame['id'])
-      if (Object.hasOwn(frame, 'error')) {
-        const e = (frame['error'] ?? {}) as { status?: number; code?: string; message?: string }
-        forward.reject(refusal(e.status ?? 500, e.code ?? 'internal', e.message ?? 'the service failed'))
-      } else forward.resolve(frame['ok'] ?? null)
-    }
-  }
-
-  #serviceReady(peer: Peer, provides: Record<string, ServiceShape>): void {
-    const name = peer.service!
-    for (let i = this.#provided.length - 1; i >= 0; i--) if (this.#provided[i]!.peer.id === peer.id) this.#provided.splice(i, 1)
-    for (const [namespace, shape] of Object.entries(provides)) {
-      const other = this.#provided.find((p) => p.namespace === namespace)
-      if (RESERVED.has(namespace) || SYSTEM_CAPABILITIES.has(namespace)) process.stderr.write(`acdev: service ${name}: acde:${namespace} is a system module's name: dropped\n`)
-      else if (other) process.stderr.write(`acdev: service ${name}: acde:${namespace} is already service ${other.service}'s: dropped\n`)
-      else this.#provided.push({ namespace, service: name, peer, shape })
-    }
-    this.#tellShapes()
-  }
-
-  #invoke(service: Peer, fn: number, args: unknown): void {
-    const lent = this.#functions.get(fn)
-    if (!lent || !lent.services.has(service.id)) return this.#services.get(service.service ?? '')?.link.push({ type: 'release', fn })
-    const page = this.#recordOf(lent.page)
-    page?.link.push({ type: 'invoke', fn: lent.number, args })
-  }
-
-  #release(page: Peer, number: number): void {
-    const found = [...this.#functions].find(([, f]) => f.page.id === page.id && f.number === number)
-    if (!found) return
-    this.#functions.delete(found[0])
-    for (const id of found[1].services) [...this.#services.values()].find((s) => s.peer.id === id)?.link.push({ type: 'release', fn: found[0] })
-  }
-
-  #forgetCallbacksOf(page: Peer): void {
-    for (const [, f] of [...this.#functions]) if (f.page.id === page.id) this.#release(page, f.number)
-    for (const [id, f] of [...this.#forwards]) if (f.caller.id === page.id) this.#forwards.delete(id)
-  }
-
-  #serviceGone(peer: Peer): void {
-    for (const [id, f] of [...this.#forwards]) {
-      if (f.service.id !== peer.id) continue
-      this.#forwards.delete(id)
-      f.reject(refusal(503, 'unavailable', 'the desktop service ended before it answered'))
-    }
-    for (const f of this.#functions.values()) f.services.delete(peer.id)
-    const had = this.#provided.length
-    for (let i = this.#provided.length - 1; i >= 0; i--) if (this.#provided[i]!.peer.id === peer.id) this.#provided.splice(i, 1)
-    if (this.#services.get(peer.service ?? '')?.peer.id === peer.id) this.#services.delete(peer.service ?? '')
-    if (this.#provided.length !== had) this.#tellShapes()
+    if (typeof release === 'number') this.#services.release(peer, release)
   }
 }

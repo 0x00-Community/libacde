@@ -1,5 +1,5 @@
 import { installCore } from '@acde/dom/core'
-import type { WebInit } from '../../page/src/contract'
+import type { WebInit, WebTier } from '../../page/src/contract'
 import type { FileFilter, Lent, WebGrants, WebThreadHandle } from '../../page/src/sys/natives'
 import { bindNatives, sys, type Natives } from '../../page/src/sys/natives'
 import { Log } from '../../page/src/log'
@@ -15,8 +15,10 @@ import { PageCalls } from './app/page'
 import { Lending } from './app/lending'
 import type { WireMenu } from '../../page/src/contract'
 import { LaunchArgs } from './args'
-import { refused, route, unsupported, wallpaperOf } from './app/calls'
-import { rejectingCalls, sessionOf, windowGrant, type ManagerEvent, type ManagerLink, type ServiceShape, type Session } from './manager/manager'
+import { refused, route, shotData, unsupported, wallpaperOf, wantsData, type ShotSize } from './app/calls'
+import {
+  APP_PAGE_EVENTS, rejectingCalls, sessionOf, windowGrant, type ManagerEvent, type ManagerLink, type ServiceShape, type Session,
+} from './manager/manager'
 import { WindowSnapshots, type ShellEvent } from './app/events'
 import { holdTheLoop, ServiceHost } from './manager/service'
 import { DevChannel, type DevOpen, type DevOpened, type DevShell, type DevTarget } from './dev/dev'
@@ -26,7 +28,7 @@ import { managerRelay, type DevRelay } from './dev/relay'
 import { Inspect, type InspectHost, type InspectShell, type PlaceChange, type PlayEvent, type ShellWindow } from './dev/inspect'
 import { GuestWindows } from './dev/guest'
 import { standalone } from './standalone'
-import type { Seat } from './local/session'
+import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { Frame } from '../../page/src/frame'
 import { AppBackend } from './backend/backend'
@@ -97,6 +99,8 @@ class Launcher {
     (tone) => this.#thread?.post({ type: 'walltone', tone }))
 
   readonly #seat: Seat | null
+  #grants: WebGrants | null = null
+  #tier: WebTier | null = null
 
   constructor(natives: LauncherNatives, readonly session: Session, readonly manager: ManagerLink | null, readonly args: LaunchArgs, seat: Seat | null = null) {
     this.#seat = seat
@@ -113,6 +117,7 @@ class Launcher {
     this.#lending = new Lending({ manager, app: () => this.session.found?.app.id, post: (message) => this.#thread?.post(message) })
     this.#pages = new PageCalls({
       label: session.label,
+      title: () => this.#title,
       language: () => SessionLanguage.of(process.env, sys().languages()).language,
       openFiles: (title: string, multiple: boolean, filters: readonly FileFilter[]) => this.#lending.openFiles(title, multiple, filters),
       saveFile: (title: string, name: string, filters: readonly FileFilter[]) => this.#lending.saveFile(title, name, filters),
@@ -147,7 +152,7 @@ class Launcher {
       production: !process.env['ACDE_DEV'],
       trace: this.#trace,
     }, fixed === true)
-    void followAppearance(natives.native.Appearance, fixed !== null, (change) => this.#appearance(change))
+    void followAppearance(seat?.appearance ?? natives.native.Appearance, fixed !== null, (change) => this.#appearance(change))
     this.#backend = session.kind === 'app' && session.found?.app.backend ? new AppBackend(session.found) : null
     const port = manager?.welcome.port
     this.#port = port ? new PagePort(port.data ?? null, manager.connectBackend?.bind(manager), (line) => process.stderr.write(`acdev: ${line}\n`)) : null
@@ -157,6 +162,7 @@ class Launcher {
     return {
       shell: (title) => Launcher.shell(natives, title),
       ...(natives.native.DevTools && { devtools: natives.native.DevTools }),
+      ...(natives.native.Appearance && { nativeAppearance: natives.native.Appearance }),
       launcher: (given, link, seat) => new Launcher(natives, given, link, args, seat),
       service: (link, welcome, generation) => new ServiceHost(link, welcome, natives.native as unknown as Record<string, unknown>, holdTheLoop, generation),
       signals: Launcher.SIGNALS,
@@ -355,7 +361,7 @@ class Launcher {
       if (this.#reloading) return this.#respawn()
       if (reason) process.stderr.write(`acdev: ${init.name} stopped: ${reason}\n`)
       this.#end(code, `the page ${init.name} stopped${reason ? `: ${reason}` : ''}`)
-    }, this.session.grants ?? {} as WebGrants)
+    }, this.#grants ?? this.session.grants ?? {} as WebGrants)
     this.#rpc = rpc
     this.#thread = thread
     this.#init = init
@@ -386,7 +392,7 @@ class Launcher {
       case 'acknowledge':
         return undefined
       case 'title':
-        this.#title = String(args[0] ?? '') || this.session.label
+        this.#title = String(args[0] ?? '') || this.#title
         return undefined
       case 'menus':
         return this.#menus.set((Array.isArray(args[0]) ? args[0] : []) as WireMenu[])
@@ -410,6 +416,7 @@ class Launcher {
         return this.#windowsCall(method, args)
       case 'manager':
         if (service === 'window' && method === 'setMenus') this.#menus.remember((Array.isArray(args[0]) ? args[0] : []) as WireMenu[])
+        if (service === 'window' && method === 'setTitle') this.#title = String(args[0] ?? '') || this.#title
         return this.manager!.call(service, method, args)
       case 'session':
         if (service === 'desktops' && method === 'list') return { desktops: [], current: '' }
@@ -441,13 +448,22 @@ class Launcher {
     if (hot) return void this.#thread?.post({ type: 'devhot' })
     if (this.#closing || this.#reloading) return
     this.#devState = await this.#dev.snapshot()
-    const fresh = this.#seat ? this.#seat.fresh() : !this.manager && this.session.found ? standalone(this.args).found : null
-    const given = this.#seat ? { tier: this.session.tier, request: null, services: this.#services } : { tier: null, request: null, services: {} }
-    if (fresh) this.#init = webInit(fresh, 0n, this.#place(), given, this.#window)
+    const fresh = this.#seat ? this.#seat.fresh() : !this.manager && this.session.found ? Launcher.#standaloneFresh(this.args) : null
+    if (fresh) {
+      this.#grants = fresh.grants
+      this.#tier = fresh.tier
+      const given = { tier: this.#tier, request: null, services: this.#seat ? this.#services : {} }
+      this.#init = webInit(fresh.found, 0n, this.#place(), given, this.#window)
+    }
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
-    if (!backendSame || !this.#backend?.running) void this.#backend?.restart(fresh ?? undefined)
+    if (!backendSame || !this.#backend?.running) void this.#backend?.restart(fresh?.found)
     this.#thread?.terminate()
+  }
+
+  static #standaloneFresh(args: LaunchArgs): Fresh | null {
+    const session = standalone(args)
+    return session.found && session.grants ? { found: session.found, grants: session.grants, tier: null } : null
   }
 
   #releaseShortcuts(): void {
@@ -549,8 +565,8 @@ class Launcher {
         return shell.setState(id, String(args[1]) as WindowState)
       case 'screenshot':
         if (typeof args[0] === 'string') return shell.screenshot(args[0])
-        if (this.manager) return this.manager.call('windows', 'screenshot', args)
-        return this.#screenshot(args[0])
+        if (wantsData(args[0])) return shotData(args[0], (options) => this.#screenshotTo(options) as Promise<ShotSize>)
+        return this.#screenshotTo(args[0])
       case 'animate':
         return shell.animate?.(id, (args[1] ?? {}) as object)
       case 'stats':
@@ -587,6 +603,10 @@ class Launcher {
         if (this.manager) return this.manager.call('windows', 'invokeMenu', args)
     }
     throw unsupported('windows', method)
+  }
+
+  #screenshotTo(options: unknown): Promise<unknown> {
+    return this.manager ? this.manager.call('windows', 'screenshot', [options]) : this.#screenshot(options)
   }
 
   async #screenshot(given: unknown): Promise<{ path: string; width: number; height: number }> {
@@ -688,7 +708,7 @@ class Launcher {
       else if (event.type === 'unlend' && !this.#desktop) this.#lending.unlend(String(event['name'] ?? ''))
       else if (event.type === 'visibility' && !this.#desktop) void this.#rpc?.call('window', 'visible', [event['visible'] === true]).catch(() => undefined)
       else if (event.type === 'menuinvoke' && !this.#desktop) void this.#rpc?.call('window', 'menu', [event['menu'], event['item']]).catch(() => undefined)
-      else if (event.type === 'softwarechanged' && !this.#desktop) this.#thread?.post(event)
+      else if (APP_PAGE_EVENTS.has(event.type) && !this.#desktop) this.#thread?.post(event)
       else if (this.#desktop) this.#toDesktop(this.#snapshots.toDesktop(event as ShellEvent))
     }
   }

@@ -6,6 +6,11 @@ mod v8;
 #[cfg(feature = "engine-v8")]
 pub use self::v8::*;
 
+#[cfg(not(feature = "engine-v8"))]
+pub(crate) fn stopping() -> Option<Arc<std::sync::atomic::AtomicBool>> {
+    None
+}
+
 pub const MAX_LIVE: usize = 64;
 const FIRST_HEAP: usize = 16 << 20;
 const SMALLEST_HEAP: usize = 8 << 20;

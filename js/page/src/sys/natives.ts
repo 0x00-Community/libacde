@@ -38,6 +38,10 @@ export interface SysNative {
   rename(from: string, to: string): void
   remove(path: string, recursive?: boolean): void
   chmod(path: string, mode: number): void
+  /** makes `path` (its parent must exist) a folder only this user can use: 0700, not a link, owned by this user; throws
+   * when it cannot be (unix hosts only) */
+  privateDir?(path: string): void
+  imageInks?(path: string, areas: Readonly<Record<string, readonly number[]>>): Promise<Readonly<Record<string, 'dark' | 'light' | null>>>
   realpath(path: string): string
   stdout(text: string): void
   stderr(text: string): void
@@ -107,6 +111,7 @@ export interface WebGrants {
   readonly terminal: boolean
   readonly network: boolean
   readonly system: boolean
+  readonly processes: { readonly signal: boolean } | null
   readonly bluetooth: boolean
   readonly audio: boolean
   readonly devices: boolean

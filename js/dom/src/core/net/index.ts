@@ -7,6 +7,7 @@ import {
   isRemote,
   requestHeaders,
   transport,
+  type BackendTransport,
   type Header,
   type HttpEvent,
   type RemoteTarget,
@@ -448,7 +449,7 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308])
 export const NULL_BODY = new Set([101, 103, 204, 205, 304])
 const BODY_HEADERS = new Set(['content-type', 'content-encoding', 'content-language', 'content-location', 'content-length'])
 
-interface ExchangeHead {
+export interface ExchangeHead {
   readonly status: number
   readonly statusText: string
   readonly headers: Header[]
@@ -496,14 +497,16 @@ function tracking(tracked: Tracked | null, given: ExchangeHandlers): ExchangeHan
   }
 }
 
+type ExchangeTransport = Pick<BackendTransport, 'request' | 'abort'>
+
 export function exchange(
   first: Target,
   request: ExchangeRequest,
   given: ExchangeHandlers,
   kind: RequestKind,
   tracked: Tracked | null = Tracked.start(kind, request.method, request.url, request.body?.length ?? 0, false, request.headers, request.body),
+  backend: ExchangeTransport = transport!,
 ): () => void {
-  const backend = transport!
   const on = tracking(tracked, given)
   const withCookies = request.credentials !== 'omit'
   const include = request.credentials === 'include'
@@ -649,6 +652,51 @@ export function exchange(
     tracked?.error('aborted')
     stop(current)
   }
+}
+
+/** a request answered before this returns (a worker's importScripts): the same exchange as `exchange` (redirects, cookies, CORS),
+ * each backend request made with the blocking `requestSync` and its events handed on once the exchange has asked for it.
+ * Throws an Error with the reason when no complete response came back */
+export function exchangeSync(first: Target, request: ExchangeRequest, kind: RequestKind): { head: ExchangeHead; body: Uint8Array } {
+  const native = transport
+  if (!native?.requestSync) throw new Error('synchronous requests are made only in a worker')
+  const owed: Array<() => void> = []
+  let ids = 0
+  const blocking: ExchangeTransport = {
+    request(to, method, path, headers, body, onEvent) {
+      let events: HttpEvent[]
+      try {
+        events = native.requestSync!(to, method, path, headers, body)
+      } catch (error) {
+        events = [{ type: 'error', message: String((error as Error)?.message ?? error) }]
+      }
+      owed.push(() => {
+        for (const event of events) onEvent(event)
+      })
+      return ++ids
+    },
+    abort() {},
+  }
+  let head: ExchangeHead | null = null
+  const chunks: Uint8Array[] = []
+  let ended = false
+  let failure: string | null = null
+  exchange(first, request, {
+    head: (got) => void (head = got),
+    chunk: (data) => void chunks.push(data),
+    end: () => void (ended = true),
+    error: (message) => void (failure = message),
+  }, kind, undefined, blocking)
+  while (owed.length) owed.shift()!()
+  if (failure !== null) throw new Error(failure)
+  if (!head || !ended) throw new Error('the response did not end')
+  const body = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
+  let at = 0
+  for (const chunk of chunks) {
+    body.set(chunk, at)
+    at += chunk.length
+  }
+  return { head, body }
 }
 
 type SignalLike = {

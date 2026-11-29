@@ -1,4 +1,4 @@
-import type { ManagerEvent, ManagerLink, Welcome } from '../manager/manager'
+import type { BackendLink, ManagerEvent, ManagerLink, Welcome } from '../manager/manager'
 
 export type PeerKind = 'desktop' | 'app' | 'service'
 
@@ -20,11 +20,22 @@ export class LocalLink implements ManagerLink {
   #wake: (() => void) | null = null
   #closed = false
 
+  /** a service with a backend role connects to the desktop backend through this (acdes: `backend.connect()`) */
+  readonly connectBackend?: () => Promise<BackendLink>
+
   constructor(
     readonly welcome: Welcome,
     readonly peer: Peer,
     readonly side: PeerSide,
-  ) {}
+    connectBackend?: () => Promise<BackendLink>,
+  ) {
+    if (connectBackend) {
+      this.connectBackend = () => {
+        if (this.#closed) return Promise.reject(Object.assign(new Error('the local session ended'), { status: 503, code: 'unavailable' }))
+        return connectBackend()
+      }
+    }
+  }
 
   call(service: string, method: string, args: readonly unknown[] = []): Promise<unknown> {
     if (this.#closed) return Promise.reject(Object.assign(new Error('the local session ended'), { status: 503, code: 'unavailable' }))
@@ -56,3 +67,13 @@ export class LocalLink implements ManagerLink {
     this.#closed = true
   }
 }
+export function refusal(status: number, code: string, message: string): Error {
+  return Object.assign(new Error(message), { status, code })
+}
+
+export const unsupported = (service: string, method: string) =>
+  refusal(501, 'unsupported', `${service}.${method} is not supported by acdev dev's local session`)
+export const notFound = (message: string) => refusal(404, 'not_found', message)
+export const badRequest = (message: string) => refusal(400, 'bad_request', message)
+export const forbidden = (message: string) => refusal(403, 'forbidden', message)
+

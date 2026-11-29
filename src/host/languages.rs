@@ -28,18 +28,27 @@ pub fn preferred() -> Vec<String> {
     ["/etc/locale.conf", "/etc/default/locale"].iter().find_map(|path| std::fs::read_to_string(path).ok()).map(|text| configured(&text)).unwrap_or_default()
 }
 
+pub fn formats() -> String {
+    ["LC_ALL", "LC_TIME", "LANG"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().as_deref().and_then(tag))
+        .or_else(|| preferred().into_iter().next())
+        .unwrap_or_else(|| "en-US".to_owned())
+}
+
+fn tag(locale: &str) -> Option<String> {
+    let base = locale.split(['.', '@']).next().unwrap_or_default().trim();
+    match base {
+        "" => None,
+        "C" | "POSIX" => Some("en-US".to_owned()),
+        base => Some(base.replace('_', "-")),
+    }
+}
+
 #[cfg(any(not(any(windows, target_os = "macos")), test))]
 fn configured(text: &str) -> Vec<String> {
     let value =
         |name: &str| text.lines().filter_map(|line| line.trim().strip_prefix(name)?.strip_prefix('=')).map(|v| v.trim().trim_matches(['"', '\''])).next_back();
-    let tag = |locale: &str| {
-        let base = locale.split(['.', '@']).next().unwrap_or_default().trim();
-        match base {
-            "" => None,
-            "C" | "POSIX" => Some("en-US".to_owned()),
-            base => Some(base.replace('_', "-")),
-        }
-    };
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|name| value(name).filter(|v| !v.is_empty()));
     let mut tags: Vec<String> = Vec::new();
     for found in value("LANGUAGE").into_iter().flat_map(|list| list.split(':')).chain(locale).filter_map(tag) {
@@ -66,6 +75,14 @@ mod tests {
         assert_eq!(super::configured("LANGUAGE=zh_CN:en\nLANG=zh_CN.UTF-8\n"), ["zh-CN", "en"]);
         assert_eq!(super::configured("LANG=C.UTF-8\n"), ["en-US"]);
         assert!(super::configured("").is_empty());
+    }
+
+    #[test]
+    fn a_locale_name_becomes_a_language_tag() {
+        assert_eq!(super::tag("en_GB.UTF-8").as_deref(), Some("en-GB"));
+        assert_eq!(super::tag("de_DE@euro").as_deref(), Some("de-DE"));
+        assert_eq!(super::tag("C.UTF-8").as_deref(), Some("en-US"));
+        assert_eq!(super::tag(""), None);
     }
 
     #[cfg(windows)]

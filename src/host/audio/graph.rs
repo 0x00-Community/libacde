@@ -72,6 +72,7 @@ pub enum Kind {
     Compressor,
     Convolver,
     Analyser,
+    StreamOut,
 }
 
 const LISTENER_DEFAULTS: [f32; 9] = [0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0];
@@ -94,6 +95,7 @@ impl Kind {
             13 => Kind::Compressor,
             14 => Kind::Convolver,
             15 => Kind::Analyser,
+            16 => Kind::StreamOut,
             _ => return None,
         })
     }
@@ -111,7 +113,7 @@ impl Kind {
             Kind::Biquad => 4,
             Kind::Delay => 1,
             Kind::Compressor => 5,
-            Kind::Destination | Kind::Through | Kind::Stream | Kind::WaveShaper | Kind::Convolver | Kind::Analyser => 0,
+            Kind::Destination | Kind::Through | Kind::Stream | Kind::WaveShaper | Kind::Convolver | Kind::Analyser | Kind::StreamOut => 0,
         }
     }
 
@@ -130,7 +132,7 @@ impl Kind {
             Kind::Biquad => vec![(350.0, 0.0, nyquist), (0.0, -detune, detune), any(1.0), (0.0, f32::MIN, 40.0 * f32::MAX.log10())],
             Kind::Delay => vec![(0.0, 0.0, 180.0)],
             Kind::Compressor => vec![(-24.0, -100.0, 0.0), (30.0, 0.0, 40.0), (12.0, 1.0, 20.0), (0.003, 0.0, 1.0), (0.25, 0.0, 1.0)],
-            Kind::Destination | Kind::Through | Kind::Stream | Kind::WaveShaper | Kind::Convolver | Kind::Analyser => vec![],
+            Kind::Destination | Kind::Through | Kind::Stream | Kind::WaveShaper | Kind::Convolver | Kind::Analyser | Kind::StreamOut => vec![],
         };
         debug_assert_eq!(params.len(), self.param_count());
         params
@@ -158,6 +160,7 @@ pub enum NodeOp {
     Stop(f64),
     Release,
     Stream(Option<Box<super::live::LiveTap>>),
+    StreamOut(Option<Box<super::live::LiveOut>>),
     Panner(PannerConfig),
     Filter(FilterType),
     Delay(Box<Delay>),
@@ -434,6 +437,7 @@ struct Node {
     phase: f64,
     buf: Buffer,
     stream: Option<Box<super::live::LiveTap>>,
+    stream_out: Option<Box<super::live::LiveOut>>,
     panner: Option<Box<Panner>>,
     effect: Effect,
     tail: u64,
@@ -478,6 +482,7 @@ impl Node {
             phase: 0.0,
             buf: Buffer { data: None, pos: None, offset: 0.0, duration: None, played: 0.0, looping: false, loop_start: 0.0, loop_end: 0.0 },
             stream: None,
+            stream_out: None,
             panner: (kind == Kind::Panner).then(|| Box::new(Panner { config: PannerConfig::default(), hrtf: None })),
             effect: match kind {
                 Kind::Biquad => Effect::Biquad(Box::default()),
@@ -652,6 +657,11 @@ impl Graph {
             NodeOp::Stream(tap) => {
                 if node.kind == Kind::Stream {
                     node.stream = tap;
+                }
+            }
+            NodeOp::StreamOut(out) => {
+                if node.kind == Kind::StreamOut {
+                    node.stream_out = out;
                 }
             }
             NodeOp::Panner(config) => {
@@ -988,6 +998,11 @@ impl Graph {
         {
             Tap::record(tap, &self.input, mono, empty || node.muted);
         }
+        if node.kind == Kind::StreamOut
+            && let Some(out) = &mut node.stream_out
+        {
+            out.write(&self.input, mono, empty || node.muted, self.rate);
+        }
         let rate = self.rate;
         let input = &self.input;
         let values = &self.values;
@@ -1013,7 +1028,7 @@ impl Graph {
                 }
             }
             Kind::Listener => {}
-            Kind::Destination | Kind::Through | Kind::Analyser => {
+            Kind::Destination | Kind::Through | Kind::Analyser | Kind::StreamOut => {
                 node.out = *input;
                 node.mono = mono;
             }

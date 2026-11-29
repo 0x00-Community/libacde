@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures_lite::future::or;
 use ntex::time::{Millis, Seconds};
@@ -9,64 +9,38 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::Ctl;
-use super::mic;
+use super::heard::{ANSWER, FRAME, Heard, LIMIT};
+use super::{Ctl, mic};
 
 const ENDPOINT: &str = "wss://frontier-audio-ime-ws.doubao.com/ocean/api/v1/ws";
 const REGISTER: &str = "https://log.snssdk.com/service/2/device_register/";
 const APP_KEY: &str = "OrnqKvSSrs";
 const AID: u32 = 401734;
 const APP_VERSION: &str = "1.5.1";
-const FRAME: usize = (mic::RATE as usize / 100) * 2;
-const LIMIT: Duration = Duration::from_secs(60);
-const ANSWER: Duration = Duration::from_secs(10);
-const GAP: Duration = Duration::from_secs(1);
 const TT_CONSTANT: &str = "4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58";
 
-pub(super) async fn run(id: u32, ctl: async_channel::Receiver<Ctl>, emit: impl Fn(Value)) {
-    let started = Instant::now();
-    let mut heard = Heard::default();
-    let result = session(id, ctl, &emit, &mut heard).await;
-    let took = started.elapsed().as_secs_f64();
-    let audio = heard.bytes as f64 / f64::from(mic::RATE * 2);
-    match result {
-        Ok(Some(text)) => {
-            log::info!("voice #{id}: finished, recognized {} chars; took {took:.1} s, received {audio:.1} s of audio", text.chars().count());
-            emit(json!({"type": "final", "text": text}));
-        }
-        Ok(None) => log::info!("voice #{id}: cancelled; took {took:.1} s, received {audio:.1} s of audio"),
-        Err(message) => {
-            log::warn!("voice #{id}: ended with error: {message}; took {took:.1} s, received {audio:.1} s of audio");
-            emit(json!({"type": "error", "message": message}));
-        }
-    }
-}
-
-#[derive(Default)]
-struct Heard {
-    bytes: usize,
-    last: Option<Instant>,
-}
-
-async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &impl Fn(Value), heard: &mut Heard) -> Result<Option<String>, String> {
+pub(super) async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &impl Fn(Value), heard: &mut Heard) -> Result<Option<String>, String> {
     let opening = Instant::now();
     let (mic, pcm) = mic::open(id).await?;
     let mut mic = Some(mic);
     let mut open = std::pin::pin!(Asr::open());
     let mut stop = false;
     let mut asr = loop {
-        match or(async { Ok(open.as_mut().await) }, async { Err(ctl.recv().await.ok()) }).await {
-            Ok(asr) => {
+        let heard_or_told = or(async { Opening::Pcm(pcm.recv().await.ok()) }, async { Opening::Ctl(ctl.recv().await.ok()) });
+        let step = or(async { Opening::Done(open.as_mut().await) }, heard_or_told).await;
+        match step {
+            Opening::Done(asr) => {
                 let asr = asr?;
                 log::info!("voice #{id}: recognition service connected ({} ms)", opening.elapsed().as_millis());
                 break asr;
             }
-            Err(Some(Ctl::Finish)) => stop = true,
-            Err(_) => return Ok(None),
+            Opening::Pcm(Some(chunk)) => heard.take(id, &chunk, emit),
+            Opening::Pcm(None) => return Err("the microphone stopped".into()),
+            Opening::Ctl(Some(Ctl::Finish)) => stop = true,
+            Opening::Ctl(_) => return Ok(None),
         }
     };
     let started = Instant::now();
-    let mut pending = Vec::new();
     let mut finishing: Option<Instant> = None;
     let mut transcript = Transcript::default();
     loop {
@@ -88,17 +62,9 @@ async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &impl Fn(Valu
         };
         match step {
             Step::Pcm(Some(chunk)) => {
-                let now = Instant::now();
-                if let Some(gap) = heard.last.map(|last| now - last)
-                    && gap > GAP
-                {
-                    log::warn!("voice #{id}: no audio from the microphone for {:.1} s", gap.as_secs_f64());
-                }
-                heard.last = Some(now);
-                heard.bytes += chunk.len();
-                pending.extend_from_slice(&chunk);
-                while pending.len() >= FRAME {
-                    let frame: Vec<u8> = pending.drain(..FRAME).collect();
+                heard.take(id, &chunk, emit);
+                while heard.pending.len() >= FRAME {
+                    let frame: Vec<u8> = heard.pending.drain(..FRAME).collect();
                     asr.audio(&frame).await?;
                 }
             }
@@ -112,12 +78,12 @@ async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &impl Fn(Valu
                 }
                 mic = None;
                 while let Ok(chunk) = pcm.try_recv() {
-                    pending.extend_from_slice(&chunk);
+                    heard.pending.extend_from_slice(&chunk);
                 }
-                for frame in pending.chunks(FRAME) {
+                for frame in heard.pending.chunks(FRAME) {
                     asr.audio(frame).await?;
                 }
-                pending.clear();
+                heard.pending.clear();
                 if asr.sequence == 0 {
                     return Ok(Some(String::new()));
                 }
@@ -147,6 +113,12 @@ async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &impl Fn(Valu
             Step::Frame(Some(Ok(_))) => {}
         }
     }
+}
+
+enum Opening {
+    Done(Result<Asr, String>),
+    Pcm(Option<Vec<u8>>),
+    Ctl(Option<Ctl>),
 }
 
 enum Step {

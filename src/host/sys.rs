@@ -273,6 +273,32 @@ fn remove_path(path: &Path, recursive: bool) -> std::io::Result<()> {
     }
 }
 
+/// a folder only this user can use, for sockets (the desktop backend's `<runtime>/<pid>/@b`, libacde-next #59): made 0700
+/// when missing; one that is there must be a real folder (not a link) owned by this user, and is narrowed to 0700. The
+/// checks and the chmod are on the opened folder, so it cannot be swapped for a link between them
+#[cfg(unix)]
+fn private_dir(path: &Path) -> std::io::Result<()> {
+    use rustix::fs::{Mode, OFlags};
+    match rustix::fs::mkdir(path, Mode::RWXU) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(e) => return Err(e.into()),
+    }
+    let dir = rustix::fs::open(path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?;
+    let stat = rustix::fs::fstat(&dir)?;
+    if stat.st_uid != rustix::process::geteuid().as_raw() {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the folder belongs to another user"));
+    }
+    if Mode::from_raw_mode(stat.st_mode).intersects(Mode::RWXG | Mode::RWXO) {
+        rustix::fs::fchmod(&dir, Mode::RWXU)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn private_dir(_: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "private folders are made on unix hosts only"))
+}
+
 fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     cfg_select! {
         unix => {
@@ -354,6 +380,31 @@ fn run_argv(argv: &[String], timeout: f64) -> Result<binding::Value, Error> {
     Ok(binding::Value::Object(vec![("status", status.into()), ("stdout", stdout.into()), ("stderr", stderr.into())]))
 }
 
+fn image_areas(given: Option<&Value>) -> Result<Vec<(String, crate::host::ink::Area)>, Error> {
+    let refused = || Error::new(ErrorKind::Type, "imageInks: the areas are {<name>: [x, y, w, h]} inside 0 to 1");
+    let Some(named) = given.and_then(Value::as_object) else { return Ok(Vec::new()) };
+    named
+        .iter()
+        .map(|(name, area)| {
+            let numbers: Option<Vec<f64>> = area.as_array().map(|parts| parts.iter().filter_map(Value::as_f64).collect());
+            match numbers.as_deref() {
+                Some(&[x, y, w, h]) if x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= 1.0 + 1e-9 && y + h <= 1.0 + 1e-9 => {
+                    Ok((name.clone(), crate::host::ink::Area { left: x, right: (x + w).min(1.0), top: y, bottom: (y + h).min(1.0) }))
+                }
+                _ => Err(refused()),
+            }
+        })
+        .collect()
+}
+
+fn inks_of(path: &Path, areas: &[(String, crate::host::ink::Area)]) -> Value {
+    let mut asked = vec![("", crate::host::ink::WHOLE)];
+    asked.extend(areas.iter().map(|(name, area)| (name.as_str(), *area)));
+    let read = crate::host::ink::inks(path, &asked);
+    let ink = |name: &str| read.as_ref().and_then(|r| r.get(name)).map_or(Value::Null, |ink| Value::from(*ink));
+    Value::Object(asked.iter().map(|(name, _)| ((*name).to_owned(), ink(name))).collect())
+}
+
 binding::natives! { SYS:
     "env" => fn env(args) { Ok(env_fields()) }
     "proxyEnv" => fn proxy_env(args) {
@@ -402,6 +453,12 @@ binding::natives! { SYS:
     "remove" => fn remove(args) {
         let recursive = args.bool(1);
         at_path(&args.string(0), |path| remove_path(path, recursive))
+    }
+    "privateDir" => fn make_private_dir(args) { at_path(&args.string(0), private_dir) }
+    "imageInks" => fn image_inks(args) {
+        let path = PathBuf::from(args.string(0));
+        let areas = image_areas(args.json(1).as_ref())?;
+        Ok(binding::Value::Later(binding::Later::new("acde-ink", move || Ok(binding::Value::Json(inks_of(&path, &areas))))))
     }
     "chmod" => fn chmod(args) {
         let mode = args.f64(1) as u32;
@@ -572,5 +629,54 @@ mod dev_tests {
         assert_eq!(dev_value(true, Some("1".into())), Some("1".into()));
         assert_eq!(dev_value(true, None), Some("guest".into()));
         assert_eq!(dev_value(true, Some(String::new())), Some("guest".into()));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod private_dir_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::private_dir;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("acde-private-dir-{}-{name}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        dir
+    }
+
+    fn mode(path: &std::path::Path) -> u32 {
+        std::fs::symlink_metadata(path).expect("metadata").permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_missing_folder_is_made_0700_and_an_open_one_of_ours_is_narrowed() {
+        let base = scratch("made");
+        let made = base.join("b");
+        private_dir(&made).expect("made");
+        assert_eq!(mode(&made), 0o700);
+        let open = base.join("open");
+        std::fs::create_dir(&open).expect("an open folder");
+        std::fs::set_permissions(&open, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        private_dir(&open).expect("narrowed");
+        assert_eq!(mode(&open), 0o700);
+        private_dir(&open).expect("again: already private");
+        _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_link_or_a_file_is_refused_and_left_alone() {
+        let base = scratch("link");
+        let target = base.join("target");
+        std::fs::create_dir(&target).expect("a target");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("a link");
+        assert!(private_dir(&link).is_err(), "a link to a folder is not taken");
+        assert_eq!(mode(&target), 0o755, "the link's target is not touched");
+        let file = base.join("file");
+        std::fs::write(&file, b"x").expect("a file");
+        assert!(private_dir(&file).is_err(), "a file is not a folder");
+        _ = std::fs::remove_dir_all(&base);
     }
 }

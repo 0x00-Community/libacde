@@ -2,17 +2,17 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/host` | `acde` lib: 内嵌 V8 (rusty_v8), 每个 isolate 的事件循环 (`rt.rs`), 模块加载 (`modules.rs`), web 线程 (`web.rs`), DOM 绑定 (`dom.rs`), 注入的能力, 声音, inspector |
+| `src/host` | `acde` lib: 内嵌 V8 (rusty_v8), 每个 isolate 的事件循环 (`rt.rs`), 模块加载 (`modules.rs`), web 线程 (`web.rs`), DOM 绑定 (`dom.rs`), 注入的能力 (清单能力模块的绑定在 `capabilities/`, 其中本机硬件类在 `capabilities/hardware/`), 声音, inspector |
 | `crates/acompositor` / `crates/window` / `crates/paint` | 会话 (Wayland 合成器 acompositor、会话里 web 的 Wayland 客户端和光栅化) 已搬到 acdes, 说明在它的 AGENTS.md |
 | `src/render` | Blitz 包成的渲染引擎 (`Document` / `Dom` / `RenderHandle`), 窗框 `Decoration`. `Dom` 在 `dom.rs` (结构、加锁读写的辅助、小工具) 和 `dom/`: `types.rs` (`NodeType` / `Ns` / `Viewport` / `Quad`)、`values.rs` (控件种类、数值字符串、`RangeValue`)、`dom_tree.rs` / `dom_view.rs` (`Dom` 的公开方法: 树、属性、文本、选择器 / 表单、几何、样式、图片、样式表、画布)、`engine_tree.rs` / `engine_state.rs` (`Engine` 上对应的实现: 节点与树操作、解析、属性 / 控件值、焦点选区、滚动、图片状态、innerText)、`select.rs`、`semantics.rs` |
 | `src/gpu` | 设备层: 共享设备 `Gpu` (包着 src/vello 的 `Shared`; WebGPU / WebGL / video / canvas 图都在它上面), 接口 `Compositor` (前端在发布 `Gpu` 时用 `Gpu::set_compositor` 装上) 交出 `Offscreen` (render 画 canvas、滤镜、阴影、截图用); 平铺导出 `acde-scene` 的 2D 场景 (`Scene` / `PaintScene` / 滤镜)、`Part` / `Pass` / `Content`、`Px` / `Backdrop` / `Shadow` / `Effect`、`GpuImage` |
 | `src/vello` | wgpu 后端: vello 画场景 (`Vello`), 合成 (`Composer`, `compose.wgsl`), 离屏 (`Offscreen`: canvas、滤镜、阴影, `blur.wgsl` / `matrix.wgsl`), `GpuImage` / `ImageSet` / `Shared`, `VelloCompositor`; Linux 上 dma-buf 画布导入和 sync_file (`Device`, 会话的 `Raster`). acdev runtime 和会话用它. detour 后端以后放 `src/detour` (feature `detour`) |
 | (git 依赖) | `acde-scene` (独立仓库 `Akira-TL/acde-scene`): 2D 场景 (`Scene` / `PaintScene` / `RenderCommand`)、滤镜 (`Filter` / `FilterEffect`)、合成的部件 (`Part` / `Pass` / `Content` / `Px` / `Backdrop` / `Shadow` / `Effect`, unix 上 `Dmabuf` / `Submitted`). blitz fork、本库和后端共用, 只依赖 kurbo / peniko |
-| `wire/` | `acde-wire` (不发到 ac): 会话管家控制套接字的帧格式 (`channel`: JSON 帧、SCM_RIGHTS 描述符、超过 `FRAME_MAX` 经 memfd 的大帧、`Frame` / `Refusal` / `answer` / `event`、接口级别), 原样搬自 acdes `crates/manager/src/wire.rs`; feature `acompositor` 由下面 `protocol/acompositor/` 的 XML 生成 wayland-client 绑定 (`desktop`: 窗口表、`capture`、`window`; `inject`). acdes (管家、会话、合成器) 和 acdev 的客户机代理 `acdev-agent` 都用这一份; 只依赖 rustix 与 serde_json, 开 `acompositor` 才带 wayland-client |
+| `wire/` | `acde-wire` (不发到 ac): 会话管家控制套接字的帧格式 (`channel`: JSON 帧、SCM_RIGHTS 描述符、超过 `FRAME_MAX` 经 memfd 的大帧、`Frame` / `Refusal` / `answer` / `event`、接口级别), 原样搬自 acdes `crates/manager/src/wire.rs`; feature `acompositor` 由下面 `protocol/acompositor/` 的 XML 生成 wayland-client 绑定 (`desktop`: 窗口表、`capture`、`window`; `inject`). `asr`: 本地语音识别服务 (acdes `crates/asr`, Akira-TL/acdes#41) 的线上格式: 套接字路径 `socket_path()` (`$XDG_RUNTIME_DIR/acdes/asr.socket`), 帧 (`u32` 小端长度 + 类型字节 `0x01` JSON 控制 / `0x02` 16 kHz 单声道 s16le 音频, 上限 `MAX_FRAME` 1 MiB; 增量解码 `Frames`), 请求 `hello` / `start` (热词至多 200 个、每个至多 32 字) / `finish` / `cancel` 与回答 `ready` / `unavailable` / `partial` / `final` / `error` / `done`, 原因 `model-missing` / `model-broken` / `runtime-failed` / `bad-request` / `service-missing` (最后一个由客户端在连不上时给); 服务端 (acdes) 与 `acde:voice` 的本地后端共用这一份. acdes (管家、会话、合成器) 和 acdev 的客户机代理 `acdev-agent` 都用这一份; 只依赖 rustix 与 serde_json, 开 `acompositor` 才带 wayland-client |
 | `dirs/` | `acde-dirs`: XDG 用户目录 (`Place`: desktop、documents、downloads、music、pictures、videos 与变量名、缺省英文名的对照) 和 `~/.config/user-dirs.dirs` 的读法 (`listed`、`$HOME` 展开的 `expanded`、Unix 上的取法 `user_dir`: 列的值是绝对路径且不是主目录本身才用, 否则用缺省名). 本库 `runtime/fs/workspace/userdirs.rs` 与 acdes 的管家 (给受限应用挂公共位置)、会话 (截图的默认目录) 都用这一份, 不另写; 只用标准库, 发到 ac |
 | `protocol/acompositor/` | acompositor 的私有协议 `acompositor-desktop-v1.xml`、`acompositor-inject-v1.xml`, 合成器 (acdes, 服务端) 与客户端 (acdes 会话、acdev 代理, 经 `acde-wire`) 共用这一份. **协议的主人是 acdes**: 放在这里只因为两个仓都要用 (只此一份), 改协议要 acdes 一方同意, 改动和 acdes 的实现同一波推 |
 | `src/webgl` | `acde-webgl`: wgpu 上的 WebGL 1 / 2 (见 `docs/agents/graphics/webgl.md`「WebGL」). 检查: `cargo test --release -p libacde webgl` |
-| `src/runtime` | 系统接口 (napi 导出 + 注入用的 Rust 对象). 异步执行器 `rt.rs`: `acde-rt` 线程上的 ntex System (不用 tokio, TLS 用 rustls + ring (不用 aws-lc: Windows 要 NASM, 每个平台都多编一个 C 库; 用户定), 证书校验用 rustls-platform-verifier). 检查: `cargo test -p libacde runtime` (含真 pty / Windows 伪控制台上的终端、unix socket 上的 HTTP / WebSocket)、`ime-check.sh`、`portal-check.sh`、`atspi-check.sh` (经 `tests/runtime/run.sh`) |
+| `src/runtime` | 系统接口 (napi 导出 + 注入用的 Rust 对象; 本机状态 (系统信息、电池) 在 `machine/`). 异步执行器 `rt.rs`: `acde-rt` 线程上的 ntex System (不用 tokio, TLS 用 rustls + ring (不用 aws-lc: Windows 要 NASM, 每个平台都多编一个 C 库), 证书校验用 rustls-platform-verifier). 检查: `cargo test -p libacde runtime` (含真 pty / Windows 伪控制台上的终端、unix socket 上的 HTTP / WebSocket)、`portal-check.sh`、`atspi-check.sh` (经 `tests/runtime/run.sh`) |
 | `src/model` | canvas / 窗口表、计划、快捷键、shell 事件 (`Event` / `Inbox`) |
 | `src/log` | `acde-log`: 日志和计时 |
 | `src/media` | `acde-media`: 解码音视频, 读摄像头和麦克风 (Linux GStreamer, macOS AVFoundation; 见 `docs/agents/web/web-apps.md`「视频」「摄像头和麦克风」). 检查: `cargo test --release -p libacde media` (`tests/fixtures` 是 ffmpeg 命令行生成的 1 秒小片段; `tests/media_capture.rs` 用假设备; `tests/media_devices.rs` 里 `--ignored` 的列出 / 读真设备、在 macOS 上问权限) |
@@ -36,7 +36,7 @@
 (源码指 `js/dom/src`、`js/page/src`、`js/launcher/src` 和 `manifest/` 下的全部文件, 直接扫目录, 不用 `bun build --metafile`: 各台机器和 Windows 上的 bun 版本不一); 函数只查暴露出去的
 (包里有 `{X:X<数字>,…}`, 比如全局表里的 `atob`), 内部辅助函数被改名无所谓. 触发改名的三种写法和改法:
 页面胶水、启动器里裸写全局 (`new URL(…)`、`atob(…)`, 指的是装好的全局) 写成 `globalThis.URL`; 只在类型位置用的值导入碰上循环导入 (`custom.ts` ↔ `html.ts`
-的 `HTMLElement`, 删掉的代码也算) 改成 `type` 导入; 两个模块声明同名的类 (Broker 的批准表原来也叫 `Permissions`) 改掉其中内部的那个.
+的 `HTMLElement`, 删掉的代码也算) 改成 `type` 导入; 两个模块声明同名的类 (比如 Broker 的批准表和另一个模块都叫 `Permissions`) 改掉其中内部的那个.
 被摇掉的代码也会触发: `manifest/level.ts` 在没有 define 时才读 `acde-api/` 的文件, 用 `process.getBuiltinModule('node:fs')` 现取, 不静态导入
 `node:fs` / `node:path` (bun 对浏览器目标保留没用到的 `node:` 导入, 曾把它的 `node:path` 实现整个打进运行时, 和 `js/page/src/sys/path.ts` 撞名).
 调试版运行时设了 `ACDEV_JS_DIR` 时从那个目录读 `page.js`、`webworker.js`、`launcher.js`, 读不到才用内嵌的 (发布版只用内嵌的): 改 `js/` 后
@@ -45,8 +45,8 @@
 (acdev 的命令行用同一份清单规则, 见 `docs/agents/acde-api.md`); 窗框主题的解析 (`FrameThemes`) 只有页面用, 在 `js/page/src/frametheme.ts`. 页面和启动方之间的类型
 (`WebInit`、服务形状、菜单、权限等级) 在 `js/page/src/contract.ts`; 管理中枢 (原 `broker.js`) 没有取回: 管家部分归 acdes.
 
-单应用启动器 (`js/launcher`, 用户定的临时做法) 和页面包一样由
-`build.rs` 打成 `$OUT_DIR/launcher.js` 嵌进二进制 (`src/host/bundle.rs` 管这两个地址), 原来进管理中枢的入口 (`Entry::Broker`) 现在都从
+单应用启动器 (`js/launcher`) 和页面包一样由
+`build.rs` 打成 `$OUT_DIR/launcher.js` 嵌进二进制 (`src/host/bundle.rs` 管这两个地址), 入口 `Entry::Broker` 从
 `acde-runtime:/launcher.js` 起. 它认 `app <id|目录>` 和 `desktop [id]`, 都可带 `[--size WxH] [--scale N] [--seconds N] [--shot 文件]
 [--shot-after 毫秒]`, 以及只在有管家时可用的 `service <名字>`. 有管家时一个进程一个页面 (一个应用一个窗口, 或一个桌面), 或一个后台服务;
 没有管家时 `desktop` 是本地会话 (见下), 一个进程里跑桌面、它打开的应用和桌面服务.
@@ -65,7 +65,7 @@
   也转过去 (管家据此记冷启动). 管家推来的 `request` 交给页面 `window.request`, 桌面进程收到的其余推送原样交给桌面页, `managerclosed` 时以 0 退出.
 - **没有管家时** (宿主窗口跑法): `app` 是单个应用 (这一条), `desktop` 是本地会话 (下一条); 目录取其 package.json 里第一个应用, id 在 `ACDE_PATH` 的各目录及其下一层找; 资源前缀按
   `acde.assets`, 没有 `/` 时 `/` 指包目录; 没有服务、最低权限等级、存储在 `$ACDE_STORAGE` 或 `~/.local/share/acde/storage` 的 `app-<id>`.
-  文件 (用户定): 清单声明了 `fs` 就授予 `{places, paths: false}` (形状同客户机管家的 `grants.fs`): 只在设了 `ACDE_DEV_PLACES` (`acdev dev` 设,
+  文件: 清单声明了 `fs` 就授予 `{places, paths: false}` (形状同客户机管家的 `grants.fs`): 只在设了 `ACDE_DEV_PLACES` (`acdev dev` 设,
   它同时用 `XDG_<名>_DIR` 把公共位置换成会话自己的隔离目录) 时给清单 `fs.roots` 列的位置, 否则只有应用私有目录; 不给任意路径.
 - **本地会话** (`desktop [id]` 没有管家时, `js/launcher/src/local/`, 用户选「本地开发会话管家」): `acdev dev` 带桌面、
   几个工程一起跑或桌面模板都走这里. 桌面、它打开的每个应用和桌面的服务都在这一个进程里, 共用一个宿主窗口; 每一方拿一条和 acdes 管家同形的
@@ -76,7 +76,7 @@
     系统根里归 root、只有 root 能写的包也算系统包, 启动器的文件接口看不到属主, 宿主上就不认 (一个谁都能写的 `/usr/local/share/acde/packages` 不该给出 terminal 等授予);
     同一个应用 id 只认第一个 (别的打一行 `acdev: …`); 桌面清单 `services` 列的、包里 `services` 有模块的服务才起.
     桌面的资源每个根多一条 `/acde-packages/<根名>/`; `apps.list` 里包内的图标文件 (`/…`) 换成这个前缀下的地址, 同 acdes.
-  - 欢迎消息照 acdes `base/welcome.rs` 拼: 桌面 `tier.shell` 是全部外壳模块、`session: {own: true}`; 应用的 `tier.shell` 是系统应用声明了的外壳模块;
+  - 欢迎消息 (`local/grants.ts`, 和下一条的准入在一处) 照 acdes `base/welcome.rs` 拼: 桌面 `tier.shell` 是全部外壳模块、`session: {own: true}`; 应用的 `tier.shell` 是系统应用声明了的外壳模块;
     服务的 `module`、`modules`、`stateDir` (`$XDG_STATE_HOME/acde/<包名>/<服务名>`, 建好、700). 授予按宿主窗口的规矩, 比会话里紧: 文件只给
     `acdev dev` 的隔离位置 (`ACDE_DEV_PLACES` 时; 桌面给全部公共位置), `paths` 一律 false; 第三方应用不给 terminal、system、bluetooth、devices、power、
     input、display、office (同单应用), 桌面和系统应用照声明给.
@@ -85,7 +85,7 @@
     只给桌面; 别的名字是桌面服务 (应用要在清单 `services` 列出那个服务, 否则 403, 没起回 503). 被拒的形状同 acdes (`status`、`code`).
   - 本地会话自己回答: `apps.list`、`apps.open` (在跑的单例应用提到前面并收到请求 `{type: 'request', request, lent: []}`, 回 `running: true`;
     `newWindow` 只对 `multiple` 的应用开新的; 新起的回 `{kind: 'acde', id, app, window, pid, instance}`, 实例号逐应用递增; 请求要有清单 `requests` 里的
-    `kind`, 否则 400 `untyped_request` / 409 `not_accepted`; `open-link` 按 scheme 找应用), `window.setTitle` / `setMenus` (告诉桌面
+    `kind`, 否则 400 `untyped_request` / 409 `not_accepted`; `open-link` 见下面「打开链接」), `window.setTitle` / `setMenus` (告诉桌面
     `windowtitle` / `windowmenus`), `window.openUrl`、`page.notify` (桌面收 `notification`)、`windows.screenshot` (整个宿主窗口)、
     `windows.invokeMenu` (按窗口号给应用 `menuinvoke`)、`capabilities.request`、`permissions.list` / `pending` (空)、`desktops.list`、`session.others` (空)、
     `session.logout` (结束会话); 别的回 501 `unsupported`.
@@ -98,8 +98,12 @@
     启动器坐在本地会话里时请求原样交给页面, 不走 `Lending.entered` (那是收管家的文件描述符用的). `apps.openPath(path, {app?})` (`app` 可以是应用 id 或 `.desktop`)、
     `apps.open({kind: 'open-file', path})`、`apps.handlers(path)` (`{mime, association, handlers: [{kind, id, label, icon, default, system?}]}`)、
     `apps.setDefault(mime, 应用 id 或 .desktop)` (写 `acde-mimeapps.list`)、调试通道 `open {path, name?}` (绝对路径且存在) 都走这里.
-    宿主上比 acdes 紧 (2026-11-24 的安全审查): 页面 (桌面和应用) 交来的路径解析软链后必须在 `ACDE_DEV_PLACES` (acdev dev 的隔离位置) 里, 或在借给这个调用方的文件夹里,
+    宿主上比 acdes 紧: 页面 (桌面和应用) 交来的路径解析软链后必须在 `ACDE_DEV_PLACES` (acdev dev 的隔离位置) 里, 或在借给这个调用方的文件夹里,
     否则 403; 只有调试通道 (开发者自己的 `acdev open`) 不受限. 带 `open-file` 请求的 `apps.open` 不论点没点名都要 `openFiles`.
+  - 打开链接 (`apps.open` 的 `open-link`、`window.openUrl`、dev 通道的 `open url`; 照 acdes `apps/defaults.rs` `open_link`): 点名了应用就交给它 (没有回 404);
+    否则清单 `schemes` 列了这个 scheme 的应用 → 按类型 `x-scheme-handler/<scheme>` 选 (记住的、`mimeTypes`; 原生程序 `gio launch` 同上只给桌面和系统应用) →
+    http / https 在 macOS / Windows 交给系统默认 (`Shell.openDefault`, 任何调用方; 先用 `URL` 规范成 `href`, 回 `{kind: 'native', id: null}`; headless 只打一行 info) →
+    404 `no_app` (桌面据此说明没有能打开网址的程序).
   - 借文件夹 (`apps.open(id, request, {root})`, 只给桌面, 应用要声明 `fs`, 否则 403 / 409): `lendPaths` 借给它, 请求带 `root: <借出名>`, 再给它的启动器推 `lend`,
     启动器给页面发 `fsroots` (加一个根); 在跑的应用同样先借再交请求. `apps.unlend(dir)` 给借过这个文件夹的应用推 `unlend` (启动器 `unlendRoot` 并发 `fsroots` 去掉), 回 `{revoked}`.
   - 应用开在桌面之上的 `free` 窗口里 (`grant({mode: 'free', size?})`, 尺寸同上), 起来后告诉桌面 `windowopen {window, appId, title, web, instance}`,
@@ -107,11 +111,52 @@
     会话把宿主窗口删掉旧表项时发的 `windowgone` (正常状态的位置; 不交给桌面, acdes 不发这个) 或最后一次正常状态的 `windowgeometry` 作 `rect` 给它,
     所以窗口号、位置都不变 (要之前先把宿主窗口积压的事件取完). 位置、状态、焦点的变化由宿主窗口自己发 (`windowgeometry`、`windowstate`、
     `windowactivate`), 启动器折成 `window` 快照交给桌面 (下面「窗口」).
-  - 服务: 先起服务 (`ServiceHost`, 本进程 `import()` 它的模块), 至多等 5 秒它们 `ready`, 再起桌面; 服务提供的命名空间 (保留名和系统能力名丢掉, 同 acdes)
+  - 服务: 先起服务 (`ServiceHost`, 本进程 `import()` 它的模块; 在跑的服务、它们提供的命名空间和调用转发在 `local/services.ts`), 至多等 5 秒它们 `ready`, 再起桌面; 服务提供的命名空间 (保留名和系统能力名丢掉, 同 acdes)
     进桌面和列了它的应用的 `services`, 变了推 `services`. 调用转成 `{type: 'call', id, service, method, args, caller}` 给服务, 30 秒没回答回 504;
     回调参数 (`__acdeFn`) 换成会话里的全局号, 服务的 `invoke` 换回调用方自己的号, `release` 两头转, 同 acdes `desktop/services.rs`. 服务结束时等它回答的
     调用回 503. 桌面包重建后的 `devreload` (没有 `app`): 先关掉所有服务 (`managerclosed`, 照常 `close`、结束它起的进程), 重扫 `ACDE_PATH`, 再按新清单起服务,
     模块地址带 `?generation=<n>` 让 `import()` 不用缓存里的旧模块 (acdev 把服务打成单文件; 别的多文件服务里的相对导入仍是旧的), 然后才重载桌面.
+  - 桌面后台 (`local/backend.ts`, libacde-next #59): acdes 由 systemd 起桌面清单 `backend.unit`、用 `SCM_RIGHTS` 交连接 (acdes `docs/agents/manager/backend.md`);
+    宿主上没有这一套, 本地会话照清单的 `backend.program` 自己起: 先于服务, 用 PATH 上的 `bun` 跑包里的 `entry` (实际路径出了包、文件不在、没有 bun 时
+    只记一行不起, 开发重载再试), 工作目录是包目录, 环境只给 `BACKEND_ENV` 那几项 (HOME、PATH、语言、XDG 目录等, 和 systemd 单元一样干净; 开发时另带
+    `ACDE_DEV`) 加代理变量和 `ACDE_MANAGER=stdio`. 会话没有 `XDG_RUNTIME_DIR` (macOS) 时另给它本会话自己的 `<ownRuntimeDir>/<会话 pid>/@b` (0700,
+    像 systemd 给单元的 `/run/user/<uid>`, 但一个会话一个, 两个并行会话的后台不会抢对方的套接字; 名字短是因为后台在它下面的套接字路径在 macOS 很长的
+    `$TMPDIR` 下也要短于 104 字节; 后台退出时删, 被强杀留下的由 `BackendPlace.sweep` 清掉; 从 `ownRuntimeDir` 起每一级都建成 0700 并 chmod, 只有属主 chmod 得了,
+    是链接、不是目录或权限不对 (没有 `$TMPDIR` 时根在 `/tmp` 下, 别的用户可能先建好) 就不起); 有 `XDG_RUNTIME_DIR` (Linux) 时照用, D-Bus 等用户服务靠它找.
+    Windows 上还不起, 只记一行 (包内检查、进程组和停止是按 unix 写的). 管家通道是它的标准输入输出, 一行一个 JSON: 后台发 `{type: 'call', id, service, method, args}`,
+    会话立刻回 `{type: 'answer', id, ok | error}`; 推给后台的事件是 `{type: 'event', event}`; 连接上的字节两个方向都是 `{type: 'data', conn, data}`
+    (`data` 是 base64, 字节原样), 一方关掉发 `{type: 'end', conn}`. 不监听任何端口或套接字, 管道只在本进程手里.
+    - 会话回答的调用: `backend.serve({roles})` 回 `{developer, dev: {packages, debug, relaxed}, relogin: []}` (有 `ACDE_DEV` 时全真), 一个进程只登记一次 (再登记 409);
+      之后有角色的服务收到 `{type: 'backend', up: true}`, 它们的欢迎消息 `backend.up` 取当时的状态. `supervisor.connect` 回 503 (宿主上没有系统总管);
+      宿主上没有系统确认, 所以 `approvals.pending()` 回空表、`approvals.show` 回 404; 登记前别的调用 403, 登记后会话不支持的 (开窗口、壁纸等)
+      立刻回 501, 不让后台干等超时.
+    - 外观 (`local/appearance.ts`, #57): `backend.setAppearance` 的键、校验和 400 的说法同 acdes (`docs/agents/manager/system.md`「系统外观」), 只改给了的键.
+      选择记进 `$XDG_STATE_HOME/acde-local/appearance.json` (不是 acdes 的 `acde/appearance.json`: 在 Dopame OS 上跑 `acdev dev` 不改系统的设置), 会话开始时读回,
+      所以桌面页一开始就是上次的深浅. 本地会话给它起的每个页面 (`Seat.appearance`) 一个外观来源代替原生的 `native.Appearance`: 后台给了值的键用后台的, 给 `null`
+      或没给过的键跟宿主 (Linux 宿主经设置门户读, 整个会话只开一次; macOS 读不到时是浅色、没有强调色、通透玻璃); 变了只把变了的键推给每个开着的页面,
+      页面关了就不再推. 开发模拟的深浅 (`emulate`) 仍压过它. `contrast` 记下但页面还没有用它的地方.
+      `backend.setThemes`、`backend.setLockLook` 按 acdes 的规则校验 (不合 400) 后回 `null`: 宿主会话不答 `icons` / `sounds` 的查找, 也没有锁屏, 所以不记也不生效.
+    - 壁纸 (`local/wallpapers.ts`, #57): 宿主窗口算一块屏, 屏名是宿主 shell 的 `outputs()` (acdev 的 `host`, 也是 `acde:display` 唯一的 `displays[].id` 和
+      `primaryOutput`). `backend.openWallpaper/closeWallpaper/pauseWallpaper/setWallImage` 的形状、校验和事件同 acdes (`docs/agents/manager/system.md`「壁纸」):
+      - 壁纸页是能力为空的后台窗口 `backend:wallpaper-<屏名>`: 资源只有 `/` 指向 `dir` (借了 `media` 时另有 `/media/`), 存储只在内存, `tier.shell` 为空,
+        欢迎消息带 `port: {data}`, 连后台的角色是 `window` (`peer` 是 `{kind: 'window', id, instance, pid}`). 除 `window.ready`、`page.shown`、
+        `window.setTitle` 外的调用一律 403. 它的 seat 申请 `{background: true}`: 宿主窗口把它铺满整屏放在桌面页下面, 不进窗口表、不拿焦点、不接指针,
+        桌面也收不到它的 `windowopen`.
+      - `window.ready` 时给后台发 `{type: 'wallpaper', output, state: 'shown'}`; 换页先发 `gone`/`replaced`, `closeWallpaper` 和页面自己结束发
+        `gone`/`closed`. 暂停按屏记下, 页面就绪后才推 `visibility`, 换页照旧, `closeWallpaper` 时清掉. 后台断开时壁纸页不关, 会话结束时关.
+      - `media` 只借给 `dir` 在桌面包里的页面 (本地会话里桌面包就是系统包), 按真实路径核对: 家目录之内 (不是家目录本身, 不经隐藏文件夹) 或
+        `/usr/share`、`/usr/lib` 之内, 否则 403; 不存在 400; 借文件时借它所在的文件夹.
+      - `setWallImage` 在 `acde-ink` 线程上解 png / jpeg 算明暗 (`sys.imageInks`, `src/host/ink.rs`, 算法同 acdes 的 `server/ink.rs`), 回
+      `{tone, areas}`; 整张图的明暗按屏记进同一个 `acde-local/appearance.json` 的 `wallTones`, 经外观来源推给每个页面 (页面据此选字色).
+      `path` 为 `null` 表示这块屏没有图片壁纸 (纯色或动态壁纸): 当场把明暗记成未知、写进 `appearance.json`、推给页面, 回 `{tone: null, areas: {}}`;
+      本就是未知时不再写、不再推 (同 acdes); 不给 `path` 仍是 400.
+      - `setWallpaperWindow` 回 503: 宿主窗口不能把别的程序的窗口当壁纸.
+    - 连接: 有角色的服务的 `ctx.backend.connect()` 经 `LocalLink.connectBackend`; 后台没登记时 503 `service_not_running`, 清单没有 `program` 时 501.
+      给得出时先推给后台 `{type: 'event', event: {type: 'connection', role, peer, conn}}` (`peer` 同 acdes: `{kind: 'service', desktop, package, name, pid}`,
+      角色只取清单给这个服务的), 再把连接交给服务; 后台先发来的字节攒到服务 `onData` 时一次交出. 服务结束时它的连接一并关掉 (给后台发 `end`).
+    - 生命周期绑在管道上: 会话结束时先关后台的标准输入 (后台读到结束自己退出), 3 秒后对进程组 SIGTERM、再 3 秒 SIGKILL; acdev 被强杀时管道随之关闭.
+      后台退出时有角色的服务收到 `up: false`, 连接都结束, 隔 1 秒起退避重起 (每次翻倍, 最多 30 秒, 跑满 60 秒再结束的从头计, 同 acdes `launch/revive.rs`).
+      桌面包的开发重载: `entry` 改过 (修改时间变了) 或没在跑时重起后台, 否则留着.
   - 宿主窗口的事件 (`local/hub.ts`): 一个 `Shell`, 每个启动器一个视图, 视图授予的窗口记在它名下. 带窗口号的 `windowcloserequest`、`menuselect`、
     `devtools` 和作用域是 `app` / `menu` 的 `shortcut` 给窗口的主人, `devrequest` / `devreload` / `devbuild` / `quit` 由会话处理, 其余给桌面.
   - 调试通道: `webs` 问每个页面再合并 (每个限 1.5 秒, 不答的列 `stalled: true`); 带 `web` 的 (页面名、应用 id 取实例号最小的、`desktop`) 交给那个页面的启动器,
@@ -133,13 +178,14 @@
   的菜单项注册成 `menu` 范围的快捷键, 宿主推来的 `menuselect` 和按下的菜单快捷键转成页面的 `window.menu` (`app/menus.ts`); `page.open` / `page.save`
   (页面的打开、保存文件选择器) 用 `sys.pickFiles` / `sys.pickSave` (见 `docs/agents/web/fs.md`「打开和保存文件」), `page.notify` 用 `Shell.notify` (`app/page.ts`); `page.download` 仍回 501.
 - **密钥输入框**: `type=password` 的 `<input>`, 以及 `autocomplete` 里有 `current-password` / `new-password` /
-  `one-time-code` 的 `<input>` / `<textarea>`, 算密钥输入框 (`TextEntry.secret`, `js/page/src/text.ts`): 所有页面里都不启用输入法 (`InputMethod.focus`
-  不发 `focusIn`, 即不发 text-input 的 enable; 从普通输入框切过来时发 `focusOut`), 没有预编辑和候选面板, 也不能复制、剪切出去; 普通输入框不变.
+  `one-time-code` 的 `<input>` / `<textarea>`, 算密钥输入框 (`TextEntry.secret`, `js/page/src/text.ts`): text-input-v3 照报, content purpose 是 `password` (`one-time-code` 是 `pin`),
+  hints 带 `hidden_text` 和 `sensitive_data`, 不送周边文字, 页面不显示预编辑, 也不能复制、剪切出去; 普通输入框不变.
 - **会话与桌面包** (`acde:session`、`acde:desktops`): 页面胶水 (`RemoteBridge`) 给桌面页定义这两个模块, 应用页在
   `tier.shell` 含 `session` / `desktops` 时定义. `session.logout/reboot/poweroff/setLanguage(tag)`、`desktops.list()` (回
   `{desktops: DesktopInfo[], current}`)、`desktops.choose(id, remember?)` 经 rpc 转出, 有管家时原样 `manager.call`. 同步的
   `session.lock()` 同样经 rpc 转出 (管家调 logind 的 Lock). `session.own()` 取 `WebInit.session.own`: 启动器把 welcome 顶层的 `session: {own}` 带进去, 没有这一项或没有管家时为 false. `session.others()`  回别的用户还开着的会话 `[{user, uid, place, remote}]` (SDK 类型 `SessionOther`, `place` 是座位或终端, 可为 null), 关机、重启前先问它; `session.switchUser()` 锁定本会话并切到登录页去换人 (登录页在别的终端上按需起, 原会话留在后台可切回). 两者都由管家 (acdes) 实现, 页面胶水原样转发; 旧版管家以 RPC 错误拒绝, 页面要 catch.
-  管家 (acdes) 推来的服务里若也有 `session` / `desktops`, 会盖掉这两个模块; acdes 在本工单后去掉登录模式里的这条绕法.
+  `session.formats()` 回 `{region, effective}` (SDK `SessionFormats`; `region` 是 `en-GB` 这样的语言-地区标签, null 表示跟随界面语言, `effective` 是实际生效的), `session.setFormats(region | null)` 改区域格式; 同样由管家实现、原样转发. 管家改完在 `languages` 事件里带 `formats` (生效的标签); 页面不据此改 Intl: Intl 的默认区域设置在进程起来时由 `src/host/engine.rs` 按环境定一次 (`languages::formats()`: `LC_ALL`, 再 `LC_TIME`, 再 `LANG`, 都没有时取系统首选语言, 再没有是 `en-US`; v8 crate 没有绑定 `LocaleConfigurationChangeNotification`, 运行中改不了), 所以只对新开的窗口生效.
+  管家 (acdes) 推来的服务里若也有 `session` / `desktops`, 会盖掉这两个模块.
 - **锁屏页** (`acde:lock`; 管家一侧见 acdes `docs/agents/manager/screens.md`「锁屏」): 管家以锁屏模式起的进程收到的 welcome 是桌面的形状
   (`kind: 'desktop'`) 加顶层 `lock: true`, 启动器打开 `join(dir, desktop.lock ?? desktop.entry)` (桌面没写 `lock` 时管家给 acdes 自带的锁屏包),
   页面初始化数据带 `lock: true`. 页面胶水对锁屏页只定义 `acde:lock` 和 `acde:services`, 不给外壳模块; 锁屏页的电源菜单用的 `acde:session` 来自管家在 welcome 的 `services` 里给的 `session` 服务 (acdes 只列 `poweroff`、`reboot`、`suspend`, 系统确认页不给), 同登录页的做法.
@@ -154,22 +200,22 @@
 - **服务模式** (`service <名字>`, `js/launcher/src/manager/service.ts`):
   不开窗口, 在启动方的 isolate 里 `import` welcome 的 `module` (绝对路径), 用 ServiceContext (`name`、`package` 即包目录、`state` 即管家建好的
   `stateDir`、`env`、`log`、`spawn`, `import('acde:<模块>')` 只放行 welcome 的 `modules`, 其方法经管家调用; `acde:voice` 例外, 在服务进程里直接调 napi `Voice`;
-  服务拿不到 napi 导出本身, 2026-11-20 起没有 `native`) 调它的默认导出;
+  服务拿不到 napi 导出本身, 没有 `native`) 调它的默认导出;
   起好后向管家发 `{ready: {provides: {命名空间: {methods, values, sync, callable}}}}` (形状同旧管理中枢). 管家转来的调用
   (`{type: 'call', id, service, method, args}`, `method` 为空串时调命名空间本身) 里的 `{__acdeFn: g}` 换成回调, 回调发
   `{invoke: {fn: g, args}}`; 收到 `release` 后这个回调不再发. 服务代码要知道调用方放手了 (如关窗后清掉订阅) 时用
   `ctx.releaseSignal(回调)`: 给这个回调一个标准 `AbortSignal`, 同一个编号的回调共用一个, 收到它的 `release` (页面释放或断开时管家发)
   就 abort, 已释放的直接给已 abort 的; 传的不是调用方给的回调时抛 `TypeError`. 应答 `{id, ok}` 或 `{id, error: {status, code, message}}`.
   `managerclosed` 时调 `close()`、停掉它起的子进程 (最多 3 秒) 后以 0 退出. 从开始答调用到 `managerclosed` 之间挂着一个计时器保活
-  (`holdTheLoop`): 服务模块里没有别的挂起任务时, 事件循环也不会空了就结束 (2026-11-18 大联测里 5 个服务 ready 后十几秒内自己退出过). 需要 system 的 `native.Manager` 提供 `send(帧)`, 并把转来的调用和
+  (`holdTheLoop`): 服务模块里没有别的挂起任务时, 事件循环也不会空了就结束. 需要 system 的 `native.Manager` 提供 `send(帧)`, 并把转来的调用和
   `release` 从 `pump()` 交出 (`{type: 'call', ...}`、`{type: 'release', fn}`, 也认不带 `type` 的原帧).
-  **连桌面后台** (系统代办连接, 用户定): 桌面清单里写了 `backend` 角色的服务,
+  **连桌面后台** (系统代办连接): 桌面清单里写了 `backend` 角色的服务,
   welcome 带 `backend: {role, up}`, ServiceContext 就有 `backend` (`BackendState`; 没有角色时 `ctx.backend` 是 undefined): `role`、`up` (初值取
   welcome, 之后随管家推的 `{type: 'backend', up}` 变), `onChange(回调)` 只在 `up` 真变了时回调 (回调抛错只记日志), 返回取消订阅的函数;
   `connect()` 转给 `native.Manager` 的 `connectBackend()`, 由管家代为连上后台服务, 得到 `BackendConnection` (`role`、`write`、`onData` 原样的字节块、
   `onClose`、`close`), 后台服务没起来时以 503 `service_not_running` 拒绝, 服务没有角色时 403 `forbidden`; `native.Manager` 没有
   `connectBackend` 时以 501 `unsupported` 拒绝..
-  原来的令牌交接已过时 (R3): `backendToken()` 永远回 null, `onBackendToken()` 永不回调 (返回的取消函数照常可调), 下个大版本删.
+  令牌交接已过时 (R3): `backendToken()` 永远回 null, `onBackendToken()` 永不回调 (返回的取消函数照常可调), 下个大版本删.
 - **应用与桌面里的服务**: welcome 的 `services` (命名空间到形状) 进 `WebInit.services`, 页面据此生成代理; 管家推 `{type: 'services', services}`
   时整份交给页面替换代理 (`RemoteBridge.replaceServices`). 页面对这些命名空间的调用不经启动方的 rpc 解开, 转给
   `manager.call`, 结果或错误直接回给页面; 管家推来的 `{type: 'invoke', fn, args}` 转成页面 rpc 的 `invoke`.
@@ -215,7 +261,7 @@
 - **调试通道** (`js/launcher/src/dev/dev.ts` 的 `DevChannel`): 宿主窗口的 `devrequest` 事件 (hostwin `dev.rs`
   转来的 `acdev dev` 请求, 协议见 `docs/agents/dev/dev-ipc.md`) 由本进程按单页回答, 结果经 `Shell.devRespond` 回去; 页面发来的 `{devlog}` (console、
   错误、请求、对话框) 收进 `DevLog`, `{devroute}` 记下假回应用掉一次. `dev-ipc.md` 的请求类型都回答: `snapshot` / `act` / `run` / `query` /
-  `input` 由 `inspect.ts` (删 `web/` 前的 `inspect.ts` 取回, 只登记本进程的窗口; 它用的类型和常量在 `dev/inspect/types.ts`, 快照文字的窗口行、窗框菜单节点在 `dev/inspect/text.ts`, 2026-11-23 为行数门禁拆出) 经页面的 `inspect` 服务做; `route` / `init` 记在启动方,
+  `input` 由 `inspect.ts` (删 `web/` 前的 `inspect.ts` 取回, 只登记本进程的窗口; 它用的类型和常量在 `dev/inspect/types.ts`, 快照文字的窗口行、窗框菜单节点在 `dev/inspect/text.ts`; `input` 的事件校验与转换在 `dev/inspect/events.ts`) 经页面的 `inspect` 服务做; `route` / `init` 记在启动方,
   当场推给页面并在重载时随 `WebInit.devRoutes` / `devInit` 带上; `reload` 和 `acdev dev` 改了文件后的 `devreload` (非热替换时) 先取页面状态
   (`dev.state`, 最多 500 毫秒) 再重新找应用、重开页面并带上 `devState`, 热替换只发 `devhot`. 单应用的特例: `open` 报“没有别的应用”;
   `permissions` 恒为空、`answer` 找不到提示、`revoke` 回 `revoked: false` (单应用不问用户); `resize` 改宿主窗口大小 (`resizeScreen`);
@@ -232,7 +278,7 @@
   连接来的按行切开以 `{type: 'portline', line}` 推给页面 (超长的行丢掉, 页面那端收到 `messageerror`). 页面关端口发 `{portclosed: true}`,
   启动器关连接; 连接断了或被拒 (503 `service_not_running`、403、没有 `connectBackend` 时 501 `unsupported`, 都记一行日志) 推
   `{type: 'portclosed'}`, 页面那端收到 `close`. 重载、退出时关掉旧连接. 页面一侧的约定见 `docs/agents/web/web-apps.md`「启动时交给页面的端口」.
-- **应用后端** (`js/launcher/src/backend/backend.ts` 的 `AppBackend`; 用户定由启动器起, 宿主和客户机同一份): 应用清单有 `backend`
+- **应用后端** (`js/launcher/src/backend/backend.ts` 的 `AppBackend`; 由启动器起, 宿主和客户机同一份): 应用清单有 `backend`
   时随应用起, 地址 (`sockets` / `channel`) 每次开页面都并进 `WebInit`; `acdev dev` 的 `devreload` (非热替换) 和页面的 `window.reload` 都先停后端
   再起 (`devreload` 用重新找到的清单), 页面的请求在后端就绪前重试 10 秒; 启动器退出前停掉它并删本进程的 socket 目录. 起停、崩溃重起和日志见
   `docs/agents/web/backend.md`.
@@ -253,7 +299,7 @@
   测试在 happy-dom 的 MockDom 上跑. 布局类的读 (rect、metrics、计算样式) 缓存到下一次写入、下一个指针事件 / 帧 / 滚动, 或这个任务结束 (CSS 过渡和动画在 render 线程上跑, JS 不知道, 下一个任务要重新读). Web Animations
   (`dom/animation.ts`): 关键帧变成 `@keyframes acde-animation-<n>` 规则加元素内联的 `animation-*`, 由 render 跑; 时间、事件、`finished` 在 JS
   里按 host 的时钟; 效果的 `composite` 写成内联的 `animation-composition`, 关键帧上不是 `auto` 的 `composite` 写成那一帧里的 `animation-composition`
-  (css-animations-2, 以前丢掉, acss 构建里 `add` 没有叠到底值上; 取值不对的抛 TypeError); 近似: easing 作用在每段关键帧上、endDelay 只算进结束时间、
+  (css-animations-2; 取值不对的抛 TypeError); 近似: easing 作用在每段关键帧上、endDelay 只算进结束时间、
   没有 `iterationComposite`.
   SVG 几何 (`dom/svg.ts`, `dom/svgbox.ts`): `getBBox` 的基本图形和容器按属性在 JS 里算, 文字、图片、use 这类没有几何的子元素取 render
   的 `svgBBox` (`svg_bbox`, usvg 在元素自己用户坐标里的框, 和 `<svg>` 的大小无关); `SVGTextContentElement` 的 `getComputedTextLength` / `getSubStringLength` /
@@ -268,6 +314,10 @@
   (文档改过、样式待算时 render 先算到最新; 只是动画在走时不重算, 拿出帧线程上一次重算记下的事件, 最多晚一帧), 照规范在 rAF 回调之前在元素上发 `AnimationEvent` / `TransitionEvent` (冒泡, 不可取消, 伪元素的发在宿主元素上带 `pseudoElement`);
   Web Animations 自己的 `acde-animation-<n>` 关键帧不发. 出帧线程的重算记下新事件时经建文档时挂上的唤醒回调 (`Dom::wake_page_with`) 给页面要一帧 (`webnative::request_frame_now`), 页面不再因为动画在跑每帧都要一帧, 只在刚有事件时再要一帧; 改了 DOM 的任务结束时也要一帧, 好让新开始的动画被看到.
   还没有: 只有 webkit 前缀监听时改发旧名 (DOM 的 legacy event types), `getAnimations()` 里的 CSS 动画.
+  ResizeObserver (`dom/observers.ts`): 每帧在 rAF 之后送 (`deliverObservations`, 再送 IntersectionObserver); 改了 DOM 的任务结束时 (`endTask`)
+  还在 `dom.commit()` 之前送一次 (`deliverResizes`, 同一版 DOM 只送一次), 照 HTML「更新渲染」排版之后、绘制之前送出的顺序: commit 之后 render
+  就可能拿这一版去画, 回调里的改动 (如钉住面板 `pinned.ts` 的 `setPanel`) 要和触发它的改动进同一次 commit, 否则第一帧按新排版、旧面板区域画出来
+  (灵动岛变宽时内容偏 13 px、一侧被裁, 约 14 ms 后才对). IntersectionObserver 只在帧里送.
   拖滚动条 (`dom/scrollbar.ts`, `Input` 在别的指针处理之前调): 左键按下时问原生 `scrollbarAt()` (render 里指针下、看得见的覆盖式滚动条滑块,
   `hovered_scrollbar`; 回 `[元素 id, 轴 0 横 1 竖, 每像素滑块对应的内容像素]`, 没有就是空), 按在滑块上就开始拖: 移动时按起点的滚动位置加位移乘比例
   `scrollTo` 那个元素 (不小于 0, 上限由原生夹住), 松开结束. 拖滑块的按下、移动、松开都不发给页面, 也不动选区和焦点. 滑块只在滚动后显示 (悬停不唤出), 看不见时按不到.
@@ -276,7 +326,7 @@
   块 (向上找到 `display` 不是行内的祖先), 拖动时按同样的粒度扩展; Shift 按下从原锚点扩展. 按在表单控件、按钮、label、可编辑区域、链接、
   图片、`draggable` 元素或 `user-select` 用到的值是 none 的地方 (自己是 `auto` 就往上看祖先, 到第一个不是 `auto` 的为止) 不动选区.
 - **acde-host**: 测试 `bun test` (只测不碰原生接口的模块, 如 `mimedb.ts`). esbuild 打成 `dist/broker.js` (`src/main.ts`, Broker) 和 `dist/web.js` (`src/worker.ts`, 每个 web). release 构建是 `build:release` (出 `dist-release/`). 基准 `bash scripts/release-perf/bench.sh` (Windows, 无头, 每边 5 轮中位数): 加载到 `shell running` 开发 1106 ms、release 941 ms; DOM 和布局负载 95 ms 对 107 ms; 纯 JS 负载 29.3 ms 对 29.4 ms. 多一层字符串数组混淆时加载慢约 470 ms, 所以预设不用它. 打包开着 `keepNames`: 有静态块的类会被 esbuild 改名 (`class _Blob`), 不留名字的话 `Blob.name`、`Object.prototype.toString` 都是错的. 文件按本仓文档的章节命名
-  (`broker.ts`、`worker.ts` / `host.ts`、`remote.ts` / `rpc.ts`、`inspect.ts`、`devhot.ts` …); `sys/` 是原生接口的 node 风格包装.
+  (`broker.ts`、`worker.ts` / `host.ts`、`remote.ts` / `rpc.ts`、`inspect.ts`、`dev/hot.ts` …); `sys/` 是原生接口的 node 风格包装.
   `broker/` 是从 Broker 拆出的部分, 每块经一个小的宿主接口 (`…Host`) 拿 Broker 的私有状态: `types.ts` (Broker 的接口和窗口记录)、`web.ts`
   (`Web`: 一个 web 的线程和 rpc, 它的授权、环境变量和 403)、`dev.ts` (`DevRequests`: acdev dev 的请求、假回应规则、找 web)、`preferences.ts`
   (配色和减少动态, 含模拟)、`records.ts` (`WindowRecords`: 窗口表、原生窗口的事件、应用的窗口位置)、`approvals.ts` (`Approvals`: 批准的接线, `acde:permissions` / `acde:capabilities` 的调用、给 web 的 `permit`; 决定文件和日志由 Broker 经 `ApprovalsHost` 给)、`listing.ts`

@@ -91,7 +91,9 @@ impl Fcitx {
     }
 
     fn proxy() -> Result<Proxy<'static>> {
-        Proxy::new(&Self::connection()?, SERVICE, PATH, INTERFACE).map_err(|e| format!("{SERVICE}: {e}"))
+        let connection = Self::connection()?;
+        let builder = zbus::blocking::proxy::Builder::new(&connection).destination(SERVICE).and_then(|b| b.path(PATH)).and_then(|b| b.interface(INTERFACE));
+        builder.map(|b| b.cache_properties(zbus::proxy::CacheProperties::No)).and_then(|b| b.build()).map_err(|e| format!("{SERVICE}: {e}"))
     }
 
     fn call<B, R>(method: &str, body: &B) -> Result<R>
@@ -99,7 +101,8 @@ impl Fcitx {
         B: serde::Serialize + zbus::zvariant::DynamicType,
         R: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
     {
-        Self::proxy()?.call(method, body).map_err(|e| format!("{SERVICE} {method}: {e}"))
+        let reply = Self::proxy()?.call_with_flags(method, zbus::proxy::MethodFlags::NoAutoStart.into(), body);
+        reply.map_err(|e| format!("{SERVICE} {method}: {e}"))?.ok_or_else(|| format!("{SERVICE} {method}: no reply"))
     }
 
     pub fn watch(changed: impl Fn() -> bool + Send + Sync + 'static) {

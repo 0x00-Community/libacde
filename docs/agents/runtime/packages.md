@@ -21,7 +21,8 @@
   桌面清单的 `services` 项可以写成 `{name, modules}`, 列出这个服务能用的外壳模块; 服务经 `ctx.import('acde:<模块>')` 拿到 `{<模块>, default}`
   (启动器的服务模式只放行 welcome 的 `modules`, 见 [layout.md](layout.md)「服务模式」), 没列的拒绝并说缺哪条声明. 服务还另有 `ctx.inspect`.
   `{name, modules, backend}` 的 `backend` 是这个服务连桌面后台时的角色名 (非空字符串, 否则校验错误); 写了角色而桌面没有 `backend` 时是警告.
-  桌面的 `backend` 是 `{unit}` (systemd 系统单元模板名, 以 `@` 结尾、不含 `/`, 否则校验错误; `Manifest.desktopBackend`).
+  桌面的 `backend` 是 `{unit, program?}` (`unit` 是 systemd 系统单元模板名, 以 `@` 结尾、不含 `/`; `program` 是 `{entry, args?}`, `entry` 包里的路径、`args` 字符串表;
+  不对是校验错误, `entry` 指的文件不在也是; `Manifest.desktopBackend`).
   **配置里怎么写这条授权** (`acde.config.jsonc`, SDK `DesktopConfig.services`: `Record<string, string | ServiceConfig>`, `config.schema.json` 同):
   每项是模块文件, 或 `{ "module": 文件, "modules": [外壳模块] }`. 读法只有一份: `Manifest.configServices(raw)` 给出 `{name, module, modules}[]`
   或一句错误; `modules` 交给清单那条规则 `Manifest.desktopServices` 判 (文字相同: `service "clock": modules lists shell modules (…)`), 没有 `module`
@@ -32,7 +33,7 @@
   (调用者是 `WindowCalls.SERVICE`, 和桌面页面同一段检查; `launch` 的 `slot` 不算数, 服务没有窗口可嵌), `on(类型)` 收全局窗口事件 (不认识的类型抛 TypeError);
   `acde:packages` 同页面 (含 `on('changed')`); `acde:session`、`acde:desktops`、`acde:inspect`、`acde:setDefault` 同页面; `acde:desktop` 只有 `apps()` (钉面板、
   `setDoubleClick`、`setFrameTheme` 要页面或 surface, `download` / `notification` / `screenshot` / `shortcut` 事件只发给页面); `acde:permissions` 不给服务
-  (`is not available to services here`); `acde:software` 同页面, 但没有 `on('changed')` (`Omit<AcdeSoftware, 'on'>`); `acde:voice` (语音识别: `listen(onEvent)` 回录音号, 事件 `partial` / `final` / `error`, `stop(号)` 结束录音等结果)
+  (`is not available to services here`); `acde:software` 同页面, 但没有 `on('changed')` (`Omit<AcdeSoftware, 'on'>`); `acde:voice` (语音识别: `listen(onEvent, {backend, hotwords})` 回录音号, 后端 `'auto'` (缺省: 先本地, 用不了换豆包)、`'local'` 或 `'doubao'`, 事件 `backend` (实际用的后端, 换过时带 `fallback`) / `level` (录音音量 0 到 1, 约每 50 ms) / `partial` / `final` / `error` (带 `reason`, 两个都失败时带 `failures`), `stop(号)` 结束录音等结果, `check()` 问本地识别能不能用)
   只给服务, 在服务进程里直接调运行时的 `Voice` (同一时间一段录音, 新的取消旧的). SDK 里写成 Promise 的调用在服务里也回 Promise (`ServiceModules` 包一层 async). 事件: Broker 的 `#toDesktop` 同时交给
   `ServiceModules.emit`, 每个服务一份 `Notices` (`notices.ts`, 页面的 `on` 用的也是它), 处理函数在 Broker 线程上同步跑, 抛错只记日志; 服务停了 (或没起来)
   `release(服务名)` 丢掉它的订阅.

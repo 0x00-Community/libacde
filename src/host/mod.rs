@@ -5,32 +5,25 @@ mod backends;
 #[cfg(feature = "engine-v8")]
 mod bind;
 pub mod binding;
-#[cfg(target_os = "linux")]
-mod bluetooth;
 mod bundle;
-mod caches;
+mod capabilities;
 mod capture;
 mod child;
+pub(crate) mod codecs;
 mod compression;
 #[cfg(feature = "engine-v8")]
 mod crypto;
 mod device;
-#[cfg(target_os = "linux")]
-mod devices;
-#[cfg(target_os = "linux")]
-mod display;
 mod dom;
 mod encoding;
 #[cfg(feature = "engine-v8")]
 mod engine;
 #[cfg(feature = "engine-v8")]
 mod envelope;
-mod fs;
 mod gpuwatch;
 mod host;
-mod idb;
 mod iframe;
-mod input;
+pub mod ink;
 mod inspector;
 #[cfg(feature = "engine-j8")]
 mod j8web;
@@ -40,26 +33,15 @@ mod launcher;
 mod modules;
 #[cfg(feature = "engine-v8")]
 mod napi;
-#[cfg(target_os = "linux")]
-mod network;
-#[cfg(target_os = "linux")]
-mod office;
 mod offload;
 mod picker;
 mod platform;
-#[cfg(target_os = "linux")]
-mod power;
 #[cfg(feature = "engine-v8")]
 mod profile;
 mod rt;
-#[cfg(target_os = "linux")]
-mod sound;
 mod storage;
 mod surface;
 mod sys;
-#[cfg(target_os = "linux")]
-mod system;
-mod terminal;
 mod web;
 mod webgl;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -120,5 +102,17 @@ pub fn exit(code: i32) -> ! {
     crate::terminal::close_all();
     crate::storage::flush_all();
     crate::log::flush();
-    std::process::exit(code);
+    leave(code)
+}
+
+#[cfg(unix)]
+fn leave(code: i32) -> ! {
+    use std::io::Write;
+    _ = std::io::stdout().flush();
+    unsafe { libc::_exit(code) }
+}
+
+#[cfg(not(unix))]
+fn leave(code: i32) -> ! {
+    std::process::exit(code)
 }

@@ -1,7 +1,7 @@
 import { DOMException } from '../core/exception'
 import { defineHandlers, EventTarget } from '../core/event'
 import { illegal, KEY, tag } from '../core/host'
-import { MediaStream, trackSource, watchTrack } from '../media/stream'
+import { MediaStream, syntheticTrack, trackSource, watchTrack } from '../media/stream'
 import { AudioBuffer } from './buffer'
 import { AudioContext, BaseAudioContext } from './context'
 import { AudioParam } from './param'
@@ -23,6 +23,7 @@ export enum Kind {
   Compressor = 13,
   Convolver = 14,
   Analyser = 15,
+  StreamOut = 16,
 }
 
 export class AudioNode extends EventTarget {
@@ -172,6 +173,34 @@ export class MediaStreamAudioSourceNode extends AudioNode {
   }
 }
 tag(MediaStreamAudioSourceNode)
+
+export class MediaStreamAudioDestinationNode extends AudioNode {
+  readonly #stream: MediaStream
+
+  constructor(context: AudioContext, options?: { channelCount?: number; channelCountMode?: string; channelInterpretation?: string }) {
+    if (!(context instanceof AudioContext)) throw new TypeError("Failed to construct 'MediaStreamAudioDestinationNode': parameter 1 is not of type 'AudioContext'.")
+    if (options !== undefined && (options === null || typeof options !== 'object')) {
+      throw new TypeError("Failed to construct 'MediaStreamAudioDestinationNode': The provided value is not of type 'AudioNodeOptions'.")
+    }
+    super(KEY, context, Kind.StreamOut, 1, 0)
+    this.channelCountMode = 'explicit'
+    if (options?.channelCount !== undefined) {
+      const count = Math.trunc(Number(options.channelCount))
+      if (!(count >= 1 && count <= 32)) throw new DOMException(`Failed to construct 'MediaStreamAudioDestinationNode': The channel count provided (${count}) is outside the range [1, 32].`, 'NotSupportedError')
+      this.channelCount = count
+    }
+    if (options?.channelCountMode !== undefined) this.channelCountMode = String(options.channelCountMode)
+    if (options?.channelInterpretation !== undefined) this.channelInterpretation = String(options.channelInterpretation)
+    const source = native?.streamOut(this[ID]) ?? 0
+    const settings = { deviceId: '', groupId: '', sampleRate: 48000, sampleSize: 32, channelCount: 2 }
+    this.#stream = new MediaStream([syntheticTrack('audio', source, settings, () => native?.releaseSource(source))])
+  }
+
+  get stream(): MediaStream {
+    return this.#stream
+  }
+}
+tag(MediaStreamAudioDestinationNode)
 
 const WAVES = ['sine', 'square', 'sawtooth', 'triangle']
 

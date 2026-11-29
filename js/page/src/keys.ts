@@ -79,6 +79,7 @@ const MODIFIER: Record<string, keyof Modifiers> = { Shift: 'shift', Control: 'ct
 export class ShellInput {
   readonly #hitTest: (x: number, y: number) => number | null
   readonly #mods = { shift: false, ctrl: false, alt: false, meta: false }
+  readonly #held = new Set<number>()
   #scale: number
 
   constructor(hitTest: (x: number, y: number) => number | null, scale: number) {
@@ -86,11 +87,16 @@ export class ShellInput {
     this.#scale = scale
   }
 
-  track(raw: RawShellEvent): void {
-    if (raw.type !== 'keydown' && raw.type !== 'keyup') return
+  track(raw: RawShellEvent): boolean {
+    if (raw.type !== 'keydown' && raw.type !== 'keyup') return false
     const named = KEYS[raw.code ?? -1]?.[1]
     const mod = named ? MODIFIER[named] : undefined
-    if (mod) this.#mods[mod] = raw.type === 'keydown'
+    const down = raw.type === 'keydown'
+    if (mod) this.#mods[mod] = down
+    const repeat = down && this.#held.has(raw.code ?? 0)
+    if (down) this.#held.add(raw.code ?? 0)
+    else this.#held.delete(raw.code ?? 0)
+    return repeat
   }
 
   normalize(raw: RawShellEvent): ShellEvent | null {
@@ -102,6 +108,11 @@ export class ShellInput {
       case 'panelclosed': return raw.key === 'dismissed' ? { type: 'panelended', id: raw.code ?? 0, why: 'dismissed' } : null
       case 'exit': return { type: 'exit' }
       case 'resize': return { type: 'resize', width: raw.width ?? 0, height: raw.height ?? 0, scale: raw.scale ?? this.#scale }
+      case 'titlebararea': {
+        const { x, y, width, height } = raw
+        const shown = x !== undefined && y !== undefined && width !== undefined && height !== undefined
+        return { type: 'titlebararea', area: shown ? [x, y, width, height] : null }
+      }
       case 'dndenter': return { type: 'dndenter', target: this.#hitTest(raw.x ?? 0, raw.y ?? 0), x: raw.x ?? 0, y: raw.y ?? 0, mime: raw.mime ?? [] }
       case 'dndmove': return { type: 'dndmove', target: this.#hitTest(raw.x ?? 0, raw.y ?? 0), x: raw.x ?? 0, y: raw.y ?? 0 }
       case 'dnddrop': {
@@ -117,6 +128,9 @@ export class ShellInput {
       case 'wheel': {
         const x = raw.x ?? 0, y = raw.y ?? 0
         const modifiers = { ...this.#mods }
+        if (raw.type === 'wheel' && raw.scale !== undefined && raw.scale > 0) {
+          return { type: 'wheel', target: this.#hitTest(x, y), x, y, deltaX: 0, deltaY: -100 * Math.log(raw.scale), modifiers: { ...modifiers, ctrl: true } }
+        }
         if (raw.type === 'wheel') return { type: 'wheel', target: this.#hitTest(x, y), x, y, deltaX: raw.deltaX ?? 0, deltaY: raw.deltaY ?? 0, modifiers }
         const target = raw.type === 'pointermove' ? undefined : this.#hitTest(x, y)
         const movement = raw.type === 'pointermove' && raw.deltaX !== undefined ? ([raw.deltaX, raw.deltaY ?? 0] as const) : undefined
@@ -126,10 +140,10 @@ export class ShellInput {
       case 'keydown':
       case 'keyup': {
         const [code, named] = KEYS[raw.code ?? -1] ?? [`Unidentified${raw.code}`]
-        this.track(raw)
+        const repeat = this.track(raw)
         const char = raw.key && raw.key >= ' ' && raw.key !== '\x7f' ? raw.key : null
         const key = named && named.length > 1 ? named : (char ?? named ?? ShellInput.#fallback(code, this.#mods.shift))
-        return { type: raw.type, key, code, keycode: raw.code ?? 0, modifiers: { ...this.#mods } }
+        return { type: raw.type, key, code, keycode: raw.code ?? 0, repeat, modifiers: { ...this.#mods } }
       }
       default: return null
     }

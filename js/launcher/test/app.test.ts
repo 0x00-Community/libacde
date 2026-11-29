@@ -47,12 +47,13 @@ describe('the single-app launcher answers its window and page calls', () => {
     assert.deepEqual(menus.pressed('Alt+N'), { menu: 'file', item: 'new' })
   })
 
-  test('the file pickers hand the host the app label and sanitized filters, and pass back the lent files', async () => {
+  test('the file pickers hand the host the window title and sanitized filters, and pass back the lent files', async () => {
     const seen: unknown[] = []
     const book = { name: 'file', label: 'a.epub', writable: false }
     const out = { name: 'file-2', label: 'out.md', writable: true }
     const pages = new PageCalls({
       label: 'Reader',
+      title: () => 'a.epub',
       language: () => 'en',
       openFiles: async (title, multiple, filters) => {
         seen.push({ title, multiple, filters })
@@ -73,8 +74,8 @@ describe('the single-app launcher answers its window and page calls', () => {
     assert.deepEqual(await pages.call('save', [{ name: 'notes.md' }]), out)
     assert.deepEqual(await pages.call('folder', [{ title: 'Reader: Pick', writable: true }]), { name: 'work', label: 'Notes' })
     assert.deepEqual(seen, [
-      { title: 'Reader: Open', multiple: true, filters: [{ name: 'Books', globs: ['*.epub'], mimes: [] }] },
-      { title: 'Reader: Save', name: 'notes.md', filters: [] },
+      { title: 'a.epub: Open', multiple: true, filters: [{ name: 'Books', globs: ['*.epub'], mimes: [] }] },
+      { title: 'a.epub: Save', name: 'notes.md', filters: [] },
       { title: 'Reader: Pick', writable: true },
     ])
   })

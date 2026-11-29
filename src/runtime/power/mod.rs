@@ -142,7 +142,7 @@ impl Power {
             PowerCall::State => return self.snapshot(),
             PowerCall::SetProfile { profile } => {
                 let bus = self.system()?;
-                let known = bus::profiles(&bus).ok_or("power-profiles-daemon is not running")?;
+                let known = bus::profiles(&bus).ok_or_else(|| json!({ "code": "unsupported", "message": bus::NO_PROFILES }).to_string())?;
                 if !known.list.contains(&profile) {
                     return Err(format!("acde.power.setProfile: no profile {profile} (there are {})", known.list.join(", ")));
                 }

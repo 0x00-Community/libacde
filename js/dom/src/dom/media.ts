@@ -5,7 +5,7 @@ import { fetch } from '../core/net'
 import { mocked } from '../core/observe'
 import { audioNative, mediaEvents } from '../audio/index'
 import { NodeType, type AudioNative } from '../native'
-import { MediaStream, trackSource, watchTrack, type MediaStreamTrack } from '../media/stream'
+import { MediaStream, trackFeeds, trackSource, watchTrack, type MediaStreamTrack } from '../media/stream'
 import { ATTRIBUTE_CHANGED, parsedHooks, setAttribute, type Element } from './element'
 import { clonedHooks, type Node } from './node'
 import { frames, loads, resolveUrl } from './env'
@@ -356,6 +356,8 @@ export class HTMLMediaElement extends HTMLElement {
     this.#audioEnabled = audio?.enabled ?? true
     if (video && !video.enabled) native.streamEnabled(media, false)
     for (const track of [video, audio]) if (track) this.#unwatch.push(watchTrack(track, (t) => this.#trackChanged(t)))
+    const feeding = video && trackFeeds.element(video)
+    if (feeding) this.#unwatch.push(feeding)
     return info
   }
 

@@ -2,7 +2,7 @@ import type { NativeWindow } from '@acde/api'
 import type { AppManifest, Capabilities, ShellModule } from '@acde/api/manifest'
 import type { CapabilitySnapshot } from './broker/access/capabilities'
 import type { Approval } from './broker/access/approval/permissions'
-import type { DevRoute } from './devroutes'
+import type { DevRoute } from './dev/routes'
 import type { Languages } from './language'
 
 export type { AppManifest, Capabilities }

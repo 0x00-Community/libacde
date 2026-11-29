@@ -2,10 +2,11 @@ import type { InspectAction, InspectArg, InspectMatch, InspectNode, InspectWindo
 import { Outline, type Line } from './outline'
 import { looked, type ActResult, type InspectStep, type Query, type QueryOptions, type Snapshot, type SnapshotOptions } from './answers'
 import { chordCodes, keyCode } from '../../../page/src/keys'
-import type { PageNode, PagePoint, PageQuery, PageTree } from '../../../page/src/pageinspect'
+import type { PageNode, PagePoint, PageQuery, PageTree } from '../../../page/src/dev/inspect'
 import type { Rpc } from '../../../page/src/rpc'
 import { Placing } from './inspect/place'
 import { Hit, type HitAnswer } from './inspect/hit'
+import { playEvent } from './inspect/events'
 import { header, menubar, outline } from './inspect/text'
 import {
   MODIFIERS,
@@ -16,7 +17,6 @@ import {
   type MenuGeometry,
   type NativeNode,
   type PlayEvent,
-  type PlayPen,
   type Point,
   type ShellWindow,
   type Tree,
@@ -33,7 +33,8 @@ export class Inspect {
   static readonly OPEN_MS = 5000
   static readonly FIND_LIMIT = 3000
   static readonly DRAG_STEPS = 10
-  static readonly INPUT_WAIT_MS = 10_000
+  static readonly GLIDE_STEPS = 8
+  static readonly GLIDE_MS = 16
   static readonly GENERIC = new Set([
     ...['generic', 'filler', 'panel', 'section', 'unknown', 'redundant-object', 'split-pane', 'layered-pane'],
     ...['scroll-pane', 'viewport', 'internal-frame', 'root-pane', 'glass-pane', 'option-pane', 'window'],
@@ -45,6 +46,7 @@ export class Inspect {
   readonly #native = new Map<number, Aliases>()
   readonly #seen = new Map<string, Line[]>()
   #headers = ''
+  #at: { x: number; y: number } | null = null
   #next = 1
 
   constructor(host: InspectHost) {
@@ -129,6 +131,8 @@ export class Inspect {
     const lines = outline(windows, headers, bodies, same === true)
     const hint = options.offscreen ? '' : '; elements outside the visible area are left out: scroll, add offscreen, or try another window'
     if (find && !Object.keys(trees).length) lines.push(`(no element contains ${JSON.stringify(options.find!.trim())}${hint})`)
+    const unsearched = find ? targets.filter((w) => w.kind !== 'native' && this.#elsewhere(w)).map((w) => w.ref) : []
+    if (unsearched.length) lines.push(`(not searched, their pages run in other processes: ${unsearched.join(', ')}; find in each with window set)`)
     return { text: lines.join('\n'), windows, trees }
   }
 
@@ -316,7 +320,8 @@ export class Inspect {
 
   async #webAct(window: InspectWindow, node: number, action: InspectAction, arg: InspectArg): Promise<ActResult> {
     const rpc = this.#host.web(window.id)
-    if (!rpc) return { ok: false, text: `the page of ${window.ref} is not running` }
+    if (!rpc) return { ok: false, text: this.#absent(window) }
+    if (Inspect.KEYBOARD.has(action) || action === 'select') await this.#reach(window, await this.#measure(window, rpc, node))
     switch (action) {
       case 'type':
       case 'settext': {
@@ -362,6 +367,8 @@ export class Inspect {
       const [x, y, w, h] = entry.rect
       return [window.rect[0] + x + w / 2, window.rect[1] + y + h / 2]
     }
+    const spot = at()
+    if (spot) await this.#reach(window, { x: spot[0] - window.rect[0], y: spot[1] - window.rect[1] })
     switch (action) {
       case 'click':
         if (access && (await access.act(entry.key, 'click').catch(() => false))) return { ok: true, text: `clicked ${window.ref}.${node}` }
@@ -403,7 +410,7 @@ export class Inspect {
     if (!pressed) return { ok: false, text: `unsupported action ${action}` }
     const down = held.map((key): PlayEvent => ({ type: 'keydown', ...key }))
     const up = held.toReversed().map((key): PlayEvent => ({ type: 'keyup', ...key }))
-    await this.#host.shell.play([{ type: 'move', x, y }, ...down, ...pressed.events, ...up])
+    await this.#host.shell.play([...this.#glide(x, y), ...down, ...pressed.events, ...up])
     const at = `${Math.round(x)},${Math.round(y)}`
     return { ok: true, text: `${pressed.done} ${at}${held.length ? ` (holding ${String(arg)})` : ''}` }
   }
@@ -452,8 +459,10 @@ export class Inspect {
     if ('error' in target) return { ok: false, text: `cannot drop: ${target.error}` }
     const path = Array.from({ length: Inspect.DRAG_STEPS }, (_, i) => (i + 1) / Inspect.DRAG_STEPS)
       .map((t): InspectInput => ({ type: 'move', x: x + (target.x - x) * t, y: y + (target.y - y) * t }))
-    const events: InspectInput[] = [{ type: 'move', x, y }, { type: 'down', x, y }, ...path, { type: 'up', x: target.x, y: target.y }]
-    await this.#play(events, null, (e) => ({ x: e.x, y: e.y }))
+    const events: InspectInput[] = [{ type: 'down', x, y }, ...path, { type: 'up', x: target.x, y: target.y }]
+    const glide = this.#glide(x, y)
+    await this.#host.shell.play([...glide, ...events.map((e) => playEvent(e, (p) => ({ x: p.x, y: p.y })))])
+    this.#at = { x: target.x, y: target.y }
     return { ok: true, text: `dragged from ${Math.round(x)},${Math.round(y)} to ${to} (${Math.round(target.x)},${Math.round(target.y)})` }
   }
 
@@ -469,9 +478,24 @@ export class Inspect {
       return this.#uncovered(window, wx + rect[0] + rect[2] / 2, wy + rect[1] + rect[3] / 2)
     }
     const rpc = this.#host.web(window.id)
-    if (!rpc) return { error: `the page of ${window.ref} is not running` }
+    if (!rpc) return { error: this.#absent(window) }
     const point = await this.#measure(window, rpc, parsed.node)
     return 'error' in point ? point : this.#uncovered(window, wx + point.x, wy + point.y)
+  }
+
+  #glide(x: number, y: number): PlayEvent[] {
+    const from = this.#at
+    this.#at = { x, y }
+    if (!from || (from.x === x && from.y === y)) return [{ type: 'move', x, y }]
+    return Array.from({ length: Inspect.GLIDE_STEPS }, (_, i) => (i + 1) / Inspect.GLIDE_STEPS).flatMap((t): PlayEvent[] => [
+      { type: 'move', x: from.x + (x - from.x) * t, y: from.y + (y - from.y) * t },
+      ...(t < 1 ? [{ type: 'wait', ms: Inspect.GLIDE_MS } as PlayEvent] : []),
+    ])
+  }
+
+  async #reach(window: InspectWindow, point: PagePoint): Promise<void> {
+    if ('error' in point || window.hidden) return
+    await this.#host.shell.play(this.#glide(window.rect[0] + point.x, window.rect[1] + point.y))
   }
 
   async #measure(window: InspectWindow, rpc: Rpc, node: number): Promise<PagePoint> {
@@ -537,7 +561,7 @@ export class Inspect {
     const window = this.windows().find((w) => w.id === id)
     if (!window) return { ok: false, text: `window ${id} is gone` }
     const rpc = this.#host.web(window.id)
-    if (!rpc) return { ok: false, text: `the page of ${window.ref} is not running` }
+    if (!rpc) return { ok: false, text: this.#absent(window) }
     if (!Array.isArray(events) || !events.length) return { ok: false, text: 'input needs a list of events' }
     const [ox, oy] = (await rpc.call('inspect', 'offset', [])) as [number, number]
     const at = (e: { x: number; y: number }) => {
@@ -558,7 +582,7 @@ export class Inspect {
     }
     for (const event of events) {
       if (event?.type !== 'text') {
-        run.push(Inspect.#playEvent(event, at))
+        run.push(playEvent(event, at))
         continue
       }
       await flush()
@@ -566,60 +590,6 @@ export class Inspect {
       await rpc.call('inspect', 'text', [String(event.text ?? '')])
     }
     await flush()
-  }
-
-  static #playEvent(event: InspectInput, at: (e: { x: number; y: number }) => { x: number; y: number }): PlayEvent {
-    switch (event?.type) {
-      case 'move':
-        return { type: 'move', ...at(event), ...Inspect.#pen(event.pen) }
-      case 'down':
-      case 'up':
-        return { type: event.type, ...at(event), button: Inspect.#button(event.button), ...Inspect.#pen(event.pen) }
-      case 'wheel':
-        return { type: 'wheel', ...at(event), dx: Number(event.dx) || 0, dy: Number(event.dy) || 0 }
-      case 'keydown':
-      case 'keyup': {
-        const key = String(event.key ?? '')
-        const code = keyCode(key)
-        if (code === null) throw new Error(`input: unknown key ${JSON.stringify(event.key)}`)
-        return { type: event.type, key, code }
-      }
-      case 'wait':
-        return { type: 'wait', ms: Inspect.#wait(event.ms) }
-    }
-    const type = JSON.stringify((event as { type?: unknown })?.type)
-    throw new Error(`input: an event's type is move, down, up, wheel, keydown, keyup, text or wait, not ${type}`)
-  }
-
-  static #pen(given: Partial<PlayPen> | undefined): { pen?: PlayPen } {
-    if (given === undefined) return {}
-    if (given === null || typeof given !== 'object') throw new Error('input: pen is an object ({pressure, tiltX, tiltY, twist, tangentialPressure, eraser})')
-    const number = (name: keyof PlayPen, low: number, high: number) => {
-      const value = given[name] ?? 0
-      if (typeof value !== 'number' || !(value >= low && value <= high)) throw new Error(`input: pen ${name} is a number from ${low} to ${high}, not ${JSON.stringify(value)}`)
-      return value
-    }
-    const pen = {
-      pressure: number('pressure', 0, 1),
-      tangentialPressure: number('tangentialPressure', -1, 1),
-      tiltX: number('tiltX', -90, 90),
-      tiltY: number('tiltY', -90, 90),
-      twist: number('twist', 0, 359),
-      eraser: given.eraser === true,
-    }
-    return { pen }
-  }
-
-  static #button(name: string | undefined): 'left' | 'right' | 'middle' {
-    const button = name ?? 'left'
-    if (button !== 'left' && button !== 'right' && button !== 'middle') throw new Error(`input: button is left, right or middle, not ${String(name)}`)
-    return button
-  }
-
-  static #wait(given: unknown): number {
-    const ms = Number(given)
-    if (!(ms >= 0 && ms <= Inspect.INPUT_WAIT_MS)) throw new Error(`input: wait takes ms from 0 to ${Inspect.INPUT_WAIT_MS}, not ${JSON.stringify(given)}`)
-    return ms
   }
 
   hit(x: number, y: number): Promise<HitAnswer> {
@@ -637,7 +607,7 @@ export class Inspect {
     if (!window) throw Object.assign(new Error(wanted ? `no window ${wanted}` : 'no window'), { status: 404 })
     if (window.kind === 'native') throw Object.assign(new Error(`${window.ref} is a native window; CSS selectors work only in pages`), { status: 400 })
     const rpc = this.#host.web(window.id)
-    if (!rpc) throw Object.assign(new Error(`the page of ${window.ref} is not running`), { status: 409 })
+    if (!rpc) throw Object.assign(new Error(this.#absent(window)), { status: 409 })
     const limit = Math.max(1, Math.min(Number(options.limit) || Inspect.LIMIT, Inspect.FIND_LIMIT))
     const attributes = Array.isArray(options.attributes) ? options.attributes.filter((a): a is string => typeof a === 'string' && !!a).slice(0, 20) : []
     const found = (await rpc.call('inspect', 'query', [selector, parsed?.node ?? -1, limit, attributes])) as PageQuery
@@ -652,7 +622,7 @@ export class Inspect {
     if (window.hidden) return { nodes: [], notes: ['(minimized; act restore on it to see its elements)'] }
     if (window.kind === 'native') return this.#nativeTree(window, limit)
     const rpc = this.#host.web(window.id)
-    if (!rpc) return { nodes: [], notes: ['(the page is not running)'] }
+    if (!rpc) return { nodes: [], notes: [`(${this.#absent(window)})`] }
     const tree = (await rpc.call('inspect', 'tree', [node ?? -1, limit, offscreen, invisible])) as PageTree
     const convert = (n: PageNode): InspectNode => Inspect.#node(window, n.id, n, n.states, n.rect, (n.children ?? []).map(convert))
     const notes: string[] = []
@@ -660,6 +630,16 @@ export class Inspect {
     if (tree.truncated) notes.push(`(too many elements, listed ${limit}; snapshot a ref to see what is under it)`)
     const menus = node === null ? this.#menus(window) : null
     return { nodes: [...(menus ? [menubar(window, menus)] : []), ...tree.nodes.map(convert)], notes }
+  }
+
+  #elsewhere(window: InspectWindow): boolean {
+    return this.#host.elsewhere?.(window.id) === true
+  }
+
+  #absent(window: InspectWindow): string {
+    return this.#elsewhere(window)
+      ? `the page of ${window.ref} runs in another process: look at ${window.ref} or act on its refs by themselves`
+      : `the page of ${window.ref} is not running`
   }
 
   #menus(window: InspectWindow): MenuGeometry | null {

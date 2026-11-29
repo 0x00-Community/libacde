@@ -43,6 +43,10 @@ dom_table! {
     "document" => fn document(args, dom) { Ok(Id(dom.document())) }
     "parseDocument" => fn parse_document(args, dom) { let html = args.string(0); dom.parse_document(&html) }
     "setBaseUrl" => fn set_base_url(args, dom) { let url = args.string(0); dom.set_base_url(&url) }
+    "setEnvironment" => fn set_environment(args, dom) {
+        let name = args.string(0); let value = args.is_string(1).then(|| args.string(1));
+        dom.set_environment(&name, value.as_deref())
+    }
     "parseXmlDocument" => fn parse_xml_document(args, dom) {
         let text = args.string(0); let content_type = args.string(1);
         dom.parse_xml_document(&text, &content_type)
@@ -265,6 +269,7 @@ dom_table! {
         dom.set_selection(a, ao, b, bo)
     }
     "rect" => fn rect(args, dom) { let id = args.id(0); dom.rect(id).map(|q| Floats(q.to_vec())) }
+    "layoutRect" => fn layout_rect(args, dom) { let id = args.id(0); dom.layout_rect(id).map(|q| Floats(q.to_vec())) }
     "svgBBox" => fn svg_bbox(args, dom) { let id = args.id(0); dom.svg_bbox(id).map(|b| b.map(|b| Floats(b.to_vec()))) }
     "clientRects" => fn client_rects(args, dom) { let id = args.id(0); dom.client_rects(id).map(quads) }
     "metrics" => fn metrics(args, dom) { let id = args.id(0); dom.metrics(id) }
@@ -419,10 +424,6 @@ dom_table! {
     "setPanel" => fn set_panel(args, dom) {
         let (id, x, y, w, h) = (args.id(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));
         dom.set_panel(id, (w > 0.0 && h > 0.0).then_some([x, y, w, h]))
-    }
-    "setImeFloat" => fn set_ime_float(args, dom) {
-        let (id, x, y, w, h) = (args.id(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));
-        dom.set_ime_float(id, (w > 0.0 && h > 0.0).then_some([x, y, w, h]))
     }
     "highlight" => fn highlight(args, dom) {
         let id = args.id(0);

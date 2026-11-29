@@ -390,7 +390,6 @@ pub struct Offscreen {
 impl Offscreen {
     pub fn new(shared: Arc<Shared>) -> Result<Self, String> {
         let vello = Vello::new(&shared.device, &shared.queue)?;
-        super::pipelines::save(&shared.device);
         let overrides = shared.images.clone().into();
         Ok(Self { shared, vello, overrides, blur: None, filters: HashMap::new() })
     }

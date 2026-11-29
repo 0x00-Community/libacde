@@ -40,6 +40,7 @@ Besides windows and panels, a desktop handles the parts of a session that cut ac
 - `acde:desktops`: `list()` returns the installed desktops and the current one; `choose(id, remember?)` switches.
 - `acde:packages`: `refresh()` rescans installed packages, `install(...)` installs one, `natives()` and `runNative(id)` list and start native programs.
 - `acde:software` (system packages through acdes): list, refresh, install and remove community store packages, and update everything.
+- `acde:ime` (the input method's personal data): `state()`, `list({kind, query?, sort?, cursor?, limit?})`, `remove(ids)`, `clear(kinds?)`, `setLearning(paused)`, `export()` (a `dopame-ime-export` version 1 object the page saves where the user chooses), `importRime({dir?})` (fails with `no_export` when Rime has not synced its user dictionary), `hotwords()`, `setHotwords(list)` (at most 200, each 1 to 32 characters), and `on('changed')`. Only the desktop and system apps that declare `ime` get it.
 
 ## For developers
 

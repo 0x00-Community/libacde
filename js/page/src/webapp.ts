@@ -143,3 +143,24 @@ export class WebAppPage {
     void this.#rpc.call('window', method, args).catch((error: Error) => Log.write(Level.Warn, 'acde_host', `[${this.#name}] window.${method}: ${error.message}`))
   }
 }
+
+export class WindowTitle {
+  readonly #set: (title: string) => void
+  readonly #fallback: string
+  #shown: string | null = null
+  #given = false
+
+  constructor(set: (title: string) => void, fallback: string) {
+    this.#set = set
+    this.#fallback = fallback
+  }
+
+  show(title: string): void {
+    if (title) this.#given = true
+    else if (this.#given) return
+    const text = title || this.#fallback
+    if (text === this.#shown) return
+    this.#shown = text
+    this.#set(text)
+  }
+}

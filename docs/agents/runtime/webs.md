@@ -17,28 +17,43 @@
   窗框的 hint (标题栏移动, 四边 4 px / 四角 10 px 改大小) 优先. 会话里是 acdes 的 `crates/window` `decoration.rs` 在页面 surface 上开的同步 `wl_subsurface`
   (`set_window_geometry(0, -H, W, 整高)`, 自己的画布 plane `usize::MAX`); 宿主窗口里见 `docs/agents/runtime/window-model.md`「宿主窗口」. 三个按钮 (样式见 render 的「窗框」, `ACDE_FRAME_STYLE`: 红绿灯或 Windows 的最小化 / 最大化 / 关闭) 按下和松开在同一个上时发
   `framebutton {key}` (`close` / `minimize` / `fullscreen` / `restore`), acde-host 调 `acde.window` 的 `close()` / `minimize()` / `requestMode`.
-  标题是 `document.title` 或 `acde.window.setTitle` (没有时用 `label`), 经 surface 的 `setTitle`. 高度由桌面经 `setWindowLook({titlebarHeight})` 声明
+  标题是 `document.title` 或 `acde.window.setTitle`, 经 surface 的 `setTitle` (`webapp.ts` 的 `WindowTitle`): 页面从没给过标题时才用 `label`, 之后标题短暂变空也保留上一个. 高度由桌面经 `setWindowLook({titlebarHeight})` 声明
   (见 `docs/agents/runtime/desktop.md`), 启动器从原生 `titlebarHeight()` 取, 没有时用 `frame.ts` 的缺省 `Frame.HEIGHT` (32), 经 `WebInit.titlebar` 和
   `claimSurface(token, {frame})` 交给 surface; 画法在 render 的 `Decoration`. 全屏时窗框照旧在. `acde:inspect` 看不到窗框
   (页面坐标加 `contentOffset`).
+  - **CSS 环境变量**: 浮层窗口 (`frame: 'overlay'`) 收到 `titlebararea` 时, js/dom 的 `WindowControlsOverlay.set` 先经 DomNative `setEnvironment`
+    把 `env(titlebar-area-x / -y / -width / -height)` 设成那块区域 (页面 CSS 像素, 带 `px`), 再发 `geometrychange`, 事件处理里读到的样式已是新值;
+    按钮收起 (四项都没有) 时收回这四个名字, `env()` 用页面写的后备值 (没写后备时整条声明无效), 和浏览器一样. 一路是 render `Dom::set_environment` → blitz
+    `BaseDocument::set_environment` → acss `Engine::set_environment`, 只有用了 `env()` 的元素重算.
+  - **拖动区 (`app-region`)**: render 每次重算样式和排版后 (`Engine::resolved`) 按文档顺序走一遍元素 (`render/geometry.rs` 的 `Geometry::drag_regions`): `app-region: drag` 的元素
+    的边框盒 (页面 CSS 像素, 带变换的取外接矩形) 加进拖动区, `no-drag` 的从已有的矩形里挖掉, 结果最多 256 个矩形; 和上次不同时记下并叫醒页面,
+    页面下一帧经 `takeFrame` 的 `regions` 拿到, 交给 `WindowSelf.dragRegions`. 页面一侧把它和 `setGrabHint` 给的提示并成一张表 (`remote.ts`
+    的 `GrabHints`): 任一边变了就在微任务里先发一条空提示清空, 再发拖动区 (edges 为 0, 即移动窗口), 最后发 `setGrabHint` 的提示 (后发的在重叠处优先,
+    所以页面自己的改大小提示压过拖动区). `setGrabHint` 照旧: 宽或高 ≤ 0 清空页面给的那部分, 其余追加 (最多 256 条). SDK 里 `setGrabHint` 标为过时,
+    新代码用 CSS `app-region`.
 - **钉住的面板** (Dock、菜单栏、弹出层): 桌面页面调 `acde.desktop.pin(element, {margin?})` → `{update(), unpin()}`, 元素成为单独的 `pinned`
-  窗口, 状态和 React 树还在同一个文档里. `pinned.ts` 量元素 (并上 render 报的绘制范围 `panelmove`, 页面坐标由 render 用画那一帧的面板矩形算 (`Panel.reach`); 绘制范围记在当时的视口坐标里, 视口宽高或 `devicePixelRatio` 变了就丢掉重量, 并完截到视口以内是裁边不是平移), 要令牌 (`Shell.grant({mode: 'pinned', rect})`),
+  窗口, 状态和 React 树还在同一个文档里. `pinned.ts` 量元素的布局框 (DomNative `layoutRect`: 不带任何 transform 的边框盒, 所以元素上缩放、平移的动画只在表面里面画, 动画期间表面的尺寸和位置不动; 按 `getBoundingClientRect` 量时表面每帧跟着变形后的外框改尺寸, 合成器又晚一帧换上, 收起、长出时会抖、会跳) (并上 render 报的绘制范围 `panelmove`, 页面坐标由 render 用画那一帧的面板矩形算 (`Panel.reach`); 绘制范围记在当时的视口坐标里, 视口宽高或 `devicePixelRatio` 变了就丢掉重量, 并完截到视口以内是裁边不是平移), 要令牌 (`Shell.grant({mode: 'pinned', rect})`),
   再开一个 toplevel (acdes 的 `crates/window` `panel.rs`; 宿主窗口里是 owner 为桌面的表项), `Dom::set_panel` 让 render 单独画它 (`Frame.panels`). 输入区域只是
-  元素的盒子 (`pointer-events: none` / 不可见时为空), 指针送回同一个文档; 主窗口或任一面板有焦点就算 `activate`. 元素变了 (ResizeObserver +
-  MutationObserver, 700 ms 后补量; 元素上的 `animationend` / `transitionend` 也补量, 淡入时量到的不透明度 0 不会让输入区域一直空着) 重新量, 量不到时 `hide`.
+  元素的盒子, 照命中测试的规则只在 `pointer-events: none` 或 `visibility: hidden` 时为空 (`opacity: 0` 照样收输入, 淡入的菜单一开出就能点),
+  指针送回同一个文档; 主窗口或任一面板有焦点就算 `activate`. 重新量 (量不到时 `hide`) 只有两条路: 元素自己的尺寸变了 (ResizeObserver, 当时就量;
+  字体、图片这类不经 DOM 改动的排版变化靠它), 以及只要有面板钉着, 整个文档的 DOM 改动 (MutationObserver, subtree) 和任何动画、过渡事件
+  (在 document 上捕获, 祖先上的过渡结束也收得到) 让所有面板在下一帧重量 (按帧合并的 `#schedule`), 变了才发 `placePanel`; 最后一个面板取消钉住时停止监看.
+  量的是不带 transform 的布局框, 所以 Web Animations (`element.animate`, 不发 DOM 事件) 只动 transform、opacity 时不用重量.
   要令牌之前就 `set_panel`, 元素从此不画在主窗口里: 面板生效前它哪儿都不显示, 不会出现“看得见、点击却落到下面窗口”的一段
   (桌面页的主窗口在 background 层, 应用窗口盖在它上面); 令牌要不到时取消 `set_panel`, 元素回到主窗口. backdrop-filter 转成 `set_backdrop`.
   `pin(element, {keyboard})`: `'on-demand'` (默认, 点到面板时才给键盘) 或 `'exclusive'` (面板开着时独占键盘, 菜单这类用键盘打开、要立刻接按键的);
   别的值在页面里抛 TypeError. 它经 surface 的 `openPanel(…, exclusive, userOnly, popup, parent)` 进 `SurfaceCommand::OpenPanel { exclusive, user_only, popup, parent }` (弹出窗口见 `docs/agents/runtime/desktop.md`) (C 接口是
   `OPEN_PANEL` 的 `flag` 和 `number`), 由前端决定怎么做 (acdes 的 layer 面: Exclusive / OnDemand; `user_only` 的面板报给会话管家, 见 `docs/agents/runtime/desktop.md`「面板与占边」).
   `pin(element, {reserve: {edge, thickness?}})` 让面板在输出的一条边上占一条 (像 layer-shell 的 exclusive zone; 不给 thickness 时是从那条边到面板远端的距离,
-  跟着量的结果变), 经 surface 的 `reservePanel(id, edge, thickness)` 交给运行时. 宿主窗口 (`State::work_area`) 用输出减去显示着的面板占的边得到工作区,
+  跟着量的结果变), 经 surface 的 `reservePanel(id, edge, thickness)` 交给运行时. 占边的面板沿那条边的矩形补成关于视口中线对称 (`#measure`: 窄的一侧补到和另一侧一样宽,
+  输入区域仍是元素的盒子): acdes 的 layer 面只锚在那条边上、由合成器沿边居中 (矩形从 0 起时当成占满整条边), 绘制范围只往一侧多出去时不补,
+  元素在屏幕上就整个偏到另一侧. `reserve(r)` 改了边就按新的边重量一次. 宿主窗口 (`State::work_area`) 用输出减去显示着的面板占的边得到工作区,
   面板隐藏、挪动、改尺寸、取消钉住或输出变了时重算 (`refill`): `filled` 的窗口跟着改 rect, 全屏不管工作区; 工作区变了给 Broker 发
   `workarea {x, y, width, height}`, 启动器把它放进发给每个 web 的 `screen` 消息和 `WebInit.screen.workArea`
   (`acde:window.output.workArea`). 不写 reserve 的面板什么都不占. 钉住后用句柄的 `reserve({edge, thickness?} | null)` 就地换占的边或厚度 (不用 unpin 再钉,
   工作区只变一次, 中间没有整个输出的一步; `null` 不再占, 不认识的边或负的厚度抛 TypeError). 一个宿主窗口就是一个输出. 会话里 acdes 的 `crates/window` 把面板做成 wlr-layer-shell 的面, `reservePanel` 设它的独占区, 工作区由 acompositor 算 (输出减去各面的独占区),
   变了经 `acompositor_desktop_v1.work_area` 报给桌面进程, 铺满的窗口由 acompositor 跟着改 rect (acdes 的 `docs/agents/acompositor/desktop.md`「面板」). 元素要是 stacking context, 不带祖先的裁剪和透明度.
-  `acde.desktop.requestGrab(kind)` / `releaseGrab(kind)` (`'pointer'` | `'keyboard'`, 别的值抛 TypeError; 只有桌面页面有, 用户定) 和应用窗口的
+  `acde.desktop.requestGrab(kind)` / `releaseGrab(kind)` (`'pointer'` | `'keyboard'`, 别的值抛 TypeError; 只有桌面页面有) 和应用窗口的
   `acde.window.requestGrab` / `releaseGrab` 同一条路: 经桌面页面自己的 surface 的 `request_grab`, 由会话 (acdes 转给 acompositor) 决定给不给; Dopame 的确认卡片用它抢键盘.
   `acde.desktop.setDoubleClick('fill' | 'minimize' | 'none')` (SDK `DoubleClickAction`) 声明双击标题栏做什么, 随时可以再设, 下一次双击就按新的;
   不认识的值抛 TypeError. 桌面页面和声明了 `acde:desktop` 的系统应用窗口都有 (经自己的 surface 的 `setDoubleClick`, 整个宿主一份), 服务没有;
@@ -78,10 +93,20 @@
   `ScreenEdge::touched` (离边不到 1 个逻辑像素, 且那一侧外面没有别的输出; 边的变化 `ScreenEdge::changes`). 会话里 acompositor 不报屏幕边 (旧合成器的 `screen_edge` 随 repo-split 删掉, Dopame 没有用它); 宿主窗口 (hostwin `App::moved`) 按宿主内容区算, 指针离开宿主窗口时离开所有边, `output` 是 `host`, 宿主窗口不论是否全屏都发
   (运行时不抓窗口外的输入). 宿主窗口给 Broker 推 `edgeenter` / `edgeleave` (`key` 是边, `title` 是输出), Broker 转给桌面和声明了 `acde:desktop` 的系统应用.
   调试端点 `pointer {x, y}` 把指针移到屏幕坐标 (经 `Shell.inject` 的 `move`, 和真的移动走同一段), 用来模拟指针到边.
+  `acde.desktop.on('gesture', fn)` (SDK `GestureEvent` `{type: 'gesture', action, phase, fingers, dx, dy, scale}`, 只给桌面): 触控板上系统留给桌面的手势,
+  照 macOS 的触控板手势: `action` 是 `desktops` (左右轻扫, 默认四指, 切虚拟桌面)、`fullscreens` (左右轻扫, 默认三指, 在当前桌面的全屏窗口之间切换; 没有全屏窗口时桌面什么也不做)、`overview` (向上, 调度中心)、`app-windows` (向下, App Exposé)、`launcher`
+  (拇指加三指捏合, 启动台)、`show-desktop` (拇指加三指张开)、`notifications` (两指从右边缘向左, 通知中心). 一次手势是一个 `begin`、若干 `update`、一个 `end`
+  (手指离开: 桌面按走了多远决定做完还是退回) 或 `cancel` (又落下手指或锁屏: 退回); `dx` / `dy` 是从开始到现在手指走的逻辑像素 (手指的方向, 不受自然滚动影响),
+  `scale` 是捏合相对开始时张开的倍数 (小于 1 是捏拢), 轻扫恒为 1, 桌面据此让动画跟手. 哪些手势归桌面、几根手指由 `acde:input` 的触控板设置定 (`swipeDesktops`、`swipeFullscreens`、
+  `swipeOverview`、`swipeAppWindows`、`pinchLauncher`、`spreadDesktop`、`swipeNotifications`), 没归桌面的手势交给指针下的应用 (`zwp_pointer_gestures_v1`).
+  会话里来自 acompositor 的 `acompositor_desktop_v1.gesture` (版本 21; `fullscreens` 动作从版本 22 起), 由 acdes 的窗口客户端转成 `gesture` 通知; 宿主窗口没有.
+  `acde.desktop.on('windowmenu', fn)` (SDK `WindowMenuEvent` `{type: 'windowmenu', window, x, y}`, 只给桌面): 用户在某扇窗的标题栏或页面拖动区上按了右键 (原生程序的标题栏右键同样算),
+  桌面在 `x`、`y` 弹它的窗口菜单; `window` 是窗口表的窗口号, `x`、`y` 是全局逻辑坐标, 与窗口表的 `rect` 同一坐标系. 会话里来自 acompositor `acompositor_window_v1.window_menu`
+  (桌面协议版本 23, 窗口对象版本 11; 客户端发 `xdg_toplevel.show_window_menu` 时), 由 acdes 的窗口客户端转成 `windowmenu` 通知; 宿主窗口没有.
 - **帧**: `requestFrame` 之后, 上一帧交出去就给下一帧, 两帧之间至少隔最快输出刷新周期的 0.9 倍; 页面没出新帧时退回 wl_surface 的
   frame 回调. `ACDE_WEB_FPS` 指定帧率. 节奏由 `model::Pacer` 管: 默认按定时器 (`wait` / `tick`); 前端有显示器 vsync 时
   `set_synced(true)`, 由 `vsync` 在每个 vsync 出帧 (`wants`: 页面要帧或有动画), 定时器只在停了一阵后的第一帧和 vsync 4 个周期没来时出帧;
-  设了 `ACDE_WEB_FPS` 时不跟 vsync. 现在只有 acdev 的宿主窗口 (macOS, `CVDisplayLink`) 用 vsync, 见 acdev `docs/agents/hostwin.md`「出帧节奏」.
+  设了 `ACDE_WEB_FPS` 时不跟 vsync. 现在只有 acdev 的宿主窗口 (macOS, `CVDisplayLink`) 用 vsync, 见 acdev-next `docs/agents/hostwin.md`「出帧节奏」.
 - **通信**: acde-host `remote.ts` 的 `RemoteBridge` 按 Broker 给的能力建代理 (注入的能力直接用 natives), `define` 登记成内置模块
   `acde:<名字>` (`modules.rs` 用 V8 合成模块, 导出 `{<名字>, default}`). 事件不派到 `window` 上: 页面用模块上的 `on(类型, fn)` 订阅 (返回退订
   函数, 不认识的类型抛 TypeError, 文字是 `acde:<模块> has no <类型> event (<有的类型>)`; `acde:window` 也一样, `WindowSelf` 里的事件名表按 SDK `WindowEventName`
@@ -125,7 +150,7 @@
   - **按调用者层级注入** (外壳模块名单是清单规则 `@acde/api/manifest` 的 `SHELL_MODULES`; 会话里按管家 welcome 的 `tier` 给, 宿主窗口的单应用会话见 `js/launcher/src/local/session.ts`): 外壳模块 (`SHELL_MODULES`: `windows`、`packages`、`session`、`desktops`、`inspect`、
     `desktop`、`setDefault`) 只给桌面页面、声明了它的桌面服务和声明了它的系统应用 (与某个已安装桌面同包的应用); 应用模块 (`APP_MODULES`: `launch`、
     `apps` 只有 list / open、`open`、`openPath`、`handlers`、`window`, 以及管家自己给每个应用页面的 `icons`、`sounds` (按名查图标和声音, acdes
-    `docs/agents/manager/system.md`「主题」, 2026-11-23 起; 这两个名字也因此不许桌面服务占用, 和管家的保留名单一致)) 给所有应用, 不用声明, 也不用列服务. 声明外壳模块的第三方应用启动时拒绝 (403, `shell_module`).
+    `docs/agents/manager/system.md`「主题」; 这两个名字也因此不许桌面服务占用, 和管家的保留名单一致)) 给所有应用, 不用声明, 也不用列服务. 声明外壳模块的第三方应用启动时拒绝 (403, `shell_module`).
     没给的模块经 `host.refuseModule` 记下原因, import 时报模块名和缺的声明. 哪个模块要哪条声明只在 SDK `Manifest.importRule(name, app, origin)`
     (`{allowed, missing, reason, unverified}`, app 为 null 是桌面; acde-host 的 `Tiers` / `CapabilityCheck` 和 acdev 的检查都用它).
     **服务的命名空间** (不是系统模块的名字): 运行时按服务名授权, 应用列了 `clock` 就拿到这个服务 `api` 的每个键 (`DesktopServices.start` 把每个键记到服务名上,
@@ -143,7 +168,7 @@
     所以页面重载后 `list()` 和事件里的 `key` 都齐. 每个包都按这里注入 (没有 `apiLevel` 的包根本不加载).
     SDK 类型分层: `@acde/api/app` 只声明应用层, `@acde/api/shell` 再加外壳层; 包根声明全部.
 - **原生应用** (`launcher.ts`, 只有桌面和声明了 `packages` 的系统应用能调): `acde.packages.natives()` 列可见的 `.desktop` (`{id, name, comment, icon (绝对路径, 按 hicolor /
-  breeze / Adwaita 找), keywords, wmClass}`, 缓存到 applications 目录的 mtime 变了), `runNative(id)` 用 `gio launch` 起.
+  breeze / Adwaita 找; `Icon=` 写的绝对路径不在图标目录里时是管家读出来的 `data:` 地址, 因为 `/acde-icons` 只放行图标目录), keywords, wmClass}`, 缓存到 applications 目录的 mtime 变了), `runNative(id)` 用 `gio launch` 起.
 - **应用清单** (`acde.apps`, 解析 acde-host `apps.ts`, 校验 acde-api `validate.ts`): `id`、`label`、`icon`、`entry` (默认导出 `WindowApp` 的
   模块, 或 HTML)、`capabilities` (只放系统能力: `SYSTEM_CAPABILITIES` 加外壳模块; 不认识的名字和服务名都是错误)、
   `optional` (capabilities 里可以缺的几项, 每项也要在 capabilities 里)、`services` (用到的桌面服务名, 不能是 `RESERVED_NAMES`)、
@@ -179,7 +204,7 @@
   时经 rpc 问用户, 已经在问的并进同一个提示, 回答之后的状态; 别的直接回当前状态, 不问). 快照在 web 起来时由 Broker 算好放进 `WebInit.tier.capabilities`, 之后 Broker 发 `permit`
   消息更新 (`{capability, approval, status}`): 提示弹出时 (`Approvals.ask` 调 `changed(…, 'asking')`) 变 `asking`, 回答或撤销后变 `available` / `denied`, `get` 和 `list` 都跟着变.
   应用按状态做事: `not-asked` 调 `request`, `asking` 等, `denied` 告诉用户, `available` 直接用.
-- **批准** (`broker/access/approval/permissions.ts` `Approvals`, SDK `APPROVAL_CAPABILITIES`): **仅 `camera`、`microphone`、`idleDetection` 需要用户同意** (`manifest/index.ts`; 用户定, 同浏览器:
+- **批准** (`broker/access/approval/permissions.ts` `Approvals`, SDK `APPROVAL_CAPABILITIES`): **仅 `camera`、`microphone`、`idleDetection` 需要用户同意** (`manifest/index.ts`; 同浏览器:
   摄像头和麦克风第一次 `getUserMedia` 时问, 空闲检测 `IdleDetector.requestPermission()` 时问, `broker/access/approval/permits.ts`), 可撤销; 其余能力 (`launch`、`slots`、`terminal`、`network`、`fs.roots` 点名的公共位置、自己的窗口、能力查询、列出和打开应用、
   按类型打开、桌面服务、`office`) 声明即有, 不问.
   系统应用 (和任一已装桌面同包) 不问. 启动时不问, 必需的和可选的一样 (同浏览器): 第一次 `getUserMedia`、`IdleDetector.requestPermission()` 或 `acde:capabilities` `request(name)` 时问,
@@ -212,15 +237,15 @@
   的常驻通知 (urgency critical, 不过期), 带 `deny` / `allow` 两个动作, 关掉或点了别处回 null, `dismissApproval` 调 `CloseNotification`; 通知服务没有
   `actions` 能力、没有会话总线或 5 s 内不应 (`CALL_TIMEOUT`, 只管方法调用, 不管等用户) 时回 null. headless 没有对话框 (`approve` 回 null); 回 null 的提示照旧等 driver 或 `acdev allow` / `acdev deny`.
   `devReload` 对主窗口用 `Launchable.app` 重新查一遍 (应用没了、级别不对、平台不支持、服务没在跑各报各的话), 查不过时结束会话, 那行错误是
-  `Launchable.ended`: `<运行时> app <id>: <原因>`. **`<运行时> app` 里以前的拒绝会再问一次** (`PermissionsHost.asksAgain`, 单应用模式为真): 记录里是
+  `Launchable.ended`: `<运行时> app <id>: <原因>`. **`<运行时> app` 里之前拒绝过的会再问一次** (`PermissionsHost.asksAgain`, 单应用模式为真): 记录里是
   `denied`、这一次运行还没问过的能力, `permit` 当作 `ask`, 问的时候删掉旧记录并记一行 `was denied … in an earlier run: asking again`; 这一次运行里答了「否」照旧不问第二次.
   单应用模式是开发者点名要跑这个应用, 又没有桌面的权限界面; 不这样的话拒绝一次之后这个应用在 `acdev dev` 里再也问不到, 而 `acdev revoke` 要有会话才能用, 只剩手改 `permissions.json`. 桌面和会话里记下的拒绝照旧有效.
-  `icon` 是 freedesktop 图标名 (Icon Naming Specification, 和 `.desktop` 的 `Icon=` 同一语义, 如 `accessories-calculator`; 2026-11-22 起, 由当前图标主题画), 或 assets 下以
+  `icon` 是 freedesktop 图标名 (Icon Naming Specification, 和 `.desktop` 的 `Icon=` 同一语义, 如 `accessories-calculator`; 由当前图标主题画), 或 assets 下以
   `.svg` / `.png` 结尾的同源 URL; 运行时原样交给桌面 (`acde.apps.list()`、`windowopen` 的 `icon`).
-  过渡 (只留一个版本): 原来 Dopame 自己的 29 个名字 (`files`、`calc` …) 照收, 清单校验给一条弃用警告并说出对应的标准名; 对照表只有一份,
+  过渡 (只留一个版本): 旧的 Dopame 自己的 29 个名字 (`files`、`calc` …) 照收, 清单校验给一条弃用警告并说出对应的标准名; 对照表只有一份,
   `acde-api/legacy-icons.json` (随 SDK 发布), TS 的 `LEGACY_ICONS` / `Manifest.icon(name)` (`@acde/api/manifest`) 和 Rust 的 `acde::icons::standard`
   都读它, 管家 (acdes) 交给桌面前用 `acde::icons::standard` 换成标准名, 所以桌面只认标准名. 名字的字符集按图标规范: 小写字母、数字, 用 `-` `.` `_` 分段.
-  对照的取法 (2026-11-23 改): 旧的是应用名, 就对到图标命名规范 (Icon Naming Specification 第 4 节) 里应用 (表 4)、类别 (表 5) 或设备 (表 6) 的名字, 不对到文件类型图标 (`*-x-generic`); 规范没有音乐、视频、照片应用的专名, 而 `paint` 已占了 `applications-graphics`, 为让每个旧名各得一个不同的标准名 (桌面主题按标准名画应用插画), `music` 取类别 `applications-multimedia`, `video`、`photo` 取设备 `camera-video`、`camera-photo`.
+  对照的取法: 旧的是应用名, 就对到图标命名规范 (Icon Naming Specification 第 4 节) 里应用 (表 4)、类别 (表 5) 或设备 (表 6) 的名字, 不对到文件类型图标 (`*-x-generic`); 规范没有音乐、视频、照片应用的专名, 而 `paint` 已占了 `applications-graphics`, 为让每个旧名各得一个不同的标准名 (桌面主题按标准名画应用插画), `music` 取类别 `applications-multimedia`, `video`、`photo` 取设备 `camera-video`、`camera-photo`.
 - **沙箱**: 每个 web 是独立的 isolate, 页面和 acde-host 的 web.js 在同一个 realm. ⚠ 这不是安全边界: 页面碰得到宿主给 web 的原生接口
   (`sys`: 环境变量、读写文件、spawn), 能 import `file:` 模块; 系统调用级的沙箱 (Landlock / seccomp) 还没加.
 - **内存和生命周期**: 堆超了只停这个 web (窗口的发 `windowcrash {reason: 'memory'}`, 桌面的重起). 关闭先问 `beforeclose` (3 秒不答就关),

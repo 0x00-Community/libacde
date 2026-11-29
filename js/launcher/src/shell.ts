@@ -10,6 +10,7 @@ export interface Grant {
 
 export interface GrantOptions {
   readonly desktop?: boolean
+  readonly background?: boolean
   readonly window?: number
   readonly mode?: 'fullscreen' | 'free' | 'pinned'
   readonly size?: readonly number[]
@@ -53,4 +54,5 @@ export interface LauncherShell extends DevShell, Omit<InspectShell, 'focus' | 's
   moveToDesk?(window: number, desk: number): unknown
   setWallpaper?(color: string, image?: string | null): unknown
   openDefault?(target: string): Promise<void>
+  outputs?(): readonly string[]
 }

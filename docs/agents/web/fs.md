@@ -1,6 +1,6 @@
 # 文件 (`acde:fs`)
 
-页面的 `acde:fs` 是 src/host `fs.rs` 绑的 `natives.fs`, 实现在 runtime `fs/` (`Workspace` → `WorkspaceFs`), 类型 acde-api `AcdeFs`.
+页面的 `acde:fs` 是 src/host `capabilities/fs.rs` 绑的 `natives.fs`, 实现在 runtime `fs/` (`Workspace` → `WorkspaceFs`), 类型 acde-api `AcdeFs`.
 第一个参数是 root (`roots()` 里某项的 `id`; 下面按路径的根 `id` 就是 `path`), 第二个是相对路径: 绝对路径、`..` 出 root、经符号链接出 root 都拒绝 (见下「在 root 之下打开」),
 root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOWNLOAD_DIR` 或 `~/Downloads`, 存在时)、`~/agentos-work` (存在时), 按路径的根
 不含借出的文件夹. 根列表每个 web 缓存 (runtime `fs/access/cache.rs` `RootCache`, 存在 `Workspace` 上): `roots()` 每次重建并刷新缓存; 别的调用用缓存,
@@ -21,7 +21,7 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
 宿主窗口里直接去掉, 不是借出的名字回 400 `EINVAL`). libacde 不再记任何按路径的授权 (原 `fs/access/grants.rs` 与 `permissions.json` 里的文件夹已删), 记住选过的文件夹由管家负责. Broker 交给 web 的授权是
 `fs: {places, paths}` (src/host `web.rs` → `Workspace::files`). 下面按路径的根只给桌面页面.
 
-**临时借出的根** (daily-desktop 12, 用户定方案 A, 名字 `lent`; 传目录描述符, 路径不出管家): 管家可给应用的某一次拉起借出文件夹.
+**临时借出的根** (名字 `lent`; 传目录描述符, 路径不出管家): 管家可给应用的某一次拉起借出文件夹.
 - 借出条目: `{name, label, kind: 'directory' | 'file', writable, fd}`, `fd` 是同一帧 `fds` 里的下标.
   描述符由管家打开 (文件夹 `O_PATH | O_DIRECTORY | O_CLOEXEC`), 经管家通道 `SCM_RIGHTS` 附在帧上.
 - JS 见不到描述符号: 应用进程里的管家客户端 (acdes `crates/manager/src/client.rs`) 收到帧上的描述符, 交给 `acde::runtime::hand_fds`
@@ -112,7 +112,7 @@ Windows 的 `XDG_DESKTOP_DIR` 和 `XDG_DOWNLOAD_DIR` 支持盘符绝对路径及
 `$HOME` 可用两种分隔符展开. 设备路径、逐字路径、IPC 共享、相对路径和指向用户主目录的覆盖项使用默认目录 `%USERPROFILE%\<名>`.
 没设 (或为空) 时按路径的根和第 1 级公共位置一样用系统已知文件夹 (`known_folder`), 桌面挪进 OneDrive 时不再新建 `%USERPROFILE%\Desktop`.
 
-**看着文件夹** (`watch(root, path, handler)`, 2026-11-24 dopame 要的: 桌面文件夹和 Finder 不再每 15 秒重列): 回 `Promise<() => boolean>` (取消函数, 第二次调回 false),
+**看着文件夹** (`watch(root, path, handler)`, 桌面文件夹和 Finder 靠它代替定时重列): 回 `Promise<() => boolean>` (取消函数, 第二次调回 false),
 handler 收 SDK `FsWatchEvent {root, path, changes}`, 每项 `FsChange {type, path, from?, kind}`, `path` / `from` 是相对 root 的路径. `type` 借 WICG `FileSystemObserver`
 记录的名字: `appeared` / `disappeared` / `modified` / `moved` (同一批里配上对的改名, `from` 是旧路径) / `unknown` (内核的事件队列溢出, 要重列); 看着的文件夹自己被删或挪走时
 发一项 `disappeared`, `path` 就是它. 只看这一层 (不递归). 不用标准的 `FileSystemObserver`: 它看的是 `FileSystemHandle`, `acde:fs` 的根和路径不是句柄, 它也还只是 WICG 的草案.
@@ -178,7 +178,7 @@ handler 收 SDK `FsWatchEvent {root, path, changes}`, 每项 `FsChange {type, pa
 (同步取文字, `inline` 只认内存里的 `Blob`; 取不到时按取不到报, 不是 `NotReadableError`).
 `createWritable()` 开一个写入 (`keepExistingData` 先把原内容复制进去), `write` 按位置写进同一文件夹的临时文件 (`.<名字>.<uuid>.acde-part`,
 每块最多 16 MiB, 大的数据和按需读的 `Blob` 分块写), `seek` 只移位置, `truncate` 截断或补零, `close()` 提交: fsync 后和 `writeFile` 一样原子替换
-(unix 保留权限和属主, Windows 保留属性和创建时间; 原来没有这个文件时不覆盖地改名), `abort()` 删掉临时文件. 写的位置超过当前长度时中间补零, 同
+(unix 保留权限和属主, Windows 保留属性和创建时间; 目标文件不存在时不覆盖地改名), `abort()` 删掉临时文件. 写的位置超过当前长度时中间补零, 同
 `FileSystemWritableFileStream.write({position})`. 文件夹不让建临时文件时是 `EACCES`, 不退回原地写. 同一个流的操作按调用顺序排队, 一次失败后流的操作都 reject.
 
 `acde:fs` 的底层调用 (根和路径的规则同上): `readRange(root, path, offset, length, {ifVersion}?)` → `{data, offset, size, modifiedMs, version}`
@@ -214,13 +214,13 @@ Linux 用 `openat2(RESOLVE_BENEATH)`, 其他平台由 `cap-std` 模拟; root 内
 - 两种都回 `{name, label}` 并给页面发 `fsroots {added}`; 页面的目录 handle 内部键是 `lent:<name>` (子项 `lent:<name>/<相对路径>`), 读写经 `natives.picker`
   到 runtime `fs/picked.rs` `PickedFolders`, 它按名字到这个应用的借出里找根 (`Workspace::lent_root`), 别的应用的借出找不到 (403 `EACCES`).
   新建 `O_EXCL | O_NOFOLLOW`; 整读整写一个文件最多 64 MiB, 更大的见「大文件」.
-`bash scripts/check-directory-picker.sh` 用预设选择结果验收.
+`bash scripts/directory-picker/check.sh` 用预设选择结果验收.
 借出的根同时出现在 `acde:fs` 的 `roots()` 里 (`source: 'lent'`). 默认的只读选择给只读网页句柄和只读的根 (`mode: 'read_only'`, 能列出和读, 写入、新建、mkdir、
 rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的各写入函数和 `copy` 开头的 `FinderRoot::writable`); `mode: 'readwrite'` 的选择提示明确读写授权, 根可写.
 桌面没有应用编号, 选不了文件夹.
 
 **打开和保存文件**: `showOpenFilePicker` / `<input type=file>` / `showSaveFilePicker` (acde-dom `dom/picker.ts`、`dom/forms.ts`) → `env.files.open` /
-`save` → acde-host `pagecalls.ts` 的页面调用 `open` / `save` → 启动器 (`launcher/src/app/page.ts` `PageCalls` 拼标题 `<应用名>: 打开/保存`、
+`save` → acde-host `pagecalls.ts` 的页面调用 `open` / `save` → 启动器 (`launcher/src/app/page.ts` `PageCalls` 拼标题 `<窗口当前标题>: 打开/保存`、
 清理 filter, `main.ts` `#openFiles` / `#saveFile`), filter 是 `{name, globs, mimes}` (页面的 `types` / `accept` 换来的). 选中的文件交出的是
 文件描述符, 页面和 libacde 都拿不到路径; 取消时页面得到 `AbortError` / `cancel`.
 - 会话里调管家 `fs.pick({kind: 'open', title, multiple, filters})` → `{files: Lent[]}` + `fds` (只读描述符), `fs.pick({kind: 'save', title, name, filters})`
@@ -247,9 +247,9 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
 - Windows 的类型过滤 (`dialog.rs` `specs`), 同 Chromium 的 `accept`: 过滤器有 `*.ext` 扩展名时只按扩展名映射成 `SetFileTypes`, 同一过滤器里的 MIME 忽略
   (`types: [{accept: {'image/png': ['.png']}}]` 只显示 .png). 只有没有扩展名的过滤器 (只有 MIME) 退回 All files, 因为 Windows 没有完整的 MIME 到扩展名表;
   一项扩展名换不了 (`*`、`report-*`、含 `;`) 也整体退回 All files, 不藏起页面接受的文件 (宁可多给不能少给, 和 macOS 同一规则).
-- 验收: 无头 `bash scripts/file-chooser/check-file-chooser.sh` 用 `choose` 的预设答复 (`answerOpen` / `answerSave`) 检查打开多选、取消、无答复时失败、
-  保存写入句柄、保存取消. 真对话框: `pwsh -NoProfile -ExecutionPolicy Bypass -File D:\Projects\AgentComputer\libacde\scripts\file-chooser\real-dialog-acceptance.ps1`
+- 验收: 无头 `bash scripts/file-chooser/check.sh` 用 `choose` 的预设答复 (`answerOpen` / `answerSave`) 检查打开多选、取消、无答复时失败、
+  保存写入句柄、保存取消. 真对话框: `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts\file-chooser\real-dialog-acceptance.ps1`
   (有界面的桌面, 会打开真的打开/保存对话框). 它用 dev 管道 (`ACDE_DEV`) 点探针页面的按钮、读结果行, 用 UI Automation 找到宿主窗口拥有的对话框
   (文件名框的值不对外暴露, 所以路径经剪贴板 Ctrl+V 贴进去, 确认 Enter, 取消 Esc; 每次按键前核对前台窗口是对话框, 否则不输入), 检查列表项和保存结果, 截图和
-  `summary.json` 写到 `logs/file-chooser-real.<时间戳>`. 人工探针 (`scripts/file-chooser/manual-file-chooser.ts`) 仍可用, 不带参数时新建
+  `summary.json` 写到 `logs/file-chooser-real.<时间戳>`. 人工探针 (`scripts/file-chooser/manual.ts`) 仍可用, 不带参数时新建
   `logs/manual-file-chooser.<时间戳>`; 它的 `--prepare-only` 只生成环境.

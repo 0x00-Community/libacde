@@ -18,6 +18,11 @@ bindNatives({
   sys: {
     platform: 'darwin', argv: [], pid: 4242, env: () => env, stderr: () => {}, homedir: () => '/home/dev', mkdir: (path: string) => void made.push(path), chmod: () => {},
     realpath: (path: string) => path.replace(/\/link$/, '/real'),
+    stat: (path: string) => {
+      if (path === '/work/desk/dist/wall') return { isFile: false, isDirectory: true, isSymbolicLink: false, size: 0, mtimeMs: 1, mode: 0o755 }
+      if (path === '/work/desk/dist/wall/index.html') return { isFile: true, isDirectory: false, isSymbolicLink: false, size: 1, mtimeMs: 1, mode: 0o644 }
+      return null
+    },
     lendPaths: (app: string, paths: readonly string[]) => paths.map((path) => ({ name: `${app}:${path}`, label: path.split('/').at(-1)!, kind: path.startsWith('/dirs/') ? 'directory' : 'file', writable: true })),
   },
 } as never)
@@ -95,6 +100,7 @@ class FakeShell {
   readonly responses: [number, boolean, string][] = []
   readonly released: number[] = []
   readonly focused: number[] = []
+  readonly granted: GrantOptions[] = []
   #wake: (() => void) | null = null
   #next = 1 << 20
   rows: { id: number; window: number; focus: boolean }[] = []
@@ -106,6 +112,7 @@ class FakeShell {
         this.#wake = callback
       },
       grant: (options: GrantOptions): Grant => {
+        this.granted.push(options)
         const window = options.desktop ? 1 : this.#next++
         this.rows.push({ id: window, window, focus: false })
         return { window, token: BigInt(window) }
@@ -119,6 +126,7 @@ class FakeShell {
       devRespond: (id: number, ok: boolean, payload: string) => void this.responses.push([id, ok, payload]),
       screenshot: () => Promise.resolve({ width: 10, height: 10 }),
       close: () => {},
+      outputs: () => ['host'],
     } as unknown as LauncherShell
   }
 
@@ -197,13 +205,13 @@ class FakeService implements ServiceRunner {
 const shape = (methods: string[]) => ({ methods, values: {}, sync: {}, callable: false })
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-function session() {
+function session(tree: Record<string, string> = TREE, extra: Partial<ConstructorParameters<typeof LocalSession>[0]> = {}) {
   const fake = new FakeShell()
   const published: string[][] = []
   const devtools = { open: () => ({ port: 9222 }), targets: (list: { title: string }[]) => void published.push(list.map((t) => t.title)) }
   const launchers: FakeLauncher[] = []
   const services: FakeService[] = []
-  const registry = () => LocalRegistry.scan(files(TREE), dev(['/work']), 'desk')
+  const registry = () => LocalRegistry.scan(files(tree), dev(['/work']), 'desk')
   const written: Record<string, string> = {}
   const openFiles = {
     readText: (path: string) => written[path] ?? null,
@@ -236,13 +244,14 @@ function session() {
       services.push(service)
       return service
     },
+    ...extra,
   })
   const running = local.run()
   return { fake, launchers, services, local, running, published, handedToSystem }
 }
 
-async function started() {
-  const s = session()
+async function started(tree?: Record<string, string>, extra?: Partial<ConstructorParameters<typeof LocalSession>[0]>) {
+  const s = session(tree, extra)
   for (let i = 0; i < 20 && s.launchers.length === 0; i++) await tick()
   const desktop = s.launchers[0]!
   return { ...s, desktop }
@@ -388,6 +397,51 @@ describe('opening files in the local session (as acdes defaults.rs)', () => {
     await assert.rejects(launchers[2]!.link.call('apps', 'openPath', ['/docs/a.pdf']), { status: 403 } as never)
     await assert.rejects(desktop.link.call('apps', 'openPath', ['relative.md']), { status: 400 } as never)
     await assert.rejects(desktop.link.call('apps', 'openPath', ['/docs/a.md', { app: 'gedit.desktop' }]), { status: 404 } as never)
+    local.end(0)
+  })
+
+  test('a link nobody in the packages opens goes to the system default (http and https only); otherwise 404 no_app; an app that lists the scheme wins', async () => {
+    const web = pkg('web', { apps: [app('web', { schemes: ['https'] })] })
+    const { desktop, launchers, local, handedToSystem, fake } = await started()
+    assert.deepEqual(await desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'https://example.com/a?b=c' }]), { kind: 'native', id: null, window: 0, pid: 0 })
+    await desktop.link.call('apps', 'open', ['appb'])
+    assert.deepEqual(await launchers[1]!.link.call('window', 'openUrl', ['http://example.com/']), { kind: 'native', id: null, window: 0, pid: 0 })
+    await desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'HTTPS://Example.COM' }])
+    assert.deepEqual(handedToSystem, ['https://example.com/a?b=c', 'http://example.com/', 'https://example.com/'])
+    await assert.rejects(desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'mailto:a@b.c' }]), { status: 404, code: 'no_app' } as never)
+    await assert.rejects(desktop.link.call('apps', 'open', ['nobody', { kind: 'open-link', url: 'https://example.com/' }]), { status: 404, message: /no app nobody/ } as never)
+    fake.emit({ type: 'devrequest', key: JSON.stringify({ id: 7, op: 'open', url: 'https://example.com/dev' }) })
+    for (let i = 0; i < 20 && !fake.responses.some((r) => r[0] === 7); i++) await tick()
+    assert.match(fake.responses.find((r) => r[0] === 7)![2], /opened https:\/\/example.com\/dev with the system/)
+    assert.equal(handedToSystem.length, 4)
+    local.end(0)
+
+    const own = await started({ ...TREE, '/work/web/package.json': web })
+    const opened = (await own.desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'https://example.com/' }])) as Record<string, unknown>
+    assert.equal(opened['app'], 'web')
+    assert.deepEqual(own.launchers[1]!.link.welcome.request, { kind: 'open-link', url: 'https://example.com/' })
+    assert.deepEqual(own.handedToSystem, [])
+    own.local.end(0)
+
+    const bare = await started(TREE, { openDefault: undefined })
+    await assert.rejects(bare.desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'https://example.com/' }]), { status: 404, code: 'no_app' } as never)
+    bare.local.end(0)
+  })
+
+  test('a program the system lists for the scheme opens links only for the desktop and system apps; other apps fall back to the system default', async () => {
+    const browser = '[Desktop Entry]\nType=Application\nName=Firefox\nMimeType=text/html;x-scheme-handler/https;\n'
+    const opener = new LocalOpener({
+      readText: (path) => (path === '/apps/firefox.desktop' ? browser : null),
+      readDir: (dir) => (dir === '/apps' ? ['firefox.desktop'] : []),
+      isDirectory: () => false,
+      exists: () => true,
+      writeText: () => undefined,
+    }, { data: [], config: '/cfg', configDirs: [], applications: ['/apps'] })
+    const { desktop, launchers, local, handedToSystem } = await started(TREE, { opener })
+    await assert.rejects(desktop.link.call('apps', 'open', [{ kind: 'open-link', url: 'https://example.com/' }]), { status: 501, message: /open-link with a program/ } as never)
+    await desktop.link.call('apps', 'open', ['appb'])
+    assert.deepEqual(await launchers[1]!.link.call('window', 'openUrl', ['https://example.com/']), { kind: 'native', id: null, window: 0, pid: 0 })
+    assert.deepEqual(handedToSystem, ['https://example.com/'])
     local.end(0)
   })
 
@@ -585,4 +639,139 @@ test('ShellHub: a view owns the windows it was granted until it releases them', 
   assert.equal(hub.owner(window), null)
   fake.emit({ type: 'windowcloserequest', window })
   assert.deepEqual(routed, [['windowcloserequest', true], ['windowcloserequest', false]])
+})
+
+describe('development reloads in the local session', () => {
+  test('a reload of an app takes the manifest as it is now: a capability added while it runs is granted', async () => {
+    const tree: Record<string, string> = { ...TREE }
+    const { desktop, launchers, local } = await started(tree)
+    await desktop.link.call('apps', 'open', ['appa'])
+    const appa = launchers[1]!
+    assert.equal(appa.seat.fresh()!.grants.network, false)
+    tree['/work/appa/package.json'] = pkg('appa', { apps: [app('appa', { capabilities: { network: true, fs: { roots: ['documents'] } } })] })
+    const fresh = appa.seat.fresh()!
+    assert.equal(fresh.grants.network, true)
+    assert.equal(fresh.found.app.capabilities.network, true)
+    assert.deepEqual(fresh.tier?.shell, [])
+    local.end(0)
+  })
+})
+
+describe('the desktop backend in the local session (#59)', () => {
+  const backendDesk = pkg('desk', {
+    desktops: [{
+      id: 'desk', name: 'Desk', entry: 'index.html', backend: { unit: 'acdes-session-agent@', program: { entry: 'dist/backend/main.js', args: ['serve'] } },
+      services: [{ name: 'clock', backend: 'desktop' }, 'notes'],
+    }],
+    services: [{ name: 'clock', module: 'services/clock.js' }, { name: 'notes', module: 'services/notes.js' }],
+  })
+  const tree = { ...TREE, '/work/desk/package.json': backendDesk, '/work/desk/dist/backend/main.js': '' }
+
+  test('a service with a role gets up as it is now, hears it change, and connects; one without a role has no connectBackend', async () => {
+    const lines: ((line: string) => void)[] = []
+    const written: string[] = []
+    const stopped: number[] = []
+    const processes = {
+      spawn: (argv: readonly string[], _env: unknown, _cwd: string, exit: (c: number | null, s: number | null) => void, line: (l: string) => void) => {
+        assert.deepEqual(argv, ['/bin/bun', '/work/desk/dist/backend/main.js', 'serve'])
+        lines.push(line)
+        exits.push(exit)
+        return 77
+      },
+      write: (_pid: number, line: string) => written.push(line) > 0,
+      stop: (pid: number) => {
+        stopped.push(pid)
+        queueMicrotask(() => exits[0]!(0, null))
+      },
+    }
+    const exits: ((c: number | null, s: number | null) => void)[] = []
+    const { services, local, running } = await started(tree, { desktopBackend: { processes, bun: () => '/bin/bun', env: { HOME: '/home/dev', XDG_RUNTIME_DIR: '/run/user/501' } } })
+    const clock = services.find((s) => s.welcome.name === 'clock')!
+    const notes = services.find((s) => s.welcome.name === 'notes')!
+    assert.deepEqual(clock.welcome.backend, { role: 'desktop', up: false })
+    assert.equal(notes.welcome.backend, undefined)
+    assert.equal(notes.link.connectBackend, undefined)
+    await assert.rejects(clock.link.connectBackend!(), { status: 503, code: 'service_not_running' } as never)
+    lines[0]!(JSON.stringify({ type: 'call', id: 1, service: 'backend', method: 'serve', args: [{ roles: ['desktop'] }] }))
+    await tick()
+    assert.deepEqual(clock.take().filter((e) => e.type === 'backend'), [{ type: 'backend', up: true }])
+    assert.deepEqual(notes.take().filter((e) => e.type === 'backend'), [])
+    const link = await clock.link.connectBackend!()
+    const event = JSON.parse(written.at(-1)!) as { event: Record<string, unknown> }
+    assert.deepEqual(event.event, { type: 'connection', role: 'desktop', peer: { kind: 'service', desktop: 'desk', package: 'desk', name: 'clock', pid: 4242 }, conn: 1 })
+    assert.equal(link.role, 'desktop')
+    local.end(0)
+    assert.equal(await running, 0)
+    assert.deepEqual(stopped, [77], 'the session stops the backend when it ends')
+  })
+
+  test('backend.setAppearance (#57) is answered by the session and reaches the desktop and every open app; the choice is kept', async () => {
+    const lines: ((line: string) => void)[] = []
+    const written: string[] = []
+    const processes = {
+      spawn: (_argv: readonly string[], _env: unknown, _cwd: string, _exit: unknown, line: (l: string) => void) => (lines.push(line), 78),
+      write: (_pid: number, line: string) => written.push(line) > 0,
+      stop: () => {},
+    }
+    const kept = { text: null as string | null }
+    const appearanceStore = { read: () => kept.text, write: (text: string) => void (kept.text = text) }
+    const { desktop, launchers, local } = await started(tree, { desktopBackend: { processes, bun: () => '/bin/bun', env: { HOME: '/home/dev', XDG_RUNTIME_DIR: '/run/user/501' } }, appearanceStore })
+    await desktop.link.call('apps', 'open', ['appa'])
+    const heard = async (launcher: FakeLauncher) => {
+      const list: unknown[] = []
+      const portal = await launcher.seat.appearance!.open()
+      portal.watch((change) => list.push(change))
+      return list
+    }
+    const [deskHeard, appHeard] = [await heard(desktop), await heard(launchers[1]!)]
+    const answers = () => written.splice(0).map((l) => JSON.parse(l) as Record<string, unknown>).filter((f) => f['type'] === 'answer')
+    lines[0]!(JSON.stringify({ type: 'call', id: 1, service: 'backend', method: 'serve', args: [{ roles: ['desktop'] }] }))
+    lines[0]!(JSON.stringify({ type: 'call', id: 2, service: 'backend', method: 'setAppearance', args: [{ scheme: 'dark', accent: '#FF6F59', glass: 'medium', reducedTransparency: false }] }))
+    lines[0]!(JSON.stringify({ type: 'call', id: 3, service: 'backend', method: 'setAppearance', args: [{ scheme: 'dusk' }] }))
+    lines[0]!(JSON.stringify({ type: 'call', id: 4, service: 'backend', method: 'setThemes', args: [{ icons: 'Dopame' }] }))
+    lines[0]!(JSON.stringify({ type: 'call', id: 5, service: 'backend', method: 'setLockLook', args: [{ pending: 2 }] }))
+    assert.deepEqual(answers().slice(1).map((a) => [a['id'], (a['error'] as Record<string, unknown> | undefined)?.['status'] ?? a['ok']]), [[2, null], [3, 400], [4, null], [5, null]])
+    assert.deepEqual(deskHeard, [{ dark: true, accent: '#ff6f59', glass: 1 }])
+    assert.deepEqual(appHeard, deskHeard)
+    assert.equal(JSON.parse(kept.text!).scheme, 'dark')
+    local.end(0)
+  })
+
+  test('backend.openWallpaper (#57) seats a page with no capabilities under the desktop; it is shown when ready, pauses and closes', async () => {
+    const lines: ((line: string) => void)[] = []
+    const written: string[] = []
+    const processes = {
+      spawn: (_argv: readonly string[], _env: unknown, _cwd: string, _exit: unknown, line: (l: string) => void) => (lines.push(line), 79),
+      write: (_pid: number, line: string) => written.push(line) > 0,
+      stop: () => {},
+    }
+    const { desktop, launchers, local, fake } = await started(tree, { desktopBackend: { processes, bun: () => '/bin/bun', env: { HOME: '/home/dev', XDG_RUNTIME_DIR: '/run/user/501' } } })
+    const frames = () => written.splice(0).map((l) => JSON.parse(l) as Record<string, unknown>)
+    const say = (id: number, method: string, args: unknown) => lines[0]!(JSON.stringify({ type: 'call', id, service: 'backend', method, args: [args] }))
+    say(1, 'serve', { roles: ['desktop'] })
+    desktop.link.pump()
+    frames()
+    say(2, 'openWallpaper', { output: 'host', dir: '/work/desk/dist/wall', entry: 'index.html', data: { tone: 'me' } })
+    say(3, 'openWallpaper', { output: 'HDMI-A-1', dir: '/work/desk/dist/wall', entry: 'index.html' })
+    assert.deepEqual(frames().map((f) => [f['id'], (f['error'] as Record<string, unknown> | undefined)?.['status'] ?? f['ok']]), [[2, null], [3, 404]])
+    const wall = launchers.at(-1)!
+    const welcome = wall.link.welcome
+    assert.deepEqual([welcome.app!.id, welcome.level, welcome.tier.shell, welcome.port], ['backend:wallpaper-host', 'third-party', [], { data: { tone: 'me' } }])
+    assert.deepEqual(welcome.resources, [{ prefix: '/', dirs: ['/work/desk/dist/wall/'] }])
+    assert.deepEqual([welcome.grants.network, welcome.grants.fs, (welcome.grants as unknown as { display: boolean }).display], [false, null, false])
+    assert.deepEqual(wall.seat.grant!(), { background: true })
+    assert.ok(fake.granted.some((g) => g.background === true), 'the host window puts it under the desktop')
+    assert.deepEqual(desktop.link.pump().filter((e) => e.type === 'windowopen'), [], 'the desktop is not told about it')
+    await assert.rejects(wall.link.call('fs', 'list', []), { status: 403 } as never)
+    await wall.link.call('window', 'ready', [])
+    assert.deepEqual(frames().map((f) => f['event']), [{ type: 'wallpaper', output: 'host', state: 'shown' }])
+    await wall.link.connectBackend!()
+    assert.deepEqual((frames()[0]!['event'] as Record<string, unknown>)['peer'], { kind: 'window', id: 'wallpaper-host', instance: 1, pid: 4242 })
+    say(4, 'pauseWallpaper', { output: 'host', paused: true })
+    assert.deepEqual(wall.link.pump().filter((e) => e.type === 'visibility'), [{ type: 'visibility', visible: false }])
+    say(5, 'closeWallpaper', { output: 'host' })
+    await tick()
+    assert.deepEqual(frames().map((f) => f['event'] ?? f['ok']).filter(Boolean), [{ type: 'wallpaper', output: 'host', state: 'gone', reason: 'closed' }])
+    local.end(0)
+  })
 })

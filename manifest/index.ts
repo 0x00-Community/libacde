@@ -1,4 +1,6 @@
-import type { AppBackend, AppLifecycle, AppManifest as AppEntry, Capabilities, PackageManifest, WindowMaterial } from '../acde-api/src/index'
+import type {
+  AppBackend, AppFrame, AppLifecycle, AppManifest as AppEntry, Capabilities, DesktopBackend, PackageManifest, WindowMaterial,
+} from '../acde-api/src/index'
 import { API_LEVEL, MIN_API_LEVEL } from './level.ts'
 import { FS_ROOTS, SHARED_PLACES } from './places.ts'
 import { actions as appActions } from './actions.ts'
@@ -14,7 +16,9 @@ export { TOOL_NAME, TOOL_RISKS } from '../acde-api/vendor/plugin-api/src/tools'
 export const LEGACY_ICONS: Readonly<Record<string, string>> = legacyIcons
 
 
-export const SHELL_MODULES = ['windows', 'packages', 'session', 'desktops', 'inspect', 'desktop', 'setDefault', 'permissions', 'voice', 'software'] as const
+export const SHELL_MODULES = [
+  'windows', 'packages', 'session', 'desktops', 'inspect', 'desktop', 'setDefault', 'permissions', 'voice', 'software', 'ime',
+] as const
 
 export const APP_MODULES = ['launch', 'apps', 'open', 'openPath', 'handlers', 'window', 'services', 'actions', 'icons', 'sounds'] as const
 
@@ -23,13 +27,15 @@ export type ShellModule = (typeof SHELL_MODULES)[number]
 export const SYSTEM_APPS: readonly string[] = ['community-store']
 
 export const SYSTEM_CAPABILITIES = [
-  'fs', 'terminal', 'network', 'system', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display',
+  'fs', 'terminal', 'network', 'system', 'processes', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display',
   'office', 'launch', 'slots', 'open', 'openFiles', 'camera', 'microphone', 'idleDetection',
 ] as const
 
 export const WEB_CAPABILITIES = ['notifications'] as const
 
-export const CAPABILITY_MODULES = ['fs', 'terminal', 'network', 'system', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'office'] as const
+export const CAPABILITY_MODULES = [
+  'fs', 'terminal', 'network', 'system', 'processes', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'office',
+] as const
 
 export const APPROVAL_CAPABILITIES = ['camera', 'microphone', 'idleDetection'] as const
 
@@ -100,6 +106,20 @@ export class Manifest {
     })
   }
 
+  static signals(caps: Capabilities): boolean {
+    const processes = caps.processes
+    return typeof processes === 'object' && processes !== null && processes.signal === true
+  }
+
+  static #processes(processes: unknown): string[] {
+    if (processes === undefined || typeof processes === 'boolean') return []
+    const shape = 'processes is true or {"signal": true} (signal lets the app end the user\'s own processes)'
+    if (typeof processes !== 'object' || processes === null || Array.isArray(processes)) return [shape]
+    const extra = Object.keys(processes).filter((key) => key !== 'signal')
+    const signal = (processes as { signal?: unknown }).signal
+    return extra.length > 0 || (signal !== undefined && typeof signal !== 'boolean') ? [shape] : []
+  }
+
   static #placeIn(root: unknown): string | null {
     if (typeof root !== 'string') return null
     const last = root.split(/[\\/]+/).filter(Boolean).at(-1)?.toLowerCase() ?? ''
@@ -149,12 +169,20 @@ export class Manifest {
     return grants
   }
 
-  static desktopBackend(raw: unknown): { unit: string } | null | string {
+  static readonly #BACKEND = 'backend is {unit, program?}: unit the systemd unit template the backend runs as, ending in @ (such as "acdes-session-agent@")'
+  static readonly #PROGRAM = 'backend.program is {entry, args?}: entry the module Bun runs as the backend where there is no systemd, a path inside the package (such as dist/backend/main.js), args a list of strings'
+
+  static desktopBackend(raw: unknown): DesktopBackend | null | string {
     if (raw === undefined) return null
-    const unit = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as { unit?: unknown }).unit : undefined
-    if (typeof unit !== 'string' || unit.length < 2 || !unit.endsWith('@') || unit.includes('/'))
-      return 'backend is {unit}, the systemd unit template the backend runs as, ending in @ (such as "acdes-session-agent@")'
-    return { unit }
+    const fields = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as { unit?: unknown; program?: unknown }) : {}
+    const { unit, program } = fields
+    if (typeof unit !== 'string' || unit.length < 2 || !unit.endsWith('@') || unit.includes('/')) return Manifest.#BACKEND
+    if (program === undefined) return { unit }
+    const given = typeof program === 'object' && program !== null && !Array.isArray(program) ? (program as { entry?: unknown; args?: unknown }) : {}
+    const { entry, args = [] } = given
+    if (!Manifest.packagePath(entry)) return Manifest.#PROGRAM
+    if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string' || arg.includes('\0'))) return Manifest.#PROGRAM
+    return { unit, program: { entry, args: [...(args as string[])] } }
   }
 
   static configServices(raw: unknown): ConfiguredService[] | string {
@@ -233,6 +261,8 @@ export class Manifest {
     if (typeof services === 'string') return `app ${id}: ${services}`
     const optional = Manifest.#optional(field('optional'), capabilities)
     if (typeof optional === 'string') return `app ${id}: ${optional}`
+    const frame = Manifest.frame(field('frame'))
+    if (frame === null) return `app ${id}: frame is true, false or 'overlay'`
     const lifecycle = Manifest.lifecycle(field('lifecycle'))
     if (typeof lifecycle === 'string') return `app ${id}: ${lifecycle}`
     const actions = appActions(field('actions'))
@@ -245,7 +275,7 @@ export class Manifest {
       capabilities,
       heapMb: Manifest.heapMb(field('heapMb'), Manifest.HEAP_MB),
       multiple: field('multiple') === true,
-      frame: field('frame') !== false,
+      frame,
       mimeTypes,
       schemes,
       requests,
@@ -257,6 +287,11 @@ export class Manifest {
       lifecycle,
       actions,
     }
+  }
+
+  static frame(raw: unknown): AppFrame | null {
+    if (raw === undefined) return true
+    return typeof raw === 'boolean' || raw === 'overlay' ? raw : null
   }
 
   static lifecycle(raw: unknown): Required<AppLifecycle> | string {
@@ -337,6 +372,7 @@ export class Manifest {
       }
       const backend = Manifest.desktopBackend(desktop?.backend)
       if (typeof backend === 'string') errors.push(`${at}: ${backend}`)
+      else if (backend?.program && isFile && !isFile(backend.program.entry)) errors.push(`${at}: no backend.program.entry ${backend.program.entry}`)
       const grants = Manifest.desktopServices(desktop?.services)
       if (typeof grants === 'string') errors.push(`${at}: ${grants}`)
       for (const grant of Array.isArray(grants) ? grants : []) {
@@ -383,6 +419,7 @@ export class Manifest {
           shellFindings.push(`${at}: acde:${name} is a shell module: only system apps (of a desktop package, or the community store) may declare it`)
       }
       for (const finding of Manifest.#roots(app.capabilities.fs)) shellFindings.push(`${at}: ${finding}`)
+      for (const finding of Manifest.#processes(app.capabilities.processes)) shellFindings.push(`${at}: ${finding}`)
       for (const name of Object.keys(app.capabilities).filter((k) => !Manifest.CAPABILITIES.has(k))) {
         if (services.has(name)) errors.push(`${at}: capability ${JSON.stringify(name)} is a desktop service: list it under services`)
         else shellFindings.push(`${at}: capability ${JSON.stringify(name)} is not a system capability; list desktop services under services`)
