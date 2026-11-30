@@ -29,3 +29,5 @@ pub mod inject {
     const _: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../protocol/acompositor/acompositor-inject-v1.xml"));
     wayland_scanner::generate_client_code!("../protocol/acompositor/acompositor-inject-v1.xml");
 }
+
+pub mod shortcut;
