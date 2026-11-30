@@ -372,6 +372,7 @@ dom_table! {
         let (id, index) = (args.id(0), args.f64(1) as u32);
         dom.sheet_rule(id, index)
     }
+    "sheetFontFaces" => fn sheet_font_faces(args, dom) { let id = args.id(0); dom.sheet_font_faces(id) }
     "sheetInsertRule" => fn sheet_insert_rule(args, dom) {
         let id = args.id(0); let rule = args.string(1); let index = args.f64(2) as u32;
         dom.sheet_insert_rule(id, &rule, index)

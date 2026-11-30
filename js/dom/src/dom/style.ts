@@ -661,8 +661,7 @@ export class CSSStyleSheet implements RuleOwner {
     fontFaceTexts = (sheet) => {
       const owner = sheet.#owner
       const live = owner !== null && sheet.#serial !== NO_SERIAL && dom.sheetSerial(owner[ID]) === sheet.#serial
-      const texts = live ? Array.from({ length: dom.sheetRuleCount(owner[ID]) }, (_, i) => dom.sheetRule(owner[ID], i)) : sheet.#text()
-      return texts.filter((text) => /^\s*@font-face\b/i.test(text))
+      return live ? dom.sheetFontFaces(owner[ID]) : sheet.#text().filter((text) => /^\s*@font-face\b/i.test(text))
     }
   }
 

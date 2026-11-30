@@ -223,6 +223,9 @@ export class MockDom extends MockTree implements DomNative {
     if (this._node(id).localName === 'link') return this.sheetSources.get(id)!.rules[index]!
     return this._node(id).sheet.cssRules[index].cssText
   }
+  sheetFontFaces(id: number): string[] {
+    return Array.from({ length: this.sheetRuleCount(id) }, (_, i) => this.sheetRule(id, i)).filter((text) => /^\s*@font-face\b/i.test(text))
+  }
   sheetInsertRule(id: number, rule: string, index: number): number {
     if (!/^[^{}]+\{[^{}]*\}$|^@[^{}]+(\{[\s\S]*\})?;?$/.test(rule.trim())) throw new Error(`SyntaxError: cannot parse '${rule}'`)
     return this._call(() => this._node(id).sheet.insertRule(rule, index))

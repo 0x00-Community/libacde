@@ -239,6 +239,19 @@ fn a_link_waits_for_the_sheets_its_stylesheet_imports() {
 }
 
 #[test]
+fn a_sheet_lists_the_font_faces_its_imports_bring() {
+    let import = "https://cdn.example.com/fonts.css";
+    let (_doc, dom, loads) = page(&format!(
+        "<head><link id=l rel=stylesheet href='data:text/css,@import url({import}); @font-face {{ font-family: Own; src: local(A) }}'></head><body></body>"
+    ));
+    let link = by_id(&dom, "l");
+    take(&loads, import).finish(Some(b"@font-face { font-family: Imported; src: local(B) } p { color: rgb(255, 0, 0) }".to_vec()));
+    let faces = dom.sheet_font_faces(link).unwrap();
+    assert_eq!(faces.len(), 2, "{faces:?}");
+    assert!(faces[0].contains("Imported") && faces[1].contains("Own"), "imported faces come first, in rule order: {faces:?}");
+}
+
+#[test]
 fn the_media_attribute_decides_whether_a_sheet_applies() {
     let (_doc, dom, loads) = page(&format!(
         "<head><link id=l rel=stylesheet media=print href='{SITE}'><style id=s media=print>p {{ margin-left: 7px }}</style></head><body><p id=p>x</p></body>"
