@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 use crate::vello::Exported;
@@ -10,6 +10,7 @@ use crate::vello::Exported;
 pub enum Exported {}
 
 const WAIT: Duration = Duration::from_secs(10);
+const TRIM_IDLE: Duration = Duration::from_secs(2);
 const READ_BAND: u64 = 64 << 20;
 const WHOLE: u32 = super::fit::LARGE;
 const TILE: u32 = 4064;
@@ -23,22 +24,41 @@ pub struct Shared {
     pub queue: wgpu::Queue,
     pub images: Arc<ImageSet>,
     submit: Mutex<()>,
+    vello: Mutex<Option<(Vello, Instant)>>,
     #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     export: bool,
 }
 
 impl Shared {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Arc<Self> {
-        Arc::new(Self { device, queue, images: Arc::default(), submit: Mutex::new(()), export: false })
+        Arc::new(Self { device, queue, images: Arc::default(), submit: Mutex::new(()), vello: Mutex::new(None), export: false })
     }
 
     #[cfg(target_os = "linux")]
     pub fn exporting(device: wgpu::Device, queue: wgpu::Queue) -> Arc<Self> {
-        Arc::new(Self { device, queue, images: Arc::default(), submit: Mutex::new(()), export: true })
+        Arc::new(Self { device, queue, images: Arc::default(), submit: Mutex::new(()), vello: Mutex::new(None), export: true })
     }
 
     pub fn open() -> Result<Arc<Self>, String> {
         Ok(crate::gpu::Gpu::open("acde offscreen")?.2.shared.clone())
+    }
+
+    pub fn vello<T>(&self, draw: impl FnOnce(&mut Vello) -> Result<T, String>) -> Result<T, String> {
+        let mut slot = self.vello.lock().unwrap_or_else(|e| e.into_inner());
+        let (vello, drawn_at) = match slot.as_mut() {
+            Some(held) => held,
+            None => slot.insert((Vello::new(&self.device, &self.queue)?, Instant::now())),
+        };
+        let drawn = draw(vello);
+        *drawn_at = Instant::now();
+        drawn
+    }
+
+    pub fn trim_vello(&self, idle: Duration) -> Result<bool, String> {
+        match self.vello.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            Some((vello, drawn_at)) if drawn_at.elapsed() >= idle => vello.trim(),
+            _ => Ok(false),
+        }
     }
 
     pub fn submit_lock(&self) -> MutexGuard<'_, ()> {
@@ -385,7 +405,6 @@ struct Blur {
 
 pub struct Offscreen {
     pub shared: Arc<Shared>,
-    vello: Vello,
     overrides: Overrides,
     blur: Option<Blur>,
     filters: HashMap<&'static str, Blur>,
@@ -393,9 +412,9 @@ pub struct Offscreen {
 
 impl Offscreen {
     pub fn new(shared: Arc<Shared>) -> Result<Self, String> {
-        let vello = Vello::new(&shared.device, &shared.queue)?;
+        shared.vello(|_| Ok(()))?;
         let overrides = shared.images.clone().into();
-        Ok(Self { shared, vello, overrides, blur: None, filters: HashMap::new() })
+        Ok(Self { shared, overrides, blur: None, filters: HashMap::new() })
     }
 
     pub fn draw(&mut self, scene: Scene, size: (u32, u32), place: Affine) -> Result<Arc<GpuImage>, String> {
@@ -405,7 +424,8 @@ impl Offscreen {
         let (texture, exported) = self.shared.image(size, "acde offscreen");
         if size.0 <= WHOLE && size.1 <= WHOLE {
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            self.vello.render([(scene, place)], &mut self.overrides, &view, size, peniko::Color::TRANSPARENT, Some(&self.shared))?;
+            let shared = &self.shared;
+            shared.vello(|vello| vello.render([(scene, place)], &mut self.overrides, &view, size, peniko::Color::TRANSPARENT, Some(shared)))?;
         } else {
             self.tiled(&scene, size, place, &texture)?;
         }
@@ -420,7 +440,8 @@ impl Offscreen {
             for x in (0..width).step_by(side as usize) {
                 let part = ((width - x).min(side), (height - y).min(side));
                 let at = Affine::translate((-f64::from(x), -f64::from(y))) * place;
-                self.vello.render([(scene.clone(), at)], &mut self.overrides, &view, part, peniko::Color::TRANSPARENT, Some(&self.shared))?;
+                let shared = &self.shared;
+                shared.vello(|vello| vello.render([(scene.clone(), at)], &mut self.overrides, &view, part, peniko::Color::TRANSPARENT, Some(shared)))?;
                 let mut encoder = self.shared.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("acde offscreen tile") });
                 encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo { texture: &scratch, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
@@ -545,7 +566,7 @@ impl Offscreen {
     }
 
     pub fn trim(&mut self) -> Result<bool, String> {
-        self.vello.trim()
+        self.shared.trim_vello(TRIM_IDLE)
     }
 
     pub fn rasterize(&mut self, scene: Scene, (width, height): (u32, u32)) -> Vec<u8> {

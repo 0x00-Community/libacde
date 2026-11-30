@@ -93,14 +93,18 @@
 - **vello 的中间缓冲** (闲时放掉): vello 0.12 每次画都按写死的大小 (`vello_encoding` `BufferSizes::new`, 和场景、目标尺寸无关) 从 renderer 自己的缓冲池
   取 bump 分配的中间缓冲: lines、segments 各 48 MiB, ptcl 32 MiB, tiles、seg_counts 各 16 MiB, blend_spill 4 MiB, bin_data 1 MiB, 共 165 MiB; 画完放回池里,
   池只增不减, vello 没有放掉它的接口. 场景里有图片时 renderer 还留着图片图集 (从 1024² 起翻倍, 页面上有铺满窗口的 WebGPU canvas 时 4096², 64 MiB).
-  统一内存的机器上这些都是进程的物理内存 (macOS `footprint` 的 `Owned physical footprint (unmapped) (graphics)`). 进程里每个画过的 renderer 各留一份:
-  出帧的 (宿主窗口每个 web 一个 `Presenter`; 会话每个 web 进程一个 `Raster`, `Raster::new` 预热时就画一次) 和进程级 `Offscreen` (canvas 当图片源、
-  `getImageData`、`putImageData`、`shadowBlur`、`ctx.filter`、`capture` 用到它). `Vello::trim` 重建 renderer (同一设备; 后台还没建好全 GPU 管线时重建的仍是 CPU 阶段的; 着色器走驱动缓存; 会话的 Vulkan 设备有 `PIPELINE_CACHE` 时管线还走 `vello::pipelines` 的 wgpu 管线缓存, 存在 `<缓存目录>/wgpu/<libacde 版本>/<适配器与驱动的键>` 下 (`gpu::cache`), 每个 `Vello` 的后台线程建完 (要预热的预热完) 后大小变了才写回, 写回后删掉别的版本留下的; 缓存目录按用户共享: 启动方给 `ACDE_GPU_CACHE_DIR` (绝对路径), 没给时是 `$XDG_CACHE_HOME/acde/gpu` (只放 GPU 缓存: 启动方把它整个可读写地挂进每个应用的沙箱, 所以不能是 `$XDG_CACHE_HOME/acde`, 那下面还有管家给各应用分的私有缓存 `apps/<应用>`); 启动方用 `gpu::cache::environment(目录)` 一次拿到要设的两个变量, 另一个是 `MESA_SHADER_CACHE_DIR=<目录>/mesa`, 让 Mesa 的驱动 (GL 路径和 Vulkan 驱动自己的着色器) 也把磁盘缓存放进同一个目录, Mesa 按驱动版本自己作废; 这个设备的队列在有 `VK_KHR/EXT_global_priority` 时要低优先级, 好让合成器先走,
+  统一内存的机器上这些都是进程的物理内存 (macOS `footprint` 的 `Owned physical footprint (unmapped) (graphics)`). 每个画过的 renderer 各留一份,
+  所以同一设备上的画都经一个 renderer: `Shared::vello(画)` (src/vello `offscreen.rs`) 锁着设备的那一个 `Vello` (第一次用时建) 交给调用方, 宿主窗口
+  每个 web 的 `Presenter` 和进程级 `Offscreen` (canvas 当图片源、`getImageData`、`putImageData`、`shadowBlur`、`ctx.filter`、`capture` 用到它) 都这样画;
+  各自留自己的 `Overrides` (下面的编号让它们在重建后各自重登 GPU 图片; `forget` 只撤掉已经没了的图片, 不碰别人登记的). 以前出帧和离屏各有一个
+  renderer: DOM 每帧在变、页面同时画 2D canvas 时 (比如来回切换文档标签的界面) 两套 165 MiB 缓冲和两张图集同时留着, 进程 GPU 多出约 200 MiB.
+  锁按 `Vello` → 提交锁的顺序拿, 拿着 `Vello` 时不去拿 `Offscreen` 锁. 会话每个 web 进程的 `Raster` (`Raster::new` 预热时就画一次) 用自己的设备, 仍是自己的 renderer. `Vello::trim` 重建 renderer (同一设备; 后台还没建好全 GPU 管线时重建的仍是 CPU 阶段的; 着色器走驱动缓存; 会话的 Vulkan 设备有 `PIPELINE_CACHE` 时管线还走 `vello::pipelines` 的 wgpu 管线缓存, 存在 `<缓存目录>/wgpu/<libacde 版本>/<适配器与驱动的键>` 下 (`gpu::cache`), 每个 `Vello` 的后台线程建完 (要预热的预热完) 后大小变了才写回, 写回后删掉别的版本留下的; 缓存目录按用户共享: 启动方给 `ACDE_GPU_CACHE_DIR` (绝对路径), 没给时是 `$XDG_CACHE_HOME/acde/gpu` (只放 GPU 缓存: 启动方把它整个可读写地挂进每个应用的沙箱, 所以不能是 `$XDG_CACHE_HOME/acde`, 那下面还有管家给各应用分的私有缓存 `apps/<应用>`); 启动方用 `gpu::cache::environment(目录)` 一次拿到要设的两个变量, 另一个是 `MESA_SHADER_CACHE_DIR=<目录>/mesa`, 让 Mesa 的驱动 (GL 路径和 Vulkan 驱动自己的着色器) 也把磁盘缓存放进同一个目录, Mesa 按驱动版本自己作废; 这个设备的队列在有 `VK_KHR/EXT_global_priority` 时要低优先级, 好让合成器先走,
   M4 上 5–16 ms) 再 `poll` 一次, 旧的缓冲池和图集随旧 renderer 放掉; 上次建好以来没画过就不重建 (回 `false`), 建不出来时留着旧的 (回错误).
   每个 `Vello` 建出来有个进程内唯一的编号, `Overrides` 记着给哪个编号登记过 GPU 图片 (`follow`), 换了就清掉重登 (不然新 renderer 把 GPU 图片当成
   没有字节的普通图片). 闲时调它的: 宿主窗口的出帧线程, 最后一次画出新内容 2 秒后 (acdev-next `docs/agents/hostwin.md`); 会话的 `Raster::idle` (acdes 光栅化线程
   闲 2 秒时调); 进程级 `Offscreen` 由 `acde-offscreen-trim` 线程在最后一次离屏绘制 2 秒后做 (`gpu::Offscreen::trim`, 拿着 `Offscreen` 锁, 这十几毫秒里
-  画布绘制要等), 设备丢了时不做. 代价在闲下来之后的第一帧: 重新分配并清零这些缓冲 (`tests/vello_trim.rs` 打出时间, M4 1280×800 含 GPU 执行: 平时 1.4–1.7 ms, 重建后第一次
+  画布绘制要等), 设备丢了时不做. 宿主窗口和 `Offscreen` 经 `Shared::trim_vello(闲多久)`: 设备的 renderer 最近这么久里有谁画过就不动 (回 `false`),
+  所以谁最后画, 谁的计时到了才真的重建, 一个还在画时另一个的计时不会把共用的缓冲放掉. 代价在闲下来之后的第一帧: 重新分配并清零这些缓冲 (`tests/vello_trim.rs` 打出时间, M4 1280×800 含 GPU 执行: 平时 1.4–1.7 ms, 重建后第一次
   8.2–8.5 ms); 一直在画的窗口不受影响.
   宿主窗口 (M4, 1323×808@2x, 空闲 30 s) 进程的 GPU 部分: 只有文字的页面 239.6 → 53.3 MiB, 用了离屏画布 (`putImageData` / `getImageData`) 409.0 → 53.6 MiB,
   铺满窗口的 WebGPU canvas 336.1 → 89.4 MiB; 剩下的是窗口大小的页面纹理、草稿和合成器画布.
