@@ -560,7 +560,7 @@
   粘贴照常. 输入法: 经 text-input-v3 告诉输入法这是密码框 (content purpose `password`, hints `hidden_text` 和 `sensitive_data`, `text.ts` 的 `contentType`),
   不送周边文字, 也不显示预编辑 (`text.ts` 的 `preedit`); 输入法直接提交的文字照常插入.
 - **语音输入** (`src/runtime/voice/`, Linux): `listen(onEvent, {backend, hotwords})` 不自己开麦克风: 麦克风只由 acdes 的语音服务开 (默认输入设备,
-  16 kHz 单声道, 可多路同时开), 两个后端都从服务拿; 服务的采集流带调用方的稳定标识 (`start` 的 `name`, 桌面服务里是服务名, 由启动器补上), 菜单栏据此显示谁在用. `backend`:
+  16 kHz 单声道, 可多路同时开), 两个后端都从服务拿; 服务的采集流带调用方的稳定标识 (`start` 的 `name`, 桌面服务里是服务的 welcome `name`, 即 `桌面编号.服务名` (如 `dopame.assistant`), 由启动器补上; acdev 的本地模式和 acdes 管家拼法相同), 菜单栏据此显示谁在用. `backend`:
   `'auto'` (缺省) 先试本地, 本地开不起来 (连不上或答 `unavailable`) 就换豆包; `'local'`、`'doubao'` 只用那一个, 不换.
   录音前先发 `backend {backend, model?, fallback?}` 说实际用的是哪个: 换成豆包时 `fallback` 是 `{from: 'local', reason, message}`,
   桌面据此提示“云端识别”. 只在开始录音前换: 本地录到一半出错就以 `error` 结束, 不中途换. 两个都失败时 `error` 的 `message` 写两个原因,

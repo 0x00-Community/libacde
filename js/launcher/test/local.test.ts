@@ -252,7 +252,7 @@ function session(tree: Record<string, string> = TREE, extra: Partial<Constructor
       return launcher
     },
     service: (link, welcome, generation) => {
-      const service = new FakeService(link, welcome, welcome.name === 'clock' ? { clock: shape(['now', 'watch']), apps: shape(['x']) } : {}, generation)
+      const service = new FakeService(link, welcome, welcome.name === 'desk.clock' ? { clock: shape(['now', 'watch']), apps: shape(['x']) } : {}, generation)
       services.push(service)
       return service
     },
@@ -272,7 +272,8 @@ async function started(tree?: Record<string, string>, extra?: Partial<Constructo
 describe('the local session of acdev dev: a desktop and its apps in one host window', () => {
   test('services start first; the desktop gets every shell module, the services that are ready, and the package roots', async () => {
     const { desktop, local, services } = await started()
-    assert.deepEqual(services.map((s) => [s.welcome.kind, s.welcome.name, s.welcome.modules]), [['service', 'clock', []], ['service', 'notes', ['windows']]])
+    const named = services.map((s) => [s.welcome.kind, s.welcome.name, s.welcome.modules])
+    assert.deepEqual(named, [['service', 'desk.clock', []], ['service', 'desk.notes', ['windows']]], 'a service is named desktop.service')
     const welcome = desktop.link.welcome
     assert.deepEqual([welcome.kind, welcome.level, welcome.tier.shell], ['desktop', 'desktop', [...SHELL_MODULES]])
     assert.deepEqual(Object.keys(welcome.services ?? {}), ['clock'])
@@ -651,7 +652,7 @@ describe('host window events and dev requests in the local session', () => {
     clock.take()
     fake.emit({ type: 'devreload' })
     for (let i = 0; i < 20 && services.length < 4; i++) await tick()
-    assert.deepEqual(services.map((s) => [s.welcome.name, s.generation]), [['clock', 0], ['notes', 0], ['clock', 1], ['notes', 1]])
+    assert.deepEqual(services.map((s) => [s.welcome.name, s.generation]), [['desk.clock', 0], ['desk.notes', 0], ['desk.clock', 1], ['desk.notes', 1]])
     for (let i = 0; i < 20 && !desktop.seen.some((e) => e.type === 'devreload'); i++) await tick()
     assert.ok(desktop.seen.some((e) => e.type === 'devreload'))
     await desktop.link.call('apps', 'open', ['appa'])
@@ -743,8 +744,8 @@ describe('the desktop backend in the local session (#59)', () => {
     }
     const exits: ((c: number | null, s: number | null) => void)[] = []
     const { services, local, running } = await started(tree, { desktopBackend: { processes, bun: () => '/bin/bun', env: { HOME: '/home/dev', XDG_RUNTIME_DIR: '/run/user/501' } } })
-    const clock = services.find((s) => s.welcome.name === 'clock')!
-    const notes = services.find((s) => s.welcome.name === 'notes')!
+    const clock = services.find((s) => s.welcome.name === 'desk.clock')!
+    const notes = services.find((s) => s.welcome.name === 'desk.notes')!
     assert.deepEqual(clock.welcome.backend, { role: 'desktop', up: false })
     assert.equal(notes.welcome.backend, undefined)
     assert.equal(notes.link.connectBackend, undefined)

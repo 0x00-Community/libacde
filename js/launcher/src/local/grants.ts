@@ -95,7 +95,8 @@ export class LocalGrants {
       process.stderr.write(`acdev: the state folder of service ${spec.grant.name}: ${(error as Error).message}\n`)
     }
     return {
-      api: API_LEVEL, kind: 'service', level: 'service', name: spec.grant.name, dir: pkg.dir, module: spec.module, modules: spec.grant.modules,
+      api: API_LEVEL, kind: 'service', level: 'service', name: `${desktop.desktop.id}.${spec.grant.name}`, dir: pkg.dir,
+      module: spec.module, modules: spec.grant.modules,
       stateDir: state, resources: pkg.resources,
       tier: { level: API_LEVEL, system: true, shell: spec.grant.modules, refused: {} } as unknown as Welcome['tier'],
       grants: this.#grants(null, `service-${spec.grant.name}`) as unknown as Welcome['grants'], request: null,
