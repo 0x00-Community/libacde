@@ -23,7 +23,7 @@ function base(local: number, focused: number[]): InspectHost {
 }
 
 describe('the window table the session manager sends along', () => {
-  test('without one the host table is used; with one the winman ids name the windows', () => {
+  test('without one the host table is used; with one the winman ids name the windows and its titles are theirs', () => {
     const focused: number[] = []
     const guest = new GuestWindows(42, 'app')
     const inspect = new Inspect(guest.host(base(1, focused), () => 1))
@@ -32,7 +32,7 @@ describe('the window table the session manager sends along', () => {
     guest.place([row(7, 42, { activated: true }), { ...row(9, 50), desk: 2, desktop: undefined }, desktop, { bogus: true }])
     const windows = inspect.windows().map((w) => [w.ref, w.kind, w.app, w.title, w.focus])
     assert.deepEqual(windows, [
-      ['w7', 'web', 'files', 'Files', true],
+      ['w7', 'web', 'files', 'T7', true],
       ['w9', 'native', 'app9', 'T9', false],
       ['w0', 'desktop', null, null, false],
     ])
