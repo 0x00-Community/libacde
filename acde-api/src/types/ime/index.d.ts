@@ -18,6 +18,7 @@ export interface ImeState {
   readonly paused: boolean
   readonly layout: ImeLayout
   readonly inputMethod: ImeInputMethod
+  readonly voiceKey: string | null
   readonly counts: ImeCounts
   readonly bytes: number
   readonly importedAt: number | null
@@ -70,6 +71,7 @@ export interface ImeChangedEvent {
   readonly paused: boolean
   readonly layout: ImeLayout
   readonly inputMethod: ImeInputMethod
+  readonly voiceKey: string | null
 }
 
 export interface AcdeIme {
@@ -80,6 +82,7 @@ export interface AcdeIme {
   clear(kinds?: readonly ImeEntryKind[]): Promise<{ removed: number }>
   setLearning(paused: boolean): Promise<{ paused: boolean }>
   setLayout(layout: ImeLayout): Promise<void>
+  setVoiceKey(key: string | null): Promise<void>
   export(): Promise<ImeExport>
   importRime(options?: { readonly dir?: string }): Promise<{ words: number; skipped: number }>
   hotwords(): Promise<{ hotwords: ImeHotword[] }>

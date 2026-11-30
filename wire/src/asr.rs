@@ -2,11 +2,12 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 pub const SAMPLE_RATE: u32 = 16_000;
 pub const MAX_FRAME: usize = 1 << 20;
 pub const MAX_HOTWORDS: usize = 200;
 pub const MAX_HOTWORD_CHARS: usize = 32;
+pub const MAX_NAME_CHARS: usize = 128;
 
 const CONTROL: u8 = 0x01;
 const AUDIO: u8 = 0x02;
@@ -97,10 +98,37 @@ fn decode(body: &[u8]) -> Result<Frame, FrameError> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Client {
+    InputMethod,
+    Voice,
+}
+
+impl Client {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Client::InputMethod => "input-method",
+            Client::Voice => "voice",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        [Client::InputMethod, Client::Voice].into_iter().find(|client| client.as_str() == name)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Start {
+    pub client: Client,
+    pub hotwords: Vec<String>,
+    pub recognize: bool,
+    pub name: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Hello { version: u64 },
-    Start { hotwords: Vec<String> },
+    Start(Start),
     Finish,
     Cancel,
 }
@@ -109,7 +137,13 @@ impl Request {
     pub fn to_json(&self) -> Value {
         match self {
             Request::Hello { version } => json!({ "type": "hello", "version": version }),
-            Request::Start { hotwords } => json!({ "type": "start", "hotwords": hotwords }),
+            Request::Start(start) => {
+                let mut value = json!({ "type": "start", "client": start.client.as_str(), "hotwords": start.hotwords, "recognize": start.recognize });
+                if let Some(name) = &start.name {
+                    value["name"] = json!(name);
+                }
+                value
+            }
             Request::Finish => json!({ "type": "finish" }),
             Request::Cancel => json!({ "type": "cancel" }),
         }
@@ -119,12 +153,29 @@ impl Request {
         let object = value.as_object().ok_or("a request is a JSON object")?;
         match kind_of(object)? {
             "hello" => Ok(Request::Hello { version: object.get("version").and_then(Value::as_u64).ok_or("hello needs a numeric version")? }),
-            "start" => Ok(Request::Start { hotwords: hotwords(object.get("hotwords"))? }),
+            "start" => start(object).map(Request::Start),
             "finish" => Ok(Request::Finish),
             "cancel" => Ok(Request::Cancel),
             other => Err(format!("unknown request {other:?}")),
         }
     }
+}
+
+fn start(object: &Map<String, Value>) -> Result<Start, String> {
+    let client = object.get("client").and_then(Value::as_str).unwrap_or_default();
+    let client = Client::parse(client).ok_or_else(|| format!("start needs client input-method or voice, not {client:?}"))?;
+    let recognize = match object.get("recognize") {
+        None | Some(Value::Null) => true,
+        Some(value) => value.as_bool().ok_or("recognize is true or false")?,
+    };
+    Ok(Start { client, hotwords: hotwords(object.get("hotwords"))?, recognize, name: name(object.get("name"))? })
+}
+
+fn name(value: Option<&Value>) -> Result<Option<String>, String> {
+    let Some(value) = value.filter(|v| !v.is_null()) else { return Ok(None) };
+    let name = value.as_str().ok_or("name is a string")?;
+    let fits = !name.is_empty() && name.chars().count() <= MAX_NAME_CHARS && !name.chars().any(char::is_control);
+    fits.then(|| Some(name.to_string())).ok_or_else(|| format!("name {name:?} is empty, too long or has control characters"))
 }
 
 fn hotwords(value: Option<&Value>) -> Result<Vec<String>, String> {
@@ -152,15 +203,17 @@ pub enum Reason {
     RuntimeFailed,
     BadRequest,
     ServiceMissing,
+    MicrophoneFailed,
 }
 
 impl Reason {
-    const ALL: [(Reason, &'static str); 5] = [
+    const ALL: [(Reason, &'static str); 6] = [
         (Reason::ModelMissing, "model-missing"),
         (Reason::ModelBroken, "model-broken"),
         (Reason::RuntimeFailed, "runtime-failed"),
         (Reason::BadRequest, "bad-request"),
         (Reason::ServiceMissing, "service-missing"),
+        (Reason::MicrophoneFailed, "microphone-failed"),
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -179,10 +232,12 @@ pub struct Model {
     pub hotwords: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
     Ready(Model),
     Unavailable { reason: Reason, detail: String },
+    Recording,
+    Level { value: f64 },
     Partial { text: String },
     Final { text: String },
     Error { reason: Reason, detail: String },
@@ -194,6 +249,8 @@ impl Reply {
         match self {
             Reply::Ready(m) => json!({ "type": "ready", "model": m.id, "languages": m.languages, "sampleRate": SAMPLE_RATE, "hotwords": m.hotwords }),
             Reply::Unavailable { reason, detail } => json!({ "type": "unavailable", "reason": reason.as_str(), "detail": detail }),
+            Reply::Recording => json!({ "type": "recording" }),
+            Reply::Level { value } => json!({ "type": "level", "value": value.clamp(0.0, 1.0) }),
             Reply::Partial { text } => json!({ "type": "partial", "text": text }),
             Reply::Final { text } => json!({ "type": "final", "text": text }),
             Reply::Error { reason, detail } => json!({ "type": "error", "reason": reason.as_str(), "detail": detail }),
@@ -216,6 +273,12 @@ impl Reply {
                 hotwords: object.get("hotwords").and_then(Value::as_bool).unwrap_or(false),
             })),
             "unavailable" => reason().map(|(reason, detail)| Reply::Unavailable { reason, detail }),
+            "recording" => Ok(Reply::Recording),
+            "level" => object
+                .get("value")
+                .and_then(Value::as_f64)
+                .map(|value| Reply::Level { value: value.clamp(0.0, 1.0) })
+                .ok_or_else(|| "level needs a value".into()),
             "partial" => Ok(Reply::Partial { text: text()? }),
             "final" => Ok(Reply::Final { text: text()? }),
             "error" => reason().map(|(reason, detail)| Reply::Error { reason, detail }),
@@ -245,7 +308,7 @@ mod tests {
 
     #[test]
     fn frames_survive_being_split_anywhere() {
-        let sent = [Frame::Control(Request::Start { hotwords: vec!["Dopame".into()] }.to_json()), Frame::Audio(vec![0, -1, i16::MAX, i16::MIN])];
+        let sent = [Frame::Control(Request::Start(start(Client::Voice, vec!["Dopame".into()])).to_json()), Frame::Audio(vec![0, -1, i16::MAX, i16::MIN])];
         let bytes: Vec<u8> = sent.iter().flat_map(Frame::encode).collect();
         let got: Vec<Frame> = read_all(&bytes).into_iter().map(Result::unwrap).collect();
         assert_eq!(got, sent);
@@ -262,8 +325,14 @@ mod tests {
 
     #[test]
     fn requests_and_replies_round_trip() {
-        let requests =
-            [Request::Hello { version: VERSION }, Request::Start { hotwords: vec!["张三".into(), "acdes".into()] }, Request::Finish, Request::Cancel];
+        let named = Start { recognize: false, name: Some("dopame.assistant".into()), ..start(Client::Voice, Vec::new()) };
+        let requests = [
+            Request::Hello { version: VERSION },
+            Request::Start(start(Client::InputMethod, vec!["张三".into(), "acdes".into()])),
+            Request::Start(named),
+            Request::Finish,
+            Request::Cancel,
+        ];
         for request in requests {
             assert_eq!(Request::from_json(&request.to_json()), Ok(request));
         }
@@ -271,9 +340,12 @@ mod tests {
         let replies = [
             Reply::Ready(model),
             Reply::Unavailable { reason: Reason::ModelMissing, detail: "/usr/share/acdes/asr/models".into() },
+            Reply::Recording,
+            Reply::Level { value: 0.25 },
             Reply::Partial { text: "你好".into() },
             Reply::Final { text: "你好 world".into() },
             Reply::Error { reason: Reason::RuntimeFailed, detail: "x".into() },
+            Reply::Error { reason: Reason::MicrophoneFailed, detail: "the default source went away".into() },
             Reply::Done,
         ];
         for reply in replies {
@@ -281,14 +353,30 @@ mod tests {
         }
     }
 
+    fn start(client: Client, hotwords: Vec<String>) -> Start {
+        Start { client, hotwords, recognize: true, name: None }
+    }
+
     #[test]
     fn hotwords_are_bounded() {
-        let start = |words: Vec<String>| Request::from_json(&json!({ "type": "start", "hotwords": words }));
-        assert_eq!(start(Vec::new()), Ok(Request::Start { hotwords: Vec::new() }));
-        assert_eq!(Request::from_json(&json!({ "type": "start" })), Ok(Request::Start { hotwords: Vec::new() }));
-        assert!(start(vec!["x".into(); MAX_HOTWORDS + 1]).is_err());
-        assert!(start(vec!["长".repeat(MAX_HOTWORD_CHARS + 1)]).is_err());
-        assert!(start(vec!["  ".into()]).is_err());
+        let with = |words: Vec<String>| Request::from_json(&json!({ "type": "start", "client": "voice", "hotwords": words }));
+        assert_eq!(with(Vec::new()), Ok(Request::Start(start(Client::Voice, Vec::new()))));
+        assert_eq!(Request::from_json(&json!({ "type": "start", "client": "voice" })), Ok(Request::Start(start(Client::Voice, Vec::new()))));
+        assert!(with(vec!["x".into(); MAX_HOTWORDS + 1]).is_err());
+        assert!(with(vec!["长".repeat(MAX_HOTWORD_CHARS + 1)]).is_err());
+        assert!(with(vec!["  ".into()]).is_err());
+    }
+
+    #[test]
+    fn a_start_names_its_client_and_may_ask_for_audio_alone() {
+        assert!(Request::from_json(&json!({ "type": "start" })).is_err(), "the client is required");
+        assert!(Request::from_json(&json!({ "type": "start", "client": "browser" })).is_err());
+        assert!(Request::from_json(&json!({ "type": "start", "client": "voice", "recognize": "no" })).is_err());
+        assert!(Request::from_json(&json!({ "type": "start", "client": "voice", "name": "a\nb" })).is_err());
+        assert!(Request::from_json(&json!({ "type": "start", "client": "voice", "name": "x".repeat(MAX_NAME_CHARS + 1) })).is_err());
+        let audio = Request::from_json(&json!({ "type": "start", "client": "voice", "recognize": false, "name": "dopame.assistant" }));
+        assert_eq!(audio, Ok(Request::Start(Start { recognize: false, name: Some("dopame.assistant".into()), ..start(Client::Voice, Vec::new()) })));
+        assert_eq!(Reply::from_json(&json!({ "type": "level", "value": 3.0 })), Ok(Reply::Level { value: 1.0 }), "a level stays within 0 to 1");
     }
 
     #[test]

@@ -1,13 +1,11 @@
 mod doubao;
 mod heard;
-mod level;
 mod local;
-mod mic;
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use acde_wire::asr::Reason;
+use acde_wire::asr::{Client, Reason, Start};
 use napi::bindgen_prelude::Unknown;
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi::{Env, Error, Result, Status};
@@ -46,6 +44,7 @@ pub struct VoiceOptions {
     #[napi(ts_type = "'auto' | 'local' | 'doubao'")]
     pub backend: Option<String>,
     pub hotwords: Option<Vec<String>>,
+    pub name: Option<String>,
 }
 
 #[derive(Debug)]
@@ -60,11 +59,11 @@ impl Failure {
         Self { message, reason: Some(reason), tried: Vec::new() }
     }
 
-    fn after_local(local: Failure, doubao: String) -> Self {
+    fn after_local(local: Failure, doubao: Failure) -> Self {
         Self {
-            message: format!("local: {}; doubao: {doubao}", local.message),
+            message: format!("local: {}; doubao: {}", local.message, doubao.message),
             reason: local.reason,
-            tried: vec![("local", local.reason, local.message), ("doubao", None, doubao)],
+            tried: vec![("local", local.reason, local.message), ("doubao", doubao.reason, doubao.message)],
         }
     }
 
@@ -138,7 +137,7 @@ impl Voice {
                            options?: VoiceOptions")]
     pub fn listen(&self, env: Env, on_event: Unknown, options: Option<VoiceOptions>) -> Result<u32> {
         let backend = Backend::parse(options.as_ref().and_then(|o| o.backend.as_deref()))?;
-        let hotwords = options.and_then(|o| o.hotwords).unwrap_or_default();
+        let (hotwords, name) = options.map(|o| (o.hotwords.unwrap_or_default(), o.name)).unwrap_or_default();
         let sink: Arc<JsFn<Value>> = Arc::new(JsFn::new(&env, on_event)?);
         let (tx, rx) = async_channel::unbounded();
         let id = {
@@ -154,7 +153,8 @@ impl Voice {
         log::info!("voice #{id}: recording");
         let current = self.current.clone();
         crate::runtime::rt::spawn(async move {
-            crate::runtime::rt::local(move || run(id, backend, hotwords, rx, move |event| sink.notify(event, ThreadsafeFunctionCallMode::NonBlocking))).await;
+            let start = Start { client: Client::Voice, hotwords, recognize: true, name };
+            crate::runtime::rt::local(move || run(id, backend, start, rx, move |event| sink.notify(event, ThreadsafeFunctionCallMode::NonBlocking))).await;
             let mut current = current.locked();
             if current.id == id {
                 current.ctl = None;
@@ -181,20 +181,19 @@ impl Voice {
     }
 }
 
-async fn run(id: u32, backend: Backend, hotwords: Vec<String>, ctl: async_channel::Receiver<Ctl>, emit: impl Fn(Value)) {
+async fn run(id: u32, backend: Backend, start: Start, ctl: async_channel::Receiver<Ctl>, emit: impl Fn(Value)) {
     let started = Instant::now();
     let mut heard = Heard::default();
-    let result = recognize(id, backend, hotwords, ctl, &emit, &mut heard).await;
-    let took = started.elapsed().as_secs_f64();
-    let audio = heard.seconds();
+    let result = recognize(id, backend, start, ctl, &emit, &mut heard).await;
+    let took = format!("took {:.1} s{}", started.elapsed().as_secs_f64(), heard.summary());
     match result {
         Ok(Some(text)) => {
-            log::info!("voice #{id}: finished, recognized {} chars; took {took:.1} s, received {audio:.1} s of audio", text.chars().count());
+            log::info!("voice #{id}: finished, recognized {} chars; {took}", text.chars().count());
             emit(json!({"type": "final", "text": text}));
         }
-        Ok(None) => log::info!("voice #{id}: cancelled; took {took:.1} s, received {audio:.1} s of audio"),
+        Ok(None) => log::info!("voice #{id}: cancelled; {took}"),
         Err(failure) => {
-            log::warn!("voice #{id}: ended with error: {}; took {took:.1} s, received {audio:.1} s of audio", failure.message);
+            log::warn!("voice #{id}: ended with error: {}; {took}", failure.message);
             emit(failure.event());
         }
     }
@@ -203,25 +202,25 @@ async fn run(id: u32, backend: Backend, hotwords: Vec<String>, ctl: async_channe
 async fn recognize(
     id: u32,
     backend: Backend,
-    hotwords: Vec<String>,
+    start: Start,
     ctl: async_channel::Receiver<Ctl>,
     emit: &impl Fn(Value),
     heard: &mut Heard,
 ) -> std::result::Result<Option<String>, Failure> {
     if backend == Backend::Doubao {
         emit(backend_event("doubao", None, None));
-        return doubao::session(id, ctl, emit, heard).await.map_err(Failure::from);
+        return doubao::session(id, ctl, start.name, emit, heard).await;
     }
     match local::open().await {
         Ok((service, model)) => {
             log::info!("voice #{id}: local recognition with {model}");
             emit(backend_event("local", Some(&model), None));
-            local::session(id, service, ctl, hotwords, emit, heard).await
+            local::session(id, service, ctl, start, emit).await
         }
         Err(local) if backend == Backend::Auto => {
             log::info!("voice #{id}: local recognition unavailable ({}), using Doubao", local.message);
             emit(backend_event("doubao", None, Some(&local)));
-            doubao::session(id, ctl, emit, heard).await.map_err(|doubao| Failure::after_local(local, doubao))
+            doubao::session(id, ctl, start.name, emit, heard).await.map_err(|doubao| Failure::after_local(local, doubao))
         }
         Err(local) => Err(local),
     }

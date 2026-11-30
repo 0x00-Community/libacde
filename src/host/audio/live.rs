@@ -78,7 +78,7 @@ mod tests {
     fn microphone() -> Arc<Capture> {
         capture::use_fake_devices();
         let device = capture::devices().into_iter().find(|d| d.kind == capture::Kind::Microphone).unwrap();
-        Arc::new(Capture::open(&device, None).unwrap())
+        Arc::new(Capture::open(&device, None, None).unwrap())
     }
 
     fn tone(samples: &[f32]) -> (f32, f64) {

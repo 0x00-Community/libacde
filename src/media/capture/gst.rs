@@ -152,7 +152,7 @@ fn mode_caps(mode: Mode) -> gst::Caps {
     caps
 }
 
-pub(crate) fn open(wanted: &Device, mode: Option<Mode>, feed: Arc<Feed>) -> Result<Box<dyn Source>, Error> {
+pub(crate) fn open(wanted: &Device, mode: Option<Mode>, owner: Option<&str>, feed: Arc<Feed>) -> Result<Box<dyn Source>, Error> {
     init().map_err(readable)?;
     let device = monitor()
         .into_iter()
@@ -160,6 +160,11 @@ pub(crate) fn open(wanted: &Device, mode: Option<Mode>, feed: Arc<Feed>) -> Resu
         .map(|(d, _)| d)
         .ok_or_else(|| Error::NotFound(format!("{} is gone", wanted.label)))?;
     let source = device.create_element(None).map_err(|e| readable(format!("{}: {e}", wanted.label)))?;
+    if let Some(owner) = owner
+        && source.find_property("stream-properties").is_some()
+    {
+        source.set_property("stream-properties", gst::Structure::builder("properties").field("application.id", owner).build());
+    }
     let pipeline = gst::Pipeline::new();
     let started = Instant::now();
     let chain: Vec<gst::Element> = match wanted.kind {

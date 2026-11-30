@@ -644,7 +644,7 @@ export type VoiceBackend = 'auto' | 'local' | 'doubao'
 
 export type VoiceRecognizer = 'local' | 'doubao'
 
-export type VoiceFailure = 'service-missing' | 'model-missing' | 'model-broken' | 'runtime-failed' | 'bad-request'
+export type VoiceFailure = 'service-missing' | 'model-missing' | 'model-broken' | 'runtime-failed' | 'bad-request' | 'microphone-failed'
 
 export type VoiceEvent =
   | { readonly type: 'level'; readonly value: number }

@@ -81,6 +81,7 @@ export interface AudioStream {
   readonly id: string
   readonly kind: 'playback' | 'capture'
   readonly app: string
+  readonly appId: string
   readonly title: string
   readonly icon: string
   readonly volume: number

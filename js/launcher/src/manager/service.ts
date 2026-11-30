@@ -1,4 +1,4 @@
-import type { AcdeVoice, BackendConnection, ServiceBackend, ServiceFactory, ServiceInstance, ServiceProcess, SpawnOptions } from '@acde/api'
+import type { AcdeVoice, BackendConnection, ServiceBackend, ServiceFactory, ServiceInstance, ServiceProcess, SpawnOptions, VoiceOptions } from '@acde/api'
 import { sys } from '../../../page/src/sys/natives'
 import { pathToFileURL } from '../../../page/src/sys/url'
 import { process, stopGroup } from '../../../page/src/sys/process'
@@ -36,6 +36,10 @@ export function released(event: ManagerEvent): number | null {
 
 export function backendUp(event: ManagerEvent): boolean | undefined {
   return event.type === 'backend' ? event['up'] === true : undefined
+}
+
+interface NativeVoice extends Omit<AcdeVoice, 'listen'> {
+  listen(onEvent: Parameters<AcdeVoice['listen']>[0], options: VoiceOptions & { readonly name: string }): number
 }
 
 export class BackendState {
@@ -233,10 +237,10 @@ export class ServiceHost {
 
   #voice(): Promise<AcdeVoice> {
     this.#voiceOnce ??= (async () => {
-      const Voice = this.native['Voice'] as (new () => AcdeVoice) | undefined
+      const Voice = this.native['Voice'] as (new () => NativeVoice) | undefined
       if (typeof Voice !== 'function') throw new TypeError('acde:voice: this acde has no speech recognition')
       const voice = new Voice()
-      return { listen: (onEvent, options) => voice.listen(onEvent, options), stop: (id) => voice.stop(id), check: () => voice.check() }
+      return { listen: (onEvent, options) => voice.listen(onEvent, { ...options, name: this.name }), stop: (id) => voice.stop(id), check: () => voice.check() }
     })()
     return this.#voiceOnce
   }

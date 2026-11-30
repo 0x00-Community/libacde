@@ -150,7 +150,7 @@
   这时页面的 `Notification.permission` 是 `denied`、构造后发 `error` (`PageCalls` 不装 `env.notify`), Broker 的 `notify` 回 501 `unsupported`.
   Windows 完整桌面照常转给桌面.
 - **声音**: `Audio` / `AudioContext` (acde-dom `src/audio/`, src/host `audio/`): 解码 (symphonia) 和混音 (每个 web 一个 48 kHz 立体声 f32
-  `Mixer`, 线程 `acde-audio`) 到处一样. 输出: Linux PipeWire (`output.rs`; libacde 的三处 PipeWire 连接, 即这里、`acde:audio` 的 runtime `sound.rs` 和语音输入 `voice/mic.rs`, 都经 `runtime::pw_context` 建, 带 `module.rt = "false"` 不加载 module-rt: 没有 RTKit 时它把整个进程的 RLIMIT_RTTIME 设成 0 且收不回来, 之后任何实时线程一次没睡满就被内核 SIGKILL (daily-run3 桌面被杀); 512 帧的延迟不靠实时调度也够); macOS / Windows cpal 默认设备 (`output_cpal.rs`, 用设备当前的采样率,
+  `Mixer`, 线程 `acde-audio`) 到处一样. 输出: Linux PipeWire (`output.rs`; libacde 的两处 PipeWire 连接, 即这里、`acde:audio` 的 runtime `sound/`, 都经 `runtime::pw_context` 建, 带 `module.rt = "false"` 不加载 module-rt: 没有 RTKit 时它把整个进程的 RLIMIT_RTTIME 设成 0 且收不回来, 之后任何实时线程一次没睡满就被内核 SIGKILL (daily-run3 桌面被杀); 512 帧的延迟不靠实时调度也够); macOS / Windows cpal 默认设备 (`output_cpal.rs`, 用设备当前的采样率,
   Hermite 重采样, 设备要 f32). 3 秒没声音关流; 没有设备 (或 `ACDE_AUDIO=null`) 按墙上时间渲染丢掉.
   - **`AudioContext` 的状态**: 照标准构造完是 `suspended` (`currentTime` 为 0), 下一个任务变 `running` 并发 `statechange`; 不要求用户激活
     (标准允许浏览器要求粘性激活, 我们总是允许开始, 和 WPT 给浏览器的设置一样). 混音器里的 context 建好就在跑. 开始前页面先 `suspend()` 的,
@@ -561,17 +561,20 @@
   无障碍树里本来就只给 `•••`. 复制和剪切: 在密码框里不发 `copy` / `cut` 事件, 也不写剪贴板 (`js/page/src/text.ts` 的 `clipboard`),
   粘贴照常. 输入法: 经 text-input-v3 告诉输入法这是密码框 (content purpose `password`, hints `hidden_text` 和 `sensitive_data`, `text.ts` 的 `contentType`),
   不送周边文字, 也不显示预编辑 (`text.ts` 的 `preedit`); 输入法直接提交的文字照常插入.
-- **语音输入** (`src/runtime/voice/`, Linux): `listen(onEvent, {backend, hotwords})` 从 PipeWire 默认输入录 16 kHz 单声道, 交给识别后端. `backend`:
+- **语音输入** (`src/runtime/voice/`, Linux): `listen(onEvent, {backend, hotwords})` 不自己开麦克风: 麦克风只由 acdes 的语音服务开 (默认输入设备,
+  16 kHz 单声道, 可多路同时开), 两个后端都从服务拿; 服务的采集流带调用方的稳定标识 (`start` 的 `name`, 桌面服务里是服务的 welcome `name`, 即 `桌面编号.服务名` (如 `dopame.assistant`), 由启动器补上; acdev 的本地模式和 acdes 管家拼法相同), 菜单栏据此显示谁在用. `backend`:
   `'auto'` (缺省) 先试本地, 本地开不起来 (连不上或答 `unavailable`) 就换豆包; `'local'`、`'doubao'` 只用那一个, 不换.
   录音前先发 `backend {backend, model?, fallback?}` 说实际用的是哪个: 换成豆包时 `fallback` 是 `{from: 'local', reason, message}`,
   桌面据此提示“云端识别”. 只在开始录音前换: 本地录到一半出错就以 `error` 结束, 不中途换. 两个都失败时 `error` 的 `message` 写两个原因,
   `reason` 是本地的, `failures` 逐个列出 `{backend, reason?, message}`.
   - `'local'` (`voice/local.rs`): acdes 的本地识别服务, 套接字与帧格式是 `acde-wire` 的 `asr` (见 `docs/agents/runtime/layout.md`「wire/」). 先 `hello`,
-    答 `unavailable` 或连不上算开不起来 (`'local'` 时以 `error` 结束), 原因 `reason` 是 `model-missing` / `model-broken` / `runtime-failed` / `service-missing`; 能用才开麦克风、
-    发 `start` (带 `hotwords`, 至多 200 个). 服务每断一句发一个 `final`, 这里把它们接起来: 中途的 `partial` 是已定的加正在识别的, 收到 `done` 时发唯一的 `final`.
+    答 `unavailable` 或连不上算开不起来 (`'local'` 时以 `error` 结束), 原因 `reason` 是 `model-missing` / `model-broken` / `runtime-failed` / `service-missing`; 能用才
+    发 `start {client: 'voice', hotwords, name}` (热词至多 200 个), 服务开麦克风、发 `recording` 和 `level`; `stop` 发 `finish` (关麦克风、识别完余下的), 取消发 `cancel`.
+    服务每断一句发一个 `final`, 这里把它们接起来: 中途的 `partial` 是已定的加正在识别的, 收到 `done` 时发唯一的 `final`.
     `check()` 只做 `hello`, 答 `{available: true, model}` 或 `{available: false, reason, message}`, 桌面据此决定显不显示语音按钮.
-  - `'doubao'` (`voice/doubao.rs`): 豆包输入法的流式识别 (非官方接口, 身份存 `$XDG_STATE_HOME/acde/doubao-ime.json`); 不看 `hotwords`.
-  两个后端共用录音、音量和结果上报 (`voice/heard.rs`、`voice/mod.rs`). 事件 `level {value}` (录音音量, 0 到 1, 约每 50 ms 一次: 每 800 个样本的均方根换成
-  分贝, -60 dBFS 以下为 0、满幅为 1, 上升快下降慢地平滑; 用送去识别的同一份 PCM 算 (`voice/level.rs`), 连识别服务期间也有)、
+  - `'doubao'` (`voice/doubao.rs`): 豆包输入法的流式识别 (非官方接口, 身份存 `$XDG_STATE_HOME/acde/doubao-ime.json`); 不看 `hotwords`. 音频向语音服务要:
+    `start {client: 'voice', recognize: false, name}` (服务没有模型也能录), 服务发回 PCM 帧和 `level`; 停时发 `finish`, 等服务的 `done` 收完余下的音频再结束豆包那一段.
+  事件 `level {value}` (录音音量, 0 到 1, 约每 50 ms 一次, 由语音服务算好送来)、
   `partial {text}`、结束时恰好一个 `final` 或 `error {message, reason?, failures?}` (之后不再有 `level`); `stop(id)` 等定稿 (最多 10 秒), 60 秒自动停,
-  新的 `listen` 取消上一个. 日志 target `acde_runtime::voice` (识别出的文字不进日志). 没有麦克风时用 PipeWire 的 `module-pipe-source` 喂 PCM.
+  新的 `listen` 取消上一个. 打不开麦克风或录音中断时以 `error` 结束, `reason` 是 `microphone-failed`. 日志 target `acde_runtime::voice` (识别出的文字不进日志).
+  没有麦克风时用 PipeWire 的 `module-pipe-source` 喂 PCM.
