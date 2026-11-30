@@ -245,7 +245,9 @@ fn a_sheet_lists_the_font_faces_its_imports_bring() {
         "<head><link id=l rel=stylesheet href='data:text/css,@import url({import}); @font-face {{ font-family: Own; src: local(A) }}'></head><body></body>"
     ));
     let link = by_id(&dom, "l");
+    assert_eq!(dom.sheet_state(link).unwrap(), 0, "the import is still out");
     take(&loads, import).finish(Some(b"@font-face { font-family: Imported; src: local(B) } p { color: rgb(255, 0, 0) }".to_vec()));
+    assert_eq!(dom.sheet_state(link).unwrap(), 1);
     let faces = dom.sheet_font_faces(link).unwrap();
     assert_eq!(faces.len(), 2, "{faces:?}");
     assert!(faces[0].contains("Imported") && faces[1].contains("Own"), "imported faces come first, in rule order: {faces:?}");
