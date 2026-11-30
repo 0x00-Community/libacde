@@ -10,7 +10,7 @@ import { process } from '../../../page/src/sys/process'
 import { ShellHub, type ShellView } from './hub'
 import { LocalLink, badRequest, forbidden, notFound, refusal, unsupported, type Peer, type PeerSide } from './link'
 import { LocalRegistry, type LocalApp } from './registry'
-import { DESKTOP_SUFFIX, LocalOpener, SCHEME_HANDLER, UNKNOWN, type Chosen, type Native } from './open'
+import { DESKTOP_SUFFIX, DIRECTORY, LocalOpener, SCHEME_HANDLER, UNKNOWN, type Chosen, type Native } from './open'
 import { LocalServices } from './services'
 import { LocalGrants, declares } from './grants'
 import { sys } from '../../../page/src/sys/natives'
@@ -20,6 +20,8 @@ import type { AppearancePortal } from '../app/appearance'
 import { LocalWallpapers, type WallpaperAsk, type WallpaperPage } from './wallpapers'
 import { stat } from '../../../page/src/sys/fs'
 import { homedir } from '../../../page/src/sys/os'
+import { basename } from '../../../page/src/sys/path'
+import { HostStrings, SessionLanguage } from '../../../page/src/language'
 
 export interface SeatedPage {
   readonly window: number
@@ -115,6 +117,8 @@ export class LocalSession implements PeerSide {
   readonly #places = new Map<number, readonly [number, number, number, number]>()
   readonly #targets = new Map<number, readonly NativeDevToolsTarget[]>()
   readonly #lentFolders = new Map<number, Map<string, string>>()
+  readonly #hostOpens: string[] = []
+  #desktopShown = false
   #nextRef = 1
   #next = 0
   readonly windows: SessionWindows = {
@@ -333,6 +337,8 @@ export class LocalSession implements PeerSide {
         return this.#devReload(event)
       case 'devbuild':
         return this.#devBuild(event)
+      case 'hostopen':
+        return this.#hostOpen(event['files'])
       case 'quit':
       case 'close':
       case 'exit':
@@ -457,6 +463,46 @@ export class LocalSession implements PeerSide {
     }
   }
 
+  #hostOpen(files: unknown): void {
+    const paths = Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string' && file.startsWith('/')) : []
+    this.#hostOpens.push(...paths)
+    if (this.#desktopShown) this.#openHostFiles()
+  }
+
+  #desktopOnScreen(): void {
+    if (this.#desktopShown) return
+    this.#desktopShown = true
+    this.#openHostFiles()
+  }
+
+  #openHostFiles(): void {
+    for (const path of this.#hostOpens.splice(0)) {
+      this.#openFromHost(path).then(
+        (opened) => process.stderr.write(`acdev: the system opened ${path} with ${(opened as { id?: string | null }).id ?? 'nothing'}\n`),
+        (error: Error) => {
+          process.stderr.write(`acdev: the system opened ${path}, which nothing here opens: ${error.message}\n`)
+          this.#cannotOpen(path)
+        },
+      )
+    }
+  }
+
+  async #openFromHost(path: string): Promise<unknown> {
+    const opener = this.#opener()
+    if (opener.mimeOf(path) === DIRECTORY) {
+      const chosen = this.#chosen(DIRECTORY, [])
+      const app = chosen?.kind === 'acde' ? this.#registry.app(chosen.app) : undefined
+      if (app && declares(app, 'fs')) return this.#start(app, { kind: 'open-folder' }, false, path)
+    }
+    return this.#openFile(path, null, false, false, null)
+  }
+
+  #cannotOpen(path: string): void {
+    const strings = HostStrings.of(SessionLanguage.of(process.env, sys().languages()).language)
+    const title = strings.noApp.replace('{name}', basename(path))
+    this.#toDesktop({ type: 'notification', window: 0, app: null, label: this.#registry.desktop.desktop.name, title, body: path, icon: '', tag: '' })
+  }
+
   async #devRequest(line: string): Promise<void> {
     let id: number | null = null
     let request: Record<string, unknown>
@@ -560,8 +606,10 @@ export class LocalSession implements PeerSide {
     const desktop = peer.kind === 'desktop'
     const me = this.#recordOf(peer)
     switch (`${service}.${method}`) {
-      case 'window.ready':
       case 'page.shown':
+        if (desktop) this.#desktopOnScreen()
+        return null
+      case 'window.ready':
       case 'window.requestAttention':
         return null
       case 'window.setTitle': {

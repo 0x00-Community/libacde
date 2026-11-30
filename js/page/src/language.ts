@@ -27,6 +27,7 @@ export interface Strings {
   readonly save: string
   readonly readFolder: string
   readonly writeFolder: string
+  readonly noApp: string
   readonly places: Readonly<Record<string, string>>
 }
 
@@ -43,6 +44,7 @@ export class HostStrings {
     save: 'Save',
     readFolder: 'Choose a folder to read',
     writeFolder: 'Choose a folder to read and change',
+    noApp: 'No app here opens {name}',
     places: { private: 'App data', desktop: 'Desktop', documents: 'Documents', downloads: 'Downloads', music: 'Music', pictures: 'Pictures', videos: 'Videos' },
   }
 
@@ -52,6 +54,7 @@ export class HostStrings {
     save: '保存',
     readFolder: '选择要读取的文件夹',
     writeFolder: '选择要授权读写的文件夹',
+    noApp: '这里没有能打开「{name}」的应用',
     places: { private: '应用数据', desktop: '桌面', documents: '文档', downloads: '下载', music: '音乐', pictures: '图片', videos: '视频' },
   }
 

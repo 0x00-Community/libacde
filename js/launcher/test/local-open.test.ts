@@ -39,6 +39,25 @@ describe('what a file is and who opens it on the host (as acdes mime.rs / defaul
     assert.equal(opener.mimeOf('/docs'), 'inode/directory')
   })
 
+  test('without shared-mime-info (a Mac without brew) the extension table knows every extension macOS gives the types Dopame.app declares', () => {
+    const opener = new LocalOpener(files({}), { ...places, data: [] })
+    const macos: Record<string, readonly string[]> = {
+      'text/plain': ['txt', 'text', 'log'], 'text/markdown': ['md', 'markdown'], 'text/csv': ['csv'], 'text/css': ['css'],
+      'text/javascript': ['js', 'jscript', 'javascript', 'mjs'], 'text/x-python': ['py'], 'application/x-shellscript': ['sh'], 'text/x-csrc': ['c'],
+      'text/x-chdr': ['h'], 'text/x-c++src': ['cp', 'cpp', 'c++', 'cc', 'cxx'], 'text/x-java': ['java', 'jav'], 'application/xml': ['xml'],
+      'application/json': ['json'], 'application/yaml': ['yml', 'yaml'], 'application/msword': ['doc'], 'application/vnd.ms-excel': ['xls'],
+      'application/vnd.ms-powerpoint': ['ppt'], 'application/rtf': ['rtf'],
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['docx'],
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['pptx'],
+      'application/vnd.oasis.opendocument.text': ['odt'], 'application/vnd.oasis.opendocument.spreadsheet': ['ods'],
+      'application/vnd.oasis.opendocument.presentation': ['odp'],
+    }
+    for (const [mime, extensions] of Object.entries(macos)) {
+      for (const extension of extensions) assert.equal(opener.mimeOf(`/Users/u/Desktop/Report.${extension.toUpperCase()}`), mime, extension)
+    }
+  })
+
   test('a remembered choice comes first, from acde-mimeapps.list, then mimeapps.list; remember writes the own list', () => {
     const given = files({ '/etc/xdg/mimeapps.list': '[Default Applications]\ntext/plain=gedit.desktop;\n' })
     const opener = new LocalOpener(given, places)

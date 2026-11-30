@@ -18,6 +18,7 @@ bindNatives({
   sys: {
     platform: 'darwin', argv: [], pid: 4242, env: () => env, stderr: () => {}, homedir: () => '/home/dev', mkdir: (path: string) => void made.push(path), chmod: () => {},
     realpath: (path: string) => path.replace(/\/link$/, '/real'),
+    languages: () => [],
     stat: (path: string) => {
       if (path === '/work/desk/dist/wall') return { isFile: false, isDirectory: true, isSymbolicLink: false, size: 0, mtimeMs: 1, mode: 0o755 }
       if (path === '/work/desk/dist/wall/index.html') return { isFile: true, isDirectory: false, isSymbolicLink: false, size: 1, mtimeMs: 1, mode: 0o644 }
@@ -227,7 +228,7 @@ function session(tree: Record<string, string> = TREE, extra: Partial<Constructor
   const openFiles = {
     readText: (path: string) => written[path] ?? null,
     readDir: () => [],
-    isDirectory: (path: string) => path === '/docs',
+    isDirectory: (path: string) => path === '/docs' || /^\/dirs\/[^./]+$/.test(path),
     exists: () => true,
     writeText: (path: string, text: string) => {
       written[path] = text
@@ -494,6 +495,51 @@ describe('opening files in the local session (as acdes defaults.rs)', () => {
     assert.equal(await desktop.link.call('apps', 'setDefault', ['text/markdown', 'appa']), 'appa')
     await assert.rejects(desktop.link.call('apps', 'setDefault', ['text/markdown', 'nope']), { status: 404 } as never)
     await assert.rejects(desktop.link.call('apps', 'setDefault', ['markdown', 'appa']), { status: 400 } as never)
+    local.end(0)
+  })
+})
+
+describe('files the system opens with the host app (Finder, the Dock)', () => {
+  const tree = {
+    ...TREE,
+    '/work/finder/package.json': pkg('finder', { apps: [app('finder', { mimeTypes: ['inode/directory'], capabilities: { fs: { roots: ['documents'] } } })] }),
+  }
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await tick()
+  }
+
+  test('they wait until the desktop is on screen, then each opens with its app, lent to that app alone', async () => {
+    const { desktop, launchers, fake, local } = await started(tree)
+    fake.emit({ type: 'hostopen', files: ['/elsewhere/n.md', 'relative.md', 7] })
+    await settle()
+    assert.equal(launchers.length, 1)
+    await desktop.link.call('page', 'shown', [])
+    await settle()
+    const appa = launchers[1]!
+    assert.deepEqual(appa.link.welcome.request, {
+      kind: 'open-file', file: 'n.md', entry: { name: 'appa:/elsewhere/n.md', label: 'n.md', kind: 'file', writable: true },
+    })
+    await desktop.link.call('page', 'shown', [])
+    fake.emit({ type: 'hostopen', files: ['/elsewhere/m.md'] })
+    await settle()
+    assert.equal(launchers.length, 2)
+    assert.deepEqual(appa.link.pump().filter((e) => e.type === 'request').map((e) => (e['request'] as { file: string }).file), ['m.md'])
+    assert.deepEqual(fake.focused, [appa.window])
+    local.end(0)
+  })
+
+  test('a folder is lent to the app for folders as a root; what nothing here opens is not handed to a program, the desktop says so', async () => {
+    const { desktop, launchers, fake, local, handedToSystem } = await started(tree)
+    await desktop.link.call('page', 'shown', [])
+    desktop.link.pump()
+    fake.emit({ type: 'hostopen', files: ['/dirs/usb', '/elsewhere/tool.bin'] })
+    await settle()
+    const finder = launchers.find((l) => l.session.found?.app.id === 'finder')!
+    assert.deepEqual(finder.link.welcome.request, { kind: 'open-folder', root: 'finder:/dirs/usb' })
+    assert.deepEqual(finder.link.pump().filter((e) => e.type === 'lend').map((e) => e['name']), ['finder:/dirs/usb'])
+    assert.deepEqual(handedToSystem, [])
+    const told = desktop.link.pump().filter((e) => e.type === 'notification')
+    assert.deepEqual(told.map((e) => [e['title'], e['body'], e['app']]), [['No app here opens tool.bin', '/elsewhere/tool.bin', null]])
     local.end(0)
   })
 })

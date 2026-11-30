@@ -10,15 +10,19 @@ export const DESKTOP_SUFFIX = '.desktop'
 export const SCHEME_HANDLER = 'x-scheme-handler/'
 
 const EXTENSIONS: Readonly<Record<string, string>> = {
-  txt: 'text/plain', log: 'text/plain', conf: 'text/plain', ini: 'text/plain', md: 'text/markdown', markdown: 'text/markdown',
-  html: 'text/html', htm: 'text/html', css: 'text/css', csv: 'text/csv', js: 'text/javascript', mjs: 'text/javascript',
-  ts: 'text/x-typescript', rs: 'text/x-rust', py: 'text/x-python', sh: 'application/x-shellscript', json: 'application/json',
+  txt: 'text/plain', text: 'text/plain', log: 'text/plain', conf: 'text/plain', ini: 'text/plain', md: 'text/markdown', markdown: 'text/markdown',
+  html: 'text/html', htm: 'text/html', css: 'text/css', csv: 'text/csv', js: 'text/javascript', mjs: 'text/javascript', jscript: 'text/javascript',
+  javascript: 'text/javascript', ts: 'text/x-typescript', rs: 'text/x-rust', go: 'text/x-go', py: 'text/x-python', sh: 'application/x-shellscript',
+  c: 'text/x-csrc', h: 'text/x-chdr', cp: 'text/x-c++src', cpp: 'text/x-c++src', 'c++': 'text/x-c++src', cc: 'text/x-c++src', cxx: 'text/x-c++src',
+  java: 'text/x-java', jav: 'text/x-java', json: 'application/json', yaml: 'application/yaml', yml: 'application/yaml', toml: 'application/toml',
   xml: 'application/xml', pdf: 'application/pdf', zip: 'application/zip', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
   gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac',
-  mp4: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', doc: 'application/msword',
+  mp4: 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska', doc: 'application/msword', xls: 'application/vnd.ms-excel',
+  ppt: 'application/vnd.ms-powerpoint', rtf: 'application/rtf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation',
 }
 
 export interface OpenFiles {
