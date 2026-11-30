@@ -9,9 +9,15 @@ export interface ImeCounts {
 
 export type ImeLayout = 'horizontal' | 'vertical'
 
+export type ImeChoice = 'acdes' | 'fcitx5' | 'none'
+
+export type ImeMode = 'chinese' | 'english'
+
 export interface ImeInputMethod {
-  readonly kind: 'acdes' | 'fcitx5' | 'none' | 'custom'
+  readonly kind: ImeChoice | 'custom'
   readonly running: boolean
+  readonly available: readonly ImeChoice[]
+  readonly mode?: ImeMode
 }
 
 export interface ImeState {
@@ -83,6 +89,8 @@ export interface AcdeIme {
   setLearning(paused: boolean): Promise<{ paused: boolean }>
   setLayout(layout: ImeLayout): Promise<void>
   setVoiceKey(key: string | null): Promise<void>
+  setInputMethod(kind: ImeChoice): Promise<void>
+  setMode(mode: ImeMode): Promise<void>
   export(): Promise<ImeExport>
   importRime(options?: { readonly dir?: string }): Promise<{ words: number; skipped: number }>
   hotwords(): Promise<{ hotwords: ImeHotword[] }>
