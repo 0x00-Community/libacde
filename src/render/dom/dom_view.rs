@@ -602,6 +602,16 @@ impl Dom {
         })
     }
 
+    pub fn sheet_font_faces(&self, id: u32) -> Result<Vec<String>> {
+        self.on(id, |e, node| {
+            let mut faces = Vec::new();
+            if e.connected(node) {
+                font_faces_at(&e.doc, node, &mut Vec::new(), &mut faces);
+            }
+            faces
+        })
+    }
+
     pub fn sheet_insert_rule(&self, id: u32, rule: &str, index: u32) -> Result<u32> {
         self.write(|e| {
             e.doc
@@ -627,5 +637,17 @@ impl Dom {
         self.write(|e| {
             e.doc.stylesheet_delete_rule(e.n(id)?, &[], index as usize).map_err(|err| fail(err.dom_exception_name(), format!("cannot delete rule {index}")))
         })
+    }
+}
+
+fn font_faces_at(doc: &BaseDocument, node: NodeId, path: &mut Vec<usize>, faces: &mut Vec<String>) {
+    for index in 0..doc.stylesheet_rule_count(node, path).unwrap_or(0) {
+        path.push(index);
+        match doc.stylesheet_rule_info(node, path) {
+            Some(info) if info.interface == "CSSFontFaceRule" => faces.push(info.css_text),
+            Some(info) if info.has_style_sheet => font_faces_at(doc, node, path, faces),
+            _ => {}
+        }
+        path.pop();
     }
 }

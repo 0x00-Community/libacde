@@ -17,6 +17,8 @@ use kurbo::Affine;
 
 pub use compose::{Composer, Op};
 #[cfg(target_os = "linux")]
+pub(crate) use device::Facts;
+#[cfg(target_os = "linux")]
 pub use device::{Backend, Device, Export, Exported, Fence, Signals};
 pub use hole::{Hole, Kept};
 #[cfg(not(target_os = "linux"))]

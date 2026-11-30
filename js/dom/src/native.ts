@@ -181,6 +181,7 @@ export interface DomNative {
 
   sheetRuleCount(id: number): number
   sheetRule(id: number, index: number): string
+  sheetFontFaces(id: number): string[]
   sheetInsertRule(id: number, rule: string, index: number): number
   sheetDeleteRule(id: number, index: number): void
   sheetDisabled(id: number): boolean

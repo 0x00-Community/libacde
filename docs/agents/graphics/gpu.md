@@ -34,7 +34,10 @@
   取不到 EGL 时 `import` 报错、`arm` 回 None. `draws_pages()` 说这个设备能不能画页面: Vulkan 恒为真 (vello 也能跑时), GLES 还要有 EGL 导入和
   `GL_EXT_EGL_image_storage` (画布要当存储纹理); 为假时调用方只把它给画布、WebGL、WebGPU. `describe()` 在 GLES 上多一项 `egl=`. `describe()`: 适配器、后端、驱动串、档位, 以及 vello 依赖的限额
   (每阶段存储缓冲数、计算工作组尺寸和调用数、工作组共享内存、存储缓冲大小) 和 downlevel 标志. `open_hardware()` (Vulkan, 不看节点) 留给还没改成按
-  `ACDE_RENDER` 选设备的调用方. 只建 OpenGL ES 上下文靠 `vendor/wgpu-hal` 的补丁 (见 `vendor.md`). 2D 场景 (`PaintScene` / `Scene` / `RenderCommand` / `Filter`, blitz-paint 和 render 直接画进它) 是 `acde-scene` 的;
+  `ACDE_RENDER` 选设备的调用方. 一个进程只用一个设备: 光栅线程开好 `Device` 后用 `device.gpu()` 做出要登记的 `Gpu` (同一个 wgpu 设备和队列, 并把后端、档位、downlevel、vello 能不能跑这些探测结果记在 `Gpu` 里);
+  之后同一进程再起光栅线程 (如会话重连后页面重新加载) 时不再开新设备, 用 `Device::of(&gpu)` 在已登记的那个 `Gpu` 上重建 `Device`: 设备、队列、探测结果取自 `Gpu`,
+  信号量 (`Signals`) 与 EGL 由新的 `Device` 自己在同一设备上新建、随它释放, 管线缓存已按设备开过不再开. 不是由 `device.gpu()` 做出的 `Gpu` (如宿主窗口的) 回错误.
+  光栅 (`Raster`) 只画自己设备上的图片: 页面的图片集不是登记在它设备上的那个 `Gpu` 的、或某张图片不在那个图片集里时, 这些图片不画, 记一条警告 (每个光栅一次), 进程不会因跨设备的纹理崩掉. 只建 OpenGL ES 上下文靠 `vendor/wgpu-hal` 的补丁 (见 `vendor.md`). 2D 场景 (`PaintScene` / `Scene` / `RenderCommand` / `Filter`, blitz-paint 和 render 直接画进它) 是 `acde-scene` 的;
   渲染器 (`Vello` / `Raster` / `Composer` / `Device` / `Offscreen` / `GpuImage`, Linux 上 dma-buf 画布导入和 sync_file) 在 src/vello;
   导出 dma-buf 的图像是 `Exported::export(device, &Export {size, format, modifiers, usage})`: 格式 `Rgba8Unorm` 或 `Bgra8Unorm`,
   `modifiers` 是允许的 DRM 修饰符 (至少一个, 由驱动从中选), 选中的那个在 `Exported::modifier`, `dmabuf()` 带着它; `Exported::texture` 是线性 RGBA、
