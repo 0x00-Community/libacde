@@ -213,7 +213,7 @@ export class WindowSelf {
   #menus: AppMenu[] = []
   readonly #handlers = new Map<OwnEvent, Set<(value?: unknown) => unknown>>()
   #unmount: (() => void) | null = null
-  #opening: Record<string, unknown> | null
+  readonly #opening: Record<string, unknown>[]
   #state: WindowState = 'normal'
   #output: WindowOutput
   #accent: string | null = null
@@ -227,7 +227,7 @@ export class WindowSelf {
     this.#rpc = rpc
     this.#surface = surface
     this.#page = page
-    this.#opening = opening
+    this.#opening = opening ? [opening] : []
     this.#output = output
   }
 
@@ -330,11 +330,8 @@ export class WindowSelf {
       const set = this.#handlers.get(name) ?? new Set()
       set.add(handler)
       this.#handlers.set(name, set)
-      const opening = name === 'request' ? this.#opening : null
-      if (opening) {
-        this.#opening = null
-        globalThis.queueMicrotask(() => handler(this.#received(opening)))
-      }
+      const waiting = name === 'request' ? this.#opening.splice(0) : []
+      if (waiting.length) globalThis.queueMicrotask(() => waiting.forEach((request) => handler(this.#received(request))))
       return () => set.delete(handler)
     },
   }
@@ -399,7 +396,7 @@ export class WindowSelf {
 
   deliver(request: Record<string, unknown>): void {
     const handlers = this.#handlers.get('request')
-    if (!handlers?.size) return void (this.#opening = request)
+    if (!handlers?.size) return void this.#opening.push(request)
     const received = this.#received(request)
     for (const handler of handlers) handler(received)
   }
