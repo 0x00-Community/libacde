@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::time::Instant;
 
+use acde_wire::asr::{Reply, Request, SAMPLE_RATE};
 use futures_lite::future::or;
 use ntex::time::{Millis, Seconds};
 use ntex::util::Bytes;
@@ -10,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::heard::{ANSWER, FRAME, Heard, LIMIT};
-use super::{Ctl, mic};
+use super::local::{self, Incoming};
+use super::{Ctl, Failure};
 
 const ENDPOINT: &str = "wss://frontier-audio-ime-ws.doubao.com/ocean/api/v1/ws";
 const REGISTER: &str = "https://log.snssdk.com/service/2/device_register/";
@@ -19,39 +21,52 @@ const AID: u32 = 401734;
 const APP_VERSION: &str = "1.5.1";
 const TT_CONSTANT: &str = "4dd4c2e6b83162090e52b3c7a6733ba41cb2462b829ab58a196b39db57177524f49baf7f08e8d68d26a72e37c1a95a2f1f05a51892aef2949732b62a38aadd58";
 
-pub(super) async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &impl Fn(Value), heard: &mut Heard) -> Result<Option<String>, String> {
+pub(super) async fn session(
+    id: u32,
+    ctl: async_channel::Receiver<Ctl>,
+    name: Option<String>,
+    emit: &impl Fn(Value),
+    heard: &mut Heard,
+) -> Result<Option<String>, Failure> {
     let opening = Instant::now();
-    let (mic, pcm) = mic::open(id).await?;
-    let mut mic = Some(mic);
+    let mut source = local::microphone(name).await?;
     let mut open = std::pin::pin!(Asr::open());
     let mut stop = false;
     let mut asr = loop {
-        let heard_or_told = or(async { Opening::Pcm(pcm.recv().await.ok()) }, async { Opening::Ctl(ctl.recv().await.ok()) });
-        let step = or(async { Opening::Done(open.as_mut().await) }, heard_or_told).await;
+        let step = or(
+            async { Opening::Done(open.as_mut().await) },
+            or(async { Opening::Incoming(source.next().await) }, async { Opening::Ctl(ctl.recv().await.ok()) }),
+        )
+        .await;
         match step {
             Opening::Done(asr) => {
                 let asr = asr?;
                 log::info!("voice #{id}: recognition service connected ({} ms)", opening.elapsed().as_millis());
                 break asr;
             }
-            Opening::Pcm(Some(chunk)) => heard.take(id, &chunk, emit),
-            Opening::Pcm(None) => return Err("the microphone stopped".into()),
+            Opening::Incoming(incoming) => {
+                if hear(id, incoming?, emit, heard)? {
+                    return Err("the speech service closed the microphone".into());
+                }
+            }
             Opening::Ctl(Some(Ctl::Finish)) => stop = true,
-            Opening::Ctl(_) => return Ok(None),
+            Opening::Ctl(_) => {
+                _ = source.request(&Request::Cancel).await;
+                return Ok(None);
+            }
         }
     };
-    let started = Instant::now();
-    let mut finishing: Option<Instant> = None;
+    let mut phase = Phase::Listening;
+    let mut deadline = Instant::now() + LIMIT;
     let mut transcript = Transcript::default();
     loop {
-        let deadline = finishing.unwrap_or(started + LIMIT);
         let wait = Millis::from(deadline.saturating_duration_since(Instant::now()));
         let step = if std::mem::take(&mut stop) {
             Step::Ctl(Some(Ctl::Finish))
         } else {
             or(
                 or(async { Step::Frame(asr.frames.recv().await) }, async {
-                    if finishing.is_some() { std::future::pending().await } else { Step::Pcm(pcm.recv().await.ok()) }
+                    if phase == Phase::Finishing { std::future::pending().await } else { Step::Incoming(source.next().await) }
                 }),
                 or(async { Step::Ctl(ctl.recv().await.ok()) }, async {
                     ntex::time::sleep(wait).await;
@@ -61,39 +76,45 @@ pub(super) async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &i
             .await
         };
         match step {
-            Step::Pcm(Some(chunk)) => {
-                heard.take(id, &chunk, emit);
+            Step::Incoming(incoming) => {
+                let done = hear(id, incoming?, emit, heard)?;
                 while heard.pending.len() >= FRAME {
                     let frame: Vec<u8> = heard.pending.drain(..FRAME).collect();
                     asr.audio(&frame).await?;
                 }
+                if done && phase == Phase::Listening {
+                    return Err("the speech service closed the microphone".into());
+                }
+                if done {
+                    if heard.last.is_none() {
+                        log::warn!("voice #{id}: the speech service never sent audio");
+                    }
+                    let rest = std::mem::take(&mut heard.pending);
+                    for frame in rest.chunks(FRAME) {
+                        asr.audio(frame).await?;
+                    }
+                    if asr.sequence == 0 {
+                        return Ok(Some(String::new()));
+                    }
+                    asr.send("FinishSession", None, &[]).await?;
+                    (phase, deadline) = (Phase::Finishing, Instant::now() + ANSWER);
+                }
             }
-            Step::Pcm(None) => return Err("the microphone stopped".into()),
-            Step::Ctl(Some(Ctl::Finish)) | Step::Timeout if finishing.is_none() => {
+            Step::Ctl(Some(Ctl::Finish)) | Step::Timeout if phase == Phase::Listening => {
                 if matches!(step, Step::Timeout) {
                     log::info!("voice #{id}: reached {} s, stopping", LIMIT.as_secs());
                 }
-                if heard.last.is_none() {
-                    log::warn!("voice #{id}: the microphone never sent audio");
-                }
-                mic = None;
-                while let Ok(chunk) = pcm.try_recv() {
-                    heard.pending.extend_from_slice(&chunk);
-                }
-                for frame in heard.pending.chunks(FRAME) {
-                    asr.audio(frame).await?;
-                }
-                heard.pending.clear();
-                if asr.sequence == 0 {
-                    return Ok(Some(String::new()));
-                }
-                asr.send("FinishSession", None, &[]).await?;
-                finishing = Some(Instant::now() + ANSWER);
+                source.request(&Request::Finish).await?;
+                (phase, deadline) = (Phase::Closing, Instant::now() + ANSWER);
             }
             Step::Timeout => return Err("speech recognition timed out".into()),
-            Step::Ctl(_) => return Ok(None),
+            Step::Ctl(Some(Ctl::Finish)) => {}
+            Step::Ctl(_) => {
+                _ = source.request(&Request::Cancel).await;
+                return Ok(None);
+            }
             Step::Frame(None) => return Err("the speech recognition connection closed".into()),
-            Step::Frame(Some(Err(error))) => return Err(format!("speech recognition: {error}")),
+            Step::Frame(Some(Err(error))) => return Err(format!("speech recognition: {error}").into()),
             Step::Frame(Some(Ok(Frame::Binary(data)))) => {
                 let Some(response) = asr.response(&data).await? else { continue };
                 if let Some((text, finished)) = response.update()
@@ -105,7 +126,6 @@ pub(super) async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &i
                     if response.event != "TaskFinished" {
                         _ = asr.send("FinishTask", None, &[]).await;
                     }
-                    drop(mic);
                     return Ok(Some(transcript.text));
                 }
             }
@@ -115,15 +135,34 @@ pub(super) async fn session(id: u32, ctl: async_channel::Receiver<Ctl>, emit: &i
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Listening,
+    Closing,
+    Finishing,
+}
+
+fn hear(id: u32, incoming: Incoming, emit: &impl Fn(Value), heard: &mut Heard) -> Result<bool, Failure> {
+    match incoming {
+        Incoming::Audio(samples) => heard.take(id, &samples),
+        Incoming::Reply(Reply::Level { value }) => emit(json!({"type": "level", "value": value})),
+        Incoming::Reply(Reply::Recording) => log::info!("voice #{id}: the speech service opened the microphone"),
+        Incoming::Reply(Reply::Error { reason, detail }) => return Err(Failure::because(reason, detail)),
+        Incoming::Reply(Reply::Done) => return Ok(true),
+        Incoming::Reply(_) => {}
+    }
+    Ok(false)
+}
+
 enum Opening {
     Done(Result<Asr, String>),
-    Pcm(Option<Vec<u8>>),
+    Incoming(Result<Incoming, Failure>),
     Ctl(Option<Ctl>),
 }
 
 enum Step {
     Frame(Option<Result<Frame, ntex::ws::error::WsError<()>>>),
-    Pcm(Option<Vec<u8>>),
+    Incoming(Result<Incoming, Failure>),
     Ctl(Option<Ctl>),
     Timeout,
 }
@@ -180,7 +219,7 @@ impl Asr {
         asr.send("StartTask", None, &[]).await?;
         asr.expect("TaskStarted").await?;
         let session = json!({
-            "audio_info": {"sample_rate": mic::RATE, "channel": 1, "format": "pcm"},
+            "audio_info": {"sample_rate": SAMPLE_RATE, "channel": 1, "format": "pcm"},
             "extra": {
                 "enable_punctuation": true,
                 "enable_asr_twopass": true,

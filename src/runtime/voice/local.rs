@@ -1,15 +1,15 @@
 use std::os::unix::net::UnixStream;
 use std::time::Instant;
 
-use acde_wire::asr::{self, Frame, Frames, Reason, Reply, Request};
+use acde_wire::asr::{self, Client, Frame, Frames, Reason, Reply, Request, Start};
 use async_io::Async;
 use futures_lite::future::or;
 use futures_lite::{AsyncReadExt, AsyncWriteExt};
 use ntex::time::Millis;
 use serde_json::{Value, json};
 
-use super::heard::{ANSWER, FRAME, Heard, LIMIT};
-use super::{Ctl, Failure, mic};
+use super::heard::{ANSWER, LIMIT};
+use super::{Ctl, Failure};
 
 pub(super) async fn open() -> Result<(Service, String), Failure> {
     let mut service = Service::connect().await?;
@@ -17,17 +17,24 @@ pub(super) async fn open() -> Result<(Service, String), Failure> {
     Ok((service, model))
 }
 
+pub(super) async fn microphone(name: Option<String>) -> Result<Service, Failure> {
+    let mut service = Service::connect().await?;
+    match service.hello().await {
+        Ok(_) | Err(Failure { reason: Some(_), .. }) => {}
+        Err(failure) => return Err(failure),
+    }
+    service.request(&Request::Start(Start { client: Client::Voice, hotwords: Vec::new(), recognize: false, name })).await?;
+    Ok(service)
+}
+
 pub(super) async fn session(
     id: u32,
     mut service: Service,
     ctl: async_channel::Receiver<Ctl>,
-    hotwords: Vec<String>,
+    start: Start,
     emit: &impl Fn(Value),
-    heard: &mut Heard,
 ) -> Result<Option<String>, Failure> {
-    let (mic, pcm) = mic::open(id).await?;
-    let mut mic = Some(mic);
-    service.request(&Request::Start { hotwords }).await?;
+    service.request(&Request::Start(start)).await?;
     let started = Instant::now();
     let mut finishing: Option<Instant> = None;
     let mut transcript = String::new();
@@ -35,9 +42,7 @@ pub(super) async fn session(
         let deadline = finishing.unwrap_or(started + LIMIT);
         let wait = Millis::from(deadline.saturating_duration_since(Instant::now()));
         let step = or(
-            or(async { Step::Reply(service.reply().await) }, async {
-                if finishing.is_some() { std::future::pending().await } else { Step::Pcm(pcm.recv().await.ok()) }
-            }),
+            async { Step::Incoming(service.next().await) },
             or(async { Step::Ctl(ctl.recv().await.ok()) }, async {
                 ntex::time::sleep(wait).await;
                 Step::Timeout
@@ -45,25 +50,9 @@ pub(super) async fn session(
         )
         .await;
         match step {
-            Step::Pcm(Some(chunk)) => {
-                heard.take(id, &chunk, emit);
-                while heard.pending.len() >= FRAME {
-                    let frame: Vec<u8> = heard.pending.drain(..FRAME).collect();
-                    service.audio(&frame).await?;
-                }
-            }
-            Step::Pcm(None) => return Err("the microphone stopped".into()),
             Step::Ctl(Some(Ctl::Finish)) | Step::Timeout if finishing.is_none() => {
                 if matches!(step, Step::Timeout) {
                     log::info!("voice #{id}: reached {} s, stopping", LIMIT.as_secs());
-                }
-                mic = None;
-                while let Ok(chunk) = pcm.try_recv() {
-                    heard.pending.extend_from_slice(&chunk);
-                }
-                let rest = std::mem::take(&mut heard.pending);
-                for frame in rest.chunks(FRAME) {
-                    service.audio(frame).await?;
                 }
                 service.request(&Request::Finish).await?;
                 finishing = Some(Instant::now() + ANSWER);
@@ -73,18 +62,17 @@ pub(super) async fn session(
                 _ = service.request(&Request::Cancel).await;
                 return Ok(None);
             }
-            Step::Reply(reply) => match reply? {
-                Reply::Partial { text } => emit(json!({"type": "partial", "text": format!("{transcript}{text}")})),
-                Reply::Final { text } => {
+            Step::Incoming(incoming) => match incoming? {
+                Incoming::Reply(Reply::Recording) => log::info!("voice #{id}: the speech service opened the microphone"),
+                Incoming::Reply(Reply::Level { value }) => emit(json!({"type": "level", "value": value})),
+                Incoming::Reply(Reply::Partial { text }) => emit(json!({"type": "partial", "text": format!("{transcript}{text}")})),
+                Incoming::Reply(Reply::Final { text }) => {
                     transcript.push_str(&text);
                     emit(json!({"type": "partial", "text": transcript}));
                 }
-                Reply::Error { reason, detail } => return Err(Failure::because(reason, detail)),
-                Reply::Done => {
-                    drop(mic);
-                    return Ok(Some(transcript));
-                }
-                Reply::Ready(_) | Reply::Unavailable { .. } => {}
+                Incoming::Reply(Reply::Error { reason, detail }) => return Err(Failure::because(reason, detail)),
+                Incoming::Reply(Reply::Done) => return Ok(Some(transcript)),
+                Incoming::Reply(Reply::Ready(_) | Reply::Unavailable { .. }) | Incoming::Audio(_) => {}
             },
         }
     }
@@ -98,10 +86,14 @@ pub(super) async fn check() -> Value {
 }
 
 enum Step {
-    Reply(Result<Reply, Failure>),
-    Pcm(Option<Vec<u8>>),
+    Incoming(Result<Incoming, Failure>),
     Ctl(Option<Ctl>),
     Timeout,
+}
+
+pub(super) enum Incoming {
+    Reply(Reply),
+    Audio(Vec<i16>),
 }
 
 pub(super) struct Service {
@@ -119,31 +111,27 @@ impl Service {
 
     async fn hello(&mut self) -> Result<String, Failure> {
         self.request(&Request::Hello { version: asr::VERSION }).await?;
-        let answer = ntex::time::timeout(Millis::from(ANSWER), self.reply()).await.map_err(|()| Failure::from("the speech service did not answer hello"))?;
+        let answer = ntex::time::timeout(Millis::from(ANSWER), self.next()).await.map_err(|()| Failure::from("the speech service did not answer hello"))?;
         match answer? {
-            Reply::Ready(model) => Ok(model.id),
-            Reply::Unavailable { reason, detail } => Err(Failure::because(reason, detail)),
-            other => Err(format!("the speech service answered hello with {other:?}").into()),
+            Incoming::Reply(Reply::Ready(model)) => Ok(model.id),
+            Incoming::Reply(Reply::Unavailable { reason, detail }) => Err(Failure::because(reason, detail)),
+            Incoming::Reply(other) => Err(format!("the speech service answered hello with {other:?}").into()),
+            Incoming::Audio(_) => Err("the speech service answered hello with audio".into()),
         }
     }
 
-    async fn request(&mut self, request: &Request) -> Result<(), Failure> {
-        self.send(&Frame::Control(request.to_json())).await
+    pub(super) async fn request(&mut self, request: &Request) -> Result<(), Failure> {
+        let frame = Frame::Control(request.to_json()).encode();
+        self.stream.write_all(&frame).await.map_err(|error| Failure::from(format!("the speech service connection: {error}")))
     }
 
-    async fn audio(&mut self, pcm: &[u8]) -> Result<(), Failure> {
-        self.send(&Frame::Audio(pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect())).await
-    }
-
-    async fn send(&mut self, frame: &Frame) -> Result<(), Failure> {
-        self.stream.write_all(&frame.encode()).await.map_err(|error| Failure::from(format!("the speech service connection: {error}")))
-    }
-
-    async fn reply(&mut self) -> Result<Reply, Failure> {
+    pub(super) async fn next(&mut self) -> Result<Incoming, Failure> {
         loop {
             match self.frames.next_frame() {
-                Some(Ok(Frame::Control(value))) => return Reply::from_json(&value).map_err(|why| format!("the speech service sent {why}").into()),
-                Some(Ok(Frame::Audio(_))) => continue,
+                Some(Ok(Frame::Control(value))) => {
+                    return Reply::from_json(&value).map(Incoming::Reply).map_err(|why| format!("the speech service sent {why}").into());
+                }
+                Some(Ok(Frame::Audio(samples))) => return Ok(Incoming::Audio(samples)),
                 Some(Err(error)) => return Err(format!("the speech service sent a bad frame: {error}").into()),
                 None => {}
             }
