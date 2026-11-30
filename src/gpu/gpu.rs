@@ -30,6 +30,8 @@ pub struct Gpu {
     signals: Mutex<Option<crate::vello::Signals>>,
     #[cfg(target_os = "linux")]
     fenceless: AtomicBool,
+    #[cfg(target_os = "linux")]
+    facts: OnceLock<crate::vello::Facts>,
 }
 
 enum State {
@@ -247,6 +249,8 @@ impl Gpu {
             #[cfg(target_os = "linux")]
             signals: Mutex::new(None),
             #[cfg(target_os = "linux")]
+            facts: OnceLock::new(),
+            #[cfg(target_os = "linux")]
             fenceless: AtomicBool::new(false),
         });
         let weak = Arc::downgrade(&gpu);
@@ -276,6 +280,16 @@ impl Gpu {
             }
         });
         gpu
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn remember(&self, facts: crate::vello::Facts) {
+        _ = self.facts.set(facts);
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn facts(&self) -> Option<&crate::vello::Facts> {
+        self.facts.get()
     }
 
     pub fn set_compositor(&self, compositor: Arc<dyn Compositor>) -> bool {

@@ -1,8 +1,11 @@
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::path::Path;
 
+use std::sync::Arc;
+
 use crate::gpu::DeviceRequest;
 use crate::gpu::Dmabuf;
+use crate::gpu::Gpu;
 use crate::gpu::egl::{DRM_FORMAT_ABGR8888, Egl};
 
 use ash::vk;
@@ -53,6 +56,14 @@ pub struct Device {
     egl: Result<Egl, String>,
 }
 
+#[derive(Clone)]
+pub(crate) struct Facts {
+    backend: Backend,
+    tier: &'static str,
+    downlevel: wgpu::DownlevelCapabilities,
+    vello: Result<(), String>,
+}
+
 pub struct Signals {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -99,6 +110,21 @@ impl Device {
         Ok(Self::assemble(&adapter, opened, Backend::Vulkan, Ok(())))
     }
 
+    pub fn gpu(&self) -> Arc<Gpu> {
+        let gpu = Gpu::new(self.device.clone(), self.queue.clone(), self.info.clone());
+        gpu.remember(self.facts());
+        gpu
+    }
+
+    pub fn of(gpu: &Gpu) -> Result<Self, String> {
+        let facts = gpu.facts().ok_or_else(|| format!("{} was not opened as a web layer device", gpu.info.name))?;
+        Ok(Self::with(gpu.device.clone(), gpu.queue.clone(), gpu.info.clone(), facts.clone()))
+    }
+
+    fn facts(&self) -> Facts {
+        Facts { backend: self.backend, tier: self.tier, downlevel: self.downlevel.clone(), vello: self.vello.clone() }
+    }
+
     pub fn fits_vello(&self) -> bool {
         self.vello.is_ok()
     }
@@ -143,14 +169,18 @@ impl Device {
     }
 
     fn assemble(adapter: &wgpu::Adapter, (device, queue, tier): Opened, backend: Backend, vello: Result<(), String>) -> Self {
-        let downlevel = adapter.get_downlevel_capabilities();
+        super::pipelines::open(&device, &adapter.get_info());
+        let facts = Facts { backend, tier, downlevel: adapter.get_downlevel_capabilities(), vello };
+        Self::with(device, queue, adapter.get_info(), facts)
+    }
+
+    fn with(device: wgpu::Device, queue: wgpu::Queue, info: wgpu::AdapterInfo, Facts { backend, tier, downlevel, vello }: Facts) -> Self {
         let signals = Signals::new(&device, &queue);
         let egl = match backend {
             Backend::Gles => Egl::new(&device),
             Backend::Vulkan => Err("a Vulkan device".into()),
         };
-        super::pipelines::open(&device, &adapter.get_info());
-        Self { device, queue, info: adapter.get_info(), backend, tier, downlevel, vello, signals, egl }
+        Self { device, queue, info, backend, tier, downlevel, vello, signals, egl }
     }
 
     fn adapters(backend: Backend) -> Vec<wgpu::Adapter> {
