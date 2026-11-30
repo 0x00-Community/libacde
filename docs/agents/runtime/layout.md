@@ -168,6 +168,9 @@
   - DevTools: 进程里只有一个端点 (`DevTools.targets` 每次整张替换), 所以每个启动器拿到的是会话包过的 `NativeDevTools` (`Seat.devtools`): 各自登记自己页面的目标,
     会话合起来交给端点 (`/json/list` 同时有桌面和各应用; 页面结束时它的目标去掉), 端口同一个.
   - SIGTERM / SIGINT / SIGHUP、`quit`、`session.logout`、`--seconds` 或桌面退出结束会话: 先关所有应用, 再断服务和桌面的连接; `--shot` 截整个宿主窗口.
+- **会话的图标** (只在没有管家时): 启动器开宿主窗口时经 `native.Shell.broker({title, icon})` 把会话的图标交给宿主, `icon` 是图标文件的绝对路径, 没有就不传.
+  本地会话用桌面清单的 `icon` (包里的文件在才给, `LocalRegistry.desktopIcon`); 单应用用应用清单里写成图片的 `icon` (按资源前缀找文件, `appIconFile`),
+  写成 freedesktop 图标名的不给 (宿主上没有图标主题). 坐在本地会话里的应用用会话的 Shell, 不另给. 宿主怎么显示见 acdev-next `docs/agents/hostwin.md`「会话的图标」.
 - **锁屏页预览** (`lock <桌面 id|目录>`, 只在没有管家时, `acdev dev --lock` 用): 按 `ACDE_PATH` 或目录找桌面包, 打开它清单 `lock`
   写的页面 (桌面窗口, 等级最低, 授予全无, 页面初始化数据带 `lock: true`, 所以只有 `acde:lock` 和 `acde:services`). `lock.user` / `lock.unlock` / `lock.cancel` 由
   `js/launcher/src/app/lock.ts` 的 `FakeLock` 回答: 固定用户 (头像 null); `cancel` 直接成功; `right-password` 解锁 (第二个参数不看), `wrong-password` auth (403)、`busy-password` busy (409)、

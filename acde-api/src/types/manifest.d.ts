@@ -17,6 +17,9 @@ export interface DesktopManifest {
   readonly description?: string
   readonly entry: string
   readonly lock?: string
+  /** the desktop's icon: a `.svg` or `.png` inside the package (a path like `entry`); hosts without acdes show it for the session, such as
+   * in the macOS Dock */
+  readonly icon?: string
   readonly services?: readonly (string | DesktopService)[]
   readonly heapMb?: number
   readonly backend?: DesktopBackend

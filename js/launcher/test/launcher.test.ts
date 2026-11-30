@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { bindNatives } from '../../page/src/sys/natives.ts'
-import { AppLookup, hostNavigator, webInit } from '../src/app/app.ts'
+import { AppLookup, appIconFile, hostNavigator, webInit } from '../src/app/app.ts'
 import { LaunchArgs } from '../src/args.ts'
 import { route, unsupported } from '../src/app/calls.ts'
 import {
@@ -13,7 +13,12 @@ import { backendUp, Callbacks, incomingCall, released, ServiceHost, shapeOf } fr
 import { LentCallbacks } from '../src/manager/lent.ts'
 import { Rpc } from '../../page/src/rpc.ts'
 
-bindNatives({ host: { logEnabled: () => false, log: () => {} }, sys: { platform: 'linux', argv: [], pid: 1 } } as never)
+const ICON_FILES = new Set(['/w/art/hello.svg', '/w/hello.png'])
+const fileStat = { isFile: true, isDirectory: false, isSymbolicLink: false, size: 1, mtimeMs: 1, mode: 0o644 }
+bindNatives({
+  host: { logEnabled: () => false, log: () => {} },
+  sys: { platform: 'linux', argv: [], pid: 1, stat: (path: string) => (ICON_FILES.has(path) ? fileStat : null) },
+} as never)
 
 const pkg = (apps: unknown[], extra: object = {}) => JSON.stringify({ name: 'demo', acde: { apiLevel: 1, apps, ...extra } })
 const app = (id: string, entry = '/index.html') => ({ id, label: id.toUpperCase(), icon: 'apps', entry })
@@ -61,6 +66,14 @@ describe('the single-app launcher', () => {
     assert.deepEqual(init('ed').resources.find((r) => r.prefix === '/')?.dirs, ['/w/web/', '/w/'])
     assert.equal(init('root').url, 'http://acde.local/')
     assert.equal(init('about').url, 'http://acde.local/about.html')
+  })
+
+  test('the host shows an app\'s icon when it is an image among the assets; an icon name has no file', () => {
+    const files = (icon: string) => ({ '/w/package.json': pkg([{ ...app('hello'), icon }], { assets: { '/img/': ['art'] } }) })
+    assert.equal(appIconFile(lookup(files('/img/hello.svg')).find('/w', [], '/')), '/w/art/hello.svg')
+    assert.equal(appIconFile(lookup(files('/hello.png')).find('/w', [], '/')), '/w/hello.png')
+    assert.equal(appIconFile(lookup(files('/img/gone.svg')).find('/w', [], '/')), null)
+    assert.equal(appIconFile(lookup(files('accessories-text-editor')).find('/w', [], '/')), null)
   })
 
   test('the host navigator names the platform and leaves the user agent to the page', () => {

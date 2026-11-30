@@ -370,6 +370,9 @@ export class Manifest {
         if (!Manifest.packagePath(path)) errors.push(`${at}: ${field} must be a path inside the package, such as ${example}`)
         else if (isFile && !isFile(path)) errors.push(`${at}: no ${field} ${path}`)
       }
+      const icon: unknown = desktop?.icon
+      if (icon !== undefined && !Manifest.desktopIcon(icon)) errors.push(`${at}: icon must be a .svg or .png inside the package, such as desktop/icon.svg`)
+      else if (icon !== undefined && isFile && !isFile(icon as string)) errors.push(`${at}: no icon ${icon}`)
       const backend = Manifest.desktopBackend(desktop?.backend)
       if (typeof backend === 'string') errors.push(`${at}: ${backend}`)
       else if (backend?.program && isFile && !isFile(backend.program.entry)) errors.push(`${at}: no backend.program.entry ${backend.program.entry}`)
@@ -443,6 +446,10 @@ export class Manifest {
     const valid = (s: unknown) => typeof s === 'string' && /^[a-z][a-z0-9+.-]*$/.test(s) && s !== 'file'
     if (!Array.isArray(raw) || !raw.every(valid)) return 'schemes lists lower-case URL schemes without the colon (https, mailto); file is not one'
     return [...(raw as string[])]
+  }
+
+  static desktopIcon(raw: unknown): raw is string {
+    return Manifest.packagePath(raw) && /\.(svg|png)$/i.test(raw)
   }
 
   static packagePath(raw: unknown): raw is string {

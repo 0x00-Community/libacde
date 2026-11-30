@@ -85,6 +85,17 @@ describe('the local registry of acdev dev', () => {
     assert.deepEqual(registry.apps.map((a) => [a.app.id, a.package.system]), [['appa', false], ['files', true], ['store', false], ['notes', false]])
   })
 
+  test('the desktop\'s icon is its package file when the manifest names one that is there', () => {
+    const iconed = (icon: unknown) => ({
+      '/work/desk/package.json': pkg('desk', { desktops: [{ id: 'desk', name: 'Desk', entry: 'index.html', icon }] }),
+    })
+    assert.equal(LocalRegistry.scan(files(iconed('art/desk.svg'), ['/work/desk/art/desk.svg']), dev(['/work']), 'desk').desktopIcon(), '/work/desk/art/desk.svg')
+    assert.equal(LocalRegistry.scan(files(iconed('art/desk.svg')), dev(['/work']), 'desk').desktopIcon(), null, 'not there')
+    assert.equal(LocalRegistry.scan(files(iconed('../desk.svg'), ['/work/desk.svg']), dev(['/work']), 'desk').desktopIcon(), null, 'outside the package')
+    assert.equal(LocalRegistry.scan(files(iconed('preferences-desktop'), ['/work/desk/preferences-desktop']), dev(['/work']), 'desk').desktopIcon(), null)
+    assert.equal(LocalRegistry.scan(files(TREE), dev(['/work']), 'desk').desktopIcon(), null, 'none given')
+  })
+
   test('no desktop id takes the first desktop; an unknown one is a 404', () => {
     assert.equal(LocalRegistry.scan(files(TREE), dev(['/work']), null).desktop.desktop.id, 'desk')
     assert.throws(() => LocalRegistry.scan(files(TREE), dev(['/work']), 'other'), {

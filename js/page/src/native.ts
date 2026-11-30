@@ -186,7 +186,7 @@ export interface NativeDevTools {
 }
 
 export interface Native {
-  Shell: { broker(options?: { title?: string }): unknown; readonly hosted?: boolean }
+  Shell: { broker(options?: { title?: string; icon?: string }): unknown; readonly hosted?: boolean }
   DevTools?: NativeDevTools
   Finder?: new () => object
   Appearance?: { open(): Promise<NativeAppearance> }
