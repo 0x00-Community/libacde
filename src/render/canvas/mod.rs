@@ -43,6 +43,15 @@ fn crop(rgba: &[u8], width: u32, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
     (y as usize..(y + h) as usize).flat_map(|line| &rgba[line * stride + x as usize * 4..][..row]).copied().collect()
 }
 
+fn put_rows(canvas: &mut [u8], width: u32, data: &[u8], data_width: u32, [sx, sy]: [u32; 2], [x, y, w, h]: [u32; 4]) {
+    let (stride, from_stride, row) = (width as usize * 4, data_width as usize * 4, w as usize * 4);
+    for i in 0..h as usize {
+        let to = (y as usize + i) * stride + x as usize * 4;
+        let from = (sy as usize + i) * from_stride + sx as usize * 4;
+        canvas[to..to + row].copy_from_slice(&data[from..from + row]);
+    }
+}
+
 pub(crate) type TextLayout = blitz_dom::parley::Layout<blitz_dom::node::TextBrush>;
 
 pub(crate) trait Shaper {
@@ -478,14 +487,24 @@ impl Canvas {
         if ![at.x, at.y, dirty.x0, dirty.y0, dirty.x1, dirty.y1].iter().all(|v| v.is_finite()) || data.len() < (w * h * 4) as usize {
             return;
         }
-        let Some(image) = self.render() else { return };
-        let (cw, ch) = (i64::from(image.texture.width()), i64::from(image.texture.height()));
+        let image = self.render();
+        let Some((cw, ch)) = image.as_ref().map(|image| (image.texture.width(), image.texture.height())).or_else(|| self.pixel_size()) else { return };
+        let (cw, ch) = (i64::from(cw), i64::from(ch));
         let dirty = dirty.abs().intersect(Rect::new(0.0, 0.0, f64::from(w), f64::from(h))).round();
         let (dx, dy) = (at.x.trunc() as i64, at.y.trunc() as i64);
         let (x0, y0) = ((dirty.x0 as i64).max(-dx), (dirty.y0 as i64).max(-dy));
         let (x1, y1) = ((dirty.x1 as i64).min(cw - dx), (dirty.y1 as i64).min(ch - dy));
-        if x1 > x0 && y1 > y0 {
-            gpu::write(&image, data, (w, h), [x0 as u32, y0 as u32], [(x0 + dx) as u32, (y0 + dy) as u32, (x1 - x0) as u32, (y1 - y0) as u32]);
+        let area = (x1 > x0 && y1 > y0).then(|| ([x0 as u32, y0 as u32], [(x0 + dx) as u32, (y0 + dy) as u32, (x1 - x0) as u32, (y1 - y0) as u32]));
+        let Some(image) = image else {
+            let Some((from, to)) = area else { return };
+            let size = (cw as u32, ch as u32);
+            let Some(mut rgba) = self.pixels([0, 0, size.0, size.1]) else { return };
+            put_rows(&mut rgba, size.0, data, w, from, to);
+            self.restart_cpu(size, rgba);
+            return;
+        };
+        if let Some((from, to)) = area {
+            gpu::write(&image, data, (w, h), from, to);
         }
         self.restart(Some(image));
     }
@@ -637,6 +656,23 @@ impl Canvas {
         };
     }
 
+    fn restart_cpu(&mut self, (width, height): (u32, u32), rgba: Vec<u8>) {
+        let image = peniko::ImageData {
+            data: peniko::Blob::new(Arc::new(rgba)),
+            format: peniko::ImageFormat::Rgba8,
+            alpha_type: peniko::ImageAlphaType::Alpha,
+            width,
+            height,
+        };
+        let mut scene = Scene::new();
+        scene.draw_image(peniko::ImageBrush { image, sampler: peniko::ImageSampler::default() }.as_ref(), Affine::IDENTITY);
+        for (path, rule) in &self.state.clips {
+            scene.push_clip_layer(*rule, Affine::IDENTITY, path);
+        }
+        self.scene = Arc::new(scene);
+        self.bitmap = Default::default();
+    }
+
     fn extents(line: &blitz_dom::parley::Line<blitz_dom::node::TextBrush>) -> (f64, f64) {
         line.items()
             .filter_map(|item| match item {
@@ -693,7 +729,20 @@ impl Canvas {
 
 #[cfg(test)]
 mod tests {
-    use super::crop;
+    use super::{crop, put_rows};
+
+    #[test]
+    fn put_rows_replaces_only_the_dirty_rectangle_at_its_place() {
+        let mut canvas = vec![9u8; 4 * 3 * 4];
+        let data: Vec<u8> = (0..2 * 2).flat_map(|i| [i, i, i, 128]).collect();
+        put_rows(&mut canvas, 4, &data, 2, [1, 0], [2, 1, 1, 2]);
+        let at = |x: usize, y: usize| canvas[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].to_vec();
+        assert_eq!(at(2, 1), [1, 1, 1, 128]);
+        assert_eq!(at(2, 2), [3, 3, 3, 128]);
+        assert_eq!(at(1, 1), [9, 9, 9, 9]);
+        assert_eq!(at(3, 1), [9, 9, 9, 9]);
+        assert_eq!(at(2, 0), [9, 9, 9, 9]);
+    }
 
     #[test]
     fn crop_takes_the_rows_and_columns_of_the_rectangle() {
