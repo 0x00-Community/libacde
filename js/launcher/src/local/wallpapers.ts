@@ -173,7 +173,8 @@ export class LocalWallpapers {
   #media(given: unknown, dir: string): string | null {
     if (given === undefined || given === null) return null
     if (typeof given !== 'string' || !isAbsolute(given)) throw badRequest('backend.openWallpaper: media is the absolute path of a file or folder')
-    if (!this.deps.trusted().some((folder) => dir === folder || inside(dir, folder))) {
+    const trusted = this.deps.trusted()
+    if (!trusted.some((folder) => dir === folder || inside(dir, folder))) {
       throw forbidden('backend.openWallpaper: media is lent only to pages of the desktop package')
     }
     const { files } = this.deps
@@ -182,8 +183,11 @@ export class LocalWallpapers {
     if (real === null) throw badRequest(`backend.openWallpaper: media ${given} does not exist`)
     const folder = files.isDirectory(real) ? real : real.slice(0, real.lastIndexOf('/')) || '/'
     const underHome = inside(folder, home) && !folder.slice(home.length + 1).split('/').some((part) => part.startsWith('.'))
-    if (!underHome && !SYSTEM_DATA.some((system) => inside(folder, system))) {
-      throw forbidden('backend.openWallpaper: media is lent only from inside the home folder (no hidden folders) or /usr/share, /usr/lib')
+    // The desktop package's own pictures wherever it is installed: inside an app bundle in
+    // /Applications, or under ~/.local/share, which the hidden-folder rule above would refuse.
+    const ownPackage = trusted.some((pkg) => folder === pkg || inside(folder, pkg))
+    if (!underHome && !ownPackage && !SYSTEM_DATA.some((system) => inside(folder, system))) {
+      throw forbidden('backend.openWallpaper: media is lent only from the desktop package, inside the home folder (no hidden folders) or /usr/share, /usr/lib')
     }
     return folder
   }

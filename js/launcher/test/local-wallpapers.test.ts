@@ -8,8 +8,9 @@ bindNatives({
   sys: { platform: 'darwin', argv: [], pid: 4242, env: () => ({}), stderr: () => {}, homedir: () => '/home/me' },
 } as never)
 
-const FOLDERS = new Set(['/pkg', '/pkg/dist/wallpaper', '/home/me/Pictures', '/home/me/.cache', '/usr/share/backgrounds', '/home/me', '/etc'])
-const FILES = new Set(['/pkg/dist/wallpaper/index.html', '/home/me/Pictures/sea.jpg', '/etc/passwd'])
+const INSTALLED = '/home/me/.local/share/acde/packages/dopame'
+const FOLDERS = new Set(['/pkg', '/pkg/dist/wallpaper', '/pkg/dist/wallpapers', INSTALLED, `${INSTALLED}/dist/wallpaper`, `${INSTALLED}/dist/wallpapers`, '/home/me/.local/share/acde/packages', '/home/me/Pictures', '/home/me/.cache', '/usr/share/backgrounds', '/home/me', '/etc'])
+const FILES = new Set(['/pkg/dist/wallpaper/index.html', '/pkg/dist/wallpapers/Rise.jpg', `${INSTALLED}/dist/wallpapers/Rise.jpg`, `${INSTALLED}/dist/wallpaper/index.html`, '/home/me/Pictures/sea.jpg', '/etc/passwd'])
 const LINKS: Record<string, string> = { '/home/me/sea-link.jpg': '/home/me/Pictures/sea.jpg', '/home/me/escape': '/etc', '/link/me': '/home/me' }
 
 class FakePage {
@@ -23,7 +24,7 @@ class FakePage {
   }
 }
 
-function wallpapers(home = '/home/me') {
+function wallpapers(home = '/home/me', pkg = '/pkg') {
   const started: { ask: WallpaperAsk; page: FakePage; ready: () => void; ended: () => void }[] = []
   const told: Record<string, unknown>[] = []
   const toned: [string, unknown][] = []
@@ -44,7 +45,7 @@ function wallpapers(home = '/home/me') {
       isFile: (path) => FILES.has(path),
     },
     home,
-    trusted: () => ['/pkg'],
+    trusted: () => [pkg],
     start: (ask, ready, ended) => {
       const page = new FakePage()
       started.push({ ask, page, ready, ended })
@@ -142,6 +143,18 @@ describe('backend.openWallpaper and its friends in the local session (#57): the 
       [{ ...page, dir: '/home/me/Pictures', entry: 'sea.jpg', media: '/home/me/Pictures' }, 403],
     ]
     for (const [given, status] of refusals) assert.throws(() => walls.open(given), { status } as never, JSON.stringify(given))
+  })
+
+  test("media is lent from the desktop package's own folders, wherever the package is installed", () => {
+    const { walls, started } = wallpapers()
+    walls.open({ ...page, media: '/pkg/dist/wallpapers/Rise.jpg' })
+    assert.deepEqual(started.map((s) => s.ask.media), ['/pkg/dist/wallpapers'], 'outside home, beside an app bundle in /Applications')
+    const installed = wallpapers('/home/me', INSTALLED)
+    const own = { output: 'host', dir: `${INSTALLED}/dist/wallpaper`, entry: 'index.html' }
+    installed.walls.open({ ...own, media: `${INSTALLED}/dist/wallpapers/Rise.jpg` })
+    assert.deepEqual(installed.started.map((s) => s.ask.media), [`${INSTALLED}/dist/wallpapers`], 'under a hidden folder of home')
+    assert.throws(() => installed.walls.open({ ...own, media: '/home/me/.local/share/acde/packages' }), { status: 403 } as never, 'not the folder around it')
+    assert.throws(() => walls.open({ ...page, media: '/home/me/.cache' }), { status: 403 } as never, 'other hidden folders stay refused')
   })
 
   test('setWallImage reads how light the picture is (a light ink means a dark picture), keeps it for the screen and answers it', async () => {
