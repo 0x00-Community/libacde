@@ -8,7 +8,7 @@ import { onceSignal, process } from '../../page/src/sys/process'
 import { Rpc } from '../../page/src/rpc'
 import { SessionLanguage } from '../../page/src/language'
 import { PageSource } from '../../page/src/page'
-import { desktopInit, hostNavigator, webInit, type Place } from './app/app'
+import { appIconFile, desktopInit, hostNavigator, webInit, type Place } from './app/app'
 import { FakeLock } from './app/lock'
 import { AppMenus } from './app/menus'
 import { PageCalls } from './app/page'
@@ -41,7 +41,7 @@ import type { Grant, GrantOptions, LauncherShell } from './shell'
 interface LauncherNatives extends Natives {
   readonly native: {
     readonly Windows?: { connect(): LauncherShell }
-    readonly Shell?: { broker(options?: { title?: string }): LauncherShell }
+    readonly Shell?: { broker(options?: { title?: string; icon?: string }): LauncherShell }
     readonly Manager?: { connect(): ManagerLink }
     readonly DevTools?: NativeDevTools
     readonly Appearance?: AppearancePortal
@@ -104,7 +104,7 @@ class Launcher {
 
   constructor(natives: LauncherNatives, readonly session: Session, readonly manager: ManagerLink | null, readonly args: LaunchArgs, seat: Seat | null = null) {
     this.#seat = seat
-    this.#shell = seat?.shell ?? Launcher.shell(natives, session.label)
+    this.#shell = seat?.shell ?? Launcher.shell(natives, session.label, session.kind === 'app' && session.found ? appIconFile(session.found) : null)
     this.#replays = !natives.native.Windows
     this.#shell.onEvents(() => this.#notified())
     manager?.onEvents(() => this.#notified())
@@ -160,7 +160,7 @@ class Launcher {
 
   static localParts(natives: LauncherNatives, args: LaunchArgs): LocalDesktopParts {
     return {
-      shell: (title) => Launcher.shell(natives, title),
+      shell: (title, icon) => Launcher.shell(natives, title, icon),
       ...(natives.native.DevTools && { devtools: natives.native.DevTools }),
       ...(natives.native.Appearance && { nativeAppearance: natives.native.Appearance }),
       launcher: (given, link, seat) => new Launcher(natives, given, link, args, seat),
@@ -169,10 +169,10 @@ class Launcher {
     }
   }
 
-  static shell(natives: LauncherNatives, title: string): LauncherShell {
+  static shell(natives: LauncherNatives, title: string, icon: string | null = null): LauncherShell {
     const { Windows, Shell } = natives.native
     if (Windows) return Windows.connect()
-    if (Shell) return Shell.broker({ title })
+    if (Shell) return Shell.broker({ title, ...(icon !== null && { icon }) })
     throw new Error('the runtime offers no windows: neither native.Windows (acdes) nor native.Shell (acdev)')
   }
 

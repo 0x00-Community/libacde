@@ -16,6 +16,10 @@ export interface Files {
   readDir(path: string): string[]
 }
 
+export function appIconFile(found: Found): string | null {
+  return Manifest.iconImage(found.app.icon) ? PageSource.file(found.app.icon, found.resources) : null
+}
+
 export interface HostNavigator {
   readonly platform: string
 }

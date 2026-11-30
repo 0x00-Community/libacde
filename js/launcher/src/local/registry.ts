@@ -193,6 +193,13 @@ export class LocalRegistry {
     return `${PACKAGES_PREFIX}${root.name}/${relative}`
   }
 
+  desktopIcon(): string | null {
+    const { package: pkg, desktop } = this.desktop
+    if (!Manifest.desktopIcon(desktop.icon)) return null
+    const file = join(pkg.dir, desktop.icon)
+    return this.files.isFile(file) ? file : null
+  }
+
   #packageFile(pkg: LocalPackage, path: string): string | null {
     const resource = pkg.resources.filter((r) => path.startsWith(r.prefix)).sort((a, b) => b.prefix.length - a.prefix.length)[0]
     if (!resource) return null

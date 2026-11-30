@@ -38,6 +38,26 @@ describe('the lock entry of a desktop', () => {
   })
 })
 
+describe('the icon of a desktop', () => {
+  const entry = { entry: 'desktop/index.html' }
+  const withIcon = (path: string) => (file: string) => files.has(file) || file === path
+
+  test('is optional: an .svg or .png inside the package that is there', () => {
+    assert.deepEqual(errors(entry), [])
+    assert.deepEqual(errors({ ...entry, icon: 'desktop/icon.svg' }, withIcon('desktop/icon.svg')), [])
+    assert.deepEqual(errors({ ...entry, icon: 'dist/Icon.PNG' }, withIcon('dist/Icon.PNG')), [])
+    assert.deepEqual(errors({ ...entry, icon: 'desktop/gone.svg' }), ['desktop "dopame": no icon desktop/gone.svg'])
+  })
+
+  test('outside the package, another kind of file or not a string is refused, with or without a file check', () => {
+    for (const icon of ['/usr/share/icons/dopame.svg', '../icon.svg', 'desktop/../../icon.png', 'desktop/icon.jpg', 'system-file-manager', '', 3]) {
+      const found = errors({ ...entry, icon }, undefined)
+      assert.equal(found.length, 1, String(icon))
+      assert.match(found[0]!, /desktop "dopame": icon must be a \.svg or \.png inside the package/)
+    }
+  })
+})
+
 describe('the backend of a desktop', () => {
   const entry = { entry: 'desktop/index.html' }
 

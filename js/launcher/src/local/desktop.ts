@@ -10,7 +10,7 @@ import { LocalRegistry } from './registry'
 import { LocalSession, type LocalHost } from './session'
 
 export interface LocalDesktopParts extends Pick<LocalHost, 'launcher' | 'service' | 'nativeAppearance'> {
-  shell(title: string): LauncherShell
+  shell(title: string, icon: string | null): LauncherShell
   readonly devtools?: NativeDevTools
   readonly signals: readonly ('SIGTERM' | 'SIGINT' | 'SIGHUP')[]
 }
@@ -26,7 +26,7 @@ export async function localDesktop(args: LaunchArgs, parts: LocalDesktopParts): 
   }
   const scan = () => LocalRegistry.scan(files, roots, args.app || null)
   const registry = scan()
-  const shell = parts.shell(registry.desktop.desktop.name)
+  const shell = parts.shell(registry.desktop.desktop.name, registry.desktopIcon())
   const data = [xdgHome('data'), ...(process.env['XDG_DATA_DIRS'] || '/usr/local/share:/usr/share').split(':').filter(Boolean)]
   if (process.platform === 'darwin') data.push('/opt/homebrew/share', '/opt/local/share')
   const writeText = (file: string, text: string) => {
