@@ -3,7 +3,7 @@ use std::os::fd::OwnedFd;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use super::{Composer, Device, GpuImage, Hole, Kept, Op, Overrides, Shared, Vello};
+use super::{Composer, Device, GpuImage, Hole, ImageSet, Kept, Op, Overrides, Shared, Vello};
 use crate::gpu::{Backdrop, Content, Dmabuf, Paint, Part, Pass, Px, RenderCommand, Scene, Segment, Submitted};
 use kurbo::{Affine, Rect, Shape};
 use peniko::Color;
@@ -145,11 +145,15 @@ pub struct Raster {
     views: HashMap<u64, (Weak<GpuImage>, wgpu::TextureView)>,
     blitted: Vec<(Arc<GpuImage>, u64)>,
     frame: u64,
+    home: Option<Arc<ImageSet>>,
+    strayed: bool,
 }
 
 impl Raster {
     pub fn new(device: Device, poll: bool) -> Result<Self, String> {
-        let lock = crate::gpu::Gpu::get().flatten().filter(|gpu| gpu.device == device.device).map(|gpu| gpu.shared.clone());
+        let published = crate::gpu::Gpu::get().flatten().filter(|gpu| gpu.device == device.device);
+        let lock = published.as_ref().map(|gpu| gpu.shared.clone());
+        let home = published.map(|gpu| gpu.images.clone());
         let vello = Vello::warmed(&device.device, &device.queue, lock)?;
         let composer = Composer::new(&device.device, &device.queue);
         Ok(Self {
@@ -165,6 +169,8 @@ impl Raster {
             views: HashMap::new(),
             blitted: Vec::new(),
             frame: 0,
+            home,
+            strayed: false,
         })
     }
 
@@ -216,6 +222,14 @@ impl Raster {
         let mut encoder = self.device.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("acde page") });
         self.spent = Spent::default();
         self.frame += 1;
+        let mut none;
+        let images = if self.home.as_ref().is_some_and(|home| Arc::ptr_eq(home, images.images())) {
+            images
+        } else {
+            self.stray();
+            none = Overrides::from(Arc::default());
+            &mut none
+        };
         if let Err(e) = self.draw_passes(&mut encoder, &passes, images) {
             self.kept.clear();
             self.blitted.clear();
@@ -483,6 +497,17 @@ impl Raster {
         Some((*key, Blit { image, ..quick.blit.clone() }))
     }
 
+    fn stray(&mut self) {
+        if std::mem::replace(&mut self.strayed, true) {
+            return;
+        }
+        let name = &self.device.info.name;
+        match self.home {
+            None => log::warn!("web layer: no Gpu is published on {name}, this raster's device, so no page image is drawn (publish it with Device::gpu)"),
+            Some(_) => log::warn!("web layer: images of another GPU device than {name}'s reach this raster; they are left out"),
+        }
+    }
+
     fn view(&mut self, image: &Arc<GpuImage>) -> wgpu::TextureView {
         self.views.entry(image.id()).or_insert_with(|| (Arc::downgrade(image), image.texture.create_view(&wgpu::TextureViewDescriptor::default()))).1.clone()
     }
@@ -562,6 +587,7 @@ impl Raster {
                 Step::Clear { canvas, regions: Some(regions) } => self.composer.clear_rects(encoder, &canvas, regions.iter().map(|r| r.xywh())),
                 Step::Clear { canvas, regions: None } => self.composer.clear(encoder, &canvas),
                 Step::Backdrop { canvas, backdrop } => self.composer.backdrop(encoder, &canvas, backdrop),
+                Step::Blit { blit, .. } if !self.home.as_ref().is_some_and(|home| blit.image.in_set(home)) => self.stray(),
                 Step::Blit { canvas, blit, clip } => {
                     let view = self.view(&blit.image);
                     let extent = [blit.image.texture.width() as f32, blit.image.texture.height() as f32];
