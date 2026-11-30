@@ -135,6 +135,8 @@
     `openFiles` (桌面不用). `acde.open(<id>, request)` 写了目标时要 `open` 允许, 目标不接受 (链接的 scheme 不在 `schemes`, 文件的类型不在
     `mimeTypes`) 时 409 `not_accepted`. 收到的请求带 `kind`: 链接是 `{kind: 'open-link', url}`, 文件保留今天的字段 (没有 `fs` 的应用
     `{kind: 'open-file', url}`, 有 `fs` 的 `{kind: 'open-file', root, path, file}`). 不带 `kind` 的 `open(<id>, {…})` 回 400 `untyped_request`.
+    页面还没 `on('request', …)` 时到的请求 (起窗口的那个和之后推来的) 按到达顺序排着, 第一个处理者装上后在一个微任务里依次交给它 (`remote.ts`
+    `WindowSelf.#opening`), 不只留最后一个: 访达一次打开两个文本文件时编辑器冷启动, 两个都要到.
     **私有请求** (SDK `AppRequest<K, Fields>`: 接收方声明自己收的 `kind` 和字段, `on<Task | Page>('request', …)` 按 `kind` 收窄; 和系统请求合成
     `WindowRequest`): `acde.open(<id>, {kind, …})`, 运行时只查目标清单的 `requests`
     有这个 `kind` (没有时 409 `not_accepted`, 不交给对方), 内容由接收方自己查; `open` 照旧决定能叫哪些应用. 目标没写 `requests` 就什么私有请求都不收.

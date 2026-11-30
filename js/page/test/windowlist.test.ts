@@ -116,6 +116,19 @@ const window = (accent: string | null) => {
   return self
 }
 
+test('requests that come before the page listens all reach its first request handler, in order', async () => {
+  const self = new WindowSelf(new Rpc(() => {}), {} as never, {} as never, { kind: 'open-file', file: 'a.txt' }, WindowSelf.output(800, 600, 1))
+  self.deliver({ kind: 'open-file', file: 'b.md' })
+  self.deliver({ kind: 'greet' })
+  const seen: unknown[] = []
+  self.api.on('request', (request) => void seen.push(request))
+  self.api.on('request', (request) => void seen.push(['second', request]))
+  await Promise.resolve()
+  assert.deepEqual(seen, [{ kind: 'open-file', file: 'a.txt' }, { kind: 'open-file', file: 'b.md' }, { kind: 'greet' }])
+  self.deliver({ kind: 'greet', n: 2 })
+  assert.deepEqual(seen.slice(3), [{ kind: 'greet', n: 2 }, ['second', { kind: 'greet', n: 2 }]])
+})
+
 test('accent() is the system accent the page started with, null when the system sets none', () => {
   assert.equal(window(null).api.accent(), null)
   assert.equal(window('#d0249f').api.accent(), '#d0249f')

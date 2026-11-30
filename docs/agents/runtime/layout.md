@@ -91,7 +91,9 @@
     `session.logout` (结束会话); 别的回 501 `unsupported`.
   - 按类型打开 (`local/open.ts`, 照 acdes `mime.rs` / `apps/defaults.rs`): 类型是文件夹 `inode/directory`, 文件先按 shared-mime-info 的 `mime/globs2`
     (`$XDG_DATA_HOME`、`XDG_DATA_DIRS`, macOS 另加 `/opt/homebrew/share`、`/opt/local/share`; 权重高的、模式长的先, `cs` 才分大小写), 没有就按和 acdes 同一张扩展名表,
-    再没有是 `application/octet-stream`. 选谁: 记住的 (`$XDG_CONFIG_HOME/acde-mimeapps.list`、`mimeapps.list`、`XDG_CONFIG_DIRS`、各 `applications/mimeapps.list`;
+    再没有是 `application/octet-stream`. 扩展名表至少要认 macOS 给 Dopame.app 声明的文档类型的全部扩展名 (dopame `docs/agents/packaging.md`「macOS 应用」;
+    `local-open.test.ts` 按 `UTType` 的扩展名逐个查), 没装 shared-mime-info 的 Mac 上从访达打开的这些文件才有应用接; 声明成 `public.text` 的其余文本
+    (如 `.tsx`) 没有 shared-mime-info 时仍是 `application/octet-stream`. 选谁: 记住的 (`$XDG_CONFIG_HOME/acde-mimeapps.list`、`mimeapps.list`、`XDG_CONFIG_DIRS`、各 `applications/mimeapps.list`;
     `acde-<应用>.desktop` 指 acde 应用) → 清单 `mimeTypes` 列了它 (或 `type/*`) 的第一个应用 → 原生程序 (`applications/` 下列了这个类型的 `.desktop`, `gio launch` 打开,
     只给桌面和系统应用) → 只给桌面和系统应用: macOS / Windows 交给系统默认 (`Shell.openDefault`, 回 `{kind: 'native', id: null}`) → 404 `no_app`.
     交给 acde 应用时先 `lendPaths` 把文件或文件夹借给它 (进程里的借出表, 同单应用的 `acdev open`), 请求是 `{kind: 'open-file', file, entry}` (acdes 的形状);
@@ -100,6 +102,11 @@
     `apps.setDefault(mime, 应用 id 或 .desktop)` (写 `acde-mimeapps.list`)、调试通道 `open {path, name?}` (绝对路径且存在) 都走这里.
     宿主上比 acdes 紧: 页面 (桌面和应用) 交来的路径解析软链后必须在 `ACDE_PLACES` (会话的位置目录) 里, 或在借给这个调用方的文件夹里,
     否则 403; 只有调试通道 (开发者自己的 `acdev open`) 不受限. 带 `open-file` 请求的 `apps.open` 不论点没点名都要 `openFiles`.
+  - 系统交来的文件 (宿主窗口的 `hostopen {files}`: macOS 应用包里访达、程序坞、`open -a` 的打开文档事件, 见 acdev-next `docs/agents/runtime-build.md`「macOS 应用包」):
+    桌面页第一次 `page.shown` (桌面画出第一帧) 之前收到的先排队, 之后每个绝对路径照 `openPath` 选应用, 调用方当成调试通道 (不受 `ACDE_PLACES` 限:
+    用户在访达里点了它就是把这一个文件借出去), 借给接手的应用的只有这一个文件. 不交给原生程序也不交系统默认 (系统把文件交给了我们, 再交回去可能转回来).
+    文件夹交给管 `inode/directory` 的应用: 它声明了 `fs` 就照桌面借文件夹的样子当根借给它 (`#start` 的 `folder`, 请求 `{kind: 'open-folder', root}`,
+    同 `apps.open` 的 `options.root`), 否则同文件. 没有应用接的写一行日志, 桌面收 `notification` (`app: null`, 标题是 `HostStrings` 的 `noApp`, 正文是路径).
   - 打开链接 (`apps.open` 的 `open-link`、`window.openUrl`、dev 通道的 `open url`; 照 acdes `apps/defaults.rs` `open_link`): 点名了应用就交给它 (没有回 404);
     否则清单 `schemes` 列了这个 scheme 的应用 → 按类型 `x-scheme-handler/<scheme>` 选 (记住的、`mimeTypes`; 原生程序 `gio launch` 同上只给桌面和系统应用) →
     http / https 在 macOS / Windows 交给系统默认 (`Shell.openDefault`, 任何调用方; 先用 `URL` 规范成 `href`, 回 `{kind: 'native', id: null}`; headless 只打一行 info) →
@@ -158,7 +165,7 @@
       后台退出时有角色的服务收到 `up: false`, 连接都结束, 隔 1 秒起退避重起 (每次翻倍, 最多 30 秒, 跑满 60 秒再结束的从头计, 同 acdes `launch/revive.rs`).
       桌面包的开发重载: `entry` 改过 (修改时间变了) 或没在跑时重起后台, 否则留着.
   - 宿主窗口的事件 (`local/hub.ts`): 一个 `Shell`, 每个启动器一个视图, 视图授予的窗口记在它名下. 带窗口号的 `windowcloserequest`、`menuselect`、
-    `devtools` 和作用域是 `app` / `menu` 的 `shortcut` 给窗口的主人, `devrequest` / `devreload` / `devbuild` / `quit` 由会话处理, 其余给桌面.
+    `devtools` 和作用域是 `app` / `menu` 的 `shortcut` 给窗口的主人, `devrequest` / `devreload` / `devbuild` / `hostopen` / `quit` 由会话处理, 其余给桌面.
   - 调试通道: `webs` 问每个页面再合并 (每个限 1.5 秒, 不答的列 `stalled: true`); 带 `web` 的 (页面名、应用 id 取实例号最小的、`desktop`) 交给那个页面的启动器,
     不带的给桌面, 不带 `web` 的 `snapshot` 给拿着焦点的窗口的主人; `open {name|url}` 会话自己答 (`path` 回 501); `console` / `network` 带 `pages: true`
     时每个页面各答一份 (键 `<应用 id 或 desktop>:<pid>#<序号>`). 各启动器的 Inspect 经会话看到所有窗口 (`Seat.windows`: 页面的 rpc、记录、关窗、
