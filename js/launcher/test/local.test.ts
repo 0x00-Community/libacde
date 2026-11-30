@@ -11,7 +11,7 @@ import { LocalRegistry, type LocalFiles } from '../src/local/registry.ts'
 import { LocalSession, type Seat, type SeatedLauncher, type ServiceRunner } from '../src/local/session.ts'
 import { LocalOpener } from '../src/local/open.ts'
 
-const env = { HOME: '/home/dev', XDG_STATE_HOME: '/state', ACDE_STORAGE: '/storage', ACDE_DEV_PLACES: '/docs' }
+const env = { HOME: '/home/dev', XDG_STATE_HOME: '/state', ACDE_STORAGE: '/storage', ACDE_PLACES: '/docs' }
 const made: string[] = []
 bindNatives({
   host: { logEnabled: () => false, log: () => {} },

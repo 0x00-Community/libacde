@@ -31,7 +31,7 @@ export class LocalGrants {
     const has = (capability: string) => app === null || declares(app, capability)
     const privileged = (capability: (typeof PRIVILEGED)[number]) => trusted && has(capability)
     const root = process.env['ACDE_STORAGE'] || join(xdgHome('data'), 'acde', 'storage')
-    const sandbox = !!process.env['ACDE_DEV_PLACES']
+    const sandbox = !!process.env['ACDE_PLACES']
     const places = app === null ? [...SHARED_PLACES] : Manifest.places(app.app.capabilities)
     const fs = app === null || declares(app, 'fs') ? { places: sandbox ? places : [], paths: false } : null
     return {
