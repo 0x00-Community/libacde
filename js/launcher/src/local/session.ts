@@ -726,7 +726,7 @@ export class LocalSession implements PeerSide {
       const root = real(dir)
       return root !== null && (file === root || file.startsWith(root.endsWith('/') ? root : `${root}/`))
     }
-    const places = process.env['ACDE_DEV_PLACES']
+    const places = process.env['ACDE_PLACES']
     if (places && inside(places)) return true
     return [...(this.#lentFolders.get(peer.id)?.keys() ?? [])].some(inside)
   }
@@ -734,7 +734,7 @@ export class LocalSession implements PeerSide {
   async #openFile(path: string, target: string | null, newWindow: boolean, nativesAllowed: boolean, caller: Peer | null): Promise<unknown> {
     if (!path.startsWith('/')) throw badRequest(`${path} is not an absolute path`)
     if (caller !== null && !this.#reachable(caller, path)) {
-      throw forbidden(`${path} is outside what this session gives pages on the host (acdev dev's places and folders lent to the caller)`)
+      throw forbidden(`${path} is outside what this session gives pages on the host (the session's places folder and folders lent to the caller)`)
     }
     const opener = this.#opener()
     const mime = opener.mimeOf(path)

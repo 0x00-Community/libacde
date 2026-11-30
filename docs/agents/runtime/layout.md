@@ -65,8 +65,8 @@
   也转过去 (管家据此记冷启动). 管家推来的 `request` 交给页面 `window.request`, 桌面进程收到的其余推送原样交给桌面页, `managerclosed` 时以 0 退出.
 - **没有管家时** (宿主窗口跑法): `app` 是单个应用 (这一条), `desktop` 是本地会话 (下一条); 目录取其 package.json 里第一个应用, id 在 `ACDE_PATH` 的各目录及其下一层找; 资源前缀按
   `acde.assets`, 没有 `/` 时 `/` 指包目录; 没有服务、最低权限等级、存储在 `$ACDE_STORAGE` 或 `~/.local/share/acde/storage` 的 `app-<id>`.
-  文件: 清单声明了 `fs` 就授予 `{places, paths: false}` (形状同客户机管家的 `grants.fs`): 只在设了 `ACDE_DEV_PLACES` (`acdev dev` 设,
-  它同时用 `XDG_<名>_DIR` 把公共位置换成会话自己的隔离目录) 时给清单 `fs.roots` 列的位置, 否则只有应用私有目录; 不给任意路径.
+  文件: 清单声明了 `fs` 就授予 `{places, paths: false}` (形状同客户机管家的 `grants.fs`): 只在设了 `ACDE_PLACES` (会话自己的位置目录: `acdev dev` 设成它的隔离目录, 打包成 macOS 应用的桌面设成应用自己的;
+  设它的一方同时用 `XDG_<名>_DIR` 把公共位置换成这个目录下的子目录) 时给清单 `fs.roots` 列的位置, 否则只有应用私有目录; 不给任意路径.
 - **本地会话** (`desktop [id]` 没有管家时, `js/launcher/src/local/`, 用户选「本地开发会话管家」): `acdev dev` 带桌面、
   几个工程一起跑或桌面模板都走这里. 桌面、它打开的每个应用和桌面的服务都在这一个进程里, 共用一个宿主窗口; 每一方拿一条和 acdes 管家同形的
   `ManagerLink` (`local/link.ts`), 所以启动器走的是设备上的那几条路, 只是管家在本进程:
@@ -78,7 +78,7 @@
     桌面的资源每个根多一条 `/acde-packages/<根名>/`; `apps.list` 里包内的图标文件 (`/…`) 换成这个前缀下的地址, 同 acdes.
   - 欢迎消息 (`local/grants.ts`, 和下一条的准入在一处) 照 acdes `base/welcome.rs` 拼: 桌面 `tier.shell` 是全部外壳模块、`session: {own: true}`; 应用的 `tier.shell` 是系统应用声明了的外壳模块;
     服务的 `module`、`modules`、`stateDir` (`$XDG_STATE_HOME/acde/<包名>/<服务名>`, 建好、700). 授予按宿主窗口的规矩, 比会话里紧: 文件只给
-    `acdev dev` 的隔离位置 (`ACDE_DEV_PLACES` 时; 桌面给全部公共位置), `paths` 一律 false; 第三方应用不给 terminal、system、bluetooth、devices、power、
+    会话的位置目录 (`ACDE_PLACES` 时; 桌面给全部公共位置), `paths` 一律 false; 第三方应用不给 terminal、system、bluetooth、devices、power、
     input、display、office (同单应用), 桌面和系统应用照声明给.
   - 调用的准入照 acdes `access.rs`: 外壳模块只给桌面和声明了它的系统应用 (`session`、`desktops` 先过这一关); `openPath` / `handlers` 要 `openFiles`;
     `capabilities.request` 只问声明过的; `apps.open` 点名要 `open` 列着它 (带 `open-link` 请求也一样), 按类型开要 `openFiles`; `inspect` / `debug` / `dev`
@@ -98,7 +98,7 @@
     启动器坐在本地会话里时请求原样交给页面, 不走 `Lending.entered` (那是收管家的文件描述符用的). `apps.openPath(path, {app?})` (`app` 可以是应用 id 或 `.desktop`)、
     `apps.open({kind: 'open-file', path})`、`apps.handlers(path)` (`{mime, association, handlers: [{kind, id, label, icon, default, system?}]}`)、
     `apps.setDefault(mime, 应用 id 或 .desktop)` (写 `acde-mimeapps.list`)、调试通道 `open {path, name?}` (绝对路径且存在) 都走这里.
-    宿主上比 acdes 紧: 页面 (桌面和应用) 交来的路径解析软链后必须在 `ACDE_DEV_PLACES` (acdev dev 的隔离位置) 里, 或在借给这个调用方的文件夹里,
+    宿主上比 acdes 紧: 页面 (桌面和应用) 交来的路径解析软链后必须在 `ACDE_PLACES` (会话的位置目录) 里, 或在借给这个调用方的文件夹里,
     否则 403; 只有调试通道 (开发者自己的 `acdev open`) 不受限. 带 `open-file` 请求的 `apps.open` 不论点没点名都要 `openFiles`.
   - 打开链接 (`apps.open` 的 `open-link`、`window.openUrl`、dev 通道的 `open url`; 照 acdes `apps/defaults.rs` `open_link`): 点名了应用就交给它 (没有回 404);
     否则清单 `schemes` 列了这个 scheme 的应用 → 按类型 `x-scheme-handler/<scheme>` 选 (记住的、`mimeTypes`; 原生程序 `gio launch` 同上只给桌面和系统应用) →

@@ -13,7 +13,7 @@ function filesFor(found: Found): WebGrants['fs'] {
   const fs = found.app.capabilities.fs
   if (!fs) return null
   const declared = typeof fs === 'object' ? [...fs.roots] : []
-  const places = process.env['ACDE_DEV_PLACES'] ? declared : []
+  const places = process.env['ACDE_PLACES'] ? declared : []
   return { places, paths: false }
 }
 

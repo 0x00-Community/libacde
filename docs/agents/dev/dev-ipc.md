@@ -183,7 +183,7 @@ HTML 去掉样式和脚本引用后一样时发 `hot: true`. Broker 给那个应
   就补 `ACDE_DEV=guest`; 有管家又不是开发模式时也去掉 `ACDE_DEBUG_DIR` (它会打开 `debug.eval`). 由它打开的开发能力: DevTools 端点
   (runtime `devtools`)、V8 inspector 与 live-edit (`host/engine.rs`、`host/inspector`)、`highlight` 和资源加载上报 (`host/dom.rs`)、页面的 DevTools 域、
   `debug.eval` / `evalOn`、`dev.state`、`dev.clock`、devroute (假回应)、devInit、热替换的重读 (`js/page/src/worker.ts`)、启动器调试请求的白名单 (下面).
-  `ACDE_PROFILE_DIR` (只写 CPU profile 文件, 不开端点) 和 `ACDE_DEV_PLACES` (只在没有管家的单应用里) 不归它管.
+  `ACDE_PROFILE_DIR` (只写 CPU profile 文件, 不开端点) 和 `ACDE_PLACES` (宿主会话的位置目录) 不归它管.
 - 正式会话 (启动器所在进程不是开发模式, 见上, 用户环境里写了 `ACDE_DEV` 也算正式会话): 总管经 assistant 服务的 `acde:inspect` 也能看别的应用窗口、
   按元素点击, 请求照旧由管家经 `devrequest` 转给各启动器. 启动器只回答 `webs`、`snapshot`、`query`、`act`、`run` (`DevChannel.PRODUCTION`),
   别的 (`input` 按坐标发原始事件没法按元素核对, 以及 `eval`、`route`、`clock`、`console`、`network` 等) 回
