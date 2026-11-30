@@ -92,6 +92,7 @@ impl Model {
             "id": id.to_string(),
             "kind": if playback { "playback" } else { "capture" },
             "app": Self::name_of(node, &["application.name", "node.description", "application.process.binary", "node.name"]),
+            "appId": Self::name_of(node, &["application.id"]),
             "title": Self::name_of(node, &["media.name"]),
             "icon": Self::name_of(node, &["application.icon-name", "media.icon-name"]),
             "volume": vol.as_ref().map(Vol::volume).unwrap_or(0.0),

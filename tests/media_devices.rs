@@ -33,7 +33,7 @@ fn the_system_devices_can_be_read() {
             continue;
         }
         let mode = device.modes.iter().copied().find(|m| m.width <= 1280);
-        let opened = match capture::Capture::open(&device, mode) {
+        let opened = match capture::Capture::open(&device, mode, None) {
             Ok(c) => c,
             Err(e) => {
                 println!("{:?}: {e}", device.label);
@@ -77,7 +77,7 @@ fn each_camera_mode_gives_frames_of_its_size() {
     use std::time::Duration;
     for device in capture::devices().into_iter().filter(|d| d.kind == capture::Kind::Camera) {
         for mode in device.modes.clone() {
-            let opened = capture::Capture::open(&device, Some(mode));
+            let opened = capture::Capture::open(&device, Some(mode), None);
             let size = opened.as_ref().ok().and_then(|c| c.first_frame(Duration::from_secs(5))).map(|f| (f.width, f.height));
             println!("{:?} {}x{}@{}: {:?}", device.label, mode.width, mode.height, mode.frame_rate, size.ok_or(opened.err()));
         }

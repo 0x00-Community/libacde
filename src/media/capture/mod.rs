@@ -153,12 +153,12 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn open(device: &Device, mode: Option<Mode>) -> Result<Capture, Error> {
+    pub fn open(device: &Device, mode: Option<Mode>, owner: Option<&str>) -> Result<Capture, Error> {
         let feed = Arc::new(Feed::default());
         let source = match backend() {
             Backend::Fake => fake::open(device, mode, feed.clone())?,
             #[cfg(target_os = "linux")]
-            Backend::System => gst::open(device, mode, feed.clone())?,
+            Backend::System => gst::open(device, mode, owner, feed.clone())?,
             #[cfg(target_os = "macos")]
             Backend::System => apple::open(device, mode, feed.clone())?,
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]

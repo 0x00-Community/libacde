@@ -32,7 +32,7 @@ fn a_camera_gives_frames_of_its_mode() {
     let _alone = camera_alone();
     let camera = device(Kind::Camera);
     let mode = camera.modes.iter().copied().find(|m| m.width == 320).unwrap();
-    let capture = Capture::open(&camera, Some(mode)).unwrap();
+    let capture = Capture::open(&camera, Some(mode), None).unwrap();
     let first = capture.first_frame(Duration::from_secs(2)).expect("a frame");
     assert_eq!((first.width, first.height), (320, 240));
     let at = ((first.height / 2 * first.width + 4) * 4) as usize;
@@ -48,7 +48,7 @@ fn a_camera_gives_frames_of_its_mode() {
 #[test]
 fn every_tap_hears_the_microphone_from_when_it_was_made() {
     let microphone = device(Kind::Microphone);
-    let capture = Capture::open(&microphone, None).unwrap();
+    let capture = Capture::open(&microphone, None, None).unwrap();
     let mut early = capture.tap();
     std::thread::sleep(Duration::from_millis(100));
     let mut late = capture.tap();
@@ -75,7 +75,7 @@ fn every_tap_hears_the_microphone_from_when_it_was_made() {
 #[test]
 fn dropping_a_capture_stops_it() {
     let _alone = camera_alone();
-    let capture = Capture::open(&device(Kind::Camera), None).unwrap();
+    let capture = Capture::open(&device(Kind::Camera), None, None).unwrap();
     capture.first_frame(Duration::from_secs(2)).unwrap();
     let started = Instant::now();
     drop(capture);
@@ -86,7 +86,7 @@ fn dropping_a_capture_stops_it() {
 fn a_source_that_stops_tells_its_listeners_once() {
     let _alone = camera_alone();
     let camera = device(Kind::Camera);
-    let capture = Capture::open(&camera, Some(capture::Mode { width: 320, height: 240, frame_rate: 30.0 })).unwrap();
+    let capture = Capture::open(&camera, Some(capture::Mode { width: 320, height: 240, frame_rate: 30.0 }), None).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     capture.on_end(move |reason| tx.send(reason).unwrap());
     assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());

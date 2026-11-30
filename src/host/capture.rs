@@ -192,7 +192,7 @@ fn open(kind: Kind, wanted: &str, mode: Option<Mode>, allowed: bool, salt: Strin
     let candidates: Vec<Device> = capture::devices().into_iter().filter(|d| d.kind == kind).collect();
     let device = if wanted.is_empty() { candidates.first() } else { candidates.iter().find(|d| page_id(&salt, &d.id) == wanted) };
     let device = device.ok_or_else(|| failed("NotFoundError: the requested device is not there".into()))?;
-    let capture = Capture::open(device, mode).map_err(|e| failed(e.to_string()))?;
+    let capture = Capture::open(device, mode, Some(&salt)).map_err(|e| failed(e.to_string()))?;
     if kind == Kind::Camera {
         if capture.first_frame(Duration::from_secs(5)).is_none() {
             return Err(failed(format!("NotReadableError: {} gives no picture", device.label)));
