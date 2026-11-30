@@ -5,10 +5,8 @@ use std::sync::{Arc, Mutex};
 use crate::host::bind;
 use crate::host::surface::{Event, Surface};
 
-#[cfg(target_os = "linux")]
 mod surface;
 
-#[cfg(target_os = "linux")]
 pub(crate) use surface::SURFACE;
 
 #[derive(Default)]
