@@ -20,11 +20,24 @@ export interface ImeInputMethod {
   readonly mode?: ImeMode
 }
 
+export type ImeRerank = 'auto' | 'on' | 'off'
+
+export interface ImeTier {
+  readonly level: 'cpu' | 'weak' | 'missing'
+  readonly cores: number
+  readonly memoryMb: number
+  readonly vectors: boolean
+  readonly npu: string | null
+  readonly model: string | null
+}
+
 export interface ImeState {
   readonly paused: boolean
   readonly layout: ImeLayout
   readonly inputMethod: ImeInputMethod
   readonly voiceKey: string | null
+  readonly rerank: ImeRerank
+  readonly tier: ImeTier
   readonly counts: ImeCounts
   readonly bytes: number
   readonly importedAt: number | null
@@ -78,6 +91,8 @@ export interface ImeChangedEvent {
   readonly layout: ImeLayout
   readonly inputMethod: ImeInputMethod
   readonly voiceKey: string | null
+  readonly rerank: ImeRerank
+  readonly tier: ImeTier
 }
 
 export interface AcdeIme {
@@ -91,6 +106,7 @@ export interface AcdeIme {
   setVoiceKey(key: string | null): Promise<void>
   setInputMethod(kind: ImeChoice): Promise<void>
   setMode(mode: ImeMode): Promise<void>
+  setRerank(mode: ImeRerank): Promise<{ layout: ImeLayout; voiceKey: string | null; rerank: ImeRerank; tier: ImeTier }>
   export(): Promise<ImeExport>
   importRime(options?: { readonly dir?: string }): Promise<{ words: number; skipped: number }>
   hotwords(): Promise<{ hotwords: ImeHotword[] }>
