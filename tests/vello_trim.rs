@@ -68,3 +68,28 @@ fn a_trimmed_renderer_draws_the_same_pixels() {
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     eprintln!("first render {:.2} ms, again {:.2} ms, trim {:.2} ms, first after the trim {:.2} ms", ms(cold), ms(warm), ms(trim), ms(refill));
 }
+
+#[test]
+fn the_device_renderer_serves_every_user_and_trims_after_the_last() {
+    let mut bench = Bench::new();
+    let shared = bench.gpu.shared.clone();
+    let mut other = Overrides::from(bench.gpu.images.clone());
+    let draw = |overrides: &mut Overrides, bench: &Bench| {
+        let view = bench.target.create_view(&wgpu::TextureViewDescriptor::default());
+        let scene = bench.scene();
+        shared.vello(|vello| vello.render([(scene, Affine::IDENTITY)], overrides, &view, (W, H), Color::TRANSPARENT, Some(shared.as_ref()))).expect("render");
+        let _ = bench.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        bench.gpu.read(&bench.target, [0, 0, W, H]).expect("read back")
+    };
+    let full = shared.vello(|vello| Ok(vello.full_pipelines(Duration::from_secs(60))));
+    assert_eq!(full, Ok(true), "the device renderer gets its full GPU pipelines");
+    let (first, _) = bench.render();
+    let mut overrides = Overrides::from(bench.gpu.images.clone());
+    assert!(draw(&mut overrides, &bench) == first, "the device renderer draws what a renderer of its own draws");
+    assert!(draw(&mut other, &bench) == first, "a second user of the device renderer draws the same");
+    assert_eq!(shared.trim_vello(Duration::from_secs(60)), Ok(false), "a renderer drawn with just now is kept");
+    assert_eq!(shared.trim_vello(Duration::ZERO), Ok(true), "a renderer nobody draws with is rebuilt");
+    assert_eq!(shared.trim_vello(Duration::ZERO), Ok(false), "a renderer that has not drawn since is left alone");
+    assert!(draw(&mut other, &bench) == first, "after the trim the second user still gets its GPU image");
+    assert!(draw(&mut overrides, &bench) == first, "after the trim the first user still gets its GPU image");
+}
