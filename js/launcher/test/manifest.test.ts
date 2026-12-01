@@ -195,9 +195,11 @@ describe('the actions an app declares', () => {
     assert.deepEqual(typeof none === 'string' ? none : none.actions, [])
   })
 
-  test('a wrong name, a missing description or schema, bad hints or a second declaration are refused', () => {
+  test('a wrong name, a missing or over-long description, a bad schema, bad hints or a second declaration are refused', () => {
     assert.match(String(app([{ ...action, name: 'Add Note' }])), /name is lower case letters/)
     assert.equal(app([{ ...action, description: '' }]), 'app notes: action add_note: needs a description')
+    assert.equal(app([{ ...action, description: 'x'.repeat(1025) }]), 'app notes: action add_note: its description is 1025 characters, at most 1024')
+    assert.notEqual(typeof app([{ ...action, description: 'x'.repeat(1024) }]), 'string')
     assert.match(String(app([{ ...action, inputSchema: { type: 'string' } }])), /inputSchema is a JSON schema of an object/)
     assert.match(String(app([{ ...action, annotations: { toolRisk: 'scary' } }])), /toolRisk is one of readOnly, risky, destructive/)
     assert.match(String(app([action, action])), /declared twice/)
