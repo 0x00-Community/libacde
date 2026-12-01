@@ -2,6 +2,7 @@ use std::ops::RangeInclusive;
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
+use gstreamer_audio::prelude::AudioEncoderExt;
 
 use super::super::bitstream::{self, Codec};
 use super::super::pcm::{self, Clock, Decoded};
@@ -20,6 +21,7 @@ const OPUS_DURATIONS: [(u32, &str); 6] = [(2_500, "2.5"), (5_000, "5"), (10_000,
 const OPUS_DEFAULT_DURATION: u32 = 20_000;
 const OPUS_BITRATES: RangeInclusive<u64> = 4_000..=650_000;
 const OPUS_PADDING: u64 = 2_880;
+const KNOWN_DELAYS: [(&str, u32); 1] = [("avenc_aac", 1024)];
 const AAC_ENCODERS: [&str; 1] = ["avenc_aac"];
 const OPUS_ENCODERS: [&str; 1] = ["opusenc"];
 
@@ -296,9 +298,9 @@ pub(super) fn encoder(codec: Codec, config: &Config, waker: Waker) -> Result<Box
     filter.set_property("caps", &resampled);
     let encode = make(&setup.factory)?;
     configure(&setup, &encode);
-    let middle = [crate::media::gst::element("audioconvert")?, crate::media::gst::element("audioresample")?, filter, encode];
+    let middle = [crate::media::gst::element("audioconvert")?, crate::media::gst::element("audioresample")?, filter, encode.clone()];
     let pipe = Pipe::new(&name, &input, &middle, &setup.output, waker)?;
-    let packets = Packets { name, setup, clock: None, asc: None, pre_skip: None, described: false, emitted: 0, ending: None };
+    let packets = Packets { name, setup, clock: None, asc: None, pre_skip: None, described: false, emitted: 0, ending: None, encoder: encode.clone() };
     Ok(Box::new(AudioEncoder { pipe, times: Times::default(), packets, consumed: 0, end: None }))
 }
 
@@ -311,6 +313,7 @@ struct Packets {
     described: bool,
     emitted: u64,
     ending: Option<u64>,
+    encoder: gst::Element,
 }
 
 fn codec_data(caps: &gst::CapsRef) -> Option<Vec<u8>> {
@@ -333,6 +336,17 @@ fn opus_pre_skip(caps: &gst::CapsRef) -> Option<u16> {
 }
 
 impl Packets {
+    fn priming(&self, first: &gst::BufferRef) -> u32 {
+        let clipped = first.meta::<gstreamer_audio::AudioClippingMeta>().and_then(|m| match m.start() {
+            gst::GenericFormattedValue::Default(Some(frames)) => Some(*frames as u32),
+            _ => None,
+        });
+        let lookahead = self.encoder.dynamic_cast_ref::<gstreamer_audio::AudioEncoder>().map_or(0, |e| e.lookahead().max(0) as u32);
+        let factory = self.encoder.factory().map(|f| f.name().to_string()).unwrap_or_default();
+        let known = KNOWN_DELAYS.iter().find(|(name, _)| *name == factory).map(|(_, frames)| *frames);
+        clipped.filter(|&f| f > 0).or((lookahead > 0).then_some(lookahead)).or(known).unwrap_or(0)
+    }
+
     fn encoded(&mut self, sample: &gst::Sample) -> Result<Option<Encoded>, String> {
         let Some(buffer) = sample.buffer() else { return Ok(None) };
         let Ok(map) = buffer.map_readable() else { return Ok(None) };
@@ -341,6 +355,7 @@ impl Packets {
             return Ok(None);
         }
         let caps = sample.caps().ok_or_else(|| format!("{}: the encoder's output has no format", self.name))?;
+        let first = !self.described;
         let description = if self.described {
             None
         } else {
@@ -379,7 +394,12 @@ impl Packets {
             }
             _ => packet.to_vec(),
         };
-        Ok(Some(Encoded { chunk: Chunk { data, timestamp, duration: Some(next - timestamp), key: true }, description, coded: None }))
+        Ok(Some(Encoded {
+            chunk: Chunk { data, timestamp, duration: Some(next - timestamp), key: true },
+            description,
+            coded: None,
+            priming: first.then(|| self.priming(buffer)),
+        }))
     }
 }
 

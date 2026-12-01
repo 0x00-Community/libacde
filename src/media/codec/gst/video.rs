@@ -437,6 +437,7 @@ impl Chunks {
             chunk: Chunk { data, timestamp, duration, key },
             description: if changed { self.description.clone() } else { None },
             coded: changed.then_some(self.size),
+            priming: None,
         })
     }
 }

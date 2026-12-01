@@ -63,6 +63,7 @@ pub struct Encoded {
     pub chunk: Chunk,
     pub description: Option<Vec<u8>>,
     pub coded: Option<(u32, u32)>,
+    pub priming: Option<u32>,
 }
 
 #[derive(Debug)]

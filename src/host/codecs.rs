@@ -143,6 +143,7 @@ impl Sink for PageSink {
                 ("description", e.description.map(|d| Value::Buffer(Buffer::bytes(d))).unwrap_or(Value::Undefined)),
                 ("codedWidth", e.coded.map(|(w, _)| w).into()),
                 ("codedHeight", e.coded.map(|(_, h)| h).into()),
+                ("priming", e.priming.map_or(Value::Undefined, Value::from)),
             ]),
         };
         self.ahead += 1;

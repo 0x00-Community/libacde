@@ -289,6 +289,7 @@ impl VideoEncoder {
                 chunk,
                 description: if changed && !self.setup.annexb { self.description.clone() } else { None },
                 coded: changed.then_some((self.setup.width, self.setup.height)),
+                priming: None,
             };
             if !out(Output::Encoded(encoded)) {
                 return Ok(());

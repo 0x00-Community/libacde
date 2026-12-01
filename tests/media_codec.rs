@@ -651,6 +651,8 @@ fn aac_encodes_like_chrome_and_decodes_back() {
         if cfg!(target_os = "macos") {
             assert_eq!(priming, 2112, "AudioToolbox's priming");
         }
+        assert_eq!(noisy[0].priming, Some(priming as u32), "{rate}/{channels}: the encoder reports the delay measured on its output");
+        assert!(noisy[1..].iter().all(|c| c.priming.is_none()));
         let packets = (rate as usize + priming as usize).div_ceil(1024);
         assert_eq!(noisy.len(), packets, "{rate}/{channels}: the priming ({priming}) and every input frame, without Chrome's one extra silent packet");
         let chunks = encode_audio(config, sine(rate, channels)).expect("encoded");
@@ -897,6 +899,7 @@ fn opus_encodes_like_chrome() {
     assert_eq!(chunks[0].description.as_deref(), Some(&acde::media::codec::bitstream::opus_head_bytes(2, 312, 48000)[..]), "Chrome's OpusHead");
     assert_eq!(chunks.iter().map(|c| c.chunk.timestamp).collect::<Vec<_>>(), (0..51).map(|k| 1000 + k * 20_000).collect::<Vec<_>>());
     assert!(chunks.iter().all(|c| c.chunk.duration == Some(20_000) && c.chunk.key));
+    assert_eq!(chunks[0].priming, Some(312), "the encoder's delay is the OpusHead's pre-skip");
     if let Ok(dir) = std::env::var("ACDE_CODEC_DUMP") {
         let packets: Vec<u8> = chunks.iter().flat_map(|c| [(c.chunk.data.len() as u32).to_be_bytes().to_vec(), c.chunk.data.clone()].concat()).collect();
         std::fs::write(format!("{dir}/sine.opus-packets"), packets).unwrap();

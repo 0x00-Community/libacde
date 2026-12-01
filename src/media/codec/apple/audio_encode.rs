@@ -104,6 +104,7 @@ struct AudioEncoder {
     asc: Vec<u8>,
     description: Option<Vec<u8>>,
     described: bool,
+    priming: u32,
     clock: Option<Clock>,
 }
 
@@ -153,6 +154,8 @@ impl AudioEncoder {
                 .map_err(|status| format!("{name}: the system encoder refused {rate} b/s ({status})"))?;
         }
         let packet_size = property(&converter, kAudioConverterPropertyMaximumOutputPacketSize, 0u32).filter(|&s| s > 0).unwrap_or(6144) as usize;
+        let prime = property(&converter, kAudioConverterPrimeInfo, AudioConverterPrimeInfo { leadingFrames: 0, trailingFrames: 0 });
+        let priming = prime.map_or(0, |p| p.leadingFrames);
         let (asc, description) = match setup.kind {
             Kind::Aac { adts } => {
                 let cookie = bytes_property(&converter, kAudioConverterCompressionMagicCookie)
@@ -162,8 +165,7 @@ impl AudioEncoder {
                 (asc, description)
             }
             Kind::Opus => {
-                let prime = property(&converter, kAudioConverterPrimeInfo, AudioConverterPrimeInfo { leadingFrames: 0, trailingFrames: 0 });
-                let pre_skip = prime.map_or(0, |p| p.leadingFrames).min(u32::from(u16::MAX)) as u16;
+                let pre_skip = priming.min(u32::from(u16::MAX)) as u16;
                 (Vec::new(), Some(bitstream::opus_head_bytes(setup.channels as u8, pre_skip, setup.rate)))
             }
         };
@@ -177,6 +179,7 @@ impl AudioEncoder {
             asc,
             description,
             described: false,
+            priming,
             clock: None,
         })
     }
@@ -239,6 +242,7 @@ impl AudioEncoder {
             chunk: Chunk { data, timestamp, duration: Some(next - timestamp), key: true },
             description: if first { self.description.clone() } else { None },
             coded: None,
+            priming: first.then_some(self.priming),
         };
         Ok(out(Output::Encoded(encoded)))
     }

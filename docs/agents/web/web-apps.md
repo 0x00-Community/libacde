@@ -364,7 +364,10 @@
     只在有媒体元素播着时才订阅帧, 经 `pushFrame` 把 RGBA 推给这个来源 (订阅时先推一帧当前画面), 不播了就退订. 还没有: `HTMLMediaElement.captureStream()`;
     `drawImage(video)` 对实时流 (摄像头和画布流都是) 画不出像素.
 - **MediaRecorder** (acde-dom `src/media/recorder/`): 在我们自己的 `VideoEncoder` / `AudioEncoder` 上, 自己写分片 MP4 (`mp4.ts`: ftyp + moov
-  (每轨一个 trak, mvex/trex), 之后每段 moof + mdat; 视频时间刻度微秒, 音频按采样率; AAC 写 `esds` 和跳过 2112 帧 priming 的 `elst`, Opus 写 `dOps`).
+  (每轨一个 trak, mvex/trex), 之后每段 moof + mdat; 视频时间刻度微秒, 音频按采样率; AAC 写 `esds` 和跳过编码器 priming 的 `elst`, Opus 写 `dOps`). priming 由后端报 (`Encoded::priming`, 原生事件的 `priming`, 只在第一块上;
+  `AudioEncoder` 记在模块内的 WeakMap 里, 录制器经 `encoderPriming` 取, 不是标准对象上的成员): AudioToolbox 取 `kAudioConverterPrimeInfo` 的
+  leadingFrames (AAC 2112、Opus 312); GStreamer 先看第一包的 `GstAudioClippingMeta` (`opusenc` 报 312), 再看 `GstAudioEncoder` 的 lookahead,
+  都没有时查测过的表 (`avenc_aac` 1024: 它两样都不报). `tests/media_codec.rs` 在两个平台上把报的数和解回来量出的延迟对上.
   - 格式只有 MP4: `isTypeSupported` 认 `video/mp4` / `audio/mp4`, codecs 是 `avc1[.xxxxxx]`、`mp4a.40.2`、`opus`, 并且要这台机器的
     `natives.codecs` 真的能编 (所以没有编码器的系统一律 false, 构造和 `start()` 抛 NotSupportedError); WebM 一律 false (macOS 编不了 VP8 / VP9,
     也没写 WebM 封装; 用户 11-26 定的平台差异). 不给 mimeType 时出 `video/mp4;codecs=avc1,mp4a.40.2` (Chrome 默认 WebM). `mimeType` 在 `start` 事件时
@@ -381,8 +384,9 @@
     轨道集合变了是 InvalidModificationError, 在任务里检查, 同步 `stop()` 掉的不报); 所有轨道结束后在下一个任务里停. `start(timeslice)` 按时把已有的样本
     切成分片交出 (第一块是初始化段), `start(0)` 当最小间隔 (10 ms); 暂停的时间从时间线里去掉.
   - 还不一样: Chrome 在 `start` 时就写好容器头, 所以刚开始的 `requestData()` 有数据; 我们的 moov 要等编码器给出 avcC / ASC, 那时是空块.
-  - Linux: 有 `x264enc` 和 `avenc_aac` (或只录 Opus) 时上面的 MP4 录制在 Linux 上也能用了, 但 `elst` 跳过的 AAC priming 写死成 AudioToolbox 的 2112,
-    libav 的编码器是 1024, 所以开头多剪掉 1088 帧 (约 23 ms) 真声音 (缺口, 要从后端问 priming). WebM (VP8 / VP9 + Opus, Chrome 的默认) 还没有.
+  - Linux: 有 `x264enc` 和 `avenc_aac` (或只录 Opus) 时同一个 MP4 录制器在 Linux 上也能用. 和 Chrome 录的比 (同一个 rec 页): 盒子的结构一样
+    (ftyp、moov (mvhd、两个 trak、mvex 两个 trex)、每段 moof (两个 traf) + mdat); 不同处是我们的视频时间刻度是微秒 (Chrome 30000), AAC 轨多一个
+    `edts`/`elst` (Chrome 不写). WebM (VP8 / VP9 + Opus, Chrome 的默认) 还没有.
   - 验证: WPT `mediacapture-record` (非 https 的) 加 `mediacapture-fromelement`、`the-mediastreamaudiodestinationnode-interface` 在 Mac 上 598 / 669;
     录出的文件 ffmpeg 解码无错: 2D / WebGL / WebGL2 / WebGPU 画布 (真实颜色)、MP4 里的 Opus、纯音频 `audio/mp4`、321x241 和 2560x1440、
     暂停一秒 (文件 2.0 s, 画面和声音都没有空洞)、300 ms 一块的 7 块拼起来; 目标节点的轨道进另一个上下文的分析器 (RMS 0.70) 和 `<audio srcObject>` 都有声.
