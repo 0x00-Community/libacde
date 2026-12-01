@@ -174,7 +174,7 @@ impl Player {
             match std::thread::Builder::new().name(name.into()).spawn(move || read(&reader, track)) {
                 Ok(thread) => threads.push(thread),
                 Err(e) => {
-                    shared.backend.stop();
+                    drop(Player { shared, info, threads });
                     return Err(format!("no decoding thread: {e}"));
                 }
             }
