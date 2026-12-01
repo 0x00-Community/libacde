@@ -11,10 +11,11 @@ pub(crate) mod surface;
 use crate::host::bind;
 use crate::host::binding::{Callback, Error, ErrorKind, Value};
 use crate::host::modules::Loader;
+use crate::host::realm::{self, realm_local};
 
 const ORIGIN: &str = "http://acde.local";
 
-thread_local! {
+realm_local! {
     static DOC: RefCell<Option<(crate::render::Document, Dom)>> = const { RefCell::new(None) };
 }
 
@@ -47,7 +48,7 @@ impl Assets {
     }
 }
 
-thread_local! {
+realm_local! {
     static ASSETS: RefCell<Assets> = RefCell::default();
 }
 
@@ -101,7 +102,11 @@ impl Loader for WebLoader {
     }
 }
 
-pub fn create_document<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue) {
+pub fn create_document<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, rv: v8::ReturnValue) {
+    realm::enter(realm::v8::here(scope), || create_document_here(scope, args, rv));
+}
+
+fn create_document_here<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue) {
     let width = bind::arg_f64(scope, &args, 0).max(1.0) as u32;
     let height = bind::arg_f64(scope, &args, 1).max(1.0) as u32;
     let scale = bind::arg_f64(scope, &args, 2) as f32;
@@ -152,7 +157,7 @@ struct Loads {
     pending: bind::Slab<crate::render::Load>,
 }
 
-thread_local! {
+realm_local! {
     static LOADS: RefCell<Loads> = RefCell::default();
 }
 
@@ -213,7 +218,7 @@ pub fn clear_loads() {
     drop(loads);
 }
 
-thread_local! {
+realm_local! {
     static PICTURE: RefCell<(u32, Option<(u32, crate::gpu::Scene)>)> = const { RefCell::new((0, None)) };
 }
 
@@ -255,8 +260,8 @@ fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
 }
 
 fn frame_waker() -> Box<dyn Fn() + Send> {
-    let tasks = crate::host::rt::current().sender();
-    Box::new(move || _ = tasks.send(crate::host::rt::Msg::Task(Box::new(|_| crate::host::webnative::request_frame_now()))))
+    let (tasks, id) = (crate::host::rt::current().sender(), realm::current());
+    Box::new(move || _ = tasks.send(crate::host::rt::Msg::Task(realm::v8::task(id, |_| crate::host::webnative::request_frame_now()))))
 }
 
 #[cfg(test)]
