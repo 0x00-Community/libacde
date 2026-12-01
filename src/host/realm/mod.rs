@@ -45,10 +45,12 @@ struct Now {
     others: u32,
 }
 
+#[inline]
 pub fn current() -> RealmId {
     NOW.with(Cell::get).current
 }
 
+#[inline]
 fn set_current(id: RealmId) {
     NOW.with(|n| n.set(Now { current: id, ..n.get() }));
 }
@@ -56,11 +58,13 @@ fn set_current(id: RealmId) {
 struct Restore(RealmId);
 
 impl Drop for Restore {
+    #[inline]
     fn drop(&mut self) {
         set_current(self.0);
     }
 }
 
+#[inline]
 pub fn enter<R>(id: RealmId, f: impl FnOnce() -> R) -> R {
     let was = current();
     if was == id {
@@ -71,6 +75,7 @@ pub fn enter<R>(id: RealmId, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+#[inline]
 pub fn only_main() -> bool {
     let now = NOW.with(Cell::get);
     now.others == 0 && now.current.is_main()
@@ -146,8 +151,8 @@ pub struct RealmLocal<T: 'static> {
 }
 
 impl<T: 'static> RealmLocal<T> {
-    pub fn new(init: fn() -> T) -> Self {
-        Self { main: init(), others: RefCell::new(Vec::new()), listed: Cell::new(false) }
+    pub const fn new(main: T) -> Self {
+        Self { main, others: RefCell::new(Vec::new()), listed: Cell::new(false) }
     }
 
     fn other(&self, id: RealmId) -> Option<Rc<T>> {
@@ -166,6 +171,7 @@ impl<T: 'static> RealmKey<T> {
         Self { local, init }
     }
 
+    #[inline]
     pub fn with<R>(&'static self, f: impl FnOnce(&T) -> R) -> R {
         let id = current();
         if id.is_main() {
@@ -175,20 +181,25 @@ impl<T: 'static> RealmKey<T> {
             }
             return (f.take().expect("not called"))(&(self.init)());
         }
+        f(&self.other_value(id))
+    }
+
+    #[inline(never)]
+    fn other_value(&'static self, id: RealmId) -> Rc<T> {
         if let Some(value) = self.local.with(|l| l.other(id)) {
-            return f(&value);
-        }
-        if !is_open(id) {
-            return f(&(self.init)());
+            return value;
         }
         let value = Rc::new((self.init)());
+        if !is_open(id) {
+            return value;
+        }
         self.local.with(|l| {
             l.others.borrow_mut().push((id, value.clone()));
             if !l.listed.replace(true) {
                 LOCALS.with(|locals| locals.borrow_mut().push(self));
             }
         });
-        f(&value)
+        value
     }
 }
 
@@ -204,6 +215,7 @@ impl<T: 'static> Forget for RealmKey<T> {
 }
 
 impl<T: 'static> RealmKey<RefCell<T>> {
+    #[inline]
     pub fn with_borrow<R>(&'static self, f: impl FnOnce(&T) -> R) -> R {
         self.with(|cell| f(&cell.borrow()))
     }
@@ -217,7 +229,16 @@ impl<T: 'static> RealmKey<RefCell<T>> {
 macro_rules! realm_local {
     () => {};
     ($(#[$attr:meta])* $vis:vis static $name:ident: $t:ty = const { $init:expr }; $($rest:tt)*) => {
-        $crate::host::realm::realm_local!($(#[$attr])* $vis static $name: $t = $init; $($rest)*);
+        $(#[$attr])* $vis static $name: $crate::host::realm::RealmKey<$t> = {
+            fn init() -> $t {
+                $init
+            }
+            ::std::thread_local! {
+                static LOCAL: $crate::host::realm::RealmLocal<$t> = const { $crate::host::realm::RealmLocal::new($init) };
+            }
+            $crate::host::realm::RealmKey::new(&LOCAL, init)
+        };
+        $crate::host::realm::realm_local!($($rest)*);
     };
     ($(#[$attr:meta])* $vis:vis static $name:ident: $t:ty = $init:expr; $($rest:tt)*) => {
         $(#[$attr])* $vis static $name: $crate::host::realm::RealmKey<$t> = {
@@ -225,7 +246,7 @@ macro_rules! realm_local {
                 $init
             }
             ::std::thread_local! {
-                static LOCAL: $crate::host::realm::RealmLocal<$t> = $crate::host::realm::RealmLocal::new(init);
+                static LOCAL: $crate::host::realm::RealmLocal<$t> = $crate::host::realm::RealmLocal::new(init());
             }
             $crate::host::realm::RealmKey::new(&LOCAL, init)
         };
