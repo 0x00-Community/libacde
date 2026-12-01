@@ -1023,3 +1023,35 @@ fn codecs_take_more_input_after_a_flush() {
         assert!(batches.iter().all(|b| b.len() >= 25));
     }
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_flat_colour_comes_back_from_every_video_encoder() {
+    let colours = [[200u8, 60, 30], [30, 160, 90], [40, 70, 220], [235, 235, 235]];
+    for codec in ["avc1.42001f", "vp8", "vp09.00.10.08"] {
+        let config = encoder_config(codec, 64, 64, false);
+        if !supported(&config) {
+            continue;
+        }
+        let pictures: Vec<Picture> = colours
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Picture {
+                width: 64,
+                height: 64,
+                rgba: [c[0], c[1], c[2], 255].repeat(64 * 64),
+                timestamp: i as i64 * 33333,
+                duration: Some(33333),
+                key: true,
+            })
+            .collect();
+        let chunks = encode_video(config, pictures).expect("encoded");
+        let decoder = Config::VideoDecoder { codec: codec.into(), description: chunks[0].description.clone(), coded: None, realtime: false };
+        let decoded = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
+        for (colour, picture) in colours.iter().zip(&decoded) {
+            let back = mean(&picture.rgba);
+            eprintln!("{codec}: {colour:?} -> {back:?}");
+            assert!(near(back, colour.map(u32::from), 2), "{codec}: {colour:?} came back as {back:?}");
+        }
+    }
+}

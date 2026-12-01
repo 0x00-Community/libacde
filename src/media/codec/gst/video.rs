@@ -353,21 +353,19 @@ pub(super) fn encoder(codec: Codec, config: &Config, waker: Waker) -> Result<Box
     let name = config.codec().to_owned();
     let setup = setup(codec, config).ok_or_else(|| format!("{name}: no GStreamer encoder"))?;
     let framerate = setup.framerate.filter(|f| f.is_finite() && *f > 0.0).and_then(gst::Fraction::approximate_f64).unwrap_or(gst::Fraction::new(0, 1));
-    let input = gst::Caps::builder("video/x-raw")
-        .field("format", "RGBA")
-        .field("width", setup.width as i32)
-        .field("height", setup.height as i32)
-        .field("framerate", framerate)
-        .build();
-    let colorimetry = if codec == Codec::Vp8 { "bt601" } else { "bt709" };
-    let planar = gst::Caps::builder("video/x-raw").field("format", "I420").field("colorimetry", colorimetry).build();
-    let filter = crate::media::gst::element("capsfilter")?;
-    filter.set_property("caps", &planar);
+    let colorimetry: gstreamer_video::VideoColorimetry =
+        (if codec == Codec::Vp8 { "bt601" } else { "bt709" }).parse().map_err(|_| format!("{name}: no colorimetry"))?;
+    let info = gstreamer_video::VideoInfo::builder(gstreamer_video::VideoFormat::I420, setup.width, setup.height)
+        .fps(framerate)
+        .colorimetry(&colorimetry)
+        .build()
+        .map_err(|_| format!("{name}: no video format for {}x{}", setup.width, setup.height))?;
+    let input = info.to_caps().map_err(|_| format!("{name}: no caps for {}x{}", setup.width, setup.height))?;
     let encode = make(&setup.factory)?;
     configure(&setup, &encode);
-    let pipe = Pipe::new(&name, &input, &[convert()?, filter, encode], &setup.output, waker)?;
+    let pipe = Pipe::new(&name, &input, &[encode], &setup.output, waker)?;
     let chunks = Chunks { size: (setup.width, setup.height), annexb: setup.annexb, description: None, described: false };
-    Ok(Box::new(VideoEncoder { pipe, times: Times::default(), chunks }))
+    Ok(Box::new(VideoEncoder { pipe, times: Times::default(), chunks, info }))
 }
 
 struct Chunks {
@@ -405,6 +403,7 @@ struct VideoEncoder {
     pipe: Pipe,
     times: Times,
     chunks: Chunks,
+    info: gstreamer_video::VideoInfo,
 }
 
 impl VideoEncoder {
@@ -430,7 +429,7 @@ impl Session for VideoEncoder {
         if picture.key {
             self.pipe.send(gstreamer_video::DownstreamForceKeyUnitEvent::builder().all_headers(true).build());
         }
-        let mut buffer = gst::Buffer::from_slice(picture.rgba);
+        let mut buffer = yuv::i420(&picture.rgba, &self.info).ok_or_else(|| format!("{}: a frame could not be converted", self.pipe.name))?;
         self.times.stamp(buffer.get_mut().expect("a new buffer"), picture.timestamp, picture.duration);
         self.pipe.push(buffer)?;
         self.drain(out)
@@ -441,7 +440,7 @@ impl Session for VideoEncoder {
     }
 
     fn flush(&mut self, out: &mut dyn FnMut(Output) -> bool) -> Result<(), String> {
-        let Self { pipe, times, chunks } = self;
+        let Self { pipe, times, chunks, .. } = self;
         let finished = pipe.finish(&mut |sample| Ok(chunks.encoded(times, &sample).is_none_or(|e| out(Output::Encoded(e)))));
         times.clear();
         finished
