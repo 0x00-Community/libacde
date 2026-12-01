@@ -62,9 +62,17 @@ export class AppLookup {
     for (const raw of manifest?.apps ?? []) {
       const app = Manifest.app(raw)
       if (typeof app === 'string') throw new Error(`${dir}/package.json: ${app}`)
-      if (id === null || app.id === id) return { dir, app, resources: AppLookup.resources(dir, manifest!) }
+      if (id === null || app.id === id) {
+        AppLookup.admit(app.id, manifest!)
+        return { dir, app, resources: AppLookup.resources(dir, manifest!) }
+      }
     }
     return null
+  }
+
+  static admit(id: string, manifest: PackageManifest): void {
+    const refused = Manifest.levelRefusal(manifest.apiLevel)
+    if (refused) throw Object.assign(new Error(`${id}: ${refused}`), { status: 409, code: 'api_level' })
   }
 
   static resources(dir: string, manifest: PackageManifest): { prefix: string; dirs: string[] }[] {
@@ -108,7 +116,9 @@ export class DesktopLookup {
     if (text === null) return null
     const manifest = (JSON.parse(text) as { acde?: PackageManifest }).acde
     const desktop = (manifest?.desktops ?? []).find((d) => id === null || d.id === id)
-    return desktop ? { dir, desktop, resources: AppLookup.resources(dir, manifest!) } : null
+    if (!desktop) return null
+    AppLookup.admit(desktop.id, manifest!)
+    return { dir, desktop, resources: AppLookup.resources(dir, manifest!) }
   }
 
   static #fail(message: string): never {

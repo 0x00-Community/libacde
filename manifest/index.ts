@@ -214,6 +214,12 @@ export class Manifest {
     return level >= MIN_API_LEVEL && level <= API_LEVEL
   }
 
+  static levelRefusal(raw: unknown): string | null {
+    const level = Manifest.apiLevel(raw)
+    if (level === null) return Manifest.UNVERSIONED
+    return typeof level === 'string' ? level : Manifest.refusal(level)
+  }
+
   static refusal(level: number): string | null {
     if (Manifest.supports(level)) return null
     const runtime = MIN_API_LEVEL === API_LEVEL ? `is level ${API_LEVEL}` : `supports levels ${MIN_API_LEVEL}–${API_LEVEL}`

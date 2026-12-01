@@ -12,6 +12,7 @@ import { WallToneOf } from '../src/app/appearance.ts'
 import { backendUp, Callbacks, incomingCall, released, ServiceHost, shapeOf } from '../src/manager/service.ts'
 import { LentCallbacks } from '../src/manager/lent.ts'
 import { Rpc } from '../../page/src/rpc.ts'
+import { API_LEVEL, Manifest } from '@acde/api/manifest'
 
 const ICON_FILES = new Set(['/w/art/hello.svg', '/w/hello.png'])
 const fileStat = { isFile: true, isDirectory: false, isSymbolicLink: false, size: 1, mtimeMs: 1, mode: 0o644 }
@@ -37,6 +38,17 @@ describe('the single-app launcher', () => {
     assert.equal(apps.find('notes', ['/p'], '/').dir, '/p/x')
     assert.throws(() => apps.find('missing', ['/p'], '/'), { message: 'no app missing in ACDE_PATH (/p)' })
     assert.throws(() => apps.find('/nowhere', [], '/'), { message: '/nowhere: no acde app in its package.json' })
+  })
+
+  test('an app of a package outside the contract levels does not start: no apiLevel, a level the runtime lacks, not a level', () => {
+    const level = (apiLevel: unknown) => JSON.stringify({ name: 'demo', acde: { ...(apiLevel !== undefined && { apiLevel }), apps: [app('demo')] } })
+    const refused = (files: Record<string, string>, target: string, message: string) =>
+      assert.throws(() => lookup(files).find(target, ['/p'], '/'), { message, status: 409, code: 'api_level' } as never)
+    refused({ '/p/demo/package.json': level(undefined) }, 'demo', `demo: ${Manifest.UNVERSIONED}`)
+    refused({ '/p/demo/package.json': level(API_LEVEL + 1) }, 'demo', `demo: ${Manifest.refusal(API_LEVEL + 1)}`)
+    refused({ '/w/package.json': level(0) }, '/w', 'demo: acde.apiLevel must be a positive whole number (the contract level)')
+    refused({ '/w/package.json': level('1') }, '/w', 'demo: acde.apiLevel must be a positive whole number (the contract level)')
+    assert.equal(lookup({ '/p/demo/package.json': level(API_LEVEL) }).find('demo', ['/p'], '/').app.id, 'demo')
   })
 
   test('assets map URL prefixes to package folders, and / falls back to the package itself', () => {
