@@ -75,7 +75,7 @@ impl Grants {
             crate::host::capabilities::terminal::adopt(terminals);
             add(scope, natives, "terminal", crate::host::capabilities::terminal::TERMINAL);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(networks) = self.network {
             crate::host::capabilities::network::adopt(networks);
             add(scope, natives, "network", crate::host::capabilities::network::NETWORK);

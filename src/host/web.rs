@@ -58,7 +58,7 @@ impl Threads {
 struct System {
     workspace: Option<crate::runtime::Workspace>,
     terminals: Option<std::sync::Arc<dyn crate::terminal::TerminalHost>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     networks: crate::runtime::Networks,
     #[cfg(target_os = "linux")]
     bluetooth: crate::runtime::Bluetooths,
@@ -80,7 +80,7 @@ pub(crate) struct Grants {
     pub(crate) picker: crate::host::picker::Picker,
     pub(crate) capture: crate::host::capture::Allowed,
     pub(crate) terminal: Option<std::sync::Arc<dyn crate::terminal::TerminalHost>>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) network: Option<crate::runtime::Networks>,
     #[cfg(target_os = "linux")]
     pub(crate) office: Option<crate::runtime::OfficeService>,
@@ -126,7 +126,7 @@ impl System {
         let app = wanted.get("app").and_then(serde_json::Value::as_str).map(str::to_owned);
         let capture = crate::host::capture::Allowed { camera: on("camera"), microphone: on("microphone") };
         let terminal = on("terminal");
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let network = on("network");
         #[cfg(target_os = "linux")]
         let office = on("office");
@@ -166,7 +166,7 @@ impl System {
             app,
             picker,
             terminal: terminal.then(|| system.terminals.get_or_insert_with(crate::terminal::host).clone()),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             network: network.then(|| system.networks.clone()),
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             system: computer,

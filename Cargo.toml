@@ -176,7 +176,7 @@ wgpu = { version = "=30.0.2", default-features = false, features = ["metal"] }
 objc2 = "=0.6.5"
 block2 = "=0.6.2"
 dispatch2 = { version = "=0.3.1", default-features = false, features = ["std", "objc2"] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSLocale", "NSObject", "NSString", "NSTimeZone", "NSURL", "NSValue"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSBundle", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSLocale", "NSObject", "NSOrderedSet", "NSSet", "NSString", "NSTimeZone", "NSURL", "NSValue"] }
 objc2-av-foundation = { version = "=0.3.2", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-foundation", "objc2-core-media", "objc2-core-video", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetResourceLoader", "AVAssetTrack", "AVAsynchronousKeyValueLoading", "AVMediaFormat", "AVAudioSettings", "AVCaptureDevice", "AVCaptureInput", "AVCaptureOutputBase", "AVCaptureVideoDataOutput", "AVCaptureAudioDataOutput", "AVCaptureSession"] }
 objc2-core-media = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-video", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "CMTime", "CMTimeRange"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferPool", "CVReturn"] }
@@ -187,6 +187,10 @@ objc2-io-kit = { version = "=0.3.2", default-features = false, features = ["std"
 objc2-video-toolbox = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-media", "objc2-core-video", "VTBase", "VTDecompressionSession", "VTDecompressionProperties", "VTCompressionSession", "VTCompressionProperties", "VTErrors", "VTSession", "VTVideoEncoderList", "VTUtilities"] }
 objc2-audio-toolbox = { version = "=0.3.2", default-features = false, features = ["std", "objc2-core-audio-types", "AudioConverter", "AudioFormat", "AudioCodec"] }
 objc2-core-audio-types = { version = "=0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+# src/runtime/network: acde:network on macOS (Wi-Fi through CoreWLAN, links and addresses through SystemConfiguration, Location authorization for Wi-Fi names)
+objc2-core-wlan = { version = "=0.3.2", default-features = false, features = ["std", "bitflags", "CWChannel", "CWConfiguration", "CWInterface", "CWNetwork", "CWNetworkProfile", "CWWiFiClient", "CoreWLANTypes"] }
+objc2-system-configuration = { version = "=0.3.2", default-features = false, features = ["std", "dispatch2", "objc2", "SCDynamicStore", "SCNetworkConfiguration", "SCPreferences"] }
+objc2-core-location = { version = "=0.3.2", default-features = false, features = ["std", "CLLocationManager", "CLLocationManagerDelegate"] }
 # src/memory.rs: large blocks straight from the Mach VM
 mach2 = "=0.6.0"
 

@@ -41,6 +41,10 @@ test('system module failures become AcdeError with a status and a code', async (
   const nm = 'org.freedesktop.DBus.Error.ServiceUnknown: no NetworkManager'
   const packed = systemError('network', new Error(JSON.stringify({ code: 'network_failed', message: nm }))) as Fields
   assert.deepEqual([packed.message, packed.code, packed.status, packed.reason], [nm, 'service_not_running', 503, 'network_failed'])
+  const location = systemError('network', new Error(JSON.stringify({ code: 'location_required', message: 'Wi-Fi names need Location' }))) as Fields
+  assert.deepEqual([location.message, location.code, location.status, location.reason], ['Wi-Fi names need Location', 'forbidden', 403, 'location_required'])
+  const password = systemError('network', new Error(JSON.stringify({ code: 'password_required', message: 'home needs a password' }))) as Fields
+  assert.deepEqual([password.code, password.status, password.reason], ['failed', 500, 'password_required'])
   const checked = systemError('system', new Error(JSON.stringify({ code: 'bad_request', message: 'not a host name: -x' }))) as Fields
   assert.deepEqual([checked.message, checked.code, 'reason' in checked], ['not a host name: -x', 'bad_request', false])
   const denied = new TypeError("libacde: 'acde:network' is not given to page.js (the capabilities in its manifest)")

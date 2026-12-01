@@ -1,6 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::sync::mpsc;
 
 use napi::Result;
 use serde_json::{Value, json};
@@ -8,8 +7,8 @@ use zbus::blocking::{Connection, Proxy};
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value as Variant};
 
+use super::{NetCall, SETTLE};
 use crate::runtime::failure;
-use crate::runtime::sync::Locked;
 
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_PATH: &str = "/org/freedesktop/NetworkManager";
@@ -25,7 +24,6 @@ const SETTING: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const ETHERNET: u32 = 1;
 const WIFI: u32 = 2;
-const SETTLE: Duration = Duration::from_millis(250);
 
 fn bus(error: zbus::Error) -> napi::Error {
     failure("network_failed", &error.to_string())
@@ -80,7 +78,7 @@ struct Seen {
 }
 
 #[derive(Clone)]
-struct Nm {
+pub(super) struct Nm {
     connection: Connection,
 }
 
@@ -324,7 +322,7 @@ impl Nm {
 }
 
 impl Nm {
-    fn open() -> Result<Self> {
+    pub(super) fn open() -> Result<Self> {
         let connection = Connection::system().map_err(|e| failure("network_unavailable", &e.to_string()))?;
         let nm = Nm { connection };
         nm.proxy(NM_PATH, NM)
@@ -333,7 +331,7 @@ impl Nm {
         Ok(nm)
     }
 
-    fn call(&self, call: NetCall) -> Result<Value> {
+    pub(super) fn call(&self, call: NetCall) -> Result<Value> {
         match call {
             NetCall::State => self.state().map_err(bus),
             NetCall::Networks { scan } => {
@@ -346,10 +344,12 @@ impl Nm {
             NetCall::Activate { iface } => self.activate(&iface).map(|()| Value::Null),
             NetCall::Disconnect { iface } => self.disconnect(&iface).map(|()| Value::Null),
             NetCall::SetWifiEnabled { on } => self.set_wifi_enabled(on).map(|()| Value::Null),
+            NetCall::RequestLocation => request_location(),
+            NetCall::OpenSettings { pane } => open_settings(&pane),
         }
     }
 
-    fn start_watching(&self, notify: impl Fn(Value) + Send + 'static) -> Result<()> {
+    pub(super) fn start_watching(&self, notify: impl Fn(Value) + Send + 'static) -> Result<()> {
         let signals =
             crate::runtime::bus::signals(&self.connection, |b| b.sender(NM)?.path_namespace(NM_PATH)?.interface(PROPERTIES)?.member("PropertiesChanged"))
                 .map_err(bus)?;
@@ -368,65 +368,12 @@ impl Nm {
     }
 }
 
-pub enum NetCall {
-    State,
-    Networks { scan: bool },
-    Connect { ssid: String, password: Option<String> },
-    Activate { iface: String },
-    Disconnect { iface: String },
-    SetWifiEnabled { on: bool },
+pub(super) fn request_location() -> Result<Value> {
+    Ok(json!("granted"))
 }
 
-type NetSink = Box<dyn Fn(Value) -> bool + Send>;
-
-#[derive(Default)]
-struct Hub {
-    nm: Option<Nm>,
-    sinks: Vec<NetSink>,
-    watching: bool,
-}
-
-#[derive(Clone, Default)]
-pub struct Networks {
-    hub: Arc<Mutex<Hub>>,
-}
-
-impl Networks {
-    fn nm(&self) -> std::result::Result<Nm, String> {
-        let mut hub = self.hub.locked();
-        if let Some(nm) = &hub.nm {
-            return Ok(nm.clone());
-        }
-        let nm = Nm::open().map_err(|e| e.reason)?;
-        hub.nm = Some(nm.clone());
-        Ok(nm)
-    }
-
-    pub fn call(&self, call: NetCall) -> std::result::Result<Value, String> {
-        self.nm()?.call(call).map_err(|e| e.reason)
-    }
-
-    pub fn listen(&self, sink: impl Fn(Value) -> bool + Send + 'static) -> std::result::Result<(), String> {
-        let nm = self.nm()?;
-        let start = {
-            let mut hub = self.hub.locked();
-            hub.sinks.push(Box::new(sink));
-            !std::mem::replace(&mut hub.watching, true)
-        };
-        if !start {
-            return Ok(());
-        }
-        let hub = Arc::downgrade(&self.hub);
-        nm.start_watching(move |state| {
-            if let Some(hub) = hub.upgrade() {
-                hub.locked().sinks.retain(|sink| sink(state.clone()));
-            }
-        })
-        .map_err(|e| {
-            self.hub.locked().watching = false;
-            e.reason
-        })
-    }
+pub(super) fn open_settings(_pane: &str) -> Result<Value> {
+    Err(failure("unsupported", "acde:network opens system settings only on macOS"))
 }
 
 #[cfg(test)]

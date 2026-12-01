@@ -98,7 +98,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::capabilities::hardware::input::adopt(input);
         add(a, natives, "input", crate::host::capabilities::hardware::input::INPUT);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(networks) = grants.network {
         crate::host::capabilities::network::adopt(networks);
         add(a, natives, "network", crate::host::capabilities::network::NETWORK);
@@ -143,7 +143,7 @@ pub(super) fn clear() {
     #[cfg(target_os = "linux")]
     crate::host::capabilities::hardware::bluetooth::clear();
     crate::host::capabilities::hardware::input::clear();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     crate::host::capabilities::network::clear();
     #[cfg(target_os = "linux")]
     crate::host::capabilities::office::clear();

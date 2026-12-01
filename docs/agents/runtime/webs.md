@@ -200,7 +200,7 @@
   平台检查和本仓文档都以它为准): 按 `process.platform` × 运行方式 (`session` Linux 会话、`desktop` 完整桌面的宿主窗口、`standalone` 单应用宿主窗口) 给
   `unsupported` (不支持的能力) 和窗口特性 `window.backdrop` (`full` / `approximated` / `unsupported`). 现在 (`manifest/platforms.ts`): Linux 宿主窗口缺 `slots`; Windows 缺
   network、system、bluetooth、audio、devices、power、input、display、idleDetection、office、camera、microphone、slots, 单应用再缺 notifications; macOS 缺
-  network、system、bluetooth、audio、devices、power、input、display、idleDetection、office、slots; 窗口背景滤镜都是 `full`. Linux 会话和 macOS 的行没有实测.
+  bluetooth、audio、devices、power、input、display、idleDetection、office、slots (完整桌面不缺 display); 窗口背景滤镜都是 `full`. Linux 会话和 macOS 的行没有实测.
 - **`acde:capabilities`** (总是注入所有 web, 桌面和应用窗口都有, 服务没有; 类型 `AcdeCapabilities`): `level` (SDK 的 `API_LEVEL`)、`platform`、`mode`、`window`
   (窗口特性)、`get(name)` / `list()` (所有系统能力、`WEB_CAPABILITIES` 加声明的服务, `{name, kind, state, reason, optional}`)、`request(name)` (状态是 `not-asked` / `asking`
   时经 rpc 问用户, 已经在问的并进同一个提示, 回答之后的状态; 别的直接回当前状态, 不问). 快照在 web 起来时由 Broker 算好放进 `WebInit.tier.capabilities`, 之后 Broker 发 `permit`

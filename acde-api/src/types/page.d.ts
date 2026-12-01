@@ -518,6 +518,7 @@ export interface NetworkDevice {
   readonly strength?: number
   readonly carrier?: boolean
   readonly speed?: number
+  readonly switchable?: boolean
 }
 export interface NetworkState {
   readonly wifiEnabled: boolean
@@ -529,10 +530,12 @@ export interface WifiNetwork {
   readonly ssid: string
   readonly strength: number
   readonly secure: boolean
-  readonly band: '2.4GHz' | '5GHz'
+  readonly band: '2.4GHz' | '5GHz' | '6GHz'
   readonly active: boolean
   readonly saved: boolean
 }
+export type NetworkLocation = 'granted' | 'denied' | 'undetermined'
+export type NetworkSettingsPane = 'network' | 'wifi' | 'location'
 export interface AcdeNetwork {
   state(): Promise<NetworkState>
   networks(scan?: boolean): Promise<WifiNetwork[]>
@@ -540,6 +543,8 @@ export interface AcdeNetwork {
   activate(iface: string): Promise<void>
   disconnect(iface: string): Promise<void>
   setWifiEnabled(on: boolean): Promise<void>
+  requestLocation(): Promise<NetworkLocation>
+  openSettings(pane: NetworkSettingsPane): Promise<void>
   watch(callback: (state: NetworkState) => void): void
   on(type: 'changed', handler: (state: NetworkState) => void): () => boolean
 }

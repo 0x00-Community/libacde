@@ -108,7 +108,7 @@ The runtime has one table of what exists where, by operating system and running 
 | Linux session | nothing |
 | Linux host window | `slots` |
 | Windows host window | `network`, `system`, `bluetooth`, `audio`, `devices`, `power`, `input`, `display`, `idleDetection`, `office`, `camera`, `microphone`, `slots`; a single app also lacks web notifications |
-| macOS host window | `network`, `bluetooth`, `audio`, `devices`, `power`, `input`, `display`, `idleDetection`, `office`, `slots` |
+| macOS host window | `bluetooth`, `audio`, `devices`, `power`, `input`, `display`, `idleDetection`, `office`, `slots` |
 
 Window background effects are fully supported everywhere. The Linux session and macOS rows have not been measured on real hardware.
 

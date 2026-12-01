@@ -22,9 +22,12 @@ Edits Word, Excel and PowerPoint documents in an ONLYOFFICE Document Server edit
 - Saving checks the modification time: in a root, a file changed by someone else is saved as a conflict copy; a lent file is not overwritten and the save fails. If the lend is taken back, open sessions can no longer read or write it (the save fails with 410). After a runtime restart, documents in roots reopen from the editor's signed ticket; lent files cannot, and unsaved edits must be saved elsewhere.
 - One Office bridge runs per session; a second process that declares `office` at the same time cannot start its own.
 
-## `acde:network` (capability `network`, Linux)
+## `acde:network` (capability `network`, Linux and macOS)
 
-NetworkManager, connected on first use: `state()` (devices, connections, whether Wi-Fi is on), `networks(scan?)` (visible Wi-Fi networks, optionally scanning first), `connect(ssid, password?)`, `activate(iface)`, `disconnect(iface)`, `setWifiEnabled(on)`, and `on('changed')`.
+- `state()` (devices, connections, whether Wi-Fi is on, how far the connection reaches), `networks(scan?)` (visible Wi-Fi networks, optionally scanning first), `connect(ssid, password?)`, `activate(iface)`, `disconnect(iface)`, `setWifiEnabled(on)`, and `on('changed')`. On Linux this is NetworkManager, connected on first use.
+- On macOS status, change notifications and turning Wi-Fi on and off work without asking anyone. Wi-Fi names are a different matter: macOS treats them as location data, so the current network's name, the list of networks and joining one need the user to give the app Location access. Until then `networks()` and `connect()` reject with `reason: 'location_required'` (`code: 'forbidden'`) and `state()` leaves out `ssid`. `requestLocation()` shows the system's question (once; it answers `'granted'`, `'denied'` or `'undetermined'`), and `openSettings('location')` opens the Location Services page when the user said no. The app's Info.plist needs `NSLocationWhenInUseUsageDescription` for macOS to ask at all.
+- macOS does not let programs plug wired connections in or out: those devices carry `switchable: false`, `activate` and `disconnect` on them reject with `code: 'unsupported'`, and `openSettings('network')` opens macOS Network settings instead. Enterprise (802.1X) Wi-Fi is joined in macOS settings too.
+- On Linux `requestLocation()` answers `'granted'` at once (Wi-Fi names need no permission there) and `openSettings` is `unsupported`.
 
 ## `acde:system` (capability `system`, Linux and macOS)
 
