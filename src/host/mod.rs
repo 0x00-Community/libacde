@@ -41,7 +41,7 @@ mod worker;
 
 pub use bind::*;
 pub use offload::{failure, run as offload};
-pub use platform::{Display, Headless, Input, InputSink, Platform, Portal, Shared, Window};
+pub use platform::{ClipboardFilesReply, Display, Headless, Input, InputSink, Platform, Portal, Shared, Window};
 pub use rt::{Msg, current};
 pub use sys::Entry;
 pub use webnative::event_value;

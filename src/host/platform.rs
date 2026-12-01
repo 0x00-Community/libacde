@@ -5,6 +5,8 @@ use crate::model::{Event, OpenRequest, SaveRequest, Waker};
 use crate::render::{ClipboardEntry, DragImage, RenderHandle, SurfaceCommand, WindowFrame};
 use crate::runtime::Outgoing;
 
+pub type ClipboardFilesReply = Box<dyn FnOnce(Vec<std::path::PathBuf>) + Send>;
+
 pub trait Window {
     fn window(&self) -> u32;
     fn content_offset(&self) -> (f64, f64);
@@ -50,6 +52,10 @@ pub trait Window {
     fn set_clipboard_with_files(&self, entries: Vec<ClipboardEntry>, files: Vec<Outgoing>) {
         drop(files);
         self.send(SurfaceCommand::SetClipboard(entries));
+    }
+
+    fn clipboard_files(&self, reply: ClipboardFilesReply) {
+        reply(Vec::new());
     }
 }
 

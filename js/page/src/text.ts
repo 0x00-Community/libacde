@@ -2,6 +2,7 @@ import { hostTime } from '@acde/dom'
 import type { DomNative, WebInternals } from '@acde/dom'
 import { InputMethod } from './ime'
 import type { ClipboardBytes, Shell } from './native'
+import type { HandOver } from './pagecalls'
 
 type Field = HTMLInputElement | HTMLTextAreaElement
 
@@ -24,6 +25,7 @@ export class TextEntry {
   readonly #page: WebInternals
   readonly #dom: DomNative
   #shell: Shell | null = null
+  handOver: HandOver | null = null
   #ime: InputMethod | null = null
   #reported: Element | null = null
   #last: TextInputState | null = null
@@ -103,6 +105,7 @@ export class TextEntry {
       if (type === TextEntry.PNG) data.items.add(new this.#window.File([bytes as Uint8Array<ArrayBuffer>], 'image.png', { type }) as never)
       else data.setData(type, TextEntry.#decode(bytes))
     }
+    for (const { handle, file } of (await this.handOver?.pasted()) ?? []) this.#page.handles.transfer(data, file, handle)
   }
 
   async clipboard(target: Element, key: 'c' | 'x' | 'v'): Promise<void> {

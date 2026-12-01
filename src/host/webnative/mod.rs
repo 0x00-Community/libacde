@@ -7,7 +7,7 @@ use crate::host::surface::{Event, Surface};
 
 mod surface;
 
-pub(crate) use surface::SURFACE;
+pub(crate) use surface::{SURFACE, clipboard_files};
 
 #[derive(Default)]
 struct State {

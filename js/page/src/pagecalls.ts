@@ -17,6 +17,7 @@ const LENT_FILE = 'lent-file:'
 export interface HandOver {
   lent(entry: LentEntry): object | null
   dropped(uris: string | null): Promise<readonly Dropped[]>
+  pasted(): Promise<readonly Dropped[]>
   handed(handle: unknown): Handed | null
 }
 
@@ -29,6 +30,7 @@ export interface FolderPicker {
   read(path: string): Promise<{ bytes: Uint8Array; lastModified: number } | null>
   write(path: string, bytes: Uint8Array): Promise<void>
   dropped?(): Promise<LentEntry[]>
+  pasted?(): Promise<LentEntry[]>
   readRange?(path: string, offset: number, length: number, version: string | null): Promise<FileRange | null>
   openWrite?(path: string, keepExistingData: boolean): Promise<{ id: string; size: number }>
   writeChunk?(id: string, offset: number, bytes: Uint8Array): Promise<void>
@@ -113,6 +115,15 @@ export class PageCalls implements HandOver {
 
   async dropped(uris: string | null): Promise<readonly Dropped[]> {
     return this.#handles(await this.#droppedEntries(uris))
+  }
+
+  async pasted(): Promise<readonly Dropped[]> {
+    try {
+      return await this.#handles((await this.#setup.picker?.pasted?.()) ?? [])
+    } catch (error) {
+      this.#log(`paste: ${(error as Error).message}`)
+      return []
+    }
   }
 
   async #handles(entries: readonly LentEntry[]): Promise<readonly Dropped[]> {

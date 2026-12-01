@@ -35,10 +35,19 @@ const DROP_KEPT: std::time::Duration = std::time::Duration::from_secs(5);
 thread_local! {
     static PICKER: RefCell<Option<Picker>> = const { RefCell::new(None) };
     static DROPPED: RefCell<Option<(Vec<String>, std::time::Instant)>> = const { RefCell::new(None) };
+    static ACTIVATED: RefCell<Option<std::time::Instant>> = const { RefCell::new(None) };
 }
 
 pub fn note_drop(files: &[String]) {
     DROPPED.with(|dropped| *dropped.borrow_mut() = Some((files.to_vec(), std::time::Instant::now())));
+}
+
+pub fn note_input() {
+    ACTIVATED.with(|at| *at.borrow_mut() = Some(std::time::Instant::now()));
+}
+
+fn activated() -> bool {
+    ACTIVATED.with(|at| at.borrow().is_some_and(|at| at.elapsed() < DROP_KEPT))
 }
 
 pub(crate) fn export(key: &str) -> Option<crate::runtime::Outgoing> {
@@ -153,6 +162,22 @@ crate::host::binding::natives! { pub(crate) PICKER_NATIVES:
             Ok(Reply::Done)
         })
     }
+    "pasted" => fn pasted(args) {
+        let picker = PICKER.with(|p| p.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, "picker: not given to this web"))?;
+        if !activated() {
+            return Ok(Value::Array(Vec::new()));
+        }
+        let (later, settle) = Later::deferred();
+        let lend = move |paths: Vec<std::path::PathBuf>| {
+            let paths: Vec<String> = paths.iter().filter_map(|path| path.to_str().map(str::to_owned)).collect();
+            match settle_dropped(picker.folders.lend_dropped(&paths)) {
+                Ok(value) => settle.ok(value),
+                Err(error) => settle.fail(error),
+            }
+        };
+        crate::host::webnative::clipboard_files(Box::new(lend))?;
+        Ok(Value::Later(later))
+    }
     "dropped" => fn dropped(args) {
         let taken = DROPPED.with(|dropped| dropped.borrow_mut().take());
         let files = taken.filter(|(_, at)| at.elapsed() < DROP_KEPT).map(|(files, _)| files).unwrap_or_default();
@@ -174,14 +199,7 @@ fn settle(answer: Answer) -> Result<Value, Error> {
         Ok(Reply::Kind(Some(kind))) => kind.as_str().into(),
         Ok(Reply::Removed(removed)) => removed.into(),
         Ok(Reply::Done) => Value::Undefined,
-        Ok(Reply::Dropped(dropped)) => Value::Array(
-            dropped
-                .into_iter()
-                .map(|Dropped { name, label, kind, writable }| {
-                    Value::Object(vec![("name", name.into()), ("label", label.into()), ("kind", kind.as_str().into()), ("writable", writable.into())])
-                })
-                .collect(),
-        ),
+        Ok(Reply::Dropped(dropped)) => return settle_dropped(dropped),
         Ok(Reply::Entries(children)) => Value::Array(
             children
                 .into_iter()
@@ -192,6 +210,17 @@ fn settle(answer: Answer) -> Result<Value, Error> {
         Ok(Reply::Read(Some((data, modified_ms)))) => Value::Object(vec![("bytes", data.into()), ("lastModified", modified_ms.into())]),
         Err(FsError { status, code, message }) => return Err(Error::failure(message, Some(i32::from(status)), code)),
     })
+}
+
+fn settle_dropped(dropped: Vec<Dropped>) -> Result<Value, Error> {
+    Ok(Value::Array(
+        dropped
+            .into_iter()
+            .map(|Dropped { name, label, kind, writable }| {
+                Value::Object(vec![("name", name.into()), ("label", label.into()), ("kind", kind.as_str().into()), ("writable", writable.into())])
+            })
+            .collect(),
+    ))
 }
 
 type Chosen = Result<Option<(String, LentRoot)>, String>;

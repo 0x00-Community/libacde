@@ -93,8 +93,11 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
     根外、清单没给的位置、不认的都不交 (日志一行 `... is not given out`). `text/uri-list` 本身照旧留在数据里 (宿主窗口内部的拖放和会话的剪贴板照用).
   `Outgoing::write_to(目标)` 新建 (已有同名报错) 并写入: 文件按位置读 (同一份可写多次), 目录先查一遍有没有链接 (有就不写), 再照 `copy` 的 `tree` 复制,
   失败时删掉写了一半的; `location()` 是来源在磁盘上的真实路径 (macOS `F_GETPATH`, Linux `/proc/self/fd`), 字节没有.
-  前端经 `platform::Window` 的 `start_drag_with_files` / `set_clipboard_with_files` 收它们; 这两个有默认实现 (丢掉文件、照旧发
+  前端经 `platform::Window` 的 `start_drag_with_files` / `set_clipboard_with_files` 收它们; 这两个和 `clipboard_files` 有默认实现 (丢掉文件、照旧发
   `SurfaceCommand::StartDrag` / `SetClipboard`, 没有文件), 所以 `SurfaceCommand` 的形状不变, acdes 和 C 接口不用跟着改.
+- 系统剪贴板上的文件 (粘贴): 页面胶水在 paste 事件派发前调 `natives.picker.pasted()`, 和拖放一样借出并放进 `clipboardData` (`File` 和只读句柄,
+  见上). 路径由 Rust 自己向前端要 (`Window::clipboard_files`), 页面给不了; 而且只在这个 web 5 秒内收到过 `keydown` / `pointerdown` 时才借 (`picker.rs`
+  `note_input`, 和拖放的 `note_drop` 同在 `pump` 里记), 否则回空. 前端不给 (会话、Windows) 时没有文件, 只有文字和图片照旧.
 - `File.type`: 拖放的 `File`、句柄的 `getFile()`、`<input type=file>` 和 `showOpenFilePicker` 的文件都按名字取类型, 和选应用用的同一套
   (`mimedb.ts` `FileTypes.byName`: Windows 是扩展名登记的 `Content Type`, 别处是 shared-mime-info 的 globs; 见 `docs/agents/web/default-apps.md`「默认应用」的「文件的类型」),
   acde-host `PageCalls` 把它设成 acde-dom 的 `env.fileType`. 系统不知道的是空字符串, 同浏览器. 不按内容猜 (浏览器也只看名字).

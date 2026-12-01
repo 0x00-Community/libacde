@@ -97,6 +97,10 @@ impl Surface {
         self.0.start_drag_with_files(data, icon, files)
     }
 
+    pub fn clipboard_files(&self, reply: crate::host::platform::ClipboardFilesReply) {
+        self.0.clipboard_files(reply)
+    }
+
     commands! {
         request_frame() => C::RequestFrame;
         clipboard_types(reply: crate::render::ClipboardTypesReply) => C::ClipboardTypes(reply);

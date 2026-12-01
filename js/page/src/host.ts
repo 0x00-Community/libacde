@@ -55,6 +55,7 @@ export class Host {
 
   set handOver(handOver: HandOver) {
     this.#dnd.handOver = handOver
+    this.#text.handOver = handOver
   }
   #framed = false
 

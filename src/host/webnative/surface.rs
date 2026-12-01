@@ -40,6 +40,10 @@ fn surface<R>(f: impl FnOnce(&Surface) -> R) -> Result<R, Error> {
     STATE.with(|s| s.borrow().surface.as_ref().map(f)).ok_or_else(|| Error::new(ErrorKind::Error, "surface: released"))
 }
 
+pub(crate) fn clipboard_files(reply: crate::host::platform::ClipboardFilesReply) -> Result<(), Error> {
+    surface(|surface| surface.clipboard_files(reply))
+}
+
 fn file_paths(uris: &str) -> Vec<String> {
     let path = |line: &str| url::Url::parse(line).ok().filter(|url| url.scheme() == "file")?.to_file_path().ok()?.to_str().map(str::to_owned);
     uris.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).filter_map(path).collect()
@@ -231,8 +235,12 @@ crate::host::binding::natives! { pub(crate) SURFACE:
     }
     "pump" => fn surface_pump(a) {
         let events = surface(Surface::pump)?;
-        for event in events.iter().filter(|event| event.kind == "dnddrop") {
-            crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default());
+        for event in &events {
+            match &*event.kind {
+                "dnddrop" => crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default()),
+                "keydown" | "pointerdown" => crate::host::picker::note_input(),
+                _ => {}
+            }
         }
         traced(&events);
         let list = events
