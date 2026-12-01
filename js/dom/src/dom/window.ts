@@ -4,7 +4,7 @@ import { forStorage } from '../core/clone'
 import { defineHandlers, Event, EventTarget, fire, LISTENERS, windowEvent } from '../core/event'
 import { userActivation } from './activation'
 import { DOMException } from '../core/exception'
-import { dialogAnswer } from '../core/observe'
+import { dialogAnswer, type DialogAnswer, type DialogType } from '../core/observe'
 import { G, getters, globals, host, illegal, KEY, tag } from '../core/host'
 import { capturePermission, MediaDevices, Permissions } from '../media/stream'
 import { idlePermission } from '../device/idle'
@@ -468,6 +468,10 @@ function permissionState(name: string): string {
   }
 }
 
+function asked(kind: DialogType, message: string, value: string | null): DialogAnswer | null {
+  return dialogAnswer(kind, message, value) ?? env.dialog?.(kind, message, value) ?? null
+}
+
 export type TitlebarArea = readonly [x: number, y: number, width: number, height: number]
 
 const TITLEBAR_ENVIRONMENT = ['titlebar-area-x', 'titlebar-area-y', 'titlebar-area-width', 'titlebar-area-height'] as const
@@ -746,20 +750,20 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     },
     alert: (message: unknown = '') => {
       const text = String(message)
-      if (dialogAnswer('alert', text, null)) return
+      if (asked('alert', text, null)) return
       if (env.alert) env.alert(text)
       else host.print(0, `alert: ${text}`)
     },
     confirm: (message: unknown = '') => {
       const text = String(message)
-      const answer = dialogAnswer('confirm', text, null)
+      const answer = asked('confirm', text, null)
       if (answer) return answer.accept
       host.print(0, `confirm: ${text} (answered no)`)
       return false
     },
     prompt: (message: unknown = '', defaultValue: unknown = '') => {
       const text = String(message), value = String(defaultValue)
-      const answer = dialogAnswer('prompt', text, value)
+      const answer = asked('prompt', text, value)
       if (answer) return answer.accept ? (answer.text ?? value) : null
       host.print(0, `prompt: ${text} (answered nothing)`)
       return null

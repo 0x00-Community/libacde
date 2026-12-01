@@ -355,6 +355,16 @@
 **会话里的应用菜单** (和 acdes 对齐): 应用的 `window.setMenus` 经管家推给桌面 (`windowmenus`); 桌面进程的启动器把 `windows.invokeMenu`
 交给 `manager.call('windows', 'invokeMenu', args)`, 管家按 pid 给应用进程推 `{type: 'menuinvoke', menu, item}`, 应用进程的启动器照菜单快捷键那条路调页面的 `window.menu(menu, item)`.
 
+**会话里的对话框** (`alert` / `confirm` / `prompt`, 桌面一侧的约定见 `docs/agents/runtime/desktop.md`「页面的对话框」): acde-dom 的三个函数先看
+acdev `dialog` 工具预先给的回答 (`dialogAnswer`), 没有就问 `env.dialog(kind, message, value)`, 它同步回 `{accept, text?}` 或 `null`; `null`
+照没有桌面时的做法 (`alert` 是页面里不挡脚本的提示条, `confirm` 回 false, `prompt` 回 null). 应用窗口的页面胶水 (`webapp.ts`, 只有应用窗口,
+桌面页和框架没有) 拿原生 `dialog.token()` 取一个进程内唯一的号, 把 `window.dialog [{kind, message, value?, token}]` 发给启动器, 再调
+`dialog.wait(token)` 阻塞页面线程, 直到启动器调原生 `dialogAnswer(token, json)` (`src/host/webnative/dialog.rs`: 一张号到回答的表加条件变量,
+回答先到也留着). 等的时候每 100 ms 看一次这个 web 的 `stopping` (`run_web` 交给页面线程), 窗口关了、换页、web 被停时放开、回 `null`;
+等的时候页面的忙碌时间记为 0, 不会被当成卡死 (`busyMs`). 启动器 (`app/calls.ts` 的 `askDialog`, 有没有管家都走这里) 去掉号, 把请求交给
+`manager.call('window', 'dialog', [...])`, 回答合法时原样 (`{accept, text?}`) 交回, 管家报错 (含「没有桌面」) 或没有管家时交回 `null`.
+桌面的 `windows.answerDialog` 照 `invokeMenu` 交给 `manager.call('windows', 'answerDialog', args)`.
+
 **会话里的可见性** (acdes 暂停网页壁纸用): 管家给应用进程 (含后台开的窗口) 推 `{type: 'visibility', visible}`, 启动器调页面的
 `window.visible(visible)` (`WindowSelf.onVisible` → `setVisible`): `document.visibilityState` 跟着变并发 `visibilitychange`. 页面 hidden 时
 `requestAnimationFrame` 的回调不跑, 帧跑完也不再为它们要下一帧, 和浏览器的后台标签页一样; 回到 visible 时等着的回调在下一帧跑 (acde-dom `index.ts` 的 `frame`).

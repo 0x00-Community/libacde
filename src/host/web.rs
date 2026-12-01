@@ -693,6 +693,7 @@ pub(crate) fn run_page(runtime: &mut rt::Runtime, init: Init, env: &[(String, St
 
 fn run_web(runtime: &mut rt::Runtime, init: Init, env: &[(String, String)], grants: Grants, stopping: &Arc<AtomicBool>) -> i32 {
     crate::host::modules::set_loader(std::rc::Rc::new(crate::host::dom::WebLoader));
+    crate::host::webnative::watch_stopping(stopping.clone());
     let env = env.to_vec();
     runtime.task(move |scope| {
         let natives = v8::Object::new(scope);

@@ -7,14 +7,17 @@ import { WebAppPage, WindowTitle } from '../src/webapp.ts'
 
 bindHost({}, new MockHost())
 
-function page() {
+type Ask = (kind: string, message: string, value: string | null) => unknown
+
+function page(dialogs: { token(): number; wait(token: number): string | null } | null = null) {
   const calls: [string, string, unknown[]][] = []
   const window = new EventTarget() as EventTarget & { Event: typeof Event }
   window.Event = Event
   const internals = { env: {} as Record<string, unknown>, window, document: {} }
   const rpc = { call: async (service: string, method: string, args: unknown[]) => void calls.push([service, method, args]) }
-  new WebAppPage(internals as never, rpc as never, 'notes#1')
-  return { env: internals.env as { navigate(url: string, target: string): void; reload(): void; close(): void; url: string }, calls }
+  new WebAppPage(internals as never, rpc as never, 'notes#1', dialogs)
+  type Env = { navigate(url: string, target: string): void; reload(): void; close(): void; url: string; dialog: Ask | null }
+  return { env: internals.env as Env, calls }
 }
 
 const nextTask = () => new Promise((done) => setTimeout(done, 5))
@@ -105,3 +108,18 @@ test('the window title follows the page, and the manifest name only stands in un
   assert.deepEqual(shown, ['设置', 'Settings', 'Text Editor'], 'an empty title later keeps the last one, a repeat is not sent')
 })
 
+
+test('a dialog sends its request with a token and blocks on that token until the answer, which it reads as JSON', () => {
+  const waited: number[] = []
+  const answers = new Map([[9, '{"accept":true,"text":"Ada"}'], [10, 'null'], [11, '{"accept":"yes"}']])
+  let next = 9
+  const { env, calls } = page({ token: () => next++, wait: (token) => (waited.push(token), answers.get(token) ?? null) })
+  const ask = env.dialog!
+  assert.deepEqual(ask('prompt', 'Name?', 'x'), { accept: true, text: 'Ada' })
+  assert.equal(ask('confirm', 'Go?', null), null, 'no desktop')
+  assert.equal(ask('confirm', 'Go?', null), null, 'a malformed answer is no answer')
+  assert.deepEqual(waited, [9, 10, 11])
+  assert.deepEqual(calls[0], ['window', 'dialog', [{ kind: 'prompt', message: 'Name?', value: 'x', token: 9 }]])
+  assert.deepEqual(calls[1], ['window', 'dialog', [{ kind: 'confirm', message: 'Go?', token: 10 }]])
+  assert.equal(page().env.dialog, null, 'without the natives (a frame, a desktop) the page keeps its own dialogs')
+})

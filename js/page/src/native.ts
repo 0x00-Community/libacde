@@ -24,6 +24,11 @@ export interface WindowEvent {
   readonly [field: string]: unknown
 }
 
+export interface DialogNatives {
+  token(): number
+  wait(token: number): string | null
+}
+
 export type PanelEnd = 'parent-closed' | 'refused' | 'dismissed'
 
 export type ShellEvent =

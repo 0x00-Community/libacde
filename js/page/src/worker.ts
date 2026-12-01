@@ -12,7 +12,7 @@ import { WatchFeed } from './watched'
 import { nativeModules, type ModuleNatives } from './modules/index'
 import { FsModule } from './fsmodule'
 import { Host } from './host'
-import { claimSurface, type SurfaceNatives } from './native'
+import { claimSurface, type DialogNatives, type SurfaceNatives } from './native'
 import { DevHot } from './dev/hot'
 import { DevToolsPage } from './devtools'
 import { CssDomain } from './devtools/css'
@@ -61,6 +61,7 @@ export interface WebNatives extends Natives, ModuleNatives {
     options: { resources: { prefix: string; dirs: string[] }[]; dark: boolean },
   ): DomNative
   readonly surface: SurfaceNatives
+  readonly dialog?: DialogNatives
   readonly gpu?: GpuNative
   readonly webgl?: WebglNative
   readonly audio?: AudioNative
@@ -336,7 +337,7 @@ async function boot(natives: WebNatives): Promise<void> {
   })
   Object.assign(bridge.value, modules)
   bridge.define(host)
-  const app = self ? new WebAppPage(page, rpc, init.name) : null
+  const app = self ? new WebAppPage(page, rpc, init.name, natives.dialog ?? null) : null
   if (init.kind === 'desktop') WebAppPage.reloadable(page, rpc, init.name)
   StartupTimeline.mark('page load started')
   const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null

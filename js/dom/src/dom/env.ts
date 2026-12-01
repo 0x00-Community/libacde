@@ -1,5 +1,6 @@
 import type { Blob } from '../core/blob'
 import { host } from '../core/host'
+import type { DialogAnswer, DialogType } from '../core/observe'
 
 let documentUrl = 'http://acde.local/'
 
@@ -22,6 +23,7 @@ export const env = {
   clipboard: null as null | ClipboardAccess,
   pointerLock: null as null | PointerLockAccess,
   alert: null as null | ((message: string) => void),
+  dialog: null as null | ((kind: DialogType, message: string, value: string | null) => DialogAnswer | null),
   download: null as null | ((request: DownloadRequest) => void),
   files: null as null | FileChooser,
   notify: null as null | ((notification: { title: string; body: string; icon: string; tag: string }) => void),

@@ -17,6 +17,7 @@ export type Route =
   | 'title'
   | 'menus'
   | 'page'
+  | 'dialog'
   | 'unsupported'
 
 const ACKNOWLEDGED = new Set(['window.ready', 'page.shown'])
@@ -46,6 +47,7 @@ export function route(service: string, method: string, args: readonly unknown[],
   if (caller.desktop && service === 'panel') return 'panel'
   if (caller.desktop && service === 'windows') return 'windows'
   if (service === 'page' && PICKERS.has(method)) return 'page'
+  if (call === 'window.dialog') return 'dialog'
   if (caller.managed) return 'manager'
   if (service === 'session' || service === 'desktops') return 'session'
   if (service === 'lock') return 'lock'
@@ -57,6 +59,18 @@ export function route(service: string, method: string, args: readonly unknown[],
 
 export function unsupported(service: string, method: string): Error {
   return Object.assign(new Error(`acdev: ${service}.${method} is not supported in this session`), { status: 501, code: 'unsupported' })
+}
+
+export interface DialogManager {
+  call(service: string, method: string, args: readonly unknown[]): Promise<unknown>
+}
+
+export async function askDialog(given: unknown, manager: DialogManager | null, answer: (token: number, json: string) => void): Promise<void> {
+  const { token, ...asked } = (given ?? {}) as { token?: unknown; [field: string]: unknown }
+  if (typeof token !== 'number') throw refused('window.dialog: no token')
+  const reply = manager ? await manager.call('window', 'dialog', [asked]).catch(() => null) : null
+  const { accept, text } = (reply ?? {}) as { accept?: unknown; text?: unknown }
+  answer(token, JSON.stringify(typeof accept === 'boolean' ? { accept, ...(typeof text === 'string' && { text }) } : null))
 }
 
 export function asked(method: string, done: boolean | undefined, missing: string): undefined {

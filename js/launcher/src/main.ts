@@ -15,7 +15,7 @@ import { PageCalls } from './app/page'
 import { Lending } from './app/lending'
 import type { WireMenu } from '../../page/src/contract'
 import { LaunchArgs } from './args'
-import { asked, refused, route, shotData, unsupported, wallpaperOf, wantsData, type ShotSize } from './app/calls'
+import { askDialog, asked, refused, route, shotData, unsupported, wallpaperOf, wantsData, type ShotSize } from './app/calls'
 import {
   APP_PAGE_EVENTS, rejectingCalls, sessionOf, windowGrant, type ManagerEvent, type ManagerLink, type ServiceShape, type Session,
 } from './manager/manager'
@@ -398,6 +398,8 @@ class Launcher {
         return this.#menus.set((Array.isArray(args[0]) ? args[0] : []) as WireMenu[])
       case 'page':
         return this.#pages.call(method, args)
+      case 'dialog':
+        return askDialog(args[0], this.manager, (token, answer) => sys().dialogAnswer?.(token, answer))
       case 'close':
         void this.close(true)
         return true
