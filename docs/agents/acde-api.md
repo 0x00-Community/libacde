@@ -170,3 +170,16 @@
 - **`acde:system` 的写方法** (`setTimezone`、`setNtp`、`setTime`、`syncNow`、`setHostname`) 只给系统应用和桌面 (欢迎消息 `tier.system`): src/host `capabilities/system.rs` 按
   进程起来时的 `tier.system` 定 `Access`, 不是系统应用时写方法回 `forbidden`; 页面胶水只在原生对象的 `changes` 为真时挂这几个方法, 第三方应用的 `acde:system` 上没有它们.
   最后一道仍是 polkit, 它只按用户判断.
+- **`acde:system` 在 macOS** (`machine/system/macos.rs`): 只读, 不提权, 不调 `sudo` / `osascript`. 写方法先照样按 `Access` 回 `forbidden`, 系统应用调时回
+  `unsupported`, 消息说明在 macOS 系统设置里改 (改时间、时区、电脑名都要管理员).
+  - `info()`: `hostname` 是电脑名 (`SCDynamicStoreCopyComputerName`, 系统设置「共享」里的名字), 读不到时用 `kern.hostname` 去掉 `.local`; `os` 是 `macOS <kern.osproductversion>`,
+    `kernel` 是 `kern.osrelease`, `cpu` 是 `machdep.cpu.brand_string`, `cores` 是 `hw.logicalcpu`, `memory` 是 `hw.memsize`, `uptimeSeconds` 按 `kern.boottime` 算.
+  - `info()` 的硬件: `gpu` 是各 `IOAccelerator` 服务的 `model` (Apple 芯片上是芯片名; 读不到 `model` 时是空数组, Intel Mac 没有验证过);
+    `npu` 在有 `H11ANEIn` 服务 (神经网络引擎) 时是 `"Apple Neural Engine"`, 否则 null; `serial` 是 `IOPlatformExpertDevice` 的 `IOPlatformSerialNumber`.
+  - `storage()`: `getfsstat` 里本地 (`MNT_LOCAL`)、访达可见 (没有 `MNT_DONTBROWSE`) 的卷, 不算 `/System/Volumes/*`、devfs、autofs 和小于 1 GiB 的; 网络卷不列,
+    和 Linux 只列 `/dev/` 设备一致. `/` 在最前, 其余按路径排. `label` 是卷名 (`getattrlist` 的 `ATTR_VOL_NAME`, 如 `Macintosh HD`), `size` / `free` 来自 `statfs` (`f_bavail`).
+  - `time()`: `timezone` 是 `/etc/localtime` 指向的 zoneinfo 名 (读不到时用 NSTimeZone 的系统时区); `server` 是 `/etc/ntp.conf` 第一条 `server`.
+    普通用户读不到 timed 的状态 (`/var/db/timed` 只给 `_timed`), 所以 `ntp`、`synchronized` 是 false, `lastSync` 是 null; `canSetTime`、`canNtp` 是 false.
+  - `timezones()`: NSTimeZone 的 `knownTimeZoneNames`, 排好序.
+  - `user()`: `name` / `fullName` 是 `getpwuid_r` 的 `pw_name` / `pw_gecos` (gecos 空时用 `name`). `avatar` 来自 OpenDirectory 的用户记录: `Picture` 指向的文件是 JPEG / PNG 时用它;
+    否则 (系统自带头像是 HEIC, 渲染器不解码) 把 `JPEGPhoto` 写到 `$XDG_CACHE_HOME` (缺省 `~/.cache`) 的 `acde/user/avatar.jpg`, 内容没变不重写; 都没有时是 null.

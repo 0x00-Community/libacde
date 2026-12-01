@@ -65,9 +65,7 @@ pub use greetd::{GreetUser, Greetd};
 #[cfg(target_os = "linux")]
 pub use idle::Idle;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub use machine::{Battery, ProcCall, Processes};
-#[cfg(target_os = "linux")]
-pub use machine::{SysCall, system_call};
+pub use machine::{Battery, ProcCall, Processes, SysCall, system_call};
 #[cfg(target_os = "linux")]
 pub use network::{NetCall, Networks};
 #[cfg(target_os = "linux")]

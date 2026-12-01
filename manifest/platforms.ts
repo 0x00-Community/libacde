@@ -6,7 +6,7 @@ const WINDOWS_MISSING = [
   ...HOST_WINDOW_ONLY,
 ]
 const MACOS_MISSING = [
-  'network', 'system', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'idleDetection', 'office', ...HOST_WINDOW_ONLY,
+  'network', 'bluetooth', 'audio', 'devices', 'power', 'input', 'display', 'idleDetection', 'office', ...HOST_WINDOW_ONLY,
 ]
 const MACOS_DESKTOP_MISSING = MACOS_MISSING.filter((name) => name !== 'display')
 const FULL = { backdrop: 'full' } as const
