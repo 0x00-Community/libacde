@@ -22,6 +22,7 @@ export interface DevTarget {
 
 export interface DevShell {
   devRespond?(id: number, ok: boolean, payload: string): void
+  devUpdate?(id: number, json: string): boolean
   screenshot(path: string): Promise<{ width: number; height: number }>
   capture?(window: number): Promise<{ width: number; height: number; png: string }>
   inject?(event: { type: 'move'; x: number; y: number }): void

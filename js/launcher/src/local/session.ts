@@ -5,7 +5,7 @@ import type { GrantOptions, LauncherShell } from '../shell'
 import type { WebGrants } from '../../../page/src/sys/natives'
 import type { WebTier } from '../../../page/src/contract'
 import type { Rpc } from '../../../page/src/rpc'
-import type { NativeDevTools, NativeDevToolsTarget } from '../dev/devtools'
+import type { NativeDevTools } from '../dev/devtools'
 import { process } from '../../../page/src/sys/process'
 import { ShellHub, type ShellView } from './hub'
 import { LocalLink, badRequest, forbidden, notFound, refusal, unsupported, type Peer, type PeerSide } from './link'
@@ -22,6 +22,9 @@ import { stat } from '../../../page/src/sys/fs'
 import { homedir } from '../../../page/src/sys/os'
 import { basename } from '../../../page/src/sys/path'
 import { HostStrings, SessionLanguage } from '../../../page/src/language'
+import { SessionDevTools } from './dev/devtools'
+import { gatherPages, gatherWebs } from './dev/gather'
+import { HostOperations } from './dev/operate'
 
 export interface SeatedPage {
   readonly window: number
@@ -93,7 +96,6 @@ interface Running {
 }
 
 const SERVICE_READY_MS = 5000
-const WEBS_MS = 1500
 const WEB_SCHEMES: ReadonlySet<string> = new Set(['http', 'https'])
 export class LocalSession implements PeerSide {
   readonly hub: ShellHub
@@ -106,6 +108,13 @@ export class LocalSession implements PeerSide {
     shapesChanged: () => this.#tellShapes(),
   })
   readonly #grants = new LocalGrants(() => this.#registry, this.#services, () => this.#backend.up)
+  readonly #operations = new HostOperations({
+    declares: (app, action) => this.#registry.app(app)?.app.actions?.some((declared) => declared.name === action) === true,
+    page: (app) => {
+      if (!this.#byWeb(app)) this.#start(this.#registry.app(app)!, null, false)
+      return this.#byWeb(app)!.link
+    },
+  })
   readonly #backend: DesktopBackend
   readonly #appearance: SessionAppearance
   readonly #wallpapers: LocalWallpapers
@@ -115,7 +124,7 @@ export class LocalSession implements PeerSide {
   #desktop: Running | null = null
   readonly #refs = new Map<number, string>()
   readonly #places = new Map<number, readonly [number, number, number, number]>()
-  readonly #targets = new Map<number, readonly NativeDevToolsTarget[]>()
+  readonly #devtools: SessionDevTools
   readonly #lentFolders = new Map<number, Map<string, string>>()
   readonly #hostOpens: string[] = []
   #desktopShown = false
@@ -141,6 +150,7 @@ export class LocalSession implements PeerSide {
 
   constructor(readonly host: LocalHost) {
     this.#registry = host.registry
+    this.#devtools = new SessionDevTools(host.devtools)
     const log = (line: string) => void process.stderr.write(`acdev: ${line}\n`)
     this.#appearance = new SessionAppearance(host.appearanceStore ?? null, host.nativeAppearance, log, () => host.shell.outputs?.()[0] ?? null)
     this.#wallpapers = new LocalWallpapers({
@@ -254,7 +264,8 @@ export class LocalSession implements PeerSide {
     const link = new LocalLink(welcome, peer, this)
     const view = this.hub.view()
     const seat: Seat = {
-      shell: view.shell, devtools: this.#devtools(peer), grant: null, windows: this.windows, appearance: this.#appearance.portalFor(peer.id), fresh: () => null,
+      shell: view.shell, devtools: this.#devtools.for(peer.id), grant: null, windows: this.windows,
+      appearance: this.#appearance.portalFor(peer.id), fresh: () => null,
     }
     const launcher = this.host.launcher(sessionOf(welcome, 'desktop'), link, seat)
     const running: Running = { peer, link, view, launcher, app: null, window: 0, title: desktop.desktop.name, menus: null, web: 'desktop' }
@@ -277,20 +288,6 @@ export class LocalSession implements PeerSide {
     for (const { link } of this.#services.running.values()) link.close()
     this.#desktop?.link.close()
     await this.#backend.stop()
-  }
-
-  #devtools(peer: Peer): NativeDevTools | undefined {
-    const native = this.host.devtools
-    if (!native) return undefined
-    return {
-      open: () => native.open(),
-      targets: (targets) => {
-        if (targets.length) this.#targets.set(peer.id, targets)
-        else this.#targets.delete(peer.id)
-        native.targets([...this.#targets.values()].flat())
-      },
-      ...(native.reloading && { reloading: (web: string) => native.reloading!(web) }),
-    }
   }
 
   #apps(): Running[] {
@@ -397,33 +394,6 @@ export class LocalSession implements PeerSide {
     return this.#apps().find((r) => window !== null && r.view.windows.has(window)) ?? this.#desktop
   }
 
-  async #answerWebs(): Promise<unknown> {
-    const all = [this.#desktop, ...this.#apps()].filter((r): r is Running => r !== null)
-    const answers = await Promise.all(all.map(async (r) => {
-      const late = new Promise<null>((done) => setTimeout(() => done(null), WEBS_MS))
-      const answer = (await Promise.race([r.launcher.devAnswer({ op: 'webs' }).catch(() => null), late])) as { webs?: object[] } | null
-      if (answer?.webs) return answer.webs
-      return [{ name: r.web, app: r.app?.app.id ?? null, kind: r.app ? 'app' : 'desktop', window: r.window, title: null, stalled: true }]
-    }))
-    return { webs: answers.flat() }
-  }
-
-  async #answerPages(request: Record<string, unknown>): Promise<unknown> {
-    const { pages: _pages, since, ...rest } = request
-    const all = [this.#desktop, ...this.#apps()].filter((r): r is Running => r !== null)
-    const pages = await Promise.all(all.map(async (r) => {
-      const key = `${r.app?.app.id ?? 'desktop'}:${process.pid}#${r.peer.id}`
-      const mark = since && typeof since === 'object' ? (since as Record<string, unknown>)[key] : undefined
-      try {
-        const answer = (await r.launcher.devAnswer({ ...rest, ...(typeof mark === 'number' && { since: mark }) })) as Record<string, unknown>
-        return { key, app: r.app?.app.id ?? null, pid: process.pid, ...answer }
-      } catch (error) {
-        return { key, app: r.app?.app.id ?? null, pid: process.pid, error: (error as Error).message }
-      }
-    }))
-    return { pages }
-  }
-
   #answerOpen(request: Record<string, unknown>): unknown {
     const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null)
     const name = text(request['name'])
@@ -517,8 +487,12 @@ export class LocalSession implements PeerSide {
     }
     const op = String(request['op'] ?? '')
     try {
-      if (op === 'webs') return respond(true, JSON.stringify(await this.#answerWebs()))
-      if ((op === 'console' || op === 'network') && request['pages'] === true) return respond(true, JSON.stringify(await this.#answerPages(request)))
+      if (op === 'webs') return respond(true, JSON.stringify(await gatherWebs(this.#all())))
+      if ((op === 'console' || op === 'network') && request['pages'] === true) return respond(true, JSON.stringify(await gatherPages(this.#all(), request)))
+      if (op === 'action') {
+        const update = (given: object) => void (id !== null && this.host.shell.devUpdate?.(id, JSON.stringify(given)))
+        return respond(true, JSON.stringify(await this.#operations.request(request, update)))
+      }
       if (op === 'open') return respond(true, JSON.stringify(await this.#answerOpen(request)))
       const target = op === 'snapshot' && request['web'] === undefined ? this.#focused() : this.#byWeb(request['web'])
       if (!target) {
@@ -563,7 +537,7 @@ export class LocalSession implements PeerSide {
     const link = new LocalLink(welcome, peer, this, () => this.#backend.connect('window', window, peer.id))
     const view = this.hub.view()
     const seat: Seat = {
-      shell: view.shell, devtools: this.#devtools(peer), grant: () => ({ background: true }), windows: this.windows,
+      shell: view.shell, devtools: this.#devtools.for(peer.id), grant: () => ({ background: true }), windows: this.windows,
       appearance: this.#appearance.portalFor(peer.id), fresh: () => null,
     }
     const launcher = this.host.launcher(sessionOf(welcome, 'app'), link, seat)
@@ -574,7 +548,7 @@ export class LocalSession implements PeerSide {
       this.#backend.forget(peer.id)
       link.close()
       view.releaseAll()
-      if (this.#targets.delete(peer.id)) this.host.devtools?.targets([...this.#targets.values()].flat())
+      this.#devtools.forget(peer.id)
       ended()
     }
     try {
@@ -635,6 +609,9 @@ export class LocalSession implements PeerSide {
         })
         return true
       }
+      case 'actions.event':
+        if (me && !desktop) this.#operations.event(me.link, args[0])
+        return null
       case 'apps.list':
         return this.#registry.listed()
       case 'apps.open':
@@ -907,7 +884,7 @@ export class LocalSession implements PeerSide {
       return place ? { ...sized, rect: [...place] } : sized
     }
     const seat: Seat = {
-      shell: view.shell, devtools: this.#devtools(peer), grant, windows: this.windows, appearance: this.#appearance.portalFor(peer.id),
+      shell: view.shell, devtools: this.#devtools.for(peer.id), grant, windows: this.windows, appearance: this.#appearance.portalFor(peer.id),
       fresh: () => {
         const now = this.host.rescan().app(id)
         if (!now) return null
@@ -946,13 +923,14 @@ export class LocalSession implements PeerSide {
     if (at < 0) return
     this.#running.splice(at, 1)
     this.#services.forget(record.peer)
+    this.#operations.gone(record.link)
     this.#appearance.forget(record.peer.id)
     record.link.close()
     record.view.releaseAll()
     this.#refs.delete(record.window)
     this.#places.delete(record.window)
     this.#lentFolders.delete(record.peer.id)
-    if (this.#targets.delete(record.peer.id)) this.host.devtools?.targets([...this.#targets.values()].flat())
+    this.#devtools.forget(record.peer.id)
     if (record.window && !this.#ending) this.#toDesktop({ type: 'windowclose', window: record.window })
   }
 

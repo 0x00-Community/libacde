@@ -123,6 +123,10 @@ export class LocalGrants {
     }
     const plain = ['window.ready', 'window.setTitle', 'window.setMenus', 'window.requestAttention', 'window.openUrl', 'page.shown', 'page.notify', 'apps.list']
     if (plain.includes(call)) return 'manager'
+    if (call === 'actions.event') {
+      if (!app) throw forbidden('actions.event: only an app\'s page answers the operations handed to it')
+      return 'manager'
+    }
     if (call === 'apps.open') {
       this.#mayOpen(peer, args)
       return 'manager'

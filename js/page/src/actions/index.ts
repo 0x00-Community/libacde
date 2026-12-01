@@ -14,7 +14,7 @@ export type ActionEvent =
 
 const failed = (code: string, message: string): ActionResult => ({ error: { code, message } })
 
-function checked(result: unknown): ActionResult {
+export function checked(result: unknown): ActionResult {
   if (typeof result !== 'object' || result === null) return failed('bad_result', 'the handler answered neither {ok, output} nor {error: {code, message}}')
   const given = result as { ok?: unknown; output?: unknown; error?: { code?: unknown; message?: unknown } }
   if (given.ok === true) return given.output === undefined ? { ok: true } : { ok: true, output: given.output }
