@@ -23,14 +23,30 @@ test('a declared action runs its handler with the caller and answers {ok, output
   })
   await actions.operate({ id: 'op1', name: 'add_note', args: { text: 'milk' }, caller })
   assert.deepEqual(seen, ['milk', 'agent-1'])
-  assert.deepEqual(sent, [{ type: 'result', id: 'op1', result: { ok: true, output: { id: 7 } } }])
+  assert.deepEqual(sent, [{ type: 'pending', id: 'op1' }, { type: 'result', id: 'op1', result: { ok: true, output: { id: 7 } } }])
 })
 
-test('handle refuses an undeclared name; unknown, unhandled, throwing and malformed answers become errors', async () => {
+test('a call that comes before its handler is held, then handed over with pending; cancel drops a held call', async () => {
+  const { sent, actions } = registry()
+  await actions.operate({ id: 'early', name: 'add_note', args: { text: 'tea' }, caller })
+  await actions.operate({ id: 'dropped', name: 'add_note', args: {}, caller })
+  assert.deepEqual(sent, [])
+  assert.equal(actions.cancel('dropped'), true)
+  const seen: unknown[] = []
+  actions.api.handle<{ text: string }>('add_note', (args) => {
+    seen.push(args.text)
+    return { ok: true }
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(seen, ['tea'])
+  assert.deepEqual(sent, [{ type: 'pending', id: 'early' }, { type: 'result', id: 'early', result: { ok: true } }])
+  assert.equal(actions.cancel('dropped'), false)
+})
+
+test('handle refuses an undeclared name; undeclared, throwing and malformed answers become errors', async () => {
   const { sent, actions } = registry()
   assert.throws(() => actions.api.handle('nope', () => ({ ok: true })), TypeError)
   await actions.operate({ id: 'a', name: 'nope', args: {}, caller })
-  await actions.operate({ id: 'b', name: 'add_note', args: {}, caller })
   const off = actions.api.handle('add_note', () => {
     throw new Error('disk full')
   })
@@ -38,10 +54,11 @@ test('handle refuses an undeclared name; unknown, unhandled, throwing and malfor
   assert.equal(off(), true)
   actions.api.handle('add_note', () => 'fine' as never)
   await actions.operate({ id: 'd', name: 'add_note', args: {}, caller })
-  assert.deepEqual(sent.map((e) => e.type === 'result' && 'error' in e.result && e.result.error.code), ['unknown_action', 'no_handler', 'failed', 'bad_result'])
+  const codes = sent.flatMap((e) => (e.type === 'result' && 'error' in e.result ? [e.result.error.code] : []))
+  assert.deepEqual(codes, ['no_action', 'failed', 'bad_result'])
 })
 
-test('a long-running action answers pending first, then progress and the result, and can be cancelled', async () => {
+test('an action answers pending first, then progress and the result, and can be cancelled', async () => {
   const { sent, actions } = registry()
   let release: () => void = () => {}
   actions.api.handle('export_all', async (_args, call) => {

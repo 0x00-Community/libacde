@@ -1,11 +1,10 @@
-import type { AcdeActions, ActionHandler, ActionResult, ActionTarget, AppAction, Caller } from '@acde/api'
+import type { AcdeActions, ActionHandler, ActionResult, AppAction, Caller } from '@acde/api'
 
 export interface Operate {
   readonly id: string
   readonly name: string
   readonly args: unknown
   readonly caller: Caller
-  readonly target?: ActionTarget
 }
 
 export type ActionEvent =
@@ -27,6 +26,7 @@ function checked(result: unknown): ActionResult {
 export class Actions {
   readonly #declared: ReadonlyMap<string, AppAction>
   readonly #handlers = new Map<string, ActionHandler>()
+  readonly #held = new Map<string, Operate>()
   readonly #running = new Map<string, AbortController>()
   readonly #send: (event: ActionEvent) => void
 
@@ -41,25 +41,31 @@ export class Actions {
       if (typeof handler !== 'function') throw new TypeError('actions.handle: the handler is a function (args, call) => result')
       const own = handler as ActionHandler
       this.#handlers.set(name, own)
+      for (const request of [...this.#held.values()].filter((held) => held.name === name)) {
+        this.#held.delete(request.id)
+        void this.#run(request, own)
+      }
       return () => this.#handlers.get(name) === own && this.#handlers.delete(name)
     },
   }
 
   async operate(request: Operate): Promise<void> {
     const { id, name } = request
-    const declared = this.#declared.get(name)
+    if (!this.#declared.has(name)) return this.#send({ type: 'result', id, result: failed('no_action', `${name} is not declared`) })
     const handler = this.#handlers.get(name)
-    if (!declared || !handler) {
-      const why = declared ? failed('no_handler', `no handler for ${name} yet`) : failed('unknown_action', `${name} is not declared`)
-      return this.#send({ type: 'result', id, result: why })
-    }
+    if (!handler) return void this.#held.set(id, request)
+    await this.#run(request, handler)
+  }
+
+  async #run(request: Operate, handler: ActionHandler): Promise<void> {
+    const { id, name } = request
     const controller = new globalThis.AbortController()
     this.#running.set(id, controller)
-    if (declared.longRunning) this.#send({ type: 'pending', id })
+    this.#send({ type: 'pending', id })
     const progress = (done: number, text?: string) => {
       if (!controller.signal.aborted) this.#send({ type: 'progress', id, done, ...(text !== undefined && { text: String(text) }) })
     }
-    const call = { caller: request.caller, ...(request.target && { target: request.target }), signal: controller.signal, progress }
+    const call = { caller: request.caller, signal: controller.signal, progress }
     let result: ActionResult
     try {
       result = checked(await handler(request.args as never, call))
@@ -72,6 +78,7 @@ export class Actions {
   }
 
   cancel(id: string): boolean {
+    if (this.#held.delete(id)) return true
     const controller = this.#running.get(id)
     if (!controller) return false
     controller.abort()
