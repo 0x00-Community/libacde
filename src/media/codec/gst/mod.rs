@@ -152,10 +152,6 @@ impl Pipe {
         self.src.push_buffer(buffer).map(|_| ()).map_err(|e| self.error().unwrap_or_else(|| format!("{}: GStreamer refused a buffer ({e:?})", self.name)))
     }
 
-    fn output_caps(&self) -> Option<gst::Caps> {
-        self.sink.static_pad("sink")?.current_caps()
-    }
-
     fn set_caps(&self, caps: &gst::Caps) {
         self.src.set_caps(Some(caps));
     }

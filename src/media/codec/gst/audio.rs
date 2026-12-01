@@ -19,6 +19,7 @@ const FLAC_LAST_STREAMINFO: [u8; 4] = [0x80, 0, 0, 34];
 const OPUS_DURATIONS: [(u32, &str); 6] = [(2_500, "2.5"), (5_000, "5"), (10_000, "10"), (20_000, "20"), (40_000, "40"), (60_000, "60")];
 const OPUS_DEFAULT_DURATION: u32 = 20_000;
 const OPUS_BITRATES: RangeInclusive<u64> = 4_000..=650_000;
+const OPUS_PADDING: u64 = 2_880;
 const AAC_ENCODERS: [&str; 3] = ["avenc_aac", "fdkaacenc", "voaacenc"];
 const OPUS_ENCODERS: [&str; 1] = ["opusenc"];
 
@@ -297,7 +298,7 @@ pub(super) fn encoder(codec: Codec, config: &Config, waker: Waker) -> Result<Box
     configure(&setup, &encode);
     let middle = [crate::media::gst::element("audioconvert")?, crate::media::gst::element("audioresample")?, filter, encode];
     let pipe = Pipe::new(&name, &input, &middle, &setup.output, waker)?;
-    let packets = Packets { name, setup, clock: None, asc: None, pre_skip: None, described: false, emitted: 0, limit: None };
+    let packets = Packets { name, setup, clock: None, asc: None, pre_skip: None, described: false, emitted: 0, ending: None };
     Ok(Box::new(AudioEncoder { pipe, times: Times::default(), packets, consumed: 0, end: None }))
 }
 
@@ -309,7 +310,7 @@ struct Packets {
     pre_skip: Option<u16>,
     described: bool,
     emitted: u64,
-    limit: Option<u64>,
+    ending: Option<u64>,
 }
 
 fn codec_data(caps: &gst::CapsRef) -> Option<Vec<u8>> {
@@ -336,7 +337,7 @@ impl Packets {
         let Some(buffer) = sample.buffer() else { return Ok(None) };
         let Ok(map) = buffer.map_readable() else { return Ok(None) };
         let packet = map.as_slice();
-        if packet.is_empty() || self.limit.is_some_and(|limit| self.emitted >= limit) {
+        if packet.is_empty() {
             return Ok(None);
         }
         let caps = sample.caps().ok_or_else(|| format!("{}: the encoder's output has no format", self.name))?;
@@ -359,6 +360,11 @@ impl Packets {
             }
         };
         self.described = true;
+        if let (Kind::Opus { frames: packet_frames, .. }, Some(ending), Some(pre_skip)) = (self.setup.kind, self.ending, self.pre_skip)
+            && self.emitted >= (ending + u64::from(pre_skip)).div_ceil(u64::from(packet_frames))
+        {
+            return Ok(None);
+        }
         let frames = match self.setup.kind {
             Kind::Opus { .. } => bitstream::opus_samples(packet).ok_or_else(|| format!("{}: the encoder wrote a malformed packet", self.name))?,
             Kind::Aac { .. } => AAC_FRAMES,
@@ -393,15 +399,13 @@ impl AudioEncoder {
     }
 
     fn pad_opus(&mut self) -> Result<(), String> {
-        let Kind::Opus { frames: packet_frames, .. } = self.packets.setup.kind else { return Ok(()) };
+        let Kind::Opus { .. } = self.packets.setup.kind else { return Ok(()) };
         if self.consumed == 0 {
             return Ok(());
         }
-        let Some(pre_skip) = self.packets.pre_skip.or_else(|| self.pipe.output_caps().and_then(|caps| opus_pre_skip(&caps))) else { return Ok(()) };
         let rate = u64::from(self.packets.setup.rate.max(1));
-        let silence = (u64::from(pre_skip) * rate).div_ceil(u64::from(OPUS_RATE));
-        let resampled = (self.consumed * u64::from(OPUS_RATE)).div_ceil(rate);
-        self.packets.limit = Some((resampled + u64::from(pre_skip)).div_ceil(u64::from(packet_frames)));
+        let silence = (OPUS_PADDING * rate).div_ceil(u64::from(OPUS_RATE));
+        self.packets.ending = Some((self.consumed * u64::from(OPUS_RATE)).div_ceil(rate));
         let bytes = vec![0u8; silence as usize * self.packets.setup.channels as usize * 4];
         let duration = i64::try_from(silence * 1_000_000 / rate).ok();
         self.push_samples(bytes, self.end.unwrap_or(0), duration)
@@ -450,7 +454,7 @@ impl Session for AudioEncoder {
         times.clear();
         packets.clock = None;
         packets.emitted = 0;
-        packets.limit = None;
+        packets.ending = None;
         *consumed = 0;
         *end = None;
         finished

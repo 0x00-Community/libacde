@@ -331,7 +331,8 @@
       `appsrc` 上发 force-key-unit 事件), 没给码率时 `target-bitrate` 0 (按分辨率自动). `x264enc`: `tune=zerolatency` (每帧当场出块, 和
       VideoToolbox、Chrome 的 openh264 一样)、没有 B 帧和 AUD、关键帧间隔 7200; 只收偶数尺寸.
     - Opus 编码: 输入先重采样到 48 kHz; `opusenc` 结尾只多编一帧, 2.5 / 5 ms 帧 (比 pre-skip 312 短) 时最后 192 帧输入会丢. 所以 `flush` 前
-      自己补 pre-skip 那么多帧静音, 再把这一段的包数截到 ceil((输入帧数 + pre-skip) / 每包帧数), 和 macOS、Chrome 的包数一样 (20 ms 一秒 51 包).
+      自己补 60 ms 静音 (`flush` 时编码器可能还没出过包, pre-skip 未必知道, 所以按最长的帧补), 再把这一段的包数截到
+      ceil((输入帧数 + pre-skip) / 每包帧数) (pre-skip 取第一包 caps 里的 OpusHead), 和 macOS、Chrome 的包数一样 (20 ms 一秒 51 包).
       OpusHead 自己写 (pre-skip 取 `opusenc` caps 里 streamheader 的, 输入采样率照写), 和 Chrome 逐字节一样.
     - AAC 编码: `avenc_aac` 的 AudioSpecificConfig 带一个「没有 SBR」的同步扩展 (`11 88 56 e5 00`), 意思一样, 换成 Chrome 的两字节形式;
       priming 是 1024 帧 (AudioToolbox 2112), 所以 48 kHz 一秒 48 包 (macOS 49, Chrome 50).
