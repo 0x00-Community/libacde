@@ -12,7 +12,7 @@
   用法也一样: `X.with(|x| …)`, `RefCell` 的还有 `with_borrow`、`set` (要别的 `LocalKey` 方法时照样补上).
   所以把一个线程局部量改成每个 realm 一份, 只改声明.
   - MAIN 的那份就放在线程局部量里, 和原来的 `thread_local!` 同时建、同时随线程析构; 别的 realm 的放在旁边的表里, 第一次取时用初始值建.
-  - 线程析构之后再取 MAIN 的值 (别的线程局部量的 `Drop` 里), 拿到的是一份不留下的初始值, 不 panic.
+  - 线程析构之后再取 (别的线程局部量的 `Drop` 里) 和 `thread_local!` 的 `with` 一样 panic. MAIN 的取值只在一处调闭包, 好让它内联进去.
 - `close(id)`: 先在那个 realm 里依次跑 `on_close` 登记的收尾函数 (引擎一侧清它的定时器、回调表这类), 再丢掉它在每个 `realm_local!` 里的那份.
   关掉以后再进这个 realm 取值, 拿到的是不留下的初始值. MAIN 关不掉.
 - 只有 MAIN 时 (`only_main()`, 线程上没有开着的别的 realm) 不读 context 的 slot, `enter` 进的就是当前 realm 时不改也不还原, 所以只有一个文档的页面多出的只是两次线程局部量的读.

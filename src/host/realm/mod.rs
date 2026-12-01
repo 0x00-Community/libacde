@@ -67,11 +67,10 @@ impl Drop for Restore {
 #[inline]
 pub fn enter<R>(id: RealmId, f: impl FnOnce() -> R) -> R {
     let was = current();
-    if was == id {
-        return f();
-    }
-    set_current(id);
-    let _restore = Restore(was);
+    let _restore = (was != id).then(|| {
+        set_current(id);
+        Restore(was)
+    });
     f()
 }
 
@@ -175,11 +174,7 @@ impl<T: 'static> RealmKey<T> {
     pub fn with<R>(&'static self, f: impl FnOnce(&T) -> R) -> R {
         let id = current();
         if id.is_main() {
-            let mut f = Some(f);
-            if let Ok(r) = self.local.try_with(|l| (f.take().expect("called once"))(&l.main)) {
-                return r;
-            }
-            return (f.take().expect("not called"))(&(self.init)());
+            return self.local.with(|l| f(&l.main));
         }
         f(&self.other_value(id))
     }
