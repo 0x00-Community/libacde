@@ -251,7 +251,7 @@ pub fn own_string_pairs(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -
         .collect()
 }
 
-thread_local! {
+crate::host::realm::realm_local! {
     static PROMISES: RefCell<Slab<v8::Global<v8::PromiseResolver>>> = RefCell::default();
 }
 

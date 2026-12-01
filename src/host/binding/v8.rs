@@ -145,7 +145,7 @@ impl Args for V8Args<'_, '_, '_> {
     }
 }
 
-thread_local! {
+crate::host::realm::realm_local! {
     static CALLBACKS: std::cell::RefCell<bind::Slab<v8::Global<v8::Function>>> = std::cell::RefCell::default();
 }
 

@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use crate::host::bind;
 use crate::host::rt::{self, Msg};
 
-thread_local! {
+crate::host::realm::realm_local! {
     static CALLBACKS: RefCell<bind::Slab<v8::Global<v8::Function>>> = RefCell::default();
 }
 
