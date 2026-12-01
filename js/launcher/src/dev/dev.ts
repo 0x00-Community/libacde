@@ -2,7 +2,7 @@ import { DevLog, type DevPost, type DevQuery } from '../../../page/src/dev/log'
 import { DevRoutes, type DevRoute } from '../../../page/src/dev/routes'
 import { isAbsolute } from '../../../page/src/sys/path'
 import type { ConsoleLevel } from '@acde/dom'
-import type { InspectArg } from '@acde/api'
+import type { AppAction, InspectArg } from '@acde/api'
 import type { Inspect, InspectInput } from './inspect'
 import { renderAnswer, type RenderAnswer } from './render'
 import type { PageRender } from '../../../page/src/dev/render'
@@ -93,7 +93,11 @@ export class DevChannel {
   readonly log = new DevLog()
   readonly #host: DevHost
   readonly #ownPage: ActionPage = { push: (event) => this.#host.page()?.post({ ...event }) }
-  readonly #operations = new HostOperations({ declares: (app) => this.#host.page()?.app === app, page: () => this.#ownPage })
+  #declared: ReadonlySet<string> = new Set()
+  readonly #operations = new HostOperations({
+    declares: (app, action) => this.#host.page()?.app === app && this.#declared.has(action),
+    page: () => this.#ownPage,
+  })
   #routes: DevRoute[] = []
   #nextRoute = 1
   #inits: DevInit[] = []
@@ -148,8 +152,9 @@ export class DevChannel {
     return Promise.race([page.call('dev', 'state', []).catch(() => null), late])
   }
 
-  prepare(name: string, app: string | null): { devRoutes: DevRoute[]; devInit: string[] } {
+  prepare(name: string, app: string | null, actions: readonly AppAction[] = []): { devRoutes: DevRoute[]; devInit: string[] } {
     this.#operations.gone(this.#ownPage)
+    this.#declared = new Set(actions.map((action) => action.name))
     const mine = DevChannel.#mine(name, app)
     const used = this.#inits.filter((i) => mine(i.web))
     this.#inits = this.#inits.filter((i) => !(i.once && used.includes(i)))
