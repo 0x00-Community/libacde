@@ -1,0 +1,25 @@
+# realm: 一条页面线程上的几个文档
+
+一个 realm 是一个文档和它的全局: 自己的一套 JS 内建和原型、自己的 `document`、自己的页面胶水. 现在每条页面线程 (web、`acde-frame`、Worker、启动器)
+只有一个 realm, 即 `RealmId::MAIN`. 同源的 `<iframe>` 以后作为父页面线程上的第二个 realm (同一个 isolate 里的第二个 context) 跑, 设计见 libacde-next#41.
+在那之前, 本篇的机制都在, 但只有 MAIN 一个 realm, 行为和每线程一份状态时一样.
+
+## 接口 (`src/host/realm/`, 引擎无关)
+
+- `RealmId`: 线程内的编号, MAIN 是 0, `open()` 发新的 (从 1 起, 不复用). `current()` 是当前 realm, `enter(id, f)` 在 `f` 期间换成 `id`
+  (返回或 panic 时还原). 线程上什么都没进时就是 MAIN.
+- `realm_local!`: 写法和 `thread_local!` 一样 (`static X: RefCell<T> = RefCell::new(…);`, 也认 `const { … }`), 每个 realm 一份, 按 `current()` 取.
+  用法也一样: `X.with(|x| …)`, `RefCell` 的有 `with_borrow` / `with_borrow_mut` / `set` / `replace` / `take`, `Cell` 的有 `get` / `set`.
+  所以把一个线程局部量改成每个 realm 一份, 只改声明.
+  - MAIN 的那份就放在线程局部量里, 和原来的 `thread_local!` 同时建、同时随线程析构; 别的 realm 的放在旁边的表里, 第一次取时用初始值建.
+  - 线程析构之后再取 MAIN 的值 (别的线程局部量的 `Drop` 里), 拿到的是一份不留下的初始值, 不 panic.
+- `close(id)`: 先在那个 realm 里依次跑 `on_close` 登记的收尾函数 (引擎一侧清它的定时器、回调表这类), 再丢掉它在每个 `realm_local!` 里的那份.
+  关掉以后再进这个 realm 取值, 拿到的是不留下的初始值. MAIN 关不掉.
+- `liveness(id)`: 能跨线程的「还开着吗」, 给后台线程判断回调还要不要送 (`Callback::alive`). MAIN 一直开着.
+
+realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一份. 进哪个 realm 由引擎的适配层决定.
+
+## 哪些状态每个 realm 一份
+
+只有属于一个文档或一个全局的状态才每个 realm 一份; 整条线程共用的资源 (事件循环、isolate、授予的 `acde:` 模块、和启动器的连接、GPU 设备、存储的分区)
+仍是线程局部量. 一个模块的状态两样都有时, 拆开: 监听 (JS 回调) 跟着 realm, 资源留在线程上.

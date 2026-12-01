@@ -28,6 +28,7 @@ mod offload;
 mod picker;
 mod platform;
 mod profile;
+pub(crate) mod realm;
 mod rt;
 mod storage;
 mod surface;
