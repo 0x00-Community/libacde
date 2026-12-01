@@ -7,6 +7,7 @@ import type { Inspect, InspectInput } from './inspect'
 import { renderAnswer, type RenderAnswer } from './render'
 import type { PageRender } from '../../../page/src/dev/render'
 import type { DevTrace } from '../devtrace'
+import { HostOperations, type ActionPage } from '../local/dev/operate'
 
 export interface DevTarget {
   readonly name: string
@@ -91,6 +92,8 @@ export class DevChannel {
   static readonly PRODUCTION: ReadonlySet<string> = new Set(['webs', 'snapshot', 'query', 'act', 'run'])
   readonly log = new DevLog()
   readonly #host: DevHost
+  readonly #ownPage: ActionPage = { push: (event) => this.#host.page()?.post({ ...event }) }
+  readonly #operations = new HostOperations({ declares: (app) => this.#host.page()?.app === app, page: () => this.#ownPage })
   #routes: DevRoute[] = []
   #nextRoute = 1
   #inits: DevInit[] = []
@@ -146,6 +149,7 @@ export class DevChannel {
   }
 
   prepare(name: string, app: string | null): { devRoutes: DevRoute[]; devInit: string[] } {
+    this.#operations.gone(this.#ownPage)
     const mine = DevChannel.#mine(name, app)
     const used = this.#inits.filter((i) => mine(i.web))
     this.#inits = this.#inits.filter((i) => !(i.once && used.includes(i)))
@@ -209,8 +213,13 @@ export class DevChannel {
     return guard
   }
 
+  actionEvent(given: unknown): null {
+    this.#operations.event(this.#ownPage, given)
+    return null
+  }
+
   async answer(request: Request): Promise<unknown> {
-    const { type: _type, id: _id, op, windows, ...args } = request
+    const { type: _type, id, op, windows, ...args } = request
     if (this.#host.production && !DevChannel.PRODUCTION.has(op)) {
       throw new Error(`${op}: not available in a production session (${[...DevChannel.PRODUCTION].join(', ')})`)
     }
@@ -310,6 +319,8 @@ export class DevChannel {
         return this.#pointer(args)
       case 'clipboard':
         return this.#clipboard(args)
+      case 'action':
+        return this.#operations.request(args, (update) => void this.#host.shell.devUpdate?.(id, JSON.stringify(update)))
     }
     throw new Error(`no op ${String(op)} in a single-app session`)
   }

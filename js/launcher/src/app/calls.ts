@@ -18,6 +18,7 @@ export type Route =
   | 'menus'
   | 'page'
   | 'dialog'
+  | 'actions'
   | 'unsupported'
 
 const ACKNOWLEDGED = new Set(['window.ready', 'page.shown'])
@@ -49,6 +50,7 @@ export function route(service: string, method: string, args: readonly unknown[],
   if (service === 'page' && PICKERS.has(method)) return 'page'
   if (call === 'window.dialog') return 'dialog'
   if (caller.managed) return 'manager'
+  if (call === 'actions.event') return 'actions'
   if (service === 'session' || service === 'desktops') return 'session'
   if (service === 'lock') return 'lock'
   if (call === 'window.setTitle') return 'title'

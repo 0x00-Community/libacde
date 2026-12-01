@@ -9,6 +9,7 @@ function channel(evaluate: (code: string) => unknown = () => null, production = 
   const answers: { id: number; ok: boolean; payload: unknown }[] = []
   const posted: Record<string, unknown>[] = []
   const calls: [string, string, readonly unknown[]][] = []
+  const updates: [number, unknown][] = []
   const page: DevTarget = {
     name: 'notes#1', app: 'notes', kind: 'app', window: 1, title: 'Notes', frame: 32,
     call: async (service, method, args) => {
@@ -21,6 +22,7 @@ function channel(evaluate: (code: string) => unknown = () => null, production = 
   const host: DevHost = {
     shell: {
       devRespond: (id, ok, payload) => void answers.push({ id, ok, payload: ok ? JSON.parse(payload) : payload }),
+      devUpdate: (id, json) => updates.push([id, JSON.parse(json)]) > 0,
       screenshot: async () => ({ width: 10, height: 20 }),
     },
     page: () => page,
@@ -33,7 +35,7 @@ function channel(evaluate: (code: string) => unknown = () => null, production = 
     await dev.request(JSON.stringify({ type: 'request', ...request }))
     return answers.at(-1)!
   }
-  return { dev, answers, posted, calls, ask, reloads: () => reloads }
+  return { dev, answers, posted, calls, updates, ask, reloads: () => reloads }
 }
 
 describe('the single-app dev channel', () => {
@@ -46,6 +48,19 @@ describe('the single-app dev channel', () => {
     assert.deepEqual(await ask({ id: 2, op: 'eval', web: 'notes', code: 'document.title' }), { id: 2, ok: true, payload: { value: 'Notes' } })
     const read = (await ask({ id: 3, op: 'console' })).payload as { entries: { text: string; web: string; app: string }[] }
     assert.deepEqual(read.entries.map((e) => [e.text, e.web, e.app]), [['notes ready', 'notes#1', 'notes']])
+  })
+
+  test('action hands its own app\'s call to the page and answers with the page\'s result, not approved', async () => {
+    const { dev, posted, updates, answers } = channel()
+    const asked = dev.request(JSON.stringify({ type: 'request', id: 4, op: 'action', app: 'notes', action: 'export', call: 'c1' }))
+    assert.deepEqual(posted, [{ type: 'operate', id: 'op-1', name: 'export', args: {}, caller: { id: 'acdev', session: 'host', run: 'c1' } }])
+    assert.equal(dev.actionEvent({ type: 'pending', id: 'op-1' }), null)
+    dev.actionEvent({ type: 'result', id: 'op-1', result: { ok: true, output: 3 } })
+    await asked
+    assert.deepEqual(updates, [[4, { kind: 'pending' }]])
+    assert.deepEqual(answers.at(-1), { id: 4, ok: true, payload: { ok: true, output: 3, approved: false } })
+    await dev.request(JSON.stringify({ type: 'request', id: 5, op: 'action', app: 'other', action: 'export', call: 'c2' }))
+    assert.equal((answers.at(-1)!.payload as { error: { code: string } }).error.code, 'no_action')
   })
 
   test('a failed build of the app is an error entry of its page, and the build after it an info entry', async () => {
