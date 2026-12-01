@@ -50,7 +50,12 @@ pub(crate) fn run_in<R>(scope: &mut v8::PinScope, id: RealmId, f: impl FnOnce(&m
 }
 
 pub(crate) fn entering(callback: impl crate::host::bind::PlainCallback) -> impl crate::host::bind::PlainCallback {
-    move |scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, rv: v8::ReturnValue| enter(here(scope), || callback(scope, args, rv))
+    move |scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, rv: v8::ReturnValue| {
+        if super::only_main() {
+            return callback(scope, args, rv);
+        }
+        enter(of(scope.get_current_context()), || callback(scope, args, rv))
+    }
 }
 
 pub(crate) fn task(id: RealmId, task: impl FnOnce(&mut v8::PinScope) + Send + 'static) -> crate::napi::ScopeTask {

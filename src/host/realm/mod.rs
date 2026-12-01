@@ -32,37 +32,48 @@ struct Open {
 }
 
 thread_local! {
-    static CURRENT: Cell<RealmId> = const { Cell::new(RealmId::MAIN) };
+    static NOW: Cell<Now> = const { Cell::new(Now { current: RealmId::MAIN, others: 0 }) };
     static NEXT: Cell<u32> = const { Cell::new(1) };
     static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
-    static OTHERS: Cell<usize> = const { Cell::new(0) };
     static LOCALS: RefCell<Vec<&'static dyn Forget>> = const { RefCell::new(Vec::new()) };
     static CLOSERS: RefCell<Vec<fn(RealmId)>> = const { RefCell::new(Vec::new()) };
 }
 
+#[derive(Clone, Copy)]
+struct Now {
+    current: RealmId,
+    others: u32,
+}
+
 pub fn current() -> RealmId {
-    CURRENT.with(Cell::get)
+    NOW.with(Cell::get).current
+}
+
+fn set_current(id: RealmId) {
+    NOW.with(|n| n.set(Now { current: id, ..n.get() }));
 }
 
 struct Restore(RealmId);
 
 impl Drop for Restore {
     fn drop(&mut self) {
-        CURRENT.with(|c| c.set(self.0));
+        set_current(self.0);
     }
 }
 
 pub fn enter<R>(id: RealmId, f: impl FnOnce() -> R) -> R {
-    let was = CURRENT.with(|c| c.replace(id));
+    let was = current();
     if was == id {
         return f();
     }
+    set_current(id);
     let _restore = Restore(was);
     f()
 }
 
 pub fn only_main() -> bool {
-    OTHERS.with(Cell::get) == 0
+    let now = NOW.with(Cell::get);
+    now.others == 0 && now.current.is_main()
 }
 
 #[allow(dead_code)]
@@ -73,7 +84,7 @@ pub fn open() -> RealmId {
         id
     }));
     OPEN.with(|o| o.borrow_mut().push(Open { id, alive: Arc::new(AtomicBool::new(true)) }));
-    OTHERS.with(|n| n.set(n.get() + 1));
+    NOW.with(|n| n.set(Now { others: n.get().others + 1, ..n.get() }));
     id
 }
 
@@ -118,7 +129,7 @@ pub fn close(id: RealmId) {
         }
     });
     OPEN.with(|o| o.borrow_mut().retain(|open| open.id != id));
-    OTHERS.with(|n| n.set(n.get() - 1));
+    NOW.with(|n| n.set(Now { others: n.get().others - 1, ..n.get() }));
     let locals = LOCALS.with(|l| l.borrow().clone());
     let forgotten: Vec<Box<dyn Any>> = locals.iter().filter_map(|local| local.forget(id)).collect();
     drop(forgotten);
