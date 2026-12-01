@@ -596,7 +596,7 @@ export interface OpenedVideo {
 export type CodecEvent =
   | { type: 'picture'; width: number; height: number; timestamp: number; duration: number | null; data: Uint8Array }
   | { type: 'sound'; timestamp: number; sampleRate: number; channels: number; frames: number; data: Float32Array }
-  | { type: 'chunk'; timestamp: number; duration: number | null; key: boolean; data: Uint8Array; description?: Uint8Array; codedWidth: number | null; codedHeight: number | null }
+  | { type: 'chunk'; timestamp: number; duration: number | null; key: boolean; data: Uint8Array; description?: Uint8Array; codedWidth: number | null; codedHeight: number | null; priming?: number }
   | { type: 'taken' }
   | { type: 'flushed'; id: number; error?: string }
   | { type: 'error'; message: string }

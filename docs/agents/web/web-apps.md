@@ -250,7 +250,7 @@
   `VideoFrame`、`AudioData`、`EncodedVideoChunk` / `EncodedAudioChunk` 能经 `postMessage` / `structuredClone` 传 (按值复制, 两边各关各的;
   已关闭的抛 DataCloneError), 前两个还能转移 (源对象随后关闭); 存储用的序列化 (IndexedDB、`history.pushState`, 包在 `core/clone` 的
   `forStorage` 里) 对它们抛 DataCloneError, 和规范一致. 能编什么看平台: macOS 只有 H.264 / HEVC 编码器
-  (所以导出 MP4, 不能出 VP9 的 WebM), Linux 按 GStreamer 装的插件 (用户 11-26 定的: 接受各平台格式不同, 不自带 libvpx).
+  (所以导出 MP4, 不能出 VP9 的 WebM), Linux 按 GStreamer 装的插件现场答 (见下; 用户 11-26 定的: 接受各平台格式不同, 不自带 libvpx).
   - 每次 `configure` 起一个 `acde::media::codec::Instance`, 在自己的 `acde-codec` 线程上按顺序处理输入; 输出经 `open` 给的回调回页面,
     页面还没处理完的最多 2 个 (且合计 64 MB), 多了编解码线程等着 (`Callback::call_then` 的回执), 所以解码快过页面时不会堆帧.
     每取走一个输入回一个 `taken`, `decodeQueueSize` 减一并 (每批) 发 `dequeue`. `close` / `reset` / 页面或 worker 结束时线程结束,
@@ -304,7 +304,51 @@
     `complexity`、`signal`、`application` 是调优提示, 接受但不生效.
   - `AudioData` 的格式互转照 Chrome 的规则, 逐字节一样: 整数转浮点正半边除以最大值、负半边除以最小值的绝对值; 浮点转整数先夹到 [-1, 1],
     按同样的不对称比例乘, 在 float32 里算完截断, 再夹到上限 (u8 先加 128 再截断).
-  - 别的系统暂时都答不支持 (Linux 的 GStreamer 那一半在后面).
+  - Linux (GStreamer, `codec/gst/`): 每个编解码器一条自己搭的管线 `appsrc ! [解析器] ! 编/解码器 ! 转换 ! appsink`, 不用 decodebin / 自动挑选, 也没有
+    任何 source 元素 (和 `gst.rs` 一样不碰 URI). 共用的部分和 macOS 一样: 同一个 `Session` 接口、`acde-codec` 线程、`Waker` (appsink 的 `new-sample` /
+    `eos` 回调唤醒编解码线程去取, 所以不 `flush` 也一帧不晚), 音频的帧计数钟、OpusHead pre-skip、平面化都在 `codec/pcm.rs`, 两个平台共用.
+    - 能不能做按这台机器装的插件现场答: 解码器按 sink caps 在注册表里找, 按 rank 选第一个能进 READY 的 (硬件解码器没有设备时进不了 READY,
+      就轮到下一个), 结果按元素名缓存. 没有解析器的 (VP8 / VP9 / 音频) 要整份 caps 都收 (`can_sink_all_caps`, 所以只认 `codec-alpha=true` 的
+      `vp9alphadecodebin` 不会被挑中); H.264 / HEVC / AV1 前面有解析器 (`h264parse` / `h265parse` / `av1parse`, gst-plugins-bad) 时按「编码族 +
+      codec 字符串里的 profile」找 (`can_sink_any_caps`), 格式 (avc / byte-stream) 由解析器转, 所以只收 byte-stream 的解码器也能用. 不用的解码器:
+      `openh264dec` (flush 之后只出一帧、不 flush 不出帧) 和 `faad` (扔掉第一帧, 48 块 AAC 只出 47 块, 和 Chrome 的一块对一块不一样).
+      编码器只用会配置、测过的几个: `vp8enc` / `vp9enc`、`x264enc`、`opusenc`、`avenc_aac` (rank 为 none 也用); `voaacenc` 结尾丢输入
+      (一秒 48 kHz 只出 46 包), `fdkaacenc` 没测过, 都不用. 不假设 H.264 编码: 没有 `x264enc` (gst-plugins-ugly) 就答不支持. VP9 只编
+      profile 0 8 位; HEVC / AV1 不编. HEVC / AV1 解码有解码器时答支持, 但还没有一个真的解过帧的测试 (缺口).
+    - 时间戳: GStreamer 的 PTS 是无符号纳秒, WebCodecs 的是有符号微秒, 所以每段 (configure / flush 后) 以第一块的时间戳减一小时为原点换算, 按 PTS
+      记下原来的时间戳和时长, 输出时按 PTS 取回 (输出按呈现顺序, 比它早的记录一并丢掉). `x264enc` 把所有 PTS 推后 1000 小时 (min-pts),
+      对不上时按第一个输出和最早的输入算出这个固定差再取.
+    - `flush`: `appsrc` 发 EOS, 取完 appsink 里的直到 EOS, 再给 `appsrc` 发 FLUSH_START / FLUSH_STOP 让整条管线从头接收 (改状态到 READY 再回
+      PLAYING 不行: appsink 的 EOS 标记不清, 之后一帧也取不到). 解码器 `flush` 后第一块要是关键帧 (按码流认: H.264 IDR、HEVC IRAP、VP9 / VP8
+      帧头), 和 macOS 一样报错. 编码器 `flush` 后重新开始 (下一帧是关键帧, 音频钟从下一个输入重新算).
+    - 颜色: 解码输出只要 I420 / YV12 / NV12 / NV21 (别的格式由 `videoconvert` 转成这几种, 只换排列不换矩阵), 再在 Rust (`gst/yuv.rs`) 按
+      caps 的矩阵和范围换成 RGBA: `videoconvert` 的 8 位快速路径不准, clip.mp4 换出 43,99,206, 精确算是 44,103,208 (Chrome 的值). H.264 / HEVC
+      没标色彩时照 Chrome 当 BT.709: 有解析器 (`h264parse` / `h265parse`, gst-plugins-bad) 时在它的 src pad 上改 caps 事件, 只补没标的项
+      (VUI 标了 BT.601 的照用); 没有解析器时只能把 `appsrc` 的 caps 标成 bt709 (那样标了别的色彩的流也按 BT.709 换, 是缺口). VP9 关键帧头里
+      带色彩空间, `vp9dec` 不看它, 所以每个关键帧解析帧头, 变了就改 `appsrc` 的 caps (`colorimetry`). 编码也在 Rust 里转 (`yuv::i420`, 2x2 平均
+      色度, 有限范围; 经 `videoconvert` 时 30,160,90 回来是 28,160,87), 三种编码器都按 BT.709 (Chrome 的 VP8 / VP9 / H.264 编码器都是 BT.709,
+      `decoderConfig.colorSpace` 也报 bt709); 四种纯色编码再解回来差 2 级以内. VP8 码流标不了色彩, Chrome 解没标的 VP8 也当 BT.709 (不给
+      `colorSpace` 解它自己编的块, 颜色照样对), 所以 VP8 解码同样标 bt709; `tests/fixtures/media/chrome-flat.vp8.json` 是 Chrome 编的四种纯色,
+      解回来和 Chrome 差 2 级以内.
+    - 解码器的 `max-errors` 设 0 (坏数据当场报错, 和 Chrome 一样); `optimizeForLatency` (`Config::VideoDecoder::realtime`) 时 `avdec_*` 只用
+      切片线程 (帧线程会扣住线程数那么多帧, 实时解码就晚了), 不给时照 libav 默认 (Chrome 也是这样分的).
+    - `vp8enc` / `vp9enc`: realtime deadline、`lag-in-frames` 0、关键帧只在第一帧和页面要的时候 (`keyframe-mode=disabled`, 页面要时在
+      `appsrc` 上发 force-key-unit 事件), 没给码率时 `target-bitrate` 0 (按分辨率自动). `x264enc`: `tune=zerolatency` (每帧当场出块, 和
+      VideoToolbox、Chrome 的 openh264 一样)、没有 B 帧和 AUD、关键帧间隔 7200; 只收偶数尺寸.
+    - Opus 编码: 输入先重采样到 48 kHz; `opusenc` 结尾只多编一帧, 2.5 / 5 ms 帧 (比 pre-skip 312 短) 时最后 192 帧输入会丢. 所以 `flush` 前
+      自己补 60 ms 静音 (`flush` 时编码器可能还没出过包, pre-skip 未必知道, 所以按最长的帧补), 再把这一段的包数截到
+      ceil((输入帧数 + pre-skip) / 每包帧数) (pre-skip 取第一包 caps 里的 OpusHead), 和 macOS、Chrome 的包数一样 (20 ms 一秒 51 包).
+      OpusHead 自己写 (pre-skip 取 `opusenc` caps 里 streamheader 的, 输入采样率照写), 和 Chrome 逐字节一样.
+    - AAC 编码: `avenc_aac` 的 AudioSpecificConfig 带一个「没有 SBR」的同步扩展 (`11 88 56 e5 00`), 意思一样, 换成 Chrome 的两字节形式;
+      priming 是 1024 帧 (AudioToolbox 2112), 所以 48 kHz 一秒 48 包 (macOS 49, Chrome 50).
+    - 音频解码: AAC 给 raw + `codec_data` (ADTS 去掉头, 同 macOS), Opus 只给映射族 0 的 caps 不给 OpusHead (pre-skip 由 `pcm.rs` 扔, 和
+      macOS 一样), MP3 给 `parsed=true` 的 caps (按第一块的帧头), FLAC 把 `fLaC` 和 STREAMINFO 作 caps 的 `streamheader` (`flacdec` 只认这个).
+      HE-AAC 由 FFmpeg 解时 SBR 带出的高频让过零点数不准, 所以测试按自相关量频率.
+    - 验证环境: 11-26 起测试机连不上, Linux 这一半在本机 OrbStack 的 Debian trixie arm64 容器里编译和测 (GStreamer 1.26.2), 按三套插件
+      (`GST_PLUGIN_SYSTEM_PATH_1_0` 只放那几个包的 .so) 跑同一套 `tests/media_codec.rs`: base + good (VP8 / VP9 / Opus / MP3 / FLAC; 没有 AAC
+      和 H.264, 相应的测试跳过)、base + good + bad + ugly (再加 H.264 编码; H.264 解码和 AAC 因为上面不用的元素答不支持)、再加 libav (全部).
+      mediabunny 验收页在容器里的 acdev 运行时上 8 / 8 (全套插件), 只有 base + good 时 VP9 解码、Opus 解码、WebM 导出三步过. 测试机
+      (x86_64 CachyOS, Intel 核显的 VA 元素) 上还没跑过.
   - 限制: 在还有输入没处理完时再 `configure`, 没处理的那些按 `reset` 丢掉 (规范要求按旧配置处理完).
 - **合成的媒体来源** (`MediaStreamAudioDestinationNode`、`canvas.captureStream()`; src/media `capture/` 的 `Capture::synthetic`, src/host
   `capture.rs` 的 `register` / `tap_*`, `audio/live.rs` 的 `LiveOut`, acde-dom `src/media/stream.ts` 的 `syntheticSource`):
@@ -321,7 +365,10 @@
     只在有媒体元素播着时才订阅帧, 经 `pushFrame` 把 RGBA 推给这个来源 (订阅时先推一帧当前画面), 不播了就退订. 还没有: `HTMLMediaElement.captureStream()`;
     `drawImage(video)` 对实时流 (摄像头和画布流都是) 画不出像素.
 - **MediaRecorder** (acde-dom `src/media/recorder/`): 在我们自己的 `VideoEncoder` / `AudioEncoder` 上, 自己写分片 MP4 (`mp4.ts`: ftyp + moov
-  (每轨一个 trak, mvex/trex), 之后每段 moof + mdat; 视频时间刻度微秒, 音频按采样率; AAC 写 `esds` 和跳过 2112 帧 priming 的 `elst`, Opus 写 `dOps`).
+  (每轨一个 trak, mvex/trex), 之后每段 moof + mdat; 视频时间刻度微秒, 音频按采样率; AAC 写 `esds` 和跳过编码器 priming 的 `elst`, Opus 写 `dOps`). priming 由后端报 (`Encoded::priming`, 原生事件的 `priming`, 只在第一块上;
+  `AudioEncoder` 记在模块内的 WeakMap 里, 录制器经 `encoderPriming` 取, 不是标准对象上的成员): AudioToolbox 取 `kAudioConverterPrimeInfo` 的
+  leadingFrames (AAC 2112、Opus 312); GStreamer 先看第一包的 `GstAudioClippingMeta` (`opusenc` 报 312), 再看 `GstAudioEncoder` 的 lookahead,
+  都没有时查测过的表 (`avenc_aac` 1024: 它两样都不报). `tests/media_codec.rs` 在两个平台上把报的数和解回来量出的延迟对上.
   - 格式只有 MP4: `isTypeSupported` 认 `video/mp4` / `audio/mp4`, codecs 是 `avc1[.xxxxxx]`、`mp4a.40.2`、`opus`, 并且要这台机器的
     `natives.codecs` 真的能编 (所以没有编码器的系统一律 false, 构造和 `start()` 抛 NotSupportedError); WebM 一律 false (macOS 编不了 VP8 / VP9,
     也没写 WebM 封装; 用户 11-26 定的平台差异). 不给 mimeType 时出 `video/mp4;codecs=avc1,mp4a.40.2` (Chrome 默认 WebM). `mimeType` 在 `start` 事件时
@@ -338,6 +385,9 @@
     轨道集合变了是 InvalidModificationError, 在任务里检查, 同步 `stop()` 掉的不报); 所有轨道结束后在下一个任务里停. `start(timeslice)` 按时把已有的样本
     切成分片交出 (第一块是初始化段), `start(0)` 当最小间隔 (10 ms); 暂停的时间从时间线里去掉.
   - 还不一样: Chrome 在 `start` 时就写好容器头, 所以刚开始的 `requestData()` 有数据; 我们的 moov 要等编码器给出 avcC / ASC, 那时是空块.
+  - Linux: 有 `x264enc` 和 `avenc_aac` (或只录 Opus) 时同一个 MP4 录制器在 Linux 上也能用. 和 Chrome 录的比 (同一个 rec 页): 盒子的结构一样
+    (ftyp、moov (mvhd、两个 trak、mvex 两个 trex)、每段 moof (两个 traf) + mdat); 不同处是我们的视频时间刻度是微秒 (Chrome 30000), AAC 轨多一个
+    `edts`/`elst` (Chrome 不写). WebM (VP8 / VP9 + Opus, Chrome 的默认) 还没有.
   - 验证: WPT `mediacapture-record` (非 https 的) 加 `mediacapture-fromelement`、`the-mediastreamaudiodestinationnode-interface` 在 Mac 上 598 / 669;
     录出的文件 ffmpeg 解码无错: 2D / WebGL / WebGL2 / WebGPU 画布 (真实颜色)、MP4 里的 Opus、纯音频 `audio/mp4`、321x241 和 2560x1440、
     暂停一秒 (文件 2.0 s, 画面和声音都没有空洞)、300 ms 一块的 7 块拼起来; 目标节点的轨道进另一个上下文的分析器 (RMS 0.70) 和 `<audio srcObject>` 都有声.

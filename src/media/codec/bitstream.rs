@@ -191,10 +191,19 @@ pub fn hevc_type(unit: &[u8]) -> u8 {
     unit.first().map_or(0, |b| (b >> 1) & 0x3f)
 }
 
-pub fn vp9_key_frame_size(frame: &[u8]) -> Option<(u32, u32)> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Vp9KeyFrame {
+    pub width: u32,
+    pub height: u32,
+    pub color_space: u8,
+    pub full_range: bool,
+}
+
+pub fn vp9_key_frame(frame: &[u8]) -> Option<Vp9KeyFrame> {
     let mut bits = Bits::new(frame);
     const FRAME_MARKER: u32 = 2;
     const SYNC_CODE: u32 = 0x49_83_42;
+    const SRGB: u32 = 7;
     if bits.read(2)? != FRAME_MARKER {
         return None;
     }
@@ -219,17 +228,25 @@ pub fn vp9_key_frame_size(frame: &[u8]) -> Option<(u32, u32)> {
         let _ten_or_twelve_bit = bits.read(1)?;
     }
     let color_space = bits.read(3)?;
-    if color_space != 7 {
-        let _color_range = bits.read(1)?;
+    let full_range = if color_space != SRGB {
+        let full_range = bits.read(1)? == 1;
         if profile == 1 || profile == 3 {
             let _subsampling_x_y_and_reserved = bits.read(3)?;
         }
-    } else if profile == 1 || profile == 3 {
-        bits.read(1)?;
-    }
+        full_range
+    } else {
+        if profile == 1 || profile == 3 {
+            bits.read(1)?;
+        }
+        true
+    };
     let width = bits.read(16)? + 1;
     let height = bits.read(16)? + 1;
-    Some((width, height))
+    Some(Vp9KeyFrame { width, height, color_space: color_space as u8, full_range })
+}
+
+pub fn vp9_key_frame_size(frame: &[u8]) -> Option<(u32, u32)> {
+    vp9_key_frame(frame).map(|k| (k.width, k.height))
 }
 
 pub const MAX_REORDER: usize = 16;
@@ -991,6 +1008,7 @@ mod tests {
         push(47, 16);
         let bytes: Vec<u8> = bits.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |b, (i, bit)| b | (bit << (7 - i)))).collect();
         assert_eq!(vp9_key_frame_size(&bytes), Some((64, 48)));
+        assert_eq!(vp9_key_frame(&bytes).map(|k| (k.color_space, k.full_range)), Some((1, false)), "BT.601, studio range");
         let mut inter = bytes.clone();
         let frame_type_inter = 0b0000_0100;
         inter[0] |= frame_type_inter;

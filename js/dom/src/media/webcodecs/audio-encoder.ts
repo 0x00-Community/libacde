@@ -92,6 +92,12 @@ function nativeConfig(config: AudioEncoderConfig): object | null {
   }
 }
 
+const primings = new WeakMap<AudioEncoder, number>()
+
+export function encoderPriming(encoder: AudioEncoder): number | undefined {
+  return primings.get(encoder)
+}
+
 export class AudioEncoder extends CodecBase {
   readonly #output: (chunk: EncodedAudioChunk, metadata: object) => void
   #config: AudioEncoderConfig | null = null
@@ -136,6 +142,7 @@ export class AudioEncoder extends CodecBase {
 
   protected override output(event: CodecEvent): void {
     if (event.type !== 'chunk') return
+    if (event.priming !== undefined) primings.set(this, event.priming)
     const chunk = new EncodedAudioChunk({ type: event.key ? 'key' : 'delta', timestamp: event.timestamp, ...(event.duration !== null && { duration: event.duration }), data: event.data })
     const metadata: Record<string, unknown> = {}
     if (!this.#described || event.description) {

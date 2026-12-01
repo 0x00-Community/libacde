@@ -202,6 +202,31 @@ test('select() on number and email inputs selects the value, so typing replaces 
   assert.deepEqual(web.json(`[document.getElementById('n').value, document.getElementById('m').value, document.getElementById('n').selectionStart]`), ['1', 'x', null])
 })
 
+test('editing: focusing or pressing in an editing host puts the caret in it, so typing and execCommand insert', async () => {
+  using web = createWeb()
+  await web.internals.loadPage(`<!doctype html><html><body>
+    <p id="p">before</p><div id="ed" contenteditable="true"></div><div id="full" contenteditable>abc</div>
+  </body></html>`)
+  const el = (id: string) => web.run<never>(`document.getElementById('${id}')`)
+  const id = (name: string) => web.internals.idOf(el(name))
+  web.run(`getSelection().collapse(document.getElementById('p').firstChild, 2)`)
+  web.run(`document.getElementById('ed').focus()`)
+  assert.equal(web.run(`document.execCommand('insertText', false, 'typed')`), true)
+  assert.equal(web.run(`document.getElementById('ed').textContent`), 'typed', 'focus() puts the caret at the start of the host')
+
+  web.run(`getSelection().collapse(document.getElementById('full').firstChild, 1)`)
+  web.run(`document.getElementById('full').focus()`)
+  web.internals.editing.editKey(el('full'), 'X', false)
+  assert.equal(web.run(`document.getElementById('full').textContent`), 'aXbc', 'a caret already in the host stays where it is')
+
+  web.run(`document.getElementById('ed').blur(); getSelection().removeAllRanges()`)
+  web.dom.boxes.set(id('ed'), { x: 0, y: 40, width: 200, height: 20 })
+  web.internals.input.pointer('pointerdown', 10, 45)
+  web.internals.input.pointer('pointerup', 10, 45)
+  web.internals.editing.editKey(el('ed'), 'k', false)
+  assert.equal(web.run(`document.getElementById('ed').textContent`), 'ktyped', 'a press with no text under it puts the caret at the start of the host')
+})
+
 test('editing history: typing runs, deletes and pastes undo and redo with their selection; script values and cancelled beforeinput', async () => {
   using web = createWeb()
   await web.internals.loadPage(`<!doctype html><html><body>

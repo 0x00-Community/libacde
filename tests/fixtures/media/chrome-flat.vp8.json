@@ -1,0 +1,32 @@
+{
+ "source": "Chrome VideoEncoder vp8, 64x64, flat 200,60,30 / 30,160,90 / 40,70,220 / 235,235,235 (key frame asked at the third)",
+ "codec": "vp8",
+ "width": 64,
+ "height": 64,
+ "packets": [
+  {
+   "data": "f003009d012a4000400000070885858899848801241013ad501fc01fd01038d27e416a42600ab18000fefbf06fffc56b0eb38bff15bfffd04009d7384ffcffc0",
+   "timestamp": 0,
+   "duration": 33333,
+   "key": true
+  },
+  {
+   "data": "9102000010092000c0400695be36e9201cd44e7953c200fed795ffeb2597f64b2fecaff7c8fff891fff93b3ff88ac0052df320",
+   "timestamp": 33333,
+   "duration": 33333,
+   "key": false
+  },
+  {
+   "data": "9003009d012a400040000007088585889984880124100ec03f80207b8d91ad765e1c3ea82280fefd8418ffffeb473f5a39fad1cffd68e7fffdad0fab43ead0fe4c487e6de0",
+   "timestamp": 66666,
+   "duration": 33333,
+   "key": true
+  },
+  {
+   "data": "3102000010092000c000cebfa060000960300530feff629800",
+   "timestamp": 99999,
+   "duration": 33333,
+   "key": false
+  }
+ ]
+}

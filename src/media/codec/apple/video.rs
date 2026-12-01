@@ -29,12 +29,12 @@ use super::{as_cf, data, micros, time};
 use crate::media::apple::{BGRA, number, settings};
 
 pub(super) fn decodes(codec: Codec, config: &Config) -> bool {
-    let Config::VideoDecoder { codec: name, description, coded } = config else { return false };
+    let Config::VideoDecoder { codec: name, description, coded, .. } = config else { return false };
     available(codec) && fits(codec, name, description, *coded)
 }
 
 pub(super) fn decoder(codec: Codec, config: &Config, waker: Waker) -> Option<Box<dyn Session>> {
-    let Config::VideoDecoder { codec: name, description, coded } = config else { return None };
+    let Config::VideoDecoder { codec: name, description, coded, .. } = config else { return None };
     let decoder = VideoDecoder::new(codec, name, description.clone(), *coded);
     decoder.decoded.lock().unwrap_or_else(|e| e.into_inner()).waker = Some(waker);
     Some(Box::new(decoder))

@@ -32,7 +32,12 @@ fn config(args: &mut dyn Args, i: usize) -> Result<Config, Error> {
         json.get("description").and_then(serde_json::Value::as_array).map(|bytes| bytes.iter().filter_map(|b| b.as_u64()).map(|b| b as u8).collect());
     let size = |w: &str, h: &str| Some((number(w)? as u32, number(h)? as u32));
     Ok(match text("kind").as_deref() {
-        Some("video-decoder") => Config::VideoDecoder { codec, description, coded: size("codedWidth", "codedHeight") },
+        Some("video-decoder") => Config::VideoDecoder {
+            codec,
+            description,
+            coded: size("codedWidth", "codedHeight"),
+            realtime: json.get("optimizeForLatency").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        },
         Some("audio-decoder") => Config::AudioDecoder {
             codec,
             sample_rate: number("sampleRate").unwrap_or(0.0) as u32,
@@ -131,6 +136,7 @@ impl Sink for PageSink {
                 ("description", e.description.map(|d| Value::Buffer(Buffer::bytes(d))).unwrap_or(Value::Undefined)),
                 ("codedWidth", e.coded.map(|(w, _)| w).into()),
                 ("codedHeight", e.coded.map(|(_, h)| h).into()),
+                ("priming", e.priming.map_or(Value::Undefined, Value::from)),
             ]),
         };
         self.ahead += 1;

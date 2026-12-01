@@ -2,18 +2,18 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use acde::media::codec::{Chunk, Config, Input, Instance, Output, Sink, supported};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use acde::media::codec::{Encoded, Picture, Sound};
 
 struct Packets {
     codec: String,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     width: u32,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     height: u32,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     sample_rate: u32,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     channels: u32,
     description: Vec<u8>,
     chunks: Vec<Chunk>,
@@ -39,17 +39,28 @@ fn packets(name: &str) -> Packets {
         .collect();
     Packets {
         codec: json["codec"].as_str().unwrap().to_owned(),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         width: json["width"].as_u64().unwrap_or(0) as u32,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         height: json["height"].as_u64().unwrap_or(0) as u32,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         sample_rate: json["sampleRate"].as_u64().unwrap_or(0) as u32,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         channels: json["channels"].as_u64().unwrap_or(0) as u32,
         description: hex(json["description"].as_str().unwrap_or("")),
         chunks,
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn have(config: &Config) -> bool {
+    let here = supported(config);
+    if cfg!(target_os = "macos") {
+        assert!(here, "{} on macOS", config.codec());
+    } else if !here {
+        eprintln!("{}: this system's GStreamer plugins cannot do it; skipped", config.codec());
+    }
+    here
 }
 
 enum Event {
@@ -91,7 +102,7 @@ fn decode(config: Config, chunks: &[Chunk]) -> Result<Vec<acde::media::codec::Pi
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn mean(rgba: &[u8]) -> [u32; 3] {
     let n = (rgba.len() / 4) as u32;
     let mut sum = [0u32; 3];
@@ -103,17 +114,19 @@ fn mean(rgba: &[u8]) -> [u32; 3] {
     sum.map(|s| s / n)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn near(a: [u32; 3], b: [u32; 3], tolerance: u32) -> bool {
     a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= tolerance)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn h264_with_b_frames_decodes_in_presentation_order() {
     let p = packets("clip.h264.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: Some((p.width, p.height)) };
-    assert!(supported(&config));
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: Some((p.width, p.height)), realtime: false };
+    if !have(&config) {
+        return;
+    }
     let pictures = decode(config, &p.chunks).expect("decoded");
     let times: Vec<i64> = pictures.iter().map(|p| p.timestamp).collect();
     assert_eq!(times, (0..10).map(|i| i * 100_000).collect::<Vec<_>>(), "presentation order, every frame");
@@ -124,7 +137,7 @@ fn h264_with_b_frames_decodes_in_presentation_order() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn annex_b_h264_without_a_description_decodes_too() {
     let p = packets("clip.h264.json");
@@ -142,16 +155,20 @@ fn annex_b_h264_without_a_description_decodes_too() {
             Chunk { data: acde::media::codec::bitstream::annexb(&refs), ..c.clone() }
         })
         .collect();
-    let pictures = decode(Config::VideoDecoder { codec: p.codec, description: None, coded: None }, &chunks).expect("decoded");
+    let config = Config::VideoDecoder { codec: p.codec, description: None, coded: None, realtime: false };
+    if !have(&config) {
+        return;
+    }
+    let pictures = decode(config, &chunks).expect("decoded");
     assert_eq!(pictures.len(), 10);
     assert!(pictures.windows(2).all(|w| w[0].timestamp < w[1].timestamp));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn vp9_decodes_from_its_codec_string() {
     let p = packets("blue96.vp9.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: None };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: None, realtime: false };
     if !supported(&config) {
         eprintln!("this Mac has no VP9 decoder; skipped");
         return;
@@ -166,20 +183,20 @@ fn vp9_decodes_from_its_codec_string() {
 #[test]
 fn vp9_smaller_than_the_hardware_decoder_takes_is_unsupported() {
     let p = packets("clip.vp9.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: Some((64, 48)) };
-    let bigger = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: Some((96, 72)) };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: Some((64, 48)), realtime: false };
+    let bigger = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: Some((96, 72)), realtime: false };
     if !supported(&bigger) {
         return;
     }
     assert!(!supported(&config));
-    let error = decode(Config::VideoDecoder { codec: p.codec, description: None, coded: None }, &p.chunks).expect_err("refused");
+    let error = decode(Config::VideoDecoder { codec: p.codec, description: None, coded: None, realtime: false }, &p.chunks).expect_err("refused");
     assert!(error.contains("could not start"), "{error}");
 }
 
 #[test]
 fn a_first_chunk_that_is_not_a_key_frame_is_an_error() {
     let p = packets("clip.h264.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None, realtime: false };
     if !supported(&config) {
         return;
     }
@@ -189,8 +206,8 @@ fn a_first_chunk_that_is_not_a_key_frame_is_an_error() {
 
 #[test]
 fn unknown_and_mismatched_configs_are_unsupported() {
-    assert!(!supported(&Config::VideoDecoder { codec: "avc1".into(), description: None, coded: None }));
-    assert!(!supported(&Config::VideoDecoder { codec: "opus".into(), description: None, coded: None }), "an audio codec in a video decoder");
+    assert!(!supported(&Config::VideoDecoder { codec: "avc1".into(), description: None, coded: None, realtime: false }));
+    assert!(!supported(&Config::VideoDecoder { codec: "opus".into(), description: None, coded: None, realtime: false }), "an audio codec in a video decoder");
     assert!(!supported(&Config::AudioDecoder { codec: "vp8".into(), sample_rate: 48000, channels: 2, description: None }));
 }
 
@@ -213,7 +230,7 @@ fn closing_a_codec_ends_its_thread_while_the_page_is_not_reading() {
         }
     }
     let p = packets("clip.h264.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None, realtime: false };
     if !supported(&config) {
         return;
     }
@@ -232,7 +249,7 @@ fn closing_a_codec_ends_its_thread_while_the_page_is_not_reading() {
     ended.recv_timeout(Duration::from_secs(5)).expect("the codec thread ended and dropped its sink");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn decode_audio(config: Config, chunks: &[Chunk]) -> Result<Vec<Sound>, String> {
     let (tx, rx) = channel();
     let codec = Instance::start(config, Collect(tx))?;
@@ -252,7 +269,7 @@ fn decode_audio(config: Config, chunks: &[Chunk]) -> Result<Vec<Sound>, String> 
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn audio_config(p: &Packets, description: bool) -> Config {
     Config::AudioDecoder {
         codec: p.codec.clone(),
@@ -262,35 +279,38 @@ fn audio_config(p: &Packets, description: bool) -> Config {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn plane(sound: &Sound, channel: u32) -> &[f32] {
     let frames = sound.frames as usize;
     &sound.planar[channel as usize * frames..(channel as usize + 1) * frames]
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn rms(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32).sqrt()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn joined(sounds: &[Sound], channel: u32) -> Vec<f32> {
     sounds.iter().flat_map(|s| plane(s, channel).to_vec()).collect()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn frequency(samples: &[f32], rate: u32) -> f32 {
-    let loud: Vec<f32> = samples.iter().copied().skip(samples.len() / 8).take(samples.len() * 3 / 4).collect();
-    let crossings = loud.windows(2).filter(|w| (w[0] < 0.0) != (w[1] < 0.0)).count();
-    crossings as f32 / 2.0 / (loud.len() as f32 / rate as f32)
+    let middle = &samples[samples.len() / 8..samples.len() * 7 / 8];
+    let similarity = |lag: usize| middle.iter().zip(&middle[lag..]).map(|(a, b)| a * b).sum::<f32>();
+    let lag = (rate as usize / 2000..=rate as usize / 100).max_by(|&a, &b| similarity(a).total_cmp(&similarity(b))).expect("a lag");
+    rate as f32 / lag as f32
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn aac_decodes_a_chunk_at_a_time_like_chrome() {
     let p = packets("clip.aac.json");
     let config = audio_config(&p, true);
-    assert!(supported(&config));
+    if !have(&config) {
+        return;
+    }
     let sounds = decode_audio(config, &p.chunks).expect("decoded");
     assert_eq!(sounds.len(), 48);
     assert_eq!(sounds.iter().map(|s| s.frames).sum::<u32>(), 49152);
@@ -301,12 +321,14 @@ fn aac_decodes_a_chunk_at_a_time_like_chrome() {
     assert!((sounds[1].planar[100] - -0.06318).abs() < 0.002, "{}", sounds[1].planar[100]);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn opus_drops_its_pre_skip_like_chrome() {
     let p = packets("clip.opus.json");
     let config = audio_config(&p, true);
-    assert!(supported(&config));
+    if !have(&config) {
+        return;
+    }
     let sounds = decode_audio(config, &p.chunks).expect("decoded");
     assert_eq!(sounds.iter().map(|s| s.frames).sum::<u32>(), 48648);
     assert_eq!((sounds[0].timestamp, sounds[0].frames), (-500, 648));
@@ -318,7 +340,7 @@ fn opus_drops_its_pre_skip_like_chrome() {
     assert_eq!(without.iter().map(|s| s.frames).sum::<u32>(), 48960, "no OpusHead, no pre-skip");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn stereo_audio_keeps_its_channels_apart() {
     for (name, description) in [
@@ -339,7 +361,9 @@ fn stereo_audio_keeps_its_channels_apart() {
             wrapped.extend(d.iter());
             *d = wrapped;
         }
-        assert!(supported(&config), "{name}");
+        if !have(&config) {
+            continue;
+        }
         let sounds = decode_audio(config, &p.chunks).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(sounds.iter().all(|s| s.channels == 2 && s.sample_rate == 48000), "{name}");
         let (left, right) = (joined(&sounds, 0), joined(&sounds, 1));
@@ -351,7 +375,7 @@ fn stereo_audio_keeps_its_channels_apart() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn aac_without_a_description_is_adts() {
     let p = packets("tone2.aac.json");
@@ -365,7 +389,9 @@ fn aac_without_a_description_is_adts() {
         })
         .collect();
     let config = audio_config(&p, false);
-    assert!(supported(&config));
+    if !have(&config) {
+        return;
+    }
     let sounds = decode_audio(config, &chunks).expect("decoded");
     assert_eq!(sounds.len(), p.chunks.len());
     assert!((frequency(&joined(&sounds, 1), 48000) - 660.0).abs() < 15.0);
@@ -380,18 +406,25 @@ fn audio_decoders_answer_for_what_this_system_has() {
         for codec in ["mp4a.40.2", "mp4a.67", "opus", "mp3"] {
             assert!(supported(&config(codec)), "{codec}");
         }
-        assert!(!supported(&Config::AudioDecoder { codec: "opus".into(), sample_rate: 48000, channels: 6, description: None }), "multichannel Opus");
-        assert!(!supported(&config("mp4a.40.5")), "HE-AAC in ADTS (implicit SBR) is not supported");
-        for (rate, channels) in [(0, 2), (48000, 0), (48000, 1000), (u32::MAX, 2)] {
-            for codec in ["mp4a.40.2", "opus", "mp3"] {
-                let odd = Config::AudioDecoder { codec: codec.into(), sample_rate: rate, channels, description: None };
-                assert!(!supported(&odd), "{codec} at {rate} Hz with {channels} channels");
-            }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let plugin = |name: &str| gstreamer::init().is_ok() && gstreamer::ElementFactory::find(name).is_some();
+        assert_eq!(supported(&config("opus")), plugin("opusdec"));
+        assert_eq!(supported(&config("mp3")), ["mpg123audiodec", "avdec_mp3"].into_iter().any(plugin));
+        assert_eq!(supported(&config("mp4a.40.2")), ["avdec_aac", "fdkaacdec"].into_iter().any(plugin), "faad is not used: it drops the first frame");
+    }
+    assert!(!supported(&Config::AudioDecoder { codec: "opus".into(), sample_rate: 48000, channels: 6, description: None }), "multichannel Opus");
+    assert!(!supported(&config("mp4a.40.5")), "HE-AAC in ADTS (implicit SBR) is not supported");
+    for (rate, channels) in [(0, 2), (48000, 0), (48000, 1000), (u32::MAX, 2)] {
+        for codec in ["mp4a.40.2", "opus", "mp3"] {
+            let odd = Config::AudioDecoder { codec: codec.into(), sample_rate: rate, channels, description: None };
+            assert!(!supported(&odd), "{codec} at {rate} Hz with {channels} channels");
         }
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn encode_video(config: Config, pictures: Vec<Picture>) -> Result<Vec<Encoded>, String> {
     let (tx, rx) = channel();
     let codec = Instance::start(config, Collect(tx))?;
@@ -411,7 +444,7 @@ fn encode_video(config: Config, pictures: Vec<Picture>) -> Result<Vec<Encoded>, 
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn hsl(hue: f32) -> [u8; 3] {
     let c = 0.8f32;
     let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
@@ -427,7 +460,7 @@ fn hsl(hue: f32) -> [u8; 3] {
     [r, g, b].map(|v| ((v + m) * 255.0).round() as u8)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn scene(width: u32, height: u32, count: u32, key_at: Option<u32>) -> Vec<Picture> {
     (0..count)
         .map(|i| {
@@ -448,11 +481,13 @@ fn encoder_config(codec: &str, width: u32, height: u32, annexb: bool) -> Config 
     Config::VideoEncoder { codec: codec.into(), width, height, bitrate: Some(1_000_000), constant: false, framerate: Some(30.0), realtime: false, annexb }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn h264_encodes_like_chrome_and_decodes_back() {
     let config = encoder_config("avc1.42001f", 320, 240, false);
-    assert!(supported(&config));
+    if !have(&config) {
+        return;
+    }
     let chunks = encode_video(config, scene(320, 240, 30, Some(15))).expect("encoded");
     assert_eq!(chunks.len(), 30);
     assert_eq!(chunks.iter().map(|c| c.chunk.timestamp).collect::<Vec<_>>(), (0..30).map(|i| i * 33333).collect::<Vec<_>>());
@@ -463,7 +498,10 @@ fn h264_encodes_like_chrome_and_decodes_back() {
     assert_eq!(&description[..2], &[1, 0x42], "an avcC for the Baseline profile");
     assert_eq!(chunks[0].coded, Some((320, 240)));
     assert!(chunks[1..].iter().all(|c| c.description.is_none()), "the description again only when it changes");
-    let decoder = Config::VideoDecoder { codec: "avc1.42001f".into(), description: Some(description), coded: None };
+    let decoder = Config::VideoDecoder { codec: "avc1.42001f".into(), description: Some(description), coded: None, realtime: false };
+    if !have(&decoder) {
+        return;
+    }
     let pictures = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
     assert_eq!(pictures.len(), 30);
     let first = scene(320, 240, 1, None).remove(0);
@@ -478,25 +516,29 @@ fn h264_encodes_like_chrome_and_decodes_back() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn annex_b_h264_carries_its_parameter_sets_in_band() {
-    let chunks = encode_video(encoder_config("avc1.640028", 320, 240, true), scene(320, 240, 4, None)).expect("encoded");
+    let config = encoder_config("avc1.640028", 320, 240, true);
+    if !have(&config) {
+        return;
+    }
+    let chunks = encode_video(config, scene(320, 240, 4, None)).expect("encoded");
     assert_eq!(chunks.len(), 4);
     assert!(chunks.iter().all(|c| c.description.is_none()));
     let first = &chunks[0].chunk;
     assert!(first.key && first.data.starts_with(&[0, 0, 0, 1]));
     let types: Vec<u8> = acde::media::codec::bitstream::annexb_units(&first.data).iter().map(|u| acde::media::codec::bitstream::h264_type(u)).collect();
     assert_eq!(&types[..2], &[7, 8], "SPS and PPS before the IDR: {types:?}");
-    let pictures = decode(
-        Config::VideoDecoder { codec: "avc1.640028".into(), description: None, coded: None },
-        &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>(),
-    )
-    .expect("decoded");
+    let decoder = Config::VideoDecoder { codec: "avc1.640028".into(), description: None, coded: None, realtime: false };
+    if !have(&decoder) {
+        return;
+    }
+    let pictures = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
     assert_eq!(pictures.len(), 4);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn hevc_encodes_with_an_hvcc() {
     let config = encoder_config("hvc1.1.6.L93.B0", 320, 240, false);
@@ -510,7 +552,7 @@ fn hevc_encodes_with_an_hvcc() {
     let description = chunks[0].description.clone().expect("an hvcC");
     assert_eq!(description[0], 1);
     let pictures = decode(
-        Config::VideoDecoder { codec: "hvc1.1.6.L93.B0".into(), description: Some(description), coded: None },
+        Config::VideoDecoder { codec: "hvc1.1.6.L93.B0".into(), description: Some(description), coded: None, realtime: false },
         &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>(),
     )
     .expect("decoded");
@@ -523,9 +565,8 @@ fn video_encoders_answer_like_chrome() {
     for codec in ["avc1.42001e", "avc1.42001f", "avc1.4d401f"] {
         assert!(!at(codec, 1920, 1080), "{codec}: its level is too low for 1080p");
     }
-    assert!(!at("vp8", 640, 480), "no VP8 encoder");
-    assert!(!at("vp09.00.10.08", 640, 480), "no VP9 encoder on this system");
     assert!(!at("av01.0.04M.08", 640, 480), "no AV1 encoder on this system");
+    assert!(!at("vp09.02.10.10", 640, 480), "10-bit VP9");
     assert!(!at("avc1.58001f", 640, 480), "the Extended profile");
     assert!(!at("avc1.640028", 0, 480));
     if cfg!(target_os = "macos") {
@@ -542,10 +583,21 @@ fn video_encoders_answer_like_chrome() {
         assert!(supported(&constant), "VideoToolbox's ConstantBitRate");
         assert!(at("avc1.640028", 1920, 1080));
         assert!(at("avc1.42001f", 640, 480));
+        assert!(!at("vp8", 640, 480), "no VP8 encoder");
+        assert!(!at("vp09.00.10.08", 640, 480), "no VP9 encoder on this system");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let plugin = |name: &str| gstreamer::init().is_ok() && gstreamer::ElementFactory::find(name).is_some();
+        assert_eq!(at("vp8", 640, 480), plugin("vp8enc"), "VP8 when libvpx's GStreamer plugin is there");
+        assert_eq!(at("vp09.00.10.08", 640, 480), plugin("vp9enc"));
+        assert_eq!(at("avc1.42001f", 640, 480), plugin("x264enc"), "H.264 only from x264");
+        assert!(!at("avc1.42001f", 641, 480), "x264 takes even sizes only");
+        assert!(!at("hvc1.1.6.L93.B0", 640, 480), "no HEVC encoder is used");
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn encode_audio(config: Config, sounds: Vec<Sound>) -> Result<Vec<Encoded>, String> {
     let (tx, rx) = channel();
     let codec = Instance::start(config, Collect(tx))?;
@@ -565,7 +617,7 @@ fn encode_audio(config: Config, sounds: Vec<Sound>) -> Result<Vec<Encoded>, Stri
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn sine(rate: u32, channels: u32) -> Vec<Sound> {
     let per = rate / 100;
     (0..100)
@@ -580,20 +632,31 @@ fn sine(rate: u32, channels: u32) -> Vec<Sound> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn aac_encoder(rate: u32, channels: u32, adts: bool) -> Config {
     Config::AudioEncoder { codec: "mp4a.40.2".into(), sample_rate: rate, channels, bitrate: Some(128_000), adts, frame_duration: None }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn aac_encodes_like_chrome_and_decodes_back() {
     for (rate, channels, asc) in [(48000, 1, vec![0x11, 0x88]), (44100, 2, vec![0x12, 0x10])] {
-        let packets = (rate as usize + 2112).div_ceil(1024);
         let config = aac_encoder(rate, channels, false);
-        assert!(supported(&config), "{rate}/{channels}");
+        if !have(&config) {
+            continue;
+        }
+        let input: Vec<f32> = noise(rate, channels).iter().flat_map(|s| s.planar[..s.frames as usize].to_vec()).collect();
+        let noisy = encode_audio(config.clone(), noise(rate, channels)).expect("encoded");
+        let priming = delay(&input, &joined(&decode_back("mp4a.40.2", rate, channels, &noisy), 0));
+        if cfg!(target_os = "macos") {
+            assert_eq!(priming, 2112, "AudioToolbox's priming");
+        }
+        assert_eq!(noisy[0].priming, Some(priming as u32), "{rate}/{channels}: the encoder reports the delay measured on its output");
+        assert!(noisy[1..].iter().all(|c| c.priming.is_none()));
+        let packets = (rate as usize + priming as usize).div_ceil(1024);
+        assert_eq!(noisy.len(), packets, "{rate}/{channels}: the priming ({priming}) and every input frame, without Chrome's one extra silent packet");
         let chunks = encode_audio(config, sine(rate, channels)).expect("encoded");
-        assert_eq!(chunks.len(), packets, "{rate}/{channels}: the priming and every input frame, without Chrome's one extra silent packet");
+        assert_eq!(chunks.len(), packets);
         assert_eq!(chunks[0].description.as_deref(), Some(&asc[..]), "the AudioSpecificConfig Chrome gives");
         assert!(chunks[1..].iter().all(|c| c.description.is_none()));
         assert!(chunks.iter().all(|c| c.chunk.key));
@@ -605,7 +668,7 @@ fn aac_encodes_like_chrome_and_decodes_back() {
         let left = joined(&sounds, 0);
         assert!((frequency(&left, rate) - 440.0).abs() < 10.0, "{}", frequency(&left, rate));
         assert!((rms(&left[8192..40000]) - 0.1768).abs() < 0.01, "{}", rms(&left[8192..40000]));
-        let end = 2112 + rate as usize;
+        let end = priming as usize + rate as usize;
         assert!(rms(&left[end - 256..end]) > 0.15, "the last input frames are all there");
         if channels == 2 {
             assert!((frequency(&joined(&sounds, 1), rate) - 660.0).abs() < 10.0);
@@ -613,10 +676,14 @@ fn aac_encodes_like_chrome_and_decodes_back() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn adts_aac_has_no_description_and_frames_of_its_own() {
-    let chunks = encode_audio(aac_encoder(48000, 2, true), sine(48000, 2)).expect("encoded");
+    let config = aac_encoder(48000, 2, true);
+    if !have(&config) {
+        return;
+    }
+    let chunks = encode_audio(config, sine(48000, 2)).expect("encoded");
     assert!(chunks.iter().all(|c| c.description.is_none()));
     assert!(chunks.iter().all(|c| acde::media::codec::bitstream::adts(&c.chunk.data).is_some_and(|f| f.length == c.chunk.data.len())));
     if let Ok(dir) = std::env::var("ACDE_CODEC_DUMP") {
@@ -647,61 +714,95 @@ fn audio_encoders_answer_for_what_this_system_has() {
         assert!(at("mp4a.40.2", 48000, 2));
         assert!(at("mp4a.40.2", 44100, 1));
     }
+    #[cfg(target_os = "linux")]
+    {
+        let plugin = |name: &str| gstreamer::init().is_ok() && gstreamer::ElementFactory::find(name).is_some();
+        assert_eq!(at("opus", 48000, 2), plugin("opusenc"));
+        assert_eq!(at("opus", 22050, 1), plugin("opusenc"), "resampled to 48 kHz first");
+        assert_eq!(at("mp4a.40.2", 48000, 2), plugin("avenc_aac"), "AAC only from libav's encoder");
+        assert!(!at("opus", 48000, 6), "multichannel Opus");
+    }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn a_live_encoder_hands_on_chunks_without_a_flush() {
-    let (tx, rx) = channel();
-    let codec = Instance::start(encoder_config("avc1.42001f", 320, 240, false), Collect(tx)).expect("started");
-    for picture in scene(320, 240, 3, None) {
-        assert!(codec.push(Input::Picture(picture)));
-    }
-    let mut chunks = 0;
-    let end = std::time::Instant::now() + Duration::from_secs(2);
-    while chunks < 3 && std::time::Instant::now() < end {
-        if let Ok(Event::Output(Output::Encoded(_))) = rx.recv_timeout(Duration::from_millis(50)) {
-            chunks += 1;
+    let mut tried = 0;
+    for codec in ["avc1.42001f", "vp8", "vp09.00.10.08"] {
+        let config = encoder_config(codec, 320, 240, false);
+        if !supported(&config) {
+            continue;
         }
+        tried += 1;
+        let (tx, rx) = channel();
+        let encoder = Instance::start(config, Collect(tx)).expect("started");
+        for picture in scene(320, 240, 3, None) {
+            assert!(encoder.push(Input::Picture(picture)));
+        }
+        let mut chunks = 0;
+        let end = std::time::Instant::now() + Duration::from_secs(2);
+        while chunks < 3 && std::time::Instant::now() < end {
+            if let Ok(Event::Output(Output::Encoded(_))) = rx.recv_timeout(Duration::from_millis(50)) {
+                chunks += 1;
+            }
+        }
+        assert_eq!(chunks, 3, "{codec}: every frame's chunk arrives while no more frames come");
     }
-    assert_eq!(chunks, 3, "every frame's chunk arrives while no more frames come");
+    assert!(tried > 0, "no video encoder at all");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn a_live_decoder_hands_on_frames_without_a_flush() {
-    let p = packets("clip.h264.json");
-    let (tx, rx) = channel();
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None };
-    let codec = Instance::start(config, Collect(tx)).expect("started");
-    for chunk in &p.chunks {
-        assert!(codec.push(Input::Chunk(chunk.clone())));
-    }
-    let mut pictures = 0;
-    let end = std::time::Instant::now() + Duration::from_secs(2);
-    while std::time::Instant::now() < end {
-        if let Ok(Event::Output(Output::Picture(_))) = rx.recv_timeout(Duration::from_millis(50)) {
-            pictures += 1;
+    let mut tried = 0;
+    for (name, held_back) in [("clip.h264.json", 2), ("blue96.vp9.json", 0)] {
+        let p = packets(name);
+        let config = Config::VideoDecoder {
+            codec: p.codec.clone(),
+            description: (!p.description.is_empty()).then(|| p.description.clone()),
+            coded: None,
+            realtime: true,
+        };
+        if !supported(&config) {
+            continue;
         }
+        tried += 1;
+        let (tx, rx) = channel();
+        let decoder = Instance::start(config, Collect(tx)).expect("started");
+        for chunk in &p.chunks {
+            assert!(decoder.push(Input::Chunk(chunk.clone())));
+        }
+        let mut pictures = 0;
+        let end = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < end {
+            if let Ok(Event::Output(Output::Picture(_))) = rx.recv_timeout(Duration::from_millis(50)) {
+                pictures += 1;
+            }
+        }
+        assert_eq!(pictures, p.chunks.len() - held_back, "{name}: all but what the stream's reorder window holds back until a flush");
     }
-    assert_eq!(pictures, 8, "all but the two the stream's reorder window holds back until a flush");
+    assert!(tried > 0, "no video decoder at all");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn a_stream_tagged_bt601_keeps_its_matrix() {
     let p = packets("clip601.h264.json");
-    let pictures = decode(Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None }, &p.chunks).expect("decoded");
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None, realtime: false };
+    if !have(&config) {
+        return;
+    }
+    let pictures = decode(config, &p.chunks).expect("decoded");
     assert_eq!(pictures.len(), 10);
     assert!(near(mean(&pictures[0].rgba), [48, 101, 201], 3), "ffmpeg's BT.601 colour: {:?}", mean(&pictures[0].rgba));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn opus_encoder(rate: u32, channels: u32, frame_duration: Option<u32>) -> Config {
     Config::AudioEncoder { codec: "opus".into(), sample_rate: rate, channels, bitrate: Some(96_000), adts: false, frame_duration }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn lag(reference: &[f32], decoded: &[f32]) -> (i64, f32) {
     let window = &reference[4800..9600];
     (-1000i64..1000)
@@ -722,7 +823,7 @@ fn lag(reference: &[f32], decoded: &[f32]) -> (i64, f32) {
         .unwrap()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn noise(rate: u32, channels: u32) -> Vec<Sound> {
     let per = rate / 100;
     let mut state = 12345u32;
@@ -745,7 +846,7 @@ fn noise(rate: u32, channels: u32) -> Vec<Sound> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn delay(input: &[f32], decoded: &[f32]) -> i64 {
     let window = &input[9600..14400];
     (-200i64..3000)
@@ -765,7 +866,7 @@ fn delay(input: &[f32], decoded: &[f32]) -> i64 {
         .0
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn click(rate: u32) -> Vec<Sound> {
     let per = rate / 100;
     (0..100)
@@ -781,20 +882,24 @@ fn click(rate: u32) -> Vec<Sound> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn decode_back(codec: &str, rate: u32, channels: u32, chunks: &[Encoded]) -> Vec<Sound> {
     let config = Config::AudioDecoder { codec: codec.into(), sample_rate: rate, channels, description: chunks[0].description.clone() };
     decode_audio(config, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded")
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn opus_encodes_like_chrome() {
+    if !have(&opus_encoder(48000, 2, None)) {
+        return;
+    }
     let chunks = encode_audio(opus_encoder(48000, 2, None), sine(48000, 2)).expect("encoded");
     assert_eq!(chunks.len(), 51, "as many packets as Chrome");
     assert_eq!(chunks[0].description.as_deref(), Some(&acde::media::codec::bitstream::opus_head_bytes(2, 312, 48000)[..]), "Chrome's OpusHead");
     assert_eq!(chunks.iter().map(|c| c.chunk.timestamp).collect::<Vec<_>>(), (0..51).map(|k| 1000 + k * 20_000).collect::<Vec<_>>());
     assert!(chunks.iter().all(|c| c.chunk.duration == Some(20_000) && c.chunk.key));
+    assert_eq!(chunks[0].priming, Some(312), "the encoder's delay is the OpusHead's pre-skip");
     if let Ok(dir) = std::env::var("ACDE_CODEC_DUMP") {
         let packets: Vec<u8> = chunks.iter().flat_map(|c| [(c.chunk.data.len() as u32).to_be_bytes().to_vec(), c.chunk.data.clone()].concat()).collect();
         std::fs::write(format!("{dir}/sine.opus-packets"), packets).unwrap();
@@ -808,12 +913,17 @@ fn opus_encodes_like_chrome() {
     assert_eq!(delay(&input, &joined(&decode_back("opus", 48000, 1, &chunks), 0)), 0, "the pre-skip in the OpusHead is the whole delay");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn opus_takes_other_rates_and_frame_durations() {
-    for (duration, packets) in [(2_500, 403), (10_000, 101), (60_000, 17)] {
+    if !have(&opus_encoder(48000, 1, None)) {
+        return;
+    }
+    for duration in [2_500, 10_000, 60_000] {
         let chunks = encode_audio(opus_encoder(48000, 1, Some(duration)), noise(48000, 1)).expect("encoded");
-        assert_eq!((chunks.len(), chunks[1].chunk.duration), (packets, Some(i64::from(duration))));
+        let head = acde::media::codec::bitstream::opus_head(chunks[0].description.as_deref().expect("an OpusHead")).expect("an OpusHead");
+        let packets = (48000 + head.pre_skip as usize).div_ceil(48 * duration as usize / 1000);
+        assert_eq!((chunks.len(), chunks[1].chunk.duration), (packets, Some(i64::from(duration))), "every input frame after the pre-skip of {}", head.pre_skip);
     }
     for rate in [48000, 44100, 16000] {
         let chunks = encode_audio(opus_encoder(rate, 1, None), click(rate)).expect("encoded");
@@ -824,4 +934,177 @@ fn opus_takes_other_rates_and_frame_durations() {
     }
     assert!(!supported(&opus_encoder(48000, 1, Some(30_000))), "not an Opus frame duration");
     assert!(!supported(&opus_encoder(48000, 6, None)), "multichannel Opus");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn vp8_and_vp9_encode_and_decode_back() {
+    for codec in ["vp8", "vp09.00.10.08"] {
+        let config = encoder_config(codec, 320, 240, false);
+        if !supported(&config) {
+            eprintln!("{codec}: no encoder on this system; skipped");
+            continue;
+        }
+        let chunks = encode_video(config, scene(320, 240, 30, Some(15))).expect("encoded");
+        assert_eq!(chunks.len(), 30, "{codec}");
+        assert_eq!(chunks.iter().map(|c| c.chunk.timestamp).collect::<Vec<_>>(), (0..30).map(|i| i * 33333).collect::<Vec<_>>());
+        assert!(chunks.iter().all(|c| c.chunk.duration == Some(33333)));
+        let keys: Vec<usize> = chunks.iter().enumerate().filter(|(_, c)| c.chunk.key).map(|(i, _)| i).collect();
+        assert_eq!(keys, vec![0, 15], "{codec}: the first frame and the one asked for, as Chrome");
+        assert!(chunks.iter().all(|c| c.description.is_none()), "{codec}: no description, as Chrome");
+        assert_eq!(chunks[0].coded, Some((320, 240)));
+        assert!(chunks[1..].iter().all(|c| c.coded.is_none()));
+        let decoder = Config::VideoDecoder { codec: codec.into(), description: None, coded: None, realtime: false };
+        let pictures = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
+        assert_eq!(pictures.len(), 30);
+        let first = scene(320, 240, 1, None).remove(0);
+        let corner = |rgba: &[u8]| [u32::from(rgba[0]), u32::from(rgba[1]), u32::from(rgba[2])];
+        assert!(near(corner(&pictures[0].rgba), corner(&first.rgba), 12), "{codec}: {:?} vs {:?}", corner(&pictures[0].rgba), corner(&first.rgba));
+        let white = ((120 * 320 + 30) * 4) as usize;
+        assert!(pictures[0].rgba[white..white + 3].iter().all(|&v| v > 225), "{codec}: {:?}", &pictures[0].rgba[white..white + 3]);
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn in_batches(config: Config, batches: Vec<Vec<Input>>) -> Result<Vec<Vec<Output>>, String> {
+    let (tx, rx) = channel();
+    let codec = Instance::start(config, Collect(tx))?;
+    let mut all = Vec::new();
+    for (n, batch) in batches.into_iter().enumerate() {
+        for input in batch {
+            assert!(codec.push(input));
+        }
+        let id = n as u32 + 1;
+        assert!(codec.flush(id));
+        let mut outputs = Vec::new();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(20)).expect("the codec answers") {
+                Event::Output(output) => outputs.push(output),
+                Event::Flushed(done, result) if done == id => {
+                    result?;
+                    break;
+                }
+                Event::Flushed(..) => panic!("another flush"),
+                Event::Failed(message) => return Err(message),
+            }
+        }
+        all.push(outputs);
+    }
+    Ok(all)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn codecs_take_more_input_after_a_flush() {
+    for name in ["blue96.vp9.json", "clip.h264.json"] {
+        let p = packets(name);
+        let config = Config::VideoDecoder {
+            codec: p.codec.clone(),
+            description: (!p.description.is_empty()).then(|| p.description.clone()),
+            coded: None,
+            realtime: false,
+        };
+        if !supported(&config) {
+            continue;
+        }
+        let chunks = || p.chunks.iter().cloned().map(Input::Chunk).collect::<Vec<_>>();
+        let batches = in_batches(config, vec![chunks(), chunks()]).expect("decoded twice");
+        for outputs in &batches {
+            let times: Vec<i64> = outputs.iter().map(|o| if let Output::Picture(p) = o { p.timestamp } else { panic!("{o:?}") }).collect();
+            let mut expected: Vec<i64> = p.chunks.iter().map(|c| c.timestamp).collect();
+            expected.sort();
+            assert_eq!(times, expected, "{name}");
+        }
+    }
+    for name in ["clip.opus.json", "clip.aac.json"] {
+        let p = packets(name);
+        let config = audio_config(&p, true);
+        if !supported(&config) {
+            continue;
+        }
+        let chunks = || p.chunks.iter().cloned().map(Input::Chunk).collect::<Vec<_>>();
+        let batches = in_batches(config, vec![chunks(), chunks()]).expect("decoded twice");
+        let frames = |outputs: &[Output]| outputs.iter().map(|o| if let Output::Sound(s) = o { s.frames } else { panic!("{o:?}") }).sum::<u32>();
+        assert_eq!(frames(&batches[0]), frames(&batches[1]), "{name}: the same audio after a flush");
+        let first = |outputs: &[Output]| if let Output::Sound(s) = &outputs[0] { s.timestamp } else { panic!() };
+        assert_eq!(first(&batches[0]), first(&batches[1]), "{name}: the clock starts over at the first chunk");
+    }
+    for codec in ["avc1.42001f", "vp8", "vp09.00.10.08"] {
+        let config = encoder_config(codec, 320, 240, false);
+        if !supported(&config) {
+            continue;
+        }
+        let frames = scene(320, 240, 10, None);
+        let batches =
+            in_batches(config, vec![frames[..5].iter().cloned().map(Input::Picture).collect(), frames[5..].iter().cloned().map(Input::Picture).collect()])
+                .expect("encoded in two parts");
+        let times: Vec<i64> = batches.iter().flatten().map(|o| if let Output::Encoded(e) = o { e.chunk.timestamp } else { panic!("{o:?}") }).collect();
+        assert_eq!(times, (0..10).map(|i| i * 33333).collect::<Vec<_>>(), "{codec}");
+        if cfg!(target_os = "linux") {
+            let key = |o: &Output| if let Output::Encoded(e) = o { e.chunk.key } else { false };
+            assert!(key(&batches[1][0]), "{codec}: GStreamer's encoders start over with a key frame after a flush");
+        }
+    }
+    let opus = opus_encoder(48000, 2, None);
+    if supported(&opus) {
+        let sounds = sine(48000, 2);
+        let batches =
+            in_batches(opus, vec![sounds[..50].iter().cloned().map(Input::Sound).collect(), sounds[50..].iter().cloned().map(Input::Sound).collect()])
+                .expect("encoded in two parts");
+        let first = |outputs: &[Output]| if let Output::Encoded(e) = &outputs[0] { e.chunk.timestamp } else { panic!() };
+        assert_eq!((first(&batches[0]), first(&batches[1])), (1000, 501_000), "each part's clock starts at its first input");
+        assert!(batches.iter().all(|b| b.len() >= 25));
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_flat_colour_comes_back_from_every_video_encoder() {
+    let colours = [[200u8, 60, 30], [30, 160, 90], [40, 70, 220], [235, 235, 235]];
+    for codec in ["avc1.42001f", "vp8", "vp09.00.10.08"] {
+        let config = encoder_config(codec, 64, 64, false);
+        if !supported(&config) {
+            continue;
+        }
+        let pictures: Vec<Picture> = colours
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Picture {
+                width: 64,
+                height: 64,
+                rgba: [c[0], c[1], c[2], 255].repeat(64 * 64),
+                timestamp: i as i64 * 33333,
+                duration: Some(33333),
+                key: true,
+            })
+            .collect();
+        let chunks = encode_video(config, pictures).expect("encoded");
+        let decoder = Config::VideoDecoder { codec: codec.into(), description: chunks[0].description.clone(), coded: None, realtime: false };
+        if !have(&decoder) {
+            continue;
+        }
+        let decoded = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
+        for (colour, picture) in colours.iter().zip(&decoded) {
+            let back = mean(&picture.rgba);
+            eprintln!("{codec}: {colour:?} -> {back:?}");
+            assert!(near(back, colour.map(u32::from), 2), "{codec}: {colour:?} came back as {back:?}");
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn chrome_vp8_decodes_in_chromes_colours() {
+    let p = packets("chrome-flat.vp8.json");
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: None, realtime: false };
+    if !supported(&config) {
+        eprintln!("vp8: no decoder on this system; skipped");
+        return;
+    }
+    let pictures = decode(config, &p.chunks).expect("decoded");
+    let chrome = [[200, 60, 30], [30, 160, 89], [40, 70, 220], [235, 235, 235]];
+    assert_eq!(pictures.len(), chrome.len());
+    for (picture, colour) in pictures.iter().zip(chrome) {
+        assert!(near(mean(&picture.rgba), colour, 2), "untagged VP8 is BT.709 in Chrome: {:?} vs {colour:?}", mean(&picture.rgba));
+    }
 }

@@ -9,6 +9,7 @@ use objc2_audio_toolbox::{
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioStreamPacketDescription, AudioValueRange, kAudioFormatMPEG4AAC, kAudioFormatOpus};
 
 use super::super::bitstream::{self, Codec};
+use super::super::pcm::{self, Clock};
 use super::super::{Chunk, Config, Encoded, Input, Output, Session, Sound};
 use super::audio::{Converter, asbd, float_pcm};
 
@@ -103,7 +104,8 @@ struct AudioEncoder {
     asc: Vec<u8>,
     description: Option<Vec<u8>>,
     described: bool,
-    clock: Option<(i64, u64)>,
+    priming: u32,
+    clock: Option<Clock>,
 }
 
 fn property<T: Copy>(converter: &Converter, id: u32, mut value: T) -> Option<T> {
@@ -152,6 +154,8 @@ impl AudioEncoder {
                 .map_err(|status| format!("{name}: the system encoder refused {rate} b/s ({status})"))?;
         }
         let packet_size = property(&converter, kAudioConverterPropertyMaximumOutputPacketSize, 0u32).filter(|&s| s > 0).unwrap_or(6144) as usize;
+        let prime = property(&converter, kAudioConverterPrimeInfo, AudioConverterPrimeInfo { leadingFrames: 0, trailingFrames: 0 });
+        let priming = prime.map_or(0, |p| p.leadingFrames);
         let (asc, description) = match setup.kind {
             Kind::Aac { adts } => {
                 let cookie = bytes_property(&converter, kAudioConverterCompressionMagicCookie)
@@ -161,8 +165,7 @@ impl AudioEncoder {
                 (asc, description)
             }
             Kind::Opus => {
-                let prime = property(&converter, kAudioConverterPrimeInfo, AudioConverterPrimeInfo { leadingFrames: 0, trailingFrames: 0 });
-                let pre_skip = prime.map_or(0, |p| p.leadingFrames).min(u32::from(u16::MAX)) as u16;
+                let pre_skip = priming.min(u32::from(u16::MAX)) as u16;
                 (Vec::new(), Some(bitstream::opus_head_bytes(setup.channels as u8, pre_skip, setup.rate)))
             }
         };
@@ -176,6 +179,7 @@ impl AudioEncoder {
             asc,
             description,
             described: false,
+            priming,
             clock: None,
         })
     }
@@ -223,11 +227,8 @@ impl AudioEncoder {
             Kind::Opus => bitstream::opus_samples(packet).unwrap_or(self.setup.packet_frames),
             Kind::Aac { .. } => AAC_FRAMES,
         };
-        let rate = i128::from(self.setup.output_rate);
-        let (base, frames) = self.clock.get_or_insert((0, 0));
-        let at = |frames: u64| base.saturating_add(i64::try_from(i128::from(frames) * 1_000_000 / rate).unwrap_or(i64::MAX));
-        let (timestamp, next) = (at(*frames), at(*frames + u64::from(frames_here)));
-        *frames += u64::from(frames_here);
+        let rate = self.setup.output_rate;
+        let (timestamp, next) = self.clock.get_or_insert_with(|| Clock::new(0, rate)).advance(u64::from(frames_here));
         let data = match self.setup.kind {
             Kind::Aac { adts: true } => {
                 let header = bitstream::adts_header(&self.asc, packet.len()).ok_or_else(|| format!("{}: a packet does not fit an ADTS frame", self.name))?;
@@ -241,6 +242,7 @@ impl AudioEncoder {
             chunk: Chunk { data, timestamp, duration: Some(next - timestamp), key: true },
             description: if first { self.description.clone() } else { None },
             coded: None,
+            priming: first.then_some(self.priming),
         };
         Ok(out(Output::Encoded(encoded)))
     }
@@ -256,13 +258,8 @@ impl Session for AudioEncoder {
         if planar.len() != frames * channels as usize {
             return Err(format!("{}: {} samples are not {frames} frames of {channels} channels", self.name, planar.len()));
         }
-        self.clock.get_or_insert((timestamp, 0));
-        self.feed.pending.reserve(planar.len());
-        for i in 0..frames {
-            for c in 0..channels as usize {
-                self.feed.pending.push(planar[c * frames + i]);
-            }
-        }
+        self.clock.get_or_insert_with(|| Clock::new(timestamp, self.setup.output_rate));
+        self.feed.pending.extend(pcm::interleaved(&planar, channels as usize, frames));
         self.drain(out)
     }
 

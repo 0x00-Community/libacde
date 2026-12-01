@@ -6,7 +6,7 @@ import { host, queueTask, report, tag } from '../../core/host'
 import type { AudioNative } from '../../native'
 import { VideoFrame } from '../../dom/videoframe'
 import { AudioData } from '../webcodecs/audio-data'
-import { AudioEncoder } from '../webcodecs/audio-encoder'
+import { AudioEncoder, encoderPriming } from '../webcodecs/audio-encoder'
 import { EncodedAudioChunk, EncodedVideoChunk } from '../webcodecs/chunks'
 import { codecsNative } from '../webcodecs/codec'
 import { VideoEncoder } from '../webcodecs/video-encoder'
@@ -399,7 +399,7 @@ export class MediaRecorder extends EventTarget {
             sampleRate: AUDIO_RATE,
             channels: AUDIO_CHANNELS,
             description: new Uint8Array(config.description),
-            priming: codec === 'opus' ? 0 : 2112,
+            priming: codec === 'opus' ? 0 : (encoderPriming(encoder) ?? 0),
           }
         }
         this.#add(writer, chunk, AUDIO_RATE)
