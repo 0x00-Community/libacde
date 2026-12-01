@@ -19,6 +19,20 @@
 
 realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一份. 进哪个 realm 由引擎的适配层决定.
 
+## V8 的适配 (`src/host/realm/v8.rs`)
+
+- 一个 realm 一个 `v8::Context`, 同一个 isolate. `adopt(scope, context, id)` 登记: 非 MAIN 的 context 上放一个 slot 记它的 realm,
+  `of(context)` / `here(scope)` 按它认 (没有 slot 的是 MAIN), 每个 realm 的 context 存在 `realm_local!` 里, `context(scope, id)` 取回.
+  同源的两个 context 要设同一个 security token (`set_security_token`), 才能互相读写对象.
+- `run_in(scope, id, f)`: 进 realm, 当前 context 不是它的就先进它的 context, 再跑 `f`. `task(id, f)` 包成投到事件循环的任务, realm 已关就不跑.
+- 原生函数表 (`binding::v8::install`): 函数的 data 是「realm << 32 | 表号 << 16 | 下标」(一个 Number), 装表时取 `realm::current()`.
+  调用时先进 data 里的 realm 再调原生函数, 所以从别的 realm 的代码调过来 (父页面调子文档的 DOM) 也落到它自己的状态上.
+- 记住出生的 realm, 送达时进它: `Callback` (调用、`call_with` 的 make / after、释放登记项都在那个 realm 里跑; `alive()` 在 realm 关掉后是 false),
+  `Post`、`Later` 的落定 (`deferred`、`offload` 的线程和执行器、`then` 的 finish). 送给已关 realm 的回调不跑.
+- 检查: `cargo test --lib host::realm` (`two_contexts_in_one_isolate_route_natives_and_deliveries_to_their_own_realm`: 一个 isolate 两个 context,
+  原生函数互相调用、realm 局部量、`Later`、回调、`Post` 各自落到自己的 realm, 关掉后不再送达).
+- j8 (for-j8 分支) 现在没有同一个 isolate 里的第二个 context 可用 (见那个分支的 `engine/j8.md`「j8 的缺口」), j8 的页面只有 MAIN; realm 层和各模块的 `realm_local!` 两边共用.
+
 ## 哪些状态每个 realm 一份
 
 只有属于一个文档或一个全局的状态才每个 realm 一份; 整条线程共用的资源 (事件循环、isolate、授予的 `acde:` 模块、和启动器的连接、GPU 设备、存储的分区)
