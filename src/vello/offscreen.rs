@@ -424,6 +424,26 @@ struct Blur {
     layout: wgpu::BindGroupLayout,
 }
 
+const ROOMY: u32 = 2048;
+
+fn needs_room(scene: &Scene) -> bool {
+    scene.commands.iter().any(|command| {
+        let brush = match command {
+            RenderCommand::Fill(c) => &c.brush,
+            RenderCommand::Stroke(c) => &c.brush,
+            _ => return false,
+        };
+        matches!(brush, Paint::Image(b) if b.image.width > ROOMY || b.image.height > ROOMY)
+    })
+}
+
+fn make_room(vello: &mut Vello, overrides: &mut Overrides, spare: &wgpu::TextureView, shared: &Shared) -> Result<(), String> {
+    for _ in 0..2 {
+        vello.render([(Scene::new(), Affine::IDENTITY)], overrides, spare, (1, 1), peniko::Color::TRANSPARENT, Some(shared))?;
+    }
+    Ok(())
+}
+
 pub struct Offscreen {
     pub shared: Arc<Shared>,
     overrides: Overrides,
@@ -445,12 +465,23 @@ impl Offscreen {
         let (texture, exported) = self.shared.image(size, "acde offscreen");
         if size.0 <= WHOLE && size.1 <= WHOLE {
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let spare = needs_room(&scene).then(|| self.spare());
             let shared = &self.shared;
-            shared.vello(|vello| vello.render([(scene, place)], &mut self.overrides, &view, size, peniko::Color::TRANSPARENT, Some(shared)))?;
+            let overrides = &mut self.overrides;
+            shared.vello(|vello| {
+                if let Some(spare) = &spare {
+                    make_room(vello, overrides, spare, shared)?;
+                }
+                vello.render([(scene, place)], overrides, &view, size, peniko::Color::TRANSPARENT, Some(shared))
+            })?;
         } else {
             self.tiled(&scene, size, place, &texture)?;
         }
         Ok(GpuImage::with_export(texture, exported, &self.shared.images))
+    }
+
+    fn spare(&self) -> wgpu::TextureView {
+        self.shared.texture((1, 1), "acde atlas room").create_view(&wgpu::TextureViewDescriptor::default())
     }
 
     fn tiled(&mut self, scene: &Scene, (width, height): (u32, u32), place: Affine, target: &wgpu::Texture) -> Result<(), String> {
@@ -461,8 +492,15 @@ impl Offscreen {
             for x in (0..width).step_by(side as usize) {
                 let part = ((width - x).min(side), (height - y).min(side));
                 let at = Affine::translate((-f64::from(x), -f64::from(y))) * place;
+                let spare = needs_room(scene).then(|| self.spare());
                 let shared = &self.shared;
-                shared.vello(|vello| vello.render([(scene.clone(), at)], &mut self.overrides, &view, part, peniko::Color::TRANSPARENT, Some(shared)))?;
+                let overrides = &mut self.overrides;
+                shared.vello(|vello| {
+                    if let Some(spare) = &spare {
+                        make_room(vello, overrides, spare, shared)?;
+                    }
+                    vello.render([(scene.clone(), at)], overrides, &view, part, peniko::Color::TRANSPARENT, Some(shared))
+                })?;
                 let mut encoder = self.shared.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("acde offscreen tile") });
                 encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo { texture: &scratch, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
