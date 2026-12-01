@@ -108,12 +108,15 @@ test('the window title follows the page, and the manifest name only stands in un
   assert.deepEqual(shown, ['设置', 'Settings', 'Text Editor'], 'an empty title later keeps the last one, a repeat is not sent')
 })
 
-
 test('a dialog sends its request with a token and blocks on that token until the answer, which it reads as JSON', () => {
   const waited: number[] = []
   const answers = new Map([[9, '{"accept":true,"text":"Ada"}'], [10, 'null'], [11, '{"accept":"yes"}']])
   let next = 9
-  const { env, calls } = page({ token: () => next++, wait: (token) => (waited.push(token), answers.get(token) ?? null) })
+  const wait = (token: number) => {
+    waited.push(token)
+    return answers.get(token) ?? null
+  }
+  const { env, calls } = page({ token: () => next++, wait })
   const ask = env.dialog!
   assert.deepEqual(ask('prompt', 'Name?', 'x'), { accept: true, text: 'Ada' })
   assert.equal(ask('confirm', 'Go?', null), null, 'no desktop')

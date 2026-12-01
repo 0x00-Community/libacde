@@ -26,7 +26,12 @@ describe('the single-app launcher answers its window and page calls', () => {
     const answered: [number, string][] = []
     const answer = (token: number, json: string) => void answered.push([token, json])
     const asked: unknown[][] = []
-    const manager = (reply: Promise<unknown>) => ({ call: (...args: unknown[]) => (asked.push(args), reply) })
+    const manager = (reply: Promise<unknown>) => ({
+      call: (...args: unknown[]) => {
+        asked.push(args)
+        return reply
+      },
+    })
     await askDialog({ kind: 'prompt', message: 'Name?', value: 'x', token: 4 }, manager(Promise.resolve({ accept: true, text: 'Ada' })), answer)
     assert.deepEqual(asked, [['window', 'dialog', [{ kind: 'prompt', message: 'Name?', value: 'x' }]]], 'the token stays here')
     await askDialog({ kind: 'confirm', message: 'Go?', token: 5 }, manager(Promise.reject(new Error('no desktop'))), answer)
