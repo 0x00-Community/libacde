@@ -63,7 +63,8 @@ describe('the single-app launcher', () => {
     const navigator = hostNavigator('linux')
     const glass = { level: 1, reducedTransparency: false }
     const look = { dark: true, accent: '#ffd60a', wallTone: 'light' as const, glass, reducedMotion: false, titlebar: 32 }
-    const place = { width: 800, height: 600, scale: 2, languages: { language: 'en-US' }, navigator, ...look }
+    const host = { platform: 'linux', mode: 'session' as const }
+    const place = { width: 800, height: 600, scale: 2, languages: { language: 'en-US' }, navigator, host, ...look }
     const init = webInit(found, 7n, place)
     assert.deepEqual([init.kind, init.name, init.token, init.window, init.width, init.height], ['window', 'hello#1', 7n, 1, 1600, 1200])
     assert.deepEqual([init.dark, init.accent, init.wallTone, init.glass], [true, '#ffd60a', 'light', { level: 1, reducedTransparency: false }])
@@ -72,7 +73,11 @@ describe('the single-app launcher', () => {
 
   test('a page has the address of its entry in the app, with the app folder at /: index.html as its folder, the root as /', () => {
     const files = { '/w/package.json': pkg([app('ed', '/app/ed/editor/index.html'), app('root', '/app/root/index.html'), app('about', '/app/about/about.html')], { assets: { '/app/ed/': ['web'], '/app/root/': ['web'], '/app/about/': ['web'] } }) }
-    const place = { width: 800, height: 600, scale: 1, languages: { language: 'en-US' }, navigator: hostNavigator('linux'), dark: false, accent: null, wallTone: 'light' as const, glass: { level: 1, reducedTransparency: false }, reducedMotion: false, titlebar: 32 }
+    const place = {
+      width: 800, height: 600, scale: 1, languages: { language: 'en-US' }, navigator: hostNavigator('linux'),
+      host: { platform: 'linux', mode: 'session' as const },
+      dark: false, accent: null, wallTone: 'light' as const, glass: { level: 1, reducedTransparency: false }, reducedMotion: false, titlebar: 32,
+    }
     const init = (id: string) => webInit(lookup(files).find(id, ['/w'], '/'), 1n, place)
     assert.equal(init('ed').url, 'http://acde.local/editor/')
     assert.deepEqual(init('ed').resources.find((r) => r.prefix === '/')?.dirs, ['/w/web/', '/w/'])

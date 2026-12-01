@@ -1,5 +1,5 @@
 import type { NativeWindow } from '@acde/api'
-import type { AppManifest, Capabilities, ShellModule } from '@acde/api/manifest'
+import type { AppManifest, Capabilities, RunningMode, ShellModule } from '@acde/api/manifest'
 import type { CapabilitySnapshot } from './broker/access/capabilities'
 import type { Approval } from './broker/access/approval/permissions'
 import type { DevRoute } from './dev/routes'
@@ -64,6 +64,11 @@ export interface PageNavigator {
   readonly platform: string
 }
 
+export interface PageHost {
+  readonly platform: string
+  readonly mode: RunningMode
+}
+
 export interface WebInit {
   readonly kind: 'desktop' | 'window'
   readonly name: string
@@ -81,6 +86,7 @@ export interface WebInit {
   readonly titlebar?: number
   readonly languages: Languages
   readonly navigator: PageNavigator
+  readonly host: PageHost
   readonly services: Readonly<Record<string, ServiceShape>>
   readonly resources: { prefix: string; dirs: string[] }[]
   readonly page?: string

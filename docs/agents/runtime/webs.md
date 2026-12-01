@@ -203,7 +203,10 @@
   bluetooth、audio、devices、power、input、display、idleDetection、office、slots (完整桌面不缺 display); 窗口背景滤镜都是 `full`. Linux 会话和 macOS 的行没有实测.
 - **`acde:capabilities`** (总是注入所有 web, 桌面和应用窗口都有, 服务没有; 类型 `AcdeCapabilities`): `level` (SDK 的 `API_LEVEL`)、`platform`、`mode`、`window`
   (窗口特性)、`get(name)` / `list()` (所有系统能力、`WEB_CAPABILITIES` 加声明的服务, `{name, kind, state, reason, optional}`)、`request(name)` (状态是 `not-asked` / `asking`
-  时经 rpc 问用户, 已经在问的并进同一个提示, 回答之后的状态; 别的直接回当前状态, 不问). 快照在 web 起来时由 Broker 算好放进 `WebInit.tier.capabilities`, 之后 Broker 发 `permit`
+  时经 rpc 问用户, 已经在问的并进同一个提示, 回答之后的状态; 别的直接回当前状态, 不问). 快照在 web 起来时由 Broker 算好放进 `WebInit.tier.capabilities`; 欢迎里没有快照时 (acdev 的宿主会话、
+  acdes 的管家都不给) 页面自己算 (`RemoteBridge.#ownCapabilities`, 在 `define` 时): 用 `CapabilityCheck` 按自己清单里的能力、`WebInit.host`
+  (启动器的 `process.platform` 和运行方式: 宿主完整桌面 `desktop`、连着管家 `session`、单应用 `standalone`) 和欢迎里的批准算, 一项能力有同名模块的
+  (`CAPABILITY_MODULES`) 只有这一页真装上了那个模块才算有, 所以说 `available` 的一定导入得了; 之后批准变了按同样的办法重算那一项. 之后 Broker 发 `permit`
   消息更新 (`{capability, approval, status}`): 提示弹出时 (`Approvals.ask` 调 `changed(…, 'asking')`) 变 `asking`, 回答或撤销后变 `available` / `denied`, `get` 和 `list` 都跟着变.
   应用按状态做事: `not-asked` 调 `request`, `asking` 等, `denied` 告诉用户, `available` 直接用.
 - **批准** (`broker/access/approval/permissions.ts` `Approvals`, SDK `APPROVAL_CAPABILITIES`): **仅 `camera`、`microphone`、`idleDetection` 需要用户同意** (`manifest/index.ts`; 同浏览器:

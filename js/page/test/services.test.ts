@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { CAPABILITY_MODULES, type CapabilityStatus } from '@acde/api/manifest'
 import type { ServiceShape, WebInit } from '../src/contract.ts'
 import { RemoteBridge, WindowList } from '../src/remote.ts'
 import { Rpc } from '../src/rpc.ts'
@@ -10,9 +11,12 @@ type Services = { names(): string[]; on(type: string, handler: (event: unknown) 
 
 const shape = (methods: string[]): ServiceShape => ({ methods, sync: {}, values: {}, callable: false })
 
+const HOST = { platform: 'linux', mode: 'session' }
+const TIER = { level: 1, shell: [], refused: {} }
+
 const started = (services: Record<string, ServiceShape>) => {
   const rpc = new Rpc(() => {})
-  const init = { kind: 'desktop', name: 'dopame', services } as unknown as WebInit
+  const init = { kind: 'desktop', name: 'dopame', services, host: HOST, tier: TIER } as unknown as WebInit
   const bridge = new RemoteBridge(rpc, init, null, new WindowList(rpc))
   const defined: string[] = []
   const refused: string[] = []
@@ -58,7 +62,7 @@ const bridged = (init: Partial<WebInit>) => {
   bindNatives({ host: { logEnabled: () => false }, sys: { platform: 'linux', argv: [], pid: 1 } } as never)
   const sent: unknown[] = []
   const rpc = new Rpc((message) => void sent.push(message))
-  const full = { name: 'page', services: {}, tier: { level: 1, shell: [], refused: {} }, ...init } as unknown as WebInit
+  const full = { name: 'page', services: {}, host: HOST, tier: TIER, ...init } as unknown as WebInit
   return { bridge: new RemoteBridge(rpc, full, null, new WindowList(rpc)), sent }
 }
 
@@ -119,4 +123,52 @@ test('a power event the manager pushes reaches acde:power listeners as a native 
   native[0]?.({ type: 'prompt' })
   assert.deepEqual(seen, [{ type: 'prompt' }, { type: 'critical', action: 'shutdown', seconds: 60 }, { type: 'prompt' }])
   assert.equal(native.length, 1, 'the native watch is still asked once')
+})
+
+type Capabilities = { platform: string; mode: string; get(name: string): CapabilityStatus; list(): CapabilityStatus[] }
+
+const notes = { id: 'notes', label: 'Notes', capabilities: { terminal: true, network: true, camera: true }, optional: [], services: ['sync'] }
+
+const installedIn = (init: Partial<WebInit>, installed: readonly string[]) => {
+  const rpc = new Rpc(() => {})
+  const full = {
+    kind: 'window', name: 'notes#1', services: {}, app: notes, host: { platform: 'linux', mode: 'session' },
+    tier: { level: 1, shell: [], refused: {}, approvals: { camera: 'not-asked' } }, ...init,
+  } as unknown as WebInit
+  const bridge = new RemoteBridge(rpc, full, null, new WindowList(rpc))
+  for (const name of installed) bridge.value[name] = {}
+  const defined: string[] = []
+  bridge.define({ defineModule: (url) => void defined.push(url), refuseModule: () => {} })
+  return { bridge, defined, capabilities: bridge.value['capabilities'] as Capabilities }
+}
+
+test('without a snapshot in the welcome the page answers acde:capabilities from the modules it installed', () => {
+  const { defined, capabilities } = installedIn({}, ['terminal'])
+  assert.ok(defined.includes('acde:capabilities'), 'importable in every mode')
+  assert.deepEqual([capabilities.platform, capabilities.mode], ['linux', 'session'])
+  const state = (name: string) => capabilities.get(name).state
+  assert.equal(state('terminal'), 'available', 'declared and installed: importable')
+  assert.equal(state('network'), 'unsupported', 'declared but this page has no acde:network: not available')
+  assert.equal(state('audio'), 'not-declared')
+  assert.equal(state('camera'), 'not-asked', 'the approvals of the welcome count')
+  assert.equal(state('sync'), 'service-not-running')
+  const modules: readonly string[] = CAPABILITY_MODULES
+  for (const status of capabilities.list().filter((s) => s.state === 'available' && modules.includes(s.name))) {
+    assert.ok(defined.includes(`acde:${status.name}`), `${status.name} is available, so it is importable`)
+  }
+})
+
+test('an approval the page gets later changes the computed status', () => {
+  const { bridge, capabilities } = installedIn({}, [])
+  bridge.permit('camera', 'granted', null)
+  assert.equal(capabilities.get('camera').state, 'available')
+  bridge.permit('camera', 'denied', null)
+  assert.equal(capabilities.get('camera').state, 'denied')
+})
+
+test('a snapshot in the welcome is used as it is', () => {
+  const status: CapabilityStatus = { name: 'terminal', kind: 'system', state: 'denied', reason: 'denied by the user', optional: false }
+  const snapshot = { level: 1, platform: 'darwin', mode: 'desktop', window: { backdrop: 'full' }, statuses: [status] }
+  const { capabilities } = installedIn({ tier: { level: 1, shell: [], refused: {}, capabilities: snapshot } as unknown as WebInit['tier'] }, ['terminal'])
+  assert.deepEqual([capabilities.platform, capabilities.mode, capabilities.get('terminal').state], ['darwin', 'desktop', 'denied'])
 })
