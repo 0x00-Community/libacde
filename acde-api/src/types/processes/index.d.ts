@@ -11,10 +11,10 @@ export interface ProcessEntry {
   readonly uid: number
   readonly own: boolean
   readonly state: ProcessState
-  readonly threads: number
-  readonly cpu: number
-  readonly cpuTime: number
-  readonly memory: number
+  readonly threads: number | null
+  readonly cpu: number | null
+  readonly cpuTime: number | null
+  readonly memory: number | null
   readonly started: number
   readonly read: number | null
   readonly written: number | null

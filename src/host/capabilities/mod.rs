@@ -4,7 +4,7 @@ pub(crate) mod hardware;
 pub(crate) mod network;
 #[cfg(target_os = "linux")]
 pub(crate) mod office;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod processes;
 #[cfg(target_os = "linux")]
 pub(crate) mod system;

@@ -139,13 +139,24 @@
 - **`acde:power` 的事件载荷**: `PowerPromptEvent` (`prompt`)、`PowerCriticalEvent` (`critical`, `action` 和 `seconds`) 具名导出.
 - **`acde:processes`** (类型在 `types/processes/index.d.ts`, 实现见 `docs/agents/runtime/architecture.md`): 方法失败同样是 `AcdeError`.
   - `sample()`: `at` 是取样时刻 (毫秒), `interval` 是距同一页面上一次 `sample()` 的毫秒数, 第一次是 0, 这时所有速率都是 0.
-    `ProcessEntry.cpu` 是占一个核的百分比 (同 top, 多线程可超过 100); `cpuTime` 是累计 CPU 秒数; `memory` 是常驻内存 (RSS) 字节; `started` 是启动时刻 (毫秒);
-    `read` / `written` 是每秒读写磁盘的字节 (`/proc/<pid>/io`), 读不到 (别的用户的进程) 时是 null; `own` 是和页面同一个用户; `name` 是 comm, 被截断时换成 argv[0] 的文件名;
-    `command` 是用空格连起来的命令行 (最多 1024 个字符, 内核线程为空). `CpuLoad.usage` / `user` / `system` / `cores` 是整机或每个核的 0 到 100, `load` 是 1 / 5 / 15 分钟的平均负载.
-    `MemoryLoad.used` 是总量减可用 (`MemAvailable`), `cached` 是 Cached + Buffers + SReclaimable, `pressure` 是 PSI 内存 `some avg10` 的百分比, 内核没有 PSI 时是 null.
-    `DiskLoad` 只算 `/sys/block` 下有 `device` 的整块盘 (不算分区、loop、zram), 单位是每秒字节和每秒次数. `network` 每块网卡一项 (不含 `lo`), 没有按进程的网络数据.
-    `power` 是第一块电池的功率 (瓦, `power_now` 或电流乘电压) 和电量, 没有电池时是 null.
-  - `details(pid)`: `command` 是 argv 数组; `executable`、`cwd` 读不到时是 null; `files` 是打开的文件 (`/proc/<pid>/fd` 的指向, 最多 200 个, 余下的个数在 `moreFiles`),
+    `ProcessEntry.cpu` 是占一个核的百分比 (同 top, 多线程可超过 100); `cpuTime` 是累计 CPU 秒数; `memory` 是内存字节 (Linux 是常驻内存 RSS, macOS 是
+    `phys_footprint`, 同活动监视器的「内存」列); `started` 是启动时刻 (毫秒);
+    `read` / `written` 是每秒读写磁盘的字节 (Linux `/proc/<pid>/io`, macOS `proc_pid_rusage`), 读不到 (别的用户的进程) 时是 null; `own` 是和页面同一个用户;
+    `name` 是 comm, 被截断时换成 argv[0] (macOS 读不到 argv 时用可执行文件路径) 的文件名;
+    `command` 是用空格连起来的命令行 (最多 1024 个字符, 内核线程为空; macOS 上别的用户的进程只有可执行文件路径).
+    macOS 不让普通用户读别的用户 (root、`_spotlight` 等) 进程的计数, 这些进程照样列出, 但 `cpu`、`cpuTime`、`memory`、`threads` 是 null, `state` 是 `other`
+    (Linux 上这四项总有值).
+    `state` 在 macOS 上: 有线程在跑是 `running`, 否则 `sleeping`, 另有 `stopped`、`zombie`、`idle` (还在创建).
+    `CpuLoad.usage` / `user` / `system` / `cores` 是整机或每个核的 0 到 100, `load` 是 1 / 5 / 15 分钟的平均负载.
+    `MemoryLoad.used` 在 Linux 是总量减可用 (`MemAvailable`), `cached` 是 Cached + Buffers + SReclaimable, `pressure` 是 PSI 内存 `some avg10` 的百分比, 内核没有 PSI 时是 null.
+    macOS 上 `used` 同活动监视器的「已使用内存」(App 内存 + 联动 + 被压缩), `cached` 是「已缓存文件」(external + purgeable 页), `available` 是总量减 `used`,
+    `pressure` 是 null (没有对应 PSI 的量).
+    `DiskLoad` 在 Linux 只算 `/sys/block` 下有 `device` 的整块盘 (不算分区、loop、zram), macOS 是各 `IOBlockStorageDriver` 的 `Statistics` 之和; 单位是每秒字节和每秒次数.
+    `network` 每块网卡一项 (不含回环; macOS 只列已启用、在用、有过流量的), 没有按进程的网络数据.
+    `power` 是第一块电池的功率 (瓦, Linux `power_now` 或电流乘电压, macOS 是 IOPowerSources 的电流乘电压) 和电量, 没有电池时是 null.
+    `gpus` 和进程的 `gpu` / `gpuMemory` 现在只有 Linux (DRM fdinfo).
+  - `details(pid)`: `command` 是 argv 数组 (macOS 上别的用户的进程只有可执行文件路径); `executable`、`cwd` 读不到时是 null;
+    `files` 是打开的文件 (Linux `/proc/<pid>/fd` 的指向; macOS 是 `PROC_PIDLISTFDS`, 文件给路径, 别的写成 `socket:[fd]`、`pipe:[fd]` 这样; 最多 200 个, 余下的个数在 `moreFiles`),
     读不到 (别的用户的进程) 时是 null. 进程不在了是 `failed`.
   - `signal(pid, signal)`: 没有 `{"signal": true}` 或不是自己用户的进程是 `forbidden`, pid 不是正整数、`signal` 不是 `terminate` / `kill` 是 `bad_request`, 进程不在了是 `failed`.
 - **`acde:system` 的 `on('changed', handler)`**: 载荷 `SystemChange {storage, hostname, timezone, ntp, synchronized, lastSync}`, 每次是完整的一份. 有订阅者时页面胶水

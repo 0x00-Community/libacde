@@ -359,6 +359,11 @@ impl Engine {
         self.doc.get_node(node).map_or((0.0, 0.0), |n| (n.scroll_offset().x, n.scroll_offset().y))
     }
 
+    pub(in crate::render::dom) fn drop_animation_events(&mut self) {
+        self.animation_events.clear();
+        self.doc.take_animation_events();
+    }
+
     pub(in crate::render::dom) fn take_animation_events(&mut self) -> AnimationEvents {
         self.laid_out();
         let mut events = Vec::new();

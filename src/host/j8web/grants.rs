@@ -68,7 +68,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         let system = add(a, natives, "system", crate::host::capabilities::system::SYSTEM);
         set_values(a, system, values, "system");
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(processes) = grants.processes {
         let values = crate::host::capabilities::processes::adopt(processes);
         let object = add(a, natives, "processes", crate::host::capabilities::processes::PROCESSES);
@@ -132,7 +132,7 @@ pub(super) fn clear() {
     crate::host::storage::caches::clear();
     crate::host::storage::clear();
     crate::host::capabilities::hardware::display::clear();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     crate::host::capabilities::processes::clear();
     #[cfg(target_os = "linux")]
     crate::host::capabilities::hardware::power::clear();

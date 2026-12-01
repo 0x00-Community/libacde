@@ -86,7 +86,7 @@ pub(crate) struct Grants {
     pub(crate) office: Option<crate::runtime::OfficeService>,
     #[cfg(target_os = "linux")]
     pub(crate) system: Option<capabilities::system::Access>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) processes: Option<crate::runtime::Processes>,
     #[cfg(target_os = "linux")]
     pub(crate) bluetooth: Option<crate::runtime::Bluetooths>,
@@ -132,7 +132,7 @@ impl System {
         let office = on("office");
         #[cfg(target_os = "linux")]
         let computer = on("system").then_some(capabilities::system::Access::Read);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let processes = match wanted.get("processes") {
             Some(serde_json::Value::Bool(true)) => Some(false),
             Some(grant @ serde_json::Value::Object(_)) => Some(grant.get("signal").and_then(serde_json::Value::as_bool) == Some(true)),
@@ -170,7 +170,7 @@ impl System {
             network: network.then(|| system.networks.clone()),
             #[cfg(target_os = "linux")]
             system: computer,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             processes,
             #[cfg(target_os = "linux")]
             bluetooth: bluetooth.then(|| system.bluetooth.clone()),

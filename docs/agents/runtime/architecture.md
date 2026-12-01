@@ -101,11 +101,13 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   `sys.openOffice()` 开 (桥的套接字 `$XDG_RUNTIME_DIR/acde/office/office.sock` 一个会话只有一个, 同时有两个声明 office 的进程时后起的那个桥起不来; 文档服务另需 ONLYOFFICE Document Server; `office.state` 的 `server.problem`: `unreachable` 连不上, `missing` 是本机地址连不上而且没有 docker / podman 能起它, `unhealthy` 还没就绪, `secret` 没有共用的 JWT 密钥, `rejected` 密钥不对, `bridge` 桥没监听上, `runtime` 是运行时自己查状态失败 (例如执行器停了), 和 Document Server 无关; 起停脚本是 acdes 包里的 `/usr/lib/acdes/office-ds.sh`) (network / office / system 只在 Linux). `acde:system` (清单能力 `system`, src/host `capabilities/system.rs` → runtime `machine/system.rs`, 时间与时区在 `machine/time.rs`):
   这台电脑的信息 (主机名、系统、CPU、GPU、NPU、内存、开机时长、序列号)、各卷容量、时区和 NTP (经 timedated)、改时区 /
   NTP / 主机名 (经 hostnamed, 要 polkit 授权)、当前用户; 每次调用在 offload 线程上现读; 运行时一侧没有推送, `on('changed')` 由页面胶水 `SystemWatch` (`js/page/src/sysmodules.ts`) 在有订阅者时每 30 秒查一次, 有变化才发 (见 [acde-api.md](../acde-api.md)).
-  `acde:processes` (清单能力 `processes`, 只在 Linux, src/host `capabilities/processes.rs` → runtime `machine/processes.rs`; 给任务管理器一类应用): 读 `/proc` 和 `/sys`,
+  `acde:processes` (清单能力 `processes`, Linux 和 macOS, src/host `capabilities/processes.rs` → runtime `machine/processes/`: `mod.rs` 管速率、授权和 JSON,
+  `linux.rs` / `macos.rs` 各自读系统; 给任务管理器一类应用): Linux 读 `/proc` 和 `/sys`; macOS 读 `sysctl` (`KERN_PROC_ALL` 一次拿全部进程、`KERN_PROCARGS2`、
+  `NET_RT_IFLIST2`)、libproc (`proc_pidinfo`、`proc_pid_rusage`)、Mach (`host_processor_info`、`host_statistics64`) 和 IOKit (`IOBlockStorageDriver`、IOPowerSources, `machine/iokit.rs`),
   `sample()` 一次给出进程表和整机负载 (CPU、内存与内存压力、磁盘和网络吞吐、电池功率), `details(pid)` 给一个进程的命令行、可执行文件、工作目录和打开的文件,
   `signal(pid, 'terminate' | 'kill')` 发 SIGTERM / SIGKILL. 字段和取值见 `docs/agents/acde-api.md`「`acde:processes`」. 清单写 `"processes": true` 只能读;
-  写 `{"signal": true}` 才给 `signal` (`canSignal` 为真), 而且只能发给和页面同一个用户的进程 (先比 `/proc/<pid>` 的属主, 再由内核把关), 不提权.
-  速率按同一个页面上一次 `sample()` 算, 状态 (上一次的 CPU 节拍、各进程节拍与读写量、磁盘和网卡计数、各 DRM 客户端的引擎计数) 跟着页面线程走, 页面不调就没有任何开销.
+  写 `{"signal": true}` 才给 `signal` (`canSignal` 为真), 而且只能发给和页面同一个用户的进程 (先比属主: Linux `/proc/<pid>`, macOS `kinfo_proc`; 再由内核把关), 不提权.
+  速率按同一个页面上一次 `sample()` 算, 状态 (上一次的 CPU 节拍、各进程节拍与读写量、磁盘和网卡计数、各 DRM 客户端的引擎计数; macOS 另记各进程的名字和命令行, 按 pid 加启动时刻认) 跟着页面线程走, 页面不调就没有任何开销.
   显卡 (`machine/gpu.rs`): 读每个进程指向 `/dev/dri/*` 的 fd 的 `/proc/<pid>/fdinfo` (内核文档 drm-usage-stats), 按 (`drm-pdev`, 没有时 `drm-driver`;
   `drm-client-id`) 去重. 引擎占用率: `drm-engine-<名>` 的忙碌纳秒差除以间隔, 有 `drm-cycles-<名>` 和 `drm-total-cycles-<名>` (xe 等) 时用两者之差的比,
   再除以 `drm-engine-capacity-<名>` (缺省 1), 截在 0 到 100. 进程的 `gpu` 是它各引擎占用里最大的一项 (和 Windows 任务管理器同一口径),

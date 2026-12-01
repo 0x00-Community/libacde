@@ -21,6 +21,7 @@ mod highlight;
 mod report;
 
 const FRAME: f64 = 1.0 / 60.0;
+const UNWANTED_EVENTS: usize = 4096;
 
 const UA_EXTRA: &str = "@namespace url(http://www.w3.org/1999/xhtml); \
     button, select, input:is([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], \
@@ -65,6 +66,7 @@ pub(crate) struct Engine {
     drag_changed: bool,
     pub(crate) animation_events: Vec<blitz_dom::AnimationEvent>,
     pub(crate) animation_events_wanted: bool,
+    pub(crate) page_framed: bool,
     pub(crate) page_waker: Option<Box<dyn Fn() + Send>>,
     pub(crate) nested: crate::render::nested::Nested,
 }
@@ -139,6 +141,7 @@ impl Engine {
             drag_changed: false,
             animation_events: Vec::new(),
             animation_events_wanted: false,
+            page_framed: false,
             page_waker: None,
             nested: Default::default(),
         };
@@ -580,12 +583,20 @@ impl Engine {
             let start = Instant::now();
             self.resolved_at = now;
             self.doc.resolve(self.resolved_at);
-            if self.animation_events_wanted {
-                let fresh = self.doc.take_animation_events();
-                if !fresh.is_empty() && self.in_task.is_none() {
-                    self.wake_page();
+            let fresh = self.doc.take_animation_events();
+            match (self.animation_events_wanted, self.page_framed) {
+                (true, _) => {
+                    if !fresh.is_empty() && self.in_task.is_none() {
+                        self.wake_page();
+                    }
+                    self.animation_events.extend(fresh);
                 }
-                self.animation_events.extend(fresh);
+                (false, true) => self.animation_events = fresh,
+                (false, false) => {
+                    self.animation_events.extend(fresh);
+                    let over = self.animation_events.len().saturating_sub(UNWANTED_EVENTS);
+                    self.animation_events.drain(..over);
+                }
             }
             self.cursor = crate::render::cursor::of(&self.doc);
             self.note_drag_regions();

@@ -91,7 +91,7 @@ impl Grants {
             let system = add(scope, natives, "system", crate::host::capabilities::system::SYSTEM);
             crate::host::binding::v8::set_values(scope, system, values);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(processes) = self.processes {
             let values = crate::host::capabilities::processes::adopt(processes);
             let object = add(scope, natives, "processes", crate::host::capabilities::processes::PROCESSES);
@@ -242,7 +242,7 @@ fn clear_page() {
     crate::host::capabilities::hardware::devices::clear();
     #[cfg(target_os = "linux")]
     crate::host::capabilities::hardware::power::clear();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     crate::host::capabilities::processes::clear();
     crate::host::capabilities::hardware::input::clear();
     crate::host::capabilities::hardware::display::clear();

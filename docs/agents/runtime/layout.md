@@ -320,8 +320,11 @@
   popover, Escape 关最上面的 auto popover 或请求关闭最上面的模态 dialog (`requestClose`); 按钮和 `input` 的 `popovertarget` /
   `popovertargetaction` 在激活时做 (表单里的提交 / 重置按钮仍先提交 / 重置), `popoverTargetElement`; 状态经 `dom.setOpenState` 给 render.
   还没有: popover 的 hint 栈单独管理、焦点回到调用者、`::backdrop`.
-  CSS 动画和过渡的事件 (`dom/cssevents.ts`): 页面第一次给这 8 种事件 (或 webkit 前缀的 4 种) 加监听或 on 处理器时调 `wantAnimationEvents`
-  (render 从这时起留下事件, 之前的丢掉), 之后每帧开头 `takeFrame(true)` 一次锁里取滚动、加载和动画事件 (没有监听时 `takeFrame(false)`, 不取动画事件)
+  CSS 动画和过渡的事件 (`dom/cssevents.ts`): 事件由 acss 按预定时间排好, 页面在每帧开头决定要不要: 有监听时 `takeFrame(true)`
+  一次锁里取滚动、加载和动画事件, 没有监听时 `takeFrame(false)`, 攒着的动画事件丢掉 (同浏览器: 事件攒到下一帧发, 那时没有监听就没人收).
+  页面的第一帧之前 (文档解析时第一次算样式, 解析完才跑页面脚本) render 留着所有事件 (最多 4096 个, 多了丢最早的), 页面加载完 (`loadedHooks`) 要一帧,
+  所以随文档开始的动画, 脚本加的监听照样收到它的 `animationstart`; 第一帧之后没人要的事件只留到下一次重算, 晚加的监听收不到早已过去的事件.
+  页面第一次给这 8 种事件 (或 webkit 前缀的 4 种) 加监听或 on 处理器时调 `wantAnimationEvents`, 之后有新事件就唤醒页面
   (文档改过、样式待算时 render 先算到最新; 只是动画在走时不重算, 拿出帧线程上一次重算记下的事件, 最多晚一帧), 照规范在 rAF 回调之前在元素上发 `AnimationEvent` / `TransitionEvent` (冒泡, 不可取消, 伪元素的发在宿主元素上带 `pseudoElement`);
   Web Animations 自己的 `acde-animation-<n>` 关键帧不发. 出帧线程的重算记下新事件时经建文档时挂上的唤醒回调 (`Dom::wake_page_with`) 给页面要一帧 (`webnative::request_frame_now`), 页面不再因为动画在跑每帧都要一帧, 只在刚有事件时再要一帧; 改了 DOM 的任务结束时也要一帧, 好让新开始的动画被看到.
   还没有: 只有 webkit 前缀监听时改发旧名 (DOM 的 legacy event types), `getAnimations()` 里的 CSS 动画.

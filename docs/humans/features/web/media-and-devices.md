@@ -30,7 +30,7 @@ Pages play sound and video, record from cameras and microphones, and read the st
 
 ## Device state through web standards
 
-- **Battery** (`navigator.getBattery()`): on Linux it reads UPower's display device and fires `chargingchange`, `levelchange`, `chargingtimechange` and `dischargingtimechange` as they happen. Without a battery, without UPower, or on other platforms it reports what the standard gives for mains power (charging, level 1).
+- **Battery** (`navigator.getBattery()`): on Linux it reads UPower's display device, on macOS the built-in battery from IOPowerSources, and fires `chargingchange`, `levelchange`, `chargingtimechange` and `dischargingtimechange` as they happen. Without a battery, without UPower, or on other platforms it reports what the standard gives for mains power (charging, level 1).
 - **Screen wake lock** (`navigator.wakeLock.request('screen')`, Linux only): holds logind's idle inhibitor (which acdes's power policy honours) and the session's `org.freedesktop.ScreenSaver` inhibition (which GNOME and KDE honour). A hidden page cannot take one, and every lock is released with a `release` event when the page becomes hidden. Elsewhere `navigator.wakeLock` does not exist.
 - **Idle detection** (`IdleDetector`, Linux only): reports the user as idle once the session has been idle for the threshold (at least one minute) and the screen as locked when the session is locked, following logind. The desktop decides when the session counts as idle, so the detector cannot see idleness sooner than the desktop reports it. It needs the `idleDetection` capability, and `IdleDetector.requestPermission()` asks the user.
 

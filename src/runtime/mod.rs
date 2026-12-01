@@ -21,7 +21,7 @@ mod http;
 #[cfg(target_os = "linux")]
 mod idle;
 mod js;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod machine;
 #[cfg(target_os = "linux")]
 mod network;
@@ -64,8 +64,10 @@ pub use fs::{Dropped, EntryKind, Files, Finder, FsCall, FsError, FsReply, LentFi
 pub use greetd::{GreetUser, Greetd};
 #[cfg(target_os = "linux")]
 pub use idle::Idle;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use machine::{Battery, ProcCall, Processes};
 #[cfg(target_os = "linux")]
-pub use machine::{Battery, ProcCall, Processes, SysCall, system_call};
+pub use machine::{SysCall, system_call};
 #[cfg(target_os = "linux")]
 pub use network::{NetCall, Networks};
 #[cfg(target_os = "linux")]
