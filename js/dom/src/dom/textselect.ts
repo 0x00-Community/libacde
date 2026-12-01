@@ -1,13 +1,14 @@
 import { Event, fire } from '../core/event'
 import { NodeType } from '../native'
 import type { Element } from './element'
+import { EDITING_HOST } from './focus'
 import type { Modifiers } from './input'
 import { computedStyleOf } from './layout'
 import type { Node } from './node'
 import { getSelection, Range } from './range'
 import { dom, ID, inner, wrap } from './realm'
 
-const NOT_SELECTING = 'input, textarea, select, button, option, label, [contenteditable]:not([contenteditable="false" i]), a[href], img, [draggable="true" i]'
+const NOT_SELECTING = 'input, textarea, select, button, option, label, a[href], img, [draggable="true" i]'
 const INLINE = new Set(['inline', 'inline-block', 'inline-flex', 'inline-grid', 'contents', 'ruby', 'ruby-text', 'none'])
 
 type Granularity = 'character' | 'word' | 'paragraph'
@@ -23,6 +24,12 @@ function caretAt(x: number, y: number): Point | null {
   const at = dom.caretFromPoint(x, y)
   const node = at ? wrap<Node>(at.node) : null
   return node ? { node, offset: at!.offset } : null
+}
+
+function inEditingHost(target: Element, point: Point | null): Point | null {
+  const host = wrap<Element>(dom.closest(target[ID], EDITING_HOST))
+  if (!host || (point && inner(host, 'contains').call(host, point.node))) return point
+  return { node: host, offset: 0 }
 }
 
 function selectable(element: Element): boolean {
@@ -88,7 +95,7 @@ export class PointerSelection {
   down(target: Element, x: number, y: number, count: number, modifiers: Modifiers): void {
     this.#dragging = false
     if (inner(target, 'closest').call(target, NOT_SELECTING) || !selectable(target)) return
-    const point = caretAt(x, y)
+    const point = inEditingHost(target, caretAt(x, y))
     const selection = getSelection()
     if (!point) {
       selection.removeAllRanges()
