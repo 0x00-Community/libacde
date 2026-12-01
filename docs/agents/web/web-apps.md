@@ -321,8 +321,10 @@
       没标色彩时照 Chrome 当 BT.709: 有解析器 (`h264parse` / `h265parse`, gst-plugins-bad) 时在它的 src pad 上改 caps 事件, 只补没标的项
       (VUI 标了 BT.601 的照用); 没有解析器时只能把 `appsrc` 的 caps 标成 bt709 (那样标了别的色彩的流也按 BT.709 换, 是缺口). VP9 关键帧头里
       带色彩空间, `vp9dec` 不看它, 所以每个关键帧解析帧头, 变了就改 `appsrc` 的 caps (`colorimetry`). 编码也在 Rust 里转 (`yuv::i420`, 2x2 平均
-      色度, 有限范围; 经 `videoconvert` 时 30,160,90 回来是 28,160,87): VP8 按 BT.601 (VP8 不能标色彩, 解码器都按 BT.601), VP9 / H.264 按
-      BT.709 并标在码流里; 四种纯色编码再解回来差 2 级以内. 还没对齐: JS 给 VP8 的 `decoderConfig.colorSpace` 仍是固定的 bt709.
+      色度, 有限范围; 经 `videoconvert` 时 30,160,90 回来是 28,160,87), 三种编码器都按 BT.709 (Chrome 的 VP8 / VP9 / H.264 编码器都是 BT.709,
+      `decoderConfig.colorSpace` 也报 bt709); 四种纯色编码再解回来差 2 级以内. VP8 码流标不了色彩, Chrome 解没标的 VP8 也当 BT.709 (不给
+      `colorSpace` 解它自己编的块, 颜色照样对), 所以 VP8 解码同样标 bt709; `tests/fixtures/media/chrome-flat.vp8.json` 是 Chrome 编的四种纯色,
+      解回来和 Chrome 差 2 级以内.
     - 解码器的 `max-errors` 设 0 (坏数据当场报错, 和 Chrome 一样); `optimizeForLatency` (`Config::VideoDecoder::realtime`) 时 `avdec_*` 只用
       切片线程 (帧线程会扣住线程数那么多帧, 实时解码就晚了), 不给时照 libav 默认 (Chrome 也是这样分的).
     - `vp8enc` / `vp9enc`: realtime deadline、`lag-in-frames` 0、关键帧只在第一帧和页面要的时候 (`keyframe-mode=disabled`, 页面要时在

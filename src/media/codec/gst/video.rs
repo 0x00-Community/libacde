@@ -133,11 +133,10 @@ pub(super) fn decoder(codec: Codec, config: &Config, waker: Waker) -> Result<Box
     }
     let parser = parser(codec);
     let mut caps = caps;
-    if matches!(codec, Codec::H264 | Codec::Hevc) {
-        match &parser {
-            Some(parser) => untagged_as_bt709(parser),
-            None => caps.make_mut().set("colorimetry", "bt709"),
-        }
+    match (codec, &parser) {
+        (Codec::H264 | Codec::Hevc, Some(parser)) => untagged_as_bt709(parser),
+        (Codec::H264 | Codec::Hevc | Codec::Vp8, _) => caps.make_mut().set("colorimetry", "bt709"),
+        _ => {}
     }
     let mut middle: Vec<gst::Element> = parser.into_iter().collect();
     middle.extend([decode, convert()?]);
@@ -353,8 +352,7 @@ pub(super) fn encoder(codec: Codec, config: &Config, waker: Waker) -> Result<Box
     let name = config.codec().to_owned();
     let setup = setup(codec, config).ok_or_else(|| format!("{name}: no GStreamer encoder"))?;
     let framerate = setup.framerate.filter(|f| f.is_finite() && *f > 0.0).and_then(gst::Fraction::approximate_f64).unwrap_or(gst::Fraction::new(0, 1));
-    let colorimetry: gstreamer_video::VideoColorimetry =
-        (if codec == Codec::Vp8 { "bt601" } else { "bt709" }).parse().map_err(|_| format!("{name}: no colorimetry"))?;
+    let colorimetry: gstreamer_video::VideoColorimetry = "bt709".parse().map_err(|_| format!("{name}: no colorimetry"))?;
     let info = gstreamer_video::VideoInfo::builder(gstreamer_video::VideoFormat::I420, setup.width, setup.height)
         .fps(framerate)
         .colorimetry(&colorimetry)

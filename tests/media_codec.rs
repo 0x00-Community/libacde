@@ -1082,3 +1082,20 @@ fn a_flat_colour_comes_back_from_every_video_encoder() {
         }
     }
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn chrome_vp8_decodes_in_chromes_colours() {
+    let p = packets("chrome-flat.vp8.json");
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: None, realtime: false };
+    if !supported(&config) {
+        eprintln!("vp8: no decoder on this system; skipped");
+        return;
+    }
+    let pictures = decode(config, &p.chunks).expect("decoded");
+    let chrome = [[200, 60, 30], [30, 160, 89], [40, 70, 220], [235, 235, 235]];
+    assert_eq!(pictures.len(), chrome.len());
+    for (picture, colour) in pictures.iter().zip(chrome) {
+        assert!(near(mean(&picture.rgba), colour, 2), "untagged VP8 is BT.709 in Chrome: {:?} vs {colour:?}", mean(&picture.rgba));
+    }
+}
