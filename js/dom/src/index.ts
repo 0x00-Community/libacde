@@ -80,7 +80,7 @@ import { CDATASection, CharacterData, Comment, DocumentFragment, DocumentType, H
 import {
   deliverObservations, deliverResizes, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, watching,
 } from './dom/observers'
-import { loadPage } from './dom/page'
+import { loadedHooks, loadPage } from './dom/page'
 import { handedOver, outgoingOf, pickedOf, type Mode, type OutgoingFile } from './dom/picker'
 import { AbstractRange, CaretPosition, getSelection, Range, Selection, StaticRange } from './dom/range'
 import { bindDom, changed, documentId, dom, existing, idOf, moved, rootElementId, version, wrap, wrapperStats, inner } from './dom/realm'
@@ -301,6 +301,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   let resizedVersion = -1
   let dragRegions = (_rects: Float64Array): void => {}
   onCssEventsWanted(() => frames.request())
+  loadedHooks.push(() => frames.request())
   host.setModuleSource?.(moduleSource)
   inner(document, 'addEventListener').call(document, 'pointerdown', (event: Event) => lightDismiss(event.target as never), true)
   inner(document, 'addEventListener').call(document, 'keydown', (event: Event & { readonly key?: string }) => {

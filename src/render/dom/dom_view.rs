@@ -362,11 +362,10 @@ impl Dom {
         self.read(|e| Ok(e.take_loaded())).unwrap_or_default()
     }
 
-    /// The page listens for CSS animation and transition events: from now on the engine keeps them
-    /// for `take_animation_events`
+    /// The page listens for CSS animation and transition events: from now on new ones wake it and are
+    /// no longer dropped when the engine keeps too many
     pub fn want_animation_events(&self) -> Result<()> {
         self.read(|e| {
-            e.doc.want_animation_events();
             e.animation_events_wanted = true;
             Ok(())
         })
@@ -385,10 +384,17 @@ impl Dom {
 
     pub fn take_frame(&self, animation_events: bool) -> FrameTake {
         self.read(|e| {
+            e.page_framed = true;
             Ok(FrameTake {
                 scrolled: e.take_scrolled(),
                 loaded: e.take_loaded(),
-                animation: animation_events.then(|| e.take_animation_events()),
+                animation: match animation_events {
+                    true => Some(e.take_animation_events()),
+                    false => {
+                        e.drop_animation_events();
+                        None
+                    }
+                },
                 regions: e.take_drag_regions(),
             })
         })
