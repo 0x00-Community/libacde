@@ -254,6 +254,7 @@ class Launcher {
       scale: this.args.scale,
       languages: SessionLanguage.of(process.env, sys().languages()),
       navigator: hostNavigator(process.platform),
+      host: { platform: process.platform, mode: this.#seat ? 'desktop' : this.manager ? 'session' : 'standalone' },
       ...this.#look,
     }
   }

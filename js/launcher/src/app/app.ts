@@ -1,6 +1,6 @@
 import { API_LEVEL, Manifest, type AppManifest, type PackageManifest } from '@acde/api/manifest'
 import type { DesktopManifest, WallTone } from '@acde/api'
-import type { WebInit, WebTier } from '../../../page/src/contract'
+import type { PageHost, WebInit, WebTier } from '../../../page/src/contract'
 import type { Languages } from '../../../page/src/language'
 import { PageSource } from '../../../page/src/page'
 import { isAbsolute, join, resolve } from '../../../page/src/sys/path'
@@ -34,6 +34,7 @@ export interface Place {
   readonly scale: number
   readonly languages: Languages
   readonly navigator: HostNavigator
+  readonly host: PageHost
   readonly dark: boolean
   readonly accent: string | null
   readonly wallTone: WallTone
@@ -147,6 +148,7 @@ function common(token: bigint | string, window: number, place: Place, services: 
     titlebar: place.titlebar,
     languages: place.languages,
     navigator: place.navigator,
+    host: place.host,
     services,
   }
 }

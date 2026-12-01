@@ -2,17 +2,17 @@ import type {
   AppMenu, BackdropEffect, CurrentMaterial, MaterialName, MaterialOptions, NativeWindow, WindowApp, WindowEdge, WindowEventName, WindowMaterial, WindowMode,
   WallTone, WindowOutput, WindowRect, WindowState,
 } from '@acde/api'
-import type { ServiceShape, WebInit, WireMenu } from './contract'
+import type { AppOrigin, ServiceShape, WebInit, WireMenu } from './contract'
 import { Level, Log } from './log'
 import { WINDOWS_EVENT_NAMES, windowsEventName, type NativeSurface, type WindowEvent } from './native'
 import { Notices } from './notices'
 import { Rpc } from './rpc'
-import { CapabilityCheck } from './broker/access/capabilities'
+import { CapabilityCheck, type CapabilitySnapshot } from './broker/access/capabilities'
 import { Permits } from './broker/access/approval/permits'
 import type { Approval } from './broker/access/approval/permissions'
 import type { HandOver } from './pagecalls'
 import { cornerShape } from './frametheme.ts'
-import type { CapabilityStatus } from '@acde/api/manifest'
+import { CAPABILITY_MODULES, type CapabilityStatus } from '@acde/api/manifest'
 
 export class WindowList {
   static readonly EVENTS = WINDOWS_EVENT_NAMES
@@ -430,12 +430,15 @@ export class RemoteBridge {
   readonly permits: Permits
   readonly #rpc: Rpc
   #capabilities: { update(status: CapabilityStatus): void } | null = null
+  #recheck: ((capability: string) => CapabilityStatus) | null = null
+  readonly #init: WebInit
   #host: ModuleHost | null = null
   readonly #waiting = new Set<string>()
   handOver: HandOver | null = null
 
   constructor(rpc: Rpc, init: WebInit, self: WindowSelf | null, windows: WindowList, permits = new Permits(init.tier?.approvals, init.app?.label ?? init.kind)) {
     this.#rpc = rpc
+    this.#init = init
     this.permits = permits
     this.#notices = windows.notices
     for (const theme of RemoteBridge.THEMES) {
@@ -507,11 +510,7 @@ export class RemoteBridge {
       }
       if (self) this.value['window'] = this.#window(self, windows)
     }
-    if (init.tier?.capabilities) {
-      const live = CapabilityCheck.module(init.tier.capabilities, (name) => rpc.call('capabilities', 'request', [name]) as Promise<CapabilityStatus>)
-      this.value['capabilities'] = live.module
-      this.#capabilities = live
-    }
+    if (init.tier?.capabilities) this.#capabilitiesOf(init.tier.capabilities)
     this.#refused = init.tier?.refused ?? {}
   }
 
@@ -540,15 +539,38 @@ export class RemoteBridge {
     return value
   }
 
+  #capabilitiesOf(snapshot: CapabilitySnapshot): void {
+    const live = CapabilityCheck.module(snapshot, (name) => this.#rpc.call('capabilities', 'request', [name]) as Promise<CapabilityStatus>)
+    this.value['capabilities'] = live.module
+    this.#capabilities = live
+  }
+
+  #ownCapabilities(): void {
+    const { app = null, host, tier } = this.#init
+    const origin: AppOrigin = { level: tier.level, system: tier.system === true }
+    const modules: ReadonlySet<string> = new Set(CAPABILITY_MODULES)
+    const check = new CapabilityCheck({
+      platform: host.platform,
+      mode: () => host.mode,
+      running: (service) => this.#services.has(service),
+      present: (capability) => !modules.has(capability) || capability in this.value,
+      approval: (_app, _origin, capability) => this.permits.approval(capability),
+    })
+    this.#recheck = (capability) => check.status(capability, app, origin)
+    this.#capabilitiesOf(check.snapshot(app, origin))
+  }
+
   define(host: ModuleHost): void {
     this.#host = host
+    if (!this.value['capabilities']) this.#ownCapabilities()
     for (const name of Object.keys(this.value)) this.#define(name)
     for (const [url, reason] of Object.entries(this.#refused)) if (!(url.slice('acde:'.length) in this.value)) host.refuseModule?.(url, reason)
   }
 
   permit(capability: string, approval: Approval, status: CapabilityStatus | null): void {
     this.permits.set(capability, approval)
-    if (status) this.#capabilities?.update(status)
+    const known = status ?? this.#recheck?.(capability)
+    if (known) this.#capabilities?.update(known)
     for (const name of [...this.#waiting]) this.#define(name)
   }
 
