@@ -259,8 +259,23 @@ fn filters(given: Option<serde_json::Value>) -> Vec<FileFilter> {
     given.into_iter().map(|Filter { name, globs, mimes }| FileFilter { name, globs, mimes }).collect()
 }
 
-fn opened(paths: Vec<String>, writable: bool) -> Result<Vec<LentFile>, String> {
-    paths.iter().map(|path| LentFile::open(path, writable).map_err(|error| format!("{path}: {error}"))).collect()
+fn opened(paths: Vec<String>, open: fn(&str) -> std::io::Result<LentFile>) -> Result<Vec<LentFile>, String> {
+    paths.iter().map(|path| open(path).map_err(|error| format!("{path}: {error}"))).collect()
+}
+
+const LENT_FILE: &str = "lent-file:";
+
+fn start_folder(owner: &str, given: Option<String>) -> Option<String> {
+    let given = given.filter(|given| !given.is_empty())?;
+    let folder = match given.strip_prefix(LENT_FILE) {
+        Some(name) => crate::host::web::lent_file(owner, name)?.folder(),
+        None => crate::host::web::place_dir(&given),
+    };
+    folder.filter(|folder| std::path::Path::new(folder).is_dir())
+}
+
+fn permitted(answer: Result<bool, String>) -> Result<Value, Error> {
+    answer.map(Value::from).map_err(|message| Error::new(ErrorKind::Error, message))
 }
 
 fn lend_files(chosen: ChosenFiles) -> Result<Value, Error> {
@@ -348,11 +363,11 @@ crate::host::binding::natives! { pub(crate) PICK:
         let platform = crate::host::sys::platform()?;
         match kind.as_str() {
             "open" | "folder" => {
-                let request = OpenRequest { title, multiple, directory: kind == "folder", filters };
+                let request = OpenRequest { title, multiple, directory: kind == "folder", filters, start_in: None };
                 picked(move || platform.open_files(request), chosen_paths)
             }
             "save" => {
-                let request = SaveRequest { title, name, filters };
+                let request = SaveRequest { title, name, filters, start_in: None };
                 picked(move || platform.save_file(request).map(|path| path.map(|path| vec![path])), chosen_paths)
             }
             other => Err(Error::new(ErrorKind::Type, format!("pickPaths: kind is open, save or folder, not {other:?}"))),
@@ -376,26 +391,51 @@ crate::host::binding::natives! { pub(crate) PICK:
     "pickFiles" => fn pick_files(args) {
         let (owner, title) = (args.text(0).unwrap_or_default(), args.text(1).unwrap_or_default());
         let (multiple, filters) = (args.flag(2).unwrap_or(false), filters(args.given_json(3)));
-        let request = OpenRequest { title, multiple, directory: false, filters };
+        let start_in = start_folder(&owner, args.text(4));
+        let request = OpenRequest { title, multiple, directory: false, filters, start_in };
         let platform = crate::host::sys::platform()?;
         picked(
             move || -> ChosenFiles {
                 let Some(paths) = platform.open_files(request)? else { return Ok(None) };
-                Ok(Some(Files { owner, files: opened(paths, false)?, save: false }))
+                Ok(Some(Files { owner, files: opened(paths, LentFile::open_asking)?, save: false }))
             },
             lend_files,
         )
     }
     "pickSave" => fn pick_save(args) {
         let (owner, title, name) = (args.text(0).unwrap_or_default(), args.text(1).unwrap_or_default(), args.text(2).unwrap_or_default());
-        let request = SaveRequest { title, name, filters: filters(args.given_json(3)) };
+        let start_in = start_folder(&owner, args.text(4));
+        let request = SaveRequest { title, name, filters: filters(args.given_json(3)), start_in };
         let platform = crate::host::sys::platform()?;
         picked(
             move || -> ChosenFiles {
                 let Some(path) = platform.save_file(request)? else { return Ok(None) };
-                Ok(Some(Files { owner, files: opened(vec![path], true)?, save: true }))
+                Ok(Some(Files { owner, files: opened(vec![path], |path| LentFile::open(path, true))?, save: true }))
             },
             lend_files,
+        )
+    }
+    "permitWrite" => fn permit_write(args) {
+        let (owner, name) = (args.text(0).unwrap_or_default(), args.text(1).unwrap_or_default());
+        let (title, detail) = (args.text(2).unwrap_or_default(), args.text(3).unwrap_or_default());
+        let buttons: Vec<String> = args.given_json(4).and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
+        let buttons = if buttons.len() == 2 { buttons } else { vec!["Allow".to_owned(), "Don't Allow".to_owned()] };
+        let Some(file) = crate::host::web::lent_file(&owner, &name) else {
+            return Err(Error::new(ErrorKind::Error, format!("{name} is not a file lent to {owner}")));
+        };
+        if file.may_write() || !file.asks() {
+            return Ok(file.may_write().into());
+        }
+        let platform = crate::host::sys::platform()?;
+        picked(
+            move || -> Result<bool, String> {
+                let request = MessageBoxRequest { kind: "question".to_owned(), message: title, detail, buttons, default_id: 1, cancel_id: 1, ..Default::default() };
+                let answer = platform.message_box(request)?.map(|answer| answer.response);
+                let granted = answer == Some(0) && file.grant();
+                log::info!("{owner}: writing {} is {} ({answer:?})", file.label, if granted { "allowed" } else { "not allowed" });
+                Ok(granted)
+            },
+            permitted,
         )
     }
 }

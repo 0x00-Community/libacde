@@ -205,6 +205,15 @@ export class PageCalls implements HandOver {
         const file = (await this.#ask('save', options)) as LentFile | null
         return file && typeof file.name === 'string' ? lent(file) : null
       },
+      permit: async (file) => {
+        if (!this.#files.has(file.path)) return false
+        try {
+          return (await this.#rpc.call('page', 'permit', [{ name: file.path.slice(LENT_FILE.length), file: file.name }])) === true
+        } catch (error) {
+          this.#log(`write permission for ${file.name}: ${(error as Error).message}`)
+          return false
+        }
+      },
       directory: async ({ mode }) => {
         if (!picker) return null
         try {

@@ -50,13 +50,17 @@ describe('the single-app launcher answers its window and page calls', () => {
       label: 'Reader',
       title: () => 'a.epub',
       language: () => 'en',
-      openFiles: async (title, multiple, filters) => {
-        seen.push({ title, multiple, filters })
+      openFiles: async (title, multiple, filters, startIn) => {
+        seen.push({ title, multiple, filters, startIn })
         return [book]
       },
-      saveFile: async (title, name, filters) => {
-        seen.push({ title, name, filters })
+      saveFile: async (title, name, filters, startIn) => {
+        seen.push({ title, name, filters, startIn })
         return out
+      },
+      permit: async (title, message, name, buttons) => {
+        seen.push({ title, message, name, buttons })
+        return true
       },
       folder: async (title, writable) => {
         seen.push({ title, writable })
@@ -70,17 +74,24 @@ describe('the single-app launcher answers its window and page calls', () => {
       dropped: async () => null,
     })
     assert.deepEqual(await pages.call('open', [{ multiple: true, filters: [{ name: 'Books', globs: ['*.epub'] }] }]), [book])
-    assert.deepEqual(await pages.call('save', [{ name: 'notes.md' }]), out)
+    assert.deepEqual(await pages.call('save', [{ name: 'notes.md', startIn: 'lent-file:file' }]), out)
     assert.deepEqual(await pages.call('folder', [{ title: 'Reader: Pick', writable: true }]), { name: 'work', label: 'Notes' })
     assert.deepEqual(await pages.call('choose', [{ kind: 'save', name: 'x.md' }]), { paths: ['/Users/me/a.epub'] })
     assert.deepEqual(await pages.call('choose', [{ kind: 'folder', title: 'Pick a project', multiple: true }]), { paths: ['/Users/me/a.epub'] })
     await assert.rejects(pages.call('choose', [{ kind: 'drive' }]), /kind is open, save or folder/)
+    assert.equal(await pages.call('permit', [{ name: 'file', file: 'a.epub' }]), true)
     assert.deepEqual(seen, [
-      { title: 'a.epub: Open', multiple: true, filters: [{ name: 'Books', globs: ['*.epub'], mimes: [] }] },
-      { title: 'a.epub: Save', name: 'notes.md', filters: [] },
+      { title: 'a.epub: Open', multiple: true, filters: [{ name: 'Books', globs: ['*.epub'], mimes: [] }], startIn: '' },
+      { title: 'a.epub: Save', name: 'notes.md', filters: [], startIn: 'lent-file:file' },
       { title: 'Reader: Pick', writable: true },
       { kind: 'save', title: 'a.epub: Save', multiple: false, filters: [], name: 'x.md' },
       { kind: 'folder', title: 'Pick a project', multiple: true, filters: [], name: '' },
+      {
+        title: 'Let Reader save changes to “a.epub”?',
+        message: 'Reader opened “a.epub” to read it. If you allow, it can replace the file with its changes until it closes.',
+        name: 'file',
+        buttons: ['Allow', 'Don’t Allow'],
+      },
     ])
   })
 })

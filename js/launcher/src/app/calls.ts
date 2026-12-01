@@ -25,8 +25,8 @@ export type Route =
   | 'unsupported'
 
 const ACKNOWLEDGED = new Set(['window.ready', 'page.shown'])
-const PAGE = new Set(['open', 'save', 'folder', 'choose', 'unlend', 'dropped', 'notify'])
-const PICKERS = new Set(['open', 'save', 'folder', 'choose', 'unlend', 'dropped'])
+const PAGE = new Set(['open', 'save', 'permit', 'folder', 'choose', 'unlend', 'dropped', 'notify'])
+const PICKERS = new Set(['open', 'save', 'permit', 'folder', 'choose', 'unlend', 'dropped'])
 const LOCAL: Readonly<Record<string, Route>> = {
   'window.close': 'close',
   'window.requestClose': 'requestClose',

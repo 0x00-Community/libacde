@@ -99,17 +99,17 @@ impl FileChooser {
     }
 
     fn folder(&self, title: &str) -> zbus::Result<Option<String>> {
-        Ok(self.ask_open(title, false, true, &[])?.and_then(|paths| paths.into_iter().next()))
+        Ok(self.ask_open(title, false, true, &[], None)?.and_then(|paths| paths.into_iter().next()))
     }
 
-    fn ask_open(&self, title: &str, multiple: bool, directory: bool, filters: &[Filter]) -> zbus::Result<Option<Vec<String>>> {
-        let map = options([("multiple", Variant::from(multiple)), ("directory", Variant::from(directory))], filters);
+    fn ask_open(&self, title: &str, multiple: bool, directory: bool, filters: &[Filter], start: Option<&str>) -> zbus::Result<Option<Vec<String>>> {
+        let map = options([("multiple", Variant::from(multiple)), ("directory", Variant::from(directory))].into_iter().chain(current_folder(start)), filters);
         self.request("OpenFile", title, map)
     }
 
-    fn ask_save(&self, title: &str, name: &str, filters: &[Filter]) -> zbus::Result<Option<String>> {
+    fn ask_save(&self, title: &str, name: &str, filters: &[Filter], start: Option<&str>) -> zbus::Result<Option<String>> {
         let name = (!name.is_empty()).then(|| ("current_name", Variant::from(name)));
-        Ok(self.request("SaveFile", title, options(name, filters))?.and_then(|paths| paths.into_iter().next()))
+        Ok(self.request("SaveFile", title, options(name.into_iter().chain(current_folder(start)), filters))?.and_then(|paths| paths.into_iter().next()))
     }
 
     fn session() -> std::result::Result<Self, String> {
@@ -127,11 +127,32 @@ pub fn choose_folder(title: &str) -> std::result::Result<Option<String>, String>
 }
 
 pub fn open_files(title: &str, multiple: bool, directory: bool, filters: &[Filter]) -> std::result::Result<Option<Vec<String>>, String> {
-    asked(FileChooser::session()?.ask_open(title, multiple, directory, filters))
+    open_files_in(title, multiple, directory, filters, None)
+}
+
+pub fn open_files_in(
+    title: &str,
+    multiple: bool,
+    directory: bool,
+    filters: &[Filter],
+    start: Option<&str>,
+) -> std::result::Result<Option<Vec<String>>, String> {
+    asked(FileChooser::session()?.ask_open(title, multiple, directory, filters, start))
 }
 
 pub fn save_file(title: &str, name: &str, filters: &[Filter]) -> std::result::Result<Option<String>, String> {
-    asked(FileChooser::session()?.ask_save(title, name, filters))
+    save_file_in(title, name, filters, None)
+}
+
+pub fn save_file_in(title: &str, name: &str, filters: &[Filter], start: Option<&str>) -> std::result::Result<Option<String>, String> {
+    asked(FileChooser::session()?.ask_save(title, name, filters, start))
+}
+
+fn current_folder<'a>(start: Option<&str>) -> Option<(&'static str, Variant<'a>)> {
+    let folder = start.filter(|folder| !folder.is_empty() && !folder.contains('\0'))?;
+    let mut bytes = folder.as_bytes().to_vec();
+    bytes.push(0);
+    Some(("current_folder", Variant::from(bytes)))
 }
 
 fn dark_scheme(value: &Variant<'_>) -> bool {

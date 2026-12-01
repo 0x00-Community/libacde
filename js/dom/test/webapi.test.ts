@@ -568,6 +568,44 @@ test('handles handed over for writing (open requests, pickers): createWritable w
   assert.equal(web.internals.handles.picked({ name: 'doc.txt', path: '/etc/passwd' }), null)
 })
 
+test('an opened file asks for write access with a user gesture; the save picker starts in a handle\'s folder', async () => {
+  using web = await page()
+  const files = new Map<string, Node>([['lent-file:file', new TextEncoder().encode('old')]])
+  const c = chooser({ save: 'lent-file:file-2' }, files)
+  const permits: string[] = []
+  let allow = false
+  web.internals.env.files = {
+    ...c.files,
+    open: async (options: unknown) => (c.asked.push(options), [{ name: 'poster.psd', path: 'lent-file:file', writable: false }]),
+    permit: async (file: { name: string }) => (permits.push(file.name), allow),
+  }
+  web.run(`globalThis.out = []; globalThis.step = async (what, run) => { try { out.push(what + ' ' + await run()) } catch (e) { out.push(what + ' ' + e.name) } }
+    globalThis.ready = showOpenFilePicker({ startIn: 'documents' }).then(([h]) => (globalThis.opened = h))`)
+  await web.wait(5)
+  web.run(`step('query', () => opened.queryPermission({ mode: 'readwrite' })).then(() => step('no gesture', () => opened.requestPermission({ mode: 'readwrite' })))`)
+  await web.wait(5)
+  web.internals.input.key('keydown', 's', 'KeyS')
+  web.run(`step('denied', () => opened.requestPermission({ mode: 'readwrite' }))`)
+  await web.wait(5)
+  allow = true
+  web.internals.input.key('keydown', 's', 'KeyS')
+  web.run(`(async () => {
+    await step('allowed', () => opened.requestPermission({ mode: 'readwrite' }))
+    await step('query again', () => opened.queryPermission({ mode: 'readwrite' }))
+    const w = await opened.createWritable(); await w.write('new'); await w.close()
+    await step('save', async () => (await showSaveFilePicker({ suggestedName: 'copy.psd', startIn: opened })).name)
+    await step('bad start', () => showSaveFilePicker({ startIn: 'home' }))
+  })()`)
+  await web.wait(10)
+  assert.deepEqual(web.json('out'), ['query prompt', 'no gesture SecurityError', 'denied denied', 'allowed granted', 'query again granted', 'save lent-file:file-2', 'bad start TypeError'])
+  assert.deepEqual(permits, ['poster.psd', 'poster.psd'])
+  assert.equal(new TextDecoder().decode(files.get('lent-file:file') as Uint8Array), 'new')
+  assert.deepEqual(JSON.parse(JSON.stringify(c.asked)), [
+    { multiple: false, directory: false, filters: [], startIn: 'documents' },
+    { name: 'copy.psd', filters: [], startIn: 'lent-file:file' },
+  ])
+})
+
 function rangedFiles(files: Map<string, Node>, calls: string[]) {
   const versions = new Map<string, number>()
   const open = new Map<string, { path: string; bytes: Uint8Array }>()

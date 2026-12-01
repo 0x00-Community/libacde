@@ -110,7 +110,7 @@ impl Shared {
         let mut lent = self.files.lock().unwrap_or_else(|e| e.into_inner());
         let files = lent.entry(owner.to_owned()).or_default();
         let file = match file.name.is_empty() {
-            true => LentFile { name: fresh_name("file", |name| files.iter().any(|file| file.name == name)), ..file },
+            true => file.named(fresh_name("file", |name| files.iter().any(|file| file.name == name))),
             false => file,
         }
         .checked()?;
@@ -428,6 +428,14 @@ impl Workspace {
 
     pub(crate) fn lent_file(&self, name: &str) -> Option<LentFile> {
         self.shared.lent_file(self.owner.as_deref()?, name)
+    }
+
+    pub(crate) fn lent_file_of(&self, owner: &str, name: &str) -> Option<LentFile> {
+        self.shared.lent_file(owner, name)
+    }
+
+    pub(crate) fn place_dir(&self, name: &str) -> Option<String> {
+        self.shared.fs.place_dir(name)
     }
 
     pub(crate) fn owner(&self) -> Option<&str> {

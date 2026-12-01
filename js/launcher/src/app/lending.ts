@@ -76,23 +76,29 @@ export class Lending {
     return name === undefined ? null : { name, label: lent.label || name }
   }
 
-  async openFiles(title: string, multiple: boolean, filters: readonly FileFilter[]): Promise<readonly LentFile[] | null> {
+  async openFiles(title: string, multiple: boolean, filters: readonly FileFilter[], startIn = ''): Promise<readonly LentFile[] | null> {
     const app = this.#host.app()
     const manager = this.#manager
     if (!app) return null
-    if (!manager) return (await sys().pickFiles?.(app, title, multiple, filters))?.files ?? null
+    if (!manager) return (await sys().pickFiles?.(app, title, multiple, filters, startIn))?.files ?? null
     const picked = (await manager.call('fs', 'pick', [{ kind: 'open', title, multiple, filters }])) as ({ files?: unknown } & Answer) | null
     const files = this.#files(picked?.files, picked?.fds)
     return files.length ? files : null
   }
 
-  async saveFile(title: string, name: string, filters: readonly FileFilter[]): Promise<LentFile | null> {
+  async saveFile(title: string, name: string, filters: readonly FileFilter[], startIn = ''): Promise<LentFile | null> {
     const app = this.#host.app()
     const manager = this.#manager
     if (!app) return null
-    if (!manager) return (await sys().pickSave?.(app, title, name, filters)) ?? null
+    if (!manager) return (await sys().pickSave?.(app, title, name, filters, startIn)) ?? null
     const lent = (await manager.call('fs', 'pick', [{ kind: 'save', title, name, filters }])) as (Lent & Answer) | null
     return lent ? (this.#files([lent], lent.fds)[0] ?? null) : null
+  }
+
+  async permit(title: string, message: string, name: string, buttons: readonly string[] = []): Promise<boolean> {
+    const app = this.#host.app()
+    if (!app || !name || this.#manager) return false
+    return (await sys().permitWrite?.(app, name, title, message, buttons)) === true
   }
 
   async dropped(uris: string): Promise<readonly LentEntry[] | null> {
