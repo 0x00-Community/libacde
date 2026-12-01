@@ -181,3 +181,25 @@ fn a_file_that_is_not_media_is_an_error() {
     _ = std::fs::remove_file(&path);
     assert!(opened.is_err());
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn players_dropped_while_they_decode_stop_cleanly() {
+    let workers: Vec<_> = (0..2)
+        .map(|worker| {
+            std::thread::spawn(move || {
+                for round in 0..15 {
+                    let player = if (worker + round) % 2 == 0 { Player::open(fixture("clip.mp4")) } else { Player::open(file("clip.mp4")) }.unwrap();
+                    match round % 3 {
+                        0 => {}
+                        1 => _ = player.first_frame(Duration::from_secs(5)),
+                        _ => player.seek(0.5),
+                    }
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().unwrap();
+    }
+}
