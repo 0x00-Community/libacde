@@ -185,3 +185,56 @@
   - `timezones()`: NSTimeZone 的 `knownTimeZoneNames`, 排好序.
   - `user()`: `name` / `fullName` 是 `getpwuid_r` 的 `pw_name` / `pw_gecos` (gecos 空时用 `name`). `avatar` 来自 OpenDirectory 的用户记录: `Picture` 指向的文件是 JPEG / PNG 时用它;
     否则 (系统自带头像是 HEIC, 渲染器不解码) 把 `JPEGPhoto` 写到 `$XDG_CACHE_HOME` (缺省 `~/.cache`) 的 `acde/user/avatar.jpg`, 内容没变不重写; 都没有时是 null.
+- **`acde:network`** (运行时 `src/runtime/network/`: `mod.rs` 是 hub, 缓存后端、把状态分给 `on('changed')` 的订阅者, `requestLocation` / `openSettings` 不经后端直接分派;
+  Linux `linux.rs` (NetworkManager), macOS `macos.rs` + `location.rs`). 两个平台同一组方法和形状, 方法失败的 `reason`:
+  `password_required` (要密码, 页面问了密码再 `connect(ssid, password)`)、`not_in_range`、`no_wifi`、`no_device` (没有这块网卡)、`network_failed` (系统接口报错, 原文在消息里)、
+  `network_unavailable` (Linux: NetworkManager 不在)、`wifi_off` (macOS: Wi-Fi 关着时 `connect` / `activate`)、`location_required` (macOS, 见下).
+  `location_required` 由页面胶水 (`js/page/src/sysmodules.ts` 的 `REASONS`) 归为 `forbidden` / 403, 别的照「统一错误」归类 (多是 `failed`, `reason` 留原代码);
+  `unsupported` 直接是 `code`.
+  - SDK 里平台相关的成员: `NetworkDevice.switchable` (只在为 false 时出现: 这块网卡 `activate` / `disconnect` 做不了, macOS 的有线网卡), `WifiNetwork.band` 多了 `'6GHz'`
+    (macOS 按 `CWChannel.channelBand`; Linux 照旧只按频率分 2.4 / 5 GHz), `requestLocation()` (`NetworkLocation`: `'granted'` / `'denied'` / `'undetermined'`),
+    `openSettings(pane)` (`NetworkSettingsPane`: `'network'` / `'wifi'` / `'location'`). Linux 上 `requestLocation()` 总是回 `'granted'` (Wi-Fi 名字不要权限),
+    `openSettings` 是 `unsupported`.
+- **`acde:network` 在 macOS** (`network/macos.rs`): 状态、变化通知、开关 Wi-Fi 不要任何权限; Wi-Fi 名字 (当前网络的 `ssid`、`networks()` 列表、`connect`、Wi-Fi 的 `activate`)
+  要用户给这个程序「定位」权限 (macOS 把 SSID 算作位置信息, 没授权时 CoreWLAN 的 `ssid` 和扫描结果里的名字都是 nil). 不提权, 不调 `sudo` / `networksetup`.
+  - `state()`: 网卡是当前网络位置 (`SCNetworkSetCopyCurrent`) 里接口类型为 Ethernet / IEEE80211 的服务, 按服务顺序, 只列此刻存在的 (`getifaddrs` 有它的 `AF_LINK` 项;
+    没插的 USB 网卡不列, 和 NetworkManager 一样), 不列 IORegistry 里自己或上层带 `HiddenConfiguration` / `HiddenInterface` 的 (系统设置也不显示它们,
+    如 Apple 芯片 Mac 当 USB 设备用的 NCM 网卡 `Ethernet Adapter (en4)`), 同一块网卡只列一次. `state`: 服务停用是 `unmanaged`, Wi-Fi 关着是 `unavailable`,
+    `State:/Network/Interface/<名>/Link` 的 `Active` 为真且有地址 (IPv4, 或不是 `fe80:` 的 IPv6) 是 `connected`, 链路通了还没地址是 `connecting`, 其余 `disconnected`.
+    `connection` 在连上时: Wi-Fi 是 SSID (有授权时; 没授权时是 null, 服务名「Wi-Fi」不是连接名), 有线是服务名 (「iPhone USB」、「USB 10/100/1000 LAN」这类). `ip4` 是该接口 `IPv4` 键的第一个地址加子网掩码换算的前缀.
+    Wi-Fi 的 `ssid` 只取 CoreWLAN 的 `CWInterface.ssid` (没授权时没有这个字段), 不读动态存储里 `AirPort` 键的 `SSID_STR` (那里不按授权过滤, 用它就绕过了定位权限);
+    `strength` 是 RSSI 换算的百分比 (`(rssi + 100) * 2`, 截到 0..100, -50 dBm 及以上是 100). 有线网卡的 `carrier` 是链路 `Active`, `speed` 是 `if_data.ifi_baudrate` / 10^6 (Mb/s;
+    只在 Wi-Fi 上看到过非零值, 有线网卡没有实测), `switchable: false`.
+    `wifiEnabled` 是 `CWInterface.powerOn`. `primary` 是 `State:/Network/Global/IPv4` (没有时 IPv6) 的 `PrimaryInterface`: 是列出的网卡时用它的类型, `utun` / `ipsec` / `ppp`
+    开头是 `vpn`, `bridge` 开头是 `bridge`, 别的 `other`.
+    `connectivity`: 有主接口时是 `full`, 主接口的 `State:/Network/Interface/<名>/CaptiveNetwork` 有 `URL` 或 `WaitingOnUI` 为真时是 `portal`; 没有主接口但有网卡连上是 `limited`,
+    都没有是 `none`. macOS 没有公开的「真能上网」探测结果 (NetworkManager 的 `full` 是探测过的), 所以这里的 `full` 只表示有默认路由、系统的强制门户检查没在等用户;
+    `portal` 的判断没有在真的强制门户网络上验证过.
+  - `networks(scan)`: 没有 Wi-Fi 网卡回 `[]`; 没授权回 `location_required`; Wi-Fi 关着回 `[]`. `scan` 为真时 `scanForNetworksWithName:nil` (同步, 几秒), 扫描失败或 `scan` 为假时用
+    `cachedScanResults`. 同名只留信号最强的一个, 按信号排序. `secure`: 支持 None / OWE (增强开放) 的算开放 (不要密码), 否则算加密; `saved` 按 `CWConfiguration.networkProfiles`
+    (这个不要授权也读得到). 扫描结果里没有名字的 (隐藏网络) 不列.
+  - `connect(ssid, password?)`: 要授权、Wi-Fi 开着; 按名字扫描 (`scanForNetworksWithName:`), 取最强的同名网络; 不在范围 `not_in_range`; 只支持企业认证 (802.1X) 的回
+    `unsupported` (在 macOS Wi-Fi 设置里连); 加密、没给密码、没保存过回 `password_required`; 然后 `associateToNetwork:password:` (同步). 没给密码而失败 (存过但这个程序取不到钥匙串里的密码)
+    也回 `password_required`, 让页面问密码; 别的失败 `network_failed`. 这些判断在纯函数 `join_password` / `join_failed` 里, 有单元测试; 真的加入网络没有实测 (会断开测试机走 Wi-Fi 的 VPN).
+  - `activate(iface)`: Wi-Fi 网卡是「加入首选的已保存网络」: 扫描, 按 `networkProfiles` 的顺序取第一个在范围里的, 不带密码加入; 有线网卡 `unsupported` (消息指向 macOS 网络设置);
+    别的名字 `no_device`. `disconnect(iface)`: Wi-Fi 是 `disassociate`, 有线 `unsupported`. `setWifiEnabled(on)` 是 `setPower:error:` (普通用户可以, 除非管理员在系统设置里要求了密码).
+    这几个改动没有实测, 原因同上.
+  - `on('changed')`: 一条 `acde-network-state` 线程拥有通知源, 收到信号后等 250 ms 没有新信号 (同 Linux) 再读一次 `state()`, 和上次发出的相同就不发. 信号来自:
+    `SCDynamicStore` (派到自己的 dispatch 队列, 不要 run loop) 的键 `State:/Network/Global/IPv4|IPv6`、`State:/Network/Interface` 和模式
+    `State:/Network/Interface/[^/]+/(Link|IPv4|IPv6|AirPort|CaptiveNetwork)`、`Setup:/Network/(Global/IPv4|Service/.*)` (只用作通知, 不读 `AirPort` 的内容);
+    自己的 `CWWiFiClient` 的事件 (电源、SSID、BSSID、链路、信号、模式; `clientConnectionInterrupted` 时重新登记); 定位授权变化 (授权后 `ssid` 出现).
+  - `requestLocation()`: 定位在 `location.rs`. `CLLocationManager` 要在有 run loop 的线程上用, 所以第一次用到时起一条 `acde-location` 线程, 在上面建 manager,
+    挂一个 version 0 的 `CFRunLoopSource` (既让 `CFRunLoopRun` 不退出, 也是别的线程的请求通道), 然后一直跑 run loop. 读授权: 别的线程给 source 发信号并唤醒 run loop,
+    source 的回调在定位线程上读 `manager.authorizationStatus` (和 `locationServicesEnabled`) 写进共享状态, 读的线程最多等 2 秒 (实测 60 ms 左右), 等不到回 `network_failed`.
+    不靠代理的 `locationManagerDidChangeAuthorization:` 拿首个答案: 在本机的测试进程里这个回调一次也没来过 (等 2 秒超时), 代理只留着报授权变化.
+    定位服务整体关着算 `denied`, `restricted` 也算 `denied`.
+    `requestLocation()`: 程序的 Info.plist (bundle 里的, 或裸可执行文件 `__TEXT,__info_plist` 段里的) 没有 `NSLocationWhenInUseUsageDescription` 时回 `unsupported` (macOS 不会问);
+    已经有答案时直接回; 还没问过时置「要问」, source 的回调读到仍是 `undetermined` 时调 `requestWhenInUseAuthorization` (系统弹窗), 之后每秒再读一次, 最多 120 秒,
+    读到答案就回, 超时回 `'undetermined'`.
+    `state()`、`networks()`、`on('changed')` 都不会弹窗, 只在页面调 `requestLocation()` 时问; 页面应只在用户点了按钮后调它.
+    用户拒绝后 macOS 不会再问, 页面用 `openSettings('location')` 打开「隐私与安全性 > 定位服务」让用户自己开.
+  - `openSettings(pane)`: 用 `/usr/bin/open` 打开 `x-apple.systempreferences:` 链接 (同宿主窗口 `open_default` 的做法): `network` → `com.apple.Network-Settings.extension`,
+    `wifi` → `com.apple.wifi-settings-extension`, `location` → `com.apple.preference.security?Privacy_LocationServices`; 别的名字 `bad_request`.
+  - 授权记在谁名下: Dopame.app 里是这个 app (`org.dopame.Dopame` 一类的 bundle id, Info.plist 由 dopame 的 `scripts/release/macos.ts` 写); 裸跑的 `acdev`
+    (`acdev dev`) 只有嵌进可执行文件的 Info.plist (acdev-next `src/Info.plist`, bundle id `org.dopame.Acde`), 进程又是终端起的, 弹窗算在谁名下、授权记给 `acdev` 还是终端,
+    没有实测 (要用户点一次系统弹窗才知道). 测试只读授权状态, 从不调 `requestWhenInUseAuthorization`.

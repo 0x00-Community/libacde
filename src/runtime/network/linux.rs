@@ -344,6 +344,8 @@ impl Nm {
             NetCall::Activate { iface } => self.activate(&iface).map(|()| Value::Null),
             NetCall::Disconnect { iface } => self.disconnect(&iface).map(|()| Value::Null),
             NetCall::SetWifiEnabled { on } => self.set_wifi_enabled(on).map(|()| Value::Null),
+            NetCall::RequestLocation => request_location(),
+            NetCall::OpenSettings { pane } => open_settings(&pane),
         }
     }
 
@@ -364,6 +366,14 @@ impl Nm {
         });
         watching.map(drop).map_err(|e| napi::Error::from_reason(e.to_string()))
     }
+}
+
+pub(super) fn request_location() -> Result<Value> {
+    Ok(json!("granted"))
+}
+
+pub(super) fn open_settings(_pane: &str) -> Result<Value> {
+    Err(failure("unsupported", "acde:network opens system settings only on macOS"))
 }
 
 #[cfg(test)]

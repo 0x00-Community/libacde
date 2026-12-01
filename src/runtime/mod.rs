@@ -23,7 +23,7 @@ mod idle;
 mod js;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod machine;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod network;
 #[cfg(target_os = "linux")]
 mod office;
@@ -66,7 +66,7 @@ pub use greetd::{GreetUser, Greetd};
 pub use idle::Idle;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use machine::{Battery, ProcCall, Processes, SysCall, system_call};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use network::{NetCall, Networks};
 #[cfg(target_os = "linux")]
 pub use office::{OfficeCall, OfficeService};

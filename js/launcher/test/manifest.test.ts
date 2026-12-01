@@ -161,6 +161,13 @@ describe('the system information module', () => {
   })
 })
 
+describe('the network settings module', () => {
+  test('network is a capability module that Linux and macOS have, in a desktop and alone', () => {
+    const lacks = (platform: string, mode: 'desktop' | 'standalone') => platformSupport(platform, mode)?.unsupported.includes('network')
+    assert.deepEqual([lacks('linux', 'desktop'), lacks('darwin', 'desktop'), lacks('darwin', 'standalone'), lacks('win32', 'desktop')], [false, false, false, true])
+  })
+})
+
 describe('the lifecycle an app declares', () => {
   test('suspendable and endsAnytime are false unless the app says true; anything else is refused', () => {
     assert.deepEqual(Manifest.lifecycle(undefined), { suspendable: false, endsAnytime: false })

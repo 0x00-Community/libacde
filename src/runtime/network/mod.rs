@@ -1,8 +1,14 @@
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod location;
+#[cfg(target_os = "macos")]
+mod macos;
 
 #[cfg(target_os = "linux")]
-use linux::Nm as Backend;
+use linux::{Nm as Backend, open_settings, request_location};
+#[cfg(target_os = "macos")]
+use macos::{Mac as Backend, open_settings, request_location};
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,6 +26,8 @@ pub enum NetCall {
     Activate { iface: String },
     Disconnect { iface: String },
     SetWifiEnabled { on: bool },
+    RequestLocation,
+    OpenSettings { pane: String },
 }
 
 type NetSink = Box<dyn Fn(Value) -> bool + Send>;
@@ -48,7 +56,11 @@ impl Networks {
     }
 
     pub fn call(&self, call: NetCall) -> Result<Value, String> {
-        self.backend()?.call(call).map_err(|e| e.reason)
+        match call {
+            NetCall::RequestLocation => request_location().map_err(|e| e.reason),
+            NetCall::OpenSettings { pane } => open_settings(&pane).map_err(|e| e.reason),
+            call => self.backend()?.call(call).map_err(|e| e.reason),
+        }
     }
 
     pub fn listen(&self, sink: impl Fn(Value) -> bool + Send + 'static) -> Result<(), String> {

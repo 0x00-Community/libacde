@@ -10,6 +10,10 @@ const STATUS: Readonly<Record<SystemErrorCode, number>> = {
 
 const CODES = new Set(Object.keys(STATUS))
 
+const REASONS: Readonly<Record<string, SystemErrorCode>> = {
+  location_required: 'forbidden',
+}
+
 const FORBIDDEN = /not given to|not in the capabilities/i
 
 const PATTERNS: readonly [RegExp, SystemErrorCode][] = [
@@ -45,6 +49,7 @@ function unpack(error: unknown): Unpacked {
 export function systemErrorCode(error: unknown): SystemErrorCode {
   const { message, code } = unpack(error)
   if (code !== null && CODES.has(code)) return code as SystemErrorCode
+  if (code !== null && Object.hasOwn(REASONS, code)) return REASONS[code]!
   if (FORBIDDEN.test(message)) return 'forbidden'
   const matched = PATTERNS.find(([pattern]) => pattern.test(message))?.[1]
   if (matched) return matched

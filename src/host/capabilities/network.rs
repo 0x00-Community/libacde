@@ -42,6 +42,8 @@ crate::host::binding::natives! { pub(crate) NETWORK:
     "activate" => fn activate(args) { send(NetCall::Activate { iface: args.string(0) }) }
     "disconnect" => fn disconnect(args) { send(NetCall::Disconnect { iface: args.string(0) }) }
     "setWifiEnabled" => fn set_wifi_enabled(args) { send(NetCall::SetWifiEnabled { on: args.bool(0) }) }
+    "requestLocation" => fn request_location(args) { send(NetCall::RequestLocation) }
+    "openSettings" => fn open_settings(args) { send(NetCall::OpenSettings { pane: args.string(0) }) }
     "watch" => fn watch(args) {
         let Some(callback) = args.callback(0) else {
             return Err(Error::new(ErrorKind::Type, "acde.network.watch: the callback is not a function"));
