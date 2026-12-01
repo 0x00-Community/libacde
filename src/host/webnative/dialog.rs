@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::Duration;
@@ -11,18 +11,25 @@ const LOOK_AGAIN: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct Answers {
-    given: Mutex<HashMap<u32, String>>,
+    given: Mutex<Given>,
     arrived: Condvar,
+}
+
+#[derive(Default)]
+struct Given {
+    answers: HashMap<u32, String>,
+    abandoned: HashSet<u32>,
 }
 
 impl Answers {
     fn wait(&self, token: u32, stopping: &AtomicBool) -> Option<String> {
         let mut given = lock(&self.given);
         loop {
-            if let Some(answer) = given.remove(&token) {
+            if let Some(answer) = given.answers.remove(&token) {
                 return Some(answer);
             }
             if stopping.load(Ordering::SeqCst) {
+                given.abandoned.insert(token);
                 return None;
             }
             given = match self.arrived.wait_timeout(given, LOOK_AGAIN) {
@@ -33,7 +40,11 @@ impl Answers {
     }
 
     fn answer(&self, token: u32, answer: String) {
-        lock(&self.given).insert(token, answer);
+        let mut given = lock(&self.given);
+        if !given.abandoned.remove(&token) {
+            given.answers.insert(token, answer);
+        }
+        drop(given);
         self.arrived.notify_all();
     }
 }
@@ -109,6 +120,9 @@ mod tests {
         assert_eq!(answers.wait(3, &stopping), None);
         assert!(started.elapsed() < Duration::from_secs(1), "it looks again at least every 100 ms");
         stopper.join().unwrap();
+        answers.answer(3, "{}".into());
+        let given = lock(&answers.given);
+        assert!(given.answers.is_empty() && given.abandoned.is_empty(), "a late answer to a stopped page is dropped, not kept");
     }
 
     #[test]
