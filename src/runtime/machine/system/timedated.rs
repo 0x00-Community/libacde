@@ -1,10 +1,9 @@
-use std::fs;
-
 use serde_json::{Value, json};
 use zbus::blocking::Proxy;
 use zbus::zvariant::OwnedObjectPath;
 
-use super::system::{read, said, system_bus};
+use super::linked_zone;
+use super::linux::{read, said, system_bus};
 
 const TIMESYNCD: &str = "systemd-timesyncd.service";
 const AUTOMATIC_TIME: &str = "org.freedesktop.timedate1.AutomaticTimeSyncEnabled";
@@ -21,14 +20,7 @@ fn timedate() -> Result<Proxy<'static>, String> {
 }
 
 fn local_zone() -> String {
-    fs::read_link("/etc/localtime")
-        .ok()
-        .and_then(|target| {
-            let target = target.to_string_lossy().into_owned();
-            target.split_once("zoneinfo/").map(|(_, zone)| zone.to_owned())
-        })
-        .or_else(|| read("/etc/timezone"))
-        .unwrap_or_else(|| "UTC".to_owned())
+    linked_zone().or_else(|| read("/etc/timezone")).unwrap_or_else(|| "UTC".to_owned())
 }
 
 struct Synced {

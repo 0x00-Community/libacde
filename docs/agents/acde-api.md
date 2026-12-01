@@ -163,7 +163,7 @@
   (`SystemWatch`) 每 30 秒一起读 `storage()`、`info().hostname`、`time()` 的 `timezone`、`ntp`、`synchronized`、`lastSync` (只比较这几项, 运行时间之类会变的字段不算),
   任一和上一次不同才发; 本页面 `setHostname` / `setTimezone` / `setNtp` / `setTime` / `syncNow` 成功后立刻再查一次, 不等 30 秒. 最后一个订阅者取消就停,
   推送频率不会高过这个.
-- **`acde:system` 的时间** (`machine/time.rs`): `time()` 回 `SystemTime {timezone, ntp, canSetTime, canNtp, synchronized, lastSync, server}`. `canSetTime` 是 timedated 可达,
+- **`acde:system` 的时间** (`machine/system/timedated.rs`): `time()` 回 `SystemTime {timezone, ntp, canSetTime, canNtp, synchronized, lastSync, server}`. `canSetTime` 是 timedated 可达,
   `canNtp` 是 timedated 的 `CanNTP`, `synchronized` 是 `NTPSynchronized`; `lastSync` 是 timesync1 `NTPMessage` 的目标时间戳 (毫秒, spike 的不算), `server` 是 timesync1 `ServerName`,
   timesyncd 刚起、还没收到应答时两者是 null. `setTime(epochMs)` 调 timedated `SetTime`, 自动设置时间开着时回 `bad_request`. `syncNow()` 经 systemd1 `RestartUnit("systemd-timesyncd.service", "replace")`
   让 timesyncd 立刻再查一次 (要 polkit 放行这一个单元的 restart, 规则在系统镜像里), 自动设置时间关着时回 `bad_request`.

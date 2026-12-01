@@ -5,37 +5,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 use zbus::blocking::{Connection, Proxy};
 
-use super::time;
+use super::SKIP_GIB;
+use super::timedated;
 
-pub enum SysCall {
-    Info,
-    Storage,
-    Time,
-    Timezones,
-    SetTimezone { zone: String },
-    SetNtp { on: bool },
-    SetTime { epoch_ms: f64 },
-    SyncNow,
-    SetHostname { name: String },
-    User,
-}
-
-pub fn system_call(call: SysCall) -> Result<Value, String> {
-    match call {
-        SysCall::Info => Ok(info()),
-        SysCall::Storage => Ok(storage()),
-        SysCall::Time => Ok(time::time()),
-        SysCall::Timezones => time::timezones(),
-        SysCall::SetTimezone { zone } => time::set_timezone(&zone),
-        SysCall::SetNtp { on } => time::set_ntp(on),
-        SysCall::SetTime { epoch_ms } => time::set_time(epoch_ms),
-        SysCall::SyncNow => time::sync_now(),
-        SysCall::SetHostname { name } => set_hostname(&name),
-        SysCall::User => Ok(user()),
-    }
-}
-
-const SKIP_GIB: u64 = 1 << 30;
+pub(super) use timedated::{set_ntp, set_time, set_timezone, sync_now, time, timezones};
 
 pub(super) fn said(error: zbus::Error) -> String {
     match error {
@@ -152,7 +125,7 @@ fn devices(class: &str, keep: impl Fn(&str) -> bool, ids: &PciIds) -> Vec<String
     names
 }
 
-fn info() -> Value {
+pub(super) fn info() -> Value {
     let (cpu, cores) = cpu();
     let ids = PciIds::load();
     let gpu = devices("/sys/class/drm", |name| name.starts_with("card") && !name.contains('-'), &ids);
@@ -251,7 +224,7 @@ fn mounts() -> Vec<Mount> {
     mounts
 }
 
-fn storage() -> Value {
+pub(super) fn storage() -> Value {
     let labels = labels();
     let volumes: Vec<Value> = mounts()
         .into_iter()
@@ -272,7 +245,7 @@ pub(super) fn system_bus() -> Result<Connection, String> {
     Connection::system().map_err(said)
 }
 
-fn set_hostname(name: &str) -> Result<Value, String> {
+pub(super) fn set_hostname(name: &str) -> Result<Value, String> {
     let name = name.trim();
     let valid = !name.is_empty()
         && name.len() <= 64
@@ -309,7 +282,7 @@ fn accounts(uid: u32) -> Option<(String, String, Option<String>)> {
     Some((name, full, icon))
 }
 
-fn user() -> Value {
+pub(super) fn user() -> Value {
     let uid = rustix::process::getuid().as_raw();
     let (name, full, icon) = accounts(uid).or_else(|| passwd(uid).map(|(name, full)| (name, full, None))).unwrap_or_else(|| {
         let name = std::env::var("USER").unwrap_or_default();
@@ -334,7 +307,7 @@ mod tests {
         println!("{info}");
         assert!(info["cores"].as_u64().unwrap_or(0) > 0);
         assert!(info["memory"].as_u64().unwrap_or(0) > 0);
-        println!("{}", time::time());
+        println!("{}", timedated::time());
         println!("{}", user());
     }
 
