@@ -412,7 +412,7 @@ fn audio_decoders_answer_for_what_this_system_has() {
         let plugin = |name: &str| gstreamer::init().is_ok() && gstreamer::ElementFactory::find(name).is_some();
         assert_eq!(supported(&config("opus")), plugin("opusdec"));
         assert_eq!(supported(&config("mp3")), ["mpg123audiodec", "avdec_mp3"].into_iter().any(plugin));
-        assert_eq!(supported(&config("mp4a.40.2")), ["avdec_aac", "faad", "fdkaacdec"].into_iter().any(plugin));
+        assert_eq!(supported(&config("mp4a.40.2")), ["avdec_aac", "fdkaacdec"].into_iter().any(plugin), "faad is not used: it drops the first frame");
     }
     assert!(!supported(&Config::AudioDecoder { codec: "opus".into(), sample_rate: 48000, channels: 6, description: None }), "multichannel Opus");
     assert!(!supported(&config("mp4a.40.5")), "HE-AAC in ADTS (implicit SBR) is not supported");
@@ -499,6 +499,9 @@ fn h264_encodes_like_chrome_and_decodes_back() {
     assert_eq!(chunks[0].coded, Some((320, 240)));
     assert!(chunks[1..].iter().all(|c| c.description.is_none()), "the description again only when it changes");
     let decoder = Config::VideoDecoder { codec: "avc1.42001f".into(), description: Some(description), coded: None, realtime: false };
+    if !have(&decoder) {
+        return;
+    }
     let pictures = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
     assert_eq!(pictures.len(), 30);
     let first = scene(320, 240, 1, None).remove(0);
@@ -527,11 +530,11 @@ fn annex_b_h264_carries_its_parameter_sets_in_band() {
     assert!(first.key && first.data.starts_with(&[0, 0, 0, 1]));
     let types: Vec<u8> = acde::media::codec::bitstream::annexb_units(&first.data).iter().map(|u| acde::media::codec::bitstream::h264_type(u)).collect();
     assert_eq!(&types[..2], &[7, 8], "SPS and PPS before the IDR: {types:?}");
-    let pictures = decode(
-        Config::VideoDecoder { codec: "avc1.640028".into(), description: None, coded: None, realtime: false },
-        &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>(),
-    )
-    .expect("decoded");
+    let decoder = Config::VideoDecoder { codec: "avc1.640028".into(), description: None, coded: None, realtime: false };
+    if !have(&decoder) {
+        return;
+    }
+    let pictures = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
     assert_eq!(pictures.len(), 4);
 }
 
@@ -714,7 +717,7 @@ fn audio_encoders_answer_for_what_this_system_has() {
         let plugin = |name: &str| gstreamer::init().is_ok() && gstreamer::ElementFactory::find(name).is_some();
         assert_eq!(at("opus", 48000, 2), plugin("opusenc"));
         assert_eq!(at("opus", 22050, 1), plugin("opusenc"), "resampled to 48 kHz first");
-        assert_eq!(at("mp4a.40.2", 48000, 2), ["avenc_aac", "fdkaacenc", "voaacenc"].into_iter().any(plugin));
+        assert_eq!(at("mp4a.40.2", 48000, 2), plugin("avenc_aac"), "AAC only from libav's encoder");
         assert!(!at("opus", 48000, 6), "multichannel Opus");
     }
 }
@@ -1074,6 +1077,9 @@ fn a_flat_colour_comes_back_from_every_video_encoder() {
             .collect();
         let chunks = encode_video(config, pictures).expect("encoded");
         let decoder = Config::VideoDecoder { codec: codec.into(), description: chunks[0].description.clone(), coded: None, realtime: false };
+        if !have(&decoder) {
+            continue;
+        }
         let decoded = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
         for (colour, picture) in colours.iter().zip(&decoded) {
             let back = mean(&picture.rgba);

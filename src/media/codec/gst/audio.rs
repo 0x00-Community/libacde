@@ -20,7 +20,7 @@ const OPUS_DURATIONS: [(u32, &str); 6] = [(2_500, "2.5"), (5_000, "5"), (10_000,
 const OPUS_DEFAULT_DURATION: u32 = 20_000;
 const OPUS_BITRATES: RangeInclusive<u64> = 4_000..=650_000;
 const OPUS_PADDING: u64 = 2_880;
-const AAC_ENCODERS: [&str; 3] = ["avenc_aac", "fdkaacenc", "voaacenc"];
+const AAC_ENCODERS: [&str; 1] = ["avenc_aac"];
 const OPUS_ENCODERS: [&str; 1] = ["opusenc"];
 
 struct Stream {

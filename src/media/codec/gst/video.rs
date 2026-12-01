@@ -61,14 +61,58 @@ fn decoder_caps(codec: Codec, config: &Config) -> Option<gst::Caps> {
     Some(builder.build())
 }
 
+fn parser_name(codec: Codec) -> Option<&'static str> {
+    match codec {
+        Codec::H264 => Some("h264parse"),
+        Codec::Hevc => Some("h265parse"),
+        Codec::Av1 => Some("av1parse"),
+        _ => None,
+    }
+}
+
 fn parser(codec: Codec) -> Option<gst::Element> {
-    let name = match codec {
-        Codec::H264 => "h264parse",
-        Codec::Hevc => "h265parse",
-        Codec::Av1 => "av1parse",
+    gst::ElementFactory::make(parser_name(codec)?).build().ok()
+}
+
+fn parsed_caps(codec: Codec, name: &str) -> Option<gst::Caps> {
+    let profile = match codec {
+        Codec::H264 => match bitstream::avc_profile_level(name)?.0 {
+            66 => Some("baseline"),
+            77 => Some("main"),
+            88 => Some("extended"),
+            100 => Some("high"),
+            110 => Some("high-10"),
+            122 => Some("high-4:2:2"),
+            244 => Some("high-4:4:4"),
+            _ => None,
+        },
+        Codec::Hevc => match bitstream::hevc_profile(name)? {
+            1 => Some("main"),
+            2 => Some("main-10"),
+            3 => Some("main-still-picture"),
+            _ => None,
+        },
+        _ => None,
+    };
+    let family = match codec {
+        Codec::H264 => "video/x-h264",
+        Codec::Hevc => "video/x-h265",
+        Codec::Av1 => "video/x-av1",
         _ => return None,
     };
-    gst::ElementFactory::make(name).build().ok()
+    let builder = gst::Caps::builder(family);
+    Some(match profile {
+        Some(profile) => builder.field("profile", profile).build(),
+        None => builder.build(),
+    })
+}
+
+fn decoder_factory(codec: Codec, config: &Config, caps: &gst::Caps) -> Option<gst::ElementFactory> {
+    if parser_name(codec).and_then(gst::ElementFactory::find).is_some() {
+        pick(Role::ParsedDecoder, true, &parsed_caps(codec, config.codec())?, &[])
+    } else {
+        pick(Role::Decoder, true, caps, &[])
+    }
 }
 
 fn filled(caps: &gst::CapsRef) -> Option<gst::Caps> {
@@ -111,7 +155,7 @@ fn untagged_as_bt709(parser: &gst::Element) {
 }
 
 pub(super) fn decodes(codec: Codec, config: &Config) -> bool {
-    decoder_caps(codec, config).is_some_and(|caps| pick(Role::Decoder, true, &caps, &[]).is_some())
+    decoder_caps(codec, config).is_some_and(|caps| decoder_factory(codec, config, &caps).is_some())
 }
 
 fn convert() -> Result<gst::Element, String> {
@@ -123,7 +167,7 @@ fn convert() -> Result<gst::Element, String> {
 pub(super) fn decoder(codec: Codec, config: &Config, waker: Waker) -> Result<Box<dyn Session>, String> {
     let name = config.codec().to_owned();
     let caps = decoder_caps(codec, config).ok_or_else(|| format!("{name}: not a video codec this system decodes"))?;
-    let factory = pick(Role::Decoder, true, &caps, &[]).ok_or_else(|| format!("{name}: no GStreamer decoder"))?;
+    let factory = decoder_factory(codec, config, &caps).ok_or_else(|| format!("{name}: no GStreamer decoder"))?;
     let decode = make(&factory)?;
     strict(&decode);
     if let Config::VideoDecoder { realtime: true, .. } = config

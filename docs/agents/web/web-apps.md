@@ -306,10 +306,14 @@
   - Linux (GStreamer, `codec/gst/`): 每个编解码器一条自己搭的管线 `appsrc ! [解析器] ! 编/解码器 ! 转换 ! appsink`, 不用 decodebin / 自动挑选, 也没有
     任何 source 元素 (和 `gst.rs` 一样不碰 URI). 共用的部分和 macOS 一样: 同一个 `Session` 接口、`acde-codec` 线程、`Waker` (appsink 的 `new-sample` /
     `eos` 回调唤醒编解码线程去取, 所以不 `flush` 也一帧不晚), 音频的帧计数钟、OpusHead pre-skip、平面化都在 `codec/pcm.rs`, 两个平台共用.
-    - 能不能做按这台机器装的插件现场答: 解码器按 sink caps 在注册表里找 (`can_sink_all_caps`, 所以只认 `codec-alpha=true` 的 `vp9alphadecodebin`
-      不会被挑中), 按 rank 选第一个能进 READY 的 (硬件解码器没有设备时进不了 READY, 就轮到下一个), 结果按元素名缓存; 编码器只用会配置的几个
-      (`vp8enc` / `vp9enc`、`x264enc`、`opusenc`、`avenc_aac` / `fdkaacenc` / `voaacenc`, 按这个先后, rank 为 none 的 `avenc_aac` 也算). 不假设
-      H.264 编码: 没有 `x264enc` (gst-plugins-ugly) 就答不支持. VP9 只编 profile 0 8 位; HEVC / AV1 不编 (只解, 有解码器时).
+    - 能不能做按这台机器装的插件现场答: 解码器按 sink caps 在注册表里找, 按 rank 选第一个能进 READY 的 (硬件解码器没有设备时进不了 READY,
+      就轮到下一个), 结果按元素名缓存. 没有解析器的 (VP8 / VP9 / 音频) 要整份 caps 都收 (`can_sink_all_caps`, 所以只认 `codec-alpha=true` 的
+      `vp9alphadecodebin` 不会被挑中); H.264 / HEVC / AV1 前面有解析器 (`h264parse` / `h265parse` / `av1parse`, gst-plugins-bad) 时按「编码族 +
+      codec 字符串里的 profile」找 (`can_sink_any_caps`), 格式 (avc / byte-stream) 由解析器转, 所以只收 byte-stream 的解码器也能用. 不用的解码器:
+      `openh264dec` (flush 之后只出一帧、不 flush 不出帧) 和 `faad` (扔掉第一帧, 48 块 AAC 只出 47 块, 和 Chrome 的一块对一块不一样).
+      编码器只用会配置、测过的几个: `vp8enc` / `vp9enc`、`x264enc`、`opusenc`、`avenc_aac` (rank 为 none 也用); `voaacenc` 结尾丢输入
+      (一秒 48 kHz 只出 46 包), `fdkaacenc` 没测过, 都不用. 不假设 H.264 编码: 没有 `x264enc` (gst-plugins-ugly) 就答不支持. VP9 只编
+      profile 0 8 位; HEVC / AV1 不编. HEVC / AV1 解码有解码器时答支持, 但还没有一个真的解过帧的测试 (缺口).
     - 时间戳: GStreamer 的 PTS 是无符号纳秒, WebCodecs 的是有符号微秒, 所以每段 (configure / flush 后) 以第一块的时间戳减一小时为原点换算, 按 PTS
       记下原来的时间戳和时长, 输出时按 PTS 取回 (输出按呈现顺序, 比它早的记录一并丢掉). `x264enc` 把所有 PTS 推后 1000 小时 (min-pts),
       对不上时按第一个输出和最早的输入算出这个固定差再取.
@@ -339,9 +343,11 @@
     - 音频解码: AAC 给 raw + `codec_data` (ADTS 去掉头, 同 macOS), Opus 只给映射族 0 的 caps 不给 OpusHead (pre-skip 由 `pcm.rs` 扔, 和
       macOS 一样), MP3 给 `parsed=true` 的 caps (按第一块的帧头), FLAC 把 `fLaC` 和 STREAMINFO 作 caps 的 `streamheader` (`flacdec` 只认这个).
       HE-AAC 由 FFmpeg 解时 SBR 带出的高频让过零点数不准, 所以测试按自相关量频率.
-    - 验证环境: 11-26 起测试机连不上, Linux 这一半在本机 OrbStack 的 Debian trixie arm64 容器里编译和测 (GStreamer 1.26.2), 分两层插件跑同一套
-      `tests/media_codec.rs`: 只有 base + good (VP8 / VP9 / Opus / MP3 / FLAC, 没有 AAC 和 H.264, 相应的测试跳过), 再加 bad + ugly + libav
-      (全部测试都跑). 测试机 (x86_64 CachyOS, Intel 核显的 VA 元素) 上还没跑过.
+    - 验证环境: 11-26 起测试机连不上, Linux 这一半在本机 OrbStack 的 Debian trixie arm64 容器里编译和测 (GStreamer 1.26.2), 按三套插件
+      (`GST_PLUGIN_SYSTEM_PATH_1_0` 只放那几个包的 .so) 跑同一套 `tests/media_codec.rs`: base + good (VP8 / VP9 / Opus / MP3 / FLAC; 没有 AAC
+      和 H.264, 相应的测试跳过)、base + good + bad + ugly (再加 H.264 编码; H.264 解码和 AAC 因为上面不用的元素答不支持)、再加 libav (全部).
+      mediabunny 验收页在容器里的 acdev 运行时上 8 / 8 (全套插件), 只有 base + good 时 VP9 解码、Opus 解码、WebM 导出三步过. 测试机
+      (x86_64 CachyOS, Intel 核显的 VA 元素) 上还没跑过.
   - 限制: 在还有输入没处理完时再 `configure`, 没处理的那些按 `reset` 丢掉 (规范要求按旧配置处理完).
 - **合成的媒体来源** (`MediaStreamAudioDestinationNode`、`canvas.captureStream()`; src/media `capture/` 的 `Capture::synthetic`, src/host
   `capture.rs` 的 `register` / `tap_*`, `audio/live.rs` 的 `LiveOut`, acde-dom `src/media/stream.ts` 的 `syntheticSource`):
@@ -375,6 +381,8 @@
     轨道集合变了是 InvalidModificationError, 在任务里检查, 同步 `stop()` 掉的不报); 所有轨道结束后在下一个任务里停. `start(timeslice)` 按时把已有的样本
     切成分片交出 (第一块是初始化段), `start(0)` 当最小间隔 (10 ms); 暂停的时间从时间线里去掉.
   - 还不一样: Chrome 在 `start` 时就写好容器头, 所以刚开始的 `requestData()` 有数据; 我们的 moov 要等编码器给出 avcC / ASC, 那时是空块.
+  - Linux: 有 `x264enc` 和 `avenc_aac` (或只录 Opus) 时上面的 MP4 录制在 Linux 上也能用了, 但 `elst` 跳过的 AAC priming 写死成 AudioToolbox 的 2112,
+    libav 的编码器是 1024, 所以开头多剪掉 1088 帧 (约 23 ms) 真声音 (缺口, 要从后端问 priming). WebM (VP8 / VP9 + Opus, Chrome 的默认) 还没有.
   - 验证: WPT `mediacapture-record` (非 https 的) 加 `mediacapture-fromelement`、`the-mediastreamaudiodestinationnode-interface` 在 Mac 上 598 / 669;
     录出的文件 ffmpeg 解码无错: 2D / WebGL / WebGL2 / WebGPU 画布 (真实颜色)、MP4 里的 Opus、纯音频 `audio/mp4`、321x241 和 2560x1440、
     暂停一秒 (文件 2.0 s, 画面和声音都没有空洞)、300 ms 一块的 7 块拼起来; 目标节点的轨道进另一个上下文的分析器 (RMS 0.70) 和 `<audio srcObject>` 都有声.

@@ -18,6 +18,7 @@ const LATEST_NANOS: i128 = (u64::MAX / 4) as i128;
 const STALL: Duration = Duration::from_secs(30);
 const WAIT: gst::ClockTime = gst::ClockTime::from_mseconds(50);
 const AHEAD: u32 = 2;
+const UNFIT_DECODERS: [&str; 2] = ["openh264dec", "faad"];
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
@@ -53,6 +54,7 @@ pub(super) fn open(config: &Config, waker: Waker) -> Result<Box<dyn Session>, St
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
     Decoder,
+    ParsedDecoder,
     Encoder,
 }
 
@@ -75,15 +77,17 @@ fn usable(factory: &gst::ElementFactory) -> bool {
 fn pick(role: Role, video: bool, caps: &gst::Caps, wanted: &[&str]) -> Option<gst::ElementFactory> {
     let media = if video { gst::ElementFactoryType::MEDIA_VIDEO } else { gst::ElementFactoryType::MEDIA_AUDIO };
     let kind = match role {
-        Role::Decoder => gst::ElementFactoryType::DECODER,
+        Role::Decoder | Role::ParsedDecoder => gst::ElementFactoryType::DECODER,
         Role::Encoder => gst::ElementFactoryType::ENCODER,
     };
     let lowest = if wanted.is_empty() { gst::Rank::MARGINAL } else { gst::Rank::NONE };
     let mut factories: Vec<gst::ElementFactory> = gst::ElementFactory::factories_with_type(kind | media, lowest)
         .into_iter()
         .filter(|f| wanted.is_empty() || wanted.contains(&f.name().as_str()))
+        .filter(|f| role == Role::Encoder || !UNFIT_DECODERS.contains(&f.name().as_str()))
         .filter(|f| match role {
             Role::Decoder => f.can_sink_all_caps(caps),
+            Role::ParsedDecoder => f.can_sink_any_caps(caps),
             Role::Encoder => f.can_src_any_caps(caps),
         })
         .collect();
