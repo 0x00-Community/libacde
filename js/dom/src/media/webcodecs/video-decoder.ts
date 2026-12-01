@@ -60,6 +60,7 @@ function nativeConfig(config: VideoDecoderConfig): object {
     description: config.description === undefined ? undefined : Array.from(bytesOf(config.description)),
     codedWidth: config.codedWidth,
     codedHeight: config.codedHeight,
+    optimizeForLatency: config.optimizeForLatency,
   }
 }
 

@@ -11,7 +11,7 @@ pub use bitstream::Codec;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Config {
-    VideoDecoder { codec: String, description: Option<Vec<u8>>, coded: Option<(u32, u32)> },
+    VideoDecoder { codec: String, description: Option<Vec<u8>>, coded: Option<(u32, u32)>, realtime: bool },
     AudioDecoder { codec: String, sample_rate: u32, channels: u32, description: Option<Vec<u8>> },
     VideoEncoder { codec: String, width: u32, height: u32, bitrate: Option<u64>, constant: bool, framerate: Option<f64>, realtime: bool, annexb: bool },
     AudioEncoder { codec: String, sample_rate: u32, channels: u32, bitrate: Option<u64>, adts: bool, frame_duration: Option<u32> },

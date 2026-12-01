@@ -112,7 +112,7 @@ fn near(a: [u32; 3], b: [u32; 3], tolerance: u32) -> bool {
 #[test]
 fn h264_with_b_frames_decodes_in_presentation_order() {
     let p = packets("clip.h264.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: Some((p.width, p.height)) };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: Some((p.width, p.height)), realtime: false };
     assert!(supported(&config));
     let pictures = decode(config, &p.chunks).expect("decoded");
     let times: Vec<i64> = pictures.iter().map(|p| p.timestamp).collect();
@@ -142,7 +142,7 @@ fn annex_b_h264_without_a_description_decodes_too() {
             Chunk { data: acde::media::codec::bitstream::annexb(&refs), ..c.clone() }
         })
         .collect();
-    let pictures = decode(Config::VideoDecoder { codec: p.codec, description: None, coded: None }, &chunks).expect("decoded");
+    let pictures = decode(Config::VideoDecoder { codec: p.codec, description: None, coded: None, realtime: false }, &chunks).expect("decoded");
     assert_eq!(pictures.len(), 10);
     assert!(pictures.windows(2).all(|w| w[0].timestamp < w[1].timestamp));
 }
@@ -151,7 +151,7 @@ fn annex_b_h264_without_a_description_decodes_too() {
 #[test]
 fn vp9_decodes_from_its_codec_string() {
     let p = packets("blue96.vp9.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: None };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: None, realtime: false };
     if !supported(&config) {
         eprintln!("this Mac has no VP9 decoder; skipped");
         return;
@@ -166,20 +166,20 @@ fn vp9_decodes_from_its_codec_string() {
 #[test]
 fn vp9_smaller_than_the_hardware_decoder_takes_is_unsupported() {
     let p = packets("clip.vp9.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: Some((64, 48)) };
-    let bigger = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: Some((96, 72)) };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: Some((64, 48)), realtime: false };
+    let bigger = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: Some((96, 72)), realtime: false };
     if !supported(&bigger) {
         return;
     }
     assert!(!supported(&config));
-    let error = decode(Config::VideoDecoder { codec: p.codec, description: None, coded: None }, &p.chunks).expect_err("refused");
+    let error = decode(Config::VideoDecoder { codec: p.codec, description: None, coded: None, realtime: false }, &p.chunks).expect_err("refused");
     assert!(error.contains("could not start"), "{error}");
 }
 
 #[test]
 fn a_first_chunk_that_is_not_a_key_frame_is_an_error() {
     let p = packets("clip.h264.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None, realtime: false };
     if !supported(&config) {
         return;
     }
@@ -189,8 +189,8 @@ fn a_first_chunk_that_is_not_a_key_frame_is_an_error() {
 
 #[test]
 fn unknown_and_mismatched_configs_are_unsupported() {
-    assert!(!supported(&Config::VideoDecoder { codec: "avc1".into(), description: None, coded: None }));
-    assert!(!supported(&Config::VideoDecoder { codec: "opus".into(), description: None, coded: None }), "an audio codec in a video decoder");
+    assert!(!supported(&Config::VideoDecoder { codec: "avc1".into(), description: None, coded: None, realtime: false }));
+    assert!(!supported(&Config::VideoDecoder { codec: "opus".into(), description: None, coded: None, realtime: false }), "an audio codec in a video decoder");
     assert!(!supported(&Config::AudioDecoder { codec: "vp8".into(), sample_rate: 48000, channels: 2, description: None }));
 }
 
@@ -213,7 +213,7 @@ fn closing_a_codec_ends_its_thread_while_the_page_is_not_reading() {
         }
     }
     let p = packets("clip.h264.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None, realtime: false };
     if !supported(&config) {
         return;
     }
@@ -463,7 +463,7 @@ fn h264_encodes_like_chrome_and_decodes_back() {
     assert_eq!(&description[..2], &[1, 0x42], "an avcC for the Baseline profile");
     assert_eq!(chunks[0].coded, Some((320, 240)));
     assert!(chunks[1..].iter().all(|c| c.description.is_none()), "the description again only when it changes");
-    let decoder = Config::VideoDecoder { codec: "avc1.42001f".into(), description: Some(description), coded: None };
+    let decoder = Config::VideoDecoder { codec: "avc1.42001f".into(), description: Some(description), coded: None, realtime: false };
     let pictures = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
     assert_eq!(pictures.len(), 30);
     let first = scene(320, 240, 1, None).remove(0);
@@ -489,7 +489,7 @@ fn annex_b_h264_carries_its_parameter_sets_in_band() {
     let types: Vec<u8> = acde::media::codec::bitstream::annexb_units(&first.data).iter().map(|u| acde::media::codec::bitstream::h264_type(u)).collect();
     assert_eq!(&types[..2], &[7, 8], "SPS and PPS before the IDR: {types:?}");
     let pictures = decode(
-        Config::VideoDecoder { codec: "avc1.640028".into(), description: None, coded: None },
+        Config::VideoDecoder { codec: "avc1.640028".into(), description: None, coded: None, realtime: false },
         &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>(),
     )
     .expect("decoded");
@@ -510,7 +510,7 @@ fn hevc_encodes_with_an_hvcc() {
     let description = chunks[0].description.clone().expect("an hvcC");
     assert_eq!(description[0], 1);
     let pictures = decode(
-        Config::VideoDecoder { codec: "hvc1.1.6.L93.B0".into(), description: Some(description), coded: None },
+        Config::VideoDecoder { codec: "hvc1.1.6.L93.B0".into(), description: Some(description), coded: None, realtime: false },
         &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>(),
     )
     .expect("decoded");
@@ -672,7 +672,7 @@ fn a_live_encoder_hands_on_chunks_without_a_flush() {
 fn a_live_decoder_hands_on_frames_without_a_flush() {
     let p = packets("clip.h264.json");
     let (tx, rx) = channel();
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None };
+    let config = Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None, realtime: false };
     let codec = Instance::start(config, Collect(tx)).expect("started");
     for chunk in &p.chunks {
         assert!(codec.push(Input::Chunk(chunk.clone())));
@@ -691,7 +691,8 @@ fn a_live_decoder_hands_on_frames_without_a_flush() {
 #[test]
 fn a_stream_tagged_bt601_keeps_its_matrix() {
     let p = packets("clip601.h264.json");
-    let pictures = decode(Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None }, &p.chunks).expect("decoded");
+    let pictures = decode(Config::VideoDecoder { codec: p.codec.clone(), description: Some(p.description.clone()), coded: None, realtime: false }, &p.chunks)
+        .expect("decoded");
     assert_eq!(pictures.len(), 10);
     assert!(near(mean(&pictures[0].rgba), [48, 101, 201], 3), "ffmpeg's BT.601 colour: {:?}", mean(&pictures[0].rgba));
 }

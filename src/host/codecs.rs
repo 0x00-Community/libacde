@@ -39,7 +39,12 @@ fn config(args: &mut dyn Args, i: usize) -> Result<Config, Error> {
         json.get("description").and_then(serde_json::Value::as_array).map(|bytes| bytes.iter().filter_map(|b| b.as_u64()).map(|b| b as u8).collect());
     let size = |w: &str, h: &str| Some((number(w)? as u32, number(h)? as u32));
     Ok(match text("kind").as_deref() {
-        Some("video-decoder") => Config::VideoDecoder { codec, description, coded: size("codedWidth", "codedHeight") },
+        Some("video-decoder") => Config::VideoDecoder {
+            codec,
+            description,
+            coded: size("codedWidth", "codedHeight"),
+            realtime: json.get("optimizeForLatency").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        },
         Some("audio-decoder") => Config::AudioDecoder {
             codec,
             sample_rate: number("sampleRate").unwrap_or(0.0) as u32,
