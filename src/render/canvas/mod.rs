@@ -704,6 +704,17 @@ impl Canvas {
         let dst = Rect::new(to.x0, to.y0, to.x0 + dw, to.y0 + dh);
         let place = t * Affine::translate((to.x0, to.y0)) * Affine::scale_non_uniform(dw / sw, dh / sh) * Affine::translate((-sx, -sy));
         let clip = !(matches!(src, Source::Raster(_)) && (sx, sy, sw, sh) == (0.0, 0.0, w, h));
+        if let (true, Source::Raster(brush)) = (clip, src) {
+            let map = Affine::translate((to.x0, to.y0)) * Affine::scale_non_uniform(dw / sw, dh / sh) * Affine::translate((-sx, -sy));
+            let inside = Rect::new(sx, sy, sx + sw, sy + sh).abs().intersect(Rect::new(0.0, 0.0, w, h));
+            if inside.width() <= 0.0 || inside.height() <= 0.0 {
+                return;
+            }
+            let shape = map.transform_rect_bbox(inside);
+            let paint = crate::gpu::Paint::Image(brush.clone().with_quality(quality));
+            self.layered(t.transform_rect_bbox(dst), |s| s.fill(Fill::NonZero, t, &paint, Some(map), &shape));
+            return;
+        }
         self.layered(t.transform_rect_bbox(dst), |s| {
             if clip {
                 s.push_clip_layer(Fill::NonZero, t, &dst);
