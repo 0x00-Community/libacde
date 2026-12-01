@@ -126,9 +126,7 @@ mod tests {
         context.global(scope).set(scope, key.into(), natives.into());
     }
 
-    #[test]
-    fn two_contexts_in_one_isolate_route_natives_and_deliveries_to_their_own_realm() {
-        let mut rt = Runtime::new(None, "realms", std::sync::Arc::new(crate::host::platform::Headless));
+    fn two_realms(rt: &mut Runtime) -> RealmId {
         let child = realm::open();
         rt.task(|scope| {
             let main = scope.get_current_context();
@@ -142,6 +140,13 @@ mod tests {
             main.global(scope).set(scope, key.into(), other.global(scope).into());
             other.global(scope).set(scope, parent.into(), main.global(scope).into());
         });
+        child
+    }
+
+    #[test]
+    fn two_contexts_in_one_isolate_route_natives_and_deliveries_to_their_own_realm() {
+        let mut rt = Runtime::new(None, "realms", std::sync::Arc::new(crate::host::platform::Headless));
+        let child = two_realms(&mut rt);
         let id = child.get().to_string();
         rt.task(|scope| {
             assert_eq!(super::here(scope), RealmId::MAIN);
@@ -166,5 +171,47 @@ mod tests {
         realm::close(child);
         assert_eq!(rt.run_until(|| false), 0);
         rt.task(|scope| assert_eq!(eval(scope, "String(child.late)"), "undefined", "nothing is delivered to a closed realm"));
+    }
+
+    #[test]
+    fn timers_end_of_task_hooks_and_error_reports_belong_to_their_realm() {
+        let mut rt = Runtime::new(None, "realm-loop", std::sync::Arc::new(crate::host::platform::Headless));
+        let child = two_realms(&mut rt);
+        let log = std::rc::Rc::new(RefCell::new(Vec::<String>::new()));
+        rt.task(|scope| {
+            for id in [RealmId::MAIN, child] {
+                super::run_in(scope, id, |scope| {
+                    eval(scope, "globalThis.reports = []");
+                    let reporter = v8::String::new(scope, "(e) => { globalThis.reports.push(String(e.message)) }").expect("source");
+                    let reporter = v8::Script::compile(scope, reporter, None).and_then(|s| s.run(scope)).expect("reporter");
+                    let reporter = v8::Local::<v8::Function>::try_from(reporter).expect("function");
+                    crate::host::rt::current().set_reporter(Some(v8::Global::new(scope, reporter)));
+                    let (hooks, timers) = (log.clone(), log.clone());
+                    crate::host::rt::current().set_after_task(move |_| {
+                        let entry = format!("hook {}", realm::current().get());
+                        if hooks.borrow().last() != Some(&entry) {
+                            hooks.borrow_mut().push(entry);
+                        }
+                    });
+                    crate::host::rt::current().delay(std::time::Duration::ZERO, move |_| timers.borrow_mut().push(format!("timer {}", realm::current().get())));
+                });
+            }
+        });
+        rt.task(|scope| {
+            eval(scope, "Promise.reject(new Error('main')); child.eval(\"Promise.reject(new Error('child'))\")");
+        });
+        assert_eq!(rt.run_until(|| false), 0);
+        rt.task(|scope| {
+            assert_eq!(
+                eval(scope, "reports.join() + '|' + child.reports.join()"),
+                "main|child",
+                "each realm's reporter gets the rejections of its own promises"
+            );
+        });
+        let log = log.borrow().clone();
+        let id = child.get();
+        for entry in ["timer 0".to_owned(), format!("timer {id}"), "hook 0".to_owned(), format!("hook {id}")] {
+            assert!(log.contains(&entry), "{entry} in {log:?}");
+        }
     }
 }

@@ -32,8 +32,12 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
   (`createDocument`). 原生函数表用不包的 `bind::plain_method_with`, realm 由 data 给.
 - 记住出生的 realm, 送达时进它: `Callback` (调用、`call_with` 的 make / after、释放登记项都在那个 realm 里跑; `alive()` 在 realm 关掉后是 false),
   `Post`、`Later` 的落定 (`deferred`、`offload` 的线程和执行器、`then` 的 finish). 送给已关 realm 的回调不跑.
+- 事件循环 (`rt.rs`) 一条线程一个, 上面挂的按 realm 分: `set_after_task` / `set_reporter` 记在调用时的 realm 名下, 每个任务之后按登记的先后
+  在各自的 realm 里跑收尾钩子; 未捕获的错误和未处理的拒绝交给错误对象 (拒绝时是 promise) 出生的 context 的 realm 的 reporter;
+  `setTimer` 的定时器、`delay`、`spawn_local` 记下当时的 realm, 到时在它里面跑, realm 已关就不跑. 关 realm 时 (`on_close`) 删掉它的钩子、reporter 和 JS 定时器.
 - 检查: `cargo test --lib host::realm` (`two_contexts_in_one_isolate_route_natives_and_deliveries_to_their_own_realm`: 一个 isolate 两个 context,
-  原生函数互相调用、realm 局部量、`Later`、回调、`Post` 各自落到自己的 realm, 关掉后不再送达).
+  原生函数互相调用、realm 局部量、`Later`、回调、`Post` 各自落到自己的 realm, 关掉后不再送达; `timers_end_of_task_hooks_and_error_reports_belong_to_their_realm`:
+  定时器、收尾钩子、拒绝的上报各归各的 realm).
 - j8 (for-j8 分支) 现在没有同一个 isolate 里的第二个 context 可用 (见那个分支的 `engine/j8.md`「j8 的缺口」), j8 的页面只有 MAIN; realm 层和各模块的 `realm_local!` 两边共用.
 
 ## 哪些状态每个 realm 一份

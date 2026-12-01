@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
+use crate::host::realm::{self, RealmId};
 use crate::napi::{LocalTask, ScopeTask};
 
 pub enum Msg {
@@ -17,7 +18,7 @@ pub enum Msg {
 }
 
 enum Job {
-    Js { callback: v8::Global<v8::Function>, refed: bool },
+    Js { callback: v8::Global<v8::Function>, refed: bool, realm: RealmId },
     V8(v8::Task),
     Local(LocalTask),
 }
@@ -56,10 +57,10 @@ pub struct Loop {
     ops: Arc<AtomicIsize>,
     refs: Cell<isize>,
     rejections: RefCell<Vec<Rejection>>,
-    after_task: RefCell<Option<Hook>>,
+    after_task: RefCell<Vec<(RealmId, Hook)>>,
     hook_owed: Cell<bool>,
     busy: Arc<AtomicU64>,
-    reporter: RefCell<Option<v8::Global<v8::Function>>>,
+    reporter: RefCell<Vec<(RealmId, v8::Global<v8::Function>)>>,
     origins: RefCell<Vec<(v8::Global<v8::Value>, String)>>,
     exit: Cell<Option<i32>>,
     started: Instant,
@@ -106,7 +107,7 @@ impl Loop {
     }
 
     pub fn spawn_local(&self, task: impl FnOnce(&mut v8::PinScope) + 'static) {
-        self.local.borrow_mut().push_back(Box::new(task));
+        self.local.borrow_mut().push_back(in_realm(task));
     }
 
     pub fn keep_alive(&self, on: bool) {
@@ -114,7 +115,10 @@ impl Loop {
     }
 
     pub fn set_after_task(&self, hook: impl Fn(&mut v8::PinScope) + 'static) {
-        *self.after_task.borrow_mut() = Some(Rc::new(hook));
+        let id = realm::current();
+        let mut hooks = self.after_task.borrow_mut();
+        hooks.retain(|(known, _)| *known != id);
+        hooks.push((id, Rc::new(hook)));
     }
 
     pub fn busy(&self) -> Arc<AtomicU64> {
@@ -126,7 +130,20 @@ impl Loop {
     }
 
     pub fn set_reporter(&self, reporter: Option<v8::Global<v8::Function>>) {
-        *self.reporter.borrow_mut() = reporter;
+        let id = realm::current();
+        let mut reporters = self.reporter.borrow_mut();
+        reporters.retain(|(known, _)| *known != id);
+        reporters.extend(reporter.map(|reporter| (id, reporter)));
+    }
+
+    fn reporter_of(&self, id: RealmId) -> Option<v8::Global<v8::Function>> {
+        self.reporter.borrow().iter().find(|(known, _)| *known == id).map(|(_, reporter)| reporter.clone())
+    }
+
+    fn forget_realm(&self, id: RealmId) {
+        self.after_task.borrow_mut().retain(|(known, _)| *known != id);
+        self.reporter.borrow_mut().retain(|(known, _)| *known != id);
+        self.timers.borrow_mut().live.retain(|_, job| !matches!(job, Job::Js { realm, .. } if *realm == id));
     }
 
     pub fn exit(&self, code: i32) {
@@ -145,11 +162,11 @@ impl Loop {
 
     pub fn set_timer(&self, ms: f64, callback: v8::Global<v8::Function>, refed: bool) -> u32 {
         let at = Instant::now() + Duration::from_secs_f64(ms.max(0.0) / 1000.0);
-        self.timers.borrow_mut().add(at, Job::Js { callback, refed })
+        self.timers.borrow_mut().add(at, Job::Js { callback, refed, realm: realm::current() })
     }
 
     pub fn delay(&self, after: Duration, task: impl FnOnce(&mut v8::PinScope) + 'static) {
-        self.timers.borrow_mut().add(Instant::now() + after, Job::Local(Box::new(task)));
+        self.timers.borrow_mut().add(Instant::now() + after, Job::Local(in_realm(task)));
     }
 
     pub fn clear_timer(&self, id: u32) {
@@ -251,6 +268,7 @@ impl Runtime {
             platform,
         });
         LOOP.with(|l| *l.borrow_mut() = Some(lp.clone()));
+        realm::on_close(forget_realm);
         let context = {
             v8::scope!(let scope, &mut isolate);
             let context = v8::Context::new(scope, Default::default());
@@ -310,7 +328,9 @@ impl Runtime {
             let now = Instant::now();
             while let Some(job) = lp.due(now) {
                 match job {
-                    Job::Js { callback, .. } => self.task(|scope| _ = crate::host::bind::call(scope, &callback, &[])),
+                    Job::Js { callback, realm, .. } => {
+                        self.task(|scope| realm::v8::run_in(scope, realm, |scope| _ = crate::host::bind::call(scope, &callback, &[])))
+                    }
                     Job::V8(task) => self.v8_task(task),
                     Job::Local(task) => self.task(task),
                 }
@@ -440,20 +460,24 @@ fn report_rejections(scope: &mut v8::PinScope) {
 fn after_task(scope: &mut v8::PinScope) {
     let lp = current();
     lp.hook_owed.set(false);
-    let hook = lp.after_task.borrow().clone();
-    if let Some(hook) = hook {
-        let thrown = {
-            v8::tc_scope!(let tc, scope);
-            hook(tc);
-            let message = tc.message();
-            tc.exception().filter(|_| !tc.has_terminated()).map(|e| (v8::Global::new(tc, e), thrown_at(tc, message, e)))
-        };
-        if let Some((exception, origin)) = thrown {
-            let exception = v8::Local::new(scope, exception);
-            report_to(scope, exception, None, origin, None);
-        }
-        scope.perform_microtask_checkpoint();
+    let hooks = lp.after_task.borrow().clone();
+    for (id, hook) in hooks {
+        realm::v8::run_in(scope, id, |scope| run_hook(scope, &hook));
     }
+}
+
+fn run_hook(scope: &mut v8::PinScope, hook: &Hook) {
+    let thrown = {
+        v8::tc_scope!(let tc, scope);
+        hook(tc);
+        let message = tc.message();
+        tc.exception().filter(|_| !tc.has_terminated()).map(|e| (v8::Global::new(tc, e), thrown_at(tc, message, e)))
+    };
+    if let Some((exception, origin)) = thrown {
+        let exception = v8::Local::new(scope, exception);
+        report_to(scope, exception, None, origin, None);
+    }
+    scope.perform_microtask_checkpoint();
 }
 
 pub fn report(scope: &mut v8::PinScope, error: v8::Local<v8::Value>) {
@@ -477,7 +501,7 @@ fn report_to(scope: &mut v8::PinScope, error: v8::Local<v8::Value>, promise: Opt
         return;
     }
     let lp = current();
-    let reporter = lp.reporter.borrow().clone();
+    let reporter = lp.reporter_of(realm_of(scope, promise.map_or(error, Into::into)));
     if let Some(reporter) = reporter {
         if let Some(origin) = &origin {
             lp.origins.borrow_mut().push((v8::Global::new(scope, error), origin.clone()));
@@ -508,6 +532,26 @@ fn report_to(scope: &mut v8::PinScope, error: v8::Local<v8::Value>, promise: Opt
     }
     let kind = if promise.is_some() { "unhandled rejection" } else { "uncaught" };
     log::error!(target: "js", "[{}] {kind}: {}", lp.name, describe_at(scope, error, origin.as_deref()));
+}
+
+fn in_realm(task: impl FnOnce(&mut v8::PinScope) + 'static) -> LocalTask {
+    let id = realm::current();
+    Box::new(move |scope| {
+        if realm::is_open(id) {
+            realm::v8::run_in(scope, id, task);
+        }
+    })
+}
+
+fn forget_realm(id: RealmId) {
+    if let Some(lp) = LOOP.with(|l| l.borrow().clone()) {
+        lp.forget_realm(id);
+    }
+}
+
+fn realm_of(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> RealmId {
+    let context = v8::Local::<v8::Object>::try_from(value).ok().and_then(|object| object.get_creation_context(scope));
+    context.map_or_else(realm::current, realm::v8::of)
 }
 
 pub fn origin_of(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> Option<String> {
