@@ -53,7 +53,7 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
 | 每个 realm 一份 (`realm_local!`) | 仍是每条线程一份 |
 | --- | --- |
 | `dom` 的文档、资源目录、外链加载、拖拽图 (`DOC` `ASSETS` `LOADS` `PICTURE`) | `rt` 的事件循环 `LOOP` (钩子、reporter、定时器按 realm 记在里面) |
-| `webnative` 的 surface 与唤醒 (`STATE`) | `web` 的页面表、上行连接、堆上限、线程记录 (`WEBS` `UPSTREAM` `HEAP_MB` `THREADS`) |
+| `webnative` 的 surface 与唤醒 (`STATE`) | `web` 的页面表、上行连接、堆上限、线程记录 (`WEBS` `UPSTREAM` `HEAP_MB` `THREADS`), `webnative/dialog` 等回答时看的停止标志 (`STOPPING`) |
 | `iframe` 的子框架、框架信件的监听、到父文档的连接 (`FRAMES` `LISTENER` `UP`) | `sys` 的平台、`child`、`backends`、`backend` 的后端配置 |
 | `modules` 的模块表与 import map (`MAP` `IMPORT_MAP`, 含授予的 `acde:` 模块) | `capabilities/` 的各模块 (授予只给顶层页面) |
 | `host` 的结构化克隆钩子与占位 (`HOOKS` `PLACEHOLDERS`) | `picker` (选择器、拖放的文件)、`inspector`、`profile`、`gpuwatch` |
