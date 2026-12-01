@@ -16,8 +16,9 @@ CRT 静态链接 (`.cargo/config.toml` 的 `+crt-static`). arm64 暂不做 (没�
 D3D12 调试层 (要装「图形工具」可选功能). 没有: 通知、WebGPU、network / office / 语音. 依赖里不要 winapi
 (fslock、async-dnssd 现在是 crates.io 原版, 经 v8 / sspi 会带进 winapi).
 
-编好运行时和网页宿主后, 在有 GPU 的机器上用 `bash scripts/standalone/check.sh` 验证独立应用启动、重载、退出和服务清理.
-脚本以无窗口模式运行, 测试包和日志写到 `logs/standalone.*`.
+在有 GPU 的机器上用 `ACDEV_RUNTIME=<用本仓库编出的 acdev> bash scripts/standalone/check.sh` 验证单应用 (`app <id>`): 铺满宿主窗口、从后端取数据、重载时后端重起、
+关窗口后以 0 退出且后端和它的子进程都结束; 找不到的应用、没有 `apiLevel` 和级别过高的包以 2 退出. 无窗口模式, 经开发通道 (`ACDE_DEV`, 见
+`docs/agents/dev/dev-ipc.md`) 观察和操作, 测试包和日志写到 `logs/standalone.*`.
 
 Windows 上用 `bash scripts/backends/check.sh` 验收应用后端 (见 `docs/agents/web/backend.md`「Windows 后端契约」). 测试包 (`scripts/backends/`) 有 Node、Bun 两个带后端的应用和一个旧预加载的;
 预加载从并排检出的 acdev (`../acde/src/listen.ts`, 或设 `ACDE_SRC` / 直接给成品 `ACDE_LISTEN`) 现场打包. 每个后端: 页面跑 GET、带体 POST、分块、8 个并发、

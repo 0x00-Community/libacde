@@ -12,7 +12,7 @@ export interface Modifiers {
 
 export const WINDOW_EVENTS = [
   'window', 'windowopen', 'windowclose', 'windowtitle', 'windowstate',
-  'windowactivate', 'windowparent', 'windowmenus', 'windowcrash', 'windowhang', 'windowresponsive',
+  'windowactivate', 'windowparent', 'windowmenus', 'windowdialog', 'windowdialoggone', 'windowcrash', 'windowhang', 'windowresponsive',
   'windowattention', 'windowready', 'windowshow', 'windowgeometry', 'windowdesk', 'currentdesk',
 ] as const
 export const windowsEventName = (type: string): string => (type !== 'window' && type.startsWith('window') ? type.slice('window'.length) : type)
@@ -22,6 +22,11 @@ export interface WindowEvent {
   readonly type: WindowEventType
   readonly window: number
   readonly [field: string]: unknown
+}
+
+export interface DialogNatives {
+  token(): number
+  wait(token: number): string | null
 }
 
 export type PanelEnd = 'parent-closed' | 'refused' | 'dismissed'

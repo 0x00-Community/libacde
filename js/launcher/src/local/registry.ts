@@ -97,11 +97,20 @@ export class LocalRegistry {
         : files.readDir(root.dir).sort().map((name) => join(root.dir, name)).filter((dir) => files.readText(join(dir, 'package.json')) !== null)
       for (const dir of candidates) if (!dirs.some((d) => d.dir === dir)) dirs.push({ dir, system: root.system })
     }
-    const read = dirs.map(({ dir, system }) => {
+    const refused: string[] = []
+    const listed = dirs.map(({ dir, system }) => {
       const found = LocalRegistry.#read(files, dir)
       return found && { ...found, system }
     }).filter((p): p is { dir: string; name: string; manifest: PackageManifest; system: boolean } => p !== null)
-    const owner = read.find((p) => (p.manifest.desktops ?? []).some((d) => desktopId === null || d.id === desktopId))
+    const read = listed.filter((p) => {
+      const refusal = Manifest.levelRefusal(p.manifest.apiLevel)
+      if (refusal) refused.push(`${p.dir}/package.json: ${refusal}`)
+      return !refusal
+    })
+    const desktopOf = (p: { manifest: PackageManifest }) => (p.manifest.desktops ?? []).find((d) => desktopId === null || d.id === desktopId)
+    const owner = read.find(desktopOf)
+    const unadmitted = owner ? undefined : listed.find(desktopOf)
+    if (unadmitted) AppLookup.admit(`desktop ${desktopOf(unadmitted)!.id}`, unadmitted.manifest)
     if (!owner) {
       const where = roots.map((r) => r.dir).join(':') || 'none'
       const name = desktopId === null ? 'no desktop' : `no desktop ${desktopId}`
@@ -109,7 +118,6 @@ export class LocalRegistry {
         + `or install a desktop package (acdev install in its project${given.user ? `, into ${join(given.user, 'acde', 'packages')}` : ''})`
       throw Object.assign(new Error(`${name} in ACDE_PATH or the package folders (${where}): ${fix}`), { status: 404 })
     }
-    const refused: string[] = []
     const packages: LocalPackage[] = read.map((p) => ({ ...p, resources: AppLookup.resources(p.dir, p.manifest), system: p === owner }))
     const desktopPackage = packages[read.indexOf(owner)]!
     const desktop = LocalRegistry.#desktop(desktopPackage, desktopId, refused)

@@ -73,6 +73,7 @@ export interface Findings {
 // biome-ignore lint/complexity/noStaticOnlyClass: moved unchanged from @acde/api's validate.ts
 export class Manifest {
   static readonly HEAP_MB = 256
+  static readonly MAX_ID_BYTES = 48
   static readonly MIN_HEAP_MB = 32
   static readonly CAPABILITIES: ReadonlySet<string> = new Set([...SYSTEM_CAPABILITIES, ...SHELL_MODULES])
   static readonly #SHELL: ReadonlySet<string> = new Set(SHELL_MODULES)
@@ -213,6 +214,12 @@ export class Manifest {
     return level >= MIN_API_LEVEL && level <= API_LEVEL
   }
 
+  static levelRefusal(raw: unknown): string | null {
+    const level = Manifest.apiLevel(raw)
+    if (level === null) return Manifest.UNVERSIONED
+    return typeof level === 'string' ? level : Manifest.refusal(level)
+  }
+
   static refusal(level: number): string | null {
     if (Manifest.supports(level)) return null
     const runtime = MIN_API_LEVEL === API_LEVEL ? `is level ${API_LEVEL}` : `supports levels ${MIN_API_LEVEL}–${API_LEVEL}`
@@ -222,6 +229,13 @@ export class Manifest {
   static heapMb(value: unknown, fallback: number): number {
     const mb = Number(value)
     return Number.isFinite(mb) && mb >= Manifest.MIN_HEAP_MB ? mb : fallback
+  }
+
+  static idTooLong(id: string): string | null {
+    const bytes = new globalThis.TextEncoder().encode(id).length
+    if (bytes <= Manifest.MAX_ID_BYTES) return null
+    return `the id is ${bytes} bytes, over the limit of ${Manifest.MAX_ID_BYTES}: the app's Unix sockets live under `
+      + 'ACDE_APP_SOCKETS, a path that ends in the id, and a socket path holds at most 107 bytes'
   }
 
   static app(raw: unknown): AppManifest | string {
@@ -234,6 +248,8 @@ export class Manifest {
       icon = text('icon'),
       entry = text('entry')
     if (!id || !label || !icon || !entry || !/^[\w-]+$/.test(id) || !entry.startsWith('/')) return incomplete
+    const long = Manifest.idTooLong(id)
+    if (long) return `app ${id}: ${long}`
     const backend = Manifest.#backend(field('backend'))
     if (typeof backend === 'string') return `app ${id}: ${backend}`
     if (entry.endsWith('/') && !backend)

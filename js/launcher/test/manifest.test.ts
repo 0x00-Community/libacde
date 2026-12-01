@@ -217,3 +217,15 @@ describe('the window frame an app asks for', () => {
     assert.equal(app('hidden'), "app term: frame is true, false or 'overlay'")
   })
 })
+
+describe('the id of an app', () => {
+  const app = (id: string) => Manifest.app({ id, label: 'Notes', icon: 'text-editor', entry: '/index.html' })
+
+  test('is at most 48 bytes, so its socket directory leaves room for socket names', () => {
+    assert.equal(typeof app('a'.repeat(48)), 'object')
+    const refused = app('a'.repeat(49))
+    assert.equal(typeof refused, 'string')
+    const reason = /^app a+: the id is 49 bytes, over the limit of 48: the app's Unix sockets live under ACDE_APP/
+    assert.match(refused as string, reason)
+  })
+})

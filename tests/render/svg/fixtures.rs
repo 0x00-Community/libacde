@@ -72,10 +72,10 @@ fn simple_path_matches_usvg_on_os_v2_fixtures() {
             unparsable += 1;
             continue;
         };
-        let (a, b) = (a.raster(), b.raster());
-        if a != text.raster() {
+        if a.doc.scene() != text.doc.scene() {
             from_dom.push(path.file_name().unwrap().to_string_lossy().to_string());
         }
+        let (a, b) = (a.raster(), b.raster());
         let differing = a.chunks(4).zip(b.chunks(4)).filter(|(x, y)| x.iter().zip(y.iter()).any(|(p, q)| p.abs_diff(*q) > 24)).count();
         if differing * 100 > (SIZE * SIZE) as usize / 2 {
             bad.push((path.file_name().unwrap().to_string_lossy().to_string(), differing));

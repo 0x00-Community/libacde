@@ -453,8 +453,8 @@ export class RemoteBridge {
     const shell = new Set<string>(init.tier?.shell ?? [])
     const globalWindows = () => ({
       ...windows.api,
-      ...Rpc.calls(() => rpc, 'windows', 'kill', 'focus', 'hide', 'show', 'requestState', 'invokeMenu', 'stats', 'animate', 'shortcut', 'unshortcut', 'place',
-        'addDesk', 'removeDesk', 'showDesk', 'moveToDesk', 'setWallpaper', 'screenshot'),
+      ...Rpc.calls(() => rpc, 'windows', 'kill', 'focus', 'hide', 'show', 'requestState', 'invokeMenu', 'answerDialog', 'stats', 'animate', 'shortcut',
+        'unshortcut', 'place', 'addDesk', 'removeDesk', 'showDesk', 'moveToDesk', 'setWallpaper', 'screenshot'),
     })
     const tier = {
       packages: () => ({ ...Rpc.calls(() => rpc, 'packages', 'refresh', 'install', 'natives', 'runNative'), on: windows.notices.for('apps', ['changed']) }),

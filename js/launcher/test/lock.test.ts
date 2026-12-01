@@ -47,5 +47,8 @@ describe('the lock page preview of acdev dev', () => {
     assert.equal(lookup.find('desk', ['/pkgs'], '/').desktop.lock, 'lock.html')
     assert.equal(lookup.find('/pkgs/desk', [], '/').dir, '/pkgs/desk')
     assert.throws(() => lookup.find('other', ['/pkgs'], '/'), /no desktop other in ACDE_PATH/)
+    const old = JSON.stringify({ acde: { apps: [], desktops: [{ id: 'desk', name: 'Desk', entry: 'index.html', lock: 'lock.html' }] } })
+    const unversioned = new DesktopLookup({ readText: (path: string) => (path === '/pkgs/desk/package.json' ? old : null), readDir: (dir: string) => (dir === '/pkgs' ? ['desk'] : []) })
+    assert.throws(() => unversioned.find('desk', ['/pkgs'], '/'), { message: /^desk: no acde\.apiLevel/, status: 409 } as never)
   })
 })

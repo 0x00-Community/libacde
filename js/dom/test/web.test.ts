@@ -453,3 +453,16 @@ test('WindowControlsOverlayGeometryChangeEvent needs a DOMRect and defaults visi
   assert.equal(web.run("new WindowControlsOverlayGeometryChangeEvent('geometrychange', { titlebarAreaRect: new DOMRect(1, 2, 3, 4) }).visible"), false)
   assert.throws(() => web.run("new WindowControlsOverlayGeometryChangeEvent('geometrychange', {})"), /DOMRect/)
 })
+
+test('alert, confirm and prompt ask the window system when one answers, after acdev\'s preset answers', async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  const asked: [string, string, string | null][] = []
+  web.internals.env.dialog = (kind, message, value) => {
+    asked.push([kind, message, value])
+    return kind === 'alert' ? { accept: false } : kind === 'confirm' ? { accept: true } : { accept: true, text: 'Ada' }
+  }
+  assert.deepEqual(web.json('[alert("Hi"), confirm("Go?"), prompt("Name?", "x")]'), [null, true, 'Ada'])
+  assert.deepEqual(asked, [['alert', 'Hi', null], ['confirm', 'Go?', null], ['prompt', 'Name?', 'x']])
+  web.internals.env.dialog = () => null
+  assert.deepEqual(web.json('[confirm("Go?"), prompt("Name?", "x")]'), [false, null], 'no window system: as before')
+})

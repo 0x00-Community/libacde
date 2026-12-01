@@ -4,8 +4,12 @@ use std::sync::{Arc, Mutex};
 
 use crate::host::surface::{Event, Surface};
 
+mod dialog;
 mod surface;
 
+pub(crate) use dialog::DIALOG_ANSWER;
+#[cfg(feature = "engine-v8")]
+pub(crate) use dialog::{DIALOG, watch_stopping};
 pub(crate) use surface::{SURFACE, clipboard_files};
 
 #[derive(Default)]

@@ -1,36 +1,31 @@
 import assert from 'node:assert/strict'
-import { mkdir, rename } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { createConnection, type Socket } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const artifacts = process.argv[2]
 assert.ok(artifacts, 'Run this check through scripts/standalone/check.sh')
+const runtime = process.env['ACDEV_RUNTIME']
+assert.ok(runtime, 'ACDEV_RUNTIME is the acdev runtime binary to check (acdev-next builds it with this library)')
 const run = resolve(artifacts)
 const pkg = join(run, 'fixture')
 const leveled = join(run, 'fixture-level2')
 const unversioned = join(run, 'fixture-unversioned')
-const debug = join(run, 'debug')
 const home = join(run, 'home')
-const binary = process.platform === 'win32' ? 'acdev.exe' : 'acdev'
-const runtime = process.env['ACDEV_RUNTIME'] ?? resolve('target', 'release', binary)
-const host = process.env['ACDE_APP'] ?? resolve('web', 'packages', 'acde-host', 'dist')
+const runtimeDir = await mkdtemp(join(tmpdir(), 'acde-check-'))
+const windows = process.platform === 'win32'
 
-interface FixtureState {
-  webs: string[]
-  title: string
-  windows: { window: number; mode: string; width: number; height: number }[]
-}
-
-await Promise.all([pkg, leveled, unversioned, debug, home].map((path) => mkdir(path, { recursive: true })))
+await Promise.all([pkg, leveled, unversioned, home].map((path) => mkdir(path, { recursive: true })))
 await Promise.all([
   Bun.write(join(pkg, 'package.json'), JSON.stringify({
     name: 'standalone-smoke',
     acde: {
       apiLevel: 1,
-      desktops: [{ id: 'smoke', name: 'Smoke Desktop', entry: 'desktop.html' }],
       apps: [
         {
           id: 'smoke-app', label: 'Smoke App', icon: 'editor',
-          entry: '/smoke/app.html', capabilities: {}, services: ['smoke'],
+          entry: '/smoke/app.html', backend: { entry: '/smoke/server.js' },
         },
         {
           id: 'terminal-app', label: 'Terminal App', icon: 'term',
@@ -38,7 +33,6 @@ await Promise.all([
         },
       ],
       assets: { '/smoke/': ['.'] },
-      services: [{ name: 'smoke', module: 'service.js' }],
     },
   })),
   Bun.write(join(leveled, 'package.json'), JSON.stringify({
@@ -55,47 +49,131 @@ await Promise.all([
     acde: { apps: [{ id: 'old-app', label: 'Old App', icon: 'app', entry: '/old/app.html' }], assets: { '/old/': ['.'] } },
   })),
   Bun.write(join(unversioned, 'app.html'), '<!doctype html><title>Old</title>'),
-  Bun.write(join(pkg, 'desktop.html'), '<!doctype html><title>Smoke Desktop</title>'),
   Bun.write(join(pkg, 'app.html'), `<!doctype html><title>Starting</title>
 <script type="module">
-import smoke from 'acde:smoke'
-document.title = await smoke.title()
+const answer = await fetch('/title')
+document.title = await answer.text()
 </script>`),
-  Bun.write(join(pkg, 'service.js'), `export default ({ spawn, log }) => {
-  const child = spawn([${JSON.stringify(process.execPath)}, '-e', 'await Bun.stdin.text()'])
-  log('smoke child ' + child.pid)
-  return {
-    api: { smoke: { title: () => 'Smoke App' } },
-    close: () => {
-      child.end()
-      log('smoke service closed')
-    },
-  }
-}`),
+  Bun.write(join(pkg, 'server.js'), `const child = Bun.spawn([process.execPath, '-e', 'await Bun.stdin.text()'], { stdin: 'pipe' })
+console.log('smoke child ' + child.pid)
+process.on('SIGTERM', () => {
+  console.log('smoke backend closed')
+  process.exit(0)
+})
+Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response('Smoke App') })
+`),
+  Bun.write(join(pkg, 'acde-listen.js'), `const serve = Bun.serve
+Bun.serve = ({ port, hostname: _, ...options }) => serve.call(Bun, { ...options, unix: process.env.ACDE_APP_SOCKETS + '/' + port + '.sock' })
+`),
 ])
 
-function start(id: string) {
+interface Web {
+  readonly name: string
+  readonly app: string | null
+  readonly window: number
+  readonly title: string | null
+}
+
+interface Window {
+  readonly ref: string
+  readonly id: number
+  readonly app: string | null
+  readonly mode: string
+  readonly rect: readonly [number, number, number, number]
+}
+
+interface Answer {
+  readonly id: number
+  readonly ok: boolean
+  readonly result?: unknown
+  readonly error?: string
+}
+
+class DevLink {
+  readonly #socket: Socket
+  readonly #waiting = new Map<number, (answer: Answer) => void>()
+  #next = 0
+  #buffered = ''
+
+  private constructor(socket: Socket) {
+    this.#socket = socket
+    socket.setEncoding('utf8')
+    socket.on('data', (chunk: string) => {
+      this.#buffered += chunk
+      for (let end = this.#buffered.indexOf('\n'); end >= 0; end = this.#buffered.indexOf('\n')) {
+        const line = this.#buffered.slice(0, end)
+        this.#buffered = this.#buffered.slice(end + 1)
+        const message = JSON.parse(line) as Answer & { type: string }
+        if (message.type === 'response') this.#waiting.get(message.id)?.(message)
+      }
+    })
+    this.#send({ type: 'hello', role: 'dev' })
+  }
+
+  static async open(path: string, exited: () => number | null): Promise<DevLink> {
+    const deadline = Date.now() + 20_000
+    for (;;) {
+      const socket = await new Promise<Socket | null>((done) => {
+        const attempt = createConnection(path)
+        attempt.once('connect', () => done(attempt))
+        attempt.once('error', () => done(null))
+      })
+      if (socket) return new DevLink(socket)
+      const code = exited()
+      if (code !== null) throw new Error(`the runtime exited with ${code} before it listened on ${path}`)
+      if (Date.now() > deadline) throw new Error(`the runtime did not listen on ${path} within 20 s`)
+      await Bun.sleep(100)
+    }
+  }
+
+  #send(message: object): void {
+    this.#socket.write(`${JSON.stringify(message)}\n`)
+  }
+
+  post(op: string, args: Record<string, unknown> = {}): void {
+    this.#send({ type: 'request', id: ++this.#next, op, ...args })
+  }
+
+  async request<T>(op: string, args: Record<string, unknown> = {}, ms = 20_000): Promise<T> {
+    const id = ++this.#next
+    const answered = new Promise<Answer>((done) => this.#waiting.set(id, done))
+    this.#send({ type: 'request', id, op, ...args })
+    const late = new Promise<'late'>((done) => setTimeout(done, ms, 'late').unref())
+    const answer = await Promise.race([answered, late])
+    this.#waiting.delete(id)
+    if (answer === 'late') throw new Error(`${op}: no answer within ${ms} ms`)
+    if (!answer.ok) throw new Error(`${op}: ${answer.error}`)
+    return answer.result as T
+  }
+
+  close(): void {
+    this.#socket.destroy()
+  }
+}
+
+function devAddress(id: string): string {
+  return windows ? `\\\\.\\pipe\\acde-standalone-check-${process.pid}-${id}` : join(run, `${id}.sock`)
+}
+
+function start(id: string, dev: string | null = null) {
   const env = { ...process.env }
-  delete env['ACDE_BACKEND']
-  delete env['ACDE_DEV']
-  return Bun.spawn([runtime, 'app', id], {
+  for (const name of ['ACDE_BACKEND', 'ACDE_DEV', 'ACDE_MANAGER_FD', 'ACDE_PLACES']) delete env[name]
+  return Bun.spawn([runtime!, 'app', id], {
     env: {
       ...env,
-      ACDE_APP: host,
-      ACDE_PATH: [pkg, leveled, unversioned].join(process.platform === 'win32' ? ';' : ':'),
-      ACDE_DESKTOP: 'smoke',
+      ...(dev && { ACDE_DEV: dev }),
+      ACDE_PATH: [pkg, leveled, unversioned].join(windows ? ';' : ':'),
       ACDE_HEADLESS: '1',
       ACDE_SIZE: '800x600',
       ACDE_SCALE: '1',
       ACDE_STORAGE: '',
-      ACDE_DEBUG_DIR: debug,
       HOME: home,
       USERPROFILE: home,
       XDG_CONFIG_HOME: home,
       XDG_DATA_HOME: home,
       XDG_STATE_HOME: home,
       XDG_CACHE_HOME: home,
-      XDG_RUNTIME_DIR: home,
+      XDG_RUNTIME_DIR: runtimeDir,
       ...Object.fromEntries(['DESKTOP', 'DOCUMENTS', 'DOWNLOAD', 'MUSIC', 'PICTURES', 'VIDEOS'].map((n) => [`XDG_${n}_DIR`, join(home, 'places', n)])),
     },
     stdout: Bun.file(join(run, `${id}.stdout.log`)),
@@ -103,98 +181,110 @@ function start(id: string) {
   })
 }
 
-const child = start('smoke-app')
-
-async function waitFor<T>(read: () => Promise<T | undefined>, label: string): Promise<T> {
-  const deadline = Date.now() + 12_000
-  while (Date.now() < deadline) {
-    const result = await read()
-    if (result !== undefined) return result
-    if (child.exitCode !== null) throw new Error(`the runtime exited with ${child.exitCode} before ${label}`)
-    await Bun.sleep(50)
+async function until<T>(label: string, read: () => Promise<T | undefined>, exited: () => number | null, ms = 20_000): Promise<T> {
+  const deadline = Date.now() + ms
+  let last: unknown = null
+  for (;;) {
+    const value = await read().catch((error: unknown) => {
+      last = error
+      return undefined
+    })
+    if (value !== undefined) return value
+    const code = exited()
+    if (code !== null) throw new Error(`the runtime exited with ${code} before ${label}`)
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}${last ? ` (last: ${String(last)})` : ''}`)
+    await Bun.sleep(100)
   }
-  throw new Error(`Timed out waiting for ${label}`)
 }
 
-async function call<T>(name: string, source: string): Promise<T> {
-  const base = join(debug, name)
-  await Bun.write(`${base}.tmp`, `export default ${source}`)
-  await rename(`${base}.tmp`, `${base}.mjs`)
-  const result = await waitFor(async () => {
-    const file = Bun.file(`${base}.out`)
-    if (!await file.exists()) return undefined
-    return file.json().catch(() => undefined) as Promise<{ value: T; error?: string } | undefined>
-  }, name)
-  if (result.error) throw new Error(result.error)
-  return result.value
+async function exitCode(handle: ReturnType<typeof start>, ms: number): Promise<number | 'running'> {
+  const timeout = new Promise<'running'>((done) => setTimeout(done, ms, 'running').unref())
+  return await Promise.race([handle.exited, timeout])
 }
 
-async function assertExited(app: string, processHandle: ReturnType<typeof start>, code: number): Promise<void> {
+function alive(pid: number): boolean {
   try {
-    const timeout = new Promise<null>((done) => setTimeout(done, 8000, null).unref())
-    assert.equal(await Promise.race([processHandle.exited, timeout]), code, `${app} did not exit with status ${code}`)
-    const log = await Bun.file(join(run, `${app}.stderr.log`)).text()
-    assert.match(log, /smoke service closed/)
-    const pid = Number(log.match(/smoke child (\d+)/)?.[1])
-    assert.ok(Number.isInteger(pid) && pid > 0, 'Service reported an invalid child PID')
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
-    console.log(`${app} exited with ${code}; its desktop service closed and child ${pid} exited`)
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function backendChildren(log: string): Promise<number[]> {
+  const text = await Bun.file(log).text()
+  return [...text.matchAll(/\[smoke-app#backend\] smoke child (\d+)/g)].map((match) => Number(match[1]))
+}
+
+async function smoke(): Promise<void> {
+  const dev = devAddress('smoke-app')
+  const child = start('smoke-app', dev)
+  const exited = () => child.exitCode
+  const log = join(run, 'smoke-app.stderr.log')
+  let link: DevLink | null = null
+  try {
+    link = await DevLink.open(dev, exited)
+    const page = await until('the smoke-app page', async () => {
+      const { webs } = await link!.request<{ webs: Web[] }>('webs')
+      return webs.find((web) => web.app === 'smoke-app')
+    }, exited)
+    assert.match(page.name, /^smoke-app#/)
+    const title = (web: string) => link!.request<{ value: unknown }>('eval', { web, code: 'document.title' }).then((answer) => answer.value)
+    await until('the title the backend gives', async () => ((await title(page.name)) === 'Smoke App' ? true : undefined), exited)
+    const snapshot = await link.request<{ windows: Window[] }>('snapshot')
+    assert.equal(snapshot.windows.length, 1, `one window: ${JSON.stringify(snapshot.windows)}`)
+    const window = snapshot.windows[0]!
+    assert.deepEqual([window.id, window.app, window.mode, window.rect], [page.window, 'smoke-app', 'fullscreen', [0, 0, 800, 600]])
+    const [first] = await until('the backend child', async () => ((await backendChildren(log)).length === 1 ? backendChildren(log) : undefined), exited)
+    assert.ok(alive(first!), 'the backend child runs while the app is open')
+    console.log(`smoke-app runs in window ${page.window} at 800x600; its backend answered and its child ${first} runs`)
+
+    await Bun.write(join(pkg, 'app.html'), '<!doctype html><title>Reloaded App</title>')
+    await link.request('reload', { web: page.name })
+    const again = await until('the reloaded page', async () => {
+      const { webs } = await link!.request<{ webs: Web[] }>('webs')
+      const web = webs.find((w) => w.app === 'smoke-app')
+      return web && (await title(web.name)) === 'Reloaded App' ? web : undefined
+    }, exited)
+    assert.equal(again.window, page.window, 'the reloaded app keeps its window')
+    const [, second] = await until('the restarted backend child', async () => ((await backendChildren(log)).length === 2 ? backendChildren(log) : undefined), exited)
+    await until(`the first backend child ${first} to end`, async () => (alive(first!) ? undefined : true), exited, 5000)
+    assert.ok(alive(second!), 'the restarted backend child runs')
+    console.log(`reloaded the app in window ${again.window}; its backend restarted (child ${first} ended, ${second} runs)`)
+
+    link.post('act', { ref: window.ref, action: 'close' })
+    assert.equal(await exitCode(child, 8000), 0, 'smoke-app exits with 0 once its window is closed')
+    const closed = (await Bun.file(log).text()).match(/\[smoke-app#backend\] smoke backend closed/g) ?? []
+    assert.equal(closed.length, 2, 'the backend was stopped at the reload and at the close')
+    await until(`the backend child ${second} to end`, async () => (alive(second!) ? undefined : true), () => null, 5000)
+    console.log(`smoke-app exited with 0 once its window closed; its backend stopped and child ${second} ended`)
   } finally {
-    if (processHandle.exitCode === null) processHandle.kill()
-    await processHandle.exited
+    link?.close()
+    if (child.exitCode === null) child.kill()
+    await child.exited
+  }
+}
+
+async function refused(app: string, message: RegExp): Promise<void> {
+  const child = start(app)
+  try {
+    const code = await exitCode(child, 8000)
+    const log = await Bun.file(join(run, `${app}.stderr.log`)).text()
+    assert.equal(code, 2, `${app} did not exit with 2: ${log}`)
+    assert.match(log, message)
+    console.log(`${app} exited with 2: ${log.match(message)![0]}`)
+  } finally {
+    if (child.exitCode === null) child.kill()
+    await child.exited
   }
 }
 
 try {
-  const state = await call<FixtureState>('standalone', `async (api) => {
-    for (let attempt = 0; attempt < 40; attempt++) {
-      const webs = api.webs().map(({ name }) => name)
-      const app = webs.find((name) => name.startsWith('smoke-app#'))
-      if (app && await api.web(app, 'document.title').catch(() => '') === 'Smoke App') {
-        return { webs, title: 'Smoke App', windows: api.shell.windows() }
-      }
-      await api.sleep(100)
-    }
-    throw new Error('App did not read the selected desktop service')
-  }`)
-  console.log(JSON.stringify(state))
-  assert.deepEqual(state.webs.map((name) => name.split('#')[0]), ['smoke-app'])
-  assert.equal(state.windows.length, 1)
-  const window = state.windows[0]!
-  assert.deepEqual([window.mode, window.width, window.height], ['fullscreen', 800, 600])
-  const serviceLog = await Bun.file(join(run, 'smoke-app.stderr.log')).text()
-  const pid = Number(serviceLog.match(/smoke child (\d+)/)?.[1])
-  assert.ok(Number.isInteger(pid) && pid > 0, 'Service reported an invalid child PID')
-  assert.ok(process.kill(pid, 0), 'The service child must be running while the app is open')
-  const id = window.window
-  await Bun.write(join(pkg, 'app.html'), '<!doctype html><title>Reloaded App</title>')
-  const reloaded = await call('reload-app', `async (api) => {
-    await api.broker.devReload('smoke-app')
-    for (let attempt = 0; attempt < 40; attempt++) {
-      if (await api.web('smoke-app#${id}', 'document.title').catch(() => '') === 'Reloaded App') {
-        return api.shell.windows().map(({ window, mode }) => [window, mode])
-      }
-      await api.sleep(100)
-    }
-    throw new Error('App did not reload in its fullscreen window')
-  }`)
-  assert.deepEqual(reloaded, [[id, 'fullscreen']])
-  console.log(`Reloaded the app in fullscreen window ${id}`)
-  await call('close-app', `async (api) => { setTimeout(() => api.broker.closeWeb(${id}), 100); return true }`)
-  await assertExited('smoke-app', child, 0)
+  await smoke()
+  await refused('missing-app', /acdev: no app missing-app in ACDE_PATH/)
+  await refused('old-app', /acdev: old-app: no acde\.apiLevel: .*rebuild it with the current acde \(level 1\)/)
+  await refused('level2-app', /acdev: level2-app: needs level 2, runtime is level 1/)
+  if (windows) await refused('terminal-app', /Terminal App needs "terminal" \(unsupported on this platform\)/)
 } finally {
-  if (child.exitCode === null) child.kill()
-  await child.exited
-}
-
-await assertExited('missing-app', start('missing-app'), 1)
-assert.match(await Bun.file(join(run, 'missing-app.stderr.log')).text(), /no app missing-app/)
-await assertExited('old-app', start('old-app'), 1)
-assert.match(await Bun.file(join(run, 'old-app.stderr.log')).text(), /old-app: no acde\.apiLevel: .*rebuild it with the current acde \(level 1\)/)
-await assertExited('level2-app', start('level2-app'), 1)
-assert.match(await Bun.file(join(run, 'level2-app.stderr.log')).text(), /level2-app: needs level 2, runtime is level 1/)
-if (process.platform === 'win32') {
-  await assertExited('terminal-app', start('terminal-app'), 1)
-  const failure = await Bun.file(join(run, 'terminal-app.stderr.log')).text()
-  assert.match(failure, /Terminal App needs "terminal" \(unsupported on this platform\)/)
+  await rm(runtimeDir, { recursive: true, force: true })
 }

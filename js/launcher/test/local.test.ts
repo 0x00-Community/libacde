@@ -97,6 +97,15 @@ describe('the local registry of acdev dev', () => {
     assert.equal(LocalRegistry.scan(files(TREE), dev(['/work']), 'desk').desktopIcon(), null, 'none given')
   })
 
+  test('a package outside the contract levels is refused: its apps are not listed; its desktop does not start', () => {
+    const tree = { ...TREE, '/work/old/package.json': JSON.stringify({ name: 'old', acde: { apps: [app('olda')] } }) }
+    const registry = LocalRegistry.scan(files(tree), dev(['/work']), 'desk')
+    assert.equal(registry.app('olda'), undefined)
+    assert.ok(registry.refused.some((line) => line.startsWith('/work/old/package.json: no acde.apiLevel')), registry.refused.join('\n'))
+    const above = { '/work/desk/package.json': JSON.stringify({ name: 'desk', acde: { ...JSON.parse(DESK).acde, apiLevel: 99 } }) }
+    assert.throws(() => LocalRegistry.scan(files(above), dev(['/work']), 'desk'), { message: /^desktop desk: needs level 99, runtime/, status: 409 } as never)
+  })
+
   test('no desktop id takes the first desktop; an unknown one is a 404', () => {
     assert.equal(LocalRegistry.scan(files(TREE), dev(['/work']), null).desktop.desktop.id, 'desk')
     assert.throws(() => LocalRegistry.scan(files(TREE), dev(['/work']), 'other'), {

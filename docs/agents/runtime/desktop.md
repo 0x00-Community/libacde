@@ -104,6 +104,15 @@
 - **父窗口和模态**: 快照的 `parent`; 模态对话框总在父窗口之上, 激活父窗口时焦点落在对话框上. 桌面给父子窗口编组 (任务栏只列顶层) 时看它.
 - **应用菜单**: 有桌面时运行时不在窗框上画应用菜单, 应用 `setMenus` 的菜单经 `on('menus')` 交给桌面, 桌面要显示就自己画 (菜单栏、窗口菜单都行),
   选中时调 `invokeMenu(id, menu, item)`. 不画也合法, 只是应用菜单没有入口. 菜单项的快捷键也由桌面决定要不要绑.
+- **页面的对话框** (`alert` / `confirm` / `prompt`, 只有桌面页收得到): 应用页调这三个时, 页面的脚本停住等回答 (HTML 规范要求的阻塞),
+  管家把请求推给桌面 `on('dialog')` (`WindowDialogEvent {window, id, kind, message, value?}`, `type` 是 `windowdialog`). `message`、`value` 是
+  纯文本, 只能当文字显示, 不能当标记解析. 桌面画一个只对那个窗口模态的对话框 (应用名、图标、标题从自己的窗口表取), 用
+  `answerDialog(id, {accept, text?})` 回答: `alert` 任何回答都关掉、`accept` 不看; `confirm` 的结果是 `accept`; `prompt` 是 `accept: false`
+  回 `null`, `accept: true` 回 `text`, 没给 `text` 回默认文字. 一个窗口同一时间最多一个对话框, 后一个在前一个答完后才来. 页面没等到回答就走了
+  (窗口关了、换了页面、崩溃) 时管家推 `on('dialoggone')` (`{window, id}`, `type` 是 `windowdialoggone`), 桌面收起它, 不用回答.
+  桌面页断开或重启时, 管家把还开着的 `windowdialog` 全部重推给新的桌面页; 提问时没有桌面页连着, 或 3 秒内没有桌面页回来, 管家答
+  「没有桌面」, 运行时退回没有桌面时的做法 (现在: `alert` 是页面里不挡脚本的提示条, `confirm` 回 false, `prompt` 回 null). `beforeunload`
+  的询问不走这里 (还没做). 运行时一侧的做法见 `docs/agents/runtime/layout.md`「会话里的对话框」.
 
 ## 虚拟桌面
 
@@ -300,6 +309,7 @@ acdes 一列按 acdes 的代码核对过; 宿主窗口一列取自 `docs/agents/
 | `acde:permissions`、`capabilities.request` | 回 501 (还没有询问可答) | `permissions.list` / `pending` 回空; `capabilities.request` 声明了的是 `available` |
 | 快照的 `rect`、`list()` 的位置 | 有 | 有 (宿主窗口每帧比较后发 `windowgeometry`, 实测) |
 | `apps.open`、`windowopen` / `windowclose`、`windowmenus` | 有 | 有 (本地会话, 实测) |
+| `windowdialog` / `windowdialoggone`、`answerDialog` | 管家一侧在 acdes#71 | 没有: 本地会话不转, 应用页的对话框照没有桌面时的做法 |
 | `apps.openPath`、`open-file`、`handlers`、`setDefault`、借文件夹 | 有 | 有 (本地会话, 实测打开 Markdown、文件夹); 没有 acde 应用时 macOS / Windows 交给系统默认 |
 | `open-link`、`window.openUrl` | 有 | 有 (本地会话); 没有应用登记这个 scheme 时 macOS / Windows 把 http / https 交给系统默认浏览器, 别的回 404 `no_app` |
 

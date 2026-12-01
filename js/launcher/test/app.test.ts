@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { route, wallpaperOf } from '../src/app/calls.ts'
+import { askDialog, route, wallpaperOf } from '../src/app/calls.ts'
 import { AppMenus } from '../src/app/menus.ts'
 import { PageCalls } from '../src/app/page.ts'
 
@@ -18,6 +18,27 @@ describe('the single-app launcher answers its window and page calls', () => {
     assert.equal(route('window', 'setTitle', ['x'], { ...alone, managed: true }), 'manager')
     assert.equal(route('page', 'devreload', [], alone), 'devreload')
     assert.equal(route('page', 'devreload', [], { ...alone, managed: true }), 'devreload')
+  })
+
+  test('a page dialog is routed here, managed or not, and answers its token with what the manager said', async () => {
+    assert.equal(route('window', 'dialog', [{}], alone), 'dialog')
+    assert.equal(route('window', 'dialog', [{}], { ...alone, managed: true }), 'dialog')
+    const answered: [number, string][] = []
+    const answer = (token: number, json: string) => void answered.push([token, json])
+    const asked: unknown[][] = []
+    const manager = (reply: Promise<unknown>) => ({
+      call: (...args: unknown[]) => {
+        asked.push(args)
+        return reply
+      },
+    })
+    await askDialog({ kind: 'prompt', message: 'Name?', value: 'x', token: 4 }, manager(Promise.resolve({ accept: true, text: 'Ada' })), answer)
+    assert.deepEqual(asked, [['window', 'dialog', [{ kind: 'prompt', message: 'Name?', value: 'x' }]]], 'the token stays here')
+    await askDialog({ kind: 'confirm', message: 'Go?', token: 5 }, manager(Promise.reject(new Error('no desktop'))), answer)
+    await askDialog({ kind: 'alert', message: 'Hi', token: 6 }, null, answer)
+    await askDialog({ kind: 'confirm', message: 'Go?', token: 7 }, manager(Promise.resolve({ accept: 'yes' })), answer)
+    assert.deepEqual(answered, [[4, '{"accept":true,"text":"Ada"}'], [5, 'null'], [6, 'null'], [7, 'null']])
+    await assert.rejects(askDialog({ kind: 'alert', message: 'Hi' }, null, answer), /no token/)
   })
 
   test('menus go to the host window, and their shortcuts are bound and found', () => {

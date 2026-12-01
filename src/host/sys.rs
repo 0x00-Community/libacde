@@ -152,7 +152,7 @@ impl Loader for FileLoader {
 }
 
 pub(crate) fn launcher_tables() -> Vec<&'static binding::Table> {
-    let mut tables = vec![crate::host::web::LEND, crate::host::picker::PICK];
+    let mut tables = vec![crate::host::web::LEND, crate::host::picker::PICK, crate::host::webnative::DIALOG_ANSWER];
     #[cfg(unix)]
     tables.push(crate::host::web::ADOPT);
     tables

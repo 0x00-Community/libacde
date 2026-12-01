@@ -1,35 +1,9 @@
-export interface VideoTrackInfo {
-  kind: 'video'
-  codec: 'avc1'
-  width: number
-  height: number
-  description: Uint8Array
-}
-
-export interface AudioTrackInfo {
-  kind: 'audio'
-  codec: 'mp4a' | 'opus'
-  sampleRate: number
-  channels: number
-  description: Uint8Array
-  priming: number
-}
-
-export type TrackInfo = VideoTrackInfo | AudioTrackInfo
-
-export interface Sample {
-  data: Uint8Array
-  time: number
-  duration: number
-  key: boolean
-}
+import { concat, type Muxer, type Part, type Run, type Sample, text, type TrackInfo } from './track'
 
 const VIDEO_TIMESCALE = 1_000_000
 const MOVIE_TIMESCALE = 1000
 const KEY_FLAGS = 0x02000000
 const DELTA_FLAGS = 0x01010000
-
-const text = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0))
 
 function u8(n: number): number[] {
   return [n & 0xff]
@@ -43,19 +17,6 @@ function u32(n: number): number[] {
 function u64(n: number): number[] {
   const high = Math.floor(n / 2 ** 32)
   return [...u32(high), ...u32(n - high * 2 ** 32)]
-}
-
-type Part = Uint8Array | number[]
-
-function concat(parts: Part[]): Uint8Array {
-  const size = parts.reduce((n, p) => n + p.length, 0)
-  const out = new Uint8Array(size)
-  let at = 0
-  for (const p of parts) {
-    out.set(p, at)
-    at += p.length
-  }
-  return out
 }
 
 function box(kind: string, ...parts: Part[]): Uint8Array {
@@ -107,7 +68,7 @@ function sampleEntry(track: TrackInfo): Uint8Array {
       new Array(32).fill(0),
       u16(0x18),
       u16(0xffff),
-      box('avcC', track.description),
+      box('avcC', track.description ?? new Uint8Array()),
     )
   }
   const audio = [...reserved, ...u32(0), ...u32(0), ...u16(track.channels), ...u16(16), ...u16(0), ...u16(0), ...u32(Math.min(track.sampleRate, 0xffff) * 0x10000)]
@@ -146,7 +107,7 @@ export function timescaleOf(track: TrackInfo): number {
   return track.kind === 'video' ? VIDEO_TIMESCALE : track.sampleRate
 }
 
-export function fragment(sequence: number, runs: { track: number; base: number; samples: Sample[] }[]): Uint8Array {
+export function fragment(sequence: number, runs: Run[]): Uint8Array {
   const used = runs.filter((r) => r.samples.length > 0)
   const trunSize = (r: { samples: Sample[] }) => 8 + 4 + 4 + 4 + r.samples.length * 12
   const trafSizes = used.map((r) => 8 + (8 + 4 + 4) + (8 + 4 + 8) + trunSize(r))
@@ -163,4 +124,29 @@ export function fragment(sequence: number, runs: { track: number; base: number; 
   const moof = box('moof', full('mfhd', 0, 0, u32(sequence)), ...trafs)
   const mdat = box('mdat', ...used.flatMap((r) => r.samples.map((s) => s.data)))
   return concat([moof, mdat])
+}
+
+export class Mp4Muxer implements Muxer {
+  #initWritten = false
+  #sequence = 1
+  #out: Uint8Array[] = []
+
+  timescale(track: TrackInfo): number {
+    return timescaleOf(track)
+  }
+
+  fragment(tracks: TrackInfo[], runs: Run[]): void {
+    if (!this.#initWritten) {
+      this.#out.push(initSegment(tracks))
+      this.#initWritten = true
+    }
+    if (runs.every((r) => r.samples.length === 0)) return
+    this.#out.push(fragment(this.#sequence++, runs))
+  }
+
+  take(): Uint8Array[] {
+    const parts = this.#out
+    this.#out = []
+    return parts
+  }
 }

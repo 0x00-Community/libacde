@@ -60,6 +60,19 @@ export interface WindowMenusEvent extends WindowsEventOf<'windowmenus'> {
   readonly menus: readonly WindowMenu[]
 }
 
+export type WindowDialogKind = 'alert' | 'confirm' | 'prompt'
+
+export interface WindowDialogEvent extends WindowsEventOf<'windowdialog'> {
+  readonly id: number
+  readonly kind: WindowDialogKind
+  readonly message: string
+  readonly value?: string
+}
+
+export interface WindowDialogGoneEvent extends WindowsEventOf<'windowdialoggone'> {
+  readonly id: number
+}
+
 export interface WindowCrashEvent extends WindowsEventOf<'windowcrash'> {
   readonly reason: string
 }
@@ -100,6 +113,8 @@ export interface WindowsEventMap {
   /** @deprecated 改用 window */
   readonly parent: WindowParentEvent
   readonly menus: WindowMenusEvent
+  readonly dialog: WindowDialogEvent
+  readonly dialoggone: WindowDialogGoneEvent
   readonly crash: WindowCrashEvent
   readonly hang: WindowsEventOf<'windowhang'>
   readonly responsive: WindowsEventOf<'windowresponsive'>

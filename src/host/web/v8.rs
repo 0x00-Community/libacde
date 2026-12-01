@@ -375,6 +375,7 @@ impl Init {
 fn install_natives<'s>(scope: &mut v8::PinScope<'s, '_>, natives: v8::Local<'s, v8::Object>, grants: Grants) {
     use crate::host::binding::v8::{add, install, set_values};
     add(scope, natives, "surface", crate::host::webnative::SURFACE);
+    add(scope, natives, "dialog", crate::host::webnative::DIALOG);
     grants.install(scope, natives);
     add(scope, natives, "webgl", crate::host::webgl::WEBGL);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -397,6 +398,7 @@ pub(crate) fn run_page(runtime: &mut rt::Runtime, init: Init, env: &[(String, St
 
 fn run_web(runtime: &mut rt::Runtime, init: Init, env: &[(String, String)], grants: Grants, stopping: &Arc<AtomicBool>) -> i32 {
     crate::host::modules::set_loader(std::rc::Rc::new(crate::host::dom::WebLoader));
+    crate::host::webnative::watch_stopping(stopping.clone());
     let env = env.to_vec();
     runtime.task(move |scope| {
         let natives = v8::Object::new(scope);

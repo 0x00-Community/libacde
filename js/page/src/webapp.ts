@@ -2,6 +2,7 @@ import { hostTime, type WebInternals } from '@acde/dom'
 import { PageSource } from './page'
 import { WindowSelf } from './remote'
 import type { Rpc } from './rpc'
+import type { DialogNatives } from './native'
 import { Level, Log } from './log'
 
 interface WindowEvents {
@@ -35,7 +36,7 @@ export class WebAppPage {
   #leaving = false
   onTitle: (title: string) => void = () => {}
 
-  constructor(page: WebInternals, rpc: Rpc, name: string) {
+  constructor(page: WebInternals, rpc: Rpc, name: string, dialogs: DialogNatives | null = null) {
     this.#page = page
     this.#rpc = rpc
     this.#name = name
@@ -48,6 +49,7 @@ export class WebAppPage {
     }
     env.navigate = (url, target) => this.#navigate(url, target)
     env.alert = (message) => this.#alert(message)
+    env.dialog = dialogs && ((kind, message, value) => this.#dialog(dialogs, kind, message, value))
   }
 
   loaded(html: boolean): void {
@@ -97,6 +99,18 @@ export class WebAppPage {
     }
     this.#leaving = true
     return true
+  }
+
+  #dialog(dialogs: DialogNatives, kind: string, message: string, value: string | null): { accept: boolean; text?: string } | null {
+    const token = dialogs.token()
+    void this.#rpc.call('window', 'dialog', [{ kind, message, ...(value !== null && { value }), token }]).catch(() => undefined)
+    return WebAppPage.answer(dialogs.wait(token))
+  }
+
+  static answer(json: string | null): { accept: boolean; text?: string } | null {
+    const given = JSON.parse(json ?? 'null') as { accept?: unknown; text?: unknown } | null
+    if (typeof given?.accept !== 'boolean') return null
+    return { accept: given.accept, ...(typeof given.text === 'string' && { text: given.text }) }
   }
 
   #alert(message: string): void {
