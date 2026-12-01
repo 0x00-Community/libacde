@@ -284,7 +284,7 @@ struct Hooks {
 
 type Placeholder = (v8::Global<v8::Object>, v8::Global<v8::Value>);
 
-thread_local! {
+crate::host::realm::realm_local! {
     static HOOKS: std::cell::RefCell<Option<Hooks>> = const { std::cell::RefCell::new(None) };
     static PLACEHOLDERS: std::cell::RefCell<Vec<Placeholder>> = const { std::cell::RefCell::new(Vec::new()) };
 }
