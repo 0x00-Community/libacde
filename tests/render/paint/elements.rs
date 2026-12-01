@@ -196,6 +196,19 @@ fn the_root_element_measures_the_viewport() {
 }
 
 #[test]
+fn a_text_input_keeps_its_text_out_of_its_ancestors_overflow() {
+    let doc = page(
+        "<!doctype html><style>body { margin: 0; } #box { width: 200px; overflow: hidden; } \
+         input { box-sizing: border-box; width: 100%; padding: 0 11px; }</style>\
+         <div id=box><input value='a long value that is far wider than the two hundred pixels of its field'></div>",
+    );
+    let metrics = |selector: &str| doc.dom.metrics(doc.dom.query_selector(doc.dom.document(), selector).unwrap()).unwrap().unwrap();
+    let field = metrics("#box");
+    assert_eq!((field.client_width, field.scroll_width), (200.0, 200.0), "the input clips its text to its own box");
+    assert_eq!(metrics("html").scroll_width, 480.0);
+}
+
+#[test]
 fn noscript_takes_no_room_because_scripts_run() {
     let doc = page("<!doctype html><style>body { margin: 0; }</style><noscript><p>Enable JavaScript</p></noscript><div id='after' style='height: 10px'></div>");
     assert_eq!(rect(&doc, "after").y, 0.0, "<noscript> is display: none when scripting is enabled, as browsers do");
