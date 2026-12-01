@@ -84,7 +84,7 @@ enum Painted {
 }
 
 impl Canvas {
-    pub(super) fn record(&mut self, env: &mut dyn Env, ops: &[u8]) -> Result<()> {
+    pub(super) fn record(&mut self, env: &mut dyn Env, ops: &[u8], attached: &[u8]) -> Result<()> {
         let mut r = Reader { buf: ops, pos: 0 };
         while r.pos < ops.len() {
             match r.u8()? {
@@ -266,6 +266,12 @@ impl Canvas {
                     self.put_image_data(data, (width, height), Point::new(dx, dy), Rect::new(x, y, x + w, y + h));
                 }
                 47 => self.restart(None),
+                48 => {
+                    let [dx, dy, x, y, w, h] = r.fs::<6>()?;
+                    let (width, height) = (r.u32()?, r.u32()?);
+                    let data = attached.get(..width as usize * height as usize * 4).ok_or_else(|| Error::new("canvas: truncated image data"))?;
+                    self.put_image_data(data, (width, height), Point::new(dx, dy), Rect::new(x, y, x + w, y + h));
+                }
                 op => return Err(Error::new(format!("canvas: unknown command {op}"))),
             }
         }

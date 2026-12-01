@@ -86,7 +86,7 @@ crate::host::binding::natives! { pub(crate) OFFSCREEN_CANVAS:
     "release" => fn release(args) { let id = args.u32(0); with(|o| Ok(o.release(id))) }
     "canvas" => fn canvas(args) {
         let (id, ops) = (args.u32(0), args.bytes(1).unwrap_or_default());
-        with(|o| o.run(id, &ops))
+        args.read(2, |attached| with(|o| o.run_with(id, &ops, attached))).unwrap_or_else(|| with(|o| o.run(id, &ops)))
     }
     "measureText" => fn measure_text(args) {
         let (font, text) = (args.string(1), args.string(2));

@@ -24,7 +24,7 @@ export const canvasSources = {
 }
 
 export interface CanvasNative {
-  canvas(id: number, commands: Uint8Array): void
+  canvas(id: number, commands: Uint8Array, attached?: ArrayBufferView): void
   measureText(id: number, font: string, text: string, letterSpacing: number, wordSpacing: number, spacingUnits: number): ArrayLike<number>
   toDataURL(id: number, type: string): string
   getImageData(id: number, x: number, y: number, width: number, height: number): Uint8Array | null

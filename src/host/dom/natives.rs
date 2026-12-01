@@ -404,8 +404,8 @@ dom_table! {
     "sheetOpaque" => fn sheet_opaque(args, dom) { let id = args.id(0); dom.sheet_opaque(id) }
     "sheetSerial" => fn sheet_serial(args, dom) { let id = args.id(0); dom.sheet_serial(id).map(|n| n.map_or(-1.0, f64::from)) }
     "canvas" => fn canvas(args, dom) {
-        let id = args.id(0);
-        dom.canvas(id, &args.bytes(1).unwrap_or_default())
+        let (id, ops) = (args.id(0), args.bytes(1).unwrap_or_default());
+        args.read(2, |attached| dom.canvas_with(id, &ops, attached)).unwrap_or_else(|| dom.canvas(id, &ops))
     }
     "measureText" => fn measure_text(args, dom) {
         let id = args.id(0); let font = args.string(1); let text = args.string(2);

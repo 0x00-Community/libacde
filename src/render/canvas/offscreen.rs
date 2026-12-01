@@ -60,8 +60,12 @@ impl OffscreenCanvases {
     }
 
     pub fn run(&mut self, id: u32, ops: &[u8]) -> Result<()> {
+        self.run_with(id, ops, &[])
+    }
+
+    pub fn run_with(&mut self, id: u32, ops: &[u8], attached: &[u8]) -> Result<()> {
         let mut canvas = self.canvases.remove(&id).ok_or_else(|| Self::unknown(id))?;
-        let result = canvas.run(&mut Lookup { shaper: &mut self.shaper, canvases: &self.canvases }, ops);
+        let result = canvas.run(&mut Lookup { shaper: &mut self.shaper, canvases: &self.canvases }, ops, attached);
         self.canvases.insert(id, canvas);
         self.changed.insert(id);
         result
