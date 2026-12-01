@@ -990,15 +990,38 @@ fn in_batches(config: Config, batches: Vec<Vec<Input>>) -> Result<Vec<Vec<Output
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn codecs_take_more_input_after_a_flush() {
-    let p = packets("blue96.vp9.json");
-    let config = Config::VideoDecoder { codec: p.codec.clone(), description: None, coded: None, realtime: false };
-    if supported(&config) {
+    for name in ["blue96.vp9.json", "clip.h264.json"] {
+        let p = packets(name);
+        let config = Config::VideoDecoder {
+            codec: p.codec.clone(),
+            description: (!p.description.is_empty()).then(|| p.description.clone()),
+            coded: None,
+            realtime: false,
+        };
+        if !supported(&config) {
+            continue;
+        }
         let chunks = || p.chunks.iter().cloned().map(Input::Chunk).collect::<Vec<_>>();
         let batches = in_batches(config, vec![chunks(), chunks()]).expect("decoded twice");
         for outputs in &batches {
             let times: Vec<i64> = outputs.iter().map(|o| if let Output::Picture(p) = o { p.timestamp } else { panic!("{o:?}") }).collect();
-            assert_eq!(times, p.chunks.iter().map(|c| c.timestamp).collect::<Vec<_>>());
+            let mut expected: Vec<i64> = p.chunks.iter().map(|c| c.timestamp).collect();
+            expected.sort();
+            assert_eq!(times, expected, "{name}");
         }
+    }
+    for name in ["clip.opus.json", "clip.aac.json"] {
+        let p = packets(name);
+        let config = audio_config(&p, true);
+        if !supported(&config) {
+            continue;
+        }
+        let chunks = || p.chunks.iter().cloned().map(Input::Chunk).collect::<Vec<_>>();
+        let batches = in_batches(config, vec![chunks(), chunks()]).expect("decoded twice");
+        let frames = |outputs: &[Output]| outputs.iter().map(|o| if let Output::Sound(s) = o { s.frames } else { panic!("{o:?}") }).sum::<u32>();
+        assert_eq!(frames(&batches[0]), frames(&batches[1]), "{name}: the same audio after a flush");
+        let first = |outputs: &[Output]| if let Output::Sound(s) = &outputs[0] { s.timestamp } else { panic!() };
+        assert_eq!(first(&batches[0]), first(&batches[1]), "{name}: the clock starts over at the first chunk");
     }
     for codec in ["avc1.42001f", "vp8", "vp09.00.10.08"] {
         let config = encoder_config(codec, 320, 240, false);
@@ -1011,6 +1034,10 @@ fn codecs_take_more_input_after_a_flush() {
                 .expect("encoded in two parts");
         let times: Vec<i64> = batches.iter().flatten().map(|o| if let Output::Encoded(e) = o { e.chunk.timestamp } else { panic!("{o:?}") }).collect();
         assert_eq!(times, (0..10).map(|i| i * 33333).collect::<Vec<_>>(), "{codec}");
+        if cfg!(target_os = "linux") {
+            let key = |o: &Output| if let Output::Encoded(e) = o { e.chunk.key } else { false };
+            assert!(key(&batches[1][0]), "{codec}: GStreamer's encoders start over with a key frame after a flush");
+        }
     }
     let opus = opus_encoder(48000, 2, None);
     if supported(&opus) {
