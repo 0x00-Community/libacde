@@ -380,7 +380,7 @@ pub(crate) fn install(scope: &mut v8::PinScope, target: v8::Local<v8::Object>, t
     let realm = u64::from(realm::current().get()) << 32;
     for (index, (name, _)) in table.iter().enumerate() {
         let data = v8::Number::new(scope, (realm | u64::from((id << 16) | index as u32)) as f64);
-        bind::method_with(scope, target, name, call, Some(data.into()));
+        bind::plain_method_with(scope, target, name, call, Some(data.into()));
     }
 }
 

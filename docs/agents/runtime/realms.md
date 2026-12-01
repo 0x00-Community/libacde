@@ -27,6 +27,9 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
 - `run_in(scope, id, f)`: 进 realm, 当前 context 不是它的就先进它的 context, 再跑 `f`. `task(id, f)` 包成投到事件循环的任务, realm 已关就不跑.
 - 原生函数表 (`binding::v8::install`): 函数的 data 是「realm << 32 | 表号 << 16 | 下标」(一个 Number), 装表时取 `realm::current()`.
   调用时先进 data 里的 realm 再调原生函数, 所以从别的 realm 的代码调过来 (父页面调子文档的 DOM) 也落到它自己的状态上.
+- 不在表上的 V8 回调 (`bind::method` / `method_with` / `crate::methods!` 装的, 如 `host`、`port`、`workers`): 包一层 `realm::v8::entering`,
+  调用时先进当前 context (即函数所在的 context) 的 realm. 直接 `v8::Function::new` / `builder` 建的不经这层, 碰 realm 局部量的要自己进
+  (`createDocument`). 原生函数表用不包的 `bind::plain_method_with`, realm 由 data 给.
 - 记住出生的 realm, 送达时进它: `Callback` (调用、`call_with` 的 make / after、释放登记项都在那个 realm 里跑; `alive()` 在 realm 关掉后是 false),
   `Post`、`Later` 的落定 (`deferred`、`offload` 的线程和执行器、`then` 的 finish). 送给已关 realm 的回调不跑.
 - 检查: `cargo test --lib host::realm` (`two_contexts_in_one_isolate_route_natives_and_deliveries_to_their_own_realm`: 一个 isolate 两个 context,

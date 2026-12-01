@@ -45,6 +45,10 @@ pub(crate) fn run_in<R>(scope: &mut v8::PinScope, id: RealmId, f: impl FnOnce(&m
     })
 }
 
+pub(crate) fn entering(callback: impl crate::host::bind::PlainCallback) -> impl crate::host::bind::PlainCallback {
+    move |scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, rv: v8::ReturnValue| enter(here(scope), || callback(scope, args, rv))
+}
+
 pub(crate) fn task(id: RealmId, task: impl FnOnce(&mut v8::PinScope) + Send + 'static) -> crate::napi::ScopeTask {
     Box::new(move |scope| {
         if super::is_open(id) {
@@ -110,9 +114,14 @@ mod tests {
         }
     }
 
+    fn plain(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+        rv.set_uint32(realm::current().get());
+    }
+
     fn natives(scope: &mut v8::PinScope, context: v8::Local<v8::Context>) {
         let natives = v8::Object::new(scope);
         crate::host::binding::v8::install(scope, natives, TEST);
+        crate::host::bind::method(scope, natives, "plain", plain);
         let key = crate::host::bind::key(scope, "natives");
         context.global(scope).set(scope, key.into(), natives.into());
     }
@@ -138,6 +147,7 @@ mod tests {
             assert_eq!(super::here(scope), RealmId::MAIN);
             assert_eq!(eval(scope, "natives.realm()"), "0");
             assert_eq!(eval(scope, "child.natives.realm()"), id, "the child's native runs in the child's realm, called from the main realm");
+            assert_eq!(eval(scope, "child.natives.plain() + '|' + natives.plain()"), format!("{id}|0"), "a plain V8 callback runs in the realm of its context");
             eval(scope, "natives.remember('main'); child.natives.remember('child')");
             assert_eq!(eval(scope, "natives.name() + '|' + child.natives.name()"), "main|child");
             eval(scope, "child.eval(\"globalThis.fromParent = parent.natives.realm()\")");
