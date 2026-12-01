@@ -13,7 +13,7 @@ import { VideoEncoder } from '../webcodecs/video-encoder'
 import { canCapture, onVideoFrame } from '../canvas-capture'
 import { cameraReadable, MediaStream, MediaStreamTrack, readCaptureFrame, trackSource, watchStream, watchTrack } from '../stream'
 import { Mp4Muxer } from './mp4'
-import type { Muxer, Sample, TrackInfo } from './track'
+import type { ColorSpace, Muxer, Sample, TrackInfo } from './track'
 
 type RecordingState = 'inactive' | 'recording' | 'paused'
 
@@ -325,9 +325,10 @@ export class MediaRecorder extends EventTarget {
     const encoder = new VideoEncoder({
       output: (chunk, metadata) => {
         if (this.#session !== session) return
-        const config = (metadata as { decoderConfig?: { description?: ArrayBuffer; codedWidth: number; codedHeight: number } }).decoderConfig
+        const config = (metadata as { decoderConfig?: { description?: ArrayBuffer; codedWidth: number; codedHeight: number; colorSpace?: ColorSpace } }).decoderConfig
         if (config?.description && !writer.info) {
-          writer.info = { kind: 'video', codec: 'avc1', width: config.codedWidth, height: config.codedHeight, description: new Uint8Array(config.description) }
+          const description = new Uint8Array(config.description)
+          writer.info = { kind: 'video', codec: 'avc1', width: config.codedWidth, height: config.codedHeight, description, colorSpace: config.colorSpace ?? null }
         }
         this.#add(writer, chunk, this.#muxer.timescale(writer.info!))
       },

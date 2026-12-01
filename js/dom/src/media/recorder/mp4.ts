@@ -68,7 +68,7 @@ function sampleEntry(track: TrackInfo): Uint8Array {
       new Array(32).fill(0),
       u16(0x18),
       u16(0xffff),
-      box('avcC', track.description),
+      box('avcC', track.description ?? new Uint8Array()),
     )
   }
   const audio = [...reserved, ...u32(0), ...u32(0), ...u16(track.channels), ...u16(16), ...u16(0), ...u16(0), ...u32(Math.min(track.sampleRate, 0xffff) * 0x10000)]

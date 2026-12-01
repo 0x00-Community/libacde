@@ -1,9 +1,17 @@
+export interface ColorSpace {
+  primaries?: string | null
+  transfer?: string | null
+  matrix?: string | null
+  fullRange?: boolean | null
+}
+
 export interface VideoTrackInfo {
   kind: 'video'
-  codec: 'avc1'
+  codec: 'avc1' | 'vp8' | 'vp9'
   width: number
   height: number
-  description: Uint8Array
+  description: Uint8Array | null
+  colorSpace: ColorSpace | null
 }
 
 export interface AudioTrackInfo {
