@@ -146,11 +146,11 @@ describe('the processes an app may see and signal', () => {
     assert.ok(check({ kill: true }).some((e) => e.includes('processes is true or {"signal": true}')))
     assert.deepEqual([Manifest.signals({ processes: { signal: true } }), Manifest.signals({ processes: true }), Manifest.signals({})], [true, false, false])
   })
-  test('processes is a capability module that only Linux has', () => {
+  test('processes is a capability module that Linux and macOS have', () => {
     const app = Manifest.app({ id: 'monitor', label: 'Monitor', icon: 'utilities-system-monitor', entry: '/index.html', capabilities: { processes: true } })
     assert.equal(typeof app === 'string' ? app : Manifest.importRule('processes', app, { system: false }).allowed, true)
     const lacks = (platform: string) => platformSupport(platform, 'desktop')?.unsupported.includes('processes')
-    assert.deepEqual([lacks('linux'), lacks('darwin'), lacks('win32')], [false, true, true])
+    assert.deepEqual([lacks('linux'), lacks('darwin'), lacks('win32')], [false, false, true])
   })
 })
 
