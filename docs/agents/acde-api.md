@@ -167,6 +167,8 @@
   `canNtp` 是 timedated 的 `CanNTP`, `synchronized` 是 `NTPSynchronized`; `lastSync` 是 timesync1 `NTPMessage` 的目标时间戳 (毫秒, spike 的不算), `server` 是 timesync1 `ServerName`,
   timesyncd 刚起、还没收到应答时两者是 null. `setTime(epochMs)` 调 timedated `SetTime`, 自动设置时间开着时回 `bad_request`. `syncNow()` 经 systemd1 `RestartUnit("systemd-timesyncd.service", "replace")`
   让 timesyncd 立刻再查一次 (要 polkit 放行这一个单元的 restart, 规则在系统镜像里), 自动设置时间关着时回 `bad_request`.
+- **`info().serial` 只给系统应用和桌面**, 和写方法同一个判断 (`Access::Change`), 别的应用总是 null: macOS 上任何用户都能读序列号, 它能长期认出这台机器;
+  Linux 上 `product_serial` 本来只有 root 能读, 普通会话里一直是 null.
 - **`acde:system` 的写方法** (`setTimezone`、`setNtp`、`setTime`、`syncNow`、`setHostname`) 只给系统应用和桌面 (欢迎消息 `tier.system`): src/host `capabilities/system.rs` 按
   进程起来时的 `tier.system` 定 `Access`, 不是系统应用时写方法回 `forbidden`; 页面胶水只在原生对象的 `changes` 为真时挂这几个方法, 第三方应用的 `acde:system` 上没有它们.
   最后一道仍是 polkit, 它只按用户判断.
@@ -175,7 +177,7 @@
   - `info()`: `hostname` 是电脑名 (`SCDynamicStoreCopyComputerName`, 系统设置「共享」里的名字), 读不到时用 `kern.hostname` 去掉 `.local`; `os` 是 `macOS <kern.osproductversion>`,
     `kernel` 是 `kern.osrelease`, `cpu` 是 `machdep.cpu.brand_string`, `cores` 是 `hw.logicalcpu`, `memory` 是 `hw.memsize`, `uptimeSeconds` 按 `kern.boottime` 算.
   - `info()` 的硬件: `gpu` 是各 `IOAccelerator` 服务的 `model` (Apple 芯片上是芯片名; 读不到 `model` 时是空数组, Intel Mac 没有验证过);
-    `npu` 在有 `H11ANEIn` 服务 (神经网络引擎) 时是 `"Apple Neural Engine"`, 否则 null; `serial` 是 `IOPlatformExpertDevice` 的 `IOPlatformSerialNumber`.
+    `npu` 在有 `H11ANEIn` 服务 (神经网络引擎) 时是 `"Apple Neural Engine"`, 否则 null; `serial` 是 `IOPlatformExpertDevice` 的 `IOPlatformSerialNumber` (只给系统应用和桌面, 见下).
   - `storage()`: `getfsstat` 里本地 (`MNT_LOCAL`)、访达可见 (没有 `MNT_DONTBROWSE`) 的卷, 不算 `/System/Volumes/*`、devfs、autofs 和小于 1 GiB 的; 网络卷不列,
     和 Linux 只列 `/dev/` 设备一致. `/` 在最前, 其余按路径排. `label` 是卷名 (`getattrlist` 的 `ATTR_VOL_NAME`, 如 `Macintosh HD`), `size` / `free` 来自 `statfs` (`f_bavail`).
   - `time()`: `timezone` 是 `/etc/localtime` 指向的 zoneinfo 名 (读不到时用 NSTimeZone 的系统时区); `server` 是 `/etc/ntp.conf` 第一条 `server`.

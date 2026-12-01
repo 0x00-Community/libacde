@@ -13,7 +13,7 @@ use macos as os;
 use serde_json::Value;
 
 pub enum SysCall {
-    Info,
+    Info { serial: bool },
     Storage,
     Time,
     Timezones,
@@ -27,7 +27,13 @@ pub enum SysCall {
 
 pub fn system_call(call: SysCall) -> Result<Value, String> {
     match call {
-        SysCall::Info => Ok(os::info()),
+        SysCall::Info { serial } => {
+            let mut info = os::info();
+            if !serial {
+                info["serial"] = Value::Null;
+            }
+            Ok(info)
+        }
         SysCall::Storage => Ok(os::storage()),
         SysCall::Time => Ok(os::time()),
         SysCall::Timezones => os::timezones(),
