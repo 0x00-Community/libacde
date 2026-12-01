@@ -226,7 +226,7 @@ export class Manifest {
   }
 
   static idTooLong(id: string): string | null {
-    const bytes = new TextEncoder().encode(id).length
+    const bytes = new globalThis.TextEncoder().encode(id).length
     if (bytes <= Manifest.MAX_ID_BYTES) return null
     return `the id is ${bytes} bytes, over the limit of ${Manifest.MAX_ID_BYTES}: the app's Unix sockets live under `
       + 'ACDE_APP_SOCKETS, a path that ends in the id, and a socket path holds at most 107 bytes'
