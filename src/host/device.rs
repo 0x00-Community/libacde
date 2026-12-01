@@ -1,13 +1,15 @@
 use std::cell::RefCell;
 
 use crate::host::bind;
-use crate::host::binding::{Callback, Error, ErrorKind, Later, Value};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::host::binding::Post;
 #[cfg(target_os = "linux")]
-use crate::host::binding::{Post, Runner};
+use crate::host::binding::Runner;
+use crate::host::binding::{Callback, Error, ErrorKind, Later, Value};
 
 #[derive(Default)]
 struct State {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     battery: Option<Callback>,
     #[cfg(target_os = "linux")]
     idle: Option<Callback>,
@@ -31,7 +33,7 @@ pub fn clear() {
 
 fn status() -> serde_json::Value {
     cfg_select! {
-        target_os = "linux" => crate::runtime::Battery::open().map_or_else(|_| plugged(), |b| b.status()),
+        any(target_os = "linux", target_os = "macos") => crate::runtime::Battery::open().map_or_else(|_| plugged(), |b| b.status()),
         _ => plugged(),
     }
 }
@@ -40,13 +42,13 @@ fn plugged() -> serde_json::Value {
     serde_json::json!({ "charging": true, "level": 1.0, "chargingTime": 0, "dischargingTime": null })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn deliver(pick: fn(&State) -> Option<&Callback>, status: serde_json::Value) {
     let Some(callback) = STATE.with(|s| pick(&s.borrow()).cloned()) else { return };
     callback.call(vec![Value::Json(status)]);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn watching(
     thread: &'static str,
     post: Post,
@@ -72,7 +74,7 @@ crate::host::binding::natives! { pub(crate) DEVICE:
     "battery" => fn battery(args) {
         Ok(Value::Later(Later::new("acde-battery", || Ok(Value::Json(status())))))
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     "watchBattery" => fn watch_battery(args) {
         let callback = callback_arg(args, "watchBattery")?;
         if STATE.with(|s| s.borrow_mut().battery.replace(callback).is_none()) {
@@ -80,7 +82,7 @@ crate::host::binding::natives! { pub(crate) DEVICE:
         }
         Ok(Value::Undefined)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     "watchBattery" => fn watch_battery(args) {
         callback_arg(args, "watchBattery")?;
         Ok(Value::Undefined)

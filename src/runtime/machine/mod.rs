@@ -1,4 +1,3 @@
-#[cfg(target_os = "linux")]
 mod battery;
 #[cfg(target_os = "linux")]
 mod gpu;
@@ -10,7 +9,6 @@ mod system;
 #[cfg(target_os = "linux")]
 mod time;
 
-#[cfg(target_os = "linux")]
 pub use battery::Battery;
 pub use processes::{ProcCall, Processes};
 #[cfg(target_os = "linux")]
