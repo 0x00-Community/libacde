@@ -118,6 +118,14 @@ impl Shared {
         );
     }
 
+    pub fn blank(self: &Arc<Self>, size: (u32, u32)) -> Option<Arc<GpuImage>> {
+        if size.0 == 0 || size.1 == 0 {
+            return None;
+        }
+        let (texture, exported) = self.image(size, "acde offscreen");
+        exported.is_none().then(|| GpuImage::new(texture, &self.images))
+    }
+
     pub fn duplicate(self: &Arc<Self>, image: &GpuImage) -> Arc<GpuImage> {
         let size = (image.texture.width(), image.texture.height());
         let (texture, exported) = self.image(size, "acde offscreen");

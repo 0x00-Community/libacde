@@ -552,7 +552,7 @@ impl Canvas {
         if self.put_in_place(data, (w, h), at, dirty) {
             return;
         }
-        let image = self.render();
+        let image = if self.scene.commands.is_empty() { self.pixel_size().and_then(gpu::blank).or_else(|| self.render()) } else { self.render() };
         let Some((cw, ch)) = image.as_ref().map(|image| (image.texture.width(), image.texture.height())).or_else(|| self.pixel_size()) else { return };
         let area = put_area((w, h), (i64::from(cw), i64::from(ch)), at, dirty);
         let Some(image) = image else {
@@ -853,7 +853,7 @@ mod tests {
         for &(x, y) in &at {
             assert_eq!(canvas.pixels([x + 5, y + 5, 1, 1]).expect("read"), [200, 50, 50, 255], "tile at ({x}, {y})");
         }
-        assert_eq!(canvas.pixels([0, 256, 1, 1]).expect("read"), [0, 0, 0, 0], "between the rows");
+        assert_eq!(canvas.pixels([0, 256, 1, 1]).expect("read"), [0, 0, 0, 0], "between the rows: the blank texture is transparent");
     }
 
     #[test]
