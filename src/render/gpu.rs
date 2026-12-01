@@ -124,11 +124,22 @@ pub fn read(image: &GpuImage, rect: [u32; 4]) -> Option<Vec<u8>> {
     gpu.read(&image.texture, rect).inspect_err(|e| log::warn!("render: {e}")).ok()
 }
 
+#[cfg(test)]
+pub fn find(id: u64) -> Option<Arc<GpuImage>> {
+    Gpu::shared()?.images.find(id)
+}
+
 /// Writes into `image`; an image of a replaced device is left alone.
 pub fn write(image: &GpuImage, data: &[u8], size: (u32, u32), from: [u32; 2], to: [u32; 4]) {
     if let Some(gpu) = Gpu::shared().filter(|gpu| gpu.owns(image)) {
         gpu.write(image, data, size, from, to);
     }
+}
+
+pub fn duplicate(image: &GpuImage) -> Option<Arc<GpuImage>> {
+    let gpu = Gpu::shared().filter(|gpu| gpu.owns(image))?;
+    image.settle();
+    Some(gpu.shared.duplicate(image))
 }
 
 pub fn shadow(scene: Scene, size: (u32, u32), place: Affine, sigma: f64, color: [f32; 4]) -> Option<Arc<GpuImage>> {

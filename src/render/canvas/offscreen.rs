@@ -50,7 +50,7 @@ impl OffscreenCanvases {
     }
 
     pub fn pixels(&self, id: u32) -> Option<Pixels> {
-        self.canvases.get(&id)?.bitmap().map(Pixels::Gpu)
+        self.canvases.get(&id)?.lend().map(Pixels::Gpu)
     }
 
     pub fn frames(&mut self) -> Vec<CanvasFrame> {
