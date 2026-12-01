@@ -1,4 +1,4 @@
-use super::access::lent::LentFile;
+use super::access::lent::{Draft, LentFile};
 use super::beneath::{self, Dir, OpenOptions};
 use super::path::NodePath;
 use super::save;
@@ -17,7 +17,7 @@ pub const MAX_CHUNK: u64 = 16 * 1024 * 1024;
 pub const MAX_OPEN: usize = 16;
 const IDLE: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(10 * 60) };
 const RESERVE: u64 = 256 * 1024 * 1024;
-const PART: &str = ".acde-part";
+pub(crate) const PART: &str = ".acde-part";
 
 pub struct Range {
     pub data: Vec<u8>,
@@ -86,6 +86,7 @@ struct Beneath {
 enum Target {
     Beneath(Beneath),
     Lent { into: LentFile, scratch: PathBuf },
+    Placed { into: LentFile, temp: String },
 }
 
 struct Session {
@@ -96,10 +97,16 @@ struct Session {
 
 impl Session {
     fn discard(self) {
-        drop(self.file);
         match self.target {
-            Target::Beneath(beneath) => _ = beneath.dir.remove_file(&beneath.temp),
-            Target::Lent { scratch, .. } => _ = std::fs::remove_file(scratch),
+            Target::Beneath(beneath) => {
+                drop(self.file);
+                _ = beneath.dir.remove_file(&beneath.temp);
+            }
+            Target::Lent { scratch, .. } => {
+                drop(self.file);
+                _ = std::fs::remove_file(scratch);
+            }
+            Target::Placed { into, temp } => into.discard(Draft { file: self.file, temp }),
         }
     }
 
@@ -113,6 +120,7 @@ impl Session {
                 _ = std::fs::remove_file(scratch);
                 Ok(poured.map(|()| None)?)
             }
+            Target::Placed { into, temp } => into.commit(Draft { file: self.file, temp }).map(|()| None),
         }
     }
 }
@@ -256,21 +264,26 @@ impl Writes {
     pub fn open_lent(&self, into: &LentFile, keep_existing_data: bool) -> Outcome<Opened> {
         into.writable()?;
         let mut open = self.admitted()?;
-        let scratch = std::env::temp_dir().join(format!(".acde-lent-{}{PART}", uuid::Uuid::new_v4().simple()));
-        let mut file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&scratch)?;
-        let copied = match keep_existing_data {
-            true => into.copy_into(&mut file),
-            false => Ok(0),
-        };
-        let size = match copied {
-            Ok(size) => size,
-            Err(error) => {
-                drop(file);
-                _ = std::fs::remove_file(&scratch);
-                return Err(error.into());
+        let (file, target) = match into.draft()? {
+            Some(Draft { file, temp }) => (file, Target::Placed { into: into.clone(), temp }),
+            None => {
+                let scratch = std::env::temp_dir().join(format!(".acde-lent-{}{PART}", uuid::Uuid::new_v4().simple()));
+                let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&scratch)?;
+                (file, Target::Lent { into: into.clone(), scratch })
             }
         };
-        Ok(Opened { id: self.insert(&mut open, Target::Lent { into: into.clone(), scratch }, file), size })
+        let mut session = Session { target, file, used: Instant::now() };
+        let copied = match keep_existing_data {
+            true => into.copy_into(&mut session.file),
+            false => Ok(0),
+        };
+        match copied {
+            Ok(size) => Ok(Opened { id: self.insert(&mut open, session.target, session.file), size }),
+            Err(error) => {
+                session.discard();
+                Err(error.into())
+            }
+        }
     }
 
     fn admitted(&self) -> Outcome<std::sync::MutexGuard<'_, Open>> {
@@ -375,7 +388,7 @@ fn free(dir: &Dir) -> Option<u64> {
     }
 }
 
-fn sweep(dir: &Dir) {
+pub(crate) fn sweep(dir: &Dir) {
     let Ok(entries) = dir.entries() else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
