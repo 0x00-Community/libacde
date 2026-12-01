@@ -178,14 +178,16 @@
   `actions` (声明式操作, 见下).
 - **声明式操作** (J2): 清单 `acde.apps[].actions` 每项和插件的“工具”同形:
   `{name, description, inputSchema, outputSchema?, annotations?: {readOnly?, destructive?, toolRisk?}, longRunning?, target?: {type}}`. 校验在 `manifest/actions.ts`:
-  `name` 同插件工具名 (plugin-api 的 `TOOL_NAME`, 类型和常量都取自副本, 见 `docs/agents/acde-api.md`「plugin-api 副本」: 小写字母开头, 小写字母、数字、`_`、`-`, 至多 64), 同一个应用里不重名; `description` 非空; 两个 schema 都是 `type: "object"`
+  `name` 同插件工具名 (plugin-api 的 `TOOL_NAME`, 类型和常量都取自副本, 见 `docs/agents/acde-api.md`「plugin-api 副本」: 小写字母开头, 小写字母、数字、`_`、`-`, 至多 64), 同一个应用里不重名; `description` 非空、至多 1024 个字符 (同插件工具说明的上限); 两个 schema 都是 `type: "object"`
   的 JSON schema; `toolRisk` 是 `readOnly` / `risky` / `destructive` (`TOOL_RISKS`); 解析后缺省为 `[]`. 声明是静态的, 管家不运行应用就能列出;
   `readOnly` 只对系统包里的应用生效, `destructive`、`toolRisk` 只能调高档位 (由管家和系统总管执行). 应用在页面里用 `acde:actions` 的
   `handle(名字, (args, call) => 结果)` 注册处理函数 (`page/src/actions/`), 名字必须是清单里声明过的, 返回值用来撤销. `call` 带调用方
   `caller` (`{id, session, run}`, 同插件的 `Caller`, 由管家填写)、`target?`、取消信号 `signal`、`progress(done, text?)`. 结果是 `{ok: true, output?}`
-  或 `{error: {code, message}}`; 处理函数抛错记 `failed`, 返回别的形状记 `bad_result`, 没声明 `unknown_action`, 还没注册 `no_handler`, 取消后 `cancelled`.
-  `longRunning` 的先发 `pending`, 之后发 `progress` 和结果. 页面这一侧收 `{type: 'operate', id, name, args, caller, target?}` 和 `{type: 'cancel', id}`,
-  发出的事件经 rpc `actions.event`; 启动器和管家之间的帧 (管家方法 `apps.operate`、`apps.cancel`) 等管家的帧格式定了再接.
+  或 `{error: {code, message}}`; 处理函数抛错记 `failed`, 返回别的形状记 `bad_result`, 没声明 `no_action`, 取消后 `cancelled`.
+  帧 (libacde-next#90, 管家一侧 acdes#75): 管家在页面问候后发 `{type: 'operate', id, name, args, caller}` (id 是字符串, 首版不带 `target`) 和
+  `{type: 'cancel', id}`, 启动器把这两种事件转给页面 (`APP_PAGE_EVENTS`); 处理函数还没注册时页面先把调用存着, 注册了再交出去,
+  每次交出都先发 `pending`, 之后发 `progress` (`done` 是 0 到 1 的比例) 和结果, 都经 rpc `actions.event` 回管家;
+  管家发出 operate 后 10 s 没等到 `pending` 就回调用方 `no_handler` 并发 `cancel`, 页面丢掉存着的那条. `result_too_large`、`denied` 只由管家回.
   参数仍按不可信输入在处理函数里校验; 64 KiB 上限和 `untrusted: true` 由管家加.
 - **必需与可选能力** (`broker/access/capabilities.ts` `CapabilityCheck`, 由 `Launchable` 用): 声明的能力 (capabilities 和 services) 默认都是
   必需的, 逐个查状态: `available`、`not-declared`、`unsupported` (平台表不支持或运行时没开起来, 如 fs 的 Finder、office)、`service-not-running`、

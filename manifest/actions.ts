@@ -1,6 +1,7 @@
 import type { AppAction, JsonSchema, ToolRisk } from '../acde-api/src/index'
 import { TOOL_NAME, TOOL_RISKS } from '../acde-api/vendor/plugin-api/src/tools'
 
+const MAX_DESCRIPTION = 1024
 const SHAPE = '{name, description, inputSchema, outputSchema?, annotations?, longRunning?, target?}'
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -32,6 +33,7 @@ function action(raw: unknown): AppAction | string {
   }
   const named = (why: string) => `action ${name}: ${why}`
   if (typeof description !== 'string' || !description.trim()) return named('needs a description')
+  if (description.length > MAX_DESCRIPTION) return named(`its description is ${description.length} characters, at most ${MAX_DESCRIPTION}`)
   const input = schema(inputSchema, 'inputSchema')
   if (typeof input === 'string') return named(input)
   const output = outputSchema === undefined ? undefined : schema(outputSchema, 'outputSchema')
