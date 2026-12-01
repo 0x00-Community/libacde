@@ -9,6 +9,7 @@ realm_local! {
     static CONTEXT: RefCell<Option<v8::Global<v8::Context>>> = const { RefCell::new(None) };
 }
 
+#[allow(dead_code)]
 pub(crate) fn adopt(scope: &mut v8::PinScope, context: v8::Local<v8::Context>, id: RealmId) {
     if !id.is_main() {
         context.set_slot(Rc::new(Tag(id)));

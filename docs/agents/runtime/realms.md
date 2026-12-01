@@ -9,7 +9,7 @@
 - `RealmId`: 线程内的编号, MAIN 是 0, `open()` 发新的 (从 1 起, 不复用). `current()` 是当前 realm, `enter(id, f)` 在 `f` 期间换成 `id`
   (返回或 panic 时还原). 线程上什么都没进时就是 MAIN.
 - `realm_local!`: 写法和 `thread_local!` 一样 (`static X: RefCell<T> = RefCell::new(…);`, 也认 `const { … }`), 每个 realm 一份, 按 `current()` 取.
-  用法也一样: `X.with(|x| …)`, `RefCell` 的有 `with_borrow` / `with_borrow_mut` / `set` / `replace` / `take`, `Cell` 的有 `get` / `set`.
+  用法也一样: `X.with(|x| …)`, `RefCell` 的还有 `with_borrow`、`set` (要别的 `LocalKey` 方法时照样补上).
   所以把一个线程局部量改成每个 realm 一份, 只改声明.
   - MAIN 的那份就放在线程局部量里, 和原来的 `thread_local!` 同时建、同时随线程析构; 别的 realm 的放在旁边的表里, 第一次取时用初始值建.
   - 线程析构之后再取 MAIN 的值 (别的线程局部量的 `Drop` 里), 拿到的是一份不留下的初始值, 不 panic.

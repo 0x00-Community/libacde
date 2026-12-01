@@ -56,6 +56,7 @@ pub fn enter<R>(id: RealmId, f: impl FnOnce() -> R) -> R {
     f()
 }
 
+#[allow(dead_code)]
 pub fn open() -> RealmId {
     let id = RealmId(NEXT.with(|n| {
         let id = n.get();
@@ -96,6 +97,7 @@ pub fn on_close(closer: fn(RealmId)) {
     });
 }
 
+#[allow(dead_code)]
 pub fn close(id: RealmId) {
     let Some(alive) = OPEN.with(|o| o.borrow().iter().find(|open| open.id == id).map(|open| open.alive.clone())) else { return };
     alive.store(false, Ordering::SeqCst);
@@ -184,34 +186,9 @@ impl<T: 'static> RealmKey<RefCell<T>> {
         self.with(|cell| f(&cell.borrow()))
     }
 
-    pub fn with_borrow_mut<R>(&'static self, f: impl FnOnce(&mut T) -> R) -> R {
-        self.with(|cell| f(&mut cell.borrow_mut()))
-    }
-
     pub fn set(&'static self, value: T) {
-        let old = self.replace(value);
+        let old = self.with(|cell| cell.replace(value));
         drop(old);
-    }
-
-    pub fn replace(&'static self, value: T) -> T {
-        self.with(|cell| cell.replace(value))
-    }
-
-    pub fn take(&'static self) -> T
-    where
-        T: Default,
-    {
-        self.with(RefCell::take)
-    }
-}
-
-impl<T: Copy + 'static> RealmKey<Cell<T>> {
-    pub fn get(&'static self) -> T {
-        self.with(Cell::get)
-    }
-
-    pub fn set(&'static self, value: T) {
-        self.with(|cell| cell.set(value));
     }
 }
 
@@ -244,7 +221,7 @@ mod tests {
 
     realm_local! {
         static NAME: RefCell<Option<String>> = const { RefCell::new(None) };
-        static COUNT: Cell<u32> = Cell::new(0);
+        static COUNT: RefCell<u32> = RefCell::new(0);
         static NOISY: RefCell<Option<Noisy>> = RefCell::new(None);
     }
 
@@ -277,8 +254,8 @@ mod tests {
         });
         assert_eq!(current(), RealmId::MAIN);
         assert_eq!(name().as_deref(), Some("main"));
-        assert_eq!(COUNT.get(), 0);
-        enter(child, || assert_eq!((name().as_deref(), COUNT.get()), (Some("child"), 5)));
+        assert_eq!(COUNT.with_borrow(|c| *c), 0);
+        enter(child, || assert_eq!((name().as_deref(), COUNT.with_borrow(|c| *c)), (Some("child"), 5)));
     }
 
     #[test]
