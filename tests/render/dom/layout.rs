@@ -325,6 +325,45 @@ fn a_scroll_box_whose_content_shrinks_is_scrolled_back_into_range() {
 }
 
 #[test]
+fn scrolling_a_box_right_after_its_content_and_styles_are_swapped() {
+    let (_doc, dom) = page(
+        "<head><style id=sheet>.flow p { margin: 0; height: 40px }</style></head>\
+         <body style='margin:0'><div id=host class=reading data-theme=light style='height:100px;overflow:auto'>\
+         <div class=flow data-spine=0><p>old</p></div></div></body>",
+    );
+    let (host, sheet) = (by_id(&dom, "host"), by_id(&dom, "sheet"));
+    dom.scroll_to(host, 0.0, 20.0, false).unwrap();
+    assert_eq!(dom.metrics(host).unwrap().unwrap().scroll_top, 0.0, "nothing to scroll yet");
+    for spine in 1..=3 {
+        let text = dom.first_child(sheet).unwrap();
+        dom.set_data(text, &format!(".flow[data-spine='{spine}'] p {{ margin: 0; height: {}px }} .page-spacer {{ height: 10px }}", 30 + spine * 10)).unwrap();
+        dom.set_attribute(host, "data-theme", if spine % 2 == 0 { "light" } else { "dark" }).unwrap();
+        dom.set_attribute(host, "class", &format!("reading spine-{spine}")).unwrap();
+        let flow = dom.create_element(Ns::Html, "div").unwrap();
+        dom.set_attribute(flow, "class", "flow").unwrap();
+        dom.set_attribute(flow, "data-spine", &spine.to_string()).unwrap();
+        for _ in 0..10 {
+            let p = dom.create_element(Ns::Html, "p").unwrap();
+            dom.insert_before(p, dom.create_text("line").unwrap(), NONE).unwrap();
+            dom.insert_before(flow, p, NONE).unwrap();
+        }
+        let spacer = dom.create_element(Ns::Html, "div").unwrap();
+        dom.set_attribute(spacer, "class", "page-spacer").unwrap();
+        dom.set_attribute(spacer, "aria-hidden", "true").unwrap();
+        dom.insert_before(flow, spacer, NONE).unwrap();
+        for old in dom.children(host).unwrap() {
+            dom.remove(old).unwrap();
+        }
+        dom.insert_before(host, flow, NONE).unwrap();
+        dom.scroll_to(host, 0.0, 0.0, false).unwrap();
+        let m = dom.metrics(host).unwrap().unwrap();
+        assert_eq!((m.scroll_top, m.scroll_height), (0.0, f64::from(10 * (30 + spine * 10) + 10)), "spine {spine}");
+        dom.scroll_to(host, 0.0, 150.0, false).unwrap();
+        assert_eq!(dom.metrics(host).unwrap().unwrap().scroll_top, 150.0, "spine {spine}");
+    }
+}
+
+#[test]
 fn range_inputs_sanitize_their_value_and_paint_a_thumb() {
     let (_doc, dom) = page(
         "<body><input type=range id=a><input type=range id=b min=1.2 max=2.4 step=0.1 value=1.8><input type=range id=c min=0 max=10 step=3 value=10>\
