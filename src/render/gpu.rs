@@ -136,6 +136,11 @@ pub fn write(image: &GpuImage, data: &[u8], size: (u32, u32), from: [u32; 2], to
     }
 }
 
+pub fn blank(size: (u32, u32)) -> Option<Arc<GpuImage>> {
+    with(|_| Ok(()))?;
+    Gpu::shared()?.shared.blank(size)
+}
+
 pub fn duplicate(image: &GpuImage) -> Option<Arc<GpuImage>> {
     let gpu = Gpu::shared().filter(|gpu| gpu.owns(image))?;
     image.settle();
