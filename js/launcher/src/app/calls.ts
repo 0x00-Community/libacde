@@ -59,6 +59,11 @@ export function unsupported(service: string, method: string): Error {
   return Object.assign(new Error(`acdev: ${service}.${method} is not supported in this session`), { status: 501, code: 'unsupported' })
 }
 
+export function asked(method: string, done: boolean | undefined, missing: string): undefined {
+  if (done) return undefined
+  throw Object.assign(new Error(`windows.${method}: the window system has no ${missing}, or no acompositor)`), { status: 501, code: 'unsupported' })
+}
+
 export function refused(what: string): Error {
   return Object.assign(new Error(`acdev: ${what}`), { status: 400, code: 'bad_request' })
 }
