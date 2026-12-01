@@ -173,6 +173,8 @@ const Sub = {
   Fill: 40, Stroke: 41, Clip: 42, Rects: 43, DrawText: 44, DrawImage: 45, PutImageData: 46, Wipe: 47, PutImageDataAttached: 48,
 } as const
 
+const ATTACHED_PUT_BYTES = 4096
+
 const CAPS = ['butt', 'round', 'square'], JOINS = ['miter', 'round', 'bevel']
 const ALIGNS = ['start', 'end', 'left', 'right', 'center'], BASELINES = ['alphabetic', 'top', 'hanging', 'middle', 'ideographic', 'bottom']
 const DIRECTIONS = ['inherit', 'ltr', 'rtl']
@@ -578,7 +580,7 @@ class Context2d {
     this.#check()
     const { width, height, data } = image
     if (![dx, dy, dirtyX, dirtyY].every(Number.isFinite) || data.length !== width * height * 4) return
-    if (ArrayBuffer.isView(data) && !(typeof SharedArrayBuffer === 'function' && data.buffer instanceof SharedArrayBuffer)) {
+    if (ArrayBuffer.isView(data) && data.byteLength >= ATTACHED_PUT_BYTES && !(typeof SharedArrayBuffer === 'function' && data.buffer instanceof SharedArrayBuffer)) {
       this.#cmd().u8(Sub.PutImageDataAttached).f32(dx, dy, dirtyX, dirtyY, dirtyW ?? width, dirtyH ?? height).u32(width).u32(height)
       canvases.send(this, data)
       return
