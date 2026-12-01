@@ -76,7 +76,7 @@ impl PickedFolders {
     pub fn export(&self, path: &str) -> Picked<super::Outgoing> {
         if let Some(file) = self.lent_file(path) {
             let file = file?;
-            return Ok(super::Outgoing::file(&file.label, file.file));
+            return Ok(super::Outgoing::file(&file.label, file.file()));
         }
         let (root, relative) = self.locate(path)?;
         Ok(super::Outgoing::beneath(&root, &relative)?)
@@ -311,14 +311,48 @@ mod tests {
         folders.truncate_write(&opened.id, Some(1)).unwrap();
         folders.write_chunk(&opened.id, Some(1), b"k").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert_eq!(drafts(&base).len(), 1, "the draft is written next to the file");
+        let before = inode(&path);
         folders.commit_write(&opened.id).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"ok");
+        assert!(drafts(&base).is_empty() && inode(&path) != before, "the draft was renamed over the file");
         assert_eq!(code(folders.write("lent-file:file-2", b"x")), "EACCES");
         assert_eq!(code(folders.open_write("lent-file:file-2", false)), "EACCES");
         let stranger = PickedFolders::lent_from(Some(all.files(crate::runtime::Files::new(&[], false), "stranger")));
         assert_eq!(code(stranger.read("lent-file:file")), "EACCES");
         assert!(all.unlend("viewer", "file"));
         assert_eq!(code(folders.read("lent-file:file")), "EACCES");
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    fn drafts(dir: &str) -> Vec<String> {
+        let names = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned());
+        names.filter(|name| name.ends_with(".acde-part")).collect()
+    }
+
+    fn inode(path: &str) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).unwrap().ino()
+    }
+
+    #[test]
+    fn an_opened_file_takes_chunks_only_after_a_grant_and_not_once_it_moved() {
+        let base = scratch();
+        let path = base.join("poster.psd");
+        std::fs::write(&path, b"old").unwrap();
+        let all = crate::runtime::fs::Workspace::at(&base);
+        let lent = LentFile::open_asking(&path).unwrap();
+        assert_eq!(all.lend_file("editor", lent.clone()).unwrap(), "file");
+        let folders = PickedFolders::lent_from(Some(all.files(crate::runtime::Files::new(&[], false), "editor")));
+        assert_eq!(code(folders.open_write("lent-file:file", false)), "EACCES");
+        assert!(all.lent_file_of("editor", "file").unwrap().grant());
+        let opened = folders.open_write("lent-file:file", false).unwrap();
+        folders.write_chunk(&opened.id, Some(0), b"new").unwrap();
+        std::fs::rename(&path, base.join("moved.psd")).unwrap();
+        assert_eq!(code(folders.commit_write(&opened.id)), "ENOENT");
+        assert_eq!(std::fs::read(base.join("moved.psd")).unwrap(), b"old");
+        assert!(drafts(&base).is_empty());
+        assert_eq!(code(folders.open_write("lent-file:file", false)), "ENOENT");
         _ = std::fs::remove_dir_all(base);
     }
 

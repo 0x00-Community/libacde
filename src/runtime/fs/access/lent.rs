@@ -1,10 +1,13 @@
 use crate::runtime::failure::{Failure, Outcome};
-use crate::runtime::fs::ranged::{MAX_CHUNK, Range, RangeOptions};
+use crate::runtime::fs::beneath::{self, Dir, OpenOptions};
+use crate::runtime::fs::ranged::{self, MAX_CHUNK, PART, Range, RangeOptions};
 use crate::runtime::fs::save;
 use crate::runtime::fs::workspace::{Contents, ModifiedMs};
+use crate::runtime::sync::Locked;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 const BUFFER: usize = 1024 * 1024;
 
@@ -13,22 +16,62 @@ pub struct LentFile {
     pub name: String,
     pub label: String,
     pub writable: bool,
-    pub file: Arc<File>,
+    held: Arc<Held>,
+}
+
+#[derive(Debug)]
+struct Held {
+    file: Mutex<Arc<File>>,
+    place: Option<Place>,
+    asks: bool,
+    granted: AtomicBool,
+}
+
+#[derive(Debug)]
+struct Place {
+    dir: Dir,
+    name: String,
+    folder: String,
+}
+
+pub(crate) struct Draft {
+    pub(crate) file: File,
+    pub(crate) temp: String,
 }
 
 impl LentFile {
+    fn held(name: String, label: String, writable: bool, file: File, place: Option<Place>, asks: bool) -> Self {
+        let held = Held { file: Mutex::new(Arc::new(file)), place, asks, granted: AtomicBool::new(false) };
+        Self { name, label, writable, held: Arc::new(held) }
+    }
+
     #[cfg(unix)]
     pub fn from_fd(name: String, label: String, writable: bool, fd: std::os::fd::OwnedFd) -> Self {
-        Self { name, label, writable, file: Arc::new(File::from(fd)) }
+        Self::held(name, label, writable, File::from(fd), None, false)
     }
 
     pub fn open(path: &str, writable: bool) -> io::Result<Self> {
         let file = std::fs::OpenOptions::new().read(true).write(writable).create(writable).truncate(false).open(path)?;
+        Self::opened(path, file, writable, false)
+    }
+
+    pub fn open_asking(path: &str) -> io::Result<Self> {
+        match std::fs::OpenOptions::new().read(true).write(true).open(path) {
+            Ok(file) => Self::opened(path, file, false, true),
+            Err(_) => Self::open(path, false),
+        }
+    }
+
+    fn opened(path: &str, file: File, writable: bool, asks: bool) -> io::Result<Self> {
         if !file.metadata()?.is_file() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
         }
         let label = std::path::Path::new(path).file_name().map_or_else(|| path.to_owned(), |name| name.to_string_lossy().into_owned());
-        Ok(Self { name: String::new(), label, writable, file: Arc::new(file) })
+        Ok(Self::held(String::new(), label, writable, file, Place::of(path), asks))
+    }
+
+    pub(crate) fn named(self, name: String) -> Self {
+        Self { name, ..self }
     }
 
     pub(crate) fn checked(self) -> Outcome<Self> {
@@ -39,32 +82,72 @@ impl LentFile {
         Ok(Self { label, ..self })
     }
 
+    pub(crate) fn file(&self) -> Arc<File> {
+        Arc::clone(&self.held.file.locked())
+    }
+
+    pub(crate) fn same(&self, other: &LentFile) -> bool {
+        Arc::ptr_eq(&self.held, &other.held)
+    }
+
+    pub fn asks(&self) -> bool {
+        self.held.asks && !self.may_write()
+    }
+
+    pub fn may_write(&self) -> bool {
+        self.writable || self.held.granted.load(Ordering::Relaxed)
+    }
+
+    pub fn grant(&self) -> bool {
+        if self.held.asks {
+            self.held.granted.store(true, Ordering::Relaxed);
+        }
+        self.may_write()
+    }
+
+    pub fn folder(&self) -> Option<String> {
+        self.held.place.as_ref().map(|place| place.folder.clone())
+    }
+
     pub(crate) fn identity(&self) -> io::Result<(u64, u64)> {
-        save::identity(&self.file)
+        save::identity(&self.file())
     }
 
     pub(crate) fn modified_ms(&self) -> io::Result<i64> {
-        Ok(self.file.metadata()?.modified_ms())
+        Ok(self.file().metadata()?.modified_ms())
     }
 
     pub(crate) fn writable(&self) -> Outcome<()> {
-        match self.writable {
+        match self.may_write() {
             true => Ok(()),
             false => Err(Failure::http(403, format!("{} was picked read-only", self.label))),
         }
     }
 
     pub(crate) fn read(&self) -> Outcome<Contents> {
-        let info = self.file.metadata()?;
-        let version = save::version(&self.file)?;
-        Ok(Contents { data: span(&self.file, 0, info.len())?, modified_ms: info.modified_ms(), version })
+        let file = self.file();
+        let info = file.metadata()?;
+        let version = save::version(&file)?;
+        Ok(Contents { data: span(&file, 0, info.len())?, modified_ms: info.modified_ms(), version })
     }
 
     pub(crate) fn write(&self, data: &[u8]) -> Outcome<()> {
         self.writable()?;
-        write_all_at(&self.file, data, 0)?;
-        self.file.set_len(data.len() as u64)?;
-        Ok(self.file.sync_data()?)
+        match self.draft()? {
+            Some(mut draft) => match draft.file.write_all(data) {
+                Ok(()) => self.commit(draft),
+                Err(error) => {
+                    self.discard(draft);
+                    Err(error.into())
+                }
+            },
+            None => {
+                let file = self.file();
+                write_all_at(&file, data, 0)?;
+                file.set_len(data.len() as u64)?;
+                Ok(file.sync_data()?)
+            }
+        }
     }
 
     pub(crate) fn read_range(&self, offset: Option<u64>, length: Option<u64>, options: &RangeOptions) -> Outcome<Range> {
@@ -74,18 +157,79 @@ impl LentFile {
         if length > MAX_CHUNK {
             return Err(Failure::http(413, "a range is at most 16 MiB"));
         }
-        let version = save::version(&self.file)?;
+        let file = self.file();
+        let version = save::version(&file)?;
         if options.if_version.as_ref().is_some_and(|expected| *expected != version) {
             return Err(Failure::conflict("file changed since it was opened; open it again"));
         }
-        let info = self.file.metadata()?;
+        let info = file.metadata()?;
         let size = info.len();
         let offset = offset.min(size);
-        let data = span(&self.file, offset, length.min(size - offset))?;
+        let data = span(&file, offset, length.min(size - offset))?;
         Ok(Range { data, offset, size, modified_ms: info.modified_ms(), version })
     }
 
+    pub(crate) fn still_there(&self) -> Outcome<()> {
+        let Some(place) = &self.held.place else { return Ok(()) };
+        let lent = self.identity()?;
+        match beneath::read(&place.dir, &place.name, true) {
+            Ok(found) if save::identity(&found)? == lent => Ok(()),
+            Ok(_) => Err(Failure::conflict(format!("{} was replaced by another file after it was opened; nothing was written", self.label))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Err(Failure::http(404, format!("{} was moved or deleted after it was opened; nothing was written", self.label)))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub(crate) fn draft(&self) -> Outcome<Option<Draft>> {
+        let Some(place) = &self.held.place else { return Ok(None) };
+        self.still_there()?;
+        ranged::sweep(&place.dir);
+        let temp = format!(".{}.{}{PART}", place.name, uuid::Uuid::new_v4().simple());
+        match beneath::open_file(&place.dir, &temp, OpenOptions::new().read(true).write(true).create_new(true), false) {
+            Ok(file) => Ok(Some(Draft { file, temp })),
+            Err(error) if refused(&error) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub(crate) fn discard(&self, draft: Draft) {
+        let Draft { file, temp } = draft;
+        drop(file);
+        if let Some(place) = &self.held.place {
+            _ = place.dir.remove_file(&temp);
+        }
+    }
+
+    pub(crate) fn commit(&self, draft: Draft) -> Outcome<()> {
+        let Some(place) = &self.held.place else {
+            self.discard(draft);
+            return Err(Failure::invalid("a draft belongs to a file with a folder"));
+        };
+        let current = self.file();
+        let finished = current.metadata().and_then(|info| save::keep(&draft.file, &info)).and_then(|()| {
+            keep_attributes(&current, &draft.file);
+            draft.file.sync_all()
+        });
+        let placed = finished.map_err(Failure::from).and_then(|()| self.still_there());
+        let Draft { file, temp } = draft;
+        drop(file);
+        if let Err(failure) = placed.and_then(|()| Ok(save::replace(&place.dir, &temp, &place.name)?)) {
+            _ = place.dir.remove_file(&temp);
+            return Err(failure);
+        }
+        let mut options = OpenOptions::new();
+        options.read(true).write(self.writable || self.held.asks);
+        match beneath::open_file(&place.dir, &place.name, &mut options, true) {
+            Ok(file) => *self.held.file.locked() = Arc::new(file),
+            Err(error) => log::warn!("{}: saved, but the new file does not open again ({error}); later saves will refuse", self.label),
+        }
+        Ok(())
+    }
+
     pub(crate) fn pour(&self, scratch: &mut File) -> io::Result<()> {
+        let file = self.file();
         scratch.seek(SeekFrom::Start(0))?;
         let mut buffer = vec![0; BUFFER];
         let mut offset = 0;
@@ -96,18 +240,19 @@ impl LentFile {
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error),
             };
-            write_all_at(&self.file, &buffer[..read], offset)?;
+            write_all_at(&file, &buffer[..read], offset)?;
             offset += read as u64;
         }
-        self.file.set_len(offset)?;
-        self.file.sync_data()
+        file.set_len(offset)?;
+        file.sync_data()
     }
 
     pub(crate) fn copy_into(&self, scratch: &mut File) -> io::Result<u64> {
+        let file = self.file();
         let mut buffer = vec![0; BUFFER];
         let mut offset = 0;
         loop {
-            let read = match read_at(&self.file, &mut buffer, offset) {
+            let read = match read_at(&file, &mut buffer, offset) {
                 Ok(0) => return Ok(offset),
                 Ok(read) => read,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -118,6 +263,45 @@ impl LentFile {
         }
     }
 }
+
+impl Place {
+    fn of(path: &str) -> Option<Self> {
+        let path = std::path::Path::new(path);
+        let (folder, name) = (path.parent()?, path.file_name()?.to_str()?);
+        let folder = if folder.as_os_str().is_empty() { std::path::Path::new(".") } else { folder };
+        let text = folder.to_str()?;
+        let dir =
+            beneath::open_root(text).inspect_err(|error| log::warn!("{}: its folder does not open ({error}); saves write in place", path.display())).ok()?;
+        Some(Self { dir, name: name.to_owned(), folder: text.to_owned() })
+    }
+}
+
+fn refused(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::PermissionDenied || error.kind() == io::ErrorKind::ReadOnlyFilesystem {
+        return true;
+    }
+    cfg_select! {
+        unix => rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::PERM),
+        _ => false,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn keep_attributes(from: &File, to: &File) {
+    let Ok(size) = rustix::fs::flistxattr_query(from) else { return };
+    let mut names = vec![0; size];
+    let Ok(listed) = rustix::fs::flistxattr(from, &mut names[..]) else { return };
+    for name in names[..listed.min(names.len())].split(|byte| *byte == 0).filter(|name| !name.is_empty()) {
+        let Ok(name) = std::ffi::CString::new(name) else { continue };
+        let Ok(length) = rustix::fs::fgetxattr_query(from, name.as_c_str()) else { continue };
+        let mut value = vec![0; length];
+        let Ok(read) = rustix::fs::fgetxattr(from, name.as_c_str(), &mut value[..]) else { continue };
+        _ = rustix::fs::fsetxattr(to, name.as_c_str(), &value[..read.min(value.len())], rustix::fs::XattrFlags::empty());
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn keep_attributes(_: &File, _: &File) {}
 
 pub(in crate::runtime::fs) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     cfg_select! {
@@ -163,34 +347,161 @@ fn write_all_at(file: &File, mut data: &[u8], mut offset: u64) -> io::Result<()>
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::runtime::failure::Errno;
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicU32;
 
-    fn scratch(name: &str, contents: &[u8]) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!("acde-lent-file-{name}-{}", std::process::id()));
+    fn scratch(name: &str, contents: &[u8]) -> (PathBuf, PathBuf) {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("acde-lent-file-{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("doc.psd");
         std::fs::write(&path, contents).unwrap();
-        path
+        (dir, path)
+    }
+
+    fn text(path: &std::path::Path) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn inode(path: &std::path::Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).unwrap().ino()
+    }
+
+    fn leftovers(dir: &std::path::Path) -> Vec<String> {
+        let names = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned());
+        names.filter(|name| name.ends_with(PART)).collect()
     }
 
     #[test]
-    fn a_lent_file_reads_ranges_and_writes_in_place() {
-        let path = scratch("rw", b"hello world");
-        let lent = LentFile::open(&path.to_string_lossy(), true).unwrap();
+    fn a_lent_file_reads_ranges_and_replaces_itself_on_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path) = scratch("rw", b"hello world");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let lent = LentFile::open(&text(&path), true).unwrap();
         assert_eq!(lent.read().unwrap().data, b"hello world");
         let range = lent.read_range(Some(6), Some(100), &RangeOptions::default()).unwrap();
         assert_eq!((range.data.as_slice(), range.size), (&b"world"[..], 11));
+        let before = inode(&path);
         lent.write(b"bye").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"bye");
-        _ = std::fs::remove_file(path);
+        assert_ne!(inode(&path), before, "a save renames a new file over the old one");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o640);
+        assert_eq!(lent.read().unwrap().data, b"bye", "the handle follows its own save");
+        lent.write(b"again").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"again");
+        assert!(leftovers(&dir).is_empty());
+        _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn a_read_only_lent_file_refuses_writes() {
-        let path = scratch("ro", b"keep");
-        let lent = LentFile::open(&path.to_string_lossy(), false).unwrap();
+        let (dir, path) = scratch("ro", b"keep");
+        let lent = LentFile::open(&text(&path), false).unwrap();
         assert_eq!(lent.write(b"x").err().map(|failure| failure.status), Some(403));
+        assert!(!lent.grant(), "a file lent read-only is never granted");
         assert_eq!(std::fs::read(&path).unwrap(), b"keep");
-        _ = std::fs::remove_file(path);
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_opened_file_is_read_only_until_granted() {
+        let (dir, path) = scratch("ask", b"opened");
+        let lent = LentFile::open_asking(&text(&path)).unwrap();
+        assert!(!lent.writable && lent.asks() && !lent.may_write());
+        assert_eq!(lent.write(b"x").err().map(|failure| failure.status), Some(403));
+        assert_eq!(std::fs::read(&path).unwrap(), b"opened");
+        let shared = lent.clone();
+        assert!(lent.grant());
+        assert!(shared.may_write() && !shared.asks(), "every clone of the lent file sees the grant");
+        shared.write(b"saved").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"saved");
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_is_opened_without_asking() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path) = scratch("locked", b"locked");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let lent = LentFile::open_asking(&text(&path)).unwrap();
+        let root = std::fs::OpenOptions::new().write(true).open(&path).is_ok();
+        assert_eq!(lent.asks(), root);
+        assert_eq!(lent.grant(), root);
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_save_stops_when_the_file_was_moved_or_deleted() {
+        let (dir, path) = scratch("moved", b"original");
+        let lent = LentFile::open(&text(&path), true).unwrap();
+        let moved = dir.join("renamed.psd");
+        std::fs::rename(&path, &moved).unwrap();
+        let failure = lent.write(b"lost?").unwrap_err();
+        assert_eq!((failure.status, failure.errno), (404, Errno::Noent), "{}", failure.message);
+        assert_eq!(std::fs::read(&moved).unwrap(), b"original", "the moved file is not written behind the page's back");
+        assert!(!path.exists());
+        std::fs::remove_file(&moved).unwrap();
+        assert_eq!(lent.write(b"lost?").unwrap_err().status, 404);
+        assert!(leftovers(&dir).is_empty());
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_save_stops_when_another_program_replaced_the_file() {
+        let (dir, path) = scratch("replaced", b"original");
+        let lent = LentFile::open(&text(&path), true).unwrap();
+        let other = dir.join("other.tmp");
+        std::fs::write(&other, b"theirs").unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        assert_eq!(lent.write(b"mine").unwrap_err().errno, Errno::Conflict);
+        assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+        assert!(leftovers(&dir).is_empty());
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_draft_that_is_never_committed_leaves_the_original_whole() {
+        let (dir, path) = scratch("crash", b"original contents");
+        let lent = LentFile::open(&text(&path), true).unwrap();
+        let mut draft = lent.draft().unwrap().unwrap();
+        draft.file.write_all(b"half of the new").unwrap();
+        drop(draft);
+        assert_eq!(std::fs::read(&path).unwrap(), b"original contents");
+        assert_eq!(leftovers(&dir).len(), 1, "the draft sits next to the file until a later write sweeps it");
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_descriptor_without_a_folder_is_written_in_place() {
+        let (dir, path) = scratch("fd", b"descriptor");
+        let fd: std::os::fd::OwnedFd = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap().into();
+        let lent = LentFile::from_fd("file".into(), "doc.psd".into(), true, fd);
+        let before = inode(&path);
+        lent.write(b"in place").unwrap();
+        assert_eq!((std::fs::read(&path).unwrap(), inode(&path)), (b"in place".to_vec(), before));
+        assert!(lent.folder().is_none() && !lent.asks());
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_folder_that_refuses_new_files_falls_back_to_writing_in_place() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, path) = scratch("sealed", b"sealed");
+        let lent = LentFile::open(&text(&path), true).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let before = inode(&path);
+        let written = lent.write(b"still saved");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        written.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"still saved");
+        let root = inode(&path) != before;
+        assert!(root || leftovers(&dir).is_empty());
+        _ = std::fs::remove_dir_all(dir);
     }
 }

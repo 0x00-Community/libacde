@@ -109,7 +109,7 @@ impl OfficeFiles {
                 Self::described(source, path, info.len(), info.modified_ms())
             }
             Source::Lent { file, .. } => {
-                let (info, label, writable) = (file.file.metadata()?, file.label.clone(), file.writable);
+                let (info, label, writable) = (file.file().metadata()?, file.label.clone(), file.writable);
                 let described = Self::described(source, label, info.len(), info.modified_ms())?;
                 Ok(if writable { described } else { Self::read_only(described) })
             }
@@ -139,7 +139,7 @@ impl OfficeFiles {
     }
 
     fn live<'a>(&self, owner: &str, file: &'a LentFile) -> Outcome<&'a LentFile> {
-        if self.0.lent_file(owner, &file.name).is_some_and(|known| Arc::ptr_eq(&known.file, &file.file)) {
+        if self.0.lent_file(owner, &file.name).is_some_and(|known| known.same(file)) {
             return Ok(file);
         }
         log::warn!("office: {} was taken back from {owner}; not reading or writing it any more", file.label);
