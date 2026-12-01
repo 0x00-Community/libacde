@@ -706,6 +706,7 @@ impl WorkspaceFs {
                 _ = pinned.remove_file(&candidate);
                 return Err(error.into());
             }
+            beneath::keep_quarantine(&reader, &file);
             return FinderEntry::read(&pinned, &candidate);
         }
         Err(Failure::exists("no free name for the copy"))

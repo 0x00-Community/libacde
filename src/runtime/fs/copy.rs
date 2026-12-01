@@ -54,7 +54,10 @@ fn folder(source: &Dir, target: &Dir, name: &str) -> Outcome<FinderEntry> {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error.into()),
         }
-        let copied = target.open_dir(&candidate).map_err(Failure::from).and_then(|made| tree(source, &made, beneath::identity(&made)?));
+        let copied = target.open_dir(&candidate).map_err(Failure::from).and_then(|made| {
+            beneath::keep_quarantine(source, &made);
+            tree(source, &made, beneath::identity(&made)?)
+        });
         if let Err(failure) = copied {
             _ = target.remove_dir_all(&candidate);
             return Err(failure);
@@ -78,12 +81,15 @@ pub(super) fn tree(from: &Dir, to: &Dir, made: (u64, u64)) -> Outcome<()> {
                 return Err(Failure::invalid("a folder cannot be copied into itself"));
             }
             to.create_dir(&name)?;
-            tree(&inner, &to.open_dir(&name)?, made)?;
+            let copy = to.open_dir(&name)?;
+            beneath::keep_quarantine(&inner, &copy);
+            tree(&inner, &copy, made)?;
             continue;
         }
         let mut reader = beneath::read(from, &name, true)?;
         let mut writer = beneath::create_new(to, &name)?;
         std::io::copy(&mut reader, &mut writer)?;
+        beneath::keep_quarantine(&reader, &writer);
         writer.sync_all()?;
     }
     Ok(())

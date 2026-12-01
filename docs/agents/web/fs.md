@@ -92,7 +92,9 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
     `FsCall::Export {path}` 照 `locate` 找到本 web 允许的根和相对路径, 再在根下打开 (`beneath`, 最后一段是链接不交, 中间经链接出了根的 cap-std 拒绝);
     根外、清单没给的位置、不认的都不交 (日志一行 `... is not given out`). `text/uri-list` 本身照旧留在数据里 (宿主窗口内部的拖放和会话的剪贴板照用).
   `Outgoing::write_to(目标)` 新建 (已有同名报错) 并写入: 文件按位置读 (同一份可写多次), 目录先查一遍有没有链接 (有就不写), 再照 `copy` 的 `tree` 复制,
-  失败时删掉写了一半的; `location()` 是来源在磁盘上的真实路径 (macOS `F_GETPATH`, Linux `/proc/self/fd`), 字节没有.
+  失败时删掉写了一半的; 来源带隔离标记 (macOS `com.apple.quarantine`, 下载来的文件) 的, 写出的文件和目录照抄 (`beneath::keep_quarantine`,
+  `fs.copy` 和 `copy_into` 也一样, 和访达复制一致), 没有的不加; 页面给的字节 (`made_by_page()`) 由前端加隔离 (见 acdev-next hostwin「拖出」).
+  `location()` 是来源在磁盘上的真实路径 (macOS `F_GETPATH`, Linux `/proc/self/fd`), 字节没有.
   前端经 `platform::Window` 的 `start_drag_with_files` / `set_clipboard_with_files` 收它们; 这两个和 `clipboard_files` 有默认实现 (丢掉文件、照旧发
   `SurfaceCommand::StartDrag` / `SetClipboard`, 没有文件), 所以 `SurfaceCommand` 的形状不变, acdes 和 C 接口不用跟着改.
 - 系统剪贴板上的文件 (粘贴): 页面胶水在 paste 事件派发前调 `natives.picker.pasted()`, 和拖放一样借出并放进 `clipboardData` (`File` 和只读句柄,

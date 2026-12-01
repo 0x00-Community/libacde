@@ -70,6 +70,10 @@ impl Outgoing {
         &self.name
     }
 
+    pub fn made_by_page(&self) -> bool {
+        matches!(self.source, Source::Bytes(_))
+    }
+
     pub fn is_folder(&self) -> bool {
         matches!(self.source, Source::Folder(_))
     }
@@ -100,12 +104,16 @@ impl Outgoing {
                     _ = into.remove_file(name);
                     return Err(error);
                 }
+                beneath::keep_quarantine(file.as_ref(), &out);
                 out.sync_all()
             }
             Source::Folder(dir) => {
                 super::copy::scan(dir, &self.name).map_err(failed)?;
                 into.create_dir(name)?;
-                let copied = into.open_dir(name).map_err(Failure::from).and_then(|made| super::copy::tree(dir, &made, beneath::identity(&made)?));
+                let copied = into.open_dir(name).map_err(Failure::from).and_then(|made| {
+                    beneath::keep_quarantine(dir, &made);
+                    super::copy::tree(dir, &made, beneath::identity(&made)?)
+                });
                 if let Err(failure) = copied {
                     _ = into.remove_dir_all(name);
                     return Err(failed(failure));
@@ -280,6 +288,31 @@ mod tests {
         assert_eq!(picked.export("lent:not-lent/x").unwrap_err().status, 403);
         assert_eq!(picked.export(&home.path("Elsewhere/dropped.txt").to_string_lossy()).unwrap_err().status, 403);
         assert!(picked.export(&format!("lent:{folder}/../dropped.txt")).is_err());
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn a_copy_keeps_the_quarantine_of_a_download_and_marks_nothing_else() {
+        let home = Home::new("quarantine");
+        let mark = |path: &Path| std::process::Command::new("xattr").args(["-p", "com.apple.quarantine"]).arg(path).output().unwrap();
+        std::fs::create_dir_all(home.path("Documents/got/inner")).unwrap();
+        std::fs::write(home.path("Documents/got/inner/run.command"), b"echo").unwrap();
+        std::fs::write(home.path("Documents/mine.txt"), b"mine").unwrap();
+        let value = "0083;6560a2b0;Safari;";
+        for path in ["Documents/got", "Documents/got/inner/run.command"] {
+            let set = std::process::Command::new("xattr").args(["-w", "com.apple.quarantine", value]).arg(home.path(path)).status().unwrap();
+            assert!(set.success());
+        }
+        let workspace = home.files();
+        home.export(&workspace, "Documents/got").unwrap().write_to(&home.path("Desktop/got")).unwrap();
+        home.export(&workspace, "Documents/got/inner/run.command").unwrap().write_to(&home.path("Desktop/run.command")).unwrap();
+        home.export(&workspace, "Documents/mine.txt").unwrap().write_to(&home.path("Desktop/mine.txt")).unwrap();
+        for copy in ["Desktop/got", "Desktop/got/inner/run.command", "Desktop/run.command"] {
+            assert_eq!(String::from_utf8_lossy(&mark(&home.path(copy)).stdout).trim(), value, "{copy}");
+        }
+        assert!(!mark(&home.path("Desktop/got/inner")).status.success(), "nothing is added where the source had none");
+        assert!(!mark(&home.path("Desktop/mine.txt")).status.success());
+        assert!(Outgoing::bytes("x", vec![1]).made_by_page() && !home.export(&workspace, "Documents/mine.txt").unwrap().made_by_page());
     }
 
     #[test]
