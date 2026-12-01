@@ -113,31 +113,3 @@ export interface AcdeIme {
   setHotwords(list: readonly string[]): Promise<{ hotwords: ImeHotword[] }>
   on(type: 'changed', handler: (event: ImeChangedEvent) => void): () => boolean
 }
-
-export interface ImeLookShadow {
-  readonly color?: string
-  readonly blur?: number
-  readonly y?: number
-}
-
-export interface ImeLook {
-  readonly surface?: string
-  readonly line?: string
-  readonly divider?: string
-  readonly shadow?: ImeLookShadow
-  readonly blur?: number
-  readonly text?: string
-  readonly textMuted?: string
-  readonly textDisabled?: string
-  readonly accent?: string
-  readonly onAccent?: string
-  readonly hover?: string
-  readonly danger?: string
-  readonly gradient?: readonly [string, string]
-  readonly radius?: { readonly panel?: number; readonly item?: number; readonly small?: number }
-  readonly font?: { readonly candidate?: number; readonly body?: number; readonly small?: number }
-  readonly rowHeight?: number
-  readonly buttonHeight?: number
-  readonly space?: number
-  readonly fonts?: { readonly text?: string; readonly digits?: string }
-}

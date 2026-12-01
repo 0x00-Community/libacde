@@ -257,10 +257,7 @@ fn detach(command: &mut Command) {
     command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
 }
 
-#[cfg(target_os = "linux")]
-fn adopt(_: &Child) {}
-
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(unix)]
 fn adopt(child: &Child) {
     GROUPS.lock().unwrap_or_else(|e| e.into_inner()).push(child.id());
 }
@@ -295,7 +292,7 @@ fn adopt(child: &Child) {
 pub fn stop_all() {
     #[cfg(windows)]
     crate::host::backends::stop_all();
-    #[cfg(all(unix, not(target_os = "linux")))]
+    #[cfg(unix)]
     for pid in std::mem::take(&mut *GROUPS.lock().unwrap_or_else(|e| e.into_inner())) {
         if let Some(group) = process::Pid::from_raw(pid as i32) {
             _ = process::kill_process_group(group, Signal::TERM);

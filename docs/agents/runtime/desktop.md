@@ -181,8 +181,7 @@
   各键都可省: 只改给了的键, 没给的保持上一次的 (起初是方角、无阴影、`standard`; `setWindowLook(null)` 回到这个状态), 所以可以单独 `setWindowLook({motion})`.
   `look.motion` 选窗口动画的档 (`'standard'` 缺省、`'reduced'`), 只能选档不能给数值; 档的定义只在 `acde_scene::motion` (见 `docs/agents/graphics/render.md`「动画曲线」),
   经 `WindowLook.motion` (Rust `acde_scene::motion::Preset`, 页面交出的数列里紧跟阴影层的那个数是它的线上编号) 交给合成器.
-- 输入法候选框与语音面板的样子也只能声明: `acde:desktop.setImeLook(look | null)` (SDK `ImeLook`, 各键可省; 颜色 `#RRGGBB` / `#RRGGBBAA`, 长度是 px, `fonts` 的 `text` / `digits` 是字体文件在桌面包内的相对路径, 如 `dist/ui/kit/Geist-Variable.woff2`, 管家按桌面包目录补成绝对路径并校验),
-  只给桌面页; libacde 只转给管家, 校验和绘制在 acdes, 不合法回 `bad_request`. 宿主窗口里没有管家, 回 unsupported.
+- 输入法候选框与语音面板的外观由桌面包清单里的 `imeSkin` 文件给出, 格式见 acdes 的 `docs/agents/ime-store.md`.
   `look.titlebarHeight`  是运行时画的窗框标题栏高度, CSS px, 24 到 64 的整数 (小数四舍五入), 由桌面声明 (Dopame 取 uikit 令牌 `--dp-titlebar-h`, 40);
   没给过时用运行时缺省 `Frame.HEIGHT` (32). 它是数列的最后一个数 (可省; Rust `WindowLook.titlebar`, `None` 是没给), 经合成器交给各应用进程的窗口一侧,
   各应用进程的启动器在建窗时问原生 `titlebarHeight()` (没有这个方法的宿主, 如 acdev, 用缺省), 窗框画多高、内容区往下让多少都按它.
