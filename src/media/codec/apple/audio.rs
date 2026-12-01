@@ -12,7 +12,8 @@ use objc2_core_audio_types::{
 };
 
 use super::super::bitstream::{self, Codec};
-use super::super::{Chunk, Config, Input, Output, Session, Sound};
+use super::super::pcm::Decoded;
+use super::super::{Chunk, Config, Input, Output, Session};
 
 const NO_INPUT_YET: i32 = i32::from_be_bytes(*b"more");
 const OPUS_RATE: u32 = 48_000;
@@ -207,8 +208,7 @@ pub(super) fn decoder(codec: Codec, config: &Config) -> Option<Box<dyn Session>>
         name: config.codec().to_owned(),
         open: None,
         feed: Box::new(Feed { next: None, given: Vec::new(), description: packet(0, 0), channels: 0, ending: false }),
-        clock: None,
-        skip: 0,
+        decoded: Decoded::new(0),
     }))
 }
 
@@ -253,7 +253,6 @@ struct Open {
     rate: u32,
     channels: u32,
     adts: bool,
-    pre_skip: u32,
 }
 
 struct AudioDecoder {
@@ -262,13 +261,7 @@ struct AudioDecoder {
     name: String,
     open: Option<Open>,
     feed: Box<Feed>,
-    clock: Option<Clock>,
-    skip: u32,
-}
-
-struct Clock {
-    base: i64,
-    frames: u64,
+    decoded: Decoded,
 }
 
 impl AudioDecoder {
@@ -277,8 +270,8 @@ impl AudioDecoder {
         let converter = converter(&self.name, &stream)?;
         let (rate, channels) = (stream.input.mSampleRate as u32, stream.input.mChannelsPerFrame);
         self.feed.channels = channels;
-        self.skip = stream.pre_skip;
-        self.open = Some(Open { converter, rate, channels, adts: stream.adts, pre_skip: stream.pre_skip });
+        self.decoded = Decoded::new(stream.pre_skip);
+        self.open = Some(Open { converter, rate, channels, adts: stream.adts });
         Ok(())
     }
 
@@ -314,32 +307,11 @@ impl AudioDecoder {
         Ok(())
     }
 
-    fn emit(&mut self, mut pcm: Vec<f32>, out: &mut dyn FnMut(Output) -> bool) {
+    fn emit(&mut self, pcm: Vec<f32>, out: &mut dyn FnMut(Output) -> bool) {
         let Some(open) = &self.open else { return };
-        let channels = open.channels as usize;
-        let total = pcm.len() / channels;
-        if total == 0 {
-            return;
+        if let Some(sound) = self.decoded.sound(&pcm, open.rate, open.channels) {
+            out(Output::Sound(sound));
         }
-        let Some(clock) = &mut self.clock else { return };
-        let dropped = (self.skip as usize).min(total);
-        self.skip -= dropped as u32;
-        clock.frames += dropped as u64;
-        let offset = i128::from(clock.frames) * 1_000_000 / i128::from(open.rate.max(1));
-        let timestamp = clock.base.saturating_add(i64::try_from(offset).unwrap_or(i64::MAX));
-        clock.frames += (total - dropped) as u64;
-        pcm.drain(..dropped * channels);
-        let frames = total - dropped;
-        if frames == 0 {
-            return;
-        }
-        let mut planar = vec![0f32; pcm.len()];
-        for (i, frame) in pcm.chunks_exact(channels).enumerate() {
-            for (c, sample) in frame.iter().enumerate() {
-                planar[c * frames + i] = *sample;
-            }
-        }
-        out(Output::Sound(Sound { timestamp, sample_rate: open.rate, channels: open.channels, frames: frames as u32, planar }));
     }
 }
 
@@ -359,7 +331,7 @@ impl Session for AudioDecoder {
         let frames =
             if self.codec == Codec::Opus { bitstream::opus_samples(&data).ok_or_else(|| format!("{}: a chunk is not an Opus packet", self.name))? } else { 0 };
         self.feed.next = Some((data, frames));
-        self.clock.get_or_insert(Clock { base: timestamp, frames: 0 });
+        self.decoded.chunk(timestamp);
         self.drain(out)
     }
 
@@ -367,10 +339,9 @@ impl Session for AudioDecoder {
         self.feed.ending = true;
         let drained = self.drain(out);
         self.feed.ending = false;
-        self.clock = None;
+        self.decoded.reset();
         if let Some(open) = &self.open {
             open.converter.reset();
-            self.skip = open.pre_skip;
         }
         drained
     }

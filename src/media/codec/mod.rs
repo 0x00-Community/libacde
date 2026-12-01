@@ -1,6 +1,7 @@
 #[cfg(target_os = "macos")]
 mod apple;
 pub mod bitstream;
+mod pcm;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
