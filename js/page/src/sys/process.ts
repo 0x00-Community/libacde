@@ -31,6 +31,26 @@ export const process = {
   stderr: { write: (text: string): boolean => (sys().stderr(text), true) },
 }
 
+const GROUP_POLL_MS = 50
+const GROUP_KILL_WAIT_MS = 1000
+
+export function endGroup(pid: number, ms: number): Promise<void> {
+  const alive = () => sys().kill(-pid, '0')
+  if (!alive()) return Promise.resolve()
+  sys().kill(-pid, 'SIGTERM')
+  const killAt = Date.now() + ms
+  return new Promise((done) => {
+    const check = () => {
+      if (!alive()) return done()
+      const late = Date.now() - killAt
+      if (late >= 0) sys().kill(-pid, 'SIGKILL')
+      if (late >= GROUP_KILL_WAIT_MS) return done()
+      setTimeout(check, GROUP_POLL_MS)
+    }
+    setTimeout(check, GROUP_POLL_MS)
+  })
+}
+
 export function stopGroup(pid: number, alive: () => boolean, ms: number): ReturnType<typeof setTimeout> {
   sys().kill(-pid, 'SIGTERM')
   return setTimeout(() => {

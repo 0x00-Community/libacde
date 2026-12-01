@@ -5,7 +5,7 @@ import { mkdirSync, readDirOr, rmSync, stat } from '../../../page/src/sys/fs'
 import { sys } from '../../../page/src/sys/natives'
 import { ownRuntimeDir, xdgHome } from '../../../page/src/sys/os'
 import { dirname, join, pathList } from '../../../page/src/sys/path'
-import { process, stopGroup } from '../../../page/src/sys/process'
+import { endGroup, process } from '../../../page/src/sys/process'
 import type { Found } from '../app/app'
 
 type Mode = 'channel' | 'sockets'
@@ -154,18 +154,11 @@ export class AppBackend {
     this.#generation++
     const pid = this.#pid
     if (pid === null) return
-    const timer = this.#signalStop(pid)
-    await this.#ended
-    if (timer) clearTimeout(timer)
+    const stopBackend = sys().stopBackend
+    if (stopBackend) stopBackend(pid, AppBackend.STOP_MS)
+    await Promise.all([this.#ended, stopBackend ? null : endGroup(pid, AppBackend.STOP_MS)])
     if (!BackendPlace.windows()) rmSync(BackendPlace.socketDir(this.#app.id), { recursive: true, force: true })
     this.#report('stopped')
-  }
-
-  #signalStop(pid: number): ReturnType<typeof setTimeout> | null {
-    const stopBackend = sys().stopBackend
-    if (!stopBackend) return stopGroup(pid, () => this.#pid === pid, AppBackend.STOP_MS)
-    stopBackend(pid, AppBackend.STOP_MS)
-    return null
   }
 
   async close(): Promise<void> {
@@ -247,9 +240,11 @@ export class AppBackend {
   }
 
   #exited(generation: number, code: number | null, signal: number | null): void {
+    const pid = this.#pid
     this.#pid = null
     this.#end()
     if (generation !== this.#generation) return
+    const leftovers = pid === null || sys().stopBackend ? Promise.resolve() : endGroup(pid, AppBackend.STOP_MS)
     const why = signal === null ? `exit ${code}` : `signal ${signal}`
     const now = Date.now()
     this.#crashes = [...this.#crashes.filter((time) => now - time < AppBackend.CRASH_WINDOW_MS), now]
@@ -259,7 +254,9 @@ export class AppBackend {
     }
     this.#report(`stopped (${why}); starting it again`, Level.Warn)
     setTimeout(() => {
-      if (generation === this.#generation && this.#pid === null) this.#spawn(generation)
+      void leftovers.then(() => {
+        if (generation === this.#generation && this.#pid === null) this.#spawn(generation)
+      })
     }, AppBackend.RESTART_MS)
   }
 }
