@@ -1,4 +1,4 @@
-import type { WebInternals } from '@acde/dom'
+import type { OutgoingFile, WebInternals } from '@acde/dom'
 import type { Dropped, HandOver } from './pagecalls'
 
 type PageWindow = Window & typeof globalThis
@@ -136,13 +136,19 @@ export class DragSource {
   static readonly SLOP = 4
 
   readonly #window: PageWindow
-  readonly #start: (data: Record<string, string>, icon: DragIcon) => void
+  readonly #page: WebInternals
+  readonly #start: (data: Record<string, string>, icon: DragIcon, files: readonly OutgoingFile[]) => void
   readonly #picture: (element: Element) => ElementPicture | null
   #pressed: { source: Element; x: number; y: number } | null = null
   #drag: { source: Element; transfer: DataTransfer; target: Element | null; taken: boolean } | null = null
 
-  constructor(page: WebInternals, start: (data: Record<string, string>, icon: DragIcon) => void, picture: (element: Element) => ElementPicture | null) {
+  constructor(
+    page: WebInternals,
+    start: (data: Record<string, string>, icon: DragIcon, files: readonly OutgoingFile[]) => void,
+    picture: (element: Element) => ElementPicture | null,
+  ) {
     this.#window = page.window as unknown as PageWindow
+    this.#page = page
     this.#start = start
     this.#picture = picture
   }
@@ -190,7 +196,8 @@ export class DragSource {
       onStart(pressed.source)
       const data: Record<string, string> = {}
       for (const type of transfer.types) if (type !== 'Files') data[type] = transfer.getData(type)
-      if (Object.keys(data).length) this.#start(data, this.#icon(image, pressed))
+      const files = this.#page.handles.outgoing(transfer)
+      if (Object.keys(data).length || files.length) this.#start(data, this.#icon(image, pressed), files)
     }
     this.#over(target, x, y)
     return true

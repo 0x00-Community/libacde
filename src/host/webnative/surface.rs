@@ -40,6 +40,28 @@ fn surface<R>(f: impl FnOnce(&Surface) -> R) -> Result<R, Error> {
     STATE.with(|s| s.borrow().surface.as_ref().map(f)).ok_or_else(|| Error::new(ErrorKind::Error, "surface: released"))
 }
 
+pub(crate) fn clipboard_files(reply: crate::host::platform::ClipboardFilesReply) -> Result<(), Error> {
+    surface(|surface| surface.clipboard_files(reply))
+}
+
+fn file_paths(uris: &str) -> Vec<String> {
+    let path = |line: &str| url::Url::parse(line).ok().filter(|url| url.scheme() == "file")?.to_file_path().ok()?.to_str().map(str::to_owned);
+    uris.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).filter_map(path).collect()
+}
+
+fn outgoing(uris: Option<&str>, given: &Input) -> Vec<crate::runtime::Outgoing> {
+    let mut files: Vec<_> = uris.map(file_paths).unwrap_or_default().iter().filter_map(|path| crate::host::capabilities::fs::export(path)).collect();
+    for item in given.items() {
+        if let Some(key) = item.get("key").and_then(Input::as_str) {
+            files.extend(crate::host::picker::export(key));
+        } else if let Some(data) = item.get("data").and_then(Input::bytes) {
+            let name = item.get("name").and_then(Input::as_str).unwrap_or_default();
+            files.push(crate::runtime::Outgoing::bytes(name, data.to_vec()));
+        }
+    }
+    files
+}
+
 pub(super) fn type_error(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Type, message)
 }
@@ -213,8 +235,12 @@ crate::host::binding::natives! { pub(crate) SURFACE:
     }
     "pump" => fn surface_pump(a) {
         let events = surface(Surface::pump)?;
-        for event in events.iter().filter(|event| event.kind == "dnddrop") {
-            crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default());
+        for event in &events {
+            match &*event.kind {
+                "dnddrop" => crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default()),
+                "keydown" | "pointerdown" => crate::host::picker::note_input(),
+                _ => {}
+            }
         }
         traced(&events);
         let list = events
@@ -386,7 +412,9 @@ crate::host::binding::natives! { pub(crate) SURFACE:
     }
     "setClipboard" => fn surface_set_clipboard(a) {
         let entries = clipboard(&a.input(0));
-        surface(|surface| surface.set_clipboard(entries))?;
+        let uris = ClipboardEntry::find(&entries, ClipboardEntry::URI_LIST).map(|entry| String::from_utf8_lossy(&entry.data).into_owned());
+        let files = outgoing(uris.as_deref(), &a.input(1));
+        surface(|surface| surface.set_clipboard(entries, files))?;
         Ok(Value::Undefined)
     }
     "clipboardTypes" => fn surface_clipboard_types(a) {
@@ -411,7 +439,8 @@ crate::host::binding::natives! { pub(crate) SURFACE:
             _ => HashMap::new(),
         };
         let icon = drag_icon(&a.input(1));
-        surface(|surface| surface.start_drag(data, icon))?;
+        let files = outgoing(data.get(ClipboardEntry::URI_LIST).map(String::as_str), &a.input(2));
+        surface(|surface| surface.start_drag(data, icon, files))?;
         Ok(Value::Undefined)
     }
     "setTitle" => fn surface_set_title(a) {

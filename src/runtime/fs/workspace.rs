@@ -104,7 +104,7 @@ impl FinderRoot {
         self.held.is_none().then_some(self.path.as_str())
     }
 
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         self.on_disk().map_or(self.label.as_str(), |path| path.basename())
     }
 
@@ -706,6 +706,7 @@ impl WorkspaceFs {
                 _ = pinned.remove_file(&candidate);
                 return Err(error.into());
             }
+            beneath::keep_quarantine(&reader, &file);
             return FinderEntry::read(&pinned, &candidate);
         }
         Err(Failure::exists("no free name for the copy"))

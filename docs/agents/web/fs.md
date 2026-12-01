@@ -83,6 +83,23 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
   页面自己的 `DataTransfer` 和页面发起的拖动 (没有 `files`) 的项没有句柄, `text/uri-list` 里的 `file:` 也不再变成 `File`.
   `dataTransfer.items` 同浏览器按下标取 (`items[i]`, 活的, 越界是 `undefined`, 同一项每次是同一个对象), 也能迭代; 下标经 acde-dom `events.ts` 的代理.
   `items.clear()` 同规范移除全部项 (字符串、文件和句柄项), `clearData()` 只清字符串. 没有拖放数据存储的只读 / 受保护模式, 页面拿到的列表一律可写.
+- 交给系统的文件 (拖出宿主窗口、复制给访达; 宿主一侧见 acdev-next `docs/agents/hostwin.md`「拖出」「剪贴板」): 页面发起的拖动和复制只把**本页本来就读得到**的东西交出去,
+  在 Rust 里核对后打开成 `runtime::Outgoing` (`fs/outgoing.rs`: 打开的文件、目录句柄或页面给的字节; 交给前端的只有它, 没有页面给的路径). 来源两种:
+  - 页面的 `File` 项 (dragstart 的 `dataTransfer.items.add(file)`、copy 事件的 `clipboardData.items.add(file)`; 页面胶水经 acde-dom `handles.outgoing` 取):
+    带句柄的项和从句柄 `getFile()` 来的大文件 (`RangedSource.origin`) 交句柄键, 由本 web 的 `PickedFolders::export` 在它的借出里找 (别的应用的、没借的回 403);
+    内存里的 `File` 交字节 (名字只留一段: `/`、`\`、控制字符换成 `_`, 空、`.`、`..` 是 `file`). 只在文件夹句柄里的项也交 (目录).
+  - 拖动数据或写剪贴板的 `text/uri-list` 里的 `file:` 网址: 只对能按路径调 `acde:fs` 的 web (桌面页、声明了公共位置的系统应用) 有用:
+    `FsCall::Export {path}` 照 `locate` 找到本 web 允许的根和相对路径, 再在根下打开 (`beneath`, 最后一段是链接不交, 中间经链接出了根的 cap-std 拒绝);
+    根外、清单没给的位置、不认的都不交 (日志一行 `... is not given out`). `text/uri-list` 本身照旧留在数据里 (宿主窗口内部的拖放和会话的剪贴板照用).
+  `Outgoing::write_to(目标)` 新建 (已有同名报错) 并写入: 文件按位置读 (同一份可写多次), 目录先查一遍有没有链接 (有就不写), 再照 `copy` 的 `tree` 复制,
+  失败时删掉写了一半的; 来源带隔离标记 (macOS `com.apple.quarantine`, 下载来的文件) 的, 写出的文件和目录照抄 (`beneath::keep_quarantine`,
+  `fs.copy` 和 `copy_into` 也一样, 和访达复制一致), 没有的不加; 页面给的字节 (`made_by_page()`) 由前端加隔离 (见 acdev-next hostwin「拖出」).
+  `location()` 是来源在磁盘上的真实路径 (macOS `F_GETPATH`, Linux `/proc/self/fd`), 字节没有.
+  前端经 `platform::Window` 的 `start_drag_with_files` / `set_clipboard_with_files` 收它们; 这两个和 `clipboard_files` 有默认实现 (丢掉文件、照旧发
+  `SurfaceCommand::StartDrag` / `SetClipboard`, 只有文件、没有数据或条目时什么都不发, 和以前一样; `clipboard_files` 没有文件), 所以 `SurfaceCommand` 的形状不变, acdes 和 C 接口不用跟着改.
+- 系统剪贴板上的文件 (粘贴): 页面胶水在 paste 事件派发前调 `natives.picker.pasted()`, 和拖放一样借出并放进 `clipboardData` (`File` 和只读句柄,
+  见上). 路径由 Rust 自己向前端要 (`Window::clipboard_files`), 页面给不了; 而且只在这个 web 5 秒内收到过 `keydown` / `pointerdown` 时才借 (`picker.rs`
+  `note_input`, 和拖放的 `note_drop` 同在 `pump` 里记), 否则回空. 前端不给 (会话、Windows) 时没有文件, 只有文字和图片照旧.
 - `File.type`: 拖放的 `File`、句柄的 `getFile()`、`<input type=file>` 和 `showOpenFilePicker` 的文件都按名字取类型, 和选应用用的同一套
   (`mimedb.ts` `FileTypes.byName`: Windows 是扩展名登记的 `Content Type`, 别处是 shared-mime-info 的 globs; 见 `docs/agents/web/default-apps.md`「默认应用」的「文件的类型」),
   acde-host `PageCalls` 把它设成 acde-dom 的 `env.fileType`. 系统不知道的是空字符串, 同浏览器. 不按内容猜 (浏览器也只看名字).

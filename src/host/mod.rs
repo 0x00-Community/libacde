@@ -53,7 +53,7 @@ mod worker;
 pub use bind::*;
 #[cfg(feature = "engine-v8")]
 pub use offload::{failure, run as offload};
-pub use platform::{Display, Headless, Input, InputSink, Platform, Portal, Shared, Window};
+pub use platform::{ClipboardFilesReply, Display, Headless, Input, InputSink, Platform, Portal, Shared, Window};
 #[cfg(feature = "engine-v8")]
 pub use rt::{Msg, current};
 pub use sys::Entry;

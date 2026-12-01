@@ -38,6 +38,18 @@ fn workspace() -> Result<Workspace, Error> {
     WORKSPACE.with(|w| w.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, NOT_GIVEN))
 }
 
+pub(crate) fn export(path: &str) -> Option<crate::runtime::Outgoing> {
+    let workspace = WORKSPACE.with(|w| w.borrow().clone())?;
+    match workspace.call(FsCall::Export { path: path.to_owned() }) {
+        Ok(FsReply::Export(outgoing)) => Some(outgoing),
+        Ok(_) => None,
+        Err(FsError { status, message, .. }) => {
+            log::warn!("{path} is not given out ({status}): {message}");
+            None
+        }
+    }
+}
+
 fn failure(FsError { status, code, message }: FsError) -> Error {
     Error::failure(message, Some(i32::from(status)), code)
 }
@@ -49,7 +61,7 @@ fn reply(reply: Result<FsReply, FsError>) -> Result<Value, Error> {
         FsReply::Text { text, modified_ms, size, version } => {
             Value::Object(vec![("text", text.into()), ("modifiedMs", modified_ms.into()), ("size", size.into()), ("version", version.into())])
         }
-        FsReply::Done | FsReply::Dir(_) => Value::Undefined,
+        FsReply::Done | FsReply::Dir(_) | FsReply::Export(_) => Value::Undefined,
         FsReply::Bytes { data, modified_ms, version } => {
             let size = data.len();
             Value::Object(vec![("data", data.into()), ("modifiedMs", modified_ms.into()), ("size", size.into()), ("version", version.into())])

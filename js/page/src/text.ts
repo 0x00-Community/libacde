@@ -2,6 +2,7 @@ import { hostTime } from '@acde/dom'
 import type { DomNative, WebInternals } from '@acde/dom'
 import { InputMethod } from './ime'
 import type { ClipboardBytes, Shell } from './native'
+import type { HandOver } from './pagecalls'
 
 type Field = HTMLInputElement | HTMLTextAreaElement
 
@@ -24,6 +25,7 @@ export class TextEntry {
   readonly #page: WebInternals
   readonly #dom: DomNative
   #shell: Shell | null = null
+  handOver: HandOver | null = null
   #ime: InputMethod | null = null
   #reported: Element | null = null
   #last: TextInputState | null = null
@@ -103,6 +105,7 @@ export class TextEntry {
       if (type === TextEntry.PNG) data.items.add(new this.#window.File([bytes as Uint8Array<ArrayBuffer>], 'image.png', { type }) as never)
       else data.setData(type, TextEntry.#decode(bytes))
     }
+    for (const { handle, file } of (await this.handOver?.pasted()) ?? []) this.#page.handles.transfer(data, file, handle)
   }
 
   async clipboard(target: Element, key: 'c' | 'x' | 'v'): Promise<void> {
@@ -120,7 +123,8 @@ export class TextEntry {
     const text = handled ? data.getData('text/plain') : this.#editing.selectedText(target as never)
     const uris = handled ? data.getData(TextEntry.URI_LIST) : ''
     const entries = [...(text ? [TextEntry.#text(text)] : []), ...(uris ? [TextEntry.#text(uris, TextEntry.URI_LIST)] : [])]
-    if (entries.length) this.#write(entries)
+    const files = handled ? this.#page.handles.outgoing(data) : []
+    if (entries.length || files.length) this.#shell?.setClipboard(entries, files)
     if (type === 'cut' && !handled && text) this.#editing.insertText(target as never, '', 'deleteByCut')
   }
 

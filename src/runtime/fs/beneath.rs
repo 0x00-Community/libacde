@@ -60,6 +60,20 @@ pub(crate) fn sync(dir: &Dir) -> io::Result<()> {
     }
 }
 
+#[cfg(target_vendor = "apple")]
+pub(crate) fn keep_quarantine(from: impl std::os::fd::AsFd, to: impl std::os::fd::AsFd) {
+    const QUARANTINE: &str = "com.apple.quarantine";
+    let Ok(size) = rustix::fs::fgetxattr_query(&from, QUARANTINE) else { return };
+    let mut mark = vec![0u8; size];
+    let Ok(read) = rustix::fs::fgetxattr(&from, QUARANTINE, &mut mark[..]) else { return };
+    if let Err(error) = rustix::fs::fsetxattr(&to, QUARANTINE, &mark[..read], rustix::fs::XattrFlags::empty()) {
+        log::warn!("a copy did not keep the quarantine of what it copies: {error}");
+    }
+}
+
+#[cfg(not(target_vendor = "apple"))]
+pub(crate) fn keep_quarantine<T>(_: T, _: T) {}
+
 pub(crate) fn identity(dir: &Dir) -> io::Result<(u64, u64)> {
     super::save::identity(&dir.try_clone()?.into_std_file())
 }

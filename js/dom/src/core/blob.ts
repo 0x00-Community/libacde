@@ -7,9 +7,11 @@ import { ReadableStream, streamOfBytes } from './streams'
 export class RangedSource {
   readonly read: (offset: number, length: number) => Promise<Uint8Array>
   readonly size: number
-  constructor(read: (offset: number, length: number) => Promise<Uint8Array>, size: number) {
+  readonly origin: string | null
+  constructor(read: (offset: number, length: number) => Promise<Uint8Array>, size: number, origin: string | null = null) {
     this.read = read
     this.size = size
+    this.origin = origin
   }
 }
 
@@ -21,6 +23,7 @@ const PIECE = 4 * 1024 * 1024
 
 export let blobBytes: (blob: Blob) => Uint8Array
 export let blobInMemory: (blob: Blob) => Uint8Array | null
+export let blobOrigin: (blob: Blob) => string | null
 export let blobRead: (blob: Blob) => Promise<Uint8Array>
 
 function isRanged(part: Part): part is Ranged {
@@ -70,6 +73,11 @@ export class Blob {
 
   static {
     blobInMemory = (blob) => (blob.#parts ? null : blob.#bytes)
+    blobOrigin = (blob) => {
+      const [part, ...rest] = blob.#parts ?? []
+      if (!part || rest.length || !isRanged(part)) return null
+      return part.start === 0 && part.end === part.source.size ? part.source.origin : null
+    }
     blobBytes = (blob) => {
       if (blob.#parts) throw new DOMException('This file is read on demand; read it with arrayBuffer(), text() or stream().', 'NotReadableError')
       return blob.#bytes

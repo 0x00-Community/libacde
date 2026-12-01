@@ -1,3 +1,4 @@
+import type { OutgoingFile } from '@acde/dom'
 import type { NativeAccessibility } from './contract'
 import type { DragIcon, DragInput } from './dnd'
 import type { TextInputArgs } from './ime'
@@ -97,10 +98,10 @@ export interface NativeSurface {
   wait(): Promise<void>
   waitThen?(callback: () => void): void
   requestFrame(): void
-  setClipboard(entries: readonly ClipboardBytes[]): void
+  setClipboard(entries: readonly ClipboardBytes[], files?: readonly OutgoingFile[]): void
   clipboardTypes(): Promise<string[]>
   readClipboard(type: string): Promise<Uint8Array | null>
-  startDrag(data: Record<string, string>, icon?: DragIcon): void
+  startDrag(data: Record<string, string>, icon?: DragIcon, files?: readonly OutgoingFile[]): void
   requestMode(mode: 'free' | 'fixed' | 'pinned'): void
   requestState(state: 'normal' | 'minimized' | 'filled' | 'fullscreen'): void
   setGrabHint(x: number, y: number, width: number, height: number, edges: number): void

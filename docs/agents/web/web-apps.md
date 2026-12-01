@@ -554,8 +554,8 @@
   页面 (`webnative.rs` 的 `setClipboard` / `clipboardTypes` / `readClipboard`, 2 s 没回答当作空): `navigator.clipboard.readText` / `writeText`,
   `read()` (一项 `ClipboardItem`, 剪贴板空时空数组) / `write([item])` (只写第一项; 有不认的类型时 `NotAllowedError`), `ClipboardItem`
   (`types`、`getType` (没有时 `NotFoundError`)、`presentationStyle`、`supports()` 认上面三种). `paste` 事件的 `clipboardData` 带上剪贴板的全部类型:
-  文字类型照旧 `setData`, 图片是一个 `kind: 'file'`、`type: 'image/png'` 的项 (`files` 里是 `image.png`); 页面自己处理的 `copy` / `cut` 写
-  `text/plain` 和 `text/uri-list`. 权限照旧 (`clipboard-read` / `clipboard-write`). 宿主各平台的限制见 acdev-next `docs/agents/hostwin.md`.
+  文字类型照旧 `setData`, 图片是一个 `kind: 'file'`、`type: 'image/png'` 的项 (`files` 里是 `image.png`), 系统剪贴板上的文件借给本页后是文件项和句柄;
+  页面自己处理的 `copy` / `cut` 写 `text/plain`、`text/uri-list` 和 `File` 项 (文件和粘贴见 `docs/agents/web/fs.md`「交给系统的文件」「系统剪贴板上的文件」). 权限照旧 (`clipboard-read` / `clipboard-write`). 宿主各平台的限制见 acdev-next `docs/agents/hostwin.md`.
 - **密码框** (`<input type=password>`): 照成熟浏览器的做法. 显示: 渲染层给 blitz 的编辑器的是掩码 (`engine_state.rs` 的
   `show_form_state`, 每个 UTF-16 码元一个 `•`, 所以页面的选区偏移不用换算; 没改过值时也按 `value` 属性掩码, `type` 改掉后恢复明文),
   无障碍树里本来就只给 `•••`. 复制和剪切: 在密码框里不发 `copy` / `cut` 事件, 也不写剪贴板 (`js/page/src/text.ts` 的 `clipboard`),

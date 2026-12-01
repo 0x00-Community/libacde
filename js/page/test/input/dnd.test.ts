@@ -63,3 +63,38 @@ test('a drop elsewhere follows the compositor; a new drag of this page forgets a
   source.end(false, null)
   assert.deepEqual(effects, ['copy'])
 })
+
+test('a drag that carries only files starts on the host with them; bytes stay bytes, handle files go by their key', async () => {
+  const web = await page(HTML)
+  using _ = web
+  const document = web.context['document'] as Document
+  const icon = document.getElementById('icon')!
+  const handle = web.internals.handles.of({ name: 'lent.txt', path: 'lent-file:file-2' }, 'file', 'read')
+  const folder = web.internals.handles.of({ name: 'trip', path: 'lent:work/trip' }, 'directory', 'read')
+  const File = web.context['File'] as typeof globalThis.File
+  icon.addEventListener('dragstart', (e) => {
+    const transfer = (e as DragEvent).dataTransfer!
+    transfer.items.add(new File([new Uint8Array([1, 2, 3])], 'made.bin'))
+    web.internals.handles.transfer(transfer, null, folder)
+    web.internals.handles.transfer(transfer, new File(['x'], 'lent.txt'), handle)
+  })
+  const started: unknown[] = []
+  const source = new DragSource(web.internals, (data, _icon, files) => started.push({ data, files }), () => null)
+  source.press(icon, 0, 0)
+  source.move(icon, 20, 0, () => {})
+  assert.equal(started.length, 1)
+  const [{ data, files }] = started as [{ data: Record<string, string>; files: { key?: string; name?: string; data?: Uint8Array }[] }]
+  assert.deepEqual(Object.keys(data), [])
+  assert.deepEqual(Array.from(files, (f) => f.key ?? `${f.name}:${[...f.data!].join(',')}`), ['made.bin:1,2,3', 'lent-file:file-2', 'lent:work/trip'])
+})
+
+test('a drag with neither data nor files stays inside the page', async () => {
+  const web = await page(HTML)
+  using _ = web
+  const icon = (web.context['document'] as Document).getElementById('icon')!
+  const started: unknown[] = []
+  const source = new DragSource(web.internals, (...args) => started.push(args), () => null)
+  source.press(icon, 0, 0)
+  assert.equal(source.move(icon, 20, 0, () => {}), true)
+  assert.deepEqual(started, [])
+})

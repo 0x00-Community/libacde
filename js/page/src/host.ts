@@ -55,6 +55,7 @@ export class Host {
 
   set handOver(handOver: HandOver) {
     this.#dnd.handOver = handOver
+    this.#text.handOver = handOver
   }
   #framed = false
 
@@ -69,9 +70,9 @@ export class Host {
     }, scale)
     this.#text = new TextEntry(page, dom)
     this.#dnd = new DragDrop(page)
-    this.#drag = new DragSource(page, (data, icon) => {
+    this.#drag = new DragSource(page, (data, icon, files) => {
       this.#dnd.ownDragStarted()
-      this.#surface?.startDrag(data, icon)
+      this.#surface?.startDrag(data, icon, files)
     }, (element) => {
       const id = page.idOf(element)
       try {

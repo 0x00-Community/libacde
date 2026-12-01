@@ -1,6 +1,7 @@
 mod access;
 mod beneath;
 mod copy;
+mod outgoing;
 pub(crate) mod path;
 mod picked;
 mod ranged;
@@ -18,6 +19,7 @@ pub use access::handed::hand_fds;
 pub use access::lent::LentFile;
 use access::{admit, cache::RootCache, folder::valid_owner};
 pub(crate) use beneath::escaped;
+pub use outgoing::Outgoing;
 #[cfg(not(windows))]
 use path::NodePath;
 #[cfg(windows)]
@@ -156,6 +158,7 @@ pub enum FsCall {
     Preview { root: String, path: String },
     Download { root: String, path: String },
     Locate { path: String },
+    Export { path: String },
     OpenPath { root: String, path: String },
     Mkdir { root: String, path: String, options: Option<Value> },
     Stat { root: String, path: String },
@@ -181,6 +184,7 @@ pub enum FsReply {
     Bytes { data: Vec<u8>, modified_ms: i64, version: String },
     Range(Range),
     Dir(cap_std::fs::Dir),
+    Export(Outgoing),
     Done,
 }
 
@@ -206,6 +210,7 @@ impl FsCall {
         matches!(
             self,
             Self::Locate { .. }
+                | Self::Export { .. }
                 | Self::List { .. }
                 | Self::Preview { .. }
                 | Self::Download { .. }
@@ -227,7 +232,7 @@ impl FsCall {
 
     fn scope(&self) -> Option<&str> {
         match self {
-            Self::Roots | Self::Locate { .. } => None,
+            Self::Roots | Self::Locate { .. } | Self::Export { .. } => None,
             Self::WriteChunk { .. } | Self::TruncateWrite { .. } | Self::CommitWrite { .. } | Self::AbortWrite { .. } => None,
             Self::List { root, .. }
             | Self::Preview { root, .. }
@@ -262,6 +267,11 @@ impl Shared {
             FsCall::Preview { root: at, path } => json(WorkspaceFs::preview_in(&root(at)?, path).json()),
             FsCall::Download { root: at, path } => WorkspaceFs::raw_in(&root(at)?, path).map(|(name, data)| FsReply::File { name, data }),
             FsCall::Locate { path } => json(Self::locate(roots, path, view)),
+            FsCall::Export { path } => {
+                Self::path_calls(view, "giving out files by path")?;
+                let (at, relative) = Self::located(roots, path, view)?;
+                Outgoing::beneath(&root(&at)?, &relative).map(FsReply::Export)
+            }
             FsCall::OpenPath { root: at, path } => {
                 Self::path_calls(view, "fs.openPath()")?;
                 json(self.open_path(&root(at)?, path))
@@ -316,6 +326,11 @@ impl Shared {
 
     fn locate(roots: &[FinderRoot], path: &str, view: View) -> Outcome<Value> {
         Self::path_calls(view, "fs.locate()")?;
+        let (root, relative) = Self::located(roots, path, view)?;
+        Ok(serde_json::json!({"root": root, "path": relative}))
+    }
+
+    fn located(roots: &[FinderRoot], path: &str, view: View) -> Outcome<(String, String)> {
         let home = std::env::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
         let expanded = match path.strip_prefix('~') {
             Some(rest) if rest.is_empty() || rest.starts_with('/') || cfg!(windows) && rest.starts_with('\\') => {
@@ -338,7 +353,7 @@ impl Shared {
             View::All(None) => Failure::http(404, "not inside any workspace the Finder lists"),
             _ => Failure::http(403, "not inside a workspace allowed for this app"),
         })?;
-        Ok(serde_json::json!({"root": root, "path": relative}))
+        Ok((root, relative))
     }
 
     fn open_path(&self, workspace: &FinderRoot, path: &str) -> Outcome<Value> {

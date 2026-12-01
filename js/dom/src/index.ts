@@ -81,7 +81,7 @@ import {
   deliverObservations, deliverResizes, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, watching,
 } from './dom/observers'
 import { loadPage } from './dom/page'
-import { handedOver, pickedOf, type Mode } from './dom/picker'
+import { handedOver, outgoingOf, pickedOf, type Mode, type OutgoingFile } from './dom/picker'
 import { AbstractRange, CaretPosition, getSelection, Range, Selection, StaticRange } from './dom/range'
 import { bindDom, changed, documentId, dom, existing, idOf, moved, rootElementId, version, wrap, wrapperStats, inner } from './dom/realm'
 import { attachShadow, shadowRootOf, ShadowRoot } from './dom/shadow'
@@ -124,6 +124,7 @@ export type {
 } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
+export type { OutgoingFile } from './dom/picker'
 export { allows, frameOf, type FrameSource, type IframesNative } from './dom/iframe/element'
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
 export { NO_NETWORK } from './core/net'
@@ -193,6 +194,7 @@ export interface Handles {
   of(entry: { readonly name: string; readonly path: string }, kind: 'file' | 'directory', mode: Mode): object
   picked(handle: unknown): { readonly name: string; readonly path: string; readonly kind: 'file' | 'directory'; readonly mode: Mode } | null
   transfer(transfer: object, file: object | null, handle: object): void
+  outgoing(transfer: object): readonly OutgoingFile[]
 }
 
 let installed: WebInternals | null = null
@@ -329,6 +331,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       of: handedOver,
       picked: pickedOf,
       transfer: (transfer, file, handle) => events.transferEntry(transfer as never, file as never, handle as never),
+      outgoing: (transfer) => events.transferFiles(transfer as never).flatMap(({ file, handle }) => outgoingOf(file, handle) ?? []),
     },
     idOf,
     nodeOf: (id: number) => wrap(id),
