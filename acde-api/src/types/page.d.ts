@@ -210,6 +210,7 @@ export interface AcdeWindows extends WindowsEvents {
   hide?(id: number): Promise<void>
   show?(id: number): Promise<void>
   invokeMenu?(id: number, menu: string, item: string): Promise<void>
+  answerDialog?(id: number, answer: { readonly accept: boolean; readonly text?: string }): Promise<void>
   stats?(): Promise<Readonly<Record<string, number>>>
   animate?(
     id: number,

@@ -595,7 +595,8 @@ class Launcher {
         if (this.manager) return this.manager.call('launch', 'start', args)
         break
       case 'invokeMenu':
-        if (this.manager) return this.manager.call('windows', 'invokeMenu', args)
+      case 'answerDialog':
+        if (this.manager) return this.manager.call('windows', method, args)
     }
     throw unsupported('windows', method)
   }
