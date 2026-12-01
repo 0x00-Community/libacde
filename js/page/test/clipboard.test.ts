@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { page } from '../../dom/test/harness.ts'
+import type { OutgoingFile } from '@acde/dom'
 import type { ClipboardBytes, Shell } from '../src/native.ts'
 import { TextEntry } from '../src/text.ts'
 
@@ -8,9 +9,11 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 class HostClipboard implements Shell {
   entries: ClipboardBytes[] = []
+  files: readonly OutgoingFile[] = []
 
-  setClipboard(entries: readonly ClipboardBytes[]): void {
+  setClipboard(entries: readonly ClipboardBytes[], files: readonly OutgoingFile[] = []): void {
     this.entries = entries.map((entry) => ({ type: entry.type, data: entry.data.slice() }))
+    this.files = files
   }
 
   async clipboardTypes(): Promise<string[]> {
@@ -68,4 +71,17 @@ test('paste hands the image to the page as a file item next to the text', async 
     files: [['image.png', 'image/png', PNG.length]],
     text: 'caption',
   })
+})
+
+test('a page that copies files puts them on the host next to its text', async () => {
+  const { web, host, entry } = await attached()
+  using _ = web
+  web.run(`document.getElementById('editor').addEventListener('copy', (e) => {
+    e.clipboardData.setData('text/plain', 'notes.md')
+    e.clipboardData.items.add(new File(['# hi'], 'notes.md', { type: 'text/markdown' }))
+    e.preventDefault()
+  })`)
+  await entry.clipboard(web.run('document.getElementById("editor")'), 'c')
+  assert.deepEqual(Array.from(host.entries, (e) => e.type), ['text/plain'])
+  assert.deepEqual(Array.from(host.files, (f) => ('name' in f ? `${f.name}:${new TextDecoder().decode(f.data)}` : f.key)), ['notes.md:# hi'])
 })

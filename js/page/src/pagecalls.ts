@@ -112,8 +112,12 @@ export class PageCalls implements HandOver {
   }
 
   async dropped(uris: string | null): Promise<readonly Dropped[]> {
+    return this.#handles(await this.#droppedEntries(uris))
+  }
+
+  async #handles(entries: readonly LentEntry[]): Promise<readonly Dropped[]> {
     const dropped: Dropped[] = []
-    for (const entry of await this.#droppedEntries(uris)) {
+    for (const entry of entries) {
       const handle = this.lent(entry)
       if (handle) dropped.push({ handle, file: entry.kind === 'file' ? await this.#small(entry) : null })
     }

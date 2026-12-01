@@ -120,7 +120,8 @@ export class TextEntry {
     const text = handled ? data.getData('text/plain') : this.#editing.selectedText(target as never)
     const uris = handled ? data.getData(TextEntry.URI_LIST) : ''
     const entries = [...(text ? [TextEntry.#text(text)] : []), ...(uris ? [TextEntry.#text(uris, TextEntry.URI_LIST)] : [])]
-    if (entries.length) this.#write(entries)
+    const files = handled ? this.#page.handles.outgoing(data) : []
+    if (entries.length || files.length) this.#shell?.setClipboard(entries, files)
     if (type === 'cut' && !handled && text) this.#editing.insertText(target as never, '', 'deleteByCut')
   }
 

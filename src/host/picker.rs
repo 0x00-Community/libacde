@@ -41,6 +41,11 @@ pub fn note_drop(files: &[String]) {
     DROPPED.with(|dropped| *dropped.borrow_mut() = Some((files.to_vec(), std::time::Instant::now())));
 }
 
+pub(crate) fn export(key: &str) -> Option<crate::runtime::Outgoing> {
+    let picker = PICKER.with(|p| p.borrow().clone())?;
+    picker.folders.export(key).inspect_err(|error| log::warn!("{key} is not given out ({}): {}", error.status, error.message)).ok()
+}
+
 pub fn adopt(path: &str) -> Result<String, String> {
     let picker = PICKER.with(|p| p.borrow().clone()).ok_or("this web has no file handles")?;
     picker.folders.add(path).map_err(|e| e.message)

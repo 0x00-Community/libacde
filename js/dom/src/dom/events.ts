@@ -659,8 +659,14 @@ let removeTransferItem: (transfer: DataTransfer, index: number) => void
 let clearTransferItems: (transfer: DataTransfer) => void
 let addTransferEntry: (transfer: DataTransfer, file: File | null, handle: FileSystemHandle) => void
 
+let fileItems: (transfer: DataTransfer) => { readonly file: File | null; readonly handle: FileSystemHandle | null }[]
+
 export function transferEntry(transfer: DataTransfer, file: File | null, handle: FileSystemHandle): void {
   addTransferEntry(transfer, file, handle)
+}
+
+export function transferFiles(transfer: DataTransfer): { readonly file: File | null; readonly handle: FileSystemHandle | null }[] {
+  return transfer instanceof DataTransfer ? fileItems(transfer) : []
 }
 
 export class DataTransfer {
@@ -706,6 +712,10 @@ export class DataTransfer {
     addTransferFile = (transfer, file) => {
       transfer.#files.push(file)
     }
+    fileItems = (transfer) => [
+      ...transfer.#files.map((file) => ({ file, handle: transfer.#handles.get(file) ?? null })),
+      ...transfer.#entries.map((handle) => ({ file: null, handle })),
+    ]
     removeTransferItem = (transfer, index) => {
       const keys = [...transfer.#data.keys()]
       const files = transfer.#files.length

@@ -2,7 +2,8 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::model::{Event, OpenRequest, SaveRequest, Waker};
-use crate::render::{RenderHandle, SurfaceCommand, WindowFrame};
+use crate::render::{ClipboardEntry, DragImage, RenderHandle, SurfaceCommand, WindowFrame};
+use crate::runtime::Outgoing;
 
 pub trait Window {
     fn window(&self) -> u32;
@@ -39,6 +40,16 @@ pub trait Window {
 
     fn text_input(&self) -> bool {
         false
+    }
+
+    fn start_drag_with_files(&self, data: std::collections::HashMap<String, String>, icon: Option<DragImage>, files: Vec<Outgoing>) {
+        drop(files);
+        self.send(SurfaceCommand::StartDrag(data, icon));
+    }
+
+    fn set_clipboard_with_files(&self, entries: Vec<ClipboardEntry>, files: Vec<Outgoing>) {
+        drop(files);
+        self.send(SurfaceCommand::SetClipboard(entries));
     }
 }
 

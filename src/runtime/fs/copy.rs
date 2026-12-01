@@ -29,7 +29,7 @@ pub(super) fn copy(from: &FinderRoot, path: &str, to: &FinderRoot, dir: &str) ->
     Ok(value)
 }
 
-fn scan(dir: &Dir, at: &str) -> Outcome<()> {
+pub(super) fn scan(dir: &Dir, at: &str) -> Outcome<()> {
     for entry in dir.entries()? {
         let entry = entry?;
         let path = format!("{at}/{}", entry.file_name().to_string_lossy());
@@ -64,7 +64,7 @@ fn folder(source: &Dir, target: &Dir, name: &str) -> Outcome<FinderEntry> {
     Err(Failure::exists("no free name for the copy"))
 }
 
-fn tree(from: &Dir, to: &Dir, made: (u64, u64)) -> Outcome<()> {
+pub(super) fn tree(from: &Dir, to: &Dir, made: (u64, u64)) -> Outcome<()> {
     for entry in from.entries()? {
         let entry = entry?;
         let name = entry.file_name();

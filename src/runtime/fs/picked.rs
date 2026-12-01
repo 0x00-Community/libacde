@@ -73,6 +73,15 @@ impl PickedFolders {
         inside.ok_or_else(|| Failure::http(403, "not inside a folder the user picked"))
     }
 
+    pub fn export(&self, path: &str) -> Picked<super::Outgoing> {
+        if let Some(file) = self.lent_file(path) {
+            let file = file?;
+            return Ok(super::Outgoing::file(&file.label, file.file));
+        }
+        let (root, relative) = self.locate(path)?;
+        Ok(super::Outgoing::beneath(&root, &relative)?)
+    }
+
     pub fn entries(&self, dir: &str) -> Picked<Vec<(String, EntryKind)>> {
         let (root, relative) = self.locate(dir)?;
         Ok(WorkspaceFs::children_in(&root, &relative)?)

@@ -89,12 +89,18 @@ impl Surface {
         self.0.set_waker(waker)
     }
 
+    pub fn set_clipboard(&self, entries: Vec<crate::render::ClipboardEntry>, files: Vec<crate::runtime::Outgoing>) {
+        self.0.set_clipboard_with_files(entries, files)
+    }
+
+    pub fn start_drag(&self, data: HashMap<String, String>, icon: Option<DragImage>, files: Vec<crate::runtime::Outgoing>) {
+        self.0.start_drag_with_files(data, icon, files)
+    }
+
     commands! {
         request_frame() => C::RequestFrame;
-        set_clipboard(entries: Vec<crate::render::ClipboardEntry>) => C::SetClipboard(entries);
         clipboard_types(reply: crate::render::ClipboardTypesReply) => C::ClipboardTypes(reply);
         read_clipboard(mime: String, reply: crate::render::ClipboardReadReply) => C::ReadClipboard { mime, reply };
-        start_drag(data: HashMap<String, String>, icon: Option<DragImage>) => C::StartDrag(data, icon);
         request_mode(mode: u32) => C::Mode(mode);
         request_state(state: u32) => C::State(state);
         set_grab_hint(rect: [i32; 4], edges: u32) => C::GrabHint(rect, edges);

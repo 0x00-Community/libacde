@@ -119,7 +119,7 @@ impl LentFile {
     }
 }
 
-fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+pub(in crate::runtime::fs) fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     cfg_select! {
         unix => std::os::unix::fs::FileExt::read_at(file, buf, offset),
         _ => std::os::windows::fs::FileExt::seek_read(file, buf, offset),

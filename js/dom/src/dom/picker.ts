@@ -1,4 +1,4 @@
-import { Blob, blobInMemory, File, RangedSource } from '../core/blob'
+import { Blob, blobInMemory, blobOrigin, File, RangedSource } from '../core/blob'
 import { bytesOf } from '../core/encoding'
 import { DOMException } from '../core/exception'
 import { getters, host as native, tag } from '../core/host'
@@ -30,7 +30,7 @@ export async function readPicked(file: PickedFile): Promise<File> {
       const range = await host(() => ranged.readRange(file, offset, length, head.version))
       if (!range) throw notReadable()
       return range.bytes
-    }, head.size)
+    }, head.size, file.path)
     return new File([source], file.name, { type: env.fileType(file.name), lastModified: head.lastModified })
   }
   const read = await env.files!.read(file)
@@ -208,6 +208,18 @@ function directoryHandle(picked: PickedFile, mode: Mode): FileSystemDirectoryHan
 
 export function handedOver(entry: PickedFile, kind: 'file' | 'directory', mode: Mode): FileSystemFileHandle | FileSystemDirectoryHandle {
   return kind === 'directory' ? directoryHandle(entry, mode) : new FileSystemFileHandle(entry, mode, 'file')
+}
+
+export type OutgoingFile = { readonly key: string } | { readonly name: string; readonly data: Uint8Array }
+
+export function outgoingOf(file: File | null, handle: unknown): OutgoingFile | null {
+  const picked = pickedOf(handle)
+  if (picked) return { key: picked.path }
+  if (!file) return null
+  const origin = blobOrigin(file)
+  if (origin) return { key: origin }
+  const data = blobInMemory(file)
+  return data ? { name: file.name, data } : null
 }
 
 export function pickedOf(handle: unknown): (PickedFile & { readonly kind: 'file' | 'directory'; readonly mode: Mode }) | null {

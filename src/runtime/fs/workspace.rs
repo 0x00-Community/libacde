@@ -104,7 +104,7 @@ impl FinderRoot {
         self.held.is_none().then_some(self.path.as_str())
     }
 
-    fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         self.on_disk().map_or(self.label.as_str(), |path| path.basename())
     }
 
