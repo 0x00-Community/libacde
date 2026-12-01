@@ -1,6 +1,7 @@
 import type { ActionResult, Caller } from '@acde/api'
 import type { ManagerEvent } from '../../manager/manager'
 import { badRequest } from '../link'
+import { checked } from '../../../../page/src/actions/index'
 
 export const HANDLER_WAIT_MS = 10_000
 
@@ -31,14 +32,6 @@ interface Call {
 const failed = (code: string, message: string): ActionResult => ({ error: { code, message } })
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-
-export function resultOf(given: unknown): ActionResult {
-  if (!isObject(given)) return failed('bad_result', 'the page answered neither {ok, output} nor {error: {code, message}}')
-  if (given['ok'] === true) return given['output'] === undefined ? { ok: true } : { ok: true, output: given['output'] }
-  const error = given['error']
-  if (isObject(error) && typeof error['code'] === 'string' && typeof error['message'] === 'string') return failed(error['code'], error['message'])
-  return failed('bad_result', 'the page answered neither {ok, output} nor {error: {code, message}}')
-}
 
 export class HostOperations {
   readonly #host: OperateHost
@@ -92,7 +85,7 @@ export class HostOperations {
     } else if (given['type'] === 'progress' && typeof given['done'] === 'number') {
       call.update({ kind: 'progress', done: given['done'], ...(typeof given['text'] === 'string' && { text: given['text'] }) })
     } else if (given['type'] === 'result') {
-      this.#end(id, resultOf(given['result']), false)
+      this.#end(id, checked(given['result']), false)
     }
   }
 

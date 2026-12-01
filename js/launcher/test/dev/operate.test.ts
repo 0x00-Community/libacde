@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { ManagerEvent } from '../../src/manager/manager.ts'
-import { HostOperations, resultOf, type ActionPage, type ActionUpdate } from '../../src/local/dev/operate.ts'
+import { HostOperations, type ActionPage, type ActionUpdate } from '../../src/local/dev/operate.ts'
 
 function host(declared = true) {
   const pushed: ManagerEvent[] = []
@@ -60,11 +60,5 @@ describe('actions on a host', () => {
     assert.equal(((await answer) as { error?: { code: string } }).error?.code, 'failed')
     await assert.rejects(Promise.resolve().then(() => request({ app: 'notes', action: 'export' })), /action takes/)
     await assert.rejects(Promise.resolve().then(() => request({ ...ASK, args: [1] })), /args is an object/)
-  })
-
-  test('a result is checked: ok with output, an error, or bad_result', () => {
-    assert.deepEqual(resultOf({ ok: true }), { ok: true })
-    assert.deepEqual(resultOf({ error: { code: 'x', message: 'y' } }), { error: { code: 'x', message: 'y' } })
-    assert.equal((resultOf({ ok: 'yes' }) as { error: { code: string } }).error.code, 'bad_result')
   })
 })
