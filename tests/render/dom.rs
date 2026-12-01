@@ -11,6 +11,7 @@ mod xml;
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEUlEQVR4nGP4z8DwH4QZMBgAoXkL9U3EmgcAAAAASUVORK5CYII=";
 
 fn page(html: &str) -> (Document, Dom) {
+    crate::common::vello();
     let doc = Document::new(800, 600, 1.0, &Options::default()).unwrap();
     let dom = doc.dom();
     dom.parse_document(html).unwrap();
