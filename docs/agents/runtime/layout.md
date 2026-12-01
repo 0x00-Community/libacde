@@ -123,6 +123,11 @@
     回调参数 (`__acdeFn`) 换成会话里的全局号, 服务的 `invoke` 换回调用方自己的号, `release` 两头转, 同 acdes `desktop/services.rs`. 服务结束时等它回答的
     调用回 503. 桌面包重建后的 `devreload` (没有 `app`): 先关掉所有服务 (`managerclosed`, 照常 `close`、结束它起的进程), 重扫 `ACDE_PATH`, 再按新清单起服务,
     模块地址带 `?generation=<n>` 让 `import()` 不用缓存里的旧模块 (acdev 把服务打成单文件; 别的多文件服务里的相对导入仍是旧的), 然后才重载桌面.
+  - 应用操作 (`local/dev/operate.ts` `HostOperations`, acdev-next#54): 调试通道的 `action` 请求 (见 [../dev/dev-ipc.md](../dev/dev-ipc.md)) 照管家的
+    `apps.operate` 走 (acdes `docs/agents/manager/backend.md`「应用操作」): 应用没声明这个操作回 `no_action`; 应用没在跑就照 `open` 拉起它
+    (宿主上没有 Agent 的 stage); 给它的页面发 `{type: 'operate', id, name, args, caller}` (`id` 形如 `op-<n>`, `caller` 是 `{id: 'acdev', session: 'host', run: <call>}`),
+    10 秒没收到 `pending` 回 `no_handler` 并给页面发 `cancel`; 页面经 `actions.event` (只许应用页面) 回 `pending`、`progress` 和结果, 前两种作这个请求的 update (`Shell.devUpdate`) 发回问的那条连接,
+    结果检查形状后加上 `approved: false` 作应答 (宿主上没有系统总管, 没人批这次调用). 取消和页面关掉都结束这次调用. 64 KiB 上限和 `untrusted` 只由管家加.
   - 桌面后台 (`local/backend.ts`, libacde-next #59): acdes 由 systemd 起桌面清单 `backend.unit`、用 `SCM_RIGHTS` 交连接 (acdes `docs/agents/manager/backend.md`);
     宿主上没有这一套, 本地会话照清单的 `backend.program` 自己起: 先于服务, 用 PATH 上的 `bun` 跑包里的 `entry` (实际路径出了包、文件不在、没有 bun 时
     只记一行不起, 开发重载再试), 工作目录是包目录, 环境只给 `BACKEND_ENV` 那几项 (HOME、PATH、语言、XDG 目录等, 和 systemd 单元一样干净; 开发时另带

@@ -30,7 +30,8 @@ MCP、driver) 都直连它, 中间没有转发. unix 上是 unix socket (地址�
   直接 `Cmd::Exit(0)`.
 - `{"type":"request","id","op",…}` (id 是数字或字符串, 只在这条连接里有意义) → id 换成进程内递增的号, 整行作为 `devrequest` 推给 Broker
   (启动器 `js/launcher/src/dev/dev.ts`), 做完调 `Shell.devRespond`, 按号找回连接、换回原 id 写出 `{"type":"response","id","ok":true,"result"}` 或
-  `{…,"ok":false,"error":"<文字>"}`, 每个请求恰好一次 (超时在工具一侧); 连接断了, 它还没回答的请求作废. `web` 参数是 web 名
+  `{…,"ok":false,"error":"<文字>"}`, 每个请求恰好一次 (超时在工具一侧); 连接断了, 它还没回答的请求作废. 回答之前, 做得久的请求可以经 `Shell.devUpdate(号, json)`
+  在同一条连接上先发任意条 `{"type":"update","id","update":<json>}` (id 同样换回原 id; 请求已经回答或连接断了时回 false, 不发). `web` 参数是 web 名
   (`ledger#1048576`)、应用 id (window 号最小的那个 web) 或 `desktop`:
   - `webs` → `{webs: [{name, app, kind, window, title, stalled?}]}`. `stalled: true` 标出在限时 (客户机里 1.5 秒) 内没回答的页面 (进程被 `kill -STOP`、
     卡在长任务里): 它照样列出, `title` 为 null, 其余页面照常返回; 不回答的页面不在时不带这个字段.
@@ -43,6 +44,11 @@ MCP、driver) 都直连它, 中间没有转发. unix 上是 unix socket (地址�
     交给应用当链接打开; `path` 和 `url` 至多给一个, 应答 `{ok, text, app?}` (`DevChannel.opening` 查形状). 会话里由 acdes 管家做 (复用 `apps.openPath` 和 open-link).
     宿主窗口的单应用会话只有这一个应用: `name` 只能是它; `path` 经启动器 `sys.lendPaths` (src/host `web.rs` `lend_paths`, `Workspace::lend_path`: 能写就可写借出,
     不能写退回只读) 借给它, 照 openPath 的形状 `{kind: 'open-file', file, entry}` 经 `window.request` 交给页面; `url` 交 `{kind: 'open-link', url}`.
+  - `action {app, action, args?, call}` (acdev `acdev action`, libacde-next#90 的帧, acdev-next#54): 调应用声明的操作. `call` 是调用方自己的标记
+    (会话里同时只能有一个同名的); 应答是结果 `{ok: true, output?}` 或 `{error: {code, message}}`, 宿主上另带 `approved: false` (没有系统总管批).
+    回答之前, `pending` 和 `progress` 作这个请求的 update 发回问的那条连接: `{kind: "pending"}`、`{kind: "progress", done, text?}`.
+    `action {cancel: call}` 取消, 回 `{cancelled}`. 宿主的本地会话自己做管家这一条 (`local/dev/operate.ts`, 见 [../runtime/layout.md](../runtime/layout.md)「本地会话」);
+    客户机里的路 (acdes 的调试通道转 `apps.operate`) 还没接.
   - `console {web?, since?, limit?, level?}` → `{entries, next, dropped}`: 页面的 `console.*` 和没人接的错误 (`dev/log.ts`, 见下), `level` 是
     log / info / warn / error / debug, 或 errors (console.error 和错误); `web` 是 web 名、应用 id 或 desktop; `since` 是上次的 `next`, `dropped`
     是 since 之后已经丢掉的条数. 不给 since 时回最新的 `limit` 条 (默认 500), `skipped` 是更早而没回的条数; 给了 since 时从 since 起按先后回最多 `limit` 条,

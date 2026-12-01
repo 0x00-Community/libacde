@@ -188,6 +188,7 @@
   `{type: 'cancel', id}`, 启动器把这两种事件转给页面 (`APP_PAGE_EVENTS`); 处理函数还没注册时页面先把调用存着, 注册了再交出去,
   每次交出都先发 `pending`, 之后发 `progress` (`done` 是 0 到 1 的比例) 和结果, 都经 rpc `actions.event` 回管家;
   管家发出 operate 后 10 s 没等到 `pending` 就回调用方 `no_handler` 并发 `cancel`, 页面丢掉存着的那条. `result_too_large`、`denied` 只由管家回.
+  宿主上没有管家, 本地会话照同一条路做 (`local/dev/operate.ts`, 见 [layout.md](layout.md)「本地会话」), 结果带 `approved: false`.
   参数仍按不可信输入在处理函数里校验; 64 KiB 上限和 `untrusted: true` 由管家加.
 - **必需与可选能力** (`broker/access/capabilities.ts` `CapabilityCheck`, 由 `Launchable` 用): 声明的能力 (capabilities 和 services) 默认都是
   必需的, 逐个查状态: `available`、`not-declared`、`unsupported` (平台表不支持或运行时没开起来, 如 fs 的 Finder、office)、`service-not-running`、
