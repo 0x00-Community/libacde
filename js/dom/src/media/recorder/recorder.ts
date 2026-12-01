@@ -12,7 +12,8 @@ import { codecsNative } from '../webcodecs/codec'
 import { VideoEncoder } from '../webcodecs/video-encoder'
 import { canCapture, onVideoFrame } from '../canvas-capture'
 import { cameraReadable, MediaStream, MediaStreamTrack, readCaptureFrame, trackSource, watchStream, watchTrack } from '../stream'
-import { fragment, initSegment, timescaleOf, type Sample, type TrackInfo } from './mp4'
+import { Mp4Muxer } from './mp4'
+import type { Muxer, Sample, TrackInfo } from './track'
 
 type RecordingState = 'inactive' | 'recording' | 'paused'
 
@@ -143,9 +144,7 @@ export class MediaRecorder extends EventTarget {
   #pausedTotal = 0
   #lastKey = -Infinity
   #audioFrames = 0
-  #initWritten = false
-  #sequence = 1
-  #out: Uint8Array[] = []
+  #muxer: Muxer = new Mp4Muxer()
   #sliceStart = 0
   #session = 0
   #resolved = ''
@@ -236,7 +235,7 @@ export class MediaRecorder extends EventTarget {
     this.#timeslice = timeslice === undefined ? 0 : Math.max(MIN_TIMESLICE_MS, Math.trunc(Number(timeslice)) || 0)
     this.#state = 'recording'
     const session = ++this.#session
-    this.#reset()
+    this.#reset(new Mp4Muxer())
     this.#startTime = now()
     this.#sliceStart = this.#startTime
     if (video) this.#startVideo(video, session)
@@ -296,15 +295,13 @@ export class MediaRecorder extends EventTarget {
     this.#deliver(false)
   }
 
-  #reset(): void {
+  #reset(muxer: Muxer): void {
     this.#video = null
     this.#audio = null
     this.#lastKey = -Infinity
     this.#framesSinceKey = 0
     this.#audioFrames = 0
-    this.#initWritten = false
-    this.#sequence = 1
-    this.#out = []
+    this.#muxer = muxer
     this.#pausedTotal = 0
   }
 
@@ -332,7 +329,7 @@ export class MediaRecorder extends EventTarget {
         if (config?.description && !writer.info) {
           writer.info = { kind: 'video', codec: 'avc1', width: config.codedWidth, height: config.codedHeight, description: new Uint8Array(config.description) }
         }
-        this.#add(writer, chunk, timescaleOf(writer.info!))
+        this.#add(writer, chunk, this.#muxer.timescale(writer.info!))
       },
       error: (error) => this.#session === session && this.#fail(error),
     })
@@ -456,7 +453,7 @@ export class MediaRecorder extends EventTarget {
   #closeLastVideoSample(): void {
     const last = this.#video?.pending.at(-1)
     if (!last || !this.#video?.info) return
-    const end = Math.round(this.#elapsed(this.#stoppedAt) * (timescaleOf(this.#video.info) / 1000))
+    const end = Math.round(this.#elapsed(this.#stoppedAt) * (this.#muxer.timescale(this.#video.info) / 1000))
     last.duration = Math.max(1, end - last.time)
   }
 
@@ -467,25 +464,19 @@ export class MediaRecorder extends EventTarget {
   #cut(): void {
     if (!this.#ready()) return
     const tracks = [this.#video, this.#audio].filter((t): t is TrackWriter => t !== null)
-    if (!this.#initWritten) {
-      this.#out.push(initSegment(tracks.map((t) => t.info!)))
-      this.#initWritten = true
-    }
     const runs = tracks.map((t, i) => ({ track: i + 1, base: t.base, samples: t.pending }))
-    if (runs.every((r) => r.samples.length === 0)) return
     for (const t of tracks) {
       const last = t.pending.at(-1)
       if (last) t.base = last.time + last.duration
     }
-    this.#out.push(fragment(this.#sequence++, runs))
+    this.#muxer.fragment(tracks.map((t) => t.info!), runs)
     for (const t of tracks) t.pending = []
   }
 
   #deliver(final: boolean): void {
     if (final) this.#closeLastVideoSample()
     this.#cut()
-    const parts = this.#out
-    this.#out = []
+    const parts = this.#muxer.take(final)
     const blob = new Blob(parts, { type: this.#resolved })
     const timecode = this.#sliceStart - this.#startTime
     this.#sliceStart = now()
