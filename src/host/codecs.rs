@@ -12,7 +12,7 @@ const NAME: &str = "acde.codecs";
 const AHEAD: usize = 2;
 const AHEAD_BYTES: usize = 64 << 20;
 
-thread_local! {
+crate::host::realm::realm_local! {
     static OPEN: RefCell<HashMap<u32, Instance>> = RefCell::new(HashMap::new());
     static NEXT: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
 }

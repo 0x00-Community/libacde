@@ -13,6 +13,7 @@
 | 写一个桌面或换桌面: 桌面包声明什么、能用哪些 `acde:` 模块、窗口 / 虚拟桌面 / 面板 / 窗框 / 快捷键 / 锁屏页 / 拖放 / 截图 / 服务的规则 | [agents/runtime/desktop.md](agents/runtime/desktop.md) |
 | 改 SDK `@acde/api` (`acde-api/`, 只有类型声明) 或清单规则 (`manifest/`), 或在别的工程里引用它们 | [agents/acde-api.md](agents/acde-api.md) |
 | 改 web 的出帧、窗框、钉住的面板、`acde:` 模块的注入 (层级、能力、批准)、沙箱或 web 的生命周期 | [agents/runtime/webs.md](agents/runtime/webs.md) |
+| 改页面线程上每个文档一份的状态 (`realm_local!`)、realm 的进出与关闭, 或同源 iframe 的同线程文档 | [agents/runtime/realms.md](agents/runtime/realms.md) |
 | 写或迁一个原生模块 (`acde:` 模块、DOM、宿主接口) 的绑定, 或改 V8 / j8 的适配层 | [agents/runtime/engine/interface.md](agents/runtime/engine/interface.md) |
 | 改引擎特性 `engine-j8` (本分支默认, 应用页面跑在 j8 上) / `engine-v8`, 或查 j8 的缺口 | [agents/runtime/engine/j8.md](agents/runtime/engine/j8.md) |
 | 改应用入口和脚本加载, 或某个浏览器接口 (表单控件、XML、通知、声音、视频、设备、摄像头和麦克风) | [agents/web/web-apps.md](agents/web/web-apps.md) |

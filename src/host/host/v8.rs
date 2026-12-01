@@ -6,17 +6,24 @@ use crate::host::rt;
 
 pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
     let obj = v8::Object::new(scope);
-    crate::methods!(scope, obj,
+    crate::methods!(scope, obj, plain;
         "now" => now,
         "timeOrigin" => time_origin,
-        "setTimer" => set_timer,
-        "clearTimer" => clear_timer,
-        "refTimer" => ref_timer,
-        "reportError" => report_error,
         "print" => print,
         "log" => log,
         "logEnabled" => log_enabled,
         "clock" => clock,
+        "encodeUtf8" => encode_utf8,
+        "parseUrl" => parse_url,
+        "isProxy" => is_proxy,
+        "randomBytes" => random_bytes,
+        "randomUUID" => random_uuid,
+    );
+    crate::methods!(scope, obj,
+        "setTimer" => set_timer,
+        "clearTimer" => clear_timer,
+        "refTimer" => ref_timer,
+        "reportError" => report_error,
         "importModule" => import_module,
         "defineModule" => define_module,
         "refuseModule" => refuse_module,
@@ -30,15 +37,10 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
         "devtoolsHandler" => crate::host::inspector::page_handler,
         "devtoolsSend" => crate::host::inspector::page_reply,
         "addImportMap" => add_import_map,
-        "encodeUtf8" => encode_utf8,
-        "parseUrl" => parse_url,
         "serialize" => serialize,
         "deserialize" => deserialize,
         "cloneHooks" => clone_hooks,
-        "isProxy" => is_proxy,
         "runMicrotasks" => run_microtasks,
-        "randomBytes" => random_bytes,
-        "randomUUID" => random_uuid,
         "digest" => crate::host::crypto::digest,
         "queueMicrotask" => queue_microtask,
         "onTaskEnd" => on_task_end,
@@ -236,7 +238,7 @@ struct Hooks {
 
 type Placeholder = (v8::Global<v8::Object>, v8::Global<v8::Value>);
 
-thread_local! {
+crate::host::realm::realm_local! {
     static HOOKS: std::cell::RefCell<Option<Hooks>> = const { std::cell::RefCell::new(None) };
     static PLACEHOLDERS: std::cell::RefCell<Vec<Placeholder>> = const { std::cell::RefCell::new(Vec::new()) };
 }

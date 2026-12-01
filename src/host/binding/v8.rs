@@ -1,4 +1,5 @@
 use crate::host::bind;
+use crate::host::realm::{self, RealmId};
 use crate::host::rt::{self, Msg};
 
 use super::{Args, Buffer, Callback, DEPTH, Delivery, Done, Error, ErrorKind, Hold, Input, Later, Native, Post, Runner, Slab, Store, Table, Value, View};
@@ -122,7 +123,8 @@ impl Args for V8Args<'_, '_, '_> {
         let function = v8::Local::<v8::Function>::try_from(self.args.get(Self::index(i))).ok()?;
         let token = CALLBACKS.with(|c| c.borrow_mut().add(v8::Global::new(self.scope, function)));
         let lp = rt::current();
-        let (tx, open) = (lp.sender(), lp.open());
+        let (tx, open, id) = (lp.sender(), lp.open(), realm::current());
+        let liveness = realm::liveness(id);
         Some(Callback::new(
             move |delivery: Delivery| {
                 let deliver = move |scope: &mut v8::PinScope| {
@@ -132,9 +134,9 @@ impl Args for V8Args<'_, '_, '_> {
                         bind::call(scope, &function, &args);
                     });
                 };
-                tx.send(Msg::Task(Box::new(deliver))).is_ok()
+                tx.send(Msg::Task(realm::v8::task(id, deliver))).is_ok()
             },
-            open,
+            move || open() && liveness.alive(),
             move || {
                 let entry = CALLBACKS.with(|c| c.borrow_mut().remove(&token));
                 drop(entry);
@@ -143,7 +145,7 @@ impl Args for V8Args<'_, '_, '_> {
     }
 }
 
-thread_local! {
+crate::host::realm::realm_local! {
     static CALLBACKS: std::cell::RefCell<Slab<v8::Global<v8::Function>>> = std::cell::RefCell::default();
 }
 
@@ -304,15 +306,17 @@ fn settle(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, re
 fn deferred(scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, slot: &std::sync::Mutex<super::later::Slot>) {
     let Some((token, promise)) = bind::promise(scope) else { return };
     let lp = rt::current();
-    let tx = lp.sender();
+    let (tx, id) = (lp.sender(), realm::current());
     lp.keep_alive(true);
     rv.set(promise.into());
     let deliver = move |done: Done| {
         _ = tx.send(Msg::Task(Box::new(move |scope| {
             rt::current().keep_alive(false);
-            if let Some(resolver) = bind::resolver(scope, token) {
-                finish(scope, resolver, done);
-            }
+            realm::v8::run_in(scope, id, |scope| {
+                if let Some(resolver) = bind::resolver(scope, token) {
+                    finish(scope, resolver, done);
+                }
+            });
         })));
     };
     super::later::Slot::bind(slot, Box::new(deliver));
@@ -348,16 +352,19 @@ fn table_id(table: &'static Table) -> u32 {
     })
 }
 
-fn native_of(scope: &mut v8::PinScope, data: v8::Local<v8::Value>) -> Option<Native> {
-    let key = data.uint32_value(scope)?;
-    let (table, index) = (key >> 16, key & 0xffff);
-    TABLES.with(|t| t.borrow().get(table as usize).and_then(|table| table.get(index as usize)).map(|(_, native)| *native))
+fn native_of(scope: &mut v8::PinScope, data: v8::Local<v8::Value>) -> Option<(RealmId, Native)> {
+    let key = u64::try_from(data.integer_value(scope)?).ok()?;
+    let (realm, table, index) = (RealmId::from_u32((key >> 32) as u32), (key >> 16) & 0xffff, key & 0xffff);
+    let native = TABLES.with(|t| t.borrow().get(table as usize).and_then(|table| table.get(index as usize)).map(|(_, native)| *native))?;
+    Some((realm, native))
 }
 
 fn call<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue) {
-    let Some(native) = native_of(scope, args.data()) else { return };
-    let result = native(&mut V8Args { scope: &mut *scope, args: &args });
-    set_result(scope, &mut rv, result);
+    let Some((id, native)) = native_of(scope, args.data()) else { return };
+    realm::enter(id, || {
+        let result = native(&mut V8Args { scope: &mut *scope, args: &args });
+        set_result(scope, &mut rv, result);
+    });
 }
 
 pub(crate) fn set_values(scope: &mut v8::PinScope, target: v8::Local<v8::Object>, values: super::Values) {
@@ -370,9 +377,10 @@ pub(crate) fn set_values(scope: &mut v8::PinScope, target: v8::Local<v8::Object>
 pub(crate) fn install(scope: &mut v8::PinScope, target: v8::Local<v8::Object>, table: &'static Table) {
     let id = table_id(table);
     assert!(table.len() <= 0xffff, "libacde: a native table has at most 65535 entries");
+    let realm = u64::from(realm::current().get()) << 32;
     for (index, (name, _)) in table.iter().enumerate() {
-        let data = v8::Integer::new_from_unsigned(scope, (id << 16) | index as u32);
-        bind::method_with(scope, target, name, call, Some(data.into()));
+        let data = v8::Number::new(scope, (realm | u64::from((id << 16) | index as u32)) as f64);
+        bind::plain_method_with(scope, target, name, call, Some(data.into()));
     }
 }
 
@@ -384,6 +392,6 @@ pub(crate) fn add<'s>(scope: &mut v8::PinScope<'s, '_>, target: v8::Local<'s, v8
 }
 
 pub(crate) fn post_here() -> Post {
-    let tx = rt::current().sender();
-    Post::new(move |job| tx.send(Msg::Task(Box::new(move |_| job()))).is_ok())
+    let (tx, id) = (rt::current().sender(), realm::current());
+    Post::new(move |job| tx.send(Msg::Task(realm::v8::task(id, move |_| job()))).is_ok())
 }

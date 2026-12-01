@@ -131,6 +131,9 @@ impl Grants {
 thread_local! {
     static LIVE: RefCell<Slab<Handle>> = RefCell::default();
     static UPSTREAM: RefCell<Option<(Sender<Msg>, Arc<bind::SendFunction>)>> = const { RefCell::new(None) };
+}
+
+crate::host::realm::realm_local! {
     static ON_MESSAGE: RefCell<Option<v8::Global<v8::Function>>> = const { RefCell::new(None) };
 }
 

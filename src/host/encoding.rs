@@ -9,7 +9,7 @@ struct Stream {
     fatal: bool,
 }
 
-thread_local! {
+crate::host::realm::realm_local! {
     static STREAMS: RefCell<Slab<Stream>> = RefCell::new(Slab::default());
 }
 

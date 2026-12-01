@@ -147,7 +147,15 @@ getters! {
     query_set: QuerySet => QuerySet, "GPUQuerySet";
 }
 
-thread_local! {
+impl Drop for State {
+    fn drop(&mut self) {
+        if let (Some(Some(gpu)), Some(listener)) = (&self.gpu, self.lost_listener) {
+            gpu.forget_lost(listener);
+        }
+    }
+}
+
+crate::host::realm::realm_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
     static ERRORS: RefCell<Errors> = RefCell::new(Errors::default());
 }
@@ -333,9 +341,6 @@ fn id(id: Id) -> Out {
 
 pub fn clear() {
     let state = STATE.with(|s| std::mem::take(&mut *s.borrow_mut()));
-    if let (Some(Some(gpu)), Some(listener)) = (&state.gpu, state.lost_listener) {
-        gpu.forget_lost(listener);
-    }
     drop(state);
     ERRORS.with(|e| *e.borrow_mut() = Errors::default());
     crate::gpu::set_error_sink(None);

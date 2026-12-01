@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::host::binding::{Args, Callback, Value};
+use crate::host::realm::realm_local;
 
 pub(super) struct Link {
     frame: u32,
@@ -16,7 +17,7 @@ struct Mailbox {
     queued: Vec<Vec<Value>>,
 }
 
-thread_local! {
+realm_local! {
     static LISTENER: RefCell<Option<Callback>> = const { RefCell::new(None) };
     static UP: RefCell<Option<Arc<Link>>> = const { RefCell::new(None) };
 }

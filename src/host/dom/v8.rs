@@ -1,6 +1,7 @@
 use super::{ASSETS, Assets, LOADER, ORIGIN, asset_file, loader, natives, open_document};
 use crate::host::bind;
 use crate::host::modules::Loader;
+use crate::host::realm;
 
 pub struct WebLoader;
 
@@ -28,7 +29,11 @@ impl Loader for WebLoader {
     }
 }
 
-pub fn create_document<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue) {
+pub fn create_document<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, rv: v8::ReturnValue) {
+    realm::enter(realm::v8::here(scope), || create_document_here(scope, args, rv));
+}
+
+fn create_document_here<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue) {
     let width = bind::arg_f64(scope, &args, 0).max(1.0) as u32;
     let height = bind::arg_f64(scope, &args, 1).max(1.0) as u32;
     let scale = bind::arg_f64(scope, &args, 2) as f32;
@@ -71,6 +76,6 @@ fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
 }
 
 fn frame_waker() -> Box<dyn Fn() + Send> {
-    let tasks = crate::host::rt::current().sender();
-    Box::new(move || _ = tasks.send(crate::host::rt::Msg::Task(Box::new(|_| crate::host::webnative::request_frame_now()))))
+    let (tasks, id) = (crate::host::rt::current().sender(), realm::current());
+    Box::new(move || _ = tasks.send(crate::host::rt::Msg::Task(realm::v8::task(id, |_| crate::host::webnative::request_frame_now()))))
 }

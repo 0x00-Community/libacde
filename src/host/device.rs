@@ -16,7 +16,7 @@ struct State {
     locks: Slab<crate::runtime::WakeLock>,
 }
 
-thread_local! {
+crate::host::realm::realm_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 

@@ -38,6 +38,8 @@ mod picker;
 mod platform;
 #[cfg(feature = "engine-v8")]
 mod profile;
+#[cfg_attr(feature = "engine-j8", allow(dead_code))]
+pub(crate) mod realm;
 mod rt;
 mod storage;
 mod surface;

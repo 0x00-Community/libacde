@@ -6,6 +6,9 @@ use crate::host::binding::Slab;
 
 #[macro_export]
 macro_rules! methods {
+    ($scope:expr, $obj:expr, plain; $($name:literal => $f:expr),* $(,)?) => {
+        $( $crate::host::bind::plain_method_with($scope, $obj, $name, $f, None); )*
+    };
     ($scope:expr, $obj:expr, data = $data:expr; $($name:literal => $f:expr),* $(,)?) => {
         $( $crate::method_with($scope, $obj, $name, $f, Some($data)); )*
     };
@@ -150,11 +153,19 @@ pub fn key<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str) -> v8::Local<'s, v8
     v8::String::new_from_utf8(scope, name.as_bytes(), v8::NewStringType::Internalized).unwrap_or_else(|| v8::String::empty(scope))
 }
 
-pub fn method(scope: &mut v8::PinScope, obj: v8::Local<v8::Object>, name: &str, callback: impl v8::MapFnTo<v8::FunctionCallback>) {
+pub trait PlainCallback: Copy + for<'s, 'i> Fn(&mut v8::PinScope<'s, 'i>, v8::FunctionCallbackArguments<'s>, v8::ReturnValue<'s, v8::Value>) {}
+
+impl<F> PlainCallback for F where F: Copy + for<'s, 'i> Fn(&mut v8::PinScope<'s, 'i>, v8::FunctionCallbackArguments<'s>, v8::ReturnValue<'s, v8::Value>) {}
+
+pub fn method(scope: &mut v8::PinScope, obj: v8::Local<v8::Object>, name: &str, callback: impl PlainCallback) {
     method_with(scope, obj, name, callback, None);
 }
 
-pub fn method_with(
+pub fn method_with(scope: &mut v8::PinScope, obj: v8::Local<v8::Object>, name: &str, callback: impl PlainCallback, data: Option<v8::Local<v8::Value>>) {
+    plain_method_with(scope, obj, name, crate::host::realm::v8::entering(callback), data);
+}
+
+pub(crate) fn plain_method_with(
     scope: &mut v8::PinScope,
     obj: v8::Local<v8::Object>,
     name: &str,
@@ -206,7 +217,7 @@ pub fn own_string_pairs(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -
         .collect()
 }
 
-thread_local! {
+crate::host::realm::realm_local! {
     static PROMISES: RefCell<Slab<v8::Global<v8::PromiseResolver>>> = RefCell::default();
 }
 

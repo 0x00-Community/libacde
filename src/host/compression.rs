@@ -41,7 +41,7 @@ fn coder(format: &str, compress: bool) -> Option<Box<dyn Coder>> {
     })
 }
 
-thread_local! {
+crate::host::realm::realm_local! {
     static CODERS: RefCell<Slab<Box<dyn Coder>>> = RefCell::default();
 }
 

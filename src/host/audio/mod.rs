@@ -123,7 +123,16 @@ fn render_offline(mut graph: Graph, offline: Offline, clock: Arc<Clock>, cancell
     Ok((AudioData { rate: graph.rate(), channels }, ended))
 }
 
-thread_local! {
+impl Drop for State {
+    fn drop(&mut self) {
+        self.budget.cancelled.store(true, Ordering::Relaxed);
+        if self.web != 0 {
+            output::send(Ctl::Close(self.web));
+        }
+    }
+}
+
+crate::host::realm::realm_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
@@ -162,10 +171,6 @@ pub(crate) fn values() -> Values {
 
 pub fn clear() {
     let state = with_state(std::mem::take);
-    state.budget.cancelled.store(true, Ordering::Relaxed);
-    if state.web != 0 {
-        output::send(Ctl::Close(state.web));
-    }
     drop(state);
 }
 

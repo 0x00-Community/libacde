@@ -14,10 +14,11 @@ mod v8;
 pub use self::v8::{WebLoader, create_document};
 
 use crate::host::binding::{Callback, Error, ErrorKind, Slab, Value};
+use crate::host::realm::realm_local;
 
 const ORIGIN: &str = "http://acde.local";
 
-thread_local! {
+realm_local! {
     static DOC: RefCell<Option<(crate::render::Document, Dom)>> = const { RefCell::new(None) };
 }
 
@@ -50,7 +51,7 @@ impl Assets {
     }
 }
 
-thread_local! {
+realm_local! {
     static ASSETS: RefCell<Assets> = RefCell::default();
 }
 
@@ -105,7 +106,7 @@ struct Loads {
     pending: Slab<crate::render::Load>,
 }
 
-thread_local! {
+realm_local! {
     static LOADS: RefCell<Loads> = RefCell::default();
 }
 
@@ -166,7 +167,7 @@ pub fn clear_loads() {
     drop(loads);
 }
 
-thread_local! {
+realm_local! {
     static PICTURE: RefCell<(u32, Option<(u32, crate::gpu::Scene)>)> = const { RefCell::new((0, None)) };
 }
 

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::Loader;
+use crate::host::realm::{self, realm_local};
 
 #[derive(Default)]
 struct Map {
@@ -14,7 +15,7 @@ struct Map {
     inline_source: Option<v8::Global<v8::Function>>,
 }
 
-thread_local! {
+realm_local! {
     static MAP: RefCell<Map> = RefCell::new(Map::default());
     static IMPORT_MAP: RefCell<ImportMap> = RefCell::new(ImportMap::default());
 }
@@ -134,8 +135,10 @@ fn synthetic<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, exports: v8::Local
 
 fn evaluate_builtin<'s>(context: v8::Local<'s, v8::Context>, module: v8::Local<v8::Module>) -> Option<v8::Local<'s, v8::Value>> {
     v8::callback_scope!(unsafe scope, context);
-    let url = url_of(scope, module)?;
-    let exports = builtin(scope, &url)?;
+    let exports = realm::enter(realm::v8::of(context), || {
+        let url = url_of(scope, module)?;
+        builtin(scope, &url)
+    })?;
     for name in names(scope, exports) {
         let value = exports.get(scope, name.into())?;
         module.set_synthetic_module_export(scope, name, value)?;
@@ -212,11 +215,13 @@ fn resolve_callback<'s>(
     referrer: v8::Local<'s, v8::Module>,
 ) -> Option<v8::Local<'s, v8::Module>> {
     v8::callback_scope!(unsafe scope, context);
-    let specifier = specifier.to_rust_string_lossy(scope);
-    let referrer = url_of(scope, referrer).unwrap_or_default();
-    let target = refused(scope, &specifier, target(&specifier, &referrer))?;
-    let module = cached(scope, &target);
-    thrown(scope, module.ok_or_else(|| format!("libacde: module {target} was not loaded")))
+    realm::enter(realm::v8::of(context), || {
+        let specifier = specifier.to_rust_string_lossy(scope);
+        let referrer = url_of(scope, referrer).unwrap_or_default();
+        let target = refused(scope, &specifier, target(&specifier, &referrer))?;
+        let module = cached(scope, &target);
+        thrown(scope, module.ok_or_else(|| format!("libacde: module {target} was not loaded")))
+    })
 }
 
 pub fn set_inline_source(function: Option<v8::Global<v8::Function>>) {
@@ -351,7 +356,7 @@ pub fn dynamic_import<'s>(
 ) -> Option<v8::Local<'s, v8::Promise>> {
     let specifier = specifier.to_rust_string_lossy(scope);
     let referrer = resource.to_rust_string_lossy(scope);
-    match target(&specifier, &referrer) {
+    realm::enter(realm::v8::here(scope), || match target(&specifier, &referrer) {
         Ok(url) => import(scope, &url),
         Err(e) => {
             let resolver = v8::PromiseResolver::new(scope)?;
@@ -359,12 +364,12 @@ pub fn dynamic_import<'s>(
             resolver.reject(scope, error);
             Some(resolver.get_promise(scope))
         }
-    }
+    })
 }
 
 pub extern "C" fn import_meta(context: v8::Local<v8::Context>, module: v8::Local<v8::Module>, meta: v8::Local<v8::Object>) {
     v8::callback_scope!(unsafe scope, context);
-    if let Some(url) = url_of(scope, module) {
+    if let Some(url) = realm::enter(realm::v8::of(context), || url_of(scope, module)) {
         let key = v8::String::new(scope, "url").unwrap();
         let value = v8::String::new(scope, &url).unwrap();
         meta.create_data_property(scope, key.into(), value.into());

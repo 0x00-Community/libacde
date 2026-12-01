@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use crate::host::realm::realm_local;
 use crate::host::surface::{Event, Surface};
 
 mod dialog;
@@ -21,7 +22,7 @@ struct State {
     wake: Arc<Mutex<surface::Wake>>,
 }
 
-thread_local! {
+realm_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 

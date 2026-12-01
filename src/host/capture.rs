@@ -37,7 +37,7 @@ struct State {
     on_ended: Option<Callback>,
 }
 
-thread_local! {
+crate::host::realm::realm_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 

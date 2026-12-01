@@ -5,7 +5,7 @@ use crate::host::bind;
 use crate::host::binding::Slab;
 use crate::host::rt::{self, Msg};
 
-thread_local! {
+crate::host::realm::realm_local! {
     static CALLBACKS: RefCell<Slab<v8::Global<v8::Function>>> = RefCell::default();
 }
 
@@ -19,7 +19,7 @@ fn settled<T: Send + 'static>(
 ) -> Option<(u32, Job)> {
     let (token, promise) = bind::promise(scope)?;
     let lp = rt::current();
-    let tx = lp.sender();
+    let (tx, realm) = (lp.sender(), crate::host::realm::current());
     lp.keep_alive(true);
     rv.set(promise.into());
     Some((
@@ -28,9 +28,11 @@ fn settled<T: Send + 'static>(
             let value = work();
             _ = tx.send(Msg::Task(Box::new(move |scope| {
                 rt::current().keep_alive(false);
-                if let Some(resolver) = bind::resolver(scope, token) {
-                    settle(scope, resolver, value);
-                }
+                crate::host::realm::v8::run_in(scope, realm, |scope| {
+                    if let Some(resolver) = bind::resolver(scope, token) {
+                        settle(scope, resolver, value);
+                    }
+                });
             })));
         }),
     ))

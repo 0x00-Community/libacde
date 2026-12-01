@@ -41,7 +41,9 @@
   回调对应的 JS 函数在页面线程的登记表里. `Callback` 的最后一个克隆被丢掉时, 往页面的事件循环投一件「删掉这一项」的事 (排在之前投的调用后面,
   所以已经排队的调用照样送到), 所以后台丢掉回调 (比如请求结束后 `FetchClient` 丢掉 `Deliver`、取消监听) 时 JS 函数随之释放;
   页面结束时剩下的随 `binding::v8::clear()` 一起清掉. JS 函数总是在页面线程上释放.
-- 原生函数里不碰引擎, 也不碰 JS 值; 要页面线程上的状态 (文档、各模块的 `STATE`) 用线程局部量.
+- 原生函数里不碰引擎, 也不碰 JS 值; 要页面线程上的状态 (文档、各模块的 `STATE`) 时, 属于一个文档的用 `realm_local!`, 整个 web 共用的用线程局部量
+  (分法和进出 realm 的规则见 [../realms.md](../realms.md)). 原生函数、`Callback`、`Post`、`Later` 的落定都在出生的 realm 里跑
+  (j8 的页面只有 `MAIN` 一个 realm, 见 [j8.md](j8.md)「j8 的缺口」).
 
 - `Post` (页面线程投递口): `args.post()` 在同步调用里拿到, 可以克隆、交给别的线程; `post(|| …)` 把一段不调 JS 的 Rust 代码排到页面线程上跑
   (比如 GPU 提交完成后回页面线程更新 DOM 的画布), 返回页面是否还在. V8 走事件循环的发送端, j8 走任务队列 (和 `Callback` 同一个队列, 先后照投的顺序).
@@ -71,7 +73,8 @@
 
 ## 引擎适配
 
-- V8 (`src/host/binding/v8.rs`, 特性 `engine-v8`): `install(scope, object, table)` 给每一项建一个函数, 函数的 data 是「表号 << 16 | 下标」, 一个公共的回调按它找到原生函数; `add(scope, target, name, table)` 建对象装表并挂到 `target` 上.
+- V8 (`src/host/binding/v8.rs`, 特性 `engine-v8`): `install(scope, object, table)` 给每一项建一个函数, 函数的 data 是「realm << 32 | 表号 << 16 | 下标」(一个 Number), 一个公共的回调按它进那个 realm、找到原生函数;
+  `add(scope, target, name, table)` 建对象装表并挂到 `target` 上.
   `set_result` 把结果交回: `Later` 走 `crate::host::offload` (每次一条线程, 照旧), 其余经 `to_v8` 转换; 错误按种类抛出. `error_value` 造错误对象.
 - j8 (`src/host/j8web/dom.rs`): 一个公共的原生函数 `dispatch`, 按表项 `bind` 出带「表号 << 16 | 下标」的函数, 用普通赋值装上 (所以方法可枚举,
   和 V8 一致). `Later` 用 `Glue::spawn` 加一条线程跑闭包; `callback` 经页面的任务队列 (见 [j8.md](j8.md)「任务队列」).
@@ -82,7 +85,7 @@
 ## 迁一个模块
 
 1. 把模块的 V8 回调改写成一张 `natives!` 表: 参数用 `args.*`, 返回 `Value` 或能转成 `Value` 的类型; 异步的返回 `Later`; 收回调的用 `args.callback`.
-2. 模块只留表和一个引擎无关的 `adopt(...)` (授予的对象、线程局部的 `STATE`), 原来存 `v8::Global` 的登记表去掉 (样板: `capabilities/hardware/display.rs`).
+2. 模块只留表和一个引擎无关的 `adopt(...)` (授予的对象、`realm_local!` 或线程局部的 `STATE`), 原来存 `v8::Global` 的登记表去掉 (样板: `capabilities/hardware/display.rs`).
    两个引擎各加一段装它: V8 在 `src/host/web/v8.rs` 的 `Grants::install` 里 `adopt` 后 `add(scope, natives, "名字", TABLE)`;
    j8 在 `src/host/j8web/grants.rs` 的 `install` 里 `adopt` 后 `add(a, natives, "名字", TABLE)`, 名字相同; 模块的 `clear()` 加进 j8 那边的 `clear`.
 3. 行为不变: 错误的种类和消息、`null` 和 undefined、返回的类型数组种类、对象字段的顺序都照原样. 对照原来的回调逐条核对.
