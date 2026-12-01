@@ -118,6 +118,19 @@ impl Shared {
         );
     }
 
+    pub fn duplicate(self: &Arc<Self>, image: &GpuImage) -> Arc<GpuImage> {
+        let size = (image.texture.width(), image.texture.height());
+        let (texture, exported) = self.image(size, "acde offscreen");
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("acde image copy") });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo { texture: &image.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+        );
+        self.submit([encoder.finish()]);
+        GpuImage::with_export(texture, exported, &self.images)
+    }
+
     pub fn read(&self, texture: &wgpu::Texture, [x, y, w, h]: [u32; 4]) -> Result<Vec<u8>, String> {
         if w == 0 || h == 0 || x + w > texture.width() || y + h > texture.height() {
             return Err(format!("{w}x{h} at ({x}, {y}) is outside the {}x{} texture", texture.width(), texture.height()));

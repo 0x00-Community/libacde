@@ -196,7 +196,7 @@ impl Engine {
                 let image = element.raster_image_data()?;
                 Some(crate::render::Pixels::Cpu { width: image.width, height: image.height, rgba: image.data.data().to_vec() })
             }
-            "canvas" if self.ids.canvases.contains_key(&id) => self.ids.canvases.get(&id)?.bitmap().map(crate::render::Pixels::Gpu),
+            "canvas" if self.ids.canvases.contains_key(&id) => self.ids.canvases.get(&id)?.lend().map(crate::render::Pixels::Gpu),
             _ => {
                 let picture = self.doc.canvas_picture(node)?;
                 picture.commands.iter().find_map(|c| match c {
