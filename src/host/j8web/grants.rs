@@ -62,7 +62,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::capabilities::hardware::display::adopt(display, power);
         _ = add(a, natives, "display", crate::host::capabilities::hardware::display::DISPLAY);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(access) = grants.system {
         let values = crate::host::capabilities::system::adopt(access);
         let system = add(a, natives, "system", crate::host::capabilities::system::SYSTEM);

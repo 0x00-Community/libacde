@@ -84,7 +84,7 @@ pub(crate) struct Grants {
     pub(crate) network: Option<crate::runtime::Networks>,
     #[cfg(target_os = "linux")]
     pub(crate) office: Option<crate::runtime::OfficeService>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) system: Option<capabilities::system::Access>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) processes: Option<crate::runtime::Processes>,
@@ -130,7 +130,7 @@ impl System {
         let network = on("network");
         #[cfg(target_os = "linux")]
         let office = on("office");
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         let computer = on("system").then_some(capabilities::system::Access::Read);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let processes = match wanted.get("processes") {
@@ -168,7 +168,7 @@ impl System {
             terminal: terminal.then(|| system.terminals.get_or_insert_with(crate::terminal::host).clone()),
             #[cfg(target_os = "linux")]
             network: network.then(|| system.networks.clone()),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             system: computer,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             processes,
@@ -189,7 +189,7 @@ impl System {
 pub(crate) fn grants_of(init: &serde_json::Value, wanted: &serde_json::Value) -> Grants {
     let mut grants = SYSTEM.with(|s| s.borrow_mut().grants(wanted));
     grants.backend = crate::host::backend::config_of(init);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if init["tier"]["system"] == true {
         grants.system = grants.system.map(|_| capabilities::system::Access::Change);
     }

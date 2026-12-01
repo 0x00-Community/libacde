@@ -32,7 +32,7 @@ fn change(call: SysCall) -> Result<Value, Error> {
 }
 
 crate::host::binding::natives! { pub(crate) SYSTEM:
-    "info" => fn info(args) { send(SysCall::Info) }
+    "info" => fn info(args) { send(SysCall::Info { serial: CHANGES.get() }) }
     "storage" => fn storage(args) { send(SysCall::Storage) }
     "time" => fn time(args) { send(SysCall::Time) }
     "timezones" => fn timezones(args) { send(SysCall::Timezones) }

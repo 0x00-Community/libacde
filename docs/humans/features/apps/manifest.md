@@ -1,6 +1,6 @@
 # The app manifest, capabilities and permissions
 
-Synced with docs/agents on 2026-11-24
+Synced with docs/agents on 2026-12-01
 
 Every app is described by its package manifest: the `acde` field of `package.json`. The runtime reads nothing else to decide what an app is, how its window looks, which system modules it may import and whether it may run here at all. This page explains each field, how capabilities are granted, which of them ask the user, and what an app sees when something is missing.
 
@@ -108,7 +108,7 @@ The runtime has one table of what exists where, by operating system and running 
 | Linux session | nothing |
 | Linux host window | `slots` |
 | Windows host window | `network`, `system`, `bluetooth`, `audio`, `devices`, `power`, `input`, `display`, `idleDetection`, `office`, `camera`, `microphone`, `slots`; a single app also lacks web notifications |
-| macOS host window | `network`, `system`, `bluetooth`, `audio`, `devices`, `power`, `input`, `display`, `idleDetection`, `office`, `slots` |
+| macOS host window | `network`, `bluetooth`, `audio`, `devices`, `power`, `input`, `display`, `idleDetection`, `office`, `slots` |
 
 Window background effects are fully supported everywhere. The Linux session and macOS rows have not been measured on real hardware.
 

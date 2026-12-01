@@ -1,6 +1,6 @@
 # System modules: terminals, Office, settings and native programs
 
-Synced with docs/agents on 2026-11-24
+Synced with docs/agents on 2026-12-01
 
 Some things an operating system's own apps need have no web interface: a terminal, Wi-Fi, Bluetooth, sound devices, power settings, displays. libacde offers them as `acde:` modules. Each one needs a capability in the manifest (see [the manifest](manifest.md)), is injected straight into the page's isolate, and is mostly meant for the system's own apps, such as a terminal or a settings app. Most of them exist only on Linux; the [platform table](manifest.md#what-each-platform-has) lists what is missing where.
 
@@ -26,10 +26,11 @@ Edits Word, Excel and PowerPoint documents in an ONLYOFFICE Document Server edit
 
 NetworkManager, connected on first use: `state()` (devices, connections, whether Wi-Fi is on), `networks(scan?)` (visible Wi-Fi networks, optionally scanning first), `connect(ssid, password?)`, `activate(iface)`, `disconnect(iface)`, `setWifiEnabled(on)`, and `on('changed')`.
 
-## `acde:system` (capability `system`, Linux)
+## `acde:system` (capability `system`, Linux and macOS)
 
 - `info()`: host name, operating system, CPU, GPU, NPU, memory, uptime and serial number. `storage()`: the volumes and their capacity. `time()` and `timezones()`: time zone, automatic time, whether it is synchronized, when and from which server it last was (timedated and timesyncd). `user()`: the current user.
 - `setTimezone(zone)`, `setNtp(on)`, `setTime(epochMs)` and `setHostname(name)` change them through timedated and hostnamed, which ask polkit for authorisation. `setTime` needs automatic time off. `syncNow()` makes timesyncd ask its server again at once. These changing methods are only there for system apps and the desktop; a third-party app that declares `system` can read but not change.
+- On macOS the module reads the same information from the system (the computer name, the chip, the volumes Finder shows, the time zone, the account picture) and changes nothing: the changing methods reject with `code: 'unsupported'`, because macOS changes the time, time zone and computer name in its own System Settings, with an administrator's password. Whether automatic time is on cannot be read there by a normal user, so `time()` reports it as off. Details in `docs/agents/acde-api.md`.
 - `on('changed', handler)` delivers `{storage, hostname, timezone, ntp, synchronized, lastSync}`. While someone listens, the page checks every 30 seconds and right after its own setters succeed, and only reports real changes.
 
 ## `acde:bluetooth` (capability `bluetooth`, Linux)

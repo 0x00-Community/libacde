@@ -85,7 +85,7 @@ impl Grants {
             crate::host::capabilities::office::adopt(office);
             add(scope, natives, "office", crate::host::capabilities::office::OFFICE);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if let Some(access) = self.system {
             let values = crate::host::capabilities::system::adopt(access);
             let system = add(scope, natives, "system", crate::host::capabilities::system::SYSTEM);
