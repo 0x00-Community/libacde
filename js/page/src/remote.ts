@@ -476,6 +476,7 @@ export class RemoteBridge {
         ...Rpc.calls(() => rpc, 'ime', 'state', 'inputMethod', 'list', 'remove', 'clear', 'setLearning', 'setLayout', 'setVoiceKey'),
         ...Rpc.calls(() => rpc, 'ime', 'setInputMethod', 'setMode', 'setRerank'),
         ...Rpc.calls(() => rpc, 'ime', 'export', 'importRime', 'hotwords', 'setHotwords'),
+        ...Rpc.calls(() => rpc, 'ime', 'options', 'setOption'),
         on: windows.notices.for('ime', ['changed']),
       }),
     }

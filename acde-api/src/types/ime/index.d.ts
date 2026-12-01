@@ -85,6 +85,58 @@ export interface ImeExport {
   readonly hotwords: unknown[]
 }
 
+export interface ImeOptionBase {
+  readonly key: string
+  readonly label: string
+  readonly sub?: string
+  readonly note?: string
+  readonly disabled?: boolean
+  readonly group?: string
+}
+
+export interface ImeChoiceOption extends ImeOptionBase {
+  readonly kind: 'choice'
+  readonly value: string
+  readonly choices: readonly { readonly value: string; readonly label: string; readonly sub?: string }[]
+}
+
+export interface ImeSwitchOption extends ImeOptionBase {
+  readonly kind: 'switch'
+  readonly value: boolean
+}
+
+export interface ImeKeyOption extends ImeOptionBase {
+  readonly kind: 'key'
+  readonly value: string | null
+}
+
+export interface ImeNumberOption extends ImeOptionBase {
+  readonly kind: 'number'
+  readonly value: number
+  readonly min?: number
+  readonly max?: number
+  readonly step?: number
+  readonly unit?: string
+}
+
+export interface ImeComponentOption extends ImeOptionBase {
+  readonly kind: 'component'
+  readonly package: string
+  readonly installed: boolean
+  readonly inRepo: boolean
+  readonly sizeMb?: number
+}
+
+export type ImeOption = ImeChoiceOption | ImeSwitchOption | ImeKeyOption | ImeNumberOption | ImeComponentOption
+
+export type ImeOptionValue = string | boolean | number | null
+
+export interface ImeOptions {
+  readonly inputMethod: ImeChoice | 'custom'
+  readonly label: string
+  readonly options: readonly ImeOption[]
+}
+
 export interface ImeChangedEvent {
   readonly type: 'imechanged'
   readonly counts: ImeCounts
@@ -94,6 +146,7 @@ export interface ImeChangedEvent {
   readonly voiceKey: string | null
   readonly rerank: ImeRerank
   readonly tier: ImeTier
+  readonly options?: true
 }
 
 export interface AcdeIme {
@@ -112,5 +165,7 @@ export interface AcdeIme {
   importRime(options?: { readonly dir?: string }): Promise<{ words: number; skipped: number }>
   hotwords(): Promise<{ hotwords: ImeHotword[] }>
   setHotwords(list: readonly string[]): Promise<{ hotwords: ImeHotword[] }>
+  options(): Promise<ImeOptions>
+  setOption(key: string, value: ImeOptionValue): Promise<ImeOptions>
   on(type: 'changed', handler: (event: ImeChangedEvent) => void): () => boolean
 }
