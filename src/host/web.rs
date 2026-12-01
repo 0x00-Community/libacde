@@ -258,6 +258,14 @@ pub(crate) fn lend_file(owner: &str, file: crate::runtime::LentFile) -> Result<S
     with_workspace(|workspace| workspace.lend_file(owner, file))
 }
 
+pub(crate) fn lent_file(owner: &str, name: &str) -> Option<crate::runtime::LentFile> {
+    WEBS.with(|w| w.borrow().system.workspace.as_ref().and_then(|workspace| workspace.lent_file_of(owner, name)))
+}
+
+pub(crate) fn place_dir(name: &str) -> Option<String> {
+    WEBS.with(|w| w.borrow_mut().system.workspace.get_or_insert_with(crate::runtime::Workspace::new).place_dir(name))
+}
+
 fn lend_listed(owner: &str, paths: Option<serde_json::Value>) -> Result<Value, Error> {
     let paths: Vec<String> = paths.and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
     let lent: Result<Vec<_>, _> = paths.iter().map(|path| with_workspace(|workspace| workspace.lend_path(owner, path, true))).collect();

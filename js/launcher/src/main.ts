@@ -120,8 +120,10 @@ class Launcher {
       label: session.label,
       title: () => this.#title,
       language: () => SessionLanguage.of(process.env, sys().languages()).language,
-      openFiles: (title: string, multiple: boolean, filters: readonly FileFilter[]) => this.#lending.openFiles(title, multiple, filters),
-      saveFile: (title: string, name: string, filters: readonly FileFilter[]) => this.#lending.saveFile(title, name, filters),
+      openFiles: (title: string, multiple: boolean, filters: readonly FileFilter[], startIn: string) =>
+        this.#lending.openFiles(title, multiple, filters, startIn),
+      saveFile: (title: string, name: string, filters: readonly FileFilter[], startIn: string) => this.#lending.saveFile(title, name, filters, startIn),
+      permit: (title: string, message: string, name: string, buttons: readonly string[]) => this.#lending.permit(title, message, name, buttons),
       choose: (kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string) => {
         try {
           mayChoose(this.session.found?.app)

@@ -107,7 +107,17 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
   `WindowSelf`) 把它换成 `handle` 再交给页面, `entry` 不进页面. 来源可写 (`mode` 有属主写位; Windows 只读属性) 时句柄可写. `FileAccess.view` 是 `handle` 的
   应用 (第三方应用, 和只有 `fs: true` 的系统应用) 只拿 `{kind, handle, file?}`; 点名了公共位置的系统应用和没有 `fs` 的系统应用拿 `url` 加 `handle`;
   按路径的 `{root, path, file}` 加 `handle` 只给桌面页面.
-- 选择器: `showOpenFilePicker` 的文件一律只读; `showSaveFilePicker` 可写; `showDirectoryPicker` 照 `mode`.
+- 选择器: `showOpenFilePicker` 的文件先是只读句柄 (`queryPermission({mode: 'readwrite'})` 是 `prompt`), 要写时页面在用户手势里调
+  `requestPermission({mode: 'readwrite'})` 问用户 (见下「打开的文件要写」); `showSaveFilePicker` 可写; `showDirectoryPicker` 照 `mode`.
+- 打开的文件要写 (照 File System Access 与 Chromium): 只有文件句柄、只有 `prompt` 时才问; 没有暂时激活 (`activation.ts`, 5 s) 抛 `SecurityError`
+  (`User activation is required to request permissions.`, 同 Chromium); 问的是 `env.files.permit` → 页面调用 `permit {name, file}` → 启动器
+  `PageCalls` 拼问句、说明和两个按钮 (`HostStrings.writeFile` / `writeFileDetail` / `allow` / `deny`, 带应用名和文件名) → `Lending.permit` → `sys.permitWrite(应用编号, 名字, 问句, 说明, 按钮)`
+  (src/host `picker.rs`). 原生一侧: 借出的文件已经可写回 true; 打开时没能以读写打开 (只读文件、只读卷) 回 false, 不问; 否则在 `acde-picker` 线程上调
+  `Platform::message_box` (`question`, 问句作 `message`, 说明作 `detail`, 按钮 [允许, 不允许], 默认和取消都是「不允许」; 默认实现回 `None`), 回第 0 个按钮才 `LentFile::grant`, 之后同一个借出条目 (所有克隆共用 `Held`) 可写, 页面句柄变成 `readwrite`,
+  `requestPermission` 回 `granted`; 拒绝、关掉、没有对话框都回 `denied` (下次再按仍会再问, 不记). 授权只到这次运行结束, 不写 `permissions.json`:
+  它是对一个文件的一次授权, 和清单能力的批准不同. 宿主的消息框和别的 `sys.messageBox` 一样: dev 通道的 `choose {button: 0}` (允许) / `{button: 1}` (不允许) 事先给答复, 没有消息框回 `None` = 拒绝. 选这种做法的原因: 打开面板里选一个文件只表示要读它
+  (同浏览器), 写回原文件会覆盖用户的数据, 所以另问一次, 而且只在用户手势里问; 不给 `showOpenFilePicker` 加非标准的 `mode`.
+  会话里 (有管家) `Lending.permit` 直接回 false: 管家给的打开描述符只读、没有路径, 要管家另加 `fs.permit` (重新以读写打开并交来, 外加所在文件夹的描述符, 才能原子替换), 还没有.
 - 句柄怎么登记: 选中的、拖进来的、交来的文件和文件夹都是借出的条目 (键 `lent-file:<name>` / `lent:<name>`), 读写一律经 `natives.picker` 到这个 web 的
   `PickedFolders`, 不出这个文件夹、不跟随链接; 页面不再有按路径的文件句柄 (`picker.adopt`、`picker.allowFile` 已删; `PickedFolders::add` 只留给 Rust 内部的私有文件夹 `opfs`). acde-dom 经 `WebInternals.handles` (`of` / `picked` /
   `transfer`) 造句柄、认句柄、往 `DataTransfer` 里放; 页面自己 `new FileSystemFileHandle(...)` 造不出能读的句柄 (`PageCalls` 只认登记过的路径).
@@ -251,14 +261,30 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
   → 一个 `Lent` + 可写描述符; 应答交 `sys.adoptLent`. 管家打开要保存的文件用读写加创建、不截断 (`O_RDWR | O_CREAT`, 不带 `O_TRUNC`), 原文件在页面提交写入前不变.
   用户选了一个原本不存在的文件名又放弃保存时, 管家已经建出的空文件留着 (和浏览器一样; libacde 拿着描述符也删不了它). 打开和保存都不记住.
 - 宿主上 (没有管家的单应用会话, 和本地会话: 启动器与会话同一进程, `Lending` 的 `local`) 调 `sys.pickFiles(应用编号, title, multiple, filters)` / `sys.pickSave(应用编号, title, name, filters)` (src/host `picker.rs`):
-  在 `acde-picker` 线程上调宿主的 `Platform::open_files` / `save_file`, 拿到的路径当场打开 (`LentFile::open`: 打开只读; 保存读写加创建、不截断), 路径不经 JS.
+  在 `acde-picker` 线程上调宿主的 `Platform::open_files` / `save_file`, 拿到的路径当场打开 (`LentFile::open_asking`: 打开先试读写 (不创建), 不行就只读,
+  两种都先当只读借出, 读写打开的才能经 `requestPermission` 变可写; `LentFile::open`: 保存读写加创建、不截断), 路径不经 JS. 同时打开文件所在的文件夹
+  (`Place`: 文件夹的目录句柄、文件名、文件夹路径), 供原子替换和 `startIn` 用; 文件夹打不开时没有 `Place`, 写入退回原地写.
+- `startIn` (三个选择器的标准选项; `showSaveFilePicker` / `showOpenFilePicker` 现在生效): acde-dom 校验 (句柄或六个公共位置名, 否则 `TypeError`, 文字同 Chromium),
+  把句柄的内部键 (`lent-file:<name>`) 或位置名作 `startIn` 交给页面调用 `open` / `save`, 启动器原样交 `sys.pickFiles` / `sys.pickSave` 的第 5 个参数.
+  原生一侧在页面线程上换成文件夹路径 (`picker.rs` `start_folder`: 借出文件取 `Place` 的文件夹, 位置名取 `Workspace::place_dir`; 不是存在的文件夹就不给),
+  放进 `OpenRequest` / `SaveRequest` 的 `start_in`. 路径只交给原生面板, 不进 JS. macOS 面板 `setDirectoryURL` (hostwin `chooser.rs` `start_in`, 记一行
+  info `the panel starts in …`); Linux portal 的 `current_folder` (以 NUL 结尾的字节); `choose` 的预设答复记 `(starts in …)`. 借出文件夹里的句柄
+  (`lent:<name>/…`) 还没有路径可取 (`LentRoot` 不记路径), 当没给; 会话里 (管家的 `fs.pick`) 也还不传. C 接口 (`ffi.rs`) 的请求不带它.
 - 两种都回 `{name, label, writable}` (打开是它的数组), 名字由管家给或 libacde 取 (`file`、`file-2`…), 登记在进程内 (`fs/mod.rs` 的 `Shared.files`,
   按应用编号; 撤销 `unlend {name}` 同时查文件和文件夹). 页面的文件 handle 内部键是 `lent-file:<name>`, 读写都经 `natives.picker` 到 `PickedFolders`,
   它按名字在这个应用的借出文件里找 (`Workspace::lent_file`), 别的应用的找不到 (403 `EACCES`); `writable` 为假时写入 403.
-- 借出的文件 (`fs/access/lent.rs` `LentFile`) 按位置读写 (`pread` / `pwrite`, Windows `seek_read` / `seek_write`), 不动共享的文件偏移; 整写是从 0 写入、
-  截到新长度、`sync_data`. `createWritable` 的分块写先写进系统临时目录里的草稿 (`.acde-lent-<uuid>.acde-part`, `keepExistingData` 时先拷入现有内容),
-  提交时拷回描述符、截到草稿长度、`sync_data` 后删草稿, 放弃只删草稿. 提交回写是原地写, 不是原子替换: 写到一半进程崩了文件会损坏, 这是用描述符的代价;
-  因为还是同一个文件, 属主、权限、ACL 都保留.
+- 借出的文件 (`fs/access/lent.rs` `LentFile`) 按位置读写 (`pread` / `pwrite`, Windows `seek_read` / `seek_write`), 不动共享的文件偏移. 描述符放在
+  `Held` 里 (各克隆共用), 替换后换成新文件的描述符, 所以同一个句柄接着读到的是自己刚存的内容.
+- 有 `Place` 时写入是原子替换 (整写 `write` 和 `createWritable` 的分块写一样): 先确认文件夹里这个名字仍是借出的那个文件 (`still_there`: 按名字打开、比 dev + inode;
+  名字不在了 404 `ENOENT` (页面 `NotFoundError`, 文字说移走或删了, 什么也没写), 换成了别的文件 409 `ECONFLICT` (页面 `NotReadableError`, 别的程序替换过,
+  不覆盖它)); 在同一文件夹建草稿 `.<名字>.<uuid>.acde-part` (`O_EXCL`、不跟随链接; 先清掉这个文件夹里 20 分钟以上的旧草稿, 同目录句柄的写入), `keepExistingData` 时拷入现有内容;
+  提交时把原文件的权限和属主 (`save::keep`) 和扩展属性 (macOS / Linux `flistxattr` + `fgetxattr` → `fsetxattr`, 尽力而为) 抄到草稿上、`sync_all`,
+  再查一次 `still_there`, `rename` 到原名、`fsync` 文件夹, 再以原来的读写方式按名字重开. 中途崩溃原文件不动, 留下的草稿下一次写这个文件夹时 (20 分钟后) 清掉;
+  失败时删草稿. 改名与检查之间有一小段竞争 (检查后别的程序再改名), 和目录句柄的 `place` 一样. ACL、创建时间不保留 (Finder 标签是扩展属性, 保留):
+  新文件是新的 inode, 原文件的其他硬链接仍指向旧内容.
+- 没有 `Place` (管家交来的描述符) 或文件夹不让新建 (`EACCES` / `EPERM` / `EROFS`) 时退回原地写: 整写是从 0 写入、截到新长度、`sync_data`; 分块写先写进
+  系统临时目录里的草稿 (`.acde-lent-<uuid>.acde-part`), 提交时拷回描述符、截到草稿长度、`sync_data` 后删草稿, 放弃只删草稿. 原地写不是原子的 (写到一半进程崩了
+  文件会损坏), 属主、权限、ACL 都保留; 有 `Place` 时原地写前也先查 `still_there`. 会话里要原子替换, 管家要交来文件所在文件夹的描述符 (或者管家自己做替换), 还没有.
 - 选择面板 (宿主窗口里由 acdev 的 `Platform` 实现; 会话里由管家起): acdev runtime 的 `chooser.rs`: 先取 `choose` 的答复; Linux 有窗口时
   是 portal (runtime `open_files` / `save_file`, 和 napi 同一段); 别的交给 hostwin 主线程: macOS 是挂在宿主窗口上的 `NSOpenPanel` /
   `NSSavePanel` sheet; Windows 是 `platform/win32/dialog.rs` 的 `IFileOpenDialog` / `IFileSaveDialog`, 以宿主窗口为 owner (`multiple` 是

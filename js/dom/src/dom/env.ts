@@ -77,8 +77,10 @@ export interface FileChooser {
     readonly directory: boolean
     readonly filters: readonly FileFilter[]
     readonly title?: string
+    readonly startIn?: string
   }): Promise<PickedFile[] | null>
-  save(options: { readonly name: string; readonly filters: readonly FileFilter[]; readonly title?: string }): Promise<PickedFile | null>
+  save(options: { readonly name: string; readonly filters: readonly FileFilter[]; readonly title?: string; readonly startIn?: string }): Promise<PickedFile | null>
+  permit?(file: PickedFile): Promise<boolean>
   read(file: PickedFile): Promise<{ bytes: Uint8Array; lastModified: number } | null>
   write(file: PickedFile, bytes: Uint8Array): Promise<void>
   directory(options: { readonly mode: 'read' | 'readwrite' }): Promise<PickedFile | null>

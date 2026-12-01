@@ -6,8 +6,9 @@ export interface PageCallsHost {
   readonly label: string
   readonly title: () => string
   readonly language: () => string | undefined
-  openFiles(title: string, multiple: boolean, filters: readonly FileFilter[]): Promise<readonly LentFile[] | null>
-  saveFile(title: string, name: string, filters: readonly FileFilter[]): Promise<LentFile | null>
+  openFiles(title: string, multiple: boolean, filters: readonly FileFilter[], startIn: string): Promise<readonly LentFile[] | null>
+  saveFile(title: string, name: string, filters: readonly FileFilter[], startIn: string): Promise<LentFile | null>
+  permit(title: string, message: string, name: string, buttons: readonly string[]): Promise<boolean>
   folder(title: string, writable: boolean): Promise<{ readonly name: string; readonly label: string } | null>
   choose(kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string): Promise<{ readonly paths: readonly string[] } | null>
   unlend(name: string): Promise<void>
@@ -16,7 +17,7 @@ export interface PageCallsHost {
 }
 
 export class PageCalls {
-  static readonly METHODS: ReadonlySet<string> = new Set(['open', 'save', 'folder', 'choose', 'unlend', 'dropped', 'notify'])
+  static readonly METHODS: ReadonlySet<string> = new Set(['open', 'save', 'permit', 'folder', 'choose', 'unlend', 'dropped', 'notify'])
   readonly #host: PageCallsHost
 
   constructor(host: PageCallsHost) {
@@ -30,10 +31,17 @@ export class PageCalls {
     if (method === 'dropped') return this.#host.dropped(PageCalls.#text(options['uris'], 256 * 1024))
     if (method === 'folder') return this.#host.folder(PageCalls.#text(options['title'], 300), options['writable'] === true)
     const strings = HostStrings.of(this.#host.language())
+    if (method === 'permit') {
+      const file = PageCalls.#text(options['file'], 255)
+      const fill = (text: string) => text.replaceAll('{file}', file).replaceAll('{app}', this.#host.label)
+      const buttons = [strings.allow, strings.deny]
+      return this.#host.permit(fill(strings.writeFile), fill(strings.writeFileDetail), PageCalls.#text(options['name'], 200), buttons)
+    }
     const filters = PageCalls.#filters(options['filters'])
     if (method === 'choose') return this.#choose(options, filters, strings)
-    if (method === 'open') return this.#host.openFiles(`${this.#host.title()}: ${strings.open}`, options['multiple'] === true, filters)
-    return this.#host.saveFile(`${this.#host.title()}: ${strings.save}`, PageCalls.#text(options['name'], 255), filters)
+    const startIn = PageCalls.#text(options['startIn'], 300)
+    if (method === 'open') return this.#host.openFiles(`${this.#host.title()}: ${strings.open}`, options['multiple'] === true, filters, startIn)
+    return this.#host.saveFile(`${this.#host.title()}: ${strings.save}`, PageCalls.#text(options['name'], 255), filters, startIn)
   }
 
   #choose(options: Record<string, unknown>, filters: FileFilter[], strings: ReturnType<typeof HostStrings.of>): Promise<unknown> {

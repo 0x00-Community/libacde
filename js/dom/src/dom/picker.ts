@@ -2,6 +2,7 @@ import { Blob, blobInMemory, blobOrigin, File, RangedSource } from '../core/blob
 import { bytesOf } from '../core/encoding'
 import { DOMException } from '../core/exception'
 import { getters, host as native, tag } from '../core/host'
+import { transientActivation } from './activation'
 import { env, type FileFilter, type PickedEntry, type PickedFile, type RangedFiles } from './env'
 
 export function acceptFilters(accept: string): FileFilter[] {
@@ -122,7 +123,13 @@ export class FileSystemHandle {
     return permissionMode(descriptor, 'queryPermission') === 'readwrite' && this[MODE] === 'read' ? 'prompt' : 'granted'
   }
   async requestPermission(descriptor?: unknown): Promise<string> {
-    return permissionMode(descriptor, 'requestPermission') === 'readwrite' && this[MODE] === 'read' ? 'denied' : 'granted'
+    if (permissionMode(descriptor, 'requestPermission') === 'read' || this[MODE] === 'readwrite') return 'granted'
+    const files = env.files
+    if (this[KIND] !== 'file' || !files?.permit) return 'denied'
+    if (!transientActivation()) throw new DOMException('User activation is required to request permissions.', 'SecurityError')
+    if (!(await files.permit(this[PICKED]).catch(() => false))) return 'denied'
+    this[MODE] = 'readwrite'
+    return 'granted'
   }
 }
 tag(FileSystemHandle)
@@ -382,19 +389,36 @@ async function* chunksOf(data: unknown): AsyncGenerator<Uint8Array, void, undefi
   }
 }
 
-export async function showOpenFilePicker(options?: { multiple?: boolean; types?: unknown; excludeAcceptAllOption?: boolean }): Promise<FileSystemFileHandle[]> {
-  const picked = env.files ? await env.files.open({ multiple: !!options?.multiple, directory: false, filters: typeFilters(options?.types) }) : null
+const WELL_KNOWN = new Set(['desktop', 'documents', 'downloads', 'music', 'pictures', 'videos'])
+
+function startIn(start: unknown, method: string, options: string): string | undefined {
+  if (start === undefined) return undefined
+  if (start instanceof FileSystemHandle) return start[PICKED].path
+  if (WELL_KNOWN.has(String(start))) return String(start)
+  const what = `The provided value '${String(start)}' is not a valid enum value of type WellKnownDirectory.`
+  throw new TypeError(`Failed to execute '${method}' on 'Window': Failed to read the 'startIn' property from '${options}': ${what}`)
+}
+
+export async function showOpenFilePicker(options?: {
+  multiple?: boolean
+  types?: unknown
+  excludeAcceptAllOption?: boolean
+  startIn?: unknown
+}): Promise<FileSystemFileHandle[]> {
+  const start = startIn(options?.startIn, 'showOpenFilePicker', 'OpenFilePickerOptions')
+  const asked = { multiple: !!options?.multiple, directory: false, filters: typeFilters(options?.types), ...(start && { startIn: start }) }
+  const picked = env.files ? await env.files.open(asked) : null
   if (!picked || picked.length === 0) throw aborted()
   return picked.map((file) => new FileSystemFileHandle(file, file.writable === false ? 'read' : 'readwrite'))
 }
 
-export async function showSaveFilePicker(options?: { suggestedName?: string; types?: unknown }): Promise<FileSystemFileHandle> {
-  const picked = env.files ? await env.files.save({ name: String(options?.suggestedName ?? ''), filters: typeFilters(options?.types) }) : null
+export async function showSaveFilePicker(options?: { suggestedName?: string; types?: unknown; startIn?: unknown }): Promise<FileSystemFileHandle> {
+  const start = startIn(options?.startIn, 'showSaveFilePicker', 'SaveFilePickerOptions')
+  const asked = { name: String(options?.suggestedName ?? ''), filters: typeFilters(options?.types), ...(start && { startIn: start }) }
+  const picked = env.files ? await env.files.save(asked) : null
   if (!picked) throw aborted()
   return new FileSystemFileHandle(picked)
 }
-
-const WELL_KNOWN = new Set(['desktop', 'documents', 'downloads', 'music', 'pictures', 'videos'])
 
 export async function showDirectoryPicker(options?: { id?: unknown; mode?: unknown; startIn?: unknown }): Promise<FileSystemDirectoryHandle> {
   const method = "Failed to execute 'showDirectoryPicker' on 'Window'"
