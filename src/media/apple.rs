@@ -83,20 +83,36 @@ pub(crate) enum Turn {
     ThreeQuarters,
 }
 
-struct Tracks {
-    reader: Option<Retained<AVAssetReader>>,
+struct Reading {
+    reader: Retained<AVAssetReader>,
+    output: Retained<AVAssetReaderTrackOutput>,
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        unsafe { self.reader.cancelReading() };
+    }
+}
+
+struct Lane {
+    track: Retained<AVAssetTrack>,
+    settings: Retained<NSDictionary<NSString, AnyObject>>,
+    reading: Mutex<Option<Reading>>,
+}
+
+impl Lane {
+    fn new(track: Option<Retained<AVAssetTrack>>, settings: Retained<NSDictionary<NSString, AnyObject>>) -> Option<Lane> {
+        track.map(|track| Lane { track, settings, reading: Mutex::new(None) })
+    }
 }
 
 pub(crate) struct Apple {
+    video: Option<Lane>,
+    audio: Option<Lane>,
     asset: Retained<AVURLAsset>,
     _loader: Retained<Loader>,
     _queue: DispatchRetained<DispatchQueue>,
-    video_track: Option<Retained<AVAssetTrack>>,
-    audio_track: Option<Retained<AVAssetTrack>>,
     turn: Turn,
-    tracks: Mutex<Tracks>,
-    video: Mutex<Option<Retained<AVAssetReaderTrackOutput>>>,
-    audio: Mutex<Option<Retained<AVAssetReaderTrackOutput>>>,
 }
 
 unsafe impl Send for Apple {}
@@ -185,52 +201,58 @@ pub(crate) fn open(source: Source) -> Result<(Box<dyn Backend>, Info), String> {
     let duration = seconds(unsafe { asset.duration() });
     let info =
         Info { duration: if duration.is_finite() { duration } else { f64::NAN }, width, height, audio: audio_track.is_some(), video: video_track.is_some() };
+    let pcm = settings(&[
+        ("AVFormatIDKey", number(LINEAR_PCM)),
+        ("AVSampleRateKey", number(RATE)),
+        ("AVNumberOfChannelsKey", number(2)),
+        ("AVLinearPCMBitDepthKey", number(32)),
+        ("AVLinearPCMIsFloatKey", number(1)),
+        ("AVLinearPCMIsNonInterleaved", number(0)),
+        ("AVLinearPCMIsBigEndianKey", number(0)),
+    ]);
     let backend = Apple {
+        video: Lane::new(video_track, settings(&[("PixelFormatType", number(BGRA))])),
+        audio: Lane::new(audio_track, pcm),
         asset,
         _loader: loader,
         _queue: queue,
-        video_track,
-        audio_track,
         turn,
-        tracks: Mutex::new(Tracks { reader: None }),
-        video: Mutex::new(None),
-        audio: Mutex::new(None),
     };
     backend.restart(0.0)?;
     Ok((Box::new(backend), info))
 }
 
 impl Apple {
-    fn output(
-        reader: &AVAssetReader,
-        track: &AVAssetTrack,
-        settings: &NSDictionary<NSString, AnyObject>,
-    ) -> Result<Retained<AVAssetReaderTrackOutput>, String> {
-        let output = unsafe { AVAssetReaderTrackOutput::assetReaderTrackOutputWithTrack_outputSettings(track, Some(settings)) };
+    fn lanes(&self) -> impl Iterator<Item = &Lane> {
+        [&self.video, &self.audio].into_iter().flatten()
+    }
+
+    fn start(&self, lane: &Lane, from: f64) -> Result<Reading, String> {
+        let reader = unsafe { AVAssetReader::assetReaderWithAsset_error(&self.asset) }.map_err(|e| e.localizedDescription().to_string())?;
+        let output = unsafe { AVAssetReaderTrackOutput::assetReaderTrackOutputWithTrack_outputSettings(&lane.track, Some(&lane.settings)) };
         unsafe { output.setAlwaysCopiesSampleData(false) };
         if !unsafe { reader.canAddOutput(&output) } {
             return Err("AVFoundation cannot decode this track".into());
         }
         unsafe { reader.addOutput(&output) };
-        Ok(output)
+        let start = unsafe { CMTime::with_seconds(from.max(0.0), 90_000) };
+        unsafe { reader.setTimeRange(CMTimeRange::new(start, kCMTimePositiveInfinity)) };
+        if !unsafe { reader.startReading() } {
+            let why = unsafe { reader.error() }.map_or_else(|| "unknown".to_string(), |e| e.localizedDescription().to_string());
+            return Err(format!("AVFoundation cannot start decoding: {why}"));
+        }
+        Ok(Reading { reader, output })
     }
 
-    fn failure(&self) -> String {
-        let tracks = lock(&self.tracks);
-        let error = tracks.reader.as_ref().and_then(|r| unsafe { r.error() });
-        error.map_or_else(|| "decoding stopped".to_string(), |e| e.localizedDescription().to_string())
-    }
-
-    fn reader_failed(&self) -> bool {
-        lock(&self.tracks).reader.as_ref().is_some_and(|r| unsafe { r.status() } == AVAssetReaderStatus::Failed)
-    }
-
-    fn sample(&self, output: &Mutex<Option<Retained<AVAssetReaderTrackOutput>>>) -> Pull<Retained<CMSampleBuffer>> {
-        let output = lock(output);
-        let Some(output) = output.as_ref() else { return Pull::End };
+    fn sample(lane: Option<&Lane>) -> Pull<Retained<CMSampleBuffer>> {
+        let Some(lane) = lane else { return Pull::End };
+        let reading = lock(&lane.reading);
+        let Some(Reading { reader, output }) = reading.as_ref() else { return Pull::End };
         match unsafe { output.copyNextSampleBuffer() } {
             Some(sample) => Pull::Item(sample),
-            None if self.reader_failed() => Pull::Failed(self.failure()),
+            None if unsafe { reader.status() } == AVAssetReaderStatus::Failed => {
+                Pull::Failed(unsafe { reader.error() }.map_or_else(|| "decoding stopped".to_string(), |e| e.localizedDescription().to_string()))
+            }
             None => Pull::End,
         }
     }
@@ -284,43 +306,17 @@ pub(crate) fn lpcm(sample: &CMSampleBuffer) -> Result<Vec<f32>, String> {
 
 impl Backend for Apple {
     fn restart(&self, from: f64) -> Result<(), String> {
-        let mut tracks = lock(&self.tracks);
-        let mut video = lock(&self.video);
-        let mut audio = lock(&self.audio);
-        if let Some(old) = tracks.reader.take() {
-            unsafe { old.cancelReading() };
+        self.stop();
+        for lane in self.lanes() {
+            let reading = self.start(lane, from)?;
+            *lock(&lane.reading) = Some(reading);
         }
-        *video = None;
-        *audio = None;
-        let reader = unsafe { AVAssetReader::assetReaderWithAsset_error(&self.asset) }.map_err(|e| e.localizedDescription().to_string())?;
-        if let Some(track) = &self.video_track {
-            *video = Some(Self::output(&reader, track, &settings(&[("PixelFormatType", number(BGRA))]))?);
-        }
-        if let Some(track) = &self.audio_track {
-            let pcm = settings(&[
-                ("AVFormatIDKey", number(LINEAR_PCM)),
-                ("AVSampleRateKey", number(RATE)),
-                ("AVNumberOfChannelsKey", number(2)),
-                ("AVLinearPCMBitDepthKey", number(32)),
-                ("AVLinearPCMIsFloatKey", number(1)),
-                ("AVLinearPCMIsNonInterleaved", number(0)),
-                ("AVLinearPCMIsBigEndianKey", number(0)),
-            ]);
-            *audio = Some(Self::output(&reader, track, &pcm)?);
-        }
-        let start = unsafe { CMTime::with_seconds(from.max(0.0), 90_000) };
-        unsafe { reader.setTimeRange(CMTimeRange::new(start, kCMTimePositiveInfinity)) };
-        if !unsafe { reader.startReading() } {
-            let why = unsafe { reader.error() }.map_or_else(|| "unknown".to_string(), |e| e.localizedDescription().to_string());
-            return Err(format!("AVFoundation cannot start decoding: {why}"));
-        }
-        tracks.reader = Some(reader);
         Ok(())
     }
 
     fn next_video(&self) -> Pull<Frame> {
         loop {
-            match self.sample(&self.video) {
+            match Self::sample(self.video.as_ref()) {
                 Pull::Item(sample) => match self.frame(&sample) {
                     Some(frame) => return Pull::Item(frame),
                     None => continue,
@@ -333,7 +329,7 @@ impl Backend for Apple {
     }
 
     fn next_audio(&self) -> Pull<Pcm> {
-        match self.sample(&self.audio) {
+        match Self::sample(self.audio.as_ref()) {
             Pull::Item(sample) => {
                 let time = seconds(unsafe { sample.presentation_time_stamp() });
                 match lpcm(&sample) {
@@ -349,8 +345,9 @@ impl Backend for Apple {
     }
 
     fn stop(&self) {
-        if let Some(reader) = lock(&self.tracks).reader.take() {
-            unsafe { reader.cancelReading() };
+        for lane in self.lanes() {
+            let mut reading = lock(&lane.reading);
+            *reading = None;
         }
     }
 }

@@ -207,8 +207,12 @@
   - macOS `apple.rs`: `AVURLAsset` 带 `AVURLAssetReferenceRestrictionsKey = ForbidAll` 开 (文件里引用别的文件或 URL 一律不跟), 不许走
     网络; 数据由 `AVAssetResourceLoader` 代理 (`AcdeMediaLoader`) 按字节范围从来源读 (`Source::fill_at`; 一次最多给 4 MiB,
     要到文件尾的请求也只给这么多, AVFoundation 再按剩下的范围要), `AVAssetReader` 解出
-    BGRA 帧 (拷出时换成 RGBA, 按轨道的 `preferredTransform` 转 90 / 180 / 270 度) 和 LPCM; 每个输出各自一把锁; seek 是取消旧的
+    BGRA 帧 (拷出时换成 RGBA, 按轨道的 `preferredTransform` 转 90 / 180 / 270 度) 和 LPCM; seek 是取消旧的
     reader 按时间范围新建. AVFoundation 只认 MP4 / QuickTime: WebM 在 macOS 上打不开 (Safari 自己解析 WebM, 这里没有).
+    - 每个轨一个 `AVAssetReader`, 只挂这个轨的输出, 两者放在这个轨的一把锁里, `copyNextSampleBuffer` 全程拿着这把锁.
+    - `cancelReading` 只在拿着这把锁时调 (停止、seek、reader 释放): 它当场拆掉 reader 里的 FigAssetReader 和它的信号量,
+      另一条线程这时若正等在 `copyNextSampleBuffer` 里, 就会用到已释放的内存.
+    - 两个轨不共用 reader, 停止时每个轨只等自己那一次读返回, 不牵扯另一个轨.
   - `<video>` (acde-dom `dom/media.ts` `HTMLVideoElement`, src/host `audio/mod.rs` `openVideo` / `present`, `audio/video.rs`): 和
     `<audio>` 共用 `HTMLMediaElement` 和混音器. `openVideo` 在线程 `acde-video` 里开 `Player`、等第一帧, 再把 `VideoSound` 交给这个 web 的
     混音器 (`Cmd::AddMedia`, 混音器的 `MediaSource`): 有声音时媒体时间跟着放出去的声音走 (解码跟不上就停在那里等), 没声音或声音轨先完了
