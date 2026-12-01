@@ -4,6 +4,7 @@ import { DOMException } from '../../core/exception'
 import { now } from '../../core/clock'
 import { host, queueTask, report, tag } from '../../core/host'
 import type { AudioNative } from '../../native'
+import { playableType } from '../../dom/media'
 import { VideoFrame } from '../../dom/videoframe'
 import { AudioData } from '../webcodecs/audio-data'
 import { AudioEncoder, encoderPriming } from '../webcodecs/audio-encoder'
@@ -14,6 +15,7 @@ import { canCapture, onVideoFrame } from '../canvas-capture'
 import { cameraReadable, MediaStream, MediaStreamTrack, readCaptureFrame, trackSource, watchStream, watchTrack } from '../stream'
 import { Mp4Muxer } from './mp4'
 import type { ColorSpace, Muxer, Sample, TrackInfo } from './track'
+import { WebmMuxer } from './webm'
 
 type RecordingState = 'inactive' | 'recording' | 'paused'
 
@@ -32,6 +34,9 @@ const H264_LEVELS: readonly [number, number][] = [
   [0x0a, 99], [0x0b, 396], [0x0c, 396], [0x0d, 396], [0x14, 396], [0x15, 792], [0x16, 1620], [0x1e, 1620], [0x1f, 3600], [0x20, 5120],
   [0x28, 8192], [0x29, 8192], [0x2a, 8704], [0x32, 22080], [0x33, 36864], [0x34, 36864],
 ]
+const VP9_LEVELS: readonly [number, number][] = [
+  [10, 36_864], [11, 73_728], [20, 122_880], [21, 245_760], [30, 552_960], [31, 983_040], [40, 2_228_224], [50, 8_912_896], [60, 35_651_584],
+]
 
 let audioNative: AudioNative | null = null
 
@@ -39,15 +44,42 @@ export function useRecorderAudio(native: AudioNative | undefined): void {
   audioNative = native ?? null
 }
 
+type Container = 'video/mp4' | 'audio/mp4' | 'video/webm' | 'audio/webm'
+type VideoCodec = 'avc1' | 'vp8' | 'vp9'
+type AudioCodec = 'mp4a.40.2' | 'opus'
+
 interface Parsed {
-  container: 'video/mp4' | 'audio/mp4'
+  container: Container
   codecs: string[]
+}
+
+const CONTAINERS: readonly Container[] = ['video/mp4', 'audio/mp4', 'video/webm', 'audio/webm']
+
+function isWebm(container: Container): boolean {
+  return container === 'video/webm' || container === 'audio/webm'
+}
+
+function isAudioOnly(container: Container): boolean {
+  return container === 'audio/mp4' || container === 'audio/webm'
+}
+
+function videoCodecOf(codec: string): VideoCodec | null {
+  if (/^avc1(\.[0-9a-fA-F]{6})?$/.test(codec)) return 'avc1'
+  if (codec === 'vp8') return 'vp8'
+  if (codec === 'vp9' || /^vp09(\.\d{2}){3}$/.test(codec)) return 'vp9'
+  return null
+}
+
+function audioCodecOf(codec: string): AudioCodec | null {
+  if (codec === 'mp4a.40.2' || codec === 'mp4a') return 'mp4a.40.2'
+  if (codec === 'opus') return 'opus'
+  return null
 }
 
 function parse(type: string): Parsed | null {
   const [essence = '', ...params] = type.split(';').map((s) => s.trim())
-  const container = essence.toLowerCase()
-  if (container !== 'video/mp4' && container !== 'audio/mp4') return null
+  const container = CONTAINERS.find((c) => c === essence.toLowerCase())
+  if (!container) return null
   let codecs: string[] = []
   for (const param of params) {
     const [key, value = ''] = param.split('=').map((s) => s.trim())
@@ -55,9 +87,10 @@ function parse(type: string): Parsed | null {
     codecs = value.replace(/^"|"$/g, '').split(',').map((c) => c.trim()).filter(Boolean)
   }
   for (const codec of codecs) {
-    const video = /^avc1(\.[0-9a-fA-F]{6})?$/.test(codec)
-    const audio = codec === 'mp4a.40.2' || codec === 'mp4a' || codec === 'opus'
-    if (!(video || audio) || (container === 'audio/mp4' && video)) return null
+    const video = videoCodecOf(codec)
+    const audio = audioCodecOf(codec)
+    if (!(video || audio) || (isAudioOnly(container) && video)) return null
+    if (isWebm(container) ? video === 'avc1' || audio === 'mp4a.40.2' : video === 'vp8' || video === 'vp9') return null
   }
   return { container, codecs }
 }
@@ -70,18 +103,34 @@ function encodable(config: object): boolean {
   }
 }
 
-const VIDEO_PROBE = { kind: 'video-encoder', codec: 'avc1.42E01E', width: 640, height: 480 }
-const audioProbe = (codec: string) => ({ kind: 'audio-encoder', codec, sampleRate: AUDIO_RATE, numberOfChannels: AUDIO_CHANNELS })
+const PROBE_WIDTH = 640
+const PROBE_HEIGHT = 480
+const videoProbe = (codec: VideoCodec) => ({ kind: 'video-encoder', codec: encoderCodec(codec, PROBE_WIDTH, PROBE_HEIGHT), width: PROBE_WIDTH, height: PROBE_HEIGHT })
+const audioProbe = (codec: AudioCodec) => ({ kind: 'audio-encoder', codec, sampleRate: AUDIO_RATE, numberOfChannels: AUDIO_CHANNELS })
+
+function defaultVideo(container: Container): VideoCodec {
+  return isWebm(container) ? 'vp8' : 'avc1'
+}
+
+function defaultAudio(container: Container): AudioCodec {
+  return isWebm(container) ? 'opus' : 'mp4a.40.2'
+}
 
 function recordable(parsed: Parsed): boolean {
-  const video = parsed.codecs.some((c) => c.startsWith('avc1')) || (parsed.container === 'video/mp4' && parsed.codecs.length === 0)
-  if (video && !encodable(VIDEO_PROBE)) return false
-  for (const codec of parsed.codecs) {
-    if (codec === 'opus' && !encodable(audioProbe('opus'))) return false
-    if (codec.startsWith('mp4a') && !encodable(audioProbe('mp4a.40.2'))) return false
+  const videos = parsed.codecs.map(videoCodecOf).filter((c): c is VideoCodec => c !== null)
+  const audios = parsed.codecs.map(audioCodecOf).filter((c): c is AudioCodec => c !== null)
+  if (parsed.codecs.length === 0) {
+    return isAudioOnly(parsed.container) ? encodable(audioProbe(defaultAudio(parsed.container))) : encodable(videoProbe(defaultVideo(parsed.container)))
   }
-  if (parsed.codecs.length === 0 && parsed.container === 'audio/mp4') return encodable(audioProbe('mp4a.40.2'))
-  return true
+  return videos.every((c) => encodable(videoProbe(c))) && audios.every((c) => encodable(audioProbe(c)))
+}
+
+function chooseContainer(video: boolean, audio: boolean): Container {
+  const candidates: Container[] = video ? ['video/webm', 'video/mp4'] : ['audio/webm', 'audio/mp4']
+  const codecsIn = (container: Container) => [...(video ? [defaultVideo(container)] : []), ...(audio ? [defaultAudio(container)] : [])]
+  const recordableHere = candidates.filter((container) => recordable({ container, codecs: codecsIn(container) }))
+  const playsBack = (container: Container) => playableType(`${container};codecs=${codecsIn(container).join(',')}`, video)
+  return recordableHere.find(playsBack) ?? recordableHere[0] ?? candidates.at(-1)!
 }
 
 function levelFor(width: number, height: number): number {
@@ -89,6 +138,17 @@ function levelFor(width: number, height: number): number {
   const side = Math.max(Math.ceil(width / 16), Math.ceil(height / 16))
   for (const [level, max] of H264_LEVELS) if (macroblocks <= max && side <= Math.sqrt(max * 8)) return level
   return 0x34
+}
+
+function vp9LevelFor(width: number, height: number): number {
+  const area = width * height
+  return VP9_LEVELS.find(([, max]) => area <= max)?.[0] ?? VP9_LEVELS.at(-1)![0]
+}
+
+function encoderCodec(codec: VideoCodec, width: number, height: number): string {
+  if (codec === 'avc1') return `avc1.42E0${hex(levelFor(width, height))}`
+  if (codec === 'vp9') return `vp09.00.${String(vp9LevelFor(width, height)).padStart(2, '0')}.08`
+  return 'vp8'
 }
 
 function hex(n: number): string {
@@ -224,22 +284,24 @@ export class MediaRecorder extends EventTarget {
       throw new DOMException("Failed to execute 'start' on 'MediaRecorder': this video track cannot be recorded.", 'NotSupportedError')
     }
     if (audio && (!audioNative || !trackSource(audio))) throw new DOMException("Failed to execute 'start' on 'MediaRecorder': this audio track cannot be recorded.", 'NotSupportedError')
-    const parsed: Parsed = this.#mimeType ? parse(this.#mimeType)! : { container: video ? 'video/mp4' : 'audio/mp4', codecs: [] }
-    if (parsed.container === 'audio/mp4' && video) throw new DOMException("Failed to execute 'start' on 'MediaRecorder': an audio/mp4 recording cannot hold a video track.", 'NotSupportedError')
-    const audioCodec = parsed.codecs.includes('opus') ? 'opus' : 'mp4a.40.2'
-    const codecs = [...(video ? ['avc1'] : []), ...(audio ? [audioCodec] : [])]
-    if (!recordable({ container: parsed.container, codecs })) {
+    const parsed: Parsed = this.#mimeType ? parse(this.#mimeType)! : { container: chooseContainer(Boolean(video), Boolean(audio)), codecs: [] }
+    const container = parsed.container
+    if (isAudioOnly(container) && video) throw new DOMException(`Failed to execute 'start' on 'MediaRecorder': an ${container} recording cannot hold a video track.`, 'NotSupportedError')
+    const videoCodec = parsed.codecs.map(videoCodecOf).find((c) => c !== null) ?? defaultVideo(container)
+    const audioCodec = parsed.codecs.map(audioCodecOf).find((c) => c !== null) ?? defaultAudio(container)
+    const codecs = [...(video ? [videoCodec] : []), ...(audio ? [audioCodec] : [])]
+    if (!recordable({ container, codecs })) {
       throw new DOMException("Failed to execute 'start' on 'MediaRecorder': this system cannot encode these tracks.", 'NotSupportedError')
     }
-    const resolved = `${parsed.container};codecs=${codecs.join(',')}`
+    const resolved = `${container};codecs=${codecs.join(',')}`
     this.#timeslice = timeslice === undefined ? 0 : Math.max(MIN_TIMESLICE_MS, Math.trunc(Number(timeslice)) || 0)
     this.#state = 'recording'
     const session = ++this.#session
-    this.#reset(new Mp4Muxer())
+    this.#reset(isWebm(container) ? new WebmMuxer() : new Mp4Muxer())
     this.#startTime = now()
     this.#sliceStart = this.#startTime
-    if (video) this.#startVideo(video, session)
-    if (audio) this.#startAudio(audio, audioCodec === 'opus' ? 'opus' : 'mp4a.40.2', session)
+    if (video) this.#startVideo(video, videoCodec, session)
+    if (audio) this.#startAudio(audio, audioCodec, session)
     this.#resolved = resolved
     queueTask(() => {
       if (this.#session !== session) return
@@ -319,18 +381,19 @@ export class MediaRecorder extends EventTarget {
     return at - this.#startTime - this.#pausedTotal
   }
 
-  #startVideo(track: MediaStreamTrack, session: number): void {
+  #startVideo(track: MediaStreamTrack, codec: VideoCodec, session: number): void {
     this.#video = new TrackWriter()
     const writer = this.#video
     const encoder = new VideoEncoder({
       output: (chunk, metadata) => {
         if (this.#session !== session) return
         const config = (metadata as { decoderConfig?: { description?: ArrayBuffer; codedWidth: number; codedHeight: number; colorSpace?: ColorSpace } }).decoderConfig
-        if (config?.description && !writer.info) {
-          const description = new Uint8Array(config.description)
-          writer.info = { kind: 'video', codec: 'avc1', width: config.codedWidth, height: config.codedHeight, description, colorSpace: config.colorSpace ?? null }
+        if (config && (config.description || codec !== 'avc1') && !writer.info) {
+          const description = config.description ? new Uint8Array(config.description) : null
+          writer.info = { kind: 'video', codec, width: config.codedWidth, height: config.codedHeight, description, colorSpace: config.colorSpace ?? null }
         }
-        this.#add(writer, chunk, this.#muxer.timescale(writer.info!))
+        if (!writer.info) return
+        this.#add(writer, chunk, this.#muxer.timescale(writer.info))
       },
       error: (error) => this.#session === session && this.#fail(error),
     })
@@ -342,7 +405,8 @@ export class MediaRecorder extends EventTarget {
       if (!configured) {
         const width = frame.codedWidth + (frame.codedWidth % 2)
         const height = frame.codedHeight + (frame.codedHeight % 2)
-        encoder.configure({ codec: `avc1.42E0${hex(levelFor(width, height))}`, width, height, bitrate: this.#videoBitsPerSecond, framerate: 30, avc: { format: 'avc' } })
+        const bitrate = this.#videoBitsPerSecond
+        encoder.configure({ codec: encoderCodec(codec, width, height), width, height, bitrate, framerate: 30, ...(codec === 'avc1' && { avc: { format: 'avc' } }) })
         configured = true
       }
       if (encoder.encodeQueueSize > MAX_QUEUED_FRAMES) return
@@ -382,7 +446,7 @@ export class MediaRecorder extends EventTarget {
     this.#unsubscribe.push(() => host.clearTimer(timer))
   }
 
-  #startAudio(track: MediaStreamTrack, codec: 'mp4a.40.2' | 'opus', session: number): void {
+  #startAudio(track: MediaStreamTrack, codec: AudioCodec, session: number): void {
     const native = audioNative!
     this.#audio = new TrackWriter()
     const writer = this.#audio
@@ -400,7 +464,8 @@ export class MediaRecorder extends EventTarget {
             priming: codec === 'opus' ? 0 : (encoderPriming(encoder) ?? 0),
           }
         }
-        this.#add(writer, chunk, AUDIO_RATE)
+        if (!writer.info) return
+        this.#add(writer, chunk, this.#muxer.timescale(writer.info))
       },
       error: (error) => this.#session === session && this.#fail(error),
     })

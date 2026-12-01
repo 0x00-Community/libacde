@@ -403,6 +403,125 @@ test('MediaRecorder records a camera track from the frames the capture native ha
   w.close()
 })
 
+test('MediaRecorder records WebM like Chrome where the system encodes VP8, and says so in its type', async () => {
+  const capture = fakeCapture()
+  let seq = 0
+  ;(capture.native as Record<string, unknown>).frame = (_source: number, seen: number) => {
+    if (seq > 8) return null
+    seq++
+    return seq > seen ? { seq, width: 4, height: 2, data: new Uint8Array(32).fill(seq * 10) } : null
+  }
+  const audio = fakeAudio()
+  const encoded: string[] = []
+  const open = new Map<number, (e: Record<string, unknown>) => void>()
+  const codecs = {
+    supported: (config: Record<string, unknown>) => ['vp8', 'opus', 'mp4a.40.2'].includes(String(config.codec)) || String(config.codec).startsWith('avc1'),
+    open(_config: Record<string, unknown>, emit: (e: Record<string, unknown>) => void) {
+      open.set(open.size + 1, emit)
+      return open.size
+    },
+    encodeVideo(id: number, rgba: Uint8Array, width: number, height: number, timestamp: number) {
+      encoded.push(`${width}x${height} ${rgba[0]}`)
+      const first = encoded.length === 1 || encoded.length === 5
+      setTimeout(() => {
+        open.get(id)!({ type: 'taken' })
+        open.get(id)!({ type: 'chunk', timestamp, duration: null, key: first, data: new Uint8Array([1, 2, 3]), codedWidth: first ? width : null, codedHeight: first ? height : null,
+        })
+      }, 1)
+      return true
+    },
+    flush(id: number, flush: number) {
+      setTimeout(() => open.get(id)!({ type: 'flushed', id: flush }), 5)
+      return true
+    },
+    close() {},
+    decode: () => false,
+    encodeAudio: () => false,
+  }
+  const w = createWeb({ capture: capture.native as never, audio: audio.native as never, codecs: codecs as never })
+  assert.equal(await gum(w, '{ video: true }'), 'ok')
+  w.run(`
+    globalThis.log = []
+    globalThis.recorder = new MediaRecorder(stream)
+    recorder.ondataavailable = async (e) => log.push(['data', e.data.size, e.data.type, Array.from(new Uint8Array(await e.data.arrayBuffer()).subarray(0, 4))])
+    globalThis.types = ['video/webm', 'video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm;codecs=h264', 'audio/webm;codecs=opus', 'video/mp4;codecs=vp8', 'audio/webm;codecs=mp4a.40.2'].map((t) => MediaRecorder.isTypeSupported(t))
+    recorder.onstop = () => log.push(['stop'])
+    recorder.start(60)
+  `)
+  await w.wait(400)
+  w.run('recorder.stop()')
+  await w.wait(50)
+  assert.ok(encoded.length >= 3, `camera frames reached the encoder: ${encoded.join(', ')}`)
+  assert.ok(encoded.every((e) => e.startsWith('4x2 ')), encoded.join(', '))
+  assert.equal(new Set(encoded).size, encoded.length, 'each camera frame once')
+  const log = w.json<unknown[][]>('log')
+  assert.ok(log.some((l) => l[0] === 'stop'), JSON.stringify(log))
+  const data = log.filter((l) => l[0] === 'data' && (l[1] as number) > 0)
+  assert.ok(data.length >= 2 && data.every((d) => d[2] === 'video/webm;codecs=vp8'), JSON.stringify(log))
+  assert.deepEqual(data[0]![3], [0x1a, 0x45, 0xdf, 0xa3], 'the first slice opens the EBML document')
+  assert.ok(data.slice(1).every((d) => String(d[3]) === String([0x1f, 0x43, 0xb6, 0x75])), `later slices go on with clusters: ${JSON.stringify(data)}`)
+  assert.deepEqual(w.json('types'), [true, true, false, false, true, false, false], 'VP9 needs a VP9 encoder; no H.264 or AAC in WebM, no VP8 in MP4')
+  w.close()
+})
+
+const RECORDER_TYPES = [
+  'video/webm', 'video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=h264', 'video/x-matroska;codecs=avc1',
+  'audio/webm', 'audio/webm;codecs=opus', 'audio/webm;codecs=mp4a.40.2', 'video/mp4', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=vp9', 'audio/mp4', '',
+] as const
+
+async function recorderAnswers(encodes: string[], plays: string[]): Promise<{ types: Record<string, boolean>; video: string; audio: string }> {
+  const capture = fakeCapture()
+  ;(capture.native as Record<string, unknown>).frame = () => null
+  const codecs = {
+    supported: (config: Record<string, unknown>) => encodes.some((c) => String(config.codec).startsWith(c)),
+    open: () => 1,
+    encodeVideo: () => true,
+    encodeAudio: () => true,
+    flush: () => true,
+    close() {},
+    decode: () => false,
+  }
+  const audioNative = new Proxy(fakeAudio().native as Record<string, unknown>, { get: (target, name: string) => (name === 'videoTypes' ? plays : target[name]) })
+  const w = createWeb({ capture: capture.native as never, audio: audioNative as never, codecs: codecs as never })
+  const types = w.json<boolean[]>(`${JSON.stringify(RECORDER_TYPES)}.map((t) => MediaRecorder.isTypeSupported(t))`)
+  const started = async (constraints: string) => {
+    assert.equal(await gum(w, constraints), 'ok')
+    w.run('globalThis.recorder = new MediaRecorder(stream); globalThis.started = null; recorder.onstart = () => (started = recorder.mimeType); try { recorder.start() } catch (e) { started = e.name }')
+    await w.wait(20)
+    const type = w.json<string>('started')
+    w.run('recorder.state !== "inactive" && recorder.stop(); stream.getTracks().forEach((t) => t.stop())')
+    return type
+  }
+  const video = await started('{ video: true }')
+  const audio = await started('{ audio: true }')
+  w.close()
+  return { types: Object.fromEntries(RECORDER_TYPES.map((t, i) => [t, types[i]!])), video, audio }
+}
+
+const MAC_PLAYS = ['video/mp4', 'video/quicktime', 'video/x-m4v', 'audio/mp4', 'audio/x-m4a']
+const LINUX_PLAYS = [...MAC_PLAYS, 'video/webm', 'audio/webm', 'video/ogg', 'video/x-matroska']
+
+test('MediaRecorder answers isTypeSupported from what the system encodes; by default WebM first, as Chrome, where the runtime also plays it', async () => {
+  const mac = await recorderAnswers(['avc1', 'mp4a.40.2', 'opus'], MAC_PLAYS)
+  assert.deepEqual(mac.types, {
+    'video/webm': false, 'video/webm;codecs=vp8': false, 'video/webm;codecs=vp9': false, 'video/webm;codecs=vp8,opus': false, 'video/webm;codecs=h264': false, 'video/x-matroska;codecs=avc1': false,
+    'audio/webm': true, 'audio/webm;codecs=opus': true, 'audio/webm;codecs=mp4a.40.2': false, 'video/mp4': true, 'video/mp4;codecs=avc1,mp4a.40.2': true, 'video/mp4;codecs=vp9': false, 'audio/mp4': true, '': true,
+  }, 'VideoToolbox has no VP8/VP9 encoder: no video WebM; Opus from AudioToolbox fills audio WebM')
+  assert.deepEqual([mac.video, mac.audio], ['video/mp4;codecs=avc1', 'audio/mp4;codecs=mp4a.40.2'], 'macOS cannot play WebM back, so a recording made without a type stays MP4')
+  const opusOnly = await recorderAnswers(['avc1', 'opus'], MAC_PLAYS)
+  assert.equal(opusOnly.audio, 'audio/webm;codecs=opus', 'what the system can encode comes before what it can play')
+  const linux = await recorderAnswers(['vp8', 'vp09', 'opus'], LINUX_PLAYS)
+  assert.deepEqual(linux.types, {
+    'video/webm': true, 'video/webm;codecs=vp8': true, 'video/webm;codecs=vp9': true, 'video/webm;codecs=vp8,opus': true, 'video/webm;codecs=h264': false, 'video/x-matroska;codecs=avc1': false,
+    'audio/webm': true, 'audio/webm;codecs=opus': true, 'audio/webm;codecs=mp4a.40.2': false, 'video/mp4': false, 'video/mp4;codecs=avc1,mp4a.40.2': false, 'video/mp4;codecs=vp9': false, 'audio/mp4': false, '': true,
+  }, 'GStreamer without x264 or an AAC encoder: WebM only')
+  assert.deepEqual([linux.video, linux.audio], ['video/webm;codecs=vp8', 'audio/webm;codecs=opus'])
+  const allLinux = await recorderAnswers(['avc1', 'mp4a.40.2', 'vp8', 'vp09', 'opus'], LINUX_PLAYS)
+  assert.deepEqual([allLinux.video, allLinux.audio], ['video/webm;codecs=vp8', 'audio/mp4;codecs=mp4a.40.2'], 'with every plugin Linux video defaults to WebM, as Chrome; audio to what <audio> plays back')
+  const vp8Only = await recorderAnswers(['vp8', 'opus'], LINUX_PLAYS)
+  assert.deepEqual([vp8Only.types['video/webm;codecs=vp9'], vp8Only.types['video/webm']], [false, true])
+})
+
 test('a canvas stream plays in a <video>: its frames go to a native source while it plays', async () => {
   const { web: w, audio } = setup()
   w.run(`

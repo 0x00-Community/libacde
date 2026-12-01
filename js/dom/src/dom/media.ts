@@ -141,6 +141,14 @@ const playingMedia = new Map<number, HTMLMediaElement>()
 const closedMedia = new FinalizationRegistry<number>((id) => audioNative()?.closeMedia(id))
 const PLAYABLE = /^audio\/(wav|wave|x-wav|vnd\.wave|mpeg|mp3|x-mp3|mpeg3|ogg|vorbis|x-vorbis|flac|x-flac|aac|aacp|x-aac|mp4|m4a|x-m4a)$/i
 let nextMedia = 1 << 24
+
+export function playableType(type: string, video: boolean): boolean {
+  const [mime = '', ...params] = String(type).split(';').map((s) => s.trim())
+  if (video && audioNative()?.videoTypes.includes(mime.toLowerCase())) return true
+  if (!PLAYABLE.test(mime)) return false
+  const codecs = params.find((p) => /^codecs\s*=/i.test(p))
+  return !(codecs && /opus|webm|alac|ac-?3|ec-?3/i.test(codecs))
+}
 const PLAYS = Symbol('plays')
 const ENDED = Symbol('ended')
 const OPEN = Symbol('open')
@@ -576,12 +584,7 @@ export class HTMLMediaElement extends HTMLElement {
   }
 
   canPlayType(type: string): string {
-    if (!this[PLAYS]()) return ''
-    const [mime = '', ...params] = String(type).split(';').map((s) => s.trim())
-    if (!PLAYABLE.test(mime)) return ''
-    const codecs = params.find((p) => /^codecs\s*=/i.test(p))
-    if (codecs && /opus|webm|alac|ac-?3|ec-?3/i.test(codecs)) return ''
-    return 'maybe'
+    return this[PLAYS]() && playableType(type, false) ? 'maybe' : ''
   }
 
   addTextTrack(): never {
@@ -728,10 +731,7 @@ export class HTMLVideoElement extends HTMLMediaElement {
   }
 
   override canPlayType(type: string): string {
-    if (!this[PLAYS]()) return ''
-    const mime = String(type).split(';')[0]!.trim().toLowerCase()
-    if (audioNative()?.videoTypes.includes(mime)) return 'maybe'
-    return super.canPlayType(type)
+    return this[PLAYS]() && playableType(type, true) ? 'maybe' : ''
   }
 }
 for (const name of ['width', 'height']) long(HTMLVideoElement.prototype, name, 0)
