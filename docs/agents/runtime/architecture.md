@@ -129,6 +129,9 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   `acde:power` (能力 `power`, src/host `capabilities/hardware/power.rs` → runtime `power/`): UPower 的电池、power-profiles-daemon 的模式、
   按交流 / 电池 / 低电量分组的策略设置 (空闲动作、熄屏、合盖、电源键、亮度) 的读写, logind 挂起 / 休眠, 背光亮度, 充电上限 (没有 power-profiles-daemon 时 `state().profiles` 为空, `setProfile` reject `code: 'unsupported'`, 界面据此说明系统没有电源方案服务); 事件 `changed` /
   `prompt` / `critical` 由页面胶水 `Watched.typed` 按 `type` 分发. 系统总线连接挂在 `Power` 上.
+  背光 (`power/backlight.rs`) 是 `/sys/class/backlight` 里按 `type` 取的一个: firmware 先于 platform 先于 raw, 同级取 `max_brightness` 大的; raw 的只认
+  父设备是 DRM 接口或 PCI 显示控制器 (class 0x03…) 的, Touch Bar 的 `appletb_backlight` (父设备是 HID)、外接屏的 DDC/CI 都不算. 每次读写都重新找,
+  晚加载的显卡驱动给的背光也认; 读 `actual_brightness`, 写经 logind 本会话的 `Session.SetBrightness("backlight", …)` (会话用户就行, 不要 root 或 udev 规则).
   **策略不在 libacde**: 电源键、合盖、空闲、低电量由 acdes 的会话总管决定并执行, 它用这里公开的底层件
   (`acde::runtime::power::{backlight, bus, settings, shared}`, 机器能力用 `settings::Machine::probe`). 要问用户时 (`prompt`、`critical`)
   管家给桌面页推 `{type: 'power', event}`, 启动器原样转给页面, 页面 (`worker.ts` 交给 `nativeModules` 的 `WatchFeed`) 把 `event` 交给 `acde:power` 的监听者,
