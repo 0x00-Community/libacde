@@ -399,6 +399,8 @@ class Launcher {
         return this.#menus.set((Array.isArray(args[0]) ? args[0] : []) as WireMenu[])
       case 'page':
         return this.#pages.call(method, args)
+      case 'actions':
+        return this.#dev.actionEvent(args[0])
       case 'dialog':
         return askDialog(args[0], this.manager, (token, answer) => sys().dialogAnswer?.(token, answer))
       case 'close':

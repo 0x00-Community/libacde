@@ -48,6 +48,8 @@ MCP、driver) 都直连它, 中间没有转发. unix 上是 unix socket (地址�
     (会话里同时只能有一个同名的); 应答是结果 `{ok: true, output?}` 或 `{error: {code, message}}`, 宿主上另带 `approved: false` (没有系统总管批).
     回答之前, `pending` 和 `progress` 作这个请求的 update 发回问的那条连接: `{kind: "pending"}`、`{kind: "progress", done, text?}`.
     `action {cancel: call}` 取消, 回 `{cancelled}`. 宿主的本地会话自己做管家这一条 (`local/dev/operate.ts`, 见 [../runtime/layout.md](../runtime/layout.md)「本地会话」);
+    单应用会话 (`acdev dev` 一个应用) 由 `DevChannel` 用同一个 `HostOperations` 做: 只认这个会话自己的应用 (别的应用回 `no_action`, 没声明的操作由页面回 `no_action`),
+    `operate` / `cancel` 直接发给页面线程, 页面的 `actions.event` 经 `calls.ts` 的 `actions` 路由交回 (`DevChannel.actionEvent`); 页面重载时它手上的调用答 `failed`.
     客户机里的路 (acdes 的调试通道转 `apps.operate`) 还没接.
   - `console {web?, since?, limit?, level?}` → `{entries, next, dropped}`: 页面的 `console.*` 和没人接的错误 (`dev/log.ts`, 见下), `level` 是
     log / info / warn / error / debug, 或 errors (console.error 和错误); `web` 是 web 名、应用 id 或 desktop; `since` 是上次的 `next`, `dropped`
