@@ -44,3 +44,23 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
 
 只有属于一个文档或一个全局的状态才每个 realm 一份; 整条线程共用的资源 (事件循环、isolate、授予的 `acde:` 模块、和启动器的连接、GPU 设备、存储的分区)
 仍是线程局部量. 一个模块的状态两样都有时, 拆开: 监听 (JS 回调) 跟着 realm, 资源留在线程上.
+
+| 每个 realm 一份 (`realm_local!`) | 仍是每条线程一份 |
+| --- | --- |
+| `dom` 的文档、资源目录、外链加载、拖拽图 (`DOC` `ASSETS` `LOADS` `PICTURE`) | `rt` 的事件循环 `LOOP` (钩子、reporter、定时器按 realm 记在里面) |
+| `webnative` 的 surface 与唤醒 (`STATE`) | `web` 的页面表、上行连接、堆上限、线程记录 (`WEBS` `UPSTREAM` `HEAP_MB` `THREADS`) |
+| `iframe` 的子框架、框架信件的监听、到父文档的连接 (`FRAMES` `LISTENER` `UP`) | `sys` 的平台、`child`、`backends`、`backend` 的后端配置 |
+| `modules` 的模块表与 import map (`MAP` `IMPORT_MAP`, 含授予的 `acde:` 模块) | `capabilities/` 的各模块 (授予只给顶层页面) |
+| `host` 的结构化克隆钩子与占位 (`HOOKS` `PLACEHOLDERS`) | `picker` (选择器、拖放的文件)、`inspector`、`profile`、`gpuwatch` |
+| `web` 的 `port.onMessage` (`ON_MESSAGE`) | `storage/caches` 的租约和队列, `webgpu/canvas` 的管线 `PASSES` |
+| `binding` / `bind` / `offload` 的回调与 promise 登记 (`CALLBACKS` `PROMISES`) | `dom/offscreen` 的离屏线程 |
+| `storage` 的 localStorage 订阅、`idb` 的连接主人与监听 (`STATE`) | `worker` 的 `PAGE` 与 `SELF`: 见下 |
+| `webgl`、`webgpu` (`STATE` `ERRORS`)、`audio`、`capture`、`device` 的 `STATE` | |
+| `codecs` (`OPEN` `NEXT`)、`compression` (`CODERS`)、`encoding` (`STREAMS`) | |
+
+带外部登记的 (`webgl` / `webgpu` 的设备丢失监听、`idb` 的连接主人、`audio` 的混音客户端) 在 `State` 的 `Drop` 里注销, 所以关 realm 和页面结束时的
+`clear()` 一样收干净.
+
+还没分的: `worker` 的 `PAGE` 把 Worker 表和 `onEvent` (属于文档) 与同时运行的名额、堆预算 (属于整个 web) 放在一起, Worker 线程发回页面的任务也没带 realm;
+拆开 (表和监听跟 realm, 名额和预算留在线程上, 起 Worker 时记下 realm、回送时进它) 留到同线程 iframe 要用 Worker 时做.
+
