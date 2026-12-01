@@ -35,6 +35,7 @@ thread_local! {
     static CURRENT: Cell<RealmId> = const { Cell::new(RealmId::MAIN) };
     static NEXT: Cell<u32> = const { Cell::new(1) };
     static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
+    static OTHERS: Cell<usize> = const { Cell::new(0) };
     static LOCALS: RefCell<Vec<&'static dyn Forget>> = const { RefCell::new(Vec::new()) };
     static CLOSERS: RefCell<Vec<fn(RealmId)>> = const { RefCell::new(Vec::new()) };
 }
@@ -52,8 +53,16 @@ impl Drop for Restore {
 }
 
 pub fn enter<R>(id: RealmId, f: impl FnOnce() -> R) -> R {
-    let _restore = Restore(CURRENT.with(|c| c.replace(id)));
+    let was = CURRENT.with(|c| c.replace(id));
+    if was == id {
+        return f();
+    }
+    let _restore = Restore(was);
     f()
+}
+
+pub fn only_main() -> bool {
+    OTHERS.with(Cell::get) == 0
 }
 
 #[allow(dead_code)]
@@ -64,6 +73,7 @@ pub fn open() -> RealmId {
         id
     }));
     OPEN.with(|o| o.borrow_mut().push(Open { id, alive: Arc::new(AtomicBool::new(true)) }));
+    OTHERS.with(|n| n.set(n.get() + 1));
     id
 }
 
@@ -108,6 +118,7 @@ pub fn close(id: RealmId) {
         }
     });
     OPEN.with(|o| o.borrow_mut().retain(|open| open.id != id));
+    OTHERS.with(|n| n.set(n.get() - 1));
     let locals = LOCALS.with(|l| l.borrow().clone());
     let forgotten: Vec<Box<dyn Any>> = locals.iter().filter_map(|local| local.forget(id)).collect();
     drop(forgotten);

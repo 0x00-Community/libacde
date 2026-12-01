@@ -23,6 +23,9 @@ pub(crate) fn of(context: v8::Local<v8::Context>) -> RealmId {
 }
 
 pub(crate) fn here(scope: &mut v8::PinScope) -> RealmId {
+    if super::only_main() {
+        return RealmId::MAIN;
+    }
     of(scope.get_current_context())
 }
 

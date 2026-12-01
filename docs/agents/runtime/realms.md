@@ -15,6 +15,7 @@
   - 线程析构之后再取 MAIN 的值 (别的线程局部量的 `Drop` 里), 拿到的是一份不留下的初始值, 不 panic.
 - `close(id)`: 先在那个 realm 里依次跑 `on_close` 登记的收尾函数 (引擎一侧清它的定时器、回调表这类), 再丢掉它在每个 `realm_local!` 里的那份.
   关掉以后再进这个 realm 取值, 拿到的是不留下的初始值. MAIN 关不掉.
+- 只有 MAIN 时 (`only_main()`, 线程上没有开着的别的 realm) 不读 context 的 slot, `enter` 进的就是当前 realm 时不改也不还原, 所以只有一个文档的页面多出的只是两次线程局部量的读.
 - `liveness(id)`: 能跨线程的「还开着吗」, 给后台线程判断回调还要不要送 (`Callback::alive`). MAIN 一直开着.
 
 realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一份. 进哪个 realm 由引擎的适配层决定.
