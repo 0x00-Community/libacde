@@ -19,16 +19,21 @@ struct State {
     listener: Option<(Arc<crate::gpu::Gpu>, u64)>,
 }
 
-thread_local! {
+impl Drop for State {
+    fn drop(&mut self) {
+        if let Some((gpu, id)) = &self.listener {
+            gpu.forget_lost(*id);
+        }
+    }
+}
+
+crate::host::realm::realm_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
 pub fn clear() {
     crate::host::gpuwatch::clear();
     let state = STATE.with(|s| std::mem::take(&mut *s.borrow_mut()));
-    if let Some((gpu, id)) = &state.listener {
-        gpu.forget_lost(*id);
-    }
     drop(state);
 }
 
