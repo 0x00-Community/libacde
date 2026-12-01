@@ -218,11 +218,10 @@ fn css_animation_and_transition_events() {
     )
     .unwrap();
     handle.tick(0.0);
-    assert!(dom.take_animation_events().events.is_empty());
+    let mut seen = animation_events(&dom);
     let (a, t) = (by_id(&dom, "a"), by_id(&dom, "t"));
     dom.set_attribute(a, "class", "out").unwrap();
     dom.set_attribute(t, "class", "go").unwrap();
-    let mut seen = Vec::new();
     for ms in (16..=400).step_by(16) {
         handle.tick(f64::from(ms));
         seen.extend(animation_events(&dom));
@@ -246,21 +245,24 @@ fn css_animation_and_transition_events() {
     dom.set_attribute(a, "class", "").unwrap();
     handle.tick(500.0);
     assert!(animation_events(&dom).is_empty(), "an animation that ended is not canceled");
+    dom.commit();
 
     dom.set_attribute(a, "class", "out").unwrap();
     handle.tick(516.0);
-    assert!(animation_events(&dom).is_empty(), "made in this style pass, started by the next");
-    handle.tick(532.0);
-    assert_eq!(animation_events(&dom), ["animationstart a fade 0"]);
+    assert_eq!(animation_events(&dom), ["animationstart a fade 0"], "started by the style pass that makes it");
+    dom.commit();
     handle.tick(566.0);
     assert!(dom.take_animation_events().animating);
+    dom.commit();
     dom.set_attribute(a, "class", "").unwrap();
     dom.set_attribute(t, "class", "").unwrap();
     handle.tick(582.0);
     let events = animation_events(&dom);
+    dom.commit();
     assert_eq!(events.len(), 2, "{events:?}");
-    assert!(events[0].starts_with("animationcancel a fade 0.066"), "{events:?}");
-    assert_eq!(events[1], "transitionrun t left 0");
+    assert_eq!(events[0], "transitionrun t left 0", "at the same time, transitions first");
+    let canceled = events[1].strip_prefix("animationcancel a fade ").and_then(|v| v.parse::<f64>().ok());
+    assert!(canceled.is_some_and(|v| (v - 0.066).abs() < 0.005), "{events:?}: the active time when it is canceled");
 
     dom.pin(t).unwrap();
     dom.remove(t).unwrap();
