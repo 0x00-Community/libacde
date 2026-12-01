@@ -522,6 +522,54 @@ test('MediaRecorder answers isTypeSupported from what the system encodes; by def
   assert.deepEqual([vp8Only.types['video/webm;codecs=vp9'], vp8Only.types['video/webm']], [false, true])
 })
 
+test('MediaRecorder still stops after its audio encoder fails, with the tap holding samples', async () => {
+  const capture = fakeCapture()
+  const audio = fakeAudio()
+  const taps: string[] = []
+  const native = new Proxy(audio.native as Record<string, unknown>, {
+    get: (target, name: string) => {
+      if (name === 'tapOpen') return () => (taps.push('open'), 5)
+      if (name === 'tapRead') return () => (taps.push('read'), new Float32Array(2 * 960).fill(0.25))
+      if (name === 'tapClose') return () => taps.push('close')
+      return target[name]
+    },
+  })
+  const open = new Map<number, (e: Record<string, unknown>) => void>()
+  const codecs = {
+    supported: (config: Record<string, unknown>) => config.codec === 'opus',
+    open(_config: Record<string, unknown>, emit: (e: Record<string, unknown>) => void) {
+      open.set(open.size + 1, emit)
+      return open.size
+    },
+    encodeAudio(id: number) {
+      setTimeout(() => open.get(id)?.({ type: 'error', message: 'the GStreamer element capsfilter is missing' }), 1)
+      return true
+    },
+    encodeVideo: () => false,
+    flush: () => true,
+    close() {},
+    decode: () => false,
+  }
+  const w = createWeb({ capture: capture.native as never, audio: native as never, codecs: codecs as never })
+  assert.equal(await gum(w, '{ audio: true }'), 'ok')
+  w.run(`
+    globalThis.log = []
+    globalThis.recorder = new MediaRecorder(stream)
+    recorder.onerror = (e) => log.push(['error', e.error.name, e.error.message])
+    recorder.ondataavailable = (e) => log.push(['data', e.data.type])
+    recorder.onstop = () => log.push(['stop', recorder.state])
+    recorder.start()
+  `)
+  await w.wait(200)
+  assert.deepEqual(w.json('log'), [
+    ['error', 'EncodingError', 'the GStreamer element capsfilter is missing'],
+    ['data', 'audio/webm;codecs=opus'],
+    ['stop', 'inactive'],
+  ])
+  assert.ok(taps.includes('read') && taps.at(-1) === 'close', taps.join(' '))
+  w.close()
+})
+
 test('a canvas stream plays in a <video>: its frames go to a native source while it plays', async () => {
   const { web: w, audio } = setup()
   w.run(`

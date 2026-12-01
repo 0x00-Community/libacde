@@ -575,7 +575,7 @@ export class MediaRecorder extends EventTarget {
     const audio = this.#audioEncoder
     this.#videoEncoder = null
     this.#audioEncoder = null
-    if (audio && this.#tap) this.#pullAudio(audio, true)
+    if (audio?.state === 'configured' && this.#tap) this.#pullAudio(audio, true)
     if (this.#tap) audioNative?.tapClose(this.#tap)
     this.#tap = 0
     await Promise.all([video, audio].map((e) => (e && e.state === 'configured' ? e.flush().catch(() => undefined) : undefined)))
