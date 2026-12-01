@@ -350,7 +350,7 @@ class Launcher {
     const session = { own: this.session.own }
     const lock = this.session.lock ? { lock: true } : {}
     const services = this.#services
-    const dev = this.#dev.prepare(given.name, app)
+    const dev = this.#dev.prepare(given.name, app, given.app?.actions)
     const anchors = this.#desktop && this.#shell.anchors === true ? { anchors: true } : {}
     const extra = { ...this.#backend?.init(), ...this.#port?.init(), ...anchors, session, ...lock, ...(state ? { devState: state } : {}) }
     const init: WebInit = { ...given, services, ...dev, ...extra }

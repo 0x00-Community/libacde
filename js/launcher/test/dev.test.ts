@@ -52,6 +52,7 @@ describe('the single-app dev channel', () => {
 
   test('action hands its own app\'s call to the page and answers with the page\'s result, not approved', async () => {
     const { dev, posted, updates, answers } = channel()
+    dev.prepare('notes#1', 'notes', [{ name: 'export', description: 'Export', inputSchema: { type: 'object' } }])
     const asked = dev.request(JSON.stringify({ type: 'request', id: 4, op: 'action', app: 'notes', action: 'export', call: 'c1' }))
     assert.deepEqual(posted, [{ type: 'operate', id: 'op-1', name: 'export', args: {}, caller: { id: 'acdev', session: 'host', run: 'c1' } }])
     assert.equal(dev.actionEvent({ type: 'pending', id: 'op-1' }), null)
@@ -61,6 +62,8 @@ describe('the single-app dev channel', () => {
     assert.deepEqual(answers.at(-1), { id: 4, ok: true, payload: { ok: true, output: 3, approved: false } })
     await dev.request(JSON.stringify({ type: 'request', id: 5, op: 'action', app: 'other', action: 'export', call: 'c2' }))
     assert.equal((answers.at(-1)!.payload as { error: { code: string } }).error.code, 'no_action')
+    await dev.request(JSON.stringify({ type: 'request', id: 6, op: 'action', app: 'notes', action: 'nope', call: 'c3' }))
+    assert.deepEqual(answers.at(-1)!.payload, { error: { code: 'no_action', message: 'notes declares no action nope' }, approved: false })
   })
 
   test('a failed build of the app is an error entry of its page, and the build after it an info entry', async () => {
