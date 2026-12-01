@@ -257,13 +257,13 @@ impl Tree<'_> {
         Ok(before != Some(size))
     }
 
-    pub(crate) fn canvas(&mut self, id: u32, ops: &[u8]) -> Result<()> {
+    pub(crate) fn canvas(&mut self, id: u32, ops: &[u8], attached: &[u8]) -> Result<()> {
         use crate::render::canvas::Canvas;
         let node = self.canvas_node(id)?;
         let size = Canvas::size_of(self.m.doc, node);
         let mut canvas = self.ids.canvases.remove(&id).filter(|c| c.size() == size).unwrap_or_else(|| Canvas::new(size));
         self.m.doc.set_canvas_picture(node, None);
-        let result = canvas.run(&mut CanvasEnv { doc: self.m.doc, ids: &*self.ids }, ops);
+        let result = canvas.run(&mut CanvasEnv { doc: self.m.doc, ids: &*self.ids }, ops, attached);
         let picture = canvas.picture();
         self.ids.canvases.insert(id, canvas);
         self.m.doc.set_canvas_picture(node, Some(picture));

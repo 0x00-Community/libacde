@@ -170,7 +170,7 @@ const Sub = {
   Save: 1, Restore: 2, SetTransform: 3, FillStyle: 4, StrokeStyle: 5, LineWidth: 6, Line: 7, Dash: 8, Alpha: 9, Composite: 10, Font: 11, Text: 12, Shadow: 13, Filter: 14, Spacing: 15,
   Smoothing: 16,
   BeginPath: 20, MoveTo: 21, LineTo: 22, Quadratic: 23, Bezier: 24, Arc: 25, ArcTo: 26, Ellipse: 27, Rect: 28, RoundRect: 29, ClosePath: 30, SvgPath: 31,
-  Fill: 40, Stroke: 41, Clip: 42, Rects: 43, DrawText: 44, DrawImage: 45, PutImageData: 46, Wipe: 47,
+  Fill: 40, Stroke: 41, Clip: 42, Rects: 43, DrawText: 44, DrawImage: 45, PutImageData: 46, Wipe: 47, PutImageDataAttached: 48,
 } as const
 
 const CAPS = ['butt', 'round', 'square'], JOINS = ['miter', 'round', 'bevel']
@@ -578,6 +578,11 @@ class Context2d {
     this.#check()
     const { width, height, data } = image
     if (![dx, dy, dirtyX, dirtyY].every(Number.isFinite) || data.length !== width * height * 4) return
+    if (ArrayBuffer.isView(data) && !(typeof SharedArrayBuffer === 'function' && data.buffer instanceof SharedArrayBuffer)) {
+      this.#cmd().u8(Sub.PutImageDataAttached).f32(dx, dy, dirtyX, dirtyY, dirtyW ?? width, dirtyH ?? height).u32(width).u32(height)
+      canvases.send(this, data)
+      return
+    }
     const raw = data.buffer ? new Uint8Array(data.buffer, data.byteOffset ?? 0, data.byteLength ?? data.length) : Uint8Array.from(data)
     this.#cmd().u8(Sub.PutImageData).f32(dx, dy, dirtyX, dirtyY, dirtyW ?? width, dirtyH ?? height).u32(width).u32(height).bytes(raw)
   }
@@ -740,6 +745,11 @@ class CanvasContexts {
       this.#writer = context
     }
     this.#dirty.add(context)
+  }
+
+  send(context: Context2d, attached: ArrayBufferView): void {
+    const { id, native } = context.canvas[SURFACE]
+    native.canvas(id, takeCommands(context), attached)
   }
 
   #send(context: Context2d): void {

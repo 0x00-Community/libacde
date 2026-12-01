@@ -329,10 +329,11 @@ export class MockDom extends MockTree implements DomNative {
     this.sheets.set(link, 0)
     this.loader!(id, url, 'style', cors)
   }
-  canvas(id: number, commands: Uint8Array): void {
+  canvas(id: number, commands: Uint8Array, attached?: ArrayBufferView): void {
     this._node(id)
     const list = this.canvasCommands.get(id) ?? []
     list.push(commands.slice())
+    if (attached) list.push(new Uint8Array(attached.buffer, attached.byteOffset, attached.byteLength).slice())
     this.canvasCommands.set(id, list)
   }
   measureText(_id: number, _font: string, text: string): Float64Array {

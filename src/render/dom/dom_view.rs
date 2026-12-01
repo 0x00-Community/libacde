@@ -426,9 +426,13 @@ impl Dom {
     }
 
     pub fn canvas(&self, id: u32, commands: &[u8]) -> Result<()> {
+        self.canvas_with(id, commands, &[])
+    }
+
+    pub fn canvas_with(&self, id: u32, commands: &[u8], attached: &[u8]) -> Result<()> {
         self.write_paint(id, |e| {
             e.n(id)?;
-            e.tree().canvas(id, commands).map_err(|err| fail("InvalidStateError", err))
+            e.tree().canvas(id, commands, attached).map_err(|err| fail("InvalidStateError", err))
         })
     }
 

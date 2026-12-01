@@ -411,7 +411,7 @@ impl Canvas {
         }
     }
 
-    pub(crate) fn run(&mut self, env: &mut dyn Env, ops: &[u8]) -> Result<()> {
+    pub(crate) fn run(&mut self, env: &mut dyn Env, ops: &[u8], attached: &[u8]) -> Result<()> {
         if self.pixel_size().is_none() {
             self.drop_commands();
             return Ok(());
@@ -423,7 +423,7 @@ impl Canvas {
             commands.truncate(commands.len() - closed);
             self.gpu = gpu;
         }
-        let result = self.record(env, ops);
+        let result = self.record(env, ops, attached);
         let open = self.state.clips.len();
         if open > 0 {
             let gpu = self.gpu.take();
@@ -892,6 +892,47 @@ mod tests {
         for &(x, y) in &at {
             assert_eq!(canvas.pixels([x + 5, y + 5, 1, 1]).expect("read"), [200, 50, 50, 255], "tile at ({x}, {y})");
         }
+    }
+
+    struct NoEnv;
+
+    impl super::Shaper for NoEnv {
+        fn shape(&mut self, _: &str, _: &super::Font, _: f32, _: f32) -> super::TextLayout {
+            unreachable!("no text in these tests")
+        }
+    }
+
+    impl super::Env for NoEnv {
+        fn source(&self, _: u8, _: u32) -> Option<Source> {
+            None
+        }
+    }
+
+    fn put_op(code: u8, (x, y): (f32, f32), (w, h): (u32, u32), inline: &[u8]) -> Vec<u8> {
+        let mut ops = vec![code];
+        for v in [x, y, 0.0, 0.0, w as f32, h as f32] {
+            ops.extend(v.to_le_bytes());
+        }
+        ops.extend(w.to_le_bytes());
+        ops.extend(h.to_le_bytes());
+        ops.extend(inline);
+        ops
+    }
+
+    #[test]
+    fn a_put_with_attached_data_lands_like_an_inline_one() {
+        let (blue, red) = ([0, 0, 255, 255].repeat(4), [255, 0, 0, 255].repeat(2));
+        let (mut inline, mut attached) = (Canvas::new((4.0, 4.0)), Canvas::new((4.0, 4.0)));
+        let mut ops = put_op(46, (0.0, 0.0), (2, 2), &blue);
+        ops.extend(put_op(46, (2.0, 2.0), (2, 1), &red));
+        inline.run(&mut NoEnv, &ops, &[]).expect("inline puts");
+        attached.run(&mut NoEnv, &put_op(48, (0.0, 0.0), (2, 2), &[]), &blue).expect("attached put");
+        attached.run(&mut NoEnv, &put_op(48, (2.0, 2.0), (2, 1), &[]), &red).expect("attached put");
+        let all = Rect::new(0.0, 0.0, 4.0, 4.0);
+        assert_eq!(inline.image_data(all), attached.image_data(all));
+        assert_eq!(attached.image_data(Rect::new(3.0, 2.0, 4.0, 3.0)), [255, 0, 0, 255]);
+        assert_eq!(attached.image_data(Rect::new(1.0, 1.0, 2.0, 2.0)), [0, 0, 255, 255]);
+        assert!(attached.run(&mut NoEnv, &put_op(48, (0.0, 0.0), (2, 2), &[]), &blue[..8]).is_err(), "attached data shorter than the image");
     }
 
     #[test]
