@@ -210,7 +210,7 @@ pub(crate) struct Canvas {
     stack: Vec<State>,
     path: BezPath,
     bitmap: std::cell::OnceCell<Option<Arc<GpuImage>>>,
-    cpu: Option<Arc<Vec<u8>>>,
+    cpu: Option<(Arc<Vec<u8>>, peniko::ImageData)>,
 }
 
 #[derive(Clone)]
@@ -348,7 +348,7 @@ impl Canvas {
             return gpu::read(&image, rect);
         }
         let size = self.pixel_size()?;
-        if let Some(rgba) = &self.cpu {
+        if let Some((rgba, _)) = &self.cpu {
             return Some(crop(rgba, size.0, rect));
         }
         let [x, y, w, h] = rect;
@@ -361,7 +361,8 @@ impl Canvas {
     }
 
     fn cpu_pixels(&mut self, (w, h): (u32, u32), to: [u32; 4]) -> Option<Vec<u8>> {
-        if let Some(rgba) = self.cpu.take() {
+        if let Some((rgba, image)) = self.cpu.take() {
+            drop(image);
             self.scene = Arc::new(Scene { tolerance: self.scene.tolerance, commands: Vec::new() });
             return Some(Arc::try_unwrap(rgba).unwrap_or_else(|shared| (*shared).clone()));
         }
@@ -381,9 +382,10 @@ impl Canvas {
     }
 
     pub(crate) fn source(&self) -> Source {
-        match self.bitmap() {
-            Some(image) => Source::Raster(image.brush()),
-            None => Source::Picture(self.picture(), self.size),
+        match (self.bitmap(), &self.cpu) {
+            (Some(image), _) => Source::Raster(image.brush()),
+            (None, Some((_, image))) => Source::Raster(peniko::ImageBrush { image: image.clone(), sampler: peniko::ImageSampler::default() }),
+            (None, None) => Source::Picture(self.picture(), self.size),
         }
     }
 
@@ -660,13 +662,18 @@ impl Canvas {
         let (t, quality) = (self.state.transform, self.state.smoothing);
         let dst = Rect::new(to.x0, to.y0, to.x0 + dw, to.y0 + dh);
         let place = t * Affine::translate((to.x0, to.y0)) * Affine::scale_non_uniform(dw / sw, dh / sh) * Affine::translate((-sx, -sy));
+        let clip = !(matches!(src, Source::Raster(_)) && (sx, sy, sw, sh) == (0.0, 0.0, w, h));
         self.layered(t.transform_rect_bbox(dst), |s| {
-            s.push_clip_layer(Fill::NonZero, t, &dst);
+            if clip {
+                s.push_clip_layer(Fill::NonZero, t, &dst);
+            }
             match src {
                 Source::Raster(brush) => s.draw_image(brush.clone().with_quality(quality).as_ref(), place),
                 Source::Picture(picture, _) => s.append_scene((**picture).clone(), place),
             }
-            s.pop_layer();
+            if clip {
+                s.pop_layer();
+            }
         });
     }
 
@@ -701,13 +708,13 @@ impl Canvas {
             height,
         };
         let mut scene = Scene::new();
-        scene.draw_image(peniko::ImageBrush { image, sampler: peniko::ImageSampler::default() }.as_ref(), Affine::IDENTITY);
+        scene.draw_image(peniko::ImageBrush { image: image.clone(), sampler: peniko::ImageSampler::default() }.as_ref(), Affine::IDENTITY);
         for (path, rule) in &self.state.clips {
             scene.push_clip_layer(*rule, Affine::IDENTITY, path);
         }
         self.scene = Arc::new(scene);
         self.bitmap = Default::default();
-        self.cpu = Some(rgba);
+        self.cpu = Some((rgba, image));
     }
 
     fn extents(line: &blitz_dom::parley::Line<blitz_dom::node::TextBrush>) -> (f64, f64) {
@@ -766,7 +773,7 @@ impl Canvas {
 
 #[cfg(test)]
 mod tests {
-    use super::{Canvas, crop, put_rows};
+    use super::{Canvas, Source, crop, put_rows};
     use kurbo::{Point, Rect};
 
     #[test]
@@ -784,8 +791,10 @@ mod tests {
         assert_eq!(at(0, 2), [255, 0, 0, 255]);
         assert_eq!(at(3, 0), [255, 0, 0, 255]);
         assert_eq!(canvas.image_data(Rect::new(2.0, 2.0, 3.0, 3.0)), [0, 0, 255, 128]);
+        assert!(matches!(canvas.source(), Source::Raster(b) if (b.image.width, b.image.height) == (4, 3)), "drawImage takes the bitmap");
         canvas.scene();
         assert!(canvas.cpu.is_none(), "drawing over the bitmap forgets it");
+        assert!(matches!(canvas.source(), Source::Picture(..)));
     }
 
     #[test]
