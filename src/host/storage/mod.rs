@@ -16,7 +16,7 @@ struct State {
     on_change: Arc<Mutex<Option<Callback>>>,
 }
 
-thread_local! {
+crate::host::realm::realm_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 

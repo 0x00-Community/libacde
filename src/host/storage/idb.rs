@@ -14,7 +14,15 @@ struct State {
     on_event: Arc<Mutex<Option<Callback>>>,
 }
 
-thread_local! {
+impl Drop for State {
+    fn drop(&mut self) {
+        if let Some(idb) = self.lease.idb_if_open() {
+            idb.owner_gone(self.owner);
+        }
+    }
+}
+
+crate::host::realm::realm_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
@@ -40,11 +48,6 @@ pub(crate) fn adopt(lease: Lease) {
 
 pub fn clear() {
     let state = STATE.with(|s| s.borrow_mut().take());
-    if let Some(state) = &state
-        && let Some(idb) = state.lease.idb_if_open()
-    {
-        idb.owner_gone(state.owner);
-    }
     drop(state);
 }
 
