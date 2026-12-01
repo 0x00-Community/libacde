@@ -56,6 +56,8 @@ const WINDOW: usize = 48;
 
 const MAX_RECTS: usize = 8;
 
+const JOIN_SLACK: f64 = 64.0 * 64.0;
+
 struct Changed<'a> {
     kinds: &'a [Kind],
     draw: &'a [Rect],
@@ -232,12 +234,21 @@ impl Damage {
 
     fn merge(rects: Vec<Rect>) -> Vec<Rect> {
         let mut out: Vec<Rect> = Vec::new();
-        for r in rects {
-            let mut r = r.inflate(PAD, PAD);
-            while let Some(k) = out.iter().position(|o| o.overlaps(r)) {
-                r = r.union(out.swap_remove(k));
+        let mut todo: Vec<Rect> = rects.into_iter().map(|r| r.inflate(PAD, PAD)).filter(|r| r.area() > 0.0).collect();
+        let mut steps = (todo.len() + MAX_RECTS * 8) * 4;
+        while let Some(r) = todo.pop() {
+            if steps == 0 {
+                return out.into_iter().chain(todo).chain([r]).reduce(|x, y| x.union(y)).into_iter().collect();
             }
-            out.push(r);
+            steps -= 1;
+            match out.iter().position(|o| o.intersect(r).area() > 0.0 || (o.overlaps(r) && Self::worth_joining(*o, r))) {
+                Some(k) if Self::worth_joining(out[k], r) => {
+                    let o = out.swap_remove(k);
+                    todo.push(o.union(r));
+                }
+                Some(k) => todo.extend(subtract(r, out[k])),
+                None => out.push(r),
+            }
         }
         if out.len() > MAX_RECTS * 8 {
             return out.into_iter().reduce(|x, y| x.union(y)).into_iter().collect();
@@ -252,6 +263,11 @@ impl Damage {
             out[i] = out[i].union(taken);
         }
         out
+    }
+
+    fn worth_joining(a: Rect, b: Rect) -> bool {
+        let covered = a.area() + b.area() - a.intersect(b).area().max(0.0);
+        a.union(b).area() <= covered * 1.25 + JOIN_SLACK
     }
 
     fn by_fragment(cache: &PaintCache, (old_len, old_loose): (usize, &HashMap<usize, RenderCommand>), b: &Commands) -> (Vec<bool>, Vec<bool>) {
@@ -531,6 +547,29 @@ mod tests {
         let total: f64 = areas.iter().map(Rect::area).sum();
         assert!(total < 104.0 * 64.0 * 2.0 + 54.0 * 54.0, "the overlap is not counted twice ({total})");
         assert!(!covered(200.0, 150.0), "the gap between the draws stays out");
+    }
+
+    #[test]
+    fn rulers_beside_a_moved_picture_stay_apart() {
+        let top = Rect::new(39.0, 91.0, 993.0, 116.0);
+        let left = Rect::new(39.0, 91.0, 64.0, 641.0);
+        let picture = Rect::new(300.0, 200.0, 700.0, 600.0);
+        let merged = Damage::merge(vec![top, left, picture]);
+        for (i, a) in merged.iter().enumerate() {
+            for b in &merged[i + 1..] {
+                assert!(a.intersect(*b).area() <= 0.0, "{a:?} and {b:?} overlap");
+            }
+        }
+        let covered = |x: f64, y: f64| merged.iter().any(|a| a.contains(kurbo::Point::new(x, y)));
+        assert!(covered(900.0, 100.0) && covered(50.0, 600.0) && covered(500.0, 400.0), "{merged:?}");
+        let area: f64 = merged.iter().map(Rect::area).sum();
+        assert!(area < 958.0 * 29.0 + 29.0 * 554.0 + 404.0 * 404.0, "only the strips and the picture: {area} {merged:?}");
+    }
+
+    #[test]
+    fn neighbours_that_mostly_overlap_join() {
+        let merged = Damage::merge(vec![Rect::new(10.0, 10.0, 110.0, 60.0), Rect::new(20.0, 12.0, 120.0, 62.0)]);
+        assert_eq!(merged, vec![Rect::new(8.0, 8.0, 122.0, 64.0)]);
     }
 
     #[test]
