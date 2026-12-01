@@ -3,6 +3,7 @@ mod apple;
 pub mod bitstream;
 #[cfg(target_os = "linux")]
 mod gst;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod pcm;
 
 use std::sync::Arc;
