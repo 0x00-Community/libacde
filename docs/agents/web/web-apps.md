@@ -363,15 +363,33 @@
     `getSettings()` 的宽高跟着画布. 每个画布捕获还登记一个合成的视频来源 (`natives.audio.videoSource`), 所以 `<video srcObject>` 像播摄像头一样播它:
     只在有媒体元素播着时才订阅帧, 经 `pushFrame` 把 RGBA 推给这个来源 (订阅时先推一帧当前画面), 不播了就退订. 还没有: `HTMLMediaElement.captureStream()`;
     `drawImage(video)` 对实时流 (摄像头和画布流都是) 画不出像素.
-- **MediaRecorder** (acde-dom `src/media/recorder/`): 在我们自己的 `VideoEncoder` / `AudioEncoder` 上, 自己写分片 MP4 (`mp4.ts`: ftyp + moov
+- **MediaRecorder** (acde-dom `src/media/recorder/`): 在我们自己的 `VideoEncoder` / `AudioEncoder` 上, 自己写封装 (`track.ts` 的 `Muxer`:
+  `fragment(tracks, runs)` 收一段样本, `take(final)` 交出字节; 录制器只管切段和时间线). 分片 MP4 (`mp4.ts`: ftyp + moov
   (每轨一个 trak, mvex/trex), 之后每段 moof + mdat; 视频时间刻度微秒, 音频按采样率; AAC 写 `esds` 和跳过编码器 priming 的 `elst`, Opus 写 `dOps`). priming 由后端报 (`Encoded::priming`, 原生事件的 `priming`, 只在第一块上;
   `AudioEncoder` 记在模块内的 WeakMap 里, 录制器经 `encoderPriming` 取, 不是标准对象上的成员): AudioToolbox 取 `kAudioConverterPrimeInfo` 的
   leadingFrames (AAC 2112、Opus 312); GStreamer 先看第一包的 `GstAudioClippingMeta` (`opusenc` 报 312), 再看 `GstAudioEncoder` 的 lookahead,
   都没有时查测过的表 (`avenc_aac` 1024: 它两样都不报). `tests/media_codec.rs` 在两个平台上把报的数和解回来量出的延迟对上.
-  - 格式只有 MP4: `isTypeSupported` 认 `video/mp4` / `audio/mp4`, codecs 是 `avc1[.xxxxxx]`、`mp4a.40.2`、`opus`, 并且要这台机器的
-    `natives.codecs` 真的能编 (所以没有编码器的系统一律 false, 构造和 `start()` 抛 NotSupportedError); WebM 一律 false (macOS 编不了 VP8 / VP9,
-    也没写 WebM 封装; 用户 11-26 定的平台差异). 不给 mimeType 时出 `video/mp4;codecs=avc1,mp4a.40.2` (Chrome 默认 WebM). `mimeType` 在 `start` 事件时
-    才补上 codecs (和 Chrome 一样).
+  - WebM (`webm.ts`, 自己写的 EBML, 不用 `webmmux`: 和 MP4 共用录制器的切段、时间线和编码器, 两个平台一样, 不依赖装了哪些 GStreamer 插件):
+    TimecodeScale 1 ms, 视频轨 1 (`V_VP8` / `V_VP9`, Colour 照编码器 `decoderConfig.colorSpace` 写, 现在是 BT.709、有限范围、sRGB 传输), 音频轨
+    (`A_OPUS`, CodecPrivate 是编码器给的 OpusHead, CodecDelay = pre-skip 换成纳秒, SeekPreRoll 80 ms), 两轨的 SimpleBlock 按时间交错. 每个视频
+    关键帧开一个 Cluster, 块离 Cluster 时间超过 32767 ms 也开新的. 一次交出整段 (没有 timeslice、没有 `requestData()`) 时是完整文件: Segment 和
+    Cluster 都有长度, Info 有 Duration, SeekHead (Info、Tracks、第一个 Cluster、Cues), Cues 指向每个有视频关键帧的 Cluster (纯音频时每个 Cluster).
+    分块交出时和 Chrome 一样是直播形式: Segment / Cluster 长度未知, 没有 Duration / SeekHead / Cues, 第一块是 EBML 头 + Info + Tracks + Cluster,
+    之后每块接着是 Cluster; 交出过的 Cluster 不再留着.
+  - 和 Chrome 录的比 (同一个页, Chrome 158): EBML 头、Segment 的元素和顺序一样. 不同处: Chrome 在 SeekHead 后留 Void (原地回写用), Duration 是
+    float32 (我们 float64); Chrome 给画布视频声明 alpha (MaxBlockAdditionID、AlphaMode, 视频块是带 BlockAdditions 的 BlockGroup), 我们不编 alpha,
+    都是 SimpleBlock; Chrome 的 Colour Range 是 2 (全范围, 来自画布的 RGB 帧), 我们写编码器真正输出的有限范围 (1); Chrome 的 OpusHead pre-skip 是 0,
+    没有 CodecDelay / SeekPreRoll, 我们写真实的 312 和 CodecDelay (ffmpeg、Chrome、GStreamer 都按它丢掉 priming, 起点 -6.5 ms); Chrome 的 Opus 包
+    60 ms, 我们 20 ms; Chrome 整段录制只有一个 Cluster (关键帧少), 我们每秒一个关键帧所以每秒一个 Cluster.
+  - `isTypeSupported` 认 `video/mp4` / `audio/mp4` (codecs `avc1[.xxxxxx]`、`mp4a.40.2`、`opus`) 和 `video/webm` / `audio/webm` (codecs `vp8`、
+    `vp9` / `vp09.*`、`opus`; WebM 里不放 H.264 / AAC, MP4 里不放 VP8 / VP9, 和 Chrome 不同: Chrome 对 `video/webm;codecs=h264` 和
+    `video/x-matroska` 也答 true), 并且要这台机器的 `natives.codecs` 真的能编 (问编码器时 VP9 的 level 按尺寸挑, 没有编码器的系统一律 false, 构造和
+    `start()` 抛 NotSupportedError). 不给 mimeType 时在这台机器编得了的容器里挑这个运行时自己放得了的 (`dom/media.ts` 的 `playableType`, 和
+    `canPlayType` 同一个判断: 有视频看 `<video>`, 纯音频看 `<audio>`), WebM 在前 (Chrome 的默认); 都放不了就取第一个编得了的. 结果: macOS
+    (VideoToolbox 没有 VP8 / VP9 编码器, AVFoundation 放不了 WebM; 用户 11-26 定的平台差异) 出 `video/mp4;codecs=avc1,mp4a.40.2` 和纯音频
+    `audio/mp4;codecs=mp4a.40.2`; Linux 有视频时出 `video/webm;codecs=vp8,opus` (和 Chrome 一样), 纯音频有 AAC 编码器时出 `audio/mp4` (Linux 的
+    `<audio>` 不走 GStreamer, 放不了 WebM / Opus), 只有 base + good 时出 `audio/webm;codecs=opus` (这时只有 `<video>` 放得了). 录完马上用同一种元素
+    回放这一点在两个平台的运行时里都验过. `mimeType` 在 `start` 事件时才补上 codecs (和 Chrome 一样).
   - 视频: 画布轨道直接拿捕获的帧; 别的视频轨道 (摄像头) 按轨道帧率的两倍轮询 `natives.capture.frame(source, seen)`, 有新帧就做成 RGBA 的
     `VideoFrame` 交给同一个编码器 (每帧的 RGBA 要过一次 V8, 1080p 30 fps 约 240 MB/s; 以后可以改成原生直接编码). 读不到帧的视频轨道
     `start()` 抛 NotSupportedError. 开发模式 (standalone) 不给 camera 授权, 所以摄像头录制只有 JS 单元测试 (假的 capture 原生) 覆盖. 第一帧决定尺寸 (奇数加一成偶数, 帧缩放到这个尺寸, 不是裁切), level 按尺寸挑最小的 Baseline
@@ -383,10 +401,18 @@
   - 事件和时间: `start` / `dataavailable` (`BlobEvent`, `timecode` 从开始算, 默认 NaN) / `stop` / `pause` / `resume` / `error` (`ErrorEvent`,
     轨道集合变了是 InvalidModificationError, 在任务里检查, 同步 `stop()` 掉的不报); 所有轨道结束后在下一个任务里停. `start(timeslice)` 按时把已有的样本
     切成分片交出 (第一块是初始化段), `start(0)` 当最小间隔 (10 ms); 暂停的时间从时间线里去掉.
-  - 还不一样: Chrome 在 `start` 时就写好容器头, 所以刚开始的 `requestData()` 有数据; 我们的 moov 要等编码器给出 avcC / ASC, 那时是空块.
+  - 还不一样: Chrome 在 `start` 时就写好容器头, 所以刚开始的 `requestData()` 有数据; 我们的 moov / Tracks 要等编码器给出 avcC / ASC / OpusHead,
+    那时是空块.
+  - 编码器出错时录制器报 `error` 后照样收尾 (已关掉的编码器不再喂最后一段声音), `dataavailable` 和 `stop` 都会来.
   - Linux: 有 `x264enc` 和 `avenc_aac` (或只录 Opus) 时同一个 MP4 录制器在 Linux 上也能用. 和 Chrome 录的比 (同一个 rec 页): 盒子的结构一样
     (ftyp、moov (mvhd、两个 trak、mvex 两个 trex)、每段 moof (两个 traf) + mdat); 不同处是我们的视频时间刻度是微秒 (Chrome 30000), AAC 轨多一个
-    `edts`/`elst` (Chrome 不写). WebM (VP8 / VP9 + Opus, Chrome 的默认) 还没有.
+    `edts`/`elst` (Chrome 不写). 按插件答: 只有 base (加 GStreamer 核心元素) 时只有 `audio/webm` (和 `audio/mp4;codecs=opus`); base + good 时
+    `video/webm` (VP8 / VP9) 和 `audio/webm`, 没有 MP4 视频; 全套插件时都有.
+  - WebM 的验证 (容器里的 Linux 运行时): 全套插件和 base + good 录的文件 ffprobe / ffmpeg 解码、GStreamer `playbin3` 解码都通过; 全套插件录的在
+    Chrome 里整段播放到结束、seek、`decodeAudioData`、MSE `appendBuffer` (4 KB 一块) 都通过, 包括分块录的直播形式; ffmpeg 对 Opus 轨报一次
+    "Error parsing Opus packet header", Chrome 自己录的文件也一样 (ffmpeg 的问题, 解码完整). CodecDelay 在 ffmpeg 和 Chrome 里量过 (音频从 -6.5 ms
+    开始), GStreamer 只验了能解. 闪白 + 咔哒的 WebM 录制音画差三次 -21 / -47 / -54 ms (MP4 -32 到 -42 ms, 画布帧在任务末尾才取). macOS 上
+    `audio/webm;codecs=opus` 录出的文件 Chrome、ffmpeg 都能放; macOS 自己 (AVFoundation) 放不了 WebM, 见上面播放一节.
   - 验证: WPT `mediacapture-record` (非 https 的) 加 `mediacapture-fromelement`、`the-mediastreamaudiodestinationnode-interface` 在 Mac 上 598 / 669;
     录出的文件 ffmpeg 解码无错: 2D / WebGL / WebGL2 / WebGPU 画布 (真实颜色)、MP4 里的 Opus、纯音频 `audio/mp4`、321x241 和 2560x1440、
     暂停一秒 (文件 2.0 s, 画面和声音都没有空洞)、300 ms 一块的 7 块拼起来; 目标节点的轨道进另一个上下文的分析器 (RMS 0.70) 和 `<audio srcObject>` 都有声.
