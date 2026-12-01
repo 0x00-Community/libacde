@@ -40,7 +40,11 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
 
 fn crop(rgba: &[u8], width: u32, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
     let (stride, row) = (width as usize * 4, w as usize * 4);
-    (y as usize..(y + h) as usize).flat_map(|line| &rgba[line * stride + x as usize * 4..][..row]).copied().collect()
+    let mut out = Vec::with_capacity(row * h as usize);
+    for line in y as usize..(y + h) as usize {
+        out.extend_from_slice(&rgba[line * stride + x as usize * 4..][..row]);
+    }
+    out
 }
 
 fn put_rows(canvas: &mut [u8], width: u32, data: &[u8], data_width: u32, [sx, sy]: [u32; 2], [x, y, w, h]: [u32; 4]) {
@@ -206,6 +210,7 @@ pub(crate) struct Canvas {
     stack: Vec<State>,
     path: BezPath,
     bitmap: std::cell::OnceCell<Option<Arc<GpuImage>>>,
+    cpu: Option<Arc<Vec<u8>>>,
 }
 
 #[derive(Clone)]
@@ -273,7 +278,16 @@ pub(crate) fn image_picture(image: peniko::ImageData, (width, height): (f64, f64
 
 impl Canvas {
     pub(crate) fn new(size: (f64, f64)) -> Self {
-        Self { size, scene: Arc::new(Scene::new()), closed: 0, state: State::default(), stack: Vec::new(), path: BezPath::new(), bitmap: Default::default() }
+        Self {
+            size,
+            scene: Arc::new(Scene::new()),
+            closed: 0,
+            state: State::default(),
+            stack: Vec::new(),
+            path: BezPath::new(),
+            bitmap: Default::default(),
+            cpu: None,
+        }
     }
 
     pub(crate) fn image(image: Arc<GpuImage>) -> Self {
@@ -297,6 +311,7 @@ impl Canvas {
 
     fn scene(&mut self) -> &mut Scene {
         self.bitmap.take();
+        self.cpu = None;
         Arc::make_mut(&mut self.scene)
     }
 
@@ -333,8 +348,27 @@ impl Canvas {
             return gpu::read(&image, rect);
         }
         let size = self.pixel_size()?;
-        let all = gpu::cpu_raster(Arc::unwrap_or_clone(self.picture()), size)?;
-        Some(crop(&all, size.0, rect))
+        if let Some(rgba) = &self.cpu {
+            return Some(crop(rgba, size.0, rect));
+        }
+        let [x, y, w, h] = rect;
+        if [x, y, w, h] == [0, 0, size.0, size.1] {
+            return gpu::cpu_raster(Arc::unwrap_or_clone(self.picture()), size);
+        }
+        let mut part = Scene::new();
+        part.append_scene(Arc::unwrap_or_clone(self.picture()), Affine::translate((-f64::from(x), -f64::from(y))));
+        gpu::cpu_raster(part, (w, h))
+    }
+
+    fn cpu_pixels(&mut self, (w, h): (u32, u32), to: [u32; 4]) -> Option<Vec<u8>> {
+        if let Some(rgba) = self.cpu.take() {
+            self.scene = Arc::new(Scene { tolerance: self.scene.tolerance, commands: Vec::new() });
+            return Some(Arc::try_unwrap(rgba).unwrap_or_else(|shared| (*shared).clone()));
+        }
+        if to == [0, 0, w, h] || self.scene.commands.is_empty() {
+            return Some(vec![0; w as usize * h as usize * 4]);
+        }
+        self.pixels([0, 0, w, h])
     }
 
     fn render(&self) -> Option<Arc<GpuImage>> {
@@ -498,9 +532,9 @@ impl Canvas {
         let Some(image) = image else {
             let Some((from, to)) = area else { return };
             let size = (cw as u32, ch as u32);
-            let Some(mut rgba) = self.pixels([0, 0, size.0, size.1]) else { return };
+            let Some(mut rgba) = self.cpu_pixels(size, to) else { return };
             put_rows(&mut rgba, size.0, data, w, from, to);
-            self.restart_cpu(size, rgba);
+            self.restart_cpu(size, Arc::new(rgba));
             return;
         };
         if let Some((from, to)) = area {
@@ -546,6 +580,7 @@ impl Canvas {
     fn drop_commands(&mut self) {
         self.scene = Arc::new(Scene { tolerance: self.scene.tolerance, commands: Vec::new() });
         self.bitmap.take();
+        self.cpu = None;
     }
 
     fn opaque_fill(&self) -> bool {
@@ -650,15 +685,16 @@ impl Canvas {
             scene.push_clip_layer(*rule, Affine::IDENTITY, path);
         }
         self.scene = Arc::new(scene);
+        self.cpu = None;
         self.bitmap = match image {
             Some(image) if self.state.clips.is_empty() => std::cell::OnceCell::from(Some(image)),
             _ => Default::default(),
         };
     }
 
-    fn restart_cpu(&mut self, (width, height): (u32, u32), rgba: Vec<u8>) {
+    fn restart_cpu(&mut self, (width, height): (u32, u32), rgba: Arc<Vec<u8>>) {
         let image = peniko::ImageData {
-            data: peniko::Blob::new(Arc::new(rgba)),
+            data: peniko::Blob::new(rgba.clone()),
             format: peniko::ImageFormat::Rgba8,
             alpha_type: peniko::ImageAlphaType::Alpha,
             width,
@@ -671,6 +707,7 @@ impl Canvas {
         }
         self.scene = Arc::new(scene);
         self.bitmap = Default::default();
+        self.cpu = Some(rgba);
     }
 
     fn extents(line: &blitz_dom::parley::Line<blitz_dom::node::TextBrush>) -> (f64, f64) {
@@ -729,7 +766,37 @@ impl Canvas {
 
 #[cfg(test)]
 mod tests {
-    use super::{crop, put_rows};
+    use super::{Canvas, crop, put_rows};
+    use kurbo::{Point, Rect};
+
+    #[test]
+    fn cpu_puts_keep_the_bitmap_and_reads_and_later_puts_use_it() {
+        let mut canvas = Canvas::new((4.0, 3.0));
+        let red = [255, 0, 0, 255].repeat(12);
+        canvas.put_image_data(&red, (4, 3), Point::ZERO, Rect::new(0.0, 0.0, 4.0, 3.0));
+        assert!(canvas.cpu.is_some(), "a put without a GPU image keeps the canvas's pixels");
+        let blue = [0, 0, 255, 128].repeat(2);
+        canvas.put_image_data(&blue, (2, 1), Point::new(1.0, 2.0), Rect::new(0.0, 0.0, 2.0, 1.0));
+        let all = canvas.image_data(Rect::new(0.0, 0.0, 4.0, 3.0));
+        let at = |x: usize, y: usize| all[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].to_vec();
+        assert_eq!(at(1, 2), [0, 0, 255, 128]);
+        assert_eq!(at(2, 2), [0, 0, 255, 128]);
+        assert_eq!(at(0, 2), [255, 0, 0, 255]);
+        assert_eq!(at(3, 0), [255, 0, 0, 255]);
+        assert_eq!(canvas.image_data(Rect::new(2.0, 2.0, 3.0, 3.0)), [0, 0, 255, 128]);
+        canvas.scene();
+        assert!(canvas.cpu.is_none(), "drawing over the bitmap forgets it");
+    }
+
+    #[test]
+    fn a_cpu_put_that_covers_the_canvas_needs_nothing_drawn_before() {
+        use crate::gpu::PaintScene;
+        let mut canvas = Canvas::new((2.0, 2.0));
+        canvas.scene().fill(peniko::Fill::NonZero, kurbo::Affine::IDENTITY, peniko::Color::BLACK, None, &Rect::new(0.0, 0.0, 1.0, 1.0));
+        let green = [0, 255, 0, 255].repeat(4);
+        canvas.put_image_data(&green, (2, 2), Point::ZERO, Rect::new(0.0, 0.0, 2.0, 2.0));
+        assert_eq!(canvas.image_data(Rect::new(0.0, 0.0, 2.0, 2.0)), green);
+    }
 
     #[test]
     fn put_rows_replaces_only_the_dirty_rectangle_at_its_place() {
