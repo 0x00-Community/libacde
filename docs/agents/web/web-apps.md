@@ -249,7 +249,7 @@
   `VideoFrame`、`AudioData`、`EncodedVideoChunk` / `EncodedAudioChunk` 能经 `postMessage` / `structuredClone` 传 (按值复制, 两边各关各的;
   已关闭的抛 DataCloneError), 前两个还能转移 (源对象随后关闭); 存储用的序列化 (IndexedDB、`history.pushState`, 包在 `core/clone` 的
   `forStorage` 里) 对它们抛 DataCloneError, 和规范一致. 能编什么看平台: macOS 只有 H.264 / HEVC 编码器
-  (所以导出 MP4, 不能出 VP9 的 WebM), Linux 按 GStreamer 装的插件 (用户 11-26 定的: 接受各平台格式不同, 不自带 libvpx).
+  (所以导出 MP4, 不能出 VP9 的 WebM), Linux 按 GStreamer 装的插件现场答 (见下; 用户 11-26 定的: 接受各平台格式不同, 不自带 libvpx).
   - 每次 `configure` 起一个 `acde::media::codec::Instance`, 在自己的 `acde-codec` 线程上按顺序处理输入; 输出经 `open` 给的回调回页面,
     页面还没处理完的最多 2 个 (且合计 64 MB), 多了编解码线程等着 (`Callback::call_then` 的回执), 所以解码快过页面时不会堆帧.
     每取走一个输入回一个 `taken`, `decodeQueueSize` 减一并 (每批) 发 `dequeue`. `close` / `reset` / 页面或 worker 结束时线程结束,
@@ -303,7 +303,41 @@
     `complexity`、`signal`、`application` 是调优提示, 接受但不生效.
   - `AudioData` 的格式互转照 Chrome 的规则, 逐字节一样: 整数转浮点正半边除以最大值、负半边除以最小值的绝对值; 浮点转整数先夹到 [-1, 1],
     按同样的不对称比例乘, 在 float32 里算完截断, 再夹到上限 (u8 先加 128 再截断).
-  - 别的系统暂时都答不支持 (Linux 的 GStreamer 那一半在后面).
+  - Linux (GStreamer, `codec/gst/`): 每个编解码器一条自己搭的管线 `appsrc ! [解析器] ! 编/解码器 ! 转换 ! appsink`, 不用 decodebin / 自动挑选, 也没有
+    任何 source 元素 (和 `gst.rs` 一样不碰 URI). 共用的部分和 macOS 一样: 同一个 `Session` 接口、`acde-codec` 线程、`Waker` (appsink 的 `new-sample` /
+    `eos` 回调唤醒编解码线程去取, 所以不 `flush` 也一帧不晚), 音频的帧计数钟、OpusHead pre-skip、平面化都在 `codec/pcm.rs`, 两个平台共用.
+    - 能不能做按这台机器装的插件现场答: 解码器按 sink caps 在注册表里找 (`can_sink_all_caps`, 所以只认 `codec-alpha=true` 的 `vp9alphadecodebin`
+      不会被挑中), 按 rank 选第一个能进 READY 的 (硬件解码器没有设备时进不了 READY, 就轮到下一个), 结果按元素名缓存; 编码器只用会配置的几个
+      (`vp8enc` / `vp9enc`、`x264enc`、`opusenc`、`avenc_aac` / `fdkaacenc` / `voaacenc`, 按这个先后, rank 为 none 的 `avenc_aac` 也算). 不假设
+      H.264 编码: 没有 `x264enc` (gst-plugins-ugly) 就答不支持. VP9 只编 profile 0 8 位; HEVC / AV1 不编 (只解, 有解码器时).
+    - 时间戳: GStreamer 的 PTS 是无符号纳秒, WebCodecs 的是有符号微秒, 所以每段 (configure / flush 后) 以第一块的时间戳减一小时为原点换算, 按 PTS
+      记下原来的时间戳和时长, 输出时按 PTS 取回 (输出按呈现顺序, 比它早的记录一并丢掉). `x264enc` 把所有 PTS 推后 1000 小时 (min-pts),
+      对不上时按第一个输出和最早的输入算出这个固定差再取.
+    - `flush`: `appsrc` 发 EOS, 取完 appsink 里的直到 EOS, 再给 `appsrc` 发 FLUSH_START / FLUSH_STOP 让整条管线从头接收 (改状态到 READY 再回
+      PLAYING 不行: appsink 的 EOS 标记不清, 之后一帧也取不到). 解码器 `flush` 后第一块要是关键帧 (按码流认: H.264 IDR、HEVC IRAP、VP9 / VP8
+      帧头), 和 macOS 一样报错. 编码器 `flush` 后重新开始 (下一帧是关键帧, 音频钟从下一个输入重新算).
+    - 颜色: 解码输出只要 I420 / YV12 / NV12 / NV21 (别的格式由 `videoconvert` 转成这几种, 只换排列不换矩阵), 再在 Rust (`gst/yuv.rs`) 按
+      caps 的矩阵和范围换成 RGBA: `videoconvert` 的 8 位快速路径不准, clip.mp4 换出 43,99,206, 精确算是 44,103,208 (Chrome 的值). H.264 / HEVC
+      没标色彩时照 Chrome 当 BT.709: 有解析器 (`h264parse` / `h265parse`, gst-plugins-bad) 时在它的 src pad 上改 caps 事件, 只补没标的项
+      (VUI 标了 BT.601 的照用); 没有解析器时只能把 `appsrc` 的 caps 标成 bt709 (那样标了别的色彩的流也按 BT.709 换, 是缺口). VP9 关键帧头里
+      带色彩空间, `vp9dec` 不看它, 所以每个关键帧解析帧头, 变了就改 `appsrc` 的 caps (`colorimetry`). 编码: VP8 按 BT.601 转 I420 (VP8 不能标
+      色彩, 解码器都按 BT.601), VP9 / H.264 按 BT.709 并标在码流里.
+    - 解码器的 `max-errors` 设 0 (坏数据当场报错, 和 Chrome 一样); `optimizeForLatency` (`Config::VideoDecoder::realtime`) 时 `avdec_*` 只用
+      切片线程 (帧线程会扣住线程数那么多帧, 实时解码就晚了), 不给时照 libav 默认 (Chrome 也是这样分的).
+    - `vp8enc` / `vp9enc`: realtime deadline、`lag-in-frames` 0、关键帧只在第一帧和页面要的时候 (`keyframe-mode=disabled`, 页面要时在
+      `appsrc` 上发 force-key-unit 事件), 没给码率时 `target-bitrate` 0 (按分辨率自动). `x264enc`: `tune=zerolatency` (每帧当场出块, 和
+      VideoToolbox、Chrome 的 openh264 一样)、没有 B 帧和 AUD、关键帧间隔 7200; 只收偶数尺寸.
+    - Opus 编码: 输入先重采样到 48 kHz; `opusenc` 结尾只多编一帧, 2.5 / 5 ms 帧 (比 pre-skip 312 短) 时最后 192 帧输入会丢. 所以 `flush` 前
+      自己补 pre-skip 那么多帧静音, 再把这一段的包数截到 ceil((输入帧数 + pre-skip) / 每包帧数), 和 macOS、Chrome 的包数一样 (20 ms 一秒 51 包).
+      OpusHead 自己写 (pre-skip 取 `opusenc` caps 里 streamheader 的, 输入采样率照写), 和 Chrome 逐字节一样.
+    - AAC 编码: `avenc_aac` 的 AudioSpecificConfig 带一个「没有 SBR」的同步扩展 (`11 88 56 e5 00`), 意思一样, 换成 Chrome 的两字节形式;
+      priming 是 1024 帧 (AudioToolbox 2112), 所以 48 kHz 一秒 48 包 (macOS 49, Chrome 50).
+    - 音频解码: AAC 给 raw + `codec_data` (ADTS 去掉头, 同 macOS), Opus 只给映射族 0 的 caps 不给 OpusHead (pre-skip 由 `pcm.rs` 扔, 和
+      macOS 一样), MP3 给 `parsed=true` 的 caps (按第一块的帧头), FLAC 把 `fLaC` 和 STREAMINFO 作 caps 的 `streamheader` (`flacdec` 只认这个).
+      HE-AAC 由 FFmpeg 解时 SBR 带出的高频让过零点数不准, 所以测试按自相关量频率.
+    - 验证环境: 11-26 起测试机连不上, Linux 这一半在本机 OrbStack 的 Debian trixie arm64 容器里编译和测 (GStreamer 1.26.2), 分两层插件跑同一套
+      `tests/media_codec.rs`: 只有 base + good (VP8 / VP9 / Opus / MP3 / FLAC, 没有 AAC 和 H.264, 相应的测试跳过), 再加 bad + ugly + libav
+      (全部测试都跑). 测试机 (x86_64 CachyOS, Intel 核显的 VA 元素) 上还没跑过.
   - 限制: 在还有输入没处理完时再 `configure`, 没处理的那些按 `reset` 丢掉 (规范要求按旧配置处理完).
 - **合成的媒体来源** (`MediaStreamAudioDestinationNode`、`canvas.captureStream()`; src/media `capture/` 的 `Capture::synthetic`, src/host
   `capture.rs` 的 `register` / `tap_*`, `audio/live.rs` 的 `LiveOut`, acde-dom `src/media/stream.ts` 的 `syntheticSource`):

@@ -1,6 +1,8 @@
 #[cfg(target_os = "macos")]
 mod apple;
 pub mod bitstream;
+#[cfg(target_os = "linux")]
+mod gst;
 mod pcm;
 
 use std::sync::Arc;
@@ -89,7 +91,7 @@ impl Output {
 pub(crate) trait Session {
     fn push(&mut self, input: Input, out: &mut dyn FnMut(Output) -> bool) -> Result<(), String>;
     fn flush(&mut self, out: &mut dyn FnMut(Output) -> bool) -> Result<(), String>;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn poll(&mut self, _: &mut dyn FnMut(Output) -> bool) -> Result<(), String> {
         Ok(())
     }
@@ -97,31 +99,31 @@ pub(crate) trait Session {
 
 #[derive(Clone)]
 pub(crate) struct Waker {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     tx: Sender<Command>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     scheduled: Arc<AtomicBool>,
 }
 
 impl Waker {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn new(tx: &Sender<Command>) -> Self {
         Self { tx: tx.clone(), scheduled: Arc::new(AtomicBool::new(false)) }
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     fn new(_: &Sender<Command>) -> Self {
         Self {}
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn wake(&self) {
         if !self.scheduled.swap(true, Ordering::SeqCst) {
             _ = self.tx.send(Command::Poll);
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn polled(&self) {
         self.scheduled.store(false, Ordering::SeqCst);
     }
@@ -141,7 +143,12 @@ fn platform_supported(codec: Codec, config: &Config) -> bool {
     apple::supported(codec, config)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn platform_supported(codec: Codec, config: &Config) -> bool {
+    gst::supported(codec, config)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn platform_supported(_: Codec, _: &Config) -> bool {
     false
 }
@@ -151,7 +158,12 @@ fn open(config: &Config, waker: Waker) -> Result<Box<dyn Session>, String> {
     apple::open(config, waker)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn open(config: &Config, waker: Waker) -> Result<Box<dyn Session>, String> {
+    gst::open(config, waker)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn open(config: &Config, _: Waker) -> Result<Box<dyn Session>, String> {
     Err(format!("{} is not supported on this system", config.codec()))
 }
@@ -166,7 +178,7 @@ pub trait Sink: Send + 'static {
 enum Command {
     Push(Input),
     Flush(u32),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Poll,
     Stop,
 }
@@ -244,7 +256,7 @@ fn run(config: Config, rx: Receiver<Command>, waker: Waker, stopping: &AtomicBoo
                 }
                 result.map(|_| ())
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Command::Poll => {
                 waker.polled();
                 session.poll(&mut out)
