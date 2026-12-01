@@ -27,8 +27,9 @@ impl Deref for Handle {
 
 impl Handle {
     pub fn commit(&self) -> u64 {
+        let seq = self.handle.commit();
         self.dom.commit();
-        self.handle.commit()
+        seq
     }
 }
 
