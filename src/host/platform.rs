@@ -46,12 +46,16 @@ pub trait Window {
 
     fn start_drag_with_files(&self, data: std::collections::HashMap<String, String>, icon: Option<DragImage>, files: Vec<Outgoing>) {
         drop(files);
-        self.send(SurfaceCommand::StartDrag(data, icon));
+        if !data.is_empty() {
+            self.send(SurfaceCommand::StartDrag(data, icon));
+        }
     }
 
     fn set_clipboard_with_files(&self, entries: Vec<ClipboardEntry>, files: Vec<Outgoing>) {
         drop(files);
-        self.send(SurfaceCommand::SetClipboard(entries));
+        if !entries.is_empty() {
+            self.send(SurfaceCommand::SetClipboard(entries));
+        }
     }
 
     fn clipboard_files(&self, reply: ClipboardFilesReply) {
@@ -145,5 +149,58 @@ pub struct Headless;
 impl Platform for Headless {
     fn claim(&self, _: u64, _: RenderHandle, _: WindowFrame, _: Option<String>) -> Result<Box<dyn Window>, String> {
         Err("claimSurface: no windows here".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Heard(RefCell<Vec<&'static str>>);
+
+    impl Window for Heard {
+        fn window(&self) -> u32 {
+            1
+        }
+
+        fn content_offset(&self) -> (f64, f64) {
+            (0.0, 0.0)
+        }
+
+        fn pump(&self) -> Vec<Event> {
+            Vec::new()
+        }
+
+        fn has_events(&self) -> bool {
+            false
+        }
+
+        fn set_waker(&self, _: Option<Waker>) {}
+
+        fn send(&self, command: SurfaceCommand) {
+            self.0.borrow_mut().push(match command {
+                SurfaceCommand::StartDrag(..) => "drag",
+                SurfaceCommand::SetClipboard(..) => "clipboard",
+                _ => "other",
+            });
+        }
+    }
+
+    #[test]
+    fn a_frontend_without_files_hears_drags_and_copies_only_when_they_carry_data() {
+        let heard = Heard::default();
+        let file = || vec![Outgoing::bytes("a.txt", b"a".to_vec())];
+        heard.start_drag_with_files(Default::default(), None, file());
+        heard.set_clipboard_with_files(Vec::new(), file());
+        assert!(heard.0.borrow().is_empty());
+        heard.start_drag_with_files([("text/plain".to_owned(), "a".to_owned())].into(), None, file());
+        heard.set_clipboard_with_files(vec![ClipboardEntry::text("a")], file());
+        let got = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let answer = got.clone();
+        heard.clipboard_files(Box::new(move |files| *answer.lock().unwrap() = Some(files.len())));
+        assert_eq!(*heard.0.borrow(), ["drag", "clipboard"]);
+        assert_eq!(*got.lock().unwrap(), Some(0));
     }
 }
