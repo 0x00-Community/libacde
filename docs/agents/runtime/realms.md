@@ -31,6 +31,8 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
 - 不在表上的 V8 回调 (`bind::method` / `method_with` / `crate::methods!` 装的, 如 `host`、`port`、`workers`): 包一层 `realm::v8::entering`,
   调用时先进当前 context (即函数所在的 context) 的 realm. 直接 `v8::Function::new` / `builder` 建的不经这层, 碰 realm 局部量的要自己进
   (`createDocument`). 原生函数表用不包的 `bind::plain_method_with`, realm 由 data 给.
+  只读线程上的东西、不碰任何 realm 局部量的热路径 (`host` 的 `now`、`timeOrigin`、`log`、`encodeUtf8`、`parseUrl`、`randomBytes` 这些) 用
+  `crate::methods!(scope, obj, plain; …)` 装, 不包这一层; 以后谁改成要读 realm 局部量, 就挪回不带 `plain` 的那组.
 - 记住出生的 realm, 送达时进它: `Callback` (调用、`call_with` 的 make / after、释放登记项都在那个 realm 里跑; `alive()` 在 realm 关掉后是 false),
   `Post`、`Later` 的落定 (`deferred`、`offload` 的线程和执行器、`then` 的 finish). 送给已关 realm 的回调不跑.
 - 事件循环 (`rt.rs`) 一条线程一个, 上面挂的按 realm 分: `set_after_task` / `set_reporter` 记在调用时的 realm 名下, 每个任务之后按登记的先后

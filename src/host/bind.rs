@@ -6,6 +6,9 @@ use std::ops::{Deref, DerefMut};
 
 #[macro_export]
 macro_rules! methods {
+    ($scope:expr, $obj:expr, plain; $($name:literal => $f:expr),* $(,)?) => {
+        $( $crate::host::bind::plain_method_with($scope, $obj, $name, $f, None); )*
+    };
     ($scope:expr, $obj:expr, data = $data:expr; $($name:literal => $f:expr),* $(,)?) => {
         $( $crate::method_with($scope, $obj, $name, $f, Some($data)); )*
     };
