@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::host::bind::Slab;
 use crate::host::binding::{Args, Error, ErrorKind, Value};
+use crate::host::realm::realm_local;
 use crate::model::{Event, Inbox};
 
 #[path = "v8.rs"]
@@ -19,7 +20,7 @@ struct Frame {
     link: Arc<link::Link>,
 }
 
-thread_local! {
+realm_local! {
     static FRAMES: RefCell<Slab<Frame>> = RefCell::default();
 }
 
