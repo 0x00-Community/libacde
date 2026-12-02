@@ -53,6 +53,17 @@ test('ending a backend group: SIGTERM, then SIGKILL for whatever in it outlives 
   assert.deepEqual(polite.signals, ['SIGTERM'])
 })
 
+test("an app backend gets the session's temp folder and places, so its own paths are the ones the runtime gives pages", () => {
+  const session: Record<string, string> = {
+    HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/Users/me/Dopame', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
+    XDG_DOWNLOAD_DIR: '/Users/me/Dopame/Downloads', ACDE_DEV: '1', SECRET_TOKEN: 'no', XDG_CONFIG_HOME: '/Users/me/.config',
+  }
+  assert.deepEqual(BackendPlace.session((key) => session[key]), {
+    HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/Users/me/Dopame', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
+    XDG_DOWNLOAD_DIR: '/Users/me/Dopame/Downloads',
+  })
+})
+
 describe('the lifetime of an app backend', () => {
   const found = (id: string, lifetime?: 'window' | 'app') =>
     ({ dir: '/pkg', resources: [], app: { id, backend: { entry: `/app/${id}/backend/server.js`, port: 3000, ...(lifetime && { lifetime }) } } }) as never

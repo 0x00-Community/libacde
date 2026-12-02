@@ -9,7 +9,9 @@
   3 秒后组里还有进程就 SIGKILL 整组, 后端自己先退了也一样, 等组里全空才算停完, `endGroup`), 只有一种例外: acdev 说后端产物没变 (宿主的 `devreload` 事件 `data.backend = "same"`, 管家的 `backend: false`) 或原地换失败后页面自己要的
   `page.devreload`, 且后端还在跑, 就只重载页面, 后端留着 (`AppBackend.running`, 启动器 `#devReload`); 意外退出时打 warn `[<app>#backend] stopped (exit N); starting it again`, 先照停止的做法结束它组里剩下的子进程, 0.5 秒后重起, 一分钟内第 4 次崩溃后打 warn 不再起, 直到下次重载.
   这些行的目标是 `acde_host`, 后端自己的输出是 `acde::host::child` (Windows `acde::host::backends`, 日志目标是模块路径) 的 `[<app>#backend] …`, `acdev dev` 都留下. `child.rs` 起: 自己的会话和进程组, 环境从零建 (`ACDE_APP_ID` / `ACDE_APP_DATA` /
-  `ACDE_APP_SOCKETS` / `PORT` / `NODE_ENV=production` + 会话的 HOME、PATH、LANG 等), 工作目录 `$XDG_DATA_HOME/acde/apps/<id>/`, 输出前缀
+  `ACDE_APP_SOCKETS` / `PORT` / `NODE_ENV=production` + 会话的 HOME、PATH、LANG、TMPDIR 等 (`BackendPlace.ENV`), 再加会话的位置: `ACDE_PLACES` 和
+  `XDG_DESKTOP_DIR` / `XDG_DOCUMENTS_DIR` / `XDG_DOWNLOAD_DIR` / `XDG_MUSIC_DIR` / `XDG_PICTURES_DIR` / `XDG_VIDEOS_DIR`, 会话设了才有 (`BackendPlace.PLACES`, `BackendPlace.session`):
+  后端自己算文稿、下载这些位置时 (Electron 的 `app.getPath('documents')`) 得到的是运行时给页面的同一批, 不是宿主用户真实的家目录), 工作目录 `$XDG_DATA_HOME/acde/apps/<id>/`, 输出前缀
   `[<app>#backend]`, `PR_SET_PDEATHSIG` (子进程都由 `acde-fork` 线程 fork). preload 把 listen 换成 unix socket (`<acdev 的运行时目录>/<运行时的 pid>/<id>/`, acdev 的运行时目录是 `sys/os.ts` `ownRuntimeDir`: 有 `XDG_RUNTIME_DIR` 或在 Linux 上是那里的 `acde/`, 别处 `$TMPDIR/acde-<uid>` 本身就是 acdev 的, 不再套一层 (macOS 的 `TMPDIR` 很长, 104 字节里每个字都要省; 这样应用 id 能比 0.0.9 长 4 个字): 每个会话一份, acdev dev 和 acdev test 同时跑
   同一个应用不再互相删 socket; 应用的后端停了删它的目录, 启动器退出时删整个 pid 目录, 第一次起后端时扫掉进程已不在的 pid 目录;
   `<端口>.sock` 的路径超过 `sun_path` (macOS 104 字节, Linux 108) 时不起, 打一行 warn. Linux 上没有 `XDG_RUNTIME_DIR` 时用

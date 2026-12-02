@@ -14,7 +14,8 @@ type Exit = (code: number | null, signal: number | null) => void
 export type BackendInit = { readonly channel: true } | { readonly sockets: string } | Record<string, never>
 
 export const BackendPlace = {
-  ENV: ['HOME', 'USER', 'PATH', 'LANG', 'LANGUAGE', 'TZ', 'XDG_RUNTIME_DIR'] as readonly string[],
+  ENV: ['HOME', 'USER', 'PATH', 'LANG', 'LANGUAGE', 'TZ', 'TMPDIR', 'XDG_RUNTIME_DIR'] as readonly string[],
+  PLACES: ['ACDE_PLACES', 'XDG_DESKTOP_DIR', 'XDG_DOCUMENTS_DIR', 'XDG_DOWNLOAD_DIR', 'XDG_MUSIC_DIR', 'XDG_PICTURES_DIR', 'XDG_VIDEOS_DIR'] as readonly string[],
   SUN_PATH: { darwin: 104, freebsd: 104, linux: 108 } as Readonly<Record<string, number>>,
 
   windows(): boolean {
@@ -44,6 +45,15 @@ export const BackendPlace = {
     const max = BackendPlace.SUN_PATH[platform] ?? 104
     const bytes = new globalThis.TextEncoder().encode(socket).length
     return bytes < max ? null : `the socket path ${socket} is ${bytes} bytes, the system allows ${max - 1}: use a shorter app id or TMPDIR`
+  },
+
+  session(get?: (key: string) => string | undefined): Record<string, string> {
+    const env: Record<string, string> = {}
+    for (const key of [...BackendPlace.ENV, ...BackendPlace.PLACES]) {
+      const value = get ? get(key) : BackendPlace.env(key)
+      if (value) env[key] = value
+    }
+    return env
   },
 
   env(key: string): string | undefined {
@@ -221,11 +231,7 @@ export class AppBackend implements BackendHandle {
   }
 
   #env(): Record<string, string> {
-    const env: Record<string, string> = {}
-    for (const key of BackendPlace.ENV) {
-      const value = BackendPlace.env(key)
-      if (value) env[key] = value
-    }
+    const env = BackendPlace.session()
     const { id, backend } = this.#app
     const data = BackendPlace.dataDir(id)
     for (const [name, value] of Object.entries(backend!.env ?? {})) {
