@@ -62,7 +62,7 @@ export type AppManifest = Required<Omit<AppEntry, 'backend' | 'size' | 'sensitiv
   readonly lifecycle: Required<AppLifecycle>
   readonly backend: Required<AppBackend> | null
   readonly size: readonly [number, number] | null
-  readonly window: { readonly material: WindowMaterial | null }
+  readonly window: { readonly material: WindowMaterial | null; readonly preload?: string }
 }
 
 export interface Findings {
@@ -271,8 +271,11 @@ export class Manifest {
     if (typeof requests === 'string') return `app ${id}: ${requests}`
     const size = Manifest.#size(field('size'))
     if (size === undefined) return `app ${id}: size must be [width, height] in whole logical pixels`
-    const material = Manifest.material((field('window') as { material?: unknown } | undefined)?.material)
+    const windowField = field('window') as { material?: unknown; preload?: unknown } | undefined
+    const material = Manifest.material(windowField?.material)
     if (typeof material === 'string') return `app ${id}: window.material ${material}`
+    const preload = Manifest.preload(windowField?.preload)
+    if (preload === undefined) return `app ${id}: window.preload is the path of a JavaScript module in the assets, such as /app/${id}/preload.js`
     const services = Manifest.#services(field('services'))
     if (typeof services === 'string') return `app ${id}: ${services}`
     const optional = Manifest.#optional(field('optional'), capabilities)
@@ -299,7 +302,7 @@ export class Manifest {
       size,
       optional,
       services,
-      window: { material },
+      window: { material, ...(preload && { preload }) },
       lifecycle,
       actions,
     }
@@ -416,6 +419,8 @@ export class Manifest {
       seen.add(app.id)
       if (!app.entry.endsWith('/') && !resolve(app.entry))
         errors.push(`${at}: entry ${JSON.stringify(app.entry)} is in no assets directory`)
+      if (app.window?.preload && !resolve(app.window.preload))
+        errors.push(`${at}: window.preload ${JSON.stringify(app.window.preload)} is in no assets directory`)
       if (app.backend && !resolve(app.backend.entry))
         errors.push(`${at}: backend.entry ${JSON.stringify(app.backend.entry)} is in no assets directory`)
       if (Manifest.iconImage(app.icon)) {
@@ -506,6 +511,12 @@ export class Manifest {
     if (overrides !== undefined && !texts) return 'overrides maps parameter names to CSS strings'
     if (region !== undefined && region !== 'window' && region !== 'titlebar') return 'region is window or titlebar'
     return given as WindowMaterial
+  }
+
+  static preload(raw: unknown): string | null | undefined {
+    if (raw === undefined || raw === null) return null
+    if (typeof raw !== 'string' || !raw.startsWith('/') || raw.endsWith('/') || !/\.m?js$/.test(raw)) return undefined
+    return raw.split('/').every((part) => part !== '..' && part !== '.') && !raw.includes('\\') && !raw.includes('\0') ? raw : undefined
   }
 
   static #size(raw: unknown): readonly [number, number] | null | undefined {

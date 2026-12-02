@@ -220,6 +220,30 @@ describe('the window frame an app asks for', () => {
   })
 })
 
+describe('the preload module of an app\'s windows', () => {
+  const base = { id: 'notes', label: 'Notes', icon: 'text-editor', entry: '/app/notes/index.html' }
+  const app = (preload: unknown) => Manifest.app({ ...base, window: { preload } })
+
+  test('is the path of a JavaScript module the package carries, or left out', () => {
+    const read = (given: unknown) => {
+      const parsed = app(given)
+      return typeof parsed === 'string' ? parsed : parsed.window?.preload ?? null
+    }
+    assert.equal(read(undefined), null)
+    assert.equal(read('/app/notes/preload.js'), '/app/notes/preload.js')
+    assert.equal(read('/app/notes/preload.mjs'), '/app/notes/preload.mjs')
+    for (const bad of ['preload.js', '/app/notes/', '/app/notes/preload.css', '/app/../preload.js', 3]) {
+      assert.match(String(read(bad)), /^app notes: window.preload is the path of a JavaScript module/, String(bad))
+    }
+  })
+
+  test('must be in an assets directory', () => {
+    const manifest = { apiLevel: API_LEVEL, apps: [{ ...base, window: { preload: '/app/notes/gone.js' } }] } as unknown as PackageManifest
+    const found = (url: string) => url !== '/app/notes/gone.js'
+    assert.deepEqual(Manifest.check(manifest, () => true, found).errors, ['app "notes": window.preload "/app/notes/gone.js" is in no assets directory'])
+  })
+})
+
 describe('the id of an app', () => {
   const app = (id: string) => Manifest.app({ id, label: 'Notes', icon: 'text-editor', entry: '/index.html' })
 

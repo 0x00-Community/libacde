@@ -72,6 +72,11 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     return `${PageSource.ORIGIN}${inside}`
   }
 
+  static assetUrl(path: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
+    const match = PageSource.#longest(path, resources)
+    return `${PageSource.ORIGIN}/${match ? path.slice(match.prefix.length) : path.replace(/^\/+/, '')}`
+  }
+
   static htmlFor(entry: string, url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
     if (!url) return entry
     let path: string
