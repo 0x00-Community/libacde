@@ -46,6 +46,8 @@ type Ranged = NonNullable<Chooser['ranged']>
 const WHOLE_LIMIT = 64 * 1024 * 1024
 const CHUNK_LIMIT = 16 * 1024 * 1024
 
+type Staged = { readonly done: boolean; readonly code?: string; readonly message?: string }
+
 type Notice = { title: string; body: string; icon: string; tag: string }
 
 interface FolderSetup {
@@ -166,15 +168,28 @@ export class PageCalls implements HandOver {
     if (!picker?.readRange || !picker.openWrite || !picker.writeChunk) return undefined
     if (!picker.truncateWrite || !picker.commitWrite || !picker.abortWrite) return undefined
     const { readRange, openWrite, writeChunk, truncateWrite, commitWrite, abortWrite } = picker
+    const paths = new Map<string, string>()
     return {
       wholeLimit: WHOLE_LIMIT,
       chunkLimit: CHUNK_LIMIT,
       readRange: (file, offset, length, version) => readRange.call(picker, file.path, offset, length, version),
-      openWrite: (file, keep) => openWrite.call(picker, file.path, keep),
+      openWrite: async (file, keep) => {
+        const opened = await openWrite.call(picker, file.path, keep)
+        if (this.#files.has(file.path)) paths.set(opened.id, file.path)
+        return opened
+      },
       writeChunk: (id, offset, bytes) => writeChunk.call(picker, id, offset, bytes),
       truncateWrite: (id, size) => truncateWrite.call(picker, id, size),
-      commitWrite: (id) => commitWrite.call(picker, id),
-      abortWrite: (id) => abortWrite.call(picker, id),
+      commitWrite: (id) => {
+        const path = paths.get(id)
+        paths.delete(id)
+        if (path === undefined) return commitWrite.call(picker, id)
+        return this.#replacing(path, () => commitWrite.call(picker, id), () => abortWrite.call(picker, id))
+      },
+      abortWrite: (id) => {
+        paths.delete(id)
+        return abortWrite.call(picker, id)
+      },
     }
   }
 
@@ -252,10 +267,43 @@ export class PageCalls implements HandOver {
       write: async (file, bytes) => {
         const to = reach(file.path)
         if (!to) throw new Error('not a file or folder this page was given')
-        return to.write(file.path, bytes)
+        if (!this.#files.has(file.path)) return to.write(file.path, bytes)
+        return this.#replacing(file.path, () => to.write(file.path, bytes), async () => {})
       },
       ranged: this.#ranged(),
     }
+  }
+
+  async #replacing(path: string, work: () => Promise<void>, abort: () => Promise<void>): Promise<void> {
+    const name = path.slice(LENT_FILE.length)
+    const staged = await this.#staging('stage', { name })
+    if (!staged.done) {
+      if (!staged.code) return work()
+      await abort().catch(() => undefined)
+      throw PageCalls.#refused(staged)
+    }
+    try {
+      await work()
+    } catch (error) {
+      await this.#staging('replace', { name, keep: false })
+      throw error
+    }
+    const replaced = await this.#staging('replace', { name, keep: true })
+    if (!replaced.done) throw PageCalls.#refused(replaced)
+  }
+
+  async #staging(method: 'stage' | 'replace', options: object): Promise<Staged> {
+    try {
+      const answer = (await this.#rpc.call('page', method, [options])) as Staged | null
+      return answer && typeof answer.done === 'boolean' ? answer : { done: false }
+    } catch (error) {
+      this.#log(`${method}: ${(error as Error).message}`)
+      return { done: false }
+    }
+  }
+
+  static #refused(staged: Staged): Error {
+    return Object.assign(new Error(staged.message ?? 'the file could not be replaced'), { code: staged.code ?? 'EIO' })
   }
 
   async #ask(method: 'open' | 'save', options: unknown): Promise<unknown> {

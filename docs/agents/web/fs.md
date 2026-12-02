@@ -269,7 +269,15 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
   原生一侧在页面线程上换成文件夹路径 (`picker.rs` `start_folder`: 借出文件取 `Place` 的文件夹, 位置名取 `Workspace::place_dir`; 不是存在的文件夹就不给),
   放进 `OpenRequest` / `SaveRequest` 的 `start_in`. 路径只交给原生面板, 不进 JS. macOS 面板 `setDirectoryURL` (hostwin `chooser.rs` `start_in`, 记一行
   info `the panel starts in …`); Linux portal 的 `current_folder` (以 NUL 结尾的字节); `choose` 的预设答复记 `(starts in …)`. 借出文件夹里的句柄
-  (`lent:<name>/…`) 还没有路径可取 (`LentRoot` 不记路径), 当没给; 会话里 (管家的 `fs.pick`) 也还不传. C 接口 (`ffi.rs`) 的请求不带它.
+  (`lent:<name>/…`) 还没有路径可取 (`LentRoot` 不记路径), 当没给. 会话里启动器 `Lending` 把 `lent-file:` / `lent:` 开头的 `startIn` 原样放进管家的 `fs.pick`,
+  管家换成那个借出条目的文件夹交门户的 `current_folder` (位置名不传). C 接口 (`ffi.rs`) 的请求不带它.
+- 会话里的写权限和原子替换 (管家交的描述符没有 `Place`): `Lending.permit` 调管家 `fs.permit({name})`, 桌面问用户, 允许后应答带新的读写描述符,
+  启动器以同名 `adoptLent` 换掉借出条目 (可写). 写入时页面胶水 `PageCalls.#replacing` 包住整写 `write` 和分块写的 `commitWrite`: 先发页面调用 `stage {name}`
+  → 启动器 `Lending.stage` → 管家 `fs.draft` (草稿在原文件的文件夹里) → `adoptLent` 种类 `draft` (`web.rs` `restage` → `LentFile::stage`, 存进 `Held.staged`);
+  接下来这次 `LentFile::write` / `pour` 写进草稿并 `sync_all` (原文件不动); 再发 `replace {name, keep}` → 管家 `fs.replace` 核对、`rename`、`fsync` 文件夹,
+  应答的新描述符以种类 `reopened` 换进 `Held.file` (`LentFile::reopened`). 写失败时 `keep: false` 让管家删草稿. 管家回 404 / 409 / 403 时启动器换成
+  `ENOENT` / `ECONFLICT` / `EACCES` (`{done: false, code, message}`), 页面胶水抛带这个 code 的错, acde-dom 报 `NotFoundError` / `NotReadableError` /
+  `NotAllowedError`, 什么都没写. 宿主窗口里没有管家, `stage` 回 `{done: false}`, 写入照旧走 `Place`.
 - 两种都回 `{name, label, writable}` (打开是它的数组), 名字由管家给或 libacde 取 (`file`、`file-2`…), 登记在进程内 (`fs/mod.rs` 的 `Shared.files`,
   按应用编号; 撤销 `unlend {name}` 同时查文件和文件夹). 页面的文件 handle 内部键是 `lent-file:<name>`, 读写都经 `natives.picker` 到 `PickedFolders`,
   它按名字在这个应用的借出文件里找 (`Workspace::lent_file`), 别的应用的找不到 (403 `EACCES`); `writable` 为假时写入 403.

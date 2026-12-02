@@ -124,6 +124,8 @@ class Launcher {
         this.#lending.openFiles(title, multiple, filters, startIn),
       saveFile: (title: string, name: string, filters: readonly FileFilter[], startIn: string) => this.#lending.saveFile(title, name, filters, startIn),
       permit: (title: string, message: string, name: string, buttons: readonly string[]) => this.#lending.permit(title, message, name, buttons),
+      stage: (name: string) => this.#lending.stage(name),
+      replace: (name: string, keep: boolean) => this.#lending.replace(name, keep),
       choose: (kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string) => {
         try {
           mayChoose(this.session.found?.app)
