@@ -9,7 +9,7 @@ use crate::host::surface::{Event, Surface};
 mod dialog;
 mod surface;
 
-pub(crate) use dialog::{DIALOG_ANSWER, watch_stopping};
+pub(crate) use dialog::{DIALOG_ANSWER, page_stopping, watch_stopping};
 pub(crate) use surface::{SURFACE, clipboard_files};
 
 #[derive(Default)]

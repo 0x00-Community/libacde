@@ -248,10 +248,15 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         open(on_event, false, |client, deliver| client.request(to, method, path, headers, body, deliver))
     }
     "requestSync" => fn request_sync(args) {
-        let Some(stopping) = crate::host::worker::stopping() else {
-            return Err(Error::new(ErrorKind::Type, format!("{NAME}: a synchronous request blocks its thread, so only a worker may make one")));
-        };
         let to = dial(args, 0)?;
+        let (stopping, page) = match crate::host::worker::stopping() {
+            Some(stopping) => (stopping, false),
+            None => match crate::host::webnative::page_stopping() {
+                Some(stopping) if !matches!(to, Dial::Url(_)) => (stopping, true),
+                Some(_) => return Err(Error::new(ErrorKind::Type, format!("{NAME}: a page blocks only on its app's own backend, not the network"))),
+                None => return Err(Error::new(ErrorKind::Type, format!("{NAME}: a synchronous request blocks its thread, so only a worker or a page may make one"))),
+            },
+        };
         let method = args.string(1);
         let path = args.string(2);
         let headers = headers(args, 3)?;
@@ -263,7 +268,15 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         } else {
             None
         };
-        Ok(Value::Array(blocking(to, method, path, headers, body, &stopping).into_iter().map(event_value).collect()))
+        let busy = page.then(|| crate::host::rt::current().busy());
+        if let Some(busy) = &busy {
+            busy.store(0, Ordering::Relaxed);
+        }
+        let events = blocking(to, method, path, headers, body, &stopping);
+        if let Some(busy) = &busy {
+            busy.store(crate::host::rt::busy_stamp(), Ordering::Relaxed);
+        }
+        Ok(Value::Array(events.into_iter().map(event_value).collect()))
     }
     "websocket" => fn websocket(args) {
         let to = dial(args, 0)?;
@@ -411,7 +424,8 @@ mod tests {
     }
 
     #[test]
-    fn only_a_worker_thread_may_block() {
-        assert!(crate::host::worker::stopping().is_none(), "a thread that runs no worker is a page's");
+    fn only_a_worker_or_page_thread_may_block() {
+        assert!(crate::host::worker::stopping().is_none(), "a thread that runs no worker has no worker flag");
+        assert!(crate::host::webnative::page_stopping().is_none(), "a thread that runs no page has no page flag");
     }
 }

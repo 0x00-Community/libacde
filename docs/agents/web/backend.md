@@ -97,7 +97,9 @@
     以 `CORS:` 开头); 页面只看得到安全名单里的响应头和 `Access-Control-Expose-Headers` 列的. `Request.mode`: `no-cors` 只许 GET / HEAD / POST
     和安全名单里的头, 回不透明响应 (status 0, type `opaque`, 没有头和 body); `same-origin` 不许跨源. 重定向照常跟 (每跳都查 CORS, 换到第三个源后
     `Origin: null`). 跨源请求不带也不存 cookie (所有主机对 `acde.local` 都是第三方, 和 Safari 拦第三方 cookie 一样); 同源 (后端) 的 cookie 照旧.
-  - 被禁的请求头 (Host、Cookie、Origin、Referer、Accept-Encoding、`Sec-*`、`Proxy-*` …) 页面设了也不发. 同步 XHR 只给本地资源.
+  - 被禁的请求头 (Host、Cookie、Origin、Referer、Accept-Encoding、`Sec-*`、`Proxy-*` …) 页面设了也不发. 同步 XHR: 包里的文件当场读; 到自己应用后端的 (同源非资源路径、`localhost:<port>`) 走阻塞的 `requestSync` (`js/dom/src/core/net/xhr.ts` `#backendSync`, 同 `exchangeSync`:
+    重定向、Cookie、CORS 都照异步的走), 页面线程一直等到响应完 (等的时候不算忙, 卡死检测不报; 窗口关掉或页面线程要停时放弃, 抛 `NetworkError`), 响应上限同 worker 的 `importScripts`;
+    页面的同步请求不发到网络 (`src/host/backend.rs` 拒绝 `Dial::Url`, 抛 `NetworkError`). 用途: Electron 应用的 `ipcRenderer.sendSync`.
   - body (acde-dom `core/net/index.ts` `Body`): 读 body (`text()` 等) 用流的 reader 读完且不放锁 (规范的 fully read), 之后 `body.locked` 是 true;
     null body 读了不算 `bodyUsed`. `Response.clone()` 保留 `error` / `opaque` 的 status 0 和 type. URL 带用户名或密码的 `Request` 抛 TypeError.
   - 经典 `<script src>` 从别的主机取时不查 CORS (和浏览器一样, 不带 `crossorigin` 的脚本照样执行): `page.ts` 经 `core/net/` 的内部 `scriptSource`, 不是页面能用的接口.

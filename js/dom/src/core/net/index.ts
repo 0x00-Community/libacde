@@ -651,12 +651,12 @@ export function exchange(
   }
 }
 
-/** a request answered before this returns (a worker's importScripts): the same exchange as `exchange` (redirects, cookies, CORS),
+/** a request answered before this returns (a worker's importScripts, a synchronous XMLHttpRequest): the same exchange as `exchange` (redirects, cookies, CORS),
  * each backend request made with the blocking `requestSync` and its events handed on once the exchange has asked for it.
  * Throws an Error with the reason when no complete response came back */
 export function exchangeSync(first: Target, request: ExchangeRequest, kind: RequestKind): { head: ExchangeHead; body: Uint8Array } {
   const native = transport
-  if (!native?.requestSync) throw new Error('synchronous requests are made only in a worker')
+  if (!native?.requestSync) throw new Error('this runtime makes no synchronous requests')
   const owed: Array<() => void> = []
   let ids = 0
   const blocking: ExchangeTransport = {
