@@ -936,7 +936,9 @@ globalThis.getAnswer = (n) => registered(n).answer;
                 let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).unwrap();
                 let value = |scope: &mut v8::PinScope, js| bind::run_script(scope, js, "assert.js").unwrap().number_value(scope).unwrap();
                 assert_eq!(value(scope, "globalThis.getAnswer(3)"), 6.0);
-                let update = MODULE.replace("factor * n,", "factor * n + 10,").replace("return n + 1;", "return n + 20;");
+                let update = MODULE
+                    .replace("factor * n,", "factor * n + 10,")
+                    .replace("return n + 1;", "const imported = await import('./app.js'); return n + 20 + Number(imported.url === import.meta.url);");
                 live_edit(scope, URL, &update).expect("replace the arrow and async function bodies");
                 assert_eq!(value(scope, "globalThis.getAnswer(3)"), 16.0);
                 assert_eq!(value(scope, "Number(globalThis.sameModule(3))"), 1.0);
@@ -946,7 +948,7 @@ globalThis.getAnswer = (n) => registered(n).answer;
                 let three = v8::Number::new(scope, 3.0).into();
                 let later = v8::Local::<v8::Promise>::try_from(function.call(scope, receiver, &[three]).unwrap()).unwrap();
                 scope.perform_microtask_checkpoint();
-                assert_eq!(later.result(scope).number_value(scope), Some(23.0));
+                assert_eq!(later.result(scope).number_value(scope), Some(24.0));
                 live_edit(scope, URL, MODULE).expect("restore the same bodies on the same session");
                 assert_eq!(value(scope, "globalThis.getAnswer(3)"), 6.0);
             });
@@ -1041,5 +1043,117 @@ globalThis.getAnswer = (n) => registered(n).answer;
             assert_ne!(location["scriptId"], script_id);
             stop();
         });
+    }
+}
+
+#[cfg(test)]
+mod cdp_compat {
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Instant;
+
+    use serde_json::{Value, json};
+
+    use super::code_cache_tests::{Memory, URL, engine_runs};
+    use super::*;
+
+    fn next(rx: &Receiver<Value>, time: Duration, wanted: impl Fn(&Value) -> bool) -> Option<Value> {
+        let deadline = Instant::now() + time;
+        loop {
+            let event = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
+            if wanted(&event) {
+                return Some(event);
+            }
+        }
+    }
+
+    fn probe(source: &str, prepare: &str, replacement: &str, call: &str, breakpoint: bool, remove: bool) -> Value {
+        let source = source.to_owned();
+        let prepare = prepare.to_owned();
+        let replacement = replacement.to_owned();
+        let call = call.to_owned();
+        engine_runs(move |runtime| {
+            use crate::host::inspector::{attach, dispatch_posted, remote, stop};
+            set_loader(Rc::new(Memory(source.clone())));
+            let script_id = runtime.task(|scope| {
+                attach(scope, "cdp-compat");
+                let promise = import(scope, URL).unwrap();
+                scope.perform_microtask_checkpoint();
+                assert_eq!(promise.state(), v8::PromiseState::Fulfilled);
+                assert!(bind::run_script(scope, &prepare, "prepare.js").is_some());
+                let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).unwrap();
+                let key = bind::string(scope, "entry");
+                let entry = v8::Local::<v8::Function>::try_from(namespace.get(scope, key.into()).unwrap()).unwrap();
+                entry.script_id().to_string()
+            });
+            let remote = remote().unwrap();
+            let (tx, rx) = channel::<Value>();
+            let session = remote.connect(Arc::new(move |text| _ = tx.send(serde_json::from_str(&text).unwrap())));
+            let send = |runtime: &mut crate::host::rt::Runtime, id, method, params| {
+                remote.send(session, json!({"id":id,"method":method,"params":params}).to_string());
+                runtime.task(dispatch_posted);
+                next(&rx, Duration::from_secs(2), |event| event["id"] == id).expect("a CDP reply")
+            };
+            send(runtime, 1, "Debugger.enable", json!({}));
+            let breakpoint_id = if breakpoint {
+                let line = source.lines().position(|line| line.contains("return n")).unwrap();
+                let result = send(runtime, 2, "Debugger.setBreakpoint", json!({"location":{"scriptId":script_id,"lineNumber":line}}));
+                let id = result["result"]["breakpointId"].as_str().expect("a breakpoint").to_owned();
+                Some(id)
+            } else {
+                None
+            };
+            let update = send(runtime, 3, "Debugger.setScriptSource", json!({"scriptId":script_id,"scriptSource":replacement}));
+            if remove && let Some(id) = &breakpoint_id {
+                send(runtime, 4, "Debugger.removeBreakpoint", json!({"breakpointId":id}));
+            }
+            let driving = remote.clone();
+            let driver = breakpoint.then(|| {
+                std::thread::spawn(move || {
+                    let wait = if remove { Duration::from_millis(250) } else { Duration::from_secs(4) };
+                    let pause = next(&rx, wait, |event| event["method"] == "Debugger.paused");
+                    driving.disconnect(session);
+                    pause.map(|pause| pause["params"]["callFrames"][0]["location"].clone())
+                })
+            });
+            let output = runtime.task(|scope| bind::run_script(scope, &call, "call.js").unwrap().to_rust_string_lossy(scope));
+            let location = driver.and_then(|driver| driver.join().unwrap());
+            remote.disconnect(session);
+            stop();
+            json!({"update":update,"result":output,"location":location,"originalScript":script_id})
+        })
+    }
+
+    #[test]
+    fn script_id_breakpoints_follow_edits_and_can_be_removed() {
+        let source = "export function entry(n) {\n  return n + 1;\n}\nglobalThis.entry = entry;\n";
+        let update = source.replace("n + 1", "n + 100");
+        let kept = probe(source, "", &update, "entry(2)", true, false);
+        assert_eq!(kept["update"]["result"]["status"], "Ok", "{kept}");
+        assert_eq!(kept["result"], "102", "{kept}");
+        assert_eq!(kept["location"]["lineNumber"], 1, "{kept}");
+        assert_ne!(kept["location"]["scriptId"], kept["originalScript"], "{kept}");
+
+        let removed = probe(source, "", &update, "entry(2)", true, true);
+        assert_eq!(removed["update"]["result"]["status"], "Ok", "{removed}");
+        assert_eq!(removed["result"], "102", "{removed}");
+        assert!(removed["location"].is_null(), "{removed}");
+    }
+
+    #[test]
+    fn a_generator_can_be_edited_until_a_reachable_iterator_exists() {
+        let generator = "export function* entry(n) {\n  yield n;\n  yield n + 1;\n}\nglobalThis.entry = entry;\n\
+                         globalThis.other = function*() { yield 0 };\n";
+        let update = generator.replace("n + 1", "n + 100");
+        for (prepare, call, status, expected) in [
+            ("", "[...entry(2)].join(',')", "Ok", "2,102"),
+            ("globalThis.iterator = entry(2)", "[...iterator].join(',')", "BlockedByActiveGenerator", "2,3"),
+            ("globalThis.iterator = entry(2); iterator.next()", "[...iterator].join(',')", "BlockedByActiveGenerator", "3"),
+            ("globalThis.iterator = entry(2); iterator.return()", "[...entry(2)].join(',')", "Ok", "2,102"),
+            ("globalThis.iterator = other(); iterator.next()", "[...entry(2)].join(',')", "Ok", "2,102"),
+        ] {
+            let actual = probe(generator, prepare, &update, call, false, false);
+            assert_eq!(actual["update"]["result"]["status"], status, "{actual}");
+            assert_eq!(actual["result"], expected, "{actual}");
+        }
     }
 }

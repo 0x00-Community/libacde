@@ -60,6 +60,7 @@ impl V8InspectorClientImpl for Client {
 struct Inbox {
     reply: RefCell<Option<String>>,
     scripts: RefCell<HashMap<String, String>>,
+    script_urls: RefCell<HashMap<String, String>>,
 }
 
 struct Replies(Rc<Inbox>);
@@ -78,20 +79,36 @@ impl ChannelImpl for Replies {
         let params = &value["params"];
         if let (Some(url), Some(id)) = (params["url"].as_str(), params["scriptId"].as_str())
             && !url.is_empty()
-            && params["isModule"].as_bool() == Some(true)
         {
-            self.0.scripts.borrow_mut().insert(url.to_owned(), id.to_owned());
+            self.0.script_urls.borrow_mut().insert(id.to_owned(), url.to_owned());
+            if params["isModule"].as_bool() == Some(true) {
+                self.0.scripts.borrow_mut().insert(url.to_owned(), id.to_owned());
+            }
         }
     }
 
     fn flush_protocol_notifications(&self) {}
 }
 
-struct Forward(Sink, page::Resolving);
+#[derive(Default)]
+struct Breakpoints {
+    pending: RefCell<HashMap<i32, String>>,
+    discarded: RefCell<Vec<String>>,
+    cleaning: Cell<bool>,
+}
+
+type BreakpointReplies = Rc<Breakpoints>;
+
+struct Forward(Sink, page::Resolving, BreakpointReplies);
 
 impl ChannelImpl for Forward {
-    fn send_response(&self, _: i32, mut message: UniquePtr<StringBuffer>) {
+    fn send_response(&self, id: i32, mut message: UniquePtr<StringBuffer>) {
         if let Some(text) = message.as_mut().map(|m| m.string().to_string()) {
+            if self.2.cleaning.get() && id == i32::MIN {
+                return;
+            }
+            let original = self.2.pending.borrow_mut().remove(&id);
+            let text = original.and_then(|script_id| breakpoint_reply(&self.2, &text, &script_id)).unwrap_or(text);
             (self.0)(page::resolved(&self.1, text));
         }
     }
@@ -127,6 +144,11 @@ struct Session {
     debugging: Cell<bool>,
 }
 
+struct ExtraSession {
+    session: V8InspectorSession,
+    breakpoints: BreakpointReplies,
+}
+
 #[derive(Default)]
 struct Pause {
     quit: Cell<bool>,
@@ -137,7 +159,7 @@ struct Pause {
 struct State {
     main: Session,
     pause: Pause,
-    extra: RefCell<HashMap<u32, Rc<V8InspectorSession>>>,
+    extra: RefCell<HashMap<u32, Rc<ExtraSession>>>,
     remote: Remote,
     name: String,
     listed: bool,
@@ -208,9 +230,10 @@ pub fn dispatch_posted(scope: &mut v8::PinScope) {
                 let s = s.borrow();
                 let Some(s) = s.as_ref() else { return };
                 s.page.connected(id, sink.clone());
-                let channel = Channel::new(Box::new(Forward(sink, s.page.resolving(id))));
+                let breakpoints = BreakpointReplies::default();
+                let channel = Channel::new(Box::new(Forward(sink, s.page.resolving(id), breakpoints.clone())));
                 let session = s.inspector.connect(GROUP, channel, StringView::empty(), V8InspectorClientTrustLevel::FullyTrusted);
-                if s.extra.borrow_mut().insert(id, Rc::new(session)).is_none() {
+                if s.extra.borrow_mut().insert(id, Rc::new(ExtraSession { session, breakpoints })).is_none() {
                     rt::current().keep_alive(true);
                 }
             }),
@@ -224,7 +247,9 @@ pub fn dispatch_posted(scope: &mut v8::PinScope) {
                 }
                 let session = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.extra.borrow().get(&id).cloned()));
                 if let Some(session) = session {
-                    session.dispatch_protocol_message(StringView::from(message.as_bytes()));
+                    let message = breakpoint_message(&session.breakpoints, &message).unwrap_or(message);
+                    session.session.dispatch_protocol_message(StringView::from(message.as_bytes()));
+                    clear_discarded_breakpoints(&session);
                 }
             }
             Posted::Page(id, message) if page::set_inspected(scope, id, &message) => {}
@@ -232,7 +257,7 @@ pub fn dispatch_posted(scope: &mut v8::PinScope) {
                 Some(evaluate) => {
                     let session = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.extra.borrow().get(&id).cloned()));
                     if let Some(session) = session {
-                        session.dispatch_protocol_message(StringView::from(evaluate.as_bytes()));
+                        session.session.dispatch_protocol_message(StringView::from(evaluate.as_bytes()));
                     }
                 }
                 None => page::message(scope, id, &message),
@@ -306,7 +331,7 @@ unsafe extern "C" fn interrupted(_: v8::UnsafeRawIsolatePtr, _: *mut std::ffi::c
     for (id, text) in pending.take_pauses() {
         let session = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.extra.borrow().get(&id).cloned()));
         if let Some(session) = session {
-            session.dispatch_protocol_message(StringView::from(text.as_bytes()));
+            session.session.dispatch_protocol_message(StringView::from(text.as_bytes()));
         }
     }
 }
@@ -361,6 +386,145 @@ fn debugging() {
     }
 }
 
+fn script_url(script_id: &str) -> Option<String> {
+    debugging();
+    STATE.with(|state| {
+        let state = state.borrow();
+        let scripts = state.as_ref()?.main.inbox.scripts.borrow();
+        scripts.iter().find(|(_, id)| id.as_str() == script_id).map(|(url, _)| url.clone())
+    })
+}
+
+fn breakpoint_message(pending: &BreakpointReplies, message: &str) -> Option<String> {
+    use serde_json::{Value, json};
+
+    if !message.contains("Debugger.setBreakpoint") {
+        return None;
+    }
+    let request: Value = serde_json::from_str(message).ok()?;
+    if request["method"] != "Debugger.setBreakpoint" {
+        return None;
+    }
+    let id = i32::try_from(request["id"].as_i64()?).ok()?;
+    let params = &request["params"];
+    let location = &params["location"];
+    let script_id = location["scriptId"].as_str()?;
+    let url = script_url(script_id)?;
+    if !live_edit::is_editable(&url) {
+        return None;
+    }
+    let mut pattern = String::from("^");
+    for letter in url.chars() {
+        if ".^$*+?()[]{}|\\".contains(letter) {
+            pattern.push('\\');
+        }
+        pattern.push(letter);
+    }
+    pattern.push_str("$(?:)");
+    let line = location["lineNumber"].as_u64()?;
+    let column = location["columnNumber"].as_u64().unwrap_or(0);
+    let condition = params["condition"].as_str().unwrap_or_default();
+    pending.pending.borrow_mut().insert(id, script_id.into());
+    Some(
+        json!({
+            "id": id,
+            "method": "Debugger.setBreakpointByUrl",
+            "params": {"urlRegex": pattern, "lineNumber": line, "columnNumber": column, "condition": condition }
+        })
+        .to_string(),
+    )
+}
+
+fn breakpoint_reply(pending: &BreakpointReplies, text: &str, script_id: &str) -> Option<String> {
+    use serde_json::{Value, json};
+
+    let mut reply: Value = serde_json::from_str(text).ok()?;
+    let result = reply["result"].as_object_mut()?;
+    let locations = result.remove("locations")?;
+    if let Some(location) = locations.as_array()?.iter().find(|location| location["scriptId"] == script_id) {
+        result.insert("actualLocation".into(), location.clone());
+    } else if let Some(location) = locations.as_array()?.first() {
+        result.insert("actualLocation".into(), location.clone());
+    } else {
+        if let Some(id) = result.get("breakpointId").and_then(Value::as_str) {
+            pending.discarded.borrow_mut().push(id.to_owned());
+        }
+        reply = json!({"id": reply["id"], "error": {"code": -32000, "message": "Could not resolve breakpoint"}});
+    }
+    Some(reply.to_string())
+}
+
+fn clear_discarded_breakpoints(session: &ExtraSession) {
+    let pending = &session.breakpoints;
+    let discarded = std::mem::take(&mut *pending.discarded.borrow_mut());
+    for breakpoint in discarded {
+        let request = serde_json::json!({
+            "id": i32::MIN, "method": "Debugger.removeBreakpoint", "params": { "breakpointId": breakpoint }
+        })
+        .to_string();
+        pending.cleaning.set(true);
+        session.session.dispatch_protocol_message(StringView::from(request.as_bytes()));
+        pending.cleaning.set(false);
+    }
+}
+
+fn has_active_generator(url: &str, lookup: &str, changed: &[usize]) -> Result<bool, String> {
+    use serde_json::{Value, json};
+
+    const GROUP: &str = "acde-live-edit-generators";
+    fn result(method: &str, params: Value) -> Option<Value> {
+        let reply: Value = serde_json::from_str(&send(method, &params.to_string())?).ok()?;
+        reply.get("result").cloned()
+    }
+
+    let call = format!("{lookup}Body={lookup}({},", serde_json::to_string(url).unwrap());
+    let delegate = format!("function* {lookup}Generator");
+    debugging();
+    let active = (|| {
+        for expression in ["Object.getPrototypeOf((function*(){}).prototype)", "Object.getPrototypeOf((async function*(){}).prototype)"] {
+            let proto = result("Runtime.evaluate", json!({"expression": expression, "objectGroup": GROUP, "silent": true, "throwOnSideEffect": true}))?;
+            let prototype = proto["result"]["objectId"].as_str()?;
+            let objects = result("Runtime.queryObjects", json!({"prototypeObjectId": prototype, "objectGroup": GROUP}))?;
+            let array = objects["objects"]["objectId"].as_str()?;
+            let properties = result("Runtime.getProperties", json!({"objectId": array, "ownProperties": true}))?;
+            for property in properties["result"].as_array()? {
+                let value = &property["value"];
+                if value["subtype"] != "generator" {
+                    continue;
+                }
+                let object_id = value["objectId"].as_str()?;
+                let properties = result("Runtime.getProperties", json!({"objectId": object_id, "ownProperties": true}))?;
+                let Some(properties) = properties["internalProperties"].as_array() else { continue };
+                let internal = |name| properties.iter().find(|item| item["name"] == name).map(|item| &item["value"]["value"]);
+                if internal("[[GeneratorState]]") == Some(&Value::String("closed".to_owned())) {
+                    continue;
+                }
+                let Some(script) = internal("[[GeneratorLocation]]").and_then(|location| location["scriptId"].as_str()) else { continue };
+                let same_module = STATE.with(|state| {
+                    state.borrow().as_ref().is_some_and(|state| state.main.inbox.script_urls.borrow().get(script).is_some_and(|source_url| source_url == url))
+                });
+                if same_module {
+                    let description =
+                        properties.iter().find(|item| item["name"] == "[[GeneratorFunction]]").and_then(|item| item["value"]["description"].as_str());
+                    let site = description.and_then(|description| {
+                        description
+                            .split_once(&delegate)
+                            .and_then(|(_, tail)| tail.split('(').next())
+                            .or_else(|| description.split_once(&call).and_then(|(_, tail)| tail.split(',').next()))
+                            .and_then(|index| index.parse::<usize>().ok())
+                    });
+                    if site.is_none_or(|site| changed.contains(&site)) {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        Some(false)
+    })();
+    send("Runtime.releaseObjectGroup", &json!({"objectGroup": GROUP}).to_string());
+    active.ok_or_else(|| "cannot inspect live generator state".into())
+}
+
 fn live_edit_reply(scope: &mut v8::PinScope, message: &str) -> Option<String> {
     use serde_json::{Value, json};
 
@@ -371,19 +535,16 @@ fn live_edit_reply(scope: &mut v8::PinScope, message: &str) -> Option<String> {
     let method = request["method"].as_str()?;
     let params = &request["params"];
     let script_id = params["scriptId"].as_str()?;
-    debugging();
-    let url = STATE.with(|state| {
-        let state = state.borrow();
-        let scripts = state.as_ref()?.main.inbox.scripts.borrow();
-        scripts.iter().find(|(_, id)| id.as_str() == script_id).map(|(url, _)| url.clone())
-    })?;
+    let url = script_url(script_id)?;
     let result = match method {
         "Debugger.getScriptSource" => json!({ "scriptSource": live_edit::source(&url)? }),
         "Debugger.setScriptSource" => {
             crate::host::modules::produce_owed(scope);
             match live_edit_checked(scope, &url, params["scriptSource"].as_str()?, params["dryRun"].as_bool().unwrap_or(false)) {
                 Ok(()) => json!({ "status": "Ok" }),
-                Err(error) if matches!(error.as_str(), "BlockedByActiveFunction" | "BlockedByTopLevelEsModuleChange") => json!({ "status": error }),
+                Err(error) if matches!(error.as_str(), "BlockedByActiveFunction" | "BlockedByActiveGenerator" | "BlockedByTopLevelEsModuleChange") => {
+                    json!({ "status": error })
+                }
                 Err(error) if error.starts_with("compile error:") => json!({ "status": "CompileError", "exceptionDetails": {
                     "exceptionId": 0, "text": error, "lineNumber": 0, "columnNumber": 0, "scriptId": script_id
                 } }),

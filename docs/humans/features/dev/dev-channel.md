@@ -12,7 +12,7 @@ While `acdev dev` runs, the runtime opens a private channel that acdev's command
 
 ## Reloading
 
-- **Hot reload**. When a rebuild only changes stylesheets and module function bodies, the page can swap them in place. Registered callbacks keep their identity and closure state. Edits to the module top level, generators, classic scripts, or code that is paused still use the reload path. DevTools breakpoints set by URL can stop in edited code. Edited frames have a new V8 script ID, and breakpoints set by script ID stay with that script.
+- **Hot reload**. When a rebuild only changes stylesheets and module function bodies, the page can swap them in place. Registered callbacks keep their identity and closure state. Edits are refused while execution is paused, while a generator being edited has a live iterator, or when the module top level changes. DevTools reports the refusal and leaves the page running. A build-triggered hot reload falls back to a full page reload. Breakpoints set by URL or on the original module follow edited code and remain removable. V8 assigns a new script ID to the edited frame.
 - **Full reload** keeps what the user was doing: before closing, the old page is asked for form values, scroll positions, focus and selection (elements matched by id or position), and the new page gets them back a few times during its first 1.5 seconds. Component state in JavaScript is not kept.
 - A reload of an app reopens its windows where they were (re-centred if the manifest's size changed); a reload of the desktop restarts the desktop page but not its services.
 - Quitting closes pages, stops backends and removes sockets, with a hard exit after 6 seconds.

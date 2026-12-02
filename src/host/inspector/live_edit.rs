@@ -4,7 +4,7 @@ use std::fmt::Write;
 use std::ops::Range;
 
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{ArrowFunctionBody, ArrowFunctionExpression, Function, FunctionBody, ImportMeta};
+use oxc_ast::ast::{ArrowFunctionBody, ArrowFunctionExpression, Function, FunctionBody, ImportExpression, ImportMeta, Super};
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
@@ -40,7 +40,8 @@ struct Site {
 struct Sites {
     sites: Vec<Site>,
     roots: Vec<usize>,
-    import_meta: Vec<Range<usize>>,
+    module_expressions: Vec<(Range<usize>, &'static str)>,
+    super_references: Vec<usize>,
 }
 
 impl Sites {
@@ -60,7 +61,17 @@ impl Sites {
 
 impl<'a> Visit<'a> for Sites {
     fn visit_import_meta(&mut self, expression: &ImportMeta) {
-        self.import_meta.push(expression.span.start as usize..expression.span.end as usize);
+        self.module_expressions.push((expression.span.start as usize..expression.span.end as usize, "Meta()"));
+    }
+
+    fn visit_import_expression(&mut self, expression: &ImportExpression<'a>) {
+        let start = expression.span.start as usize;
+        self.module_expressions.push((start..start + "import".len(), "Import"));
+        walk::walk_import_expression(self, expression);
+    }
+
+    fn visit_super(&mut self, expression: &Super) {
+        self.super_references.push(expression.span.start as usize);
     }
 
     fn visit_function(&mut self, function: &Function<'a>, flags: ScopeFlags) {
@@ -100,7 +111,7 @@ impl Script {
         }
         let mut shape = Sites::default();
         shape.visit_program(&parsed.program);
-        shape.import_meta.sort_by_key(|range| range.start);
+        shape.module_expressions.sort_by_key(|(range, _)| range.start);
         shape.sites.sort_by_key(|site| (site.body.start, std::cmp::Reverse(site.body.end)));
         let mut parents = Vec::<usize>::new();
         for index in 0..shape.sites.len() {
@@ -134,11 +145,11 @@ impl Script {
     fn render_text(&self, range: Range<usize>, replacing: bool, out: &mut String) {
         let mut offset = range.start;
         if replacing {
-            let first = self.shape.import_meta.partition_point(|meta| meta.start < offset);
-            for meta in self.shape.import_meta[first..].iter().take_while(|meta| meta.end <= range.end) {
-                out.push_str(&self.source[offset..meta.start]);
-                _ = write!(out, "{}Meta()", self.lookup);
-                offset = meta.end;
+            let first = self.shape.module_expressions.partition_point(|(range, _)| range.start < offset);
+            for (span, helper) in self.shape.module_expressions[first..].iter().take_while(|(span, _)| span.end <= range.end) {
+                out.push_str(&self.source[offset..span.start]);
+                _ = write!(out, "{}{helper}", self.lookup);
+                offset = span.end;
             }
         }
         out.push_str(&self.source[offset..range.end]);
@@ -161,9 +172,14 @@ impl Script {
         let version = site.version;
         let call = format!("{lookup}({url},{index},{version})");
         match site.kind {
-            Kind::Block => {
+            Kind::Block | Kind::Generator => {
                 out.push_str(&self.source[site.body.start..site.insert]);
-                _ = write!(out, ";const {lookup}Body={call};if({lookup}Body!==void 0)return eval({lookup}Body);");
+                _ = write!(out, ";const {lookup}Body={call};if({lookup}Body!==void 0)return ");
+                if site.kind == Kind::Generator {
+                    _ = write!(out, "yield* {lookup}Apply(eval({lookup}Body),this,arguments);");
+                } else {
+                    _ = write!(out, "eval({lookup}Body);");
+                }
                 self.render_scope(url, site.insert..site.body.end, &site.children, replacing, out);
             }
             Kind::Expression => {
@@ -171,7 +187,6 @@ impl Script {
                 self.render_scope(url, site.body.clone(), &site.children, replacing, out);
                 _ = write!(out, "):eval({call}))");
             }
-            Kind::Generator => self.render_scope(url, site.body.clone(), &site.children, replacing, out),
         }
     }
 
@@ -180,12 +195,15 @@ impl Script {
         let start = if self.source.starts_with("#!") { self.source.find('\n').map_or(self.source.len(), |end| end + 1) } else { 0 };
         out.push_str(&self.source[..start]);
         let lookup = &self.lookup;
-        _ = write!(out, "import{{body as {lookup}}}from'{SPECIFIER}';const {lookup}Meta=()=>import.meta;");
+        _ = write!(
+            out,
+            "import{{body as {lookup},apply as {lookup}Apply}}from'{SPECIFIER}';const {lookup}Meta=()=>import.meta,{lookup}Import=(s,o)=>import(s,o);"
+        );
         self.render_scope(url, start..self.source.len(), &self.shape.roots, false, &mut out);
         out
     }
 
-    fn update(&self, url: &str, source: &str) -> Result<Self, String> {
+    fn update(&self, url: &str, source: &str) -> Result<(Self, Vec<usize>), String> {
         let mut next = Self::parse(source, self.lookup.clone())?;
         next.revision = self.revision.checked_add(1).ok_or("too many source edits")?;
         if source.contains(&self.lookup) {
@@ -199,6 +217,7 @@ impl Script {
         }
 
         let mut changed = Vec::new();
+        let mut generators_changed = Vec::new();
         for (index, (before, after)) in self.shape.sites.iter().zip(&next.shape.sites).enumerate() {
             if before.kind != after.kind || before.asynchronous != after.asynchronous || before.parent != after.parent || before.children != after.children {
                 return Err("BlockedByFunctionShapeChange".into());
@@ -206,8 +225,11 @@ impl Script {
             if self.outline(before.body.clone(), &before.children) == next.outline(after.body.clone(), &after.children) {
                 continue;
             }
-            if matches!(after.kind, Kind::Generator) {
-                return Err("editing a generator body requires reloading".into());
+            if after.kind == Kind::Generator {
+                if next.shape.super_references.iter().any(|position| after.body.contains(position)) {
+                    return Err("editing a generator with super requires reloading".into());
+                }
+                generators_changed.push(index);
             }
             changed.push(index);
         }
@@ -224,7 +246,12 @@ impl Script {
             let line = source[..site.body.start].bytes().filter(|&byte| byte == b'\n').count();
             let mut replacement = "\n".repeat(line);
             let asynchronous = if site.asynchronous { "async" } else { "" };
-            _ = write!(replacement, "({asynchronous}()=>{{");
+            if site.kind == Kind::Generator {
+                let keyword = if site.asynchronous { "async function*" } else { "function*" };
+                _ = write!(replacement, "({keyword} {}Generator{index}(){{", next.lookup);
+            } else {
+                _ = write!(replacement, "({asynchronous}()=>{{");
+            }
             if site.kind == Kind::Expression {
                 replacement.push_str("return (");
             }
@@ -232,13 +259,17 @@ impl Script {
             if site.kind == Kind::Expression {
                 replacement.push_str(");");
             }
-            replacement.push_str("\n})()");
+            if site.kind == Kind::Generator {
+                replacement.push_str("\n})");
+            } else {
+                replacement.push_str("\n})()");
+            }
             if !url.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
                 _ = write!(replacement, "\n//# sourceURL={url}");
             }
             next.shape.sites[index].replacement = Some(replacement);
         }
-        Ok(next)
+        Ok((next, generators_changed))
     }
 }
 
@@ -257,6 +288,9 @@ pub(super) fn prepare(scope: &mut v8::PinScope, url: &str, source: &[u8]) -> Opt
         let lookup = v8::Function::new(scope, body)?;
         let name = bind::string(scope, "body");
         exports.set(scope, name.into(), lookup.into())?;
+        let apply = v8::Function::new(scope, invoke_generator)?;
+        let name = bind::string(scope, "apply");
+        exports.set(scope, name.into(), apply.into())?;
         modules::define(scope, SPECIFIER, exports);
     }
     let text = script.render(&serde_json::to_string(url).ok()?);
@@ -279,12 +313,35 @@ fn body(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v
     });
 }
 
+fn invoke_generator(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    let Ok(function) = v8::Local::<v8::Function>::try_from(args.get(0)) else { return };
+    let arguments = args.get(2);
+    if !arguments.is_arguments_object() {
+        return;
+    }
+    let Some(arguments) = arguments.to_object(scope) else { return };
+    let length = bind::string(scope, "length");
+    let Some(length) = arguments.get(scope, length.into()).and_then(|value| value.uint32_value(scope)) else { return };
+    if length > 65535 {
+        return;
+    }
+    let values: Option<Vec<_>> = (0..length).map(|index| arguments.get_index(scope, index)).collect();
+    if let Some(result) = values.and_then(|values| function.call(scope, args.get(1), &values)) {
+        rv.set(result);
+    }
+}
+
+pub(super) fn is_editable(url: &str) -> bool {
+    SCRIPTS.with(|scripts| scripts.borrow().contains_key(url))
+}
+
 pub(super) fn source(url: &str) -> Option<String> {
     SCRIPTS.with(|scripts| scripts.borrow().get(url).map(|script| script.source.clone()))
 }
 
 pub(super) fn edit(scope: &mut v8::PinScope, url: &str, source: &str, dry_run: bool) -> Result<(), String> {
-    let next = SCRIPTS.with(|scripts| scripts.borrow().get(url).ok_or_else(|| format!("no editable module {url}"))?.update(url, source))?;
+    let (next, generators_changed) =
+        SCRIPTS.with(|scripts| scripts.borrow().get(url).ok_or_else(|| format!("no editable module {url}"))?.update(url, source))?;
     {
         v8::tc_scope!(let tc, scope);
         let text = bind::string(tc, source);
@@ -295,6 +352,9 @@ pub(super) fn edit(scope: &mut v8::PinScope, url: &str, source: &str, dry_run: b
             let error = tc.exception().map(|error| error.to_rust_string_lossy(tc)).unwrap_or_default();
             return Err(format!("compile error: {error}"));
         }
+    }
+    if !generators_changed.is_empty() && super::has_active_generator(url, &next.lookup, &generators_changed)? {
+        return Err("BlockedByActiveGenerator".into());
     }
     if !dry_run {
         SCRIPTS.with(|scripts| scripts.borrow_mut().insert(url.into(), next));
