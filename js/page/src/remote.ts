@@ -226,12 +226,30 @@ export class WindowSelf {
   onTitle: (title: string) => void = () => {}
   handOver: HandOver | null = null
 
-  constructor(rpc: Rpc, surface: NativeSurface, page: PageLike, opening: Record<string, unknown> | null, output: WindowOutput) {
+  readonly #addAlias: (from: string, path: string) => void
+
+  constructor(
+    rpc: Rpc,
+    surface: NativeSurface,
+    page: PageLike,
+    opening: Record<string, unknown> | null,
+    output: WindowOutput,
+    addAlias: (from: string, path: string) => void = () => {
+      throw new TypeError('acde.window.alias: this page loads no aliased URLs')
+    },
+  ) {
     this.#rpc = rpc
     this.#surface = surface
     this.#page = page
     this.#opening = opening ? [opening] : []
     this.#output = output
+    this.#addAlias = addAlias
+  }
+
+  #alias(from: unknown, path: unknown): void {
+    if (typeof from !== 'string' || !/^[a-z][a-z0-9+.-]*:\/\//i.test(from)) throw new TypeError('acde.window.alias: from is a URL prefix <scheme>://…')
+    if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) throw new TypeError('acde.window.alias: to is a path of the page\'s origin, /…')
+    this.#addAlias(from, path)
   }
 
   get state(): WindowState {
@@ -381,6 +399,7 @@ export class WindowSelf {
     accent: (): string | null => this.#accent,
     wallTone: (): WallTone => this.#wallTone,
     requestActivate: () => this.#surface.requestActivate(),
+    alias: (from: string, to: string) => this.#alias(from, to),
     setBounds: (bounds: Partial<WindowBounds>) => this.#setBounds(bounds),
     setSizeLimits: (limits: WindowSizeLimits) => this.#setSizeLimits(limits),
     center: () => this.#geometry('center').center!(),

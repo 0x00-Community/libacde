@@ -650,6 +650,15 @@ test('moduleSource: a module of the page\'s origin with no local file comes from
   assert.deepEqual(web.json('asked'), ['GET /served/mod.js', 'GET /served/data.json', 'GET /served/gone.js'])
 })
 
+test('a URL of the app\'s own scheme the page aliases loads from the page\'s origin (modules resolve through the same table, modules.rs)', async () => {
+  using web = await page()
+  web.host.assets.set('/served/a.js', 'export default 4')
+  web.host.addUrlAlias('app-file://', 'http://acde.local/served/')
+  web.run(`globalThis.out = null; fetch('app-file://a.js').then((r) => r.text()).then((t) => { out = t })`)
+  await web.wait(20)
+  assert.equal(web.json('out'), 'export default 4')
+})
+
 test('transform streams: a transform or flush that throws errors the readable side too', async () => {
   using web = await page('<!doctype html><html><body></body></html>')
   web.run(`globalThis.out = []

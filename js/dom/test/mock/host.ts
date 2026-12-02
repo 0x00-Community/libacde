@@ -82,6 +82,17 @@ export class MockHost implements HostNative {
     throw new Error(`modules are not supported in tests: ${url}`)
   }
   moduleSource: ((url: string) => string | null) | null = null
+  readonly aliases: [string, string][] = []
+
+  addUrlAlias(from: string, to: string): void {
+    this.aliases.push([from, to])
+  }
+
+  urlAlias(url: string): string | undefined {
+    const found = this.aliases.filter(([from]) => url.startsWith(from)).sort((a, b) => b[0].length - a[0].length)[0]
+    return found ? `${found[1]}${url.slice(found[0].length)}` : undefined
+  }
+
   setModuleSource(source: ((url: string) => string | null) | null): void {
     this.moduleSource = source
   }

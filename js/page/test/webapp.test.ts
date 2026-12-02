@@ -126,3 +126,15 @@ test('a dialog sends its request with a token and blocks on that token until the
   assert.deepEqual(calls[1], ['window', 'dialog', [{ kind: 'confirm', message: 'Go?', token: 10 }]])
   assert.equal(page().env.dialog, null, 'without the natives (a frame, a desktop) the page keeps its own dialogs')
 })
+
+test('acde.window.alias takes a <scheme>:// prefix and a path of the page\'s origin', async () => {
+  const { WindowSelf } = await import('../src/remote.ts')
+  const added: [string, string][] = []
+  const surface = new Proxy({}, { get: () => () => undefined })
+  const self = new WindowSelf({} as never, surface as never, globalThis as never, null, WindowSelf.output(0, 0, 1), (from, to) => void added.push([from, to]))
+  self.api.alias('vscode-file://', '/__acde_electron/protocol/vscode-file/~')
+  assert.deepEqual(added, [['vscode-file://', '/__acde_electron/protocol/vscode-file/~']])
+  assert.throws(() => self.api.alias('no-scheme', '/x'), /from is a URL prefix/)
+  assert.throws(() => self.api.alias('app://', 'https://example.com/'), /to is a path/)
+  assert.throws(() => self.api.alias('app://', '//example.com/'), /to is a path/)
+})

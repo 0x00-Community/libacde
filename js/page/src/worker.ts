@@ -176,7 +176,11 @@ async function boot(natives: WebNatives): Promise<void> {
   Host.hook(host, page)
 
   const output = WindowSelf.output(init.screen?.width ?? 0, init.screen?.height ?? 0, init.scale, init.screen?.workArea)
-  const self = init.kind === 'window' && init.app ? new WindowSelf(rpc, surface, globalThis as never, init.request ?? null, output) : null
+  const alias = (from: string, path: string) => {
+    if (!host.addUrlAlias) throw new TypeError('acde.window.alias: this runtime has no URL aliases')
+    host.addUrlAlias(from, `${PageSource.ORIGIN}${path}`, PageSource.ORIGIN)
+  }
+  const self = init.kind === 'window' && init.app ? new WindowSelf(rpc, surface, globalThis as never, init.request ?? null, output, alias) : null
   self?.placed({ x: 0, y: 0, width: init.width, height: init.height }, init.hidden !== true)
   self?.tint(init.accent ?? null)
   self?.shade(init.wallTone ?? null)

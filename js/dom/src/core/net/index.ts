@@ -150,7 +150,9 @@ function inline(url: string): Loaded | null {
   return bytes ? { bytes, type: meta.replace(/;base64$/i, '') || 'text/plain;charset=US-ASCII' } : null
 }
 
-export function route(url: string, method: string): Routed {
+export function route(given: string, method: string): Routed {
+  // a URL of the app's own scheme the page serves from its origin (acde:window alias) loads from there
+  const url = host.urlAlias?.(given) ?? given
   const connection = method === 'WS' || method === 'SSE'
   if (!connection && (url.startsWith('data:') || url.startsWith('blob:'))) {
     const found = inline(url)

@@ -522,6 +522,10 @@ export interface AcdeWindow {
     effect?: import('./window-look/index').BackdropEffect,
   ): void
   requestActivate(): void
+  /** URLs that start with `from` (`<scheme>://…`, a scheme of the app's own, not http(s), file, data, blob or acde) load
+   * from the page's origin at `to` (a path, `/…`) + the rest: modules, fetch, XHR, stylesheets, images and fonts, page-wide.
+   * An Electron app's `vscode-file://` pages are served this way. The same `from` again replaces the earlier `to`. */
+  alias(from: string, to: string): void
   setBounds(bounds: Partial<WindowBounds>): void
   setSizeLimits(limits: WindowSizeLimits): void
   center(): void
