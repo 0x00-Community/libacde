@@ -203,3 +203,96 @@ describe('an isolated world reaches the page\'s DOM through a membrane', () => {
     assert.equal(await settle(vm.runInContext('Promise.resolve({ a: 1 })', world) as Promise<unknown>, () => 'kept'), 'kept')
   })
 })
+
+const PAGE_PORTS = `
+class MessagePort extends EventTarget {
+  #other = null
+  #onmessage = null
+  #onclose = null
+  static entangle(a, b) { a.#other = b; b.#other = a }
+  get onmessage() { return this.#onmessage }
+  set onmessage(fn) { this.#onmessage = fn }
+  get onclose() { return this.#onclose }
+  set onclose(fn) { this.#onclose = fn }
+  postMessage(data, transfer = []) {
+    const other = this.#other
+    const ports = [...transfer].map((port) => port.moved())
+    if (other) Promise.resolve().then(() => other.#onmessage?.({ data: JSON.parse(JSON.stringify(data ?? null)), ports }))
+  }
+  moved() {
+    const fresh = new MessagePort()
+    if (this.#other) MessagePort.entangle(fresh, this.#other)
+    this.#other = null
+    return fresh
+  }
+  close() {
+    const other = this.#other
+    this.#other = null
+    if (other) { other.#other = null; Promise.resolve().then(() => other.#onclose?.({})) }
+  }
+}
+class MessageChannel {
+  constructor() { this.port1 = new MessagePort(); this.port2 = new MessagePort(); MessagePort.entangle(this.port1, this.port2) }
+}
+globalThis.MessagePort = MessagePort
+globalThis.MessageChannel = MessageChannel
+globalThis.structuredClone = (value, options = {}) => {
+  const moved = new Map([...(options.transfer ?? [])].map((port) => [port, port.moved()]))
+  return value.map((item) => moved.get(item) ?? item)
+}
+globalThis.log = []
+globalThis.receivePort = (port) => {
+  globalThis.received = port
+  port.onmessage = (e) => port.postMessage('page heard ' + e.data + ' with ' + e.ports.length + ' port(s)')
+  port.onclose = () => log.push('the world closed it')
+}
+globalThis.offerPort = () => {
+  const channel = new MessageChannel()
+  channel.port1.onmessage = (e) => channel.port1.postMessage('page answers ' + e.data)
+  channel.port1.onclose = () => log.push('offered port closed')
+  return channel.port2
+}
+`
+
+describe('MessagePorts cross between the worlds', () => {
+  const ports = () => {
+    const main = vm.createContext({})
+    vm.runInContext(PAGE, main)
+    vm.runInContext(PAGE_PORTS, main)
+    const helper = vm.runInContext(HELPER, main) as (op: MainOp, key?: PropertyKey, value?: unknown) => unknown
+    const maker = vm.runInContext('(f) => function (...a) { return f.apply(this, a) }', main) as (f: Function) => (...a: unknown[]) => unknown
+    const membrane = new Membrane({ helper, bridge: (fn) => maker(fn) }, 'isolated')
+    return { page: (source: string) => vm.runInContext(source, main) as unknown, window: membrane.window as Record<string, any> }
+  }
+  const answer = (port: MessagePort, text: string) => new Promise((resolve) => {
+    port.onmessage = (e) => resolve(e.data)
+    port.postMessage(text)
+  })
+
+  test('a world port given to the page becomes a page port that talks back and closes with it', async () => {
+    const { window, page } = ports()
+    const { port1, port2 } = new MessageChannel()
+    window['receivePort'](port2)
+    assert.equal(page('received instanceof MessagePort'), true)
+    assert.equal(await answer(port1, 'hello'), 'page heard hello with 0 port(s)')
+    port1.close()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.deepEqual(JSON.parse(page('JSON.stringify(log)') as string), ['the world closed it'])
+  })
+
+  test('a page port handed to the world is a world MessagePort relayed to it, and ports in messages cross too', async () => {
+    const { window, page } = ports()
+    const offered = window['offerPort']()
+    assert.ok(offered instanceof MessagePort)
+    assert.equal(await answer(offered, 'ping'), 'page answers ping')
+    const { port1, port2 } = new MessageChannel()
+    window['receivePort'](port2)
+    const extra = new MessageChannel()
+    const reply = new Promise((resolve) => (port1.onmessage = (e) => resolve(e.data)))
+    port1.postMessage('carry', [extra.port2])
+    assert.equal(await reply, 'page heard carry with 1 port(s)')
+    offered.close()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.ok((page('log') as string[]).includes('offered port closed'))
+  })
+})
