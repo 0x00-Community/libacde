@@ -510,11 +510,11 @@ fn namespace_after<'s>(
 
 pub fn import<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Promise>> {
     let url = url_alias(url).unwrap_or_else(|| url.to_owned());
-    evaluate(scope, |tc| compile_graph(tc, &url))
+    evaluate(scope, &url, |tc| compile_graph(tc, &url))
 }
 
 pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Option<v8::Local<'s, v8::Promise>> {
-    evaluate(scope, |tc| {
+    evaluate(scope, url, |tc| {
         let module = compile(tc, url, source.as_bytes(), false)?;
         imports(tc, module, url)?;
         Some(module)
@@ -523,12 +523,15 @@ pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Opt
 
 fn evaluate<'s>(
     scope: &mut v8::PinScope<'s, '_>,
+    url: &str,
     compiled: impl for<'t> FnOnce(&mut v8::PinScope<'t, '_>) -> Option<v8::Local<'t, v8::Module>>,
 ) -> Option<v8::Local<'s, v8::Promise>> {
     let outcome = {
         v8::tc_scope!(let tc, scope);
         let done = compiled(tc).and_then(|module| {
+            let started = Instant::now();
             let evaluation = link(tc, module)?;
+            log::debug!(target: "perf::script", "{} evaluated {url} ms={:.3}", crate::host::rt::web_name(), crate::log::since_ms(started));
             Some((v8::Global::new(tc, module), v8::Global::new(tc, evaluation)))
         });
         match done {
