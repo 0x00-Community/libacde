@@ -32,7 +32,7 @@ import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { Frame } from '../../page/src/frame'
 import { WindowFrames } from '../../page/src/windowframe'
-import { AppBackend, type BackendHandle } from './backend/backend'
+import { AppBackend, SharedBackend, type BackendHandle } from './backend/backend'
 import { BackendCallsHost, hostMessageBox, mayChoose } from './backend/calls'
 import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePortal, type Glass, WallToneOf } from './app/appearance'
 import { PagePort } from './manager/pageport'
@@ -174,6 +174,7 @@ class Launcher {
       app: () => this.session.found?.app,
       choose: (choice) => this.#lending.choose(choice.kind, choice.title, choice.multiple, choice.filters, choice.name),
       messageBox: hostMessageBox,
+      ended: () => this.#end(0, "the app's backend ended"),
     })
   }
 
@@ -799,6 +800,7 @@ class Launcher {
     await this.#dev.settle(Launcher.DEV_SETTLE_MS)
     this.#port?.close()
     await this.#backend?.close()
+    if (!this.#seat) await SharedBackend.stopAll()
     return this.#ended
   }
 

@@ -206,6 +206,20 @@ describe('an app whose backend lives by itself (lifetime: self)', () => {
     assert.equal(SharedBackend.alone('notes'), false)
   })
 
+  test('the session ends: a self backend stops even while a window still holds it', async () => {
+    natives()
+    spawned.length = 0
+    events.length = 0
+    const window = AppBackend.of(found, host)
+    window.start()
+    const stopping = SharedBackend.stopAll()
+    spawned[0]!.exit(null, 15)
+    await stopping
+    assert.deepEqual(events, ['started', 'ended'])
+    assert.equal(SharedBackend.users('notes'), 0)
+    await window.close()
+  })
+
   test('a runtime without the call link (or Windows) starts it without one', async () => {
     natives(false)
     spawned.length = 0

@@ -392,7 +392,7 @@ export class SharedBackend implements BackendHandle {
   }
 
   static async stopAll(): Promise<void> {
-    const left = [...SharedBackend.#shared.entries()].filter(([, entry]) => entry.users === 0)
+    const left = [...SharedBackend.#shared.entries()].filter(([, entry]) => entry.users === 0 || entry.self)
     for (const [id] of left) SharedBackend.#shared.delete(id)
     await Promise.all(left.map(async ([, entry]) => {
       await entry.backend.close()

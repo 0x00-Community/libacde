@@ -25,7 +25,9 @@
     最后一个窗口关掉时后端还在跑就留着 (`SharedBackend.alone(id)` 为真, 窗口数为 0), 下一个窗口照常接上; 后端自己退出 (不管退出码, 同 Electron 主进程崩了应用也就没了)
     不再重起 (`AppBackend` 的退出策略 `ExitPolicy` 回 `'end'`), 登记删掉, 告诉会话 (`BackendHost.ended`); 起来时告诉会话 (`started`). 本地会话据此给桌面推
     `apprunning {app, running}` (见 `docs/agents/runtime/layout.md`「本地会话」), 后端结束时关掉这个应用还开着的窗口; 会话结束时 (`#shutdown`) `SharedBackend.stopAll()`
-    停掉没有窗口还在跑的 (`PR_SET_PDEATHSIG` 只在 Linux 有, macOS 上要靠这一步). 单应用会话只有一个窗口, 窗口关掉进程就结束, 后端随之停 (还没有「没有窗口的单应用」).
+    停掉所有 `'self'` 的后端, 不管还有没有窗口占着 (启动器在 `run()` 的末尾才放掉自己那份, 晚于这一步; `PR_SET_PDEATHSIG` 只在 Linux 有, macOS 上要靠这一步).
+    单应用会话只有一个窗口: 窗口关掉启动器就结束, `run()` 末尾 `SharedBackend.stopAll()` 停掉后端; 后端自己结束 (`app.quit()`) 时启动器跟着结束 (`BackendHost.ended`),
+    窗口不留在一个已经没了的主进程上 (还没有「没有窗口的单应用」).
   - 启动器结束时只删自己应用的 socket 目录; 运行时 pid 目录空了才删 (同一进程里几个应用的启动器不再互相删 socket).
 - **后端的调用通道** (unix, `sys.spawn` 的 `calls: true` + 第五个回调, src/host `child.rs` `CallLink`; 启动器 `BackendCalls`、`launcher/src/backend/calls.ts`):
   后端不经页面直接请运行时做事 (Electron 主进程的 `dialog.showOpenDialogSync`: 页面正卡在 `sendSync` 里, 借不到页面). 运行时 (`sys().answer` 在、不是 Windows 的后端) 起后端时
