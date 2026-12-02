@@ -250,12 +250,10 @@ function session(tree: Record<string, string> = TREE, extra: Partial<Constructor
   const handedToSystem: string[] = []
   const local = new LocalSession({
     shell: fake.shell,
+    env,
     devtools,
     opener,
-    openDefault: (path) => {
-      handedToSystem.push(path)
-      return Promise.resolve()
-    },
+    openDefault: async (path) => void handedToSystem.push(path),
     registry: registry(),
     rescan: registry,
     launcher: (given, link, seat) => {

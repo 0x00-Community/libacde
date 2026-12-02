@@ -6,7 +6,7 @@ import type { WebGrants } from '../../../page/src/sys/natives'
 import type { WebTier } from '../../../page/src/contract'
 import type { Rpc } from '../../../page/src/rpc'
 import type { NativeDevTools } from '../dev/devtools'
-import { process } from '../../../page/src/sys/process'
+import { process, type Env } from '../../../page/src/sys/process'
 import { ShellHub, type ShellView } from './hub'
 import { LocalLink, badRequest, forbidden, notFound, refusal, unsupported, type Peer, type PeerSide } from './link'
 import { LocalRegistry, type LocalApp } from './registry'
@@ -80,6 +80,7 @@ export interface LocalHost {
   /** how the desktop backend is started (tests give fake processes) */
   readonly desktopBackend?: Pick<DesktopBackendOptions, 'processes' | 'bun' | 'env' | 'runtimeDir'>
   readonly appearanceStore?: AppearanceStore
+  readonly env?: Env
   readonly nativeAppearance?: AppearancePortal
 }
 
@@ -114,7 +115,7 @@ export class LocalSession implements PeerSide {
     pageLink: (page) => this.#recordOf(page)?.link ?? null,
     shapesChanged: () => this.#tellShapes(),
   })
-  readonly #grants = new LocalGrants(() => this.#registry, this.#services, () => this.#backend.up)
+  readonly #grants = new LocalGrants(() => this.#registry, this.#services, () => this.#backend.up, () => this.host.env ?? process.env)
   readonly #operations = new HostOperations({
     declares: (app, action) => this.#registry.app(app)?.app.actions?.some((declared) => declared.name === action) === true,
     page: (app) => {
@@ -397,10 +398,9 @@ export class LocalSession implements PeerSide {
   }
 
   #byWeb(name: unknown): Running | null {
-    const all = [this.#desktop, ...this.#apps()].filter((r): r is Running => r !== null)
     if (name === undefined || name === null || name === '' || name === 'desktop') return this.#desktop
     const wanted = String(name)
-    return all.find((r) => r.web === wanted)
+    return this.#all().find((r) => r.web === wanted)
       ?? this.#apps().filter((r) => r.app!.app.id === wanted).sort((a, b) => a.peer.instance - b.peer.instance)[0]
       ?? null
   }
@@ -786,7 +786,7 @@ export class LocalSession implements PeerSide {
       const root = real(dir)
       return root !== null && (file === root || file.startsWith(root.endsWith('/') ? root : `${root}/`))
     }
-    const places = process.env['ACDE_PLACES']
+    const places = (this.host.env ?? process.env)['ACDE_PLACES']
     if (places && inside(places)) return true
     return [...(this.#lentFolders.get(peer.id)?.keys() ?? [])].some(inside)
   }
