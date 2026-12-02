@@ -6,7 +6,8 @@
                                from the vendored source tree, and acss at the commit the fork pins, with
                                manifests rewritten and JS prebuilt for crates.io (below)
   crates.py check DIR         cargo check of the staged libacde, then again without [patch.crates-io] (what a
-                               dependent builds unless it repeats the patch)
+                               dependent builds unless it repeats the patch). Set ACDE_CHECK_TARGET to run both
+                               checks for an installed Rust target with its system dependencies configured
   crates.py publish DIR       cargo publish of each staged crate crates.io does not have yet, in dependency order
 
 What stage rewrites (only in DIR; the repositories stay as they are):
@@ -334,6 +335,8 @@ def plan(p: dict | None = None) -> None:
 def check(directory: Path) -> None:
     lib = directory / "libacde"
     target = ["--target-dir", str(directory / "target")]
+    if check_target := os.environ.get("ACDE_CHECK_TARGET"):
+        target.extend(["--target", check_target])
     run("cargo", "check", "--locked", "--all-targets", *target, cwd=lib)
     print("crates.py: the staged libacde builds")
     manifest = lib / "Cargo.toml"
