@@ -7,7 +7,7 @@ libacde 是 Dopame 运行时库: 内嵌 V8、自研 DOM 与排版绘制
 - acdev-next: 跨平台调试运行时 (宿主窗口)、多平台模拟器和开发者命令行 `acdev`.
 - acdes: Dopame OS 的系统态运行时 (Wayland 合成器、DRM/KMS、会话、RDP), 只在 Linux.
 
-两边都用的放这里, 只有一边用的放那一边. 以 AGPL-3.0-only 开源 (`LICENSE`), 仓库是 GitHub `Akira-TL/libacde-next`.
+两边都用的放这里, 只有一边用的放那一边. 以 AGPL-3.0-only 开源 (`LICENSE`), 仓库是 GitHub `0x00-Community/libacde` (12-02 从 `Akira-TL/libacde-next` 搬来, 旧仓库已归档; 旧 issue 号仍指向 `Akira-TL/libacde-next`).
 给人看的介绍是根目录的 `README.md` / `README.zh-CN.md` 和 `docs/humans/`; 给 Agent 的说明在本文件和 `docs/agents/`, 子目录不放 AGENTS.md.
 
 > **第一原则: 不许在任何层次上魔改 web 接口.**
@@ -82,11 +82,11 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
 - 格式化: Rust 只格式化自己改的文件: `rustfmt --edition 2024 --config-path rustfmt.toml <文件...>` (宽 160). 不跑不带参数的 `cargo fmt` / `cargo fmt --all`:
   blitz 是路径依赖, `vendor/blitz` 会被一起改写.
 - 依赖从哪来见 `docs/agents/dev/build-run.md`「依赖从哪来」: crates.io、npm, 加上钉住完整提交号的 git 依赖 (`rev`, 不跟分支); npm 写精确版本.
-  Cargo.toml / package.json 里的仓库地址写 `https://github.com/Akira-TL/libacde-next`.
+  Cargo.toml / package.json 里的仓库地址写 `https://github.com/0x00-Community/libacde`.
 
 ## 提交与推送
 
-- 仓库是 `origin` = `git@github.com:Akira-TL/libacde-next.git`.
+- 仓库是 `origin` = `git@github.com:0x00-Community/libacde.git`.
   远端只有 `main` (V8) 和 `for-j8` (只有 j8) 两个分支, 不推别的分支; 不 force push, 不 amend / rebase 已推送的提交.
 - 两个分支怎么同步: 和引擎无关的功能与修复进 `main`; j8 相关的 (改钉 j8、j8 的适配层) 只进 `for-j8`. 每推一波 `main`,
   就把 `main` 合进 `for-j8`, 只用 merge, 不变基、不强推. 第一次合并会带进 `main` 上删 j8 的两个提交 (3b49d4f6 删代码与依赖,

@@ -89,7 +89,7 @@ export interface AppBackend {
   readonly port?: number
   readonly lifetime?: BackendLifetime
   readonly runtime?: 'bun' | 'node' | null
-  /** Variables the backend starts with on top of the launcher's own; `${ACDE_APP_DATA}` in a value is the app's data folder. */
+  /** Variables the backend starts with on top of the launcher's own; `${ACDE_APP_DATA}` in a value is the app's data folder. ACDE_*, LD_*, DYLD_*, NODE_*, BUN_* and the launcher's own (PORT, PATH, HOME…) are refused. */
   readonly env?: Readonly<Record<string, string>>
 }
 

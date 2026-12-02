@@ -8,7 +8,7 @@
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "https://github.com/Akira-TL/libacde-next",
+    "url": "https://github.com/0x00-Community/libacde",
     "directory": "acde-api"
   },
   "types": "./src/index.d.ts",

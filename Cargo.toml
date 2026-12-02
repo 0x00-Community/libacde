@@ -9,7 +9,7 @@ exclude = ["vendor"]
 version = "1.1.1"
 license = "AGPL-3.0-only"
 edition = "2024"
-repository = "https://github.com/Akira-TL/libacde-next"
+repository = "https://github.com/0x00-Community/libacde"
 
 [workspace.dependencies]
 # acde-scene: Akira-TL/acde-scene, the same commit the blitz fork pins
