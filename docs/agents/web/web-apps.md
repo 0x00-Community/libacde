@@ -66,6 +66,23 @@
 - **相对地址**: 都按文档的地址解析, 和浏览器一样: acde-dom 的 `env.url` 一变 (加载、`pushState` / `replaceState`、前进后退) 就经 DomNative
   `setBaseUrl` 交给 render (blitz `set_base_url`), 所以 HTML 里写的、JS 设的属性 (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的
   `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 还没有: `<base href>`.
+- **会话历史和 Navigation API** (acde-dom `dom/navigation.ts`, 照 HTML 规范的 navigate / 「触发 navigate 事件」/ 遍历算法, 行为对 Chromium):
+  - 会话历史是窗口的: 每条记 URL、Navigation API 的 key / id、所属文档、`history.pushState` 的状态和 `navigation` 的状态 (都是存储用的序列化字节)、离开时的滚动位置.
+    文档内的 (锚点、`pushState`、`intercept()` 过的导航) 在页面里改; 跨文档的 (`location`、链接、`navigation.navigate()` 没被拦、`reload`、遍历到别的文档的条目)
+    把整份历史连同这次的类型 (`push` / `replace` / `reload` / `traverse`) 和离开的那条随 `env.navigate` / `env.reload` 交出去: 窗口的页面经 `window.reload(url, history)`
+    交给启动器, 启动器 (`page/src/history.ts` `SessionHistory.kept` 查形状, 最多 50 条, 多了丢最早的) 放进下一个文档的 `init.history`, 新文档以它开始
+    (`startSession`): `history.length`、`navigation.entries()` (只列和当前条目连着的同源条目)、`back()` 跨文档、`navigation.activation` (`from` 只在同源时有) 都接得上.
+  - `navigate` 事件: 页面发起的导航 (`location`、链接、`history.*`、`navigation.*`) 先派它, 在 `beforeunload` (`WebAppPage.#leave`) 之前; `preventDefault()` 就不走
+    (派 `navigateerror` (AbortError), `navigation.navigate()` 的两个 promise 拒绝). 规则照规范: 同源、URL 的 scheme 是 fetch scheme (或应用自己的标准 scheme) 才派;
+    `canIntercept` 照「文档能不能把 URL 改成它」(http(s) 和应用的标准 scheme 只看 scheme / 主机 / 端口); 跨文档的遍历不可取消也不可拦; `hashChange` 按片段 (含空片段)
+    变没变. `intercept({handler, precommitHandler, focusReset, scroll})`: 拦下的跨文档导航改成文档内 (先提交: 改 URL、加或换条目、`currententrychange`,
+    再跑 handler, 都完成后 `navigatesuccess`, 再 resolve `finished` 和 `transition.finished`); `precommitHandler` 在提交之前跑, 可以 `redirect()` (只对 push / replace)
+    和 `addHandler()`; 新的导航打断进行中的 (AbortError, `signal` 中止). 焦点: 导航期间焦点没变就交给 `[autofocus]` 或清掉; 滚动: push / replace 到片段或顶端,
+    reload / traverse 回到记下的位置.
+  - 用户代理发起的导航 (地址栏、Electron 的 `loadURL` / `reload`; `acde:window` 的 `load(url, {history})` / `reload()`, `WebInternals.userAgentNavigate`) 照规范的
+    `browser UI` 不派 `navigate`, 页面拦不住 (`beforeunload` 照问).
+  - 还没有: 子框架 (`<iframe>`) 的历史仍是它自己一份、不进窗口的历史, 父页面拿不到 `contentWindow.navigation`; bfcache; `formData` (表单提交不导航);
+    `sourceElement` 只有链接; `pageswap` / `pagereveal` 事件.
 - **样式表和别的子资源** (`<link rel=stylesheet>`、`<img>`、`@font-face`、CSS 背景图): 应用包里的文件 render 直接读盘; 读不到的 http / https /
   `blob:` 地址 render 的 `Loader` 发到页面线程, 经页面的网络栈取 (acde-dom `core/resources.ts` `loadResource`: 和 `fetch` 同一套路由、代理、
   证书、重定向, `acdev network` 里是 `image` / `stylesheet` / `font`). 规则按 destination 照浏览器: 图片和样式表 no-cors (不带 `Origin`, body 照用),

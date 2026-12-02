@@ -68,6 +68,8 @@ let eventTrusted: (event: Event, trusted: boolean) => void
 export let eventPath: (event: Event, full: (() => EventTarget[]) | null) => void
 export let eventTime: (event: Event, timeStamp: number) => void
 export let eventCoalesced: (event: Event, target: EventTarget) => void
+export let eventCancel: (event: Event) => void
+export let eventDispatching: (event: Event) => boolean
 let dispatch: (target: EventTarget, event: Event) => boolean
 let invoke: (target: EventTarget, event: Event, capture: boolean) => void
 
@@ -110,6 +112,10 @@ export class Event {
       event.#trusted = true
       event.#target = target
     }
+    eventCancel = (event) => {
+      if (event.#cancelable) event.#canceled = true
+    }
+    eventDispatching = (event) => event.#dispatching
     eventPath = (event, full) => {
       event.#full = full
     }

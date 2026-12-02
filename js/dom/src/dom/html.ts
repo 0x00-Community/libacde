@@ -676,10 +676,11 @@ export class HTMLAnchorElement extends HTMLElement {
     return (this as unknown as { href: string }).href
   }
 
-  [ACTIVATION](): { run(): void; cancel(): void } | null {
+  [ACTIVATION](event?: Event): { run(): void; cancel(): void } | null {
     const href = dom.getAttribute(this[ID], 'href')
     if (href === null) return null
-    return activation(() => followLink(resolveUrl(href), dom.getAttribute(this[ID], 'target') ?? '', dom.getAttribute(this[ID], 'download')))
+    const user = event?.isTrusted ? 'activation' : 'none'
+    return activation(() => followLink(resolveUrl(href), dom.getAttribute(this[ID], 'target') ?? '', dom.getAttribute(this[ID], 'download'), this as never, user))
   }
 }
 hyperlink(HTMLAnchorElement.prototype)

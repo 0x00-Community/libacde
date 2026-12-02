@@ -147,6 +147,7 @@ async function boot(natives: WebNatives): Promise<void> {
   }
   const page = install(globalThis, dom, host, {
     url: (htmlEntry ? init.url : undefined) ?? `${PageSource.ORIGIN}/`,
+    session: htmlEntry ? (init.history ?? null) : null,
     ...init.languages,
     ...init.navigator,
     ...(natives.storage && { storage: natives.storage }),

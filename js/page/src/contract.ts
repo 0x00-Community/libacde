@@ -4,6 +4,7 @@ import type { CapabilitySnapshot } from './broker/access/capabilities'
 import type { Approval } from './broker/access/approval/permissions'
 import type { DevRoute } from './dev/routes'
 import type { Languages } from './language'
+import type { SessionHandoff } from '@acde/dom'
 
 export type { AppManifest, Capabilities }
 
@@ -108,6 +109,7 @@ export interface WebInit {
   readonly theme?: string
   readonly request?: Record<string, unknown> | null
   readonly url?: string | null
+  readonly history?: SessionHandoff | null
   readonly sockets?: string
   readonly channel?: boolean
   readonly devState?: unknown

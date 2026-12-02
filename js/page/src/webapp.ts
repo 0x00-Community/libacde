@@ -1,4 +1,4 @@
-import { hostTime, type WebInternals } from '@acde/dom'
+import { hostTime, type SessionHandoff, type WebInternals } from '@acde/dom'
 import { PageSource } from './page'
 import { WindowSelf } from './remote'
 import type { Rpc } from './rpc'
@@ -12,12 +12,12 @@ interface WindowEvents {
 export class WebAppPage {
   static reloadable(page: WebInternals, rpc: Rpc, name: string, say = (level: Level, line: string) => Log.write(level, 'acde_host', line)): void {
     let leaving = false
-    page.env.reload = () => {
+    page.env.reload = (session) => {
       if (leaving) return
       if (!WindowSelf.unload(page.window as never)) return say(Level.Info, `[${name}] the page stays (beforeunload)`)
       leaving = true
       hostTime.setTimeout(() => {
-        void rpc.call('window', 'reload', [page.env.url]).catch((error: Error) => say(Level.Warn, `[${name}] window.reload: ${error.message}`))
+        void rpc.call('window', 'reload', [page.env.url, session ?? null]).catch((error: Error) => say(Level.Warn, `[${name}] window.reload: ${error.message}`))
       })
     }
     const window = page.window as unknown as EventTarget
@@ -44,10 +44,10 @@ export class WebAppPage {
     env.close = () => {
       if (this.#leave()) this.#afterTask('close')
     }
-    env.reload = () => {
-      if (this.#leave()) this.#afterTask('reload', env.url)
+    env.reload = (session) => {
+      if (this.#leave()) this.#afterTask('reload', env.url, session ?? null)
     }
-    env.navigate = (url, target) => this.#navigate(url, target)
+    env.navigate = (url, target, session) => this.#navigate(url, target, session ?? null)
     env.alert = (message) => this.#alert(message)
     env.dialog = dialogs && ((kind, message, value) => this.#dialog(dialogs, kind, message, value))
   }
@@ -83,9 +83,9 @@ export class WebAppPage {
     this.#call('setTitle', title)
   }
 
-  #navigate(url: string, target: string): void {
+  #navigate(url: string, target: string, session: SessionHandoff | null): void {
     if (url.startsWith(`${PageSource.ORIGIN}/`)) {
-      if (this.#leave()) this.#afterTask('reload', url)
+      if (this.#leave()) this.#afterTask('reload', url, session)
       return
     }
     if (/^https?:\/\//i.test(url)) return this.#call('openUrl', url)

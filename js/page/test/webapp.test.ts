@@ -27,7 +27,7 @@ test('a navigation reaches the launcher after the task that asked for it, not in
   env.navigate('http://acde.local/next.html', '_self')
   assert.deepEqual(calls, [], 'nothing is sent while the task runs: its other replies go out first')
   await nextTask()
-  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/next.html']]])
+  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/next.html', null]]])
 })
 
 test('reload and close wait for the task to end too', async () => {
@@ -36,7 +36,7 @@ test('reload and close wait for the task to end too', async () => {
   env.reload()
   assert.deepEqual(calls, [])
   await nextTask()
-  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/']]])
+  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/', null]]])
   const other = page()
   other.env.close()
   assert.deepEqual(other.calls, [])
@@ -60,7 +60,7 @@ test('the desktop page reloads through the launcher too, once, and stays when be
   env.reload()
   env.reload()
   await nextTask()
-  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/']]])
+  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/', null]]])
 })
 
 test('F5 and Ctrl+R reload the desktop page unless the page took the key', async () => {
@@ -80,7 +80,7 @@ test('F5 and Ctrl+R reload the desktop page unless the page took the key', async
   assert.deepEqual(calls, [], 'a key the page prevented, and a plain r, do nothing')
   window.dispatchEvent(key({ key: 'R', ctrlKey: true }))
   await nextTask()
-  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/']]])
+  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/', null]]])
 })
 
 test('a page that redefines NodeList length still has its title followed', async () => {

@@ -81,6 +81,20 @@ import {
   deliverObservations, deliverResizes, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, watching,
 } from './dom/observers'
 import { loadedHooks, loadPage } from './dom/page'
+import {
+  Navigation,
+  NavigateEvent,
+  NavigationActivation,
+  NavigationCurrentEntryChangeEvent,
+  NavigationDestination,
+  NavigationHistoryEntry,
+  NavigationPrecommitController,
+  NavigationTransition,
+  reloadDocument,
+  beginNavigation,
+  startSession,
+  type SessionHandoff,
+} from './dom/navigation'
 import { handedOver, outgoingOf, pickedOf, type Mode, type OutgoingFile } from './dom/picker'
 import { AbstractRange, CaretPosition, getSelection, Range, Selection, StaticRange } from './dom/range'
 import { bindDom, changed, documentId, dom, existing, idOf, moved, rootElementId, version, wrap, wrapperStats, inner } from './dom/realm'
@@ -128,6 +142,7 @@ export type { OutgoingFile } from './dom/picker'
 export { allows, frameOf, type FrameSource, type IframesNative } from './dom/iframe/element'
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
 export { NO_NETWORK } from './core/net'
+export type { SessionHandoff } from './dom/navigation'
 export { linePort, PORT_LIMIT, type LinePort, type PortLine } from './core/message'
 export {
   observe,
@@ -160,6 +175,7 @@ export interface InstallOptions extends CoreOptions, NavigatorOptions {
   readonly parentOrigin?: string
   readonly scripting?: boolean
   readonly opaqueOrigin?: boolean
+  readonly session?: SessionHandoff | null
 }
 
 export interface WebInternals {
@@ -172,6 +188,7 @@ export interface WebInternals {
   idOf(node: unknown): number
   nodeOf(id: number): unknown
   loadPage(source: string, contentType?: string): Promise<void>
+  userAgentNavigate(url: string | null, history: 'push' | 'replace'): void
   frame(time: number): void
   endTask(): void
   resize(): void
@@ -270,6 +287,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
     getSelection,
     parent: installIframes(global as unknown as EventTarget, options.iframes, options.parentOrigin ?? null),
   })
+  startSession(options.session)
   globals(global, interfaces())
   globals(global, legacyFactories())
   globals(global, { fetch })
@@ -338,6 +356,10 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
     idOf,
     nodeOf: (id: number) => wrap(id),
     loadPage,
+    userAgentNavigate(url, history) {
+      if (url === null) reloadDocument({ user: 'browser UI' })
+      else beginNavigation({ url, history, user: 'browser UI' })
+    },
     frame() {
       frames.wanted = false
       let animating = false
@@ -559,7 +581,8 @@ function interfaces(): Record<string, unknown> {
     CanvasCaptureMediaStreamTrack,
     OffscreenCanvas, OffscreenCanvasRenderingContext2D: OffscreenContext2d,
     Animation, AnimationEffect, KeyframeEffect, AnimationTimeline, DocumentTimeline, AnimationPlaybackEvent,
-    CustomElementRegistry, Location, History, Navigator, UserActivation, Screen, ScreenOrientation, VisualViewport, Storage, MediaQueryList, Clipboard,
+    CustomElementRegistry, Location, History, Navigation, NavigationHistoryEntry, NavigationDestination, NavigationTransition, NavigationActivation,
+    NavigateEvent, NavigationCurrentEntryChangeEvent, NavigationPrecommitController, Navigator, UserActivation, Screen, ScreenOrientation, VisualViewport, Storage, MediaQueryList, Clipboard,
     ClipboardItem, MediaDevices, WindowControlsOverlay, WindowControlsOverlayGeometryChangeEvent,
     Headers, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, WebSocket, EventSource,
     ReadableStream, ReadableStreamDefaultReader, ReadableStreamDefaultController, WritableStream, WritableStreamDefaultWriter,
