@@ -550,10 +550,23 @@ export interface AcdeWindow {
     effect?: import('./window-look/index').BackdropEffect,
   ): void
   requestActivate(): void
-  /** URLs that start with `from` (`<scheme>://…`, a scheme of the app's own, not http(s), file, data, blob or acde) load
-   * from the page's origin at `to` (a path, `/…`) + the rest: modules, fetch, XHR, stylesheets, images and fonts, page-wide.
-   * An Electron app's `vscode-file://` pages are served this way. The same `from` again replaces the earlier `to`. */
+  /** @deprecated 改用 serveScheme */
   alias(from: string, to: string): void
+  /** Makes `name` (a URL scheme without the colon, not one of the web's or the runtime's) a scheme of the app's own: every load of
+   * its URLs in this window (documents, modules, fetch, XHR, stylesheets, images, fonts, workers) goes to the app's backend, which
+   * gets the path with the `Host` of the URL and the runtime's `acde-scheme: <name>` header. A `standard` scheme's URLs have an
+   * origin of their own, and a document can live at one with a host (`load('app://host/index.html')`): `location`, `document.URL`
+   * and relative URLs follow it. The origin is `<name>://<host>[:<port>]`, isolated from the app's `http://acde.local` and from each
+   * other by the same-origin policy and CORS, like Electron's `registerSchemesAsPrivileged` standard schemes; other schemes' URLs have
+   * an opaque origin and no document lives at them. It holds for the
+   * window's later documents too. */
+  serveScheme(name: string, options?: { standard?: boolean }): void
+  /** Loads `url` (relative to the page) in this window the way the user agent does, like a browser's address bar or Electron's
+   * `loadURL`: the page gets no `navigate` event and cannot cancel it (its `beforeunload` is still asked). `history` adds a session
+   * history entry (`push`, the default) or replaces the current one. */
+  load(url: string, options?: { history?: 'push' | 'replace' }): void
+  /** Reloads the window's document the way the user agent does: no `navigate` event, the page cannot cancel it. */
+  reload(): void
   /** Changes the window's frame (true: the runtime's title bar, false: none, 'overlay': controls over the page) and, for an overlay, its
    * controls. The page keeps its content size; the choice stays with the window across its documents. */
   setFrame(frame: AppFrame, controls?: WindowControlsOptions): void

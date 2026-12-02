@@ -1,6 +1,5 @@
 declare const ACDEV_RUNTIME_VERSION: string | undefined
 const VERSION = typeof ACDEV_RUNTIME_VERSION === 'string' ? ACDEV_RUNTIME_VERSION : '0.0.0'
-import { forStorage } from '../core/clone'
 import { defineHandlers, Event, EventTarget, fire, LISTENERS, windowEvent } from '../core/event'
 import { userActivation } from './activation'
 import { DOMException } from '../core/exception'
@@ -8,7 +7,7 @@ import { dialogAnswer, type DialogAnswer, type DialogType } from '../core/observ
 import { G, getters, globals, host, illegal, KEY, tag } from '../core/host'
 import { capturePermission, MediaDevices, Permissions } from '../media/stream'
 import { idlePermission } from '../device/idle'
-import { posting, structuredClone, transferList } from '../core/message'
+import { posting, transferList } from '../core/message'
 import { objectUrls, URL } from '../core/url'
 import { Blob } from '../core/blob'
 import { NONE, NodeType } from '../native'
@@ -16,7 +15,8 @@ import type { Element } from './element'
 import { scrollArgs, scrollElement, type ScrollToOptions } from './element'
 import { env, frames, resolveUrl, type ClipboardBytes } from './env'
 import type { Storage } from '../storage/webstorage'
-import { HashChangeEvent, MediaQueryListEvent, PopStateEvent } from './events'
+import { MediaQueryListEvent } from './events'
+import { beginNavigation, canRewrite, here, historyState, navigation, reloadDocument, serializeForStorage, traverseBy, updateHistory, type UserInvolvement } from './navigation'
 import { HANDLER_TYPES } from './element'
 import { createImageBitmap } from './bitmap'
 import { rootScroll } from './layout'
@@ -43,51 +43,6 @@ tag(Window)
 
 const WINDOW_HANDLERS = ['afterprint', 'beforeprint', 'beforeunload', 'hashchange', 'languagechange', 'message', 'messageerror', 'offline', 'online', 'pagehide', 'pageshow', 'popstate', 'rejectionhandled', 'storage', 'unhandledrejection', 'unload', 'devicemotion', 'deviceorientation']
 
-function sameDocument(a: URL, b: URL): boolean {
-  return a.origin === b.origin && a.pathname === b.pathname && a.search === b.search && a.username === b.username && a.password === b.password
-}
-
-interface Entry {
-  url: string
-  state: unknown
-}
-
-const entries: Entry[] = []
-let index = 0
-let parsedFrom = ''
-let parsed: URL | null = null
-
-function here(): URL {
-  if (parsedFrom !== env.url || !parsed) {
-    parsed = new URL(env.url)
-    parsedFrom = env.url
-  }
-  return parsed
-}
-
-function navigate(url: string, replace: boolean): void {
-  const next = new URL(url, env.url)
-  const now = here()
-  if (saves(next.href)) return saveUrl(next.href, '')
-  if (!sameDocument(next, now) || !next.href.includes('#')) {
-    env.navigate(next.href, '_self')
-    return
-  }
-  if (next.href === now.href) return void scrollToFragment(next.hash)
-  const oldURL = env.url
-  env.url = next.href
-  if (replace) entries[index] = { url: env.url, state: null }
-  else {
-    entries.splice(index + 1)
-    entries.push({ url: env.url, state: null })
-    index = entries.length - 1
-  }
-  scrollToFragment(next.hash)
-  host.setTimer(0, () => {
-    fire(G as unknown as EventTarget, new HashChangeEvent('hashchange', { oldURL, newURL: next.href }))
-  })
-}
-
 function saves(url: string): boolean {
   return url.startsWith('blob:') || url.startsWith('data:')
 }
@@ -98,7 +53,13 @@ function saveUrl(url: string, name: string): void {
   env.download({ url, name, ...(blob instanceof Blob ? { blob } : {}) })
 }
 
-export function followLink(url: string, target: string, download: string | null): void {
+function navigate(url: string, replace: boolean): void {
+  const next = new URL(url, env.url)
+  if (saves(next.href)) return saveUrl(next.href, '')
+  beginNavigation({ url: next.href, history: replace ? 'replace' : 'auto', user: 'none' })
+}
+
+export function followLink(url: string, target: string, download: string | null, source: Element | null = null, user: UserInvolvement = 'none'): void {
   let next: URL
   try {
     next = new URL(url, env.url)
@@ -111,19 +72,8 @@ export function followLink(url: string, target: string, download: string | null)
     if (saves(next.href)) return saveUrl(next.href, '')
     return env.navigate(next.href, target)
   }
-  navigate(next.href, false)
-}
-
-function scrollToFragment(hash: string): void {
-  let fragment = hash.replace(/^#/, '')
-  try {
-    fragment = decodeURIComponent(fragment)
-  } catch {
-  }
-  let id = fragment ? dom.getElementById(fragment) : NONE
-  if (id === NONE && fragment) id = dom.querySelectorAll(documentId, 'a[name]').find((a) => dom.getAttribute(a, 'name') === fragment) ?? NONE
-  if (id !== NONE) return (wrap<Element>(id) as unknown as { scrollIntoView(options: object): void }).scrollIntoView({ block: 'start' })
-  if (!fragment || fragment.toLowerCase() === 'top') scrollViewport(0, 0, false)
+  if (saves(next.href)) return saveUrl(next.href, '')
+  beginNavigation({ url: next.href, history: 'auto', user, source })
 }
 
 export class Location {
@@ -140,7 +90,7 @@ export class Location {
     navigate(String(url), true)
   }
   reload(): void {
-    env.reload()
+    reloadDocument({ user: 'none' })
   }
   toString(): string {
     return env.url
@@ -172,48 +122,42 @@ export class History {
   scrollRestoration = 'auto'
 
   get length(): number {
-    return entries.length
+    return historyState.length
   }
   get state(): unknown {
-    return entries[index]?.state ?? null
+    return historyState.state
   }
 
-  #url(url: string | URL | null | undefined): string {
+  #url(method: string, url: string | URL | null | undefined): string {
     if (url === null || url === undefined) return env.url
-    const next = new URL(String(url), env.url)
-    if (next.origin !== here().origin) throw new DOMException(`Failed to execute 'pushState' on 'History': A history state object with URL '${next.href}' cannot be created in a document with origin '${here().origin}'.`, 'SecurityError')
+    let next: URL
+    try {
+      next = new URL(String(url), env.url)
+    } catch {
+      throw new DOMException(`Failed to execute '${method}' on 'History': A history state object with URL '${String(url)}' cannot be created in a document with origin '${here().origin}' and URL '${env.url}'.`, 'SecurityError')
+    }
+    if (!canRewrite(next, here())) throw new DOMException(`Failed to execute '${method}' on 'History': A history state object with URL '${next.href}' cannot be created in a document with origin '${here().origin}' and URL '${env.url}'.`, 'SecurityError')
     return next.href
   }
 
   pushState(state: unknown, _unused: string, url?: string | URL | null): void {
-    const href = this.#url(url)
-    entries.splice(index + 1)
-    entries.push({ url: href, state: forStorage(() => structuredClone(state)) })
-    index = entries.length - 1
-    env.url = href
+    this.#update('pushState', state, url, 'push')
   }
 
   replaceState(state: unknown, _unused: string, url?: string | URL | null): void {
-    const href = this.#url(url)
-    entries[index] = { url: href, state: forStorage(() => structuredClone(state)) }
-    env.url = href
+    this.#update('replaceState', state, url, 'replace')
+  }
+
+  #update(method: string, state: unknown, url: string | URL | null | undefined, type: 'push' | 'replace'): void {
+    const classic = serializeForStorage(state)
+    const href = this.#url(method, url)
+    updateHistory(href, type, classic)
   }
 
   go(delta = 0): void {
-    if (delta === 0) return env.reload()
-    const target = index + Math.trunc(delta)
-    if (target < 0 || target >= entries.length) return
-    host.setTimer(0, () => {
-      const oldURL = env.url
-      index = target
-      const entry = entries[index]!
-      env.url = entry.url
-      fire(G as unknown as EventTarget, new PopStateEvent('popstate', { state: entry.state }))
-      if (new URL(oldURL).hash !== new URL(entry.url).hash) {
-        if (entry.state === null) scrollToFragment(new URL(entry.url).hash)
-        fire(G as unknown as EventTarget, new HashChangeEvent('hashchange', { oldURL, newURL: entry.url }))
-      }
-    })
+    const steps = Math.trunc(Number(delta)) || 0
+    if (steps === 0) return reloadDocument({ user: 'none' })
+    traverseBy(steps, 'none')
   }
 
   back(): void {
@@ -677,6 +621,7 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     document: () => parts.document,
     location: () => parts.location,
     history: () => parts.history,
+    navigation: () => navigation,
     navigator: () => parts.navigator,
     clientInformation: () => parts.navigator,
     screen: () => parts.screen,
@@ -789,6 +734,4 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     createImageBitmap,
   })
   defineHandlers(global, [...HANDLER_TYPES, ...WINDOW_HANDLERS])
-  entries.push({ url: env.url, state: null })
-  index = 0
 }

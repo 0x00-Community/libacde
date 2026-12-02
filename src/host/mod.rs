@@ -43,6 +43,7 @@ mod profile;
 #[cfg_attr(feature = "engine-j8", allow(dead_code))]
 pub(crate) mod realm;
 mod rt;
+pub(crate) mod schemes;
 mod storage;
 mod surface;
 mod sys;

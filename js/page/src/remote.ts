@@ -231,6 +231,12 @@ export class WindowSelf {
     throw new TypeError('acde.window.setZoom: this window has no page zoom')
   }
   zoomOf: () => number = () => 1
+  onServeScheme: (name: string, standard: boolean) => void = () => {
+    throw new TypeError('acde.window.serveScheme: this page serves no schemes')
+  }
+  onLoad: (url: string | null, history: 'push' | 'replace') => void = () => {
+    throw new TypeError('acde.window.load: this page cannot navigate')
+  }
   handOver: HandOver | null = null
 
   readonly #addAlias: (from: string, path: string) => void
@@ -254,6 +260,18 @@ export class WindowSelf {
     this.#opening = opening ? [opening] : []
     this.#output = output
     this.#addAlias = addAlias
+  }
+
+  #serveScheme(name: unknown, options: { standard?: unknown } | null | undefined): void {
+    if (typeof name !== 'string' || !/^[a-z][a-z0-9+.-]*$/i.test(name)) throw new TypeError('acde.window.serveScheme: name is a URL scheme, without the colon')
+    this.onServeScheme(name, options?.standard === true)
+  }
+
+  #load(url: unknown, options: { history?: unknown } | null | undefined): void {
+    if (typeof url !== 'string') throw new TypeError('acde.window.load: url is a string')
+    const history = options?.history ?? 'push'
+    if (history !== 'push' && history !== 'replace') throw new TypeError("acde.window.load: history is 'push' or 'replace'")
+    this.onLoad(url, history)
   }
 
   #alias(from: unknown, path: unknown): void {
@@ -443,6 +461,9 @@ export class WindowSelf {
     wallTone: (): WallTone => this.#wallTone,
     requestActivate: () => this.#surface.requestActivate(),
     alias: (from: string, to: string) => this.#alias(from, to),
+    load: (url: string, options: { history?: 'push' | 'replace' } = {}) => this.#load(url, options),
+    serveScheme: (name: string, options: { standard?: boolean } = {}) => this.#serveScheme(name, options),
+    reload: () => this.onLoad(null, 'replace'),
     setFrame: (frame: AppFrame, controls?: WindowControlsOptions) => this.#setFrame(frame, controls),
     setBounds: (bounds: Partial<WindowBounds>) => this.#setBounds(bounds),
     setZoom: (factor: number) => void this.onZoom(factor),

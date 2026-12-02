@@ -41,6 +41,8 @@ pub(crate) struct Engine {
     pub(crate) in_task: Option<u64>,
     task_time: Option<(u64, f64)>,
     arrived: Arc<AtomicBool>,
+    foreign: Arc<AtomicBool>,
+    home: Url,
     pub(crate) stale: bool,
     pub(crate) dirty: bool,
     stats: Stats,
@@ -93,12 +95,19 @@ impl Framer {
 }
 
 impl Engine {
+    /// The document now has `url`: when its origin is not the app's own (`base`), the app's files are another origin's to it.
+    pub(crate) fn document_at(&mut self, url: &Url) {
+        self.foreign.store(url.origin() != self.home.origin(), Ordering::Release);
+    }
+
     pub(crate) fn new(width: u32, height: u32, scale: f32, options: &Options, wake: Weak<Sender<()>>) -> Result<Self> {
         let base = options.base_url.as_deref().unwrap_or("http://acde.local/");
         let base = Url::parse(base).map_err(|e| Error::new(format!("base_url {base}: {e}")))?;
         let resources = options.resources.as_deref().unwrap_or_default();
         let arrived = Arc::new(AtomicBool::new(false));
         let net = LocalNet::new(base.clone(), resources, arrived.clone(), options.loader.clone(), wake);
+        let foreign = net.foreign.clone();
+        let home = base.clone();
         let mut this = Self {
             doc: BaseDocument::new(DocumentConfig {
                 viewport: Some(Viewport::new(width, height, scale, if options.dark { ColorScheme::Dark } else { ColorScheme::Light })),
@@ -116,6 +125,8 @@ impl Engine {
             in_task: None,
             task_time: None,
             arrived,
+            foreign,
+            home,
             stale: true,
             dirty: true,
             stats: Stats::default(),

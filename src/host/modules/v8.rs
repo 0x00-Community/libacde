@@ -375,7 +375,7 @@ fn compile_graph<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::
         false => match loader().and_then(|loader| loader.load(url)) {
             Ok(source) => compile(scope, url, source.as_bytes(), true)?,
             // no local file: a page's own origin may have it from its app's backend, which the page's JS asks
-            Err(error) if url.starts_with("http:") || url.starts_with("https:") => match served_source(scope, url)? {
+            Err(error) if url.starts_with("http:") || url.starts_with("https:") || crate::host::schemes::is_app_url(url) => match served_source(scope, url)? {
                 Some(given) => compile_given(scope, url, given, true)?,
                 None => return thrown(scope, Err(error)),
             },

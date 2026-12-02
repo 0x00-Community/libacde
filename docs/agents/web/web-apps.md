@@ -26,10 +26,27 @@
   源码一路是字节, 不在 JS 里解码: `requestSync` 把回应的各块在 Rust 里接成一块 (`one_body`), `exchangeSync` 只有一块时原样交回, `moduleBytes` 交回这个
   `Uint8Array`, `modules/v8.rs` 就地读它 (去掉 UTF-8 BOM), 经 `String::new_from_utf8` (ASCII 只拷一次, 别的用 simdutf 转) 建成 V8 字符串; dev 模式的尾巴
   (`inspector::module_text`) 也拼在字节上, 行数只给运行时自己的包数. `moduleSource` 是解码成文字的版本, 给只收文字的引擎 (`setModuleSource`).
-  **地址别名** (`acde:window` `alias(from, to)`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
+  **应用自己的 scheme** (`acde:window` `serveScheme(name, {standard})`; 登记在运行时的表里, Rust `src/host/schemes.rs`, 按线程, 页面和它的隔离世界共用,
+  JS 经 `host.addAppScheme` / `appSchemes` 读写, acde-dom `core/schemes.ts`; V8 在 `host/v8.rs` 装这组原生方法, j8 在 `j8web/natives.rs` `install_tables`; j8 的模块只读本地文件,
+  所以 j8 上 scheme 地址的模块脚本载不了, 同它经后端供的模块): 窗口的这个 scheme 的地址都是应用的, 所有载入 (文档、模块、`fetch`、XHR、
+  样式表、图片、字体、Worker) 都经后端 (`core/backend.ts` `backendTarget`: 只给应用自己的文档, 即源是 `http://acde.local` 或已登记的 scheme 的; 目标
+  的 `path` 是整个地址). 原生层 (`src/host/backend.rs` `scheme_request` → `schemes::backend_request`) 把它拆成路径 + `Host: <地址的主机>`, 加上
+  `acde-scheme: <名字>`; 页面自己写的 `acde-scheme` 一律去掉 (同 `acde-window`), 没登记的 scheme 的地址拒绝, 所以后端可以信这个头. 标准的 scheme
+  (`standard: true`, 同 Electron 的 `registerSchemesAsPrivileged` standard) 的地址有自己的源 `<scheme>://<主机>[:端口]` (`url_fields` 的 `origin`,
+  也算 `blob:<这个源>/…`), 别的是不透明源. 文档可以就在标准 scheme 带主机的地址上 (`appSchemes.documentUrl`; 不是标准的、没有主机的 (`app:///x`) 没有源, 页面不跟过去, 打一行 warn): `acde:window` `load('app://obsidian.md/index.html')` (或页面自己导航过去,
+  `WebAppPage.#navigate` 和启动器 `#reload` 只认 `http://acde.local/` 和这个窗口登记过的 scheme 的地址), 新文档从后端取 (`PageSource.served`, 后端答什么
+  就显示什么, 不回退到 entry), `location`、`document.URL`、`origin`、相对地址和 `/` 开头的地址都按它. 登记随窗口: 页面经 `window.serveScheme` 告诉启动器,
+  之后的文档 `init.schemes` 带着它在解析地址之前登记; Worker 随 `WorkerEnv.schemes`.
+  源之间的隔离: 应用的各个源 (`http://acde.local` 和各个标准 scheme 的) 之间的请求是跨源的 (`core/backend.ts` `crossApp`): 带 `Origin`、非简单请求先预检、
+  回答要允许这个源 (CORS, 同对网络), `Origin` 是发请求的文档的源 (WebSocket 也是, `originHeader`), 不带 cookie; cookie 罐只是 `http://acde.local` 的
+  (scheme 的文档 `document.cookie` 是空的, 写入不存; 发往 scheme 的请求不带也不存). 应用包里的文件 (`http://acde.local` 的资源) 对 scheme 的文档也是
+  别的源的: `route` 给它们标 `crossOrigin`, CORS 模式的读 (`fetch`、XHR、字体、带 `crossorigin` 的样式表、模块脚本经 `moduleSource`) 失败, no-cors 的
+  (`<img>`、样式表、经典脚本、`fetch` 的 `no-cors`) 照取, 结果不透明 (渲染器对这样的文档不再直接读盘: `LocalNet.foreign`, 文档地址一变由 `Engine::document_at` 设, 包里的文件改经页面的 `loadResource`, 样式表因此是不透明的, 字体要 CORS 而失败); 重定向到它上面的也一样 (no-cors 的答复是不透明的, 没有状态、头、地址和内容). 移植层要读包里的文件时由应用自己的后端供 (Electron 的 hub 在每个源上答
+  `/__acde_electron/app/…`). 别的站点的文档 (`<iframe>` 里的远程页面) 碰不到应用的 scheme. 还没有: 网页存储 (`localStorage`、IndexedDB、
+  Cache) 仍按应用分区, 不按源, 同一应用的几个源共用一份; `import` 包里的模块 (`modules.rs` 直接读盘的那条路) 不查源, 预加载模块靠它载入.
+  **地址别名** (`acde:window` `alias(from, to)`, 已过时, 改用 `serveScheme`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
   之后以 `from` 开头的地址都从 `ORIGIN + to + 余下部分` 取: 模块 (`modules.rs` `mapped` 解析完再换, `import` 的入口也换; 表在线程里, 页面和它的隔离世界共用) 和
   `core/net` `route` (fetch、XHR、样式表、图片、字体都经它). 同一个 `from` 再设就换掉旧的; 最长前缀优先. 表按线程: 页面开 Worker 时把当时的别名随 `WorkerEnv.aliases` 交给它 (`urlAliases`), Worker 线程里照设一遍; 脚本地址本身是别名地址的也先换掉.
-  Electron 预加载按主进程注册了 `protocol.handle` 的 scheme 设 `<scheme>://` → `/__acde_electron/protocol/<scheme>/~`.
 - **代码缓存** (src/host `code_cache.rs` 存取, 和引擎无关; `modules/v8.rs` 的 `lookup` / `settled` / `produce_owed` 是 V8 这边; j8 没有代码缓存, 不调这些, 照旧从源码编译), 同 Chromium 给 V8 的
   `CachedData`: 页面从地址取来的模块 (本地文件或后端供的) 和 classic `<script src>` (`host.runScriptBytes`, 没有它的引擎照旧 `runScript` 文字),
   源码至少 1 KiB 的, 第一次编译后把 V8 的代码缓存写到盘上, 下次同样的源码直接反序列化, 不再解析. 内联脚本、内联模块、`blob:` / `data:`、Worker 不缓存.
@@ -67,6 +84,23 @@
 - **相对地址**: 都按文档的地址解析, 和浏览器一样: acde-dom 的 `env.url` 一变 (加载、`pushState` / `replaceState`、前进后退) 就经 DomNative
   `setBaseUrl` 交给 render (blitz `set_base_url`), 所以 HTML 里写的、JS 设的属性 (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的
   `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 还没有: `<base href>`.
+- **会话历史和 Navigation API** (acde-dom `dom/navigation.ts`, 照 HTML 规范的 navigate / 「触发 navigate 事件」/ 遍历算法, 行为对 Chromium):
+  - 会话历史是窗口的: 每条记 URL、Navigation API 的 key / id、所属文档、`history.pushState` 的状态和 `navigation` 的状态 (都是存储用的序列化字节)、离开时的滚动位置.
+    文档内的 (锚点、`pushState`、`intercept()` 过的导航) 在页面里改; 跨文档的 (`location`、链接、`navigation.navigate()` 没被拦、`reload`、遍历到别的文档的条目)
+    把整份历史连同这次的类型 (`push` / `replace` / `reload` / `traverse`) 和离开的那条随 `env.navigate` / `env.reload` 交出去: 窗口的页面经 `window.reload(url, history)`
+    交给启动器, 启动器 (`page/src/history.ts` `SessionHistory.kept` 查形状, 最多 50 条, 多了丢最早的) 放进下一个文档的 `init.history`, 新文档以它开始
+    (`startSession`): `history.length`、`navigation.entries()` (只列和当前条目连着的同源条目)、`back()` 跨文档、`navigation.activation` (`from` 只在同源时有) 都接得上.
+  - `navigate` 事件: 页面发起的导航 (`location`、链接、`history.*`、`navigation.*`) 先派它, 在 `beforeunload` (`WebAppPage.#leave`) 之前; `preventDefault()` 就不走
+    (派 `navigateerror` (AbortError), `navigation.navigate()` 的两个 promise 拒绝). 规则照规范: 同源、URL 的 scheme 是 fetch scheme (或应用自己的标准 scheme) 才派;
+    `canIntercept` 照「文档能不能把 URL 改成它」(http(s) 和应用的标准 scheme 只看 scheme / 主机 / 端口); 跨文档的遍历不可取消也不可拦; `hashChange` 按片段 (含空片段)
+    变没变. `intercept({handler, precommitHandler, focusReset, scroll})`: 拦下的跨文档导航改成文档内 (先提交: 改 URL、加或换条目、`currententrychange`,
+    再跑 handler, 都完成后 `navigatesuccess`, 再 resolve `finished` 和 `transition.finished`); `precommitHandler` 在提交之前跑, 可以 `redirect()` (只对 push / replace)
+    和 `addHandler()`; 新的导航打断进行中的 (AbortError, `signal` 中止). 焦点: 导航期间焦点没变就交给 `[autofocus]` 或清掉; 滚动: push / replace 到片段或顶端,
+    reload / traverse 回到记下的位置.
+  - 用户代理发起的导航 (地址栏、Electron 的 `loadURL` / `reload`; `acde:window` 的 `load(url, {history})` / `reload()`, `WebInternals.userAgentNavigate`) 照规范的
+    `browser UI` 不派 `navigate`, 页面拦不住 (`beforeunload` 照问).
+  - 还没有: 子框架 (`<iframe>`) 的历史仍是它自己一份、不进窗口的历史, 父页面拿不到 `contentWindow.navigation`; bfcache; `formData` (表单提交不导航);
+    `sourceElement` 只有链接; `pageswap` / `pagereveal` 事件.
 - **样式表和别的子资源** (`<link rel=stylesheet>`、`<img>`、`@font-face`、CSS 背景图): 应用包里的文件 render 直接读盘; 读不到的 http / https /
   `blob:` 地址 render 的 `Loader` 发到页面线程, 经页面的网络栈取 (acde-dom `core/resources.ts` `loadResource`: 和 `fetch` 同一套路由、代理、
   证书、重定向, `acdev network` 里是 `image` / `stylesheet` / `font`). 规则按 destination 照浏览器: 图片和样式表 no-cors (不带 `Origin`, body 照用),

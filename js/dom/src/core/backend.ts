@@ -1,4 +1,5 @@
 import type { CookieNative } from '../native'
+import { appSchemes, HOME_ORIGIN } from './schemes'
 export type Header = [name: string, value: string]
 
 export type HttpEvent =
@@ -37,8 +38,12 @@ export function backendPort(): number | null {
 
 export interface BackendTarget {
   readonly port: number
+  /** a path of the app's (`/…`), or the whole URL of an app scheme's, which the runtime sends with that scheme named */
   readonly path: string
   readonly host: string
+  /** whose the answer is: the app's home origin or an app scheme's (CORS between them), or null (as before, the page's own) */
+  readonly origin: string | null
+  readonly scheme?: boolean
 }
 
 export interface RemoteTarget {
@@ -61,16 +66,25 @@ type UrlParts = { readonly protocol: string; readonly host: string; readonly hos
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0'])
 const SECURE: Record<string, boolean> = { 'http:': false, 'ws:': false, 'https:': true, 'wss:': true }
 
+const HOME: UrlParts = { protocol: 'http:', host: 'acde.local', hostname: 'acde.local', port: '', pathname: '/', search: '', origin: HOME_ORIGIN, href: `${HOME_ORIGIN}/`, hash: '' }
+
 export function backendTarget(url: UrlParts, own: UrlParts): Target | null {
-  if (!transport || !(url.protocol in SECURE)) return null
-  const path = (url.pathname || '/') + url.search
+  if (!transport) return null
   const backend = transport.port
-  if (url.hostname.toLowerCase() === own.hostname.toLowerCase()) {
-    return url.host === own.host && SECURE[url.protocol] === SECURE[own.protocol] && backend !== null ? { port: backend, path, host: 'localhost' } : null
+  const app = appSchemes.ownsOrigin(own.origin)
+  if (app && appSchemes.has(url.protocol)) {
+    if (backend === null) return null
+    return { port: backend, path: url.hash ? url.href.slice(0, -url.hash.length) : url.href.replace(/#$/, ''), host: url.host, origin: url.origin, scheme: true }
+  }
+  if (!(url.protocol in SECURE)) return null
+  const path = (url.pathname || '/') + url.search
+  const base = app ? HOME : own
+  if (url.hostname.toLowerCase() === base.hostname.toLowerCase()) {
+    return url.host === base.host && SECURE[url.protocol] === SECURE[base.protocol] && backend !== null ? { port: backend, path, host: 'localhost', origin: app ? HOME_ORIGIN : null } : null
   }
   if (backend !== null && LOOPBACK.has(url.hostname.toLowerCase())) {
     const port = url.port ? Number(url.port) : SECURE[url.protocol] ? 443 : 80
-    return { port, path, host: url.port ? `localhost:${port}` : 'localhost' }
+    return { port, path, host: url.port ? `localhost:${port}` : 'localhost', origin: null }
   }
   return { url: url.hash ? url.href.slice(0, -url.hash.length) : url.href, origin: url.origin }
 }
@@ -90,10 +104,23 @@ export function allowedHeaders(page: Iterable<readonly [string, string]>): Heade
   return out
 }
 
-export function requestHeaders(page: Iterable<readonly [string, string]>, target: BackendTarget, options: { origin: boolean; cookies: boolean }): Header[] {
+/** a cross-origin request between the app's own origins (its home and its schemes'): CORS applies, as between sites */
+export function crossApp(target: Target, own: string): boolean {
+  return !isRemote(target) && target.origin !== null && (target.origin === 'null' || target.origin !== own)
+}
+
+/** the Origin a request from a document of origin `own` to its app's backend carries: the document's own origin, written as the
+ * backend sees its home (`http://localhost`) when the document is the home origin's */
+export function originHeader(target: BackendTarget, own: string): string {
+  if (target.origin === HOME_ORIGIN && own === HOME_ORIGIN) return `http://${target.host}`
+  if (target.origin === null && !appSchemes.ownsOrigin(own)) return `http://${target.host}`
+  return own
+}
+
+export function requestHeaders(page: Iterable<readonly [string, string]>, target: BackendTarget, options: { origin: string | null; cookies: boolean }): Header[] {
   const out: Header[] = [['host', target.host], ...allowedHeaders(page)]
-  if (options.origin) out.push(['origin', `http://${target.host}`])
-  const cookie = options.cookies ? cookies.header(target.path) : ''
+  if (options.origin !== null) out.push(['origin', options.origin])
+  const cookie = options.cookies && !target.scheme ? cookies.header(target.path) : ''
   if (cookie) out.push(['cookie', cookie])
   return out
 }

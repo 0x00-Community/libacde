@@ -57,6 +57,9 @@ impl std::fmt::Debug for Loader {
 
 pub(crate) struct LocalNet {
     pub(crate) base: Url,
+    /// the document is not at `base`'s origin (an app scheme's page): the app's files are another origin's to it, so they go through
+    /// the page's loader (CORS for fonts, opaque for stylesheets and images) rather than straight from disk
+    pub(crate) foreign: Arc<AtomicBool>,
     pub(crate) resources: Vec<Resource>,
     pub(crate) arrived: Arc<AtomicBool>,
     loader: Option<Loader>,
@@ -67,14 +70,14 @@ impl LocalNet {
     pub(crate) fn new(base: Url, resources: &[Resource], arrived: Arc<AtomicBool>, loader: Option<Loader>, wake: Weak<Sender<()>>) -> Self {
         let mut resources = resources.to_vec();
         resources.sort_by_key(|r| std::cmp::Reverse(r.prefix.len()));
-        Self { base, resources, arrived, loader, wake }
+        Self { base, foreign: Arc::default(), resources, arrived, loader, wake }
     }
 
     fn path(&self, url: &Url) -> Option<PathBuf> {
         if url.scheme() == "file" {
             return self.file_path(url);
         }
-        if url.origin() != self.base.origin() {
+        if url.origin() != self.base.origin() || (self.foreign.load(Ordering::Acquire) && self.loader.is_some()) {
             return None;
         }
         let path = url.path();
@@ -250,6 +253,16 @@ mod tests {
         assert!(net.path(&url("http://acde.local/media/")).is_none());
         assert!(net.path(&url("http://acde.local/media/../outside/secret")).is_none());
         assert!(net.path(&url("http://other.example/media/ok.png")).is_none());
+    }
+
+    #[test]
+    fn a_document_of_another_origin_gets_the_apps_files_through_the_page_not_from_disk() {
+        let scratch = Scratch::new("foreign");
+        let mut net = scratch.net();
+        net.loader = Some(Loader::new(|_| {}));
+        assert!(net.path(&url("http://acde.local/media/ok.png")).is_some(), "the app's own document reads them");
+        net.foreign.store(true, Ordering::Release);
+        assert!(net.path(&url("http://acde.local/media/ok.png")).is_none(), "an app scheme's document asks the page, which applies CORS");
     }
 
     #[test]

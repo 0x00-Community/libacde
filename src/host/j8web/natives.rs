@@ -114,12 +114,13 @@ pub(crate) fn install_tables(a: &mut Scope<'_, '_>) {
     let installed = host.ok_or(()).and_then(|host| {
         let compression = a.object();
         super::dom::install(a, host, crate::host::encoding::ENCODING)
+            .and_then(|()| super::dom::install(a, host, crate::host::schemes::SCHEMES_NATIVE))
             .and_then(|()| super::dom::install(a, compression, crate::host::compression::COMPRESSION))
             .and_then(|()| a.set_named(host.into(), "compression", compression.into()))
             .map_err(drop)
     });
     if installed.is_err() {
         _ = a.take_exception();
-        log::error!("j8: the host's encoding and compression natives could not be installed");
+        log::error!("j8: the host's encoding, app scheme and compression natives could not be installed");
     }
 }

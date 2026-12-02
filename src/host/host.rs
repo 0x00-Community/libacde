@@ -39,7 +39,7 @@ pub(crate) fn url_fields(input: &str, base: Option<&str>) -> Option<[(&'static s
     let hash = url.fragment().filter(|f| !f.is_empty()).map(|f| format!("#{f}")).unwrap_or_default();
     Some([
         ("href", url.as_str().to_owned()),
-        ("origin", url.origin().ascii_serialization()),
+        ("origin", crate::host::schemes::origin_of(&url).unwrap_or_else(|| url.origin().ascii_serialization())),
         ("protocol", format!("{}:", url.scheme())),
         ("username", url.username().to_owned()),
         ("password", url.password().unwrap_or("").to_owned()),

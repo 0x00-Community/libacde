@@ -319,6 +319,9 @@ export interface HostNative {
   urlAlias?(url: string): string | undefined
   /** the page's aliases, [from, to] (handed to its workers) */
   urlAliases?(): [string, string][]
+  /** lets URLs of `name` be the app's own: they load from the app's backend; a standard one's URLs have an origin of their own */
+  addAppScheme?(name: string, standard: boolean): void
+  appSchemes?(): [string, boolean][]
 
   encodeUtf8(text: string): Uint8Array
   decode(bytes: Uint8Array, label: string, fatal: boolean, ignoreBom: boolean): string

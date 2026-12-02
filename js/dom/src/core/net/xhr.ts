@@ -77,7 +77,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
       return this.#backend(routed.target, token, body)
     }
     const tracked = Tracked.start('xhr', this.#method, this.#url, 0, false, this.#headers)
-    const finish = (found: { bytes: Uint8Array; type: string } | null | undefined = routed?.asset) => {
+    const finish = (found: { bytes: Uint8Array; type: string } | null | undefined = routed && !routed.crossOrigin ? routed.asset : null) => {
       if (token !== this.#sent) return tracked?.error('aborted')
       if (!found) {
         tracked?.error(unreachable(this.#url))

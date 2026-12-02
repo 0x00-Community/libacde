@@ -73,6 +73,13 @@ fn stamped(to: &Dial, mut headers: Vec<Vec<String>>) -> Vec<Vec<String>> {
     headers
 }
 
+fn scheme_request(to: &Dial, path: String, headers: Vec<Vec<String>>) -> Result<(String, Vec<Vec<String>>), Error> {
+    if matches!(to, Dial::Url(_)) {
+        return Ok((path, headers));
+    }
+    crate::host::schemes::backend_request(&path, headers).map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))
+}
+
 pub(crate) fn adopt(Config { sockets, app, window }: Config) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -300,6 +307,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         } else {
             None
         };
+        let (path, headers) = scheme_request(&to, path, headers)?;
         let headers = stamped(&to, headers);
         let on_event = args.callback(5);
         open(on_event, false, |client, deliver| client.request(to, method, path, headers, body, deliver))
@@ -325,6 +333,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         } else {
             None
         };
+        let (path, headers) = scheme_request(&to, path, headers)?;
         let headers = stamped(&to, headers);
         let started = std::time::Instant::now();
         let shown = log::log_enabled!(target: "perf::sync", log::Level::Debug).then(|| path.clone());
@@ -343,6 +352,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         let Some(protocols) = args.strings(3) else {
             return Err(Error::new(ErrorKind::Type, format!("{NAME}: protocols are strings")));
         };
+        let (path, headers) = scheme_request(&to, path, headers)?;
         let headers = stamped(&to, headers);
         let on_event = args.callback(4);
         open(on_event, true, |client, deliver| client.websocket(to, path, headers, protocols, deliver))

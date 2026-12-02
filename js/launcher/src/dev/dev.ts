@@ -51,6 +51,7 @@ export interface DevHost {
   origin?(): number
   appearance?(change: { readonly glass?: number; readonly reducedTransparency?: boolean }): { readonly level: number; readonly reducedTransparency: boolean }
   respond?(id: number, ok: boolean, payload: string): void
+  readonly managed?: boolean
   place?(windows: unknown): void
   readonly production?: boolean
   readonly trace?: DevTrace | null
@@ -213,6 +214,10 @@ export class DevChannel {
     }
   }
 
+  #unmanaged(op: string): void {
+    if (this.#host.managed) throw Object.assign(new Error(`${op}: not served here: the session manager keeps permissions in this session`), { status: 501 })
+  }
+
   #guard(op: string, args: Record<string, unknown>): string | null {
     const guard = typeof args['guard'] === 'string' && args['guard'] !== '' ? args['guard'] : null
     if (this.#host.production && guard === null) throw new Error(`${op}: a production session needs a guard (the selector of what only the user may act on)`)
@@ -298,6 +303,7 @@ export class DevChannel {
       case 'drop':
         return this.#drop(args)
       case 'permissions':
+        this.#unmanaged(op)
         return { pending: [], decisions: [] }
       case 'devtools':
         if (!this.#host.devtools) throw new Error('devtools: this session serves no DevTools endpoint')
@@ -305,6 +311,7 @@ export class DevChannel {
       case 'answer':
         throw Object.assign(new Error(`answer: no prompt ${String(args['prompt'])} (a single-app session asks no one)`), { status: 404 })
       case 'revoke': {
+        this.#unmanaged(op)
         const { app, capability } = args
         if (typeof app !== 'string' || !app || typeof capability !== 'string' || !capability) {
           throw new Error('revoke: app is an app id and capability is the approved capability (as in permissions)')

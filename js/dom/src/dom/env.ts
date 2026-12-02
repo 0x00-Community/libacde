@@ -1,6 +1,7 @@
 import type { Blob } from '../core/blob'
 import { host } from '../core/host'
 import type { DialogAnswer, DialogType } from '../core/observe'
+import type { SessionHandoff } from './navigation'
 
 let documentUrl = 'http://acde.local/'
 
@@ -17,8 +18,8 @@ export const env = {
   },
   scripting: true,
   opaqueOrigin: false,
-  navigate: (_url: string, _target: string) => {},
-  reload: () => {},
+  navigate: (_url: string, _target: string, _session?: SessionHandoff) => {},
+  reload: (_session?: SessionHandoff) => {},
   close: () => {},
   clipboard: null as null | ClipboardAccess,
   pointerLock: null as null | PointerLockAccess,

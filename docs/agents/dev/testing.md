@@ -22,6 +22,7 @@
 - 三种测试: testharness (`harness/testharnessreport.js` 收结果; `testdriver-vendor.js` 把 click / send_keys / action_sequence 交给驱动的真实输入);
   reftest (无边框窗口 800x600, 等 `reftest-wait` 去掉、字体就绪、两帧, 截图逐像素比, 按清单的 fuzzy 范围, 参考链, 同一会话缓存参考图);
   crashtest (加载、等 `test-wait` 去掉, 进程还在即 PASS). 6 秒内页面没加载完记 NOLOAD.
+  运行器换测试页用 `acde:window` 的 `load` / `reload` (用户代理发起的导航, 同浏览器里 WebDriver 的), 上一个测试页留下的 `navigate` 监听拦不住它.
 - 命令: `wpt.sh fetch` (稀疏检出 `revision` 钉的 WPT, 去掉不适用的目录, 生成清单, 装好 wptserve 的 Python 环境) → `prepare --workers N` → `run --runtime <acdev runtime> [--label L]
   [--dirs a,b] [--kinds …] [--tests gate.json] [--skip-slow <期望目录>] [--log-grep <正则>] [--shots <目录>]` (`--shots`: 没过的参照测试把测试页和各参照页的截图存成 PNG, 放在 `results/<标签>/<目录>/`, 文件名是测试的路径, 参照页的接在 `--` 后面; `--log-grep`: 运行时日志里匹配的行连同当时在跑的测试 (`during`) 写进
   `results/<标签>/log.jsonl`, 每个测试跑完和每次关掉运行时各收一次, 行可能落在下一个测试名下; `--skip-slow` 跳过期望里记成 TIMEOUT / NOLOAD / HANG 的: 它们大多等满 10 / 60 秒的超时, 全量里大半时间花在这上面, 比如运行时没有的老式多字节编码; 只有 `baseline` 全跑) (`--app` 缺省取环境变量 `ACDE_APP`) →

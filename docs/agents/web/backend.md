@@ -128,6 +128,8 @@
     以 `CORS:` 开头); 页面只看得到安全名单里的响应头和 `Access-Control-Expose-Headers` 列的. `Request.mode`: `no-cors` 只许 GET / HEAD / POST
     和安全名单里的头, 回不透明响应 (status 0, type `opaque`, 没有头和 body); `same-origin` 不许跨源. 重定向照常跟 (每跳都查 CORS, 换到第三个源后
     `Origin: null`). 跨源请求不带也不存 cookie (所有主机对 `acde.local` 都是第三方, 和 Safari 拦第三方 cookie 一样); 同源 (后端) 的 cookie 照旧.
+  - 应用自己的 scheme 的地址 (`acde:window` `serveScheme`, 见 `web-apps.md`「应用自己的 scheme」) 也到自己应用的后端: 原生层把整个地址拆成路径和 `Host`, 加上
+    `acde-scheme: <scheme>`, 页面写的同名头去掉; 不带这个头的请求就是 `http://acde.local` 的.
   - 到自己应用后端的请求 (HTTP、同步 XHR、WebSocket、EventSource) 由原生层 (`src/host/backend.rs` `stamped`) 加上 `acde-window: <窗口号>`, 即发请求的应用窗口的
     `acde.window.id` (worker 用开它的页面的; 桌面页不加); 页面自己设的同名头先被去掉, 所以后端可以信它分辨请求来自哪个窗口. 发往网络的请求不加.
     窗口向后端要自己的文档时 (后端渲染的入口、不是资源的同源地址) 还带 `acde-document: 1`: 运行时跟重定向, 文档的地址是落到的那个 (同源时),

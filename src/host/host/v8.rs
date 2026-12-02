@@ -51,6 +51,7 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
         "setReporter" => set_reporter,
     );
     crate::host::binding::v8::install(scope, obj, crate::host::encoding::ENCODING);
+    crate::host::binding::v8::install(scope, obj, crate::host::schemes::SCHEMES_NATIVE);
     let compression = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, compression, crate::host::compression::COMPRESSION);
     bind::set(scope, obj, "compression", compression.into());
@@ -306,6 +307,7 @@ pub fn clear() {
     let placeholders = PLACEHOLDERS.with(|p| std::mem::take(&mut *p.borrow_mut()));
     drop((hooks, placeholders));
     crate::host::encoding::clear();
+    crate::host::schemes::clear();
 }
 
 fn clone_hooks(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
