@@ -113,3 +113,15 @@ test('Worker: a worker asking for an animation frame gets the page frames, none 
   assert.deepEqual(framed(), [id, id], 'the waiting worker gets the first frame once shown')
   w.close()
 })
+
+test('Worker: a script URL of an aliased app scheme loads from the page origin, and the worker gets the page\'s aliases', async () => {
+  const workers = fakeWorkers()
+  const w = createWeb({ workers: workers.native as never })
+  w.host.assets.set('/served/w.js', 'onmessage = () => 0')
+  w.host.addUrlAlias('app-file://', 'http://acde.local/served/')
+  w.run(`globalThis.worker = new Worker('app-file://w.js')`)
+  await w.wait(20)
+  const [[, url, , , env]] = workers.named('load') as [[number, string, string, boolean, string]]
+  assert.equal(url, 'http://acde.local/served/w.js')
+  assert.deepEqual(JSON.parse(env).aliases, [['app-file://', 'http://acde.local/served/']])
+})

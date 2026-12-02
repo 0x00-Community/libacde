@@ -21,7 +21,7 @@
   非 2xx 或不是 JavaScript 的 MIME 类型抛 TypeError, 别的主机答 null (照旧报运行时自己的错). Electron 应用自己的 scheme 下的模块 (VS Code 的 workbench.js 及其依赖) 靠这个.
   **地址别名** (`acde:window` `alias(from, to)`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
   之后以 `from` 开头的地址都从 `ORIGIN + to + 余下部分` 取: 模块 (`modules.rs` `mapped` 解析完再换, `import` 的入口也换; 表在线程里, 页面和它的隔离世界共用) 和
-  `core/net` `route` (fetch、XHR、样式表、图片、字体都经它). 同一个 `from` 再设就换掉旧的; 最长前缀优先. Worker 线程里没有 (线程各自一张表).
+  `core/net` `route` (fetch、XHR、样式表、图片、字体都经它). 同一个 `from` 再设就换掉旧的; 最长前缀优先. 表按线程: 页面开 Worker 时把当时的别名随 `WorkerEnv.aliases` 交给它 (`urlAliases`), Worker 线程里照设一遍; 脚本地址本身是别名地址的也先换掉.
   Electron 预加载按主进程注册了 `protocol.handle` 的 scheme 设 `<scheme>://` → `/__acde_electron/protocol/<scheme>/~`.
   内联脚本照浏览器以页面地址为名、位置按 HTML 算: 解析器记下每个 `<script>` 开始标签结束的那一行 (`render/parse.rs` 的 `set_current_line`,
   dom 原生方法 `scriptLine`; 不是解析器建的是 0), `dom/page.ts` 的 `inlineSource` 在源码前补这么多换行、首行再补到列 (内容跨行时用这行末尾的

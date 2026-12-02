@@ -314,6 +314,8 @@ export interface HostNative {
   addUrlAlias?(from: string, to: string, origin: string): void
   /** where `url` loads from under the page's aliases, or undefined */
   urlAlias?(url: string): string | undefined
+  /** the page's aliases, [from, to] (handed to its workers) */
+  urlAliases?(): [string, string][]
 
   encodeUtf8(text: string): Uint8Array
   decode(bytes: Uint8Array, label: string, fatal: boolean, ignoreBom: boolean): string

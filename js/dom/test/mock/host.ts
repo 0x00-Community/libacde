@@ -88,6 +88,10 @@ export class MockHost implements HostNative {
     this.aliases.push([from, to])
   }
 
+  urlAliases(): [string, string][] {
+    return [...this.aliases]
+  }
+
   urlAlias(url: string): string | undefined {
     const found = this.aliases.filter(([from]) => url.startsWith(from)).sort((a, b) => b[0].length - a[0].length)[0]
     return found ? `${found[1]}${url.slice(found[0].length)}` : undefined

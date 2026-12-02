@@ -38,6 +38,7 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
         "addImportMap" => add_import_map,
         "addUrlAlias" => add_url_alias,
         "urlAlias" => url_alias,
+        "urlAliases" => url_aliases,
         "serialize" => serialize,
         "deserialize" => deserialize,
         "cloneHooks" => clone_hooks,
@@ -249,6 +250,17 @@ fn url_alias(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut 
     if let Some(found) = crate::host::modules::url_alias(&url).and_then(|found| v8::String::new(scope, &found)) {
         rv.set(found.into());
     }
+}
+
+fn url_aliases(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    let pairs = crate::host::modules::url_aliases();
+    let list = v8::Array::new(scope, pairs.len() as i32);
+    for (i, (from, to)) in pairs.iter().enumerate() {
+        let (Some(from), Some(to)) = (v8::String::new(scope, from), v8::String::new(scope, to)) else { continue };
+        let pair = v8::Array::new_with_elements(scope, &[from.into(), to.into()]);
+        list.set_index(scope, i as u32, pair.into());
+    }
+    rv.set(list.into());
 }
 
 fn encode_utf8(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {

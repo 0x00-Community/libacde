@@ -56,6 +56,11 @@ pub fn add_url_alias(from: &str, to: &str, origin: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The page's aliases, `(from, to)`, as added.
+pub fn url_aliases() -> Vec<(String, String)> {
+    URL_ALIASES.with(|a| a.borrow().clone())
+}
+
 /// The URL `url` loads from under the page's aliases (the longest `from` it starts with), or None.
 pub fn url_alias(url: &str) -> Option<String> {
     URL_ALIASES.with(|a| {
