@@ -32,7 +32,7 @@ crates.io 上的版本删不掉、不能重发, 只能 yank.
 `acde-scene` 的源码在 `scene/`. libacde 和 Blitz 都从这里取场景类型. Blitz fork 在 `vendor/blitz` 下构建,
 用 `../../scene` 找到本库的场景 crate. 改了两边共用的场景接口时，在同一个仓库一起更新.
 
-直接用场景 crate 的前端也走 path 依赖. acdes 取 `../libacde-next/scene`, acdev-next 取
+链接 libacde 的前端可用 `acde::scene` 取得同一组类型. 只用场景 crate 的前端走 path 依赖. acdes 取 `../libacde-next/scene`, acdev-next 取
 `vendor/libacde-next/scene`. 这条路径跟它们依赖的 libacde checkout 一起更新.
 
 Blitz fork 钉住公开的 acss 和 taffy 的 Git 提交. 更新依赖时改 `vendor/blitz` 的清单和锁文件.
