@@ -29,6 +29,7 @@ replaced, only yanked: check before publish.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -319,12 +320,16 @@ def publish(directory: Path) -> None:
     if not marker.is_file() or marker.read_text(encoding="utf-8") != head:
         fail("staged sources do not match HEAD; stage the release again")
     p = pins()
+    wire_target = os.environ.get("ACDE_WIRE_TARGET")
+    if sys.platform != "linux" and not wire_target and not on_crates_io("acde-wire", p["version"]):
+        fail("set ACDE_WIRE_TARGET to an installed Linux Rust target to verify acde-wire")
     for crate, version, workspace in order(p):
         if on_crates_io(crate, version):
             print(f"crates.py: {crate} {version} is on crates.io")
             continue
         print(f"crates.py: publishing {crate} {version}", flush=True)
-        run("cargo", "publish", "--allow-dirty", "-p", crate, "--target-dir", str(directory / "target"),
+        target = ["--target", wire_target] if crate == "acde-wire" and wire_target else []
+        run("cargo", "publish", "--allow-dirty", "-p", crate, "--target-dir", str(directory / "target"), *target,
             cwd=directory / workspace)
         print(f"crates.py: published {crate} {version}")
 

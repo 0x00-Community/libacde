@@ -14,7 +14,7 @@ libacde 和编进它的几个 crate 也发在 crates.io. 仓库里的 crate 仍�
   已发布且提交一致的 acss 直接复用 registry 版本.
 - `python3 scripts/crates.py check DIR`: cargo check 放好的 libacde, 再去掉 `[patch.crates-io]` 查一次.
 - 先 `cargo login` (一次, token 只在 cargo 自己的 credentials 里), 再 `python3 scripts/crates.py publish DIR`: 按依赖顺序发
-  crates.io 上还没有的版本.
+  crates.io 上还没有的版本. 在 macOS 等非 Linux 主机发布时, 用 `ACDE_WIRE_TARGET` 指定已安装的 Linux Rust 目标, 用于验证 `acde-wire`.
 
 libacde、acde-dirs、acde-wire 用工作区的版本. 钉提交的 crate 发成 `<版本>-git.<提交号前 7 位>` (版本本来是预发布的接
 `.git.<…>`). acde-scene 和 Blitz 分别用 `scene/` 和 `vendor/blitz/` 的 Git 树哈希代替提交号. Blitz 的版本再带 `.scene.s<树哈希前 7 位>`,
