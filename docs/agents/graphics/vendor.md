@@ -1,14 +1,14 @@
 # vendor
 
 `vendor/blitz` 是 DioxusLabs/blitz 的仓内 fork 快照，直接依赖本仓库的 `scene/`. 来源和提交见 `vendor/blitz/UPSTREAM`.
-taffy 和 acss 钉公开 Git 提交 (见 `docs/agents/dev/release.md`). 根 `Cargo.toml` 用路径依赖取 blitz-*.
+taffy 钉 crates.io 版本，acss 钉公开 Git 提交 (见 `docs/agents/dev/release.md`). 根 `Cargo.toml` 用路径依赖取 blitz-*.
 小补丁不留: stylo、parley、vello、taffy、libseat-sys、fslock、async-dnssd 都用 crates.io 原版 (servo 版 stylo 没有的 `@container`、
 `accent-color`、`field-sizing`、`prefers-reduced-motion` 和 SVG 的 `pointer-events` 取值随之没有).
 
 | 目录 | 上游 |
 | --- | --- |
 | `wgpu-hal` | crates.io `wgpu-hal` 30.0.2 原样拷入, 只改 EGL 建上下文那几行, 见下 |
-| `fontique` | crates.io `fontique` 0.12.0 原样拷入, 只改回退字体查询的缓存键 (4 行), 见下 |
+| `fontique` | crates.io `fontique` 0.14.0 原样拷入, 只改回退字体查询的缓存键 (4 行), 见下 |
 | `blitz` (源码快照) | DioxusLabs/blitz main `fb297a38` 上接我们的提交: 保留 blitz-dom / blitz-paint / blitz-traits / blitz-fonts / acss_taffy / debug_timer (`MIT OR Apache-2.0`) |
 
 blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ever TreeSink; `build_inline_layout_into` 在 `layout/inline/build.rs`; `paint_scene`
@@ -157,7 +157,7 @@ webgl 枚举 uniform 时 (`shader.rs` `unpadded`) 解开这层; 这样各后端 
 
 **fontique (`vendor/fontique`, 回退字体查询按脚本的默认键缓存)**
 
-- 上游: crates.io `fontique` 0.12.0 (linebender/parley 的 fontique), 整个包原样拷入 (含 LICENSE-MIT / LICENSE-APACHE), 根 `Cargo.toml` 的
+- 上游: crates.io `fontique` 0.14.0 (linebender/parley 的 fontique), 整个包原样拷入 (含 LICENSE-MIT / LICENSE-APACHE), 根 `Cargo.toml` 的
   `[patch.crates-io] fontique = { path = "vendor/fontique" }` 换上; 和 wgpu-hal 一样, acdes、acdev-next 的根 `Cargo.toml` 也要写同样的 patch
   (路径同上, 换成 `vendor/fontique`).
 - 改了什么: `src/collection/mod.rs` 的 `CollectionInner::fallback_families` 开头, 不在 fontique 跟踪表里的 (脚本, 语言) 键 (`is_tracked()` 为假)

@@ -21,7 +21,7 @@ libacde、acde-dirs、acde-wire 用工作区的版本. 钉提交的 crate 发成
 `.git.<…>`). acde-scene 和 Blitz 分别用 `scene/` 和 `vendor/blitz/` 的 Git 树哈希代替提交号. Blitz 的版本再带 `.scene.s<树哈希前 7 位>`,
 这样场景一变，Blitz 就能发布指向新场景版本的依赖清单.
 blitz fork 的 crate 在 crates.io 上叫 `acde-blitz-*` (`blitz-*` 是上游的), 依赖方以 `package =` 保留原名, 代码不改; acss_taffy、
-debug_timer 不改名. taffy 是上游的提交, 以 `acde-taffy` 手工发 (lib 名仍是 `taffy`): 钉的提交变了要先手工发新的, 脚本只检查它在.
+debug_timer 不改名. taffy 钉 crates.io 的正式版本，打包时直接复用。ACSS 的 Git 头如只包含发布后的文档说明，发版时仍复用同源码的 crates.io 版本。
 crates.io 上的版本删不掉、不能重发, 只能 yank.
 
 从 crates.io 编 libacde 时，`build.rs` 校验预编译模块的版本和 SHA-256，再复制进 `OUT_DIR`. 消费者不需要 Node、Bun 或 esbuild.
@@ -37,5 +37,5 @@ crates.io 上的版本删不掉、不能重发, 只能 yank.
 链接 libacde 的前端可用 `acde::scene` 取得同一组类型. 只用场景 crate 的前端走 path 依赖. acdes 取 `../libacde-next/scene`, acdev-next 取
 `vendor/libacde-next/scene`. 这条路径跟它们依赖的 libacde checkout 一起更新.
 
-Blitz fork 钉住公开的 acss 和 taffy 的 Git 提交. 更新依赖时改 `vendor/blitz` 的清单和锁文件.
+Blitz fork 钉住公开的 acss Git 提交与 taffy 的 crates.io 版本。更新依赖时同步改 `vendor/blitz` 的清单和锁文件。
 更新整份 Blitz 源码时记录确切上游提交，保留现有许可证与署名.

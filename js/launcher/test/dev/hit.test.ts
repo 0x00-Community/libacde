@@ -70,7 +70,7 @@ describe('a desktop panel the compositor anchored away from where the page asked
     const played: { type: string; x?: number; y?: number }[] = []
     const desktop = row(0, -1, [0, 0, 1280, 800])
     const panel = row(1108, 9, [394, 34, 630, 226], { mode: 'pinned', asked: [394, 0, 630, 226] })
-    const rpc = { call: async (_s: string, method: string) => (method === 'point' ? { x: 563, y: 64 } : null) } as unknown as Rpc
+    const rpc = { call: async (_s: string, method: string) => (method === 'point' ? { x: 563, y: 64 } : { nodes: [] }) } as unknown as Rpc
     const inspect = new Inspect({
       ...host([desktop, panel], () => null, [1108]),
       web: (window) => (window === 0 ? rpc : null),

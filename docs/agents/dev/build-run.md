@@ -7,6 +7,8 @@ cargo check -p libacde
 cargo test -p libacde
 ```
 
+V8 钉 `152.2.0` 以保留 DevTools 源码热编辑。`158.0.0` 移除了 `Debugger.setScriptSource` 的实现，不能用于现有编辑流程。
+
 页面包和单应用启动器构建时打进二进制 (见 `docs/agents/runtime/layout.md`「js」), 不读外面的 `broker.js`、`web.js`, 也不看 `ACDE_APP`.
 验证平台: macOS 和 Windows 11 LTSC x64 (宿主窗口); Linux 的会话在有 GPU 的真机上, Linux 的宿主窗口只写不验.
 
