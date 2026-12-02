@@ -26,7 +26,10 @@ impl Linker {
 
     fn exports(&self, names: &[String], out: &Path) {
         let (file, text, arg) = match self {
-            Self::Gnu => ("acde.map", format!("{{\n  global:\n    {PREFIX}*;\n  local:\n    *;\n}};\n"), "-Wl,--exclude-libs,ALL,--version-script="),
+            Self::Gnu => {
+                println!("cargo:rustc-cdylib-link-arg=-Wl,--exclude-libs,ALL");
+                return;
+            }
             Self::Apple => ("acde.exports", format!("_{PREFIX}*\n"), "-Wl,-exported_symbols_list,"),
             Self::Msvc => ("acde.def", format!("EXPORTS\n{}\n", names.iter().map(|n| format!("  {n}")).collect::<Vec<_>>().join("\n")), "/DEF:"),
         };
