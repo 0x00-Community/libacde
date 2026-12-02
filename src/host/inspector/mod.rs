@@ -122,6 +122,7 @@ struct Session {
     session: V8InspectorSession,
     inbox: Rc<Inbox>,
     calls: Cell<i32>,
+    debugging: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -172,8 +173,6 @@ pub fn start(scope: &mut v8::PinScope, name: &str) {
     }
     attach(scope, name);
     if dev() {
-        send("Debugger.enable", "{}");
-        send("Debugger.setSkipAllPauses", r#"{"skip":true}"#);
         if let Some(remote) = remote() {
             devtools::opened(name, remote);
             STATE.with(|s| s.borrow_mut().as_mut().map(|s| s.listed = true));
@@ -190,7 +189,7 @@ pub(crate) fn attach(scope: &mut v8::PinScope, name: &str) {
     let inbox = Rc::new(Inbox::default());
     let channel = Channel::new(Box::new(Replies(inbox.clone())));
     let session = inspector.connect(GROUP, channel, StringView::empty(), V8InspectorClientTrustLevel::FullyTrusted);
-    let main = Session { session, inbox, calls: Cell::new(0) };
+    let main = Session { session, inbox, calls: Cell::new(0), debugging: Cell::new(false) };
     let remote = Remote::new(Arc::new(V8 { wake: rt::current().sender(), isolate: scope.thread_safe_handle() }));
     let (name, listed, pause) = (name.to_owned(), false, Pause::default());
     let state = State { main, pause, extra: Default::default(), remote, name, listed, page: Default::default(), inspector };
@@ -347,7 +346,16 @@ pub fn thrown(scope: &mut v8::PinScope, exception: v8::Local<v8::Value>) {
     });
 }
 
+fn debugging() {
+    let first = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| !s.main.debugging.replace(true)));
+    if first {
+        send("Debugger.enable", "{}");
+        send("Debugger.setSkipAllPauses", r#"{"skip":true}"#);
+    }
+}
+
 pub fn live_edit(url: &str, source: &str) -> Result<(), String> {
+    debugging();
     let id = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.main.inbox.scripts.borrow().get(url).cloned()));
     let Some(id) = id else {
         return Err(if dev() { format!("no script {url}") } else { "not under acde dev".into() });

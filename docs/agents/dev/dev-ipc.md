@@ -146,7 +146,10 @@ HTML 去掉样式和脚本引用后一样时发 `hot: true`. Broker 给那个应
 
 1. 样式: 新旧 HTML 的 `<style>` / `<link rel=stylesheet>` 按顺序和页面里的对上, 换文字或 `href` (加 `acde-dev=<n>` 让 render 重读).
 2. JS 函数体: 内容变了的 module 脚本经 V8 inspector 的 `Debugger.setScriptSource` 换源码 (src/host `inspector/`: 有 `ACDE_DEV` 时每个
-   isolate 一个 inspector session, V8 带 `--inspector-live-edit`; 性能采样 `profile.rs` 也用这个 session, 同步 `inspector::send`).
+   isolate 一个 inspector session, V8 带 `--inspector-live-edit` (单元测试也带); 性能采样 `profile.rs` 也用这个 session, 同步 `inspector::send`).
+   这个 session 第一次热替换时才开 `Debugger` 域 (`inspector::debugging`): V8 这时补报已经编译的脚本 (`scriptParsed`, 记下 URL → scriptId),
+   并且给每个报出的脚本的源码算 SHA-256; 一开页面就开的话, 每次载入都要为每个脚本算一遍 (VS Code 21 MB 的 workbench 约 0.1 s).
+   热替换前先把页面欠着的代码缓存做掉 (`modules::produce_owed`, 见 `docs/agents/web/web-apps.md`「代码缓存」).
    同一个 inspector 还能开别的 session (给开发者工具用): 页面线程上 `inspector::remote()` 拿到可跨线程的 `Remote`,
    `connect(sink)` → session 号, `send(session, 协议消息 JSON)`, `disconnect(session)`. 投递进一个队列 (`Pending`, 带 Condvar,
    断点暂停时的消息循环 也从它取), 队列由空变非空时给页面事件循环发一个任务 `dispatch_posted`, 所以页面空闲时也立刻处理;

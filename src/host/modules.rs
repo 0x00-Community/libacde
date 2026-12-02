@@ -797,3 +797,47 @@ mod code_cache_tests {
     }
 }
 
+#[cfg(test)]
+mod live_edit_tests {
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use super::code_cache_tests::{Memory, Scratch, URL, engine_runs, source};
+    use super::*;
+
+    fn edited_f1(store: &Arc<Store>, text: String, edit: bool) -> f64 {
+        let store = store.clone();
+        engine_runs(move |runtime| {
+            code_cache::use_store(Some(store));
+            set_loader(Rc::new(Memory(text.clone())));
+            let value = runtime.task(|scope| {
+                crate::host::inspector::attach(scope, "live-edit");
+                let promise = import(scope, URL).expect("a promise");
+                scope.perform_microtask_checkpoint();
+                let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).expect("its namespace");
+                if edit {
+                    produce_owed(scope);
+                    let changed = text.replace("f1(n) { return n * 1 }", "f1(n) { return n * 100 }");
+                    crate::host::inspector::live_edit(URL, &changed).expect("the edit applies");
+                }
+                let key = bind::string(scope, "f1");
+                let f1 = v8::Local::<v8::Function>::try_from(namespace.get(scope, key.into()).unwrap()).unwrap();
+                let two = v8::Number::new(scope, 2.0).into();
+                let receiver = v8::undefined(scope).into();
+                f1.call(scope, receiver, &[two]).and_then(|v| v.number_value(scope)).unwrap()
+            });
+            crate::host::inspector::stop();
+            value
+        })
+    }
+
+    #[test]
+    fn live_edit_finds_a_module_compiled_before_the_debugger_was_on_and_one_from_the_cache() {
+        let scratch = Scratch::new("live-edit");
+        let store = scratch.store();
+        assert_eq!(edited_f1(&store, source(3), true), 200.0, "compiled from source, edited");
+        assert_eq!(edited_f1(&store, source(3), false), 2.0, "the cache holds the code as it was before the edit");
+        assert_eq!(edited_f1(&store, source(3), true), 200.0, "deserialized from the cache, edited");
+        assert_eq!(store.stats().hits.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+}
