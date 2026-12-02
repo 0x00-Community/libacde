@@ -322,6 +322,28 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         surface(|surface| surface.set_backdrop(rect, effect))?;
         Ok(Value::Undefined)
     }
+    "setBounds" => fn surface_set_bounds(a) {
+        let bounds = [0, 1, 2, 3].map(|i| a.f64(i));
+        if bounds[2..].iter().any(|n| n.is_finite() && *n < 1.0) {
+            return Err(type_error("setBounds: a width and a height are at least 1"));
+        }
+        surface(|surface| surface.set_bounds(bounds))?;
+        Ok(Value::Undefined)
+    }
+    "setSizeLimits" => fn surface_set_size_limits(a) {
+        let limits = [0, 1, 2, 3].map(|i| a.f64(i)).map(|n| if n.is_finite() && n > 0.0 { n } else { 0.0 });
+        surface(|surface| surface.set_size_limits(limits))?;
+        Ok(Value::Undefined)
+    }
+    "center" => fn surface_center(a) {
+        surface(Surface::center)?;
+        Ok(Value::Undefined)
+    }
+    "setVisible" => fn surface_set_visible(a) {
+        let visible = a.bool(0);
+        surface(|surface| surface.set_visible(visible))?;
+        Ok(Value::Undefined)
+    }
     "requestActivate" => fn surface_request_activate(a) {
         surface(Surface::request_activate)?;
         Ok(Value::Undefined)

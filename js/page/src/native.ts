@@ -112,6 +112,10 @@ export interface NativeSurface {
   setGrabHint(x: number, y: number, width: number, height: number, edges: number): void
   setBackdrop(x: number, y: number, width: number, height: number, radius: number, blur: number, saturate: number, brightness: number, k: number): void
   requestActivate(): void
+  setBounds?(x: number, y: number, width: number, height: number): void
+  setSizeLimits?(minWidth: number, minHeight: number, maxWidth: number, maxHeight: number): void
+  center?(): void
+  setVisible?(visible: boolean): void
   requestGrab(kind: 'pointer' | 'keyboard'): void
   readonly pointerLock?: boolean
   lockPointer?(on: boolean): void

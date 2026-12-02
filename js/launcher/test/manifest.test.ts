@@ -262,6 +262,18 @@ describe('host paths for an app (fs.paths)', () => {
   })
 })
 
+describe('an app whose windows open hidden', () => {
+  test('window.hidden is true or false; left out, windows open shown', () => {
+    const base = { id: 'notes', label: 'Notes', icon: 'text-editor', entry: '/app/notes/index.html' }
+    const read = (hidden: unknown) => {
+      const parsed = Manifest.app({ ...base, window: { hidden } })
+      return typeof parsed === 'string' ? parsed : parsed.window.hidden ?? false
+    }
+    assert.deepEqual([read(undefined), read(false), read(true)], [false, false, true])
+    assert.equal(read('yes'), 'app notes: window.hidden is true or false')
+  })
+})
+
 describe('the id of an app', () => {
   const app = (id: string) => Manifest.app({ id, label: 'Notes', icon: 'text-editor', entry: '/index.html' })
 

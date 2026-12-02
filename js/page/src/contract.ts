@@ -76,6 +76,7 @@ export interface WebInit {
   readonly window: number
   readonly width: number
   readonly height: number
+  readonly hidden?: boolean
   readonly scale: number
   readonly screen?: { width: number; height: number; workArea?: { x: number; y: number; width: number; height: number } }
   readonly dark: boolean

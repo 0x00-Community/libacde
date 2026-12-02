@@ -255,6 +255,10 @@ pub enum SurfaceCommand {
     TextInput(Option<TextInput>),
     WindowLook(Option<WindowLook>),
     Material(WindowMaterial),
+    Bounds([f64; 4]),
+    SizeLimits([f64; 4]),
+    Center,
+    Visible(bool),
 }
 
 #[cfg(test)]

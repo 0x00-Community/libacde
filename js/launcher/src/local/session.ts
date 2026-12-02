@@ -87,6 +87,7 @@ interface Placing {
   readonly size: readonly [number, number] | null
   readonly parent: number | null
   readonly modal: boolean
+  readonly hidden?: boolean
 }
 
 interface Running {
@@ -720,13 +721,16 @@ export class LocalSession implements PeerSide {
     const sized =
       Array.isArray(size) && size.length === 2 && size.every((n) => Number.isInteger(n) && n > 0) ? ([size[0], size[1]] as const) : null
     if (size !== undefined && sized === null) throw badRequest('options.size is [width, height] in whole logical pixels')
+    const hidden = options?.['hidden']
+    if (hidden !== undefined && typeof hidden !== 'boolean') throw badRequest('options.hidden is true or false')
+    const shown = hidden === undefined ? {} : { hidden }
     const parent = options?.['parent']
-    if (parent === undefined || parent === null) return { size: sized, parent: null, modal: false }
+    if (parent === undefined || parent === null) return { size: sized, parent: null, modal: false, ...shown }
     if (typeof parent !== 'number' || !Number.isInteger(parent)) throw badRequest('options.parent is a window number')
     const owner = this.#all().find((r) => r.window === parent)
     if (!owner) throw notFound(`no window ${parent}`)
     if (peer.kind !== 'desktop' && owner.app?.app.id !== peer.app) throw forbidden(`window ${parent} is not one of ${peer.app ?? 'this caller'}'s`)
-    return { size: sized, parent, modal: options?.['modal'] === true }
+    return { size: sized, parent, modal: options?.['modal'] === true, ...shown }
   }
 
   static #folder(given: unknown): { dir: string } {
@@ -913,6 +917,7 @@ export class LocalSession implements PeerSide {
       mode: 'free',
       ...windowGrant(welcome, placing.size ?? app.app.size),
       ...(placing.parent !== null && { parent: placing.parent, modal: placing.modal }),
+      ...((placing.hidden ?? app.app.window.hidden) === true && { hidden: true }),
     }
     let record: Running | null = null
     const grant = (): GrantOptions => {

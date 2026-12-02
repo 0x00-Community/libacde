@@ -104,6 +104,13 @@
   `material()` 回实际生效的名字 (此时是 `none`) 和给的选项. `overrides` 是"参数名 → CSS 写法"的表, 参数名同 `--acde-glass-*` 去掉前缀 (`blur`、`tint`、`outline` …), 档位、深浅、
   减少透明度仍由系统定 (减少透明度时一律不透明). 清单 `window.material` 写默认值 (名字或 `{name, role, group, spacing, overrides, region}`), 窗口一开就用.
   给开发者的建议: 长时间存在的主窗口背景用 `blur` (开销中等), 浮在内容上的工具栏和小面板窗口用 `glass` (最贵), 临时弹出用 `blur`; 页面背景要透明, 材质才透得出来.
+- `AcdeWindow.bounds` / `on('bounds', handler)` / `setBounds(bounds)` / `setSizeLimits(limits)` / `center()` / `visible` / `show()` / `hide()`: 窗口自己的几何和显隐.
+  `bounds` 是 `{x, y, width, height}`: `width` / `height` 是页面 (内容区) 的逻辑像素, 窗框另算; `x` / `y` 是窗口 (含窗框) 左上角在屏幕上的逻辑像素. 宿主变了 (拖动、改尺寸、
+  铺满、换屏) 就发 `bounds`. `setBounds` 只改给了的字段 (宽高至少 1, 取整), `setSizeLimits({minWidth, minHeight, maxWidth, maxHeight})` 的 0 或缺省是不限, 之后用户拖边和
+  `setBounds` 都夹在里面; `center()` 放到工作区正中. `show()` / `hide()` 显示、藏起窗口 (藏起的窗口不画、不拿焦点, 应用照常跑); 清单 `window.hidden: true` 让应用的窗口
+  一开就藏着, `acde.open(..., {hidden})` 管这一次开的窗口. 平台做不到的抛 `NotSupportedError`, 页面先看 `acde:capabilities` 的 `window.size` / `window.position` /
+  `window.visibility` (宿主窗口都是 `full`; acdes 会话里 Wayland 不让客户端定位置, `position` 和 `visibility` 是 `unsupported`, `size` 是 `full`).
+  经 surface 的 `set_bounds` / `set_size_limits` / `center` / `set_visible` 交给宿主 (`SurfaceCommand::Bounds` 等, NaN 是不改那个字段), C 接口 (`ffi.rs`) 不转这几条.
 - `AcdeWindow.accent()` / `on('accent', handler)` (类型同在 `types/window-look/`): 系统强调色的原值 `#rrggbb`, 系统没设 (门户的 `accent-color` 是 -1 或越界) 或没有门户 (宿主会话) 时是 `null`;
   原值变了发 `accent`, 参数是新值. 用来分清"没设"和"用户正好选了默认色": CSS 的 `AccentColor` 在没设时是默认的 `#0075ff`, 区分不开. 来源只有一条, 同 `AccentColor`
   (门户 → launcher → 页面消息 `{type: 'accent', color}`, 见 `docs/agents/dev/build-run.md` 的强调色); 页面初始化参数 `accent` 和这条消息都原样保留 `null`, 渲染收空串表示没设.

@@ -62,7 +62,7 @@ export type AppManifest = Required<Omit<AppEntry, 'backend' | 'size' | 'sensitiv
   readonly lifecycle: Required<AppLifecycle>
   readonly backend: Required<AppBackend> | null
   readonly size: readonly [number, number] | null
-  readonly window: { readonly material: WindowMaterial | null; readonly preload?: string }
+  readonly window: { readonly material: WindowMaterial | null; readonly preload?: string; readonly hidden?: boolean }
 }
 
 export interface Findings {
@@ -278,11 +278,13 @@ export class Manifest {
     if (typeof requests === 'string') return `app ${id}: ${requests}`
     const size = Manifest.#size(field('size'))
     if (size === undefined) return `app ${id}: size must be [width, height] in whole logical pixels`
-    const windowField = field('window') as { material?: unknown; preload?: unknown } | undefined
+    const windowField = field('window') as { material?: unknown; preload?: unknown; hidden?: unknown } | undefined
     const material = Manifest.material(windowField?.material)
     if (typeof material === 'string') return `app ${id}: window.material ${material}`
     const preload = Manifest.preload(windowField?.preload)
     if (preload === undefined) return `app ${id}: window.preload is the path of a JavaScript module in the assets, such as /app/${id}/preload.js`
+    const hidden = windowField?.hidden
+    if (hidden !== undefined && typeof hidden !== 'boolean') return `app ${id}: window.hidden is true or false`
     const services = Manifest.#services(field('services'))
     if (typeof services === 'string') return `app ${id}: ${services}`
     const optional = Manifest.#optional(field('optional'), capabilities)
@@ -309,7 +311,7 @@ export class Manifest {
       size,
       optional,
       services,
-      window: { material, ...(preload && { preload }) },
+      window: { material, ...(preload && { preload }), ...(hidden === true && { hidden }) },
       lifecycle,
       actions,
     }

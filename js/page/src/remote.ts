@@ -1,6 +1,6 @@
 import type {
   AppMenu, BackdropEffect, CurrentMaterial, MaterialName, MaterialOptions, NativeWindow, WindowApp, WindowEdge, WindowEventName, WindowMaterial, WindowMode,
-  WallTone, WindowOutput, WindowRect, WindowState,
+  WallTone, WindowBounds, WindowOutput, WindowRect, WindowSizeLimits, WindowState,
 } from '@acde/api'
 import type { AppOrigin, ServiceShape, WebInit, WireMenu } from './contract'
 import { Level, Log } from './log'
@@ -204,6 +204,7 @@ export class WindowSelf {
     minimizable: true,
     accent: true,
     wallTone: true,
+    bounds: true,
   }
   static readonly EVENTS: readonly string[] = [...Object.keys(WindowSelf.#OWN), 'shortcut']
   readonly #rpc: Rpc
@@ -215,6 +216,8 @@ export class WindowSelf {
   #unmount: (() => void) | null = null
   readonly #opening: Record<string, unknown>[]
   #state: WindowState = 'normal'
+  #bounds: WindowBounds = Object.freeze({ x: 0, y: 0, width: 0, height: 0 })
+  #visible = true
   #output: WindowOutput
   #accent: string | null = null
   #wallTone: WallTone = null
@@ -254,6 +257,61 @@ export class WindowSelf {
   changed(state: string, previous: string): void {
     this.#state = state as WindowState
     this.emit('state', { state, previous })
+  }
+
+  get bounds(): WindowBounds {
+    return this.#bounds
+  }
+
+  get visible(): boolean {
+    return this.#visible
+  }
+
+  placed(bounds: WindowBounds, visible = this.#visible): void {
+    this.#visible = visible
+    const next = Object.freeze({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
+    if (JSON.stringify(next) === JSON.stringify(this.#bounds)) return
+    this.#bounds = next
+    this.emit('bounds', next)
+  }
+
+  #setBounds(given: Partial<WindowBounds>): void {
+    if (!given || typeof given !== 'object') throw new TypeError('acde.window.setBounds: bounds is {x?, y?, width?, height?}')
+    const number = (key: keyof WindowBounds) => {
+      const value = given[key]
+      if (value === undefined) return NaN
+      if (typeof value !== 'number' || !Number.isFinite(value)) throw new TypeError(`acde.window.setBounds: ${key} is a finite number`)
+      if ((key === 'width' || key === 'height') && value < 1) throw new TypeError(`acde.window.setBounds: ${key} is at least 1`)
+      return Math.round(value)
+    }
+    this.#geometry('setBounds').setBounds!(number('x'), number('y'), number('width'), number('height'))
+  }
+
+  #setSizeLimits(given: WindowSizeLimits): void {
+    if (!given || typeof given !== 'object') throw new TypeError('acde.window.setSizeLimits: limits is {minWidth?, minHeight?, maxWidth?, maxHeight?}')
+    const number = (key: keyof WindowSizeLimits) => {
+      const value = given[key]
+      if (value === undefined || value === null || value === 0) return 0
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new TypeError(`acde.window.setSizeLimits: ${key} is 0 (none) or a positive number`)
+      return Math.round(value)
+    }
+    const limits = [number('minWidth'), number('minHeight'), number('maxWidth'), number('maxHeight')] as const
+    if ((limits[2] && limits[0] > limits[2]) || (limits[3] && limits[1] > limits[3])) throw new RangeError('acde.window.setSizeLimits: a minimum is above its maximum')
+    this.#geometry('setSizeLimits').setSizeLimits!(...limits)
+  }
+
+  #show(visible: boolean): void {
+    this.#geometry(visible ? 'show' : 'hide').setVisible!(visible)
+    this.#visible = visible
+  }
+
+  #geometry(method: string): NativeSurface {
+    const surface = this.#surface
+    const needs: Record<string, keyof NativeSurface> = { setBounds: 'setBounds', setSizeLimits: 'setSizeLimits', center: 'center', show: 'setVisible', hide: 'setVisible' }
+    if (typeof surface[needs[method]!] !== 'function') {
+      throw Object.assign(new Error(`acde.window.${method}: this window system cannot do it (see acde:capabilities window)`), { name: 'NotSupportedError' })
+    }
+    return surface
   }
 
   moved(output: WindowOutput): void {
@@ -323,6 +381,11 @@ export class WindowSelf {
     accent: (): string | null => this.#accent,
     wallTone: (): WallTone => this.#wallTone,
     requestActivate: () => this.#surface.requestActivate(),
+    setBounds: (bounds: Partial<WindowBounds>) => this.#setBounds(bounds),
+    setSizeLimits: (limits: WindowSizeLimits) => this.#setSizeLimits(limits),
+    center: () => this.#geometry('center').center!(),
+    show: () => this.#show(true),
+    hide: () => this.#show(false),
     requestGrab: (kind: 'pointer' | 'keyboard') => this.#surface.requestGrab(kind),
     releaseGrab: (kind: 'pointer' | 'keyboard') => this.#surface.releaseGrab(kind),
     on: (name: OwnEvent, handler: (value?: unknown) => unknown) => {
@@ -535,6 +598,8 @@ export class RemoteBridge {
     const value = { ...api, id: self.id, on }
     Object.defineProperty(value, 'state', { get: () => self.state, enumerable: true })
     Object.defineProperty(value, 'output', { get: () => self.output, enumerable: true })
+    Object.defineProperty(value, 'bounds', { get: () => self.bounds, enumerable: true })
+    Object.defineProperty(value, 'visible', { get: () => self.visible, enumerable: true })
     Object.defineProperty(value, 'hostControls', { get: () => self.hostControls, enumerable: true })
     Object.defineProperty(value, 'minimizable', { get: () => self.minimizable, enumerable: true })
     return value

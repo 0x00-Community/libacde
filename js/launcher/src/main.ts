@@ -320,7 +320,7 @@ class Launcher {
     this.#backend?.start()
     if (session.grants?.office) Launcher.#openOffice()
     if (this.#desktop && this.manager && !this.#seat && session.grants?.devices) sys().startDevices?.()
-    this.#spawn({ ...init, name: this.#webName(init.name) })
+    this.#spawn({ ...init, name: this.#webName(init.name), ...this.#shown(grant.window) })
     this.#watchRemovable()
   }
 
@@ -501,7 +501,13 @@ class Launcher {
     this.#lent.releaseAll()
     this.#reloading = false
     const grant = this.#grant()
-    this.#spawn({ ...this.#init!, token: grant.token, ...this.#look })
+    this.#spawn({ ...this.#init!, token: grant.token, ...this.#look, ...this.#shown(grant.window) })
+  }
+
+  #shown(window: number): { hidden: boolean } {
+    if (this.#desktop) return { hidden: false }
+    const row = this.#shell.windows().find((r) => (r.window ?? r.id) === window)
+    return { hidden: row ? row.hidden === true : this.#seat?.grant?.().hidden === true }
   }
 
   #capabilities(method: string, args: unknown[]): unknown {

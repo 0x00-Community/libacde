@@ -123,5 +123,9 @@ impl Surface {
         set_text_input(state: Option<crate::render::TextInput>) => C::TextInput(state);
         set_window_look(look: Option<crate::render::WindowLook>) => C::WindowLook(look);
         set_material(material: crate::render::WindowMaterial) => C::Material(material);
+        set_bounds(bounds: [f64; 4]) => C::Bounds(bounds);
+        set_size_limits(limits: [f64; 4]) => C::SizeLimits(limits);
+        center() => C::Center;
+        set_visible(visible: bool) => C::Visible(visible);
     }
 }

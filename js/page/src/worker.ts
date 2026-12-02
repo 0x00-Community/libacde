@@ -170,6 +170,7 @@ async function boot(natives: WebNatives): Promise<void> {
 
   const output = WindowSelf.output(init.screen?.width ?? 0, init.screen?.height ?? 0, init.scale, init.screen?.workArea)
   const self = init.kind === 'window' && init.app ? new WindowSelf(rpc, surface, globalThis as never, init.request ?? null, output) : null
+  self?.placed({ x: 0, y: 0, width: init.width, height: init.height }, init.hidden !== true)
   self?.tint(init.accent ?? null)
   self?.shade(init.wallTone ?? null)
   self?.useMaterial(init.app?.window?.material)
@@ -310,6 +311,7 @@ async function boot(natives: WebNatives): Promise<void> {
   web.onGrab = (event) => self?.emit(event.kind === 'lost' ? 'grablost' : 'grab', event)
   web.onMenuKey = (chord) => port.post({ menukey: chord })
   web.onState = (state, previous) => self?.changed(state, previous)
+  web.onBounds = (bounds) => self?.placed(bounds)
   web.onFrameButton = (key) => {
     if (!self) return
     if (key === 'close') void rpc.call('window', 'requestClose').catch(() => undefined)

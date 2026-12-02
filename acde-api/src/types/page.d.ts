@@ -319,6 +319,7 @@ export interface LentRoot {
 export interface OpenWindowOptions {
   readonly parent?: number
   readonly modal?: boolean
+  readonly hidden?: boolean
   readonly root?: LentRoot
   readonly newWindow?: boolean
   readonly size?: readonly [width: number, height: number]
@@ -455,6 +456,7 @@ export type WindowEventName =
   | 'output'
   | 'hostcontrols'
   | 'minimizable'
+  | 'bounds'
 
 export type WindowMode = 'free' | 'fixed' | 'pinned'
 export type WindowState = 'normal' | 'minimized' | 'filled' | 'fullscreen'
@@ -468,6 +470,20 @@ export interface WindowRect {
   readonly y: number
   readonly width: number
   readonly height: number
+}
+
+export interface WindowBounds {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+export interface WindowSizeLimits {
+  readonly minWidth?: number
+  readonly minHeight?: number
+  readonly maxWidth?: number
+  readonly maxHeight?: number
 }
 
 export interface WindowOutput {
@@ -486,6 +502,8 @@ export interface AcdeWindow {
   readonly id: number
   readonly state: WindowState
   readonly output: WindowOutput
+  readonly bounds: WindowBounds
+  readonly visible: boolean
   readonly hostControls: boolean
   readonly minimizable: boolean
   readonly host: WindowHost
@@ -504,6 +522,11 @@ export interface AcdeWindow {
     effect?: import('./window-look/index').BackdropEffect,
   ): void
   requestActivate(): void
+  setBounds(bounds: Partial<WindowBounds>): void
+  setSizeLimits(limits: WindowSizeLimits): void
+  center(): void
+  show(): void
+  hide(): void
   requestGrab(kind: 'pointer' | 'keyboard'): void
   releaseGrab(kind: 'pointer' | 'keyboard'): void
   shortcut(combo: string): Promise<void>
@@ -517,6 +540,7 @@ export interface AcdeWindow {
   on(name: 'grablost', handler: (event: WindowGrabLostEvent) => void): () => boolean
   on(name: 'state', handler: (event: WindowStateEvent) => void): () => boolean
   on(name: 'output', handler: (output: WindowOutput) => void): () => boolean
+  on(name: 'bounds', handler: (bounds: WindowBounds) => void): () => boolean
   on(name: 'hostcontrols', handler: (hostControls: boolean) => void): () => boolean
   on(name: 'minimizable', handler: (minimizable: boolean) => void): () => boolean
   on(name: 'shortcut', handler: (event: ShortcutEvent) => void): () => boolean

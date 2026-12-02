@@ -78,6 +78,7 @@ export interface AppLifecycle {
 export interface AppWindow {
   readonly material?: import('./window-look/index').MaterialName | import('./window-look/index').WindowMaterial
   readonly preload?: string
+  readonly hidden?: boolean
 }
 
 export type BackendLifetime = 'window' | 'app'
