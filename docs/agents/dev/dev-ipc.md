@@ -44,6 +44,9 @@ MCP、driver) 都直连它, 中间没有转发. unix 上是 unix socket (地址�
     交给应用当链接打开; `path` 和 `url` 至多给一个, 应答 `{ok, text, app?}` (`DevChannel.opening` 查形状). 会话里由 acdes 管家做 (复用 `apps.openPath` 和 open-link).
     宿主窗口的单应用会话只有这一个应用: `name` 只能是它; `path` 经启动器 `sys.lendPaths` (src/host `web.rs` `lend_paths`, `Workspace::lend_path`: 能写就可写借出,
     不能写退回只读) 借给它, 照 openPath 的形状 `{kind: 'open-file', file, entry}` 经 `window.request` 交给页面; `url` 交 `{kind: 'open-link', url}`.
+  - `permissions` → `{pending, decisions}`、`revoke {app, capability}` → `{app, capability, revoked}` (acdev `acdev permissions`、`acdev revoke`):
+    单应用的宿主会话里没人问也没有记录, 照旧回空表和 `revoked: false`. 有管家的会话 (客户机, `DevHost.managed`) 里授权记在管家那里,
+    启动器不代答, 回 501 `not served here`; 客户机里由 acdev 的代理转给管家.
   - `action {app, action, args?, call}` (acdev `acdev action`, libacde-next#90 的帧, acdev-next#54): 调应用声明的操作. `call` 是调用方自己的标记
     (会话里同时只能有一个同名的); 应答是结果 `{ok: true, output?}` 或 `{error: {code, message}}`, 宿主上另带 `approved: false` (没有系统总管批).
     回答之前, `pending` 和 `progress` 作这个请求的 update 发回问的那条连接: `{kind: "pending"}`、`{kind: "progress", done, text?}`.

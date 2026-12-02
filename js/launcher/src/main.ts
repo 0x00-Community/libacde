@@ -158,7 +158,7 @@ class Launcher {
         this.#appearance(change)
         return this.#glass
       },
-      ...(relay && { respond: relay.respond }),
+      ...(relay && { respond: relay.respond, managed: true }),
       ...(this.#guest && { place: (windows: unknown) => this.#guest!.place(windows) }),
       production: !process.env['ACDE_DEV'],
       trace: this.#trace,

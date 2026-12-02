@@ -166,6 +166,26 @@ test('an approval the page gets later changes the computed status', () => {
   assert.equal(capabilities.get('camera').state, 'denied')
 })
 
+test('a revoked denial (permit not-asked) makes the status not-asked again and the next capture request asks', async () => {
+  const { bridge, capabilities } = installedIn({}, [])
+  const asked: string[] = []
+  const access = {
+    supported: () => true,
+    request: async (name: string): Promise<CapabilityStatus> => {
+      asked.push(name)
+      return { name, kind: 'system', state: 'available', reason: '', optional: false }
+    },
+  }
+  const request = bridge.permits.capture({} as never, access).request!
+  bridge.permit('camera', 'denied', null)
+  assert.equal(await request('camera'), false)
+  assert.deepEqual(asked, [], 'a denial is not asked again')
+  bridge.permit('camera', 'not-asked', null)
+  assert.equal(capabilities.get('camera').state, 'not-asked')
+  assert.equal(await request('camera'), true)
+  assert.deepEqual(asked, ['camera'])
+})
+
 test('a snapshot in the welcome is used as it is', () => {
   const status: CapabilityStatus = { name: 'terminal', kind: 'system', state: 'denied', reason: 'denied by the user', optional: false }
   const snapshot = { level: 1, platform: 'darwin', mode: 'desktop', window: { backdrop: 'full' }, statuses: [status] }
