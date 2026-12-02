@@ -99,4 +99,8 @@ impl Env for Lookup<'_> {
     fn source(&self, kind: u8, id: u32) -> Option<Source> {
         (kind == 1).then(|| self.canvases.get(&id).map(Canvas::source)).flatten()
     }
+
+    fn pattern(&self, kind: u8, id: u32) -> Option<peniko::ImageBrush> {
+        (kind == 1).then(|| self.canvases.get(&id).and_then(Canvas::pattern)).flatten()
+    }
 }

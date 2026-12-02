@@ -85,6 +85,10 @@ impl Shaper for blitz_dom::CanvasTextShaper {
 
 pub(crate) trait Env: Shaper {
     fn source(&self, kind: u8, id: u32) -> Option<Source>;
+
+    fn pattern(&self, kind: u8, id: u32) -> Option<peniko::ImageBrush> {
+        self.source(kind, id)?.raster()
+    }
 }
 
 pub(crate) enum Source {
@@ -93,6 +97,22 @@ pub(crate) enum Source {
 }
 
 impl Source {
+    pub(crate) fn raster(self) -> Option<peniko::ImageBrush> {
+        let (scene, (w, h)) = match self {
+            Source::Raster(brush) => return Some(brush),
+            Source::Picture(scene, size) => (scene, size),
+        };
+        let (w, h) = (w.ceil() as u32, h.ceil() as u32);
+        if !fits(w, h) {
+            return None;
+        }
+        if let Some(image) = gpu::draw(Arc::unwrap_or_clone(scene.clone()), (w, h), Affine::IDENTITY) {
+            return Some(image.brush());
+        }
+        let rgba = gpu::cpu_raster(Arc::unwrap_or_clone(scene), (w, h))?;
+        Some(peniko::ImageBrush { image: straight_image(Arc::new(rgba), (w, h)), sampler: peniko::ImageSampler::default() })
+    }
+
     fn size(&self) -> (f64, f64) {
         match self {
             Source::Raster(b) => (b.image.width.into(), b.image.height.into()),
@@ -221,6 +241,7 @@ pub(crate) struct Canvas {
     cpu: Option<(Arc<Vec<u8>>, peniko::ImageData)>,
     gpu: Option<Arc<GpuImage>>,
     lent: std::cell::Cell<bool>,
+    raster: std::cell::OnceCell<Option<peniko::ImageBrush>>,
 }
 
 #[derive(Clone)]
@@ -242,18 +263,25 @@ impl Style {
         }
     }
 
-    fn clip(&self, user: Affine) -> Option<BezPath> {
+    fn clip(&self, user: Affine, size: (f64, f64)) -> Option<BezPath> {
         let p = self.pattern.as_ref()?;
-        const FAR: f64 = 1e7;
         let (w, h) = p.size;
+        let to_canvas = user * p.matrix;
+        let far = if to_canvas.determinant().abs() > 1e-12 {
+            let (cw, ch) = size;
+            let reach = Rect::new(-cw, -ch, 2.0 * cw, 2.0 * ch);
+            to_canvas.inverse().transform_rect_bbox(reach).union(Rect::new(0.0, 0.0, w, h)).inflate(1.0, 1.0)
+        } else {
+            Rect::new(0.0, 0.0, w, h)
+        };
         let rect = match p.repeat {
-            1 => Rect::new(-FAR, 0.0, FAR, h),
-            2 => Rect::new(0.0, -FAR, w, FAR),
+            1 => Rect::new(far.x0, 0.0, far.x1, h),
+            2 => Rect::new(0.0, far.y0, w, far.y1),
             3 => Rect::new(0.0, 0.0, w, h),
             _ => return None,
         };
         let mut path = rect.to_path(Scene::TOLERANCE);
-        path.apply_affine(user * p.matrix);
+        path.apply_affine(to_canvas);
         Some(path)
     }
 }
@@ -278,6 +306,10 @@ impl Shadow {
     }
 }
 
+fn straight_image(rgba: Arc<Vec<u8>>, (width, height): (u32, u32)) -> peniko::ImageData {
+    peniko::ImageData { data: peniko::Blob::new(rgba), format: peniko::ImageFormat::Rgba8, alpha_type: peniko::ImageAlphaType::Alpha, width, height }
+}
+
 pub(crate) fn image_picture(image: peniko::ImageData, (width, height): (f64, f64)) -> Scene {
     let fit = Affine::scale_non_uniform(width / f64::from(image.width), height / f64::from(image.height));
     let brush = peniko::ImageBrush { image, sampler: peniko::ImageSampler::default() };
@@ -299,6 +331,7 @@ impl Canvas {
             cpu: None,
             gpu: None,
             lent: std::cell::Cell::new(false),
+            raster: Default::default(),
         }
     }
 
@@ -323,6 +356,7 @@ impl Canvas {
 
     fn scene(&mut self) -> &mut Scene {
         self.bitmap.take();
+        self.raster.take();
         self.cpu = None;
         self.gpu = None;
         Arc::make_mut(&mut self.scene)
@@ -408,6 +442,13 @@ impl Canvas {
             (Some(image), _) => Source::Raster(image.brush()),
             (None, Some((_, image))) => Source::Raster(peniko::ImageBrush { image: image.clone(), sampler: peniko::ImageSampler::default() }),
             (None, None) => Source::Picture(self.picture(), self.size),
+        }
+    }
+
+    pub(crate) fn pattern(&self) -> Option<peniko::ImageBrush> {
+        match self.source() {
+            Source::Raster(brush) => Some(brush),
+            picture => self.raster.get_or_init(|| picture.raster()).clone(),
         }
     }
 
@@ -518,7 +559,7 @@ impl Canvas {
     fn fill(&mut self, path: &BezPath, rule: Fill) {
         let style = self.sampled(&self.state.fill);
         let t = self.state.transform;
-        let (brush, clip) = (style.brush(t), style.clip(t));
+        let (brush, clip) = (style.brush(t), style.clip(t, self.size));
         self.layered(path.bounding_box(), |s| Self::clipped(s, clip.as_ref(), |s| s.fill(rule, Affine::IDENTITY, &style.paint, brush, path)));
     }
 
@@ -530,7 +571,7 @@ impl Canvas {
         let mut user = path.clone();
         user.apply_affine(t.inverse());
         let (style, stroke) = (self.sampled(&self.state.stroke_paint), self.state.stroke.clone());
-        let (brush, clip) = (style.brush(Affine::IDENTITY), style.clip(t));
+        let (brush, clip) = (style.brush(Affine::IDENTITY), style.clip(t, self.size));
         let reach = stroke.width * t.as_coeffs().iter().take(4).map(|c| c.abs()).fold(0.0, f64::max) * stroke.miter_limit.max(1.0);
         self.layered(path.bounding_box().inflate(reach, reach), |s| Self::clipped(s, clip.as_ref(), |s| s.stroke(&stroke, t, &style.paint, brush, &user)));
     }
@@ -622,6 +663,7 @@ impl Canvas {
     fn drop_commands(&mut self) {
         self.scene = Arc::new(Scene { tolerance: self.scene.tolerance, commands: Vec::new() });
         self.bitmap.take();
+        self.raster.take();
         self.cpu = None;
         self.gpu = None;
     }
@@ -671,7 +713,7 @@ impl Canvas {
         let transform =
             self.state.transform * Affine::translate((at.x, at.y)) * Affine::scale_non_uniform(squeeze, 1.0) * Affine::translate((dx, dy - baseline));
         let paint = self.sampled(if stroke { &self.state.stroke_paint } else { &self.state.fill });
-        let (brush, clip) = (paint.brush(Affine::IDENTITY), paint.clip(self.state.transform));
+        let (brush, clip) = (paint.brush(Affine::IDENTITY), paint.clip(self.state.transform, self.size));
         let paint = paint.paint;
         let style = self.state.stroke.clone();
         let glyph_style = if stroke { StyleRef::Stroke(&style) } else { StyleRef::Fill(Fill::NonZero) };
@@ -747,20 +789,15 @@ impl Canvas {
         self.cpu = None;
         self.gpu = image.clone();
         self.lent.set(false);
+        self.raster.take();
         self.bitmap = match image {
             Some(image) if self.state.clips.is_empty() => std::cell::OnceCell::from(Some(image)),
             _ => Default::default(),
         };
     }
 
-    fn restart_cpu(&mut self, (width, height): (u32, u32), rgba: Arc<Vec<u8>>) {
-        let image = peniko::ImageData {
-            data: peniko::Blob::new(rgba.clone()),
-            format: peniko::ImageFormat::Rgba8,
-            alpha_type: peniko::ImageAlphaType::Alpha,
-            width,
-            height,
-        };
+    fn restart_cpu(&mut self, size: (u32, u32), rgba: Arc<Vec<u8>>) {
+        let image = straight_image(rgba.clone(), size);
         let mut scene = Scene::new();
         scene.draw_image(peniko::ImageBrush { image: image.clone(), sampler: peniko::ImageSampler::default() }.as_ref(), Affine::IDENTITY);
         for (path, rule) in &self.state.clips {
@@ -768,6 +805,7 @@ impl Canvas {
         }
         self.scene = Arc::new(scene);
         self.bitmap = Default::default();
+        self.raster.take();
         self.gpu = None;
         self.cpu = Some((rgba, image));
     }
@@ -997,6 +1035,106 @@ mod tests {
         assert_eq!(at(1, 1), [9, 9, 9, 9]);
         assert_eq!(at(3, 1), [9, 9, 9, 9]);
         assert_eq!(at(2, 0), [9, 9, 9, 9]);
+    }
+
+    fn pattern_fill(id: u32, repeat: u8, at: (f32, f32), rect: [f32; 4]) -> Vec<u8> {
+        let mut ops = vec![4, 3, 1];
+        ops.extend(id.to_le_bytes());
+        ops.push(repeat);
+        for v in [1.0f32, 0.0, 0.0, 1.0, at.0, at.1] {
+            ops.extend(v.to_le_bytes());
+        }
+        ops.extend([43, 0]);
+        for v in rect {
+            ops.extend(v.to_le_bytes());
+        }
+        ops
+    }
+
+    struct OneCanvas<'a>(Option<&'a Canvas>);
+
+    impl super::Shaper for OneCanvas<'_> {
+        fn shape(&mut self, _: &str, _: &super::Font, _: f32, _: f32) -> super::TextLayout {
+            unreachable!("no text in these tests")
+        }
+    }
+
+    impl super::Env for OneCanvas<'_> {
+        fn source(&self, kind: u8, id: u32) -> Option<Source> {
+            (kind == 1 && id == 7).then(|| self.0.map(Canvas::source)).flatten()
+        }
+
+        fn pattern(&self, kind: u8, id: u32) -> Option<peniko::ImageBrush> {
+            (kind == 1 && id == 7).then(|| self.0.and_then(Canvas::pattern)).flatten()
+        }
+    }
+
+    #[test]
+    fn a_pattern_of_a_put_canvas_takes_the_kept_bitmap_without_a_raster() {
+        let mut tile = Canvas::new((4.0, 4.0));
+        let rgba: Vec<u8> = (0..16).flat_map(|i| [i * 10, 0, 0, 255]).collect();
+        tile.put_image_data(&rgba, (4, 4), Point::ZERO, Rect::new(0.0, 0.0, 4.0, 4.0));
+        let brush = tile.pattern().expect("the kept bitmap");
+        assert_eq!((brush.image.width, brush.image.height), (4, 4));
+        assert_eq!(brush.image.data.data(), &rgba[..], "the put's pixels, straight");
+        assert!(tile.raster.get().is_none(), "nothing rasterized for a bitmap");
+    }
+
+    #[test]
+    fn a_pattern_whose_source_is_gone_paints_nothing_instead_of_the_previous_style() {
+        let mut canvas = Canvas::new((8.0, 8.0));
+        let mut red = vec![4, 0];
+        for v in [1.0f32, 0.0, 0.0, 1.0] {
+            red.extend(v.to_le_bytes());
+        }
+        canvas.run(&mut OneCanvas(None), &red, &[]).expect("fillStyle red");
+        canvas.run(&mut OneCanvas(None), &pattern_fill(7, 0, (0.0, 0.0), [0.0, 0.0, 8.0, 8.0]), &[]).expect("a pattern of nothing");
+        assert!(
+            matches!(&canvas.state.fill.paint, crate::gpu::Paint::Solid(c) if c.components[3] == 0.0),
+            "the fill style is transparent, not the red before it (nor the default black)"
+        );
+    }
+
+    #[test]
+    fn a_band_pattern_clips_to_a_band_that_ends_near_the_canvas() {
+        let style = |repeat: u8, matrix: kurbo::Affine| super::Style {
+            paint: crate::gpu::Paint::from(peniko::Color::BLACK),
+            pattern: Some(super::Pattern { size: (20.0, 20.0), matrix, repeat }),
+        };
+        let size = (160.0, 120.0);
+        let moved = kurbo::Affine::translate((30.0, 25.0));
+        let x = style(1, moved).clip(kurbo::Affine::IDENTITY, size).expect("repeat-x clips").bounding_box();
+        assert_eq!((x.y0, x.y1), (25.0, 45.0), "repeat-x: one tile high");
+        assert!(x.x0 <= -160.0 && x.x1 >= 320.0 && x.x0 > -1000.0 && x.x1 < 1000.0, "repeat-x: the canvas and its reach, not ±1e7: {x:?}");
+        let y = style(2, moved).clip(kurbo::Affine::IDENTITY, size).expect("repeat-y clips").bounding_box();
+        assert_eq!((y.x0, y.x1), (30.0, 50.0), "repeat-y: one tile wide");
+        assert!(y.y0 <= -120.0 && y.y1 >= 240.0 && y.y0 > -1000.0 && y.y1 < 1000.0, "repeat-y: {y:?}");
+        let tiny = style(1, kurbo::Affine::scale(0.01)).clip(kurbo::Affine::IDENTITY, size).expect("scaled down").bounding_box();
+        assert!(tiny.x0 <= -160.0 && tiny.x1 >= 320.0 && tiny.x1 < 1000.0, "a scaled-down band still spans the canvas: {tiny:?}");
+        let turned = style(1, kurbo::Affine::rotate(0.5)).clip(kurbo::Affine::scale(2.0), size).expect("turned").bounding_box();
+        assert!(turned.width().max(turned.height()) < 4000.0, "a turned band stays near the canvas: {turned:?}");
+        let flat = style(1, kurbo::Affine::scale(0.0)).clip(kurbo::Affine::IDENTITY, size);
+        assert!(flat.is_some(), "a singular matrix still clips (to the tile)");
+        let tile = style(3, moved).clip(kurbo::Affine::IDENTITY, size).expect("no-repeat clips").bounding_box();
+        assert_eq!(tile, Rect::new(30.0, 25.0, 50.0, 45.0));
+        assert!(style(0, moved).clip(kurbo::Affine::IDENTITY, size).is_none(), "repeat: no clip");
+    }
+
+    #[test]
+    fn gpu_a_repeat_x_pattern_paints_only_its_band() {
+        let Some(mut tile) = gpu_canvas(20) else { return eprintln!("no ACDE_TEST_GPU / GPU: skipped") };
+        put(&mut tile, &tile_rgba(), 20, 0, 0);
+        let Some(mut canvas) = gpu_canvas(160) else { return };
+        canvas.run(&mut OneCanvas(Some(&tile)), &pattern_fill(7, 1, (30.0, 25.0), [0.0, 0.0, 160.0, 160.0]), &[]).expect("repeat-x fill");
+        let all = canvas.pixels([0, 0, 160, 160]).expect("read");
+        let stray =
+            (0..160usize).flat_map(|y| (0..160usize).map(move |x| (x, y))).filter(|&(x, y)| !(25..45).contains(&y) && all[(y * 160 + x) * 4 + 3] > 0).count();
+        assert_eq!(stray, 0, "nothing outside the band (±1e7 clip edges left stray spans on the GPU)");
+        assert_eq!(&all[(30 * 160 + 31) * 4..(30 * 160 + 31) * 4 + 4], &[255, 0, 0, 255], "the band has the tile");
+    }
+
+    fn tile_rgba() -> Vec<u8> {
+        (0..20 * 20).flat_map(|i| if i % 20 < 10 { [255, 0, 0, 255] } else { [0, 255, 0, 255] }).collect()
     }
 
     #[test]
