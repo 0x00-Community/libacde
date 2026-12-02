@@ -59,7 +59,7 @@ export function windowGrant(
   return size ? { size } : {}
 }
 
-export const APP_PAGE_EVENTS: ReadonlySet<string> = new Set(['languages', 'softwarechanged', 'imechanged', 'operate', 'cancel'])
+export const APP_PAGE_EVENTS: ReadonlySet<string> = new Set(['languages', 'softwarechanged', 'imechanged', 'operate', 'cancel', 'permit'])
 
 export interface ManagerEvent {
   readonly type: string

@@ -418,7 +418,7 @@ describe('a call the manager refuses at once', () => {
 
 describe('manager events an app process hands its page', () => {
   test('include the language change, so open app pages follow a new system language', () => {
-    for (const type of ['languages', 'softwarechanged', 'imechanged']) assert.ok(APP_PAGE_EVENTS.has(type), type)
+    for (const type of ['languages', 'softwarechanged', 'imechanged', 'permit']) assert.ok(APP_PAGE_EVENTS.has(type), type)
   })
 })
 
