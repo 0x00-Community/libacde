@@ -54,10 +54,6 @@ pub fn init() {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
         v8::icu::set_default_locale(&crate::host::languages::formats());
-        v8::V8::set_flags_from_string("--js-float16array --js-explicit-resource-management");
-        if crate::runtime::dev_mode() || cfg!(test) {
-            v8::V8::set_flags_from_string("--inspector-live-edit");
-        }
         let threads = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(4).min(4);
         let platform = v8::new_custom_platform(threads, false, false, Platform).make_shared();
         v8::V8::initialize_platform(platform);

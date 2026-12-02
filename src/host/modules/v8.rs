@@ -154,6 +154,10 @@ pub const SCHEME: &str = "acde:";
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
+pub fn load_source_map(url: &str) -> Option<String> {
+    loader().ok()?.load(url).ok()
+}
+
 pub fn define(scope: &mut v8::PinScope, url: &str, exports: v8::Local<v8::Object>) {
     let exports = v8::Global::new(scope, exports);
     MAP.with(|m| {
@@ -172,13 +176,17 @@ pub fn refuse(url: &str, reason: &str) {
     });
 }
 
+pub fn has_builtin(url: &str) -> bool {
+    MAP.with(|m| m.borrow().builtins.contains_key(url))
+}
+
 fn builtin<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Object>> {
     MAP.with(|m| m.borrow().builtins.get(url).map(|g| v8::Local::new(scope, g)))
 }
 
 fn target(specifier: &str, referrer: &str) -> Result<String, String> {
     match specifier.starts_with(SCHEME) {
-        true if MAP.with(|m| m.borrow().builtins.contains_key(specifier)) => Ok(specifier.to_owned()),
+        true if has_builtin(specifier) => Ok(specifier.to_owned()),
         true => Err(MAP
             .with(|m| m.borrow().refused.get(specifier).cloned())
             .unwrap_or_else(|| format!("libacde: '{specifier}' is not given to {referrer} (the capabilities in its manifest)"))),
@@ -211,7 +219,10 @@ fn evaluate_builtin<'s>(context: v8::Local<'s, v8::Context>, module: v8::Local<v
         let value = exports.get(scope, name.into())?;
         module.set_synthetic_module_export(scope, name, value)?;
     }
-    Some(v8::undefined(scope).into())
+    let resolver = v8::PromiseResolver::new(scope)?;
+    let undefined = v8::undefined(scope);
+    resolver.resolve(scope, undefined.into())?;
+    Some(resolver.get_promise(scope).into())
 }
 
 fn remember(scope: &mut v8::PinScope, url: &str, module: v8::Local<v8::Module>) {
@@ -325,7 +336,7 @@ fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &[u8], cache
     }
     let started = Instant::now();
     let name = v8::String::new(scope, url)?;
-    let text = crate::host::inspector::module_text(url, source);
+    let text = crate::host::inspector::module_text(scope, url, source);
     let lookup = if cacheable { lookup(Kind::Module, url, &text) } else { None };
     let text = v8::String::new_from_utf8(scope, &text, v8::NewStringType::Normal)?;
     let origin = v8::ScriptOrigin::new(scope, name.into(), 0, 0, false, -1, None, false, false, true, None);
@@ -817,7 +828,7 @@ mod live_edit_tests {
                 if edit {
                     produce_owed(scope);
                     let changed = text.replace("f1(n) { return n * 1 }", "f1(n) { return n * 100 }");
-                    crate::host::inspector::live_edit(URL, &changed).expect("the edit applies");
+                    crate::host::inspector::live_edit(scope, URL, &changed).expect("the edit applies");
                 }
                 let key = bind::string(scope, "f1");
                 let f1 = v8::Local::<v8::Function>::try_from(namespace.get(scope, key.into()).unwrap()).unwrap();
@@ -838,5 +849,502 @@ mod live_edit_tests {
         assert_eq!(edited_f1(&store, source(3), false), 2.0, "the cache holds the code as it was before the edit");
         assert_eq!(edited_f1(&store, source(3), true), 200.0, "deserialized from the cache, edited");
         assert_eq!(store.stats().hits.load(std::sync::atomic::Ordering::Relaxed), 2);
+    }
+}
+
+#[cfg(test)]
+mod live_edit_behavior {
+    use std::rc::Rc;
+
+    use super::code_cache_tests::{Memory, URL, engine_runs};
+    use super::*;
+
+    const ORIGINAL: &str = r#"
+export let calls = 0;
+export function make(start) {
+    let captured = start;
+    return function handler(step) {
+        calls++;
+        captured += step;
+        return captured + 1;
+    };
+}
+globalThis.savedHandler = make(10);
+globalThis.registeredHandler = globalThis.savedHandler;
+globalThis.editSession = {};
+"#;
+
+    #[test]
+    fn editing_a_module_updates_a_registered_closure_without_resetting_state() {
+        engine_runs(|runtime| {
+            set_loader(Rc::new(Memory(ORIGINAL.to_owned())));
+            runtime.task(|scope| {
+                crate::host::inspector::attach(scope, "closure-live-edit");
+                let promise = import(scope, URL).expect("an import promise");
+                scope.perform_microtask_checkpoint();
+                assert_eq!(promise.state(), v8::PromiseState::Fulfilled);
+                let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).unwrap();
+                let evaluate = |scope: &mut v8::PinScope, js| bind::run_script(scope, js, "assert.js").and_then(|value| value.number_value(scope)).unwrap();
+                assert_eq!(evaluate(scope, "globalThis.savedHandler(2)"), 13.0);
+                let make_key = bind::string(scope, "make");
+                let script = namespace.get(scope, make_key.into()).unwrap();
+                let make = v8::Local::<v8::Function>::try_from(script).unwrap();
+                let script_id = make.script_id();
+
+                let broken = ORIGINAL.replace("captured + 1;", "captured + ;");
+                assert!(crate::host::inspector::live_edit(scope, URL, &broken).unwrap_err().contains("compile error"));
+                assert_eq!(evaluate(scope, "globalThis.savedHandler(2)"), 15.0);
+
+                let update = ORIGINAL.replace("captured + 1;", "captured + 100;");
+                crate::host::inspector::live_edit(scope, URL, &update).expect("an edit inside the existing closure applies");
+                assert_eq!(evaluate(scope, "globalThis.registeredHandler(2)"), 116.0);
+                assert_eq!(evaluate(scope, "Number(globalThis.registeredHandler === globalThis.savedHandler)"), 1.0);
+                assert_eq!(make.script_id(), script_id);
+                let key = bind::string(scope, "calls");
+                assert_eq!(namespace.get(scope, key.into()).unwrap().number_value(scope), Some(3.0));
+
+                let top_level = update.replace("calls = 0;", "calls = 42;");
+                assert!(crate::host::inspector::live_edit(scope, URL, &top_level).is_err());
+                assert_eq!(evaluate(scope, "globalThis.savedHandler(1)"), 117.0);
+            });
+            crate::host::inspector::stop();
+        });
+    }
+
+    #[test]
+    fn live_edit_keeps_import_meta_in_previously_registered_expression_and_async_functions() {
+        const MODULE: &str = r#"
+export const url = import.meta.url;
+const inner = (factor) => (n) => ({answer: factor * n, meta: import.meta});
+export const registered = inner(2);
+export async function later(n) {
+    await Promise.resolve();
+    return n + 1;
+}
+globalThis.sameModule = (n) => registered(n).meta === import.meta;
+globalThis.getAnswer = (n) => registered(n).answer;
+"#;
+        engine_runs(|runtime| {
+            use crate::host::inspector::{attach, live_edit, stop};
+
+            set_loader(Rc::new(Memory(MODULE.to_owned())));
+            runtime.task(|scope| {
+                attach(scope, "meta-live-edit");
+                let promise = import(scope, URL).unwrap();
+                scope.perform_microtask_checkpoint();
+                assert_eq!(promise.state(), v8::PromiseState::Fulfilled);
+                let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).unwrap();
+                let value = |scope: &mut v8::PinScope, js| bind::run_script(scope, js, "assert.js").unwrap().number_value(scope).unwrap();
+                assert_eq!(value(scope, "globalThis.getAnswer(3)"), 6.0);
+                let update = MODULE
+                    .replace("factor * n,", "factor * n + 10,")
+                    .replace("return n + 1;", "const imported = await import('./app.js'); return n + 20 + Number(imported.url === import.meta.url);");
+                live_edit(scope, URL, &update).expect("replace the arrow and async function bodies");
+                assert_eq!(value(scope, "globalThis.getAnswer(3)"), 16.0);
+                assert_eq!(value(scope, "Number(globalThis.sameModule(3))"), 1.0);
+                let key = bind::string(scope, "later");
+                let function = v8::Local::<v8::Function>::try_from(namespace.get(scope, key.into()).unwrap()).unwrap();
+                let receiver = v8::undefined(scope).into();
+                let three = v8::Number::new(scope, 3.0).into();
+                let later = v8::Local::<v8::Promise>::try_from(function.call(scope, receiver, &[three]).unwrap()).unwrap();
+                scope.perform_microtask_checkpoint();
+                assert_eq!(later.result(scope).number_value(scope), Some(24.0));
+                live_edit(scope, URL, MODULE).expect("restore the same bodies on the same session");
+                assert_eq!(value(scope, "globalThis.getAnswer(3)"), 6.0);
+            });
+            stop();
+        });
+    }
+
+    #[test]
+    fn live_edit_over_cdp_keeps_the_module_and_pauses_in_the_new_code() {
+        use std::sync::mpsc::{Receiver, channel};
+        use std::time::Instant;
+
+        use serde_json::{Value, json};
+
+        fn next(rx: &Receiver<Value>, wanted: impl Fn(&Value) -> bool) -> Option<Value> {
+            let deadline = Instant::now() + Duration::from_secs(4);
+            loop {
+                let event = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
+                if wanted(&event) {
+                    return Some(event);
+                }
+            }
+        }
+
+        engine_runs(|runtime| {
+            use crate::host::inspector::{attach, dispatch_posted, remote, stop};
+
+            set_loader(Rc::new(Memory(ORIGINAL.to_owned())));
+            let script_id = runtime.task(|scope| {
+                attach(scope, "cdp-live-edit");
+                let promise = import(scope, URL).unwrap();
+                scope.perform_microtask_checkpoint();
+                assert_eq!(promise.state(), v8::PromiseState::Fulfilled);
+                let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).unwrap();
+                let key = bind::string(scope, "make");
+                let make = v8::Local::<v8::Function>::try_from(namespace.get(scope, key.into()).unwrap()).unwrap();
+                make.script_id().to_string()
+            });
+            let remote = remote().unwrap();
+            let (tx, rx) = channel::<Value>();
+            let session = remote.connect(Arc::new(move |text| _ = tx.send(serde_json::from_str(&text).unwrap())));
+            let request = |id, method, params| json!({ "id": id, "method": method, "params": params }).to_string();
+            let send = |runtime: &mut crate::host::rt::Runtime, id, method, params| {
+                remote.send(session, request(id, method, params));
+                runtime.task(dispatch_posted);
+                next(&rx, |event| event["id"] == id).expect("a CDP reply")
+            };
+            send(runtime, 1, "Debugger.enable", json!({}));
+            let update = ORIGINAL.replace("captured + 1;", "captured + 200;");
+            let edit = "Debugger.setScriptSource";
+            let get = "Debugger.getScriptSource";
+            let preview = send(runtime, 2, edit, json!({"scriptId": script_id, "scriptSource": update, "dryRun": true}));
+            assert_eq!(preview["result"]["status"], "Ok", "{preview}");
+            let original = send(runtime, 3, get, json!({"scriptId": script_id}));
+            assert_eq!(original["result"]["scriptSource"], ORIGINAL, "{original}");
+            let applied = send(runtime, 4, edit, json!({"scriptId": script_id, "scriptSource": update}));
+            assert_eq!(applied["result"]["status"], "Ok", "{applied}");
+            let read = send(runtime, 5, get, json!({"scriptId": script_id}));
+            assert_eq!(read["result"]["scriptSource"], update);
+            let line = update.lines().position(|line| line.contains("return captured")).unwrap();
+            let breakpoint = send(runtime, 6, "Debugger.setBreakpointByUrl", json!({"url": URL, "lineNumber": line}));
+            assert!(breakpoint["result"]["breakpointId"].is_string(), "{breakpoint}");
+
+            let driving = remote.clone();
+            let paused_script_id = script_id.clone();
+            let driver = std::thread::spawn(move || {
+                let result = (|| {
+                    let pause = next(&rx, |event| event["method"] == "Debugger.paused")?;
+                    let frame = &pause["params"]["callFrames"][0];
+                    let expression = json!({"id":7, "method":"Debugger.evaluateOnCallFrame",
+                        "params":{"callFrameId":frame["callFrameId"],"expression":"captured"}});
+                    driving.send(session, expression.to_string());
+                    let value = next(&rx, |event| event["id"] == 7)?["result"]["result"]["value"].clone();
+                    driving.send(
+                        session,
+                        json!({"id":8,"method":"Debugger.setScriptSource",
+                        "params":{"scriptId":paused_script_id,"scriptSource":ORIGINAL}})
+                        .to_string(),
+                    );
+                    let blocked = next(&rx, |event| event["id"] == 8)?["result"]["status"].clone();
+                    Some((frame["location"].clone(), value, blocked))
+                })();
+                driving.disconnect(session);
+                result
+            });
+            let value = runtime.task(|scope| bind::run_script(scope, "globalThis.registeredHandler(2)", "assert.js").and_then(|v| v.number_value(scope)));
+            let (location, captured, blocked) = driver.join().unwrap().expect("breakpoint in the edited function stopped and responded");
+            assert_eq!(value, Some(212.0));
+            assert_eq!(captured, 12);
+            assert_eq!(blocked, "BlockedByActiveFunction");
+            assert_eq!(location["lineNumber"], line);
+            assert_ne!(location["scriptId"], script_id);
+            stop();
+        });
+    }
+}
+
+#[cfg(test)]
+mod cdp_compat {
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Instant;
+
+    use serde_json::{Value, json};
+
+    use super::code_cache_tests::{Memory, URL, engine_runs};
+    use super::*;
+
+    fn next(rx: &Receiver<Value>, time: Duration, wanted: impl Fn(&Value) -> bool) -> Option<Value> {
+        let deadline = Instant::now() + time;
+        loop {
+            let event = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()?;
+            if wanted(&event) {
+                return Some(event);
+            }
+        }
+    }
+
+    fn probe(source: &str, prepare: &str, replacement: &str, call: &str, breakpoint: bool, remove: bool) -> Value {
+        let source = source.to_owned();
+        let prepare = prepare.to_owned();
+        let replacement = replacement.to_owned();
+        let call = call.to_owned();
+        engine_runs(move |runtime| {
+            use crate::host::inspector::{attach, dispatch_posted, remote, stop};
+            set_loader(Rc::new(Memory(source.clone())));
+            let script_id = runtime.task(|scope| {
+                attach(scope, "cdp-compat");
+                let promise = import(scope, URL).unwrap();
+                scope.perform_microtask_checkpoint();
+                assert_eq!(promise.state(), v8::PromiseState::Fulfilled);
+                assert!(bind::run_script(scope, &prepare, "prepare.js").is_some());
+                let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).unwrap();
+                let key = bind::string(scope, "entry");
+                let entry = v8::Local::<v8::Function>::try_from(namespace.get(scope, key.into()).unwrap()).unwrap();
+                entry.script_id().to_string()
+            });
+            let remote = remote().unwrap();
+            let (tx, rx) = channel::<Value>();
+            let session = remote.connect(Arc::new(move |text| _ = tx.send(serde_json::from_str(&text).unwrap())));
+            let send = |runtime: &mut crate::host::rt::Runtime, id, method, params| {
+                remote.send(session, json!({"id":id,"method":method,"params":params}).to_string());
+                runtime.task(dispatch_posted);
+                next(&rx, Duration::from_secs(2), |event| event["id"] == id).expect("a CDP reply")
+            };
+            send(runtime, 1, "Debugger.enable", json!({}));
+            let breakpoint_id = if breakpoint {
+                let line = source.lines().position(|line| line.contains("return n")).unwrap();
+                let result = send(runtime, 2, "Debugger.setBreakpoint", json!({"location":{"scriptId":script_id,"lineNumber":line}}));
+                let id = result["result"]["breakpointId"].as_str().expect("a breakpoint").to_owned();
+                Some(id)
+            } else {
+                None
+            };
+            let update = if replacement.is_empty() {
+                Value::Null
+            } else {
+                send(runtime, 3, "Debugger.setScriptSource", json!({"scriptId":script_id,"scriptSource":replacement}))
+            };
+            if remove && let Some(id) = &breakpoint_id {
+                send(runtime, 4, "Debugger.removeBreakpoint", json!({"breakpointId":id}));
+            }
+            let driving = remote.clone();
+            let driver = breakpoint.then(|| {
+                std::thread::spawn(move || {
+                    let wait = if remove { Duration::from_millis(250) } else { Duration::from_secs(4) };
+                    let pause = next(&rx, wait, |event| event["method"] == "Debugger.paused");
+                    driving.disconnect(session);
+                    pause.map(|pause| pause["params"]["callFrames"][0]["location"].clone())
+                })
+            });
+            let output = runtime.task(|scope| bind::run_script(scope, &call, "call.js").unwrap().to_rust_string_lossy(scope));
+            let location = driver.and_then(|driver| driver.join().unwrap());
+            remote.disconnect(session);
+            stop();
+            json!({"update":update,"result":output,"location":location,"originalScript":script_id})
+        })
+    }
+
+    #[test]
+    fn script_id_breakpoints_follow_edits_and_can_be_removed() {
+        let source = "export function entry(n) {\n  return n + 1;\n}\nglobalThis.entry = entry;\n";
+        let update = source.replace("n + 1", "n + 100");
+        let kept = probe(source, "", &update, "entry(2)", true, false);
+        assert_eq!(kept["update"]["result"]["status"], "Ok", "{kept}");
+        assert_eq!(kept["result"], "102", "{kept}");
+        assert_eq!(kept["location"]["lineNumber"], 1, "{kept}");
+        assert_ne!(kept["location"]["scriptId"], kept["originalScript"], "{kept}");
+
+        let removed = probe(source, "", &update, "entry(2)", true, true);
+        assert_eq!(removed["update"]["result"]["status"], "Ok", "{removed}");
+        assert_eq!(removed["result"], "102", "{removed}");
+        assert!(removed["location"].is_null(), "{removed}");
+    }
+
+    #[test]
+    fn a_line_only_breakpoint_stops_in_the_module_before_an_edit() {
+        let source = "export function entry(n) { return n + 1; }\nglobalThis.entry = entry;\n";
+        let kept = probe(source, "", "", "entry(2)", true, false);
+        assert_eq!(kept["result"], "3", "{kept}");
+        assert_eq!(kept["location"]["scriptId"], kept["originalScript"], "{kept}");
+        assert_eq!(kept["location"]["lineNumber"], 0, "{kept}");
+        let removed = probe(source, "", "", "entry(2)", true, true);
+        assert_eq!(removed["result"], "3", "{removed}");
+        assert!(removed["location"].is_null(), "{removed}");
+    }
+
+    #[test]
+    fn a_generator_can_be_edited_until_a_reachable_iterator_exists() {
+        let generator = "export function* entry(n) {\n  yield n;\n  yield n + 1;\n}\nglobalThis.entry = entry;\n\
+                         globalThis.other = function*() { yield 0 };\n";
+        let update = generator.replace("n + 1", "n + 100");
+        for (prepare, call, status, expected) in [
+            ("", "[...entry(2)].join(',')", "Ok", "2,102"),
+            ("globalThis.iterator = entry(2)", "[...iterator].join(',')", "BlockedByActiveGenerator", "2,3"),
+            ("globalThis.iterator = entry(2); iterator.next()", "[...iterator].join(',')", "BlockedByActiveGenerator", "3"),
+            ("globalThis.iterator = entry(2); iterator.return()", "[...entry(2)].join(',')", "Ok", "2,102"),
+            ("globalThis.iterator = other(); iterator.next()", "[...entry(2)].join(',')", "Ok", "2,102"),
+        ] {
+            let actual = probe(generator, prepare, &update, call, false, false);
+            assert_eq!(actual["update"]["result"]["status"], status, "{actual}");
+            assert_eq!(actual["result"], expected, "{actual}");
+        }
+    }
+
+    #[test]
+    fn adding_an_inner_function_does_not_rebind_existing_callbacks() {
+        let source = "export function entry(n) { return n + 1; }\nexport function keep(n) { return n + 9; }\nObject.assign(globalThis, { entry, keep });\n";
+        let edit = source.replace("return n + 1;", "const twice = x => x * 2; return twice(n) + 1;");
+        let actual = probe(source, "globalThis.before = keep", &edit, "[entry(2), keep(2), Number(before === keep)].join(',')", false, false);
+        assert_eq!(actual["update"]["result"]["status"], "Ok", "{actual}");
+        assert_eq!(actual["result"], "5,11,1", "{actual}");
+    }
+
+    #[test]
+    fn edited_generator_methods_keep_their_super_receiver() {
+        let source = "const base = { get value(){return this.stored}, set value(n){this.stored=n}, mult(n){return this.stored*n} };\n\
+                      const target = { __proto__: base, stored:2, *run(n){ super.value=super.value+1; yield super.mult(n); } };\n\
+                      export const entry=target.run; globalThis.entry=target.run.bind(target);\n";
+        let edit = source.replace("yield super.mult(n);", "yield super.mult(n) + 100;");
+        let actual = probe(source, "", &edit, "[...entry(2)].join(',')", false, false);
+        assert_eq!(actual["update"]["result"]["status"], "Ok", "{actual}");
+        assert_eq!(actual["result"], "106", "{actual}");
+    }
+
+    #[test]
+    fn mapped_typescript_breakpoints_pause_and_remove_in_original_and_edited_code() {
+        use std::cell::Cell;
+        use std::sync::Mutex;
+
+        use base64::Engine;
+        use serde_json::{Value, json};
+
+        const BEFORE: &str = include_str!("../../../tests/fixtures/live-edit/before/app.js");
+        const AFTER: &str = include_str!("../../../tests/fixtures/live-edit/after/app.js");
+        const BEFORE_MAP: &str = include_str!("../../../tests/fixtures/live-edit/before/app.js.map");
+        const AFTER_MAP: &str = include_str!("../../../tests/fixtures/live-edit/after/app.js.map");
+
+        struct Bundle {
+            edited: Rc<Cell<bool>>,
+        }
+
+        impl Loader for Bundle {
+            fn resolve(&self, specifier: &str, referrer: &str) -> Result<String, String> {
+                Memory(String::new()).resolve(specifier, referrer)
+            }
+
+            fn load(&self, url: &str) -> Result<String, String> {
+                match (url, self.edited.get()) {
+                    (URL, true) => Ok(AFTER.into()),
+                    (URL, false) => Ok(BEFORE.into()),
+                    ("http://acde.local/app.js.map", true) => Ok(AFTER_MAP.into()),
+                    ("http://acde.local/app.js.map", false) => Ok(BEFORE_MAP.into()),
+                    _ => Err(format!("no {url}")),
+                }
+            }
+        }
+
+        engine_runs(|runtime| {
+            use crate::host::inspector::{attach, dispatch_posted, remote, stop};
+
+            let edited = Rc::new(Cell::new(false));
+            set_loader(Rc::new(Bundle { edited: edited.clone() }));
+            runtime.task(|scope| {
+                attach(scope, "mapped-live-edit");
+                let promise = import(scope, URL).unwrap();
+                scope.perform_microtask_checkpoint();
+                assert_eq!(promise.state(), v8::PromiseState::Fulfilled);
+            });
+            let remote = remote().unwrap();
+            let scripts = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let parsed = scripts.clone();
+            let (tx, rx) = channel::<Value>();
+            let rx = Arc::new(Mutex::new(rx));
+            let session = remote.connect(Arc::new(move |text| {
+                let event: Value = serde_json::from_str(&text).unwrap();
+                if event["method"] == "Debugger.scriptParsed" && event["params"]["url"] == URL {
+                    parsed.lock().unwrap().push(event["params"].clone());
+                }
+                _ = tx.send(event);
+            }));
+            let id = Cell::new(0);
+            let send = |runtime: &mut crate::host::rt::Runtime, method, params| {
+                let request = id.get() + 1;
+                id.set(request);
+                remote.send(session, json!({"id":request,"method":method,"params":params}).to_string());
+                runtime.task(dispatch_posted);
+                next(&rx.lock().unwrap(), Duration::from_secs(4), |event| event["id"] == request).unwrap()
+            };
+            let run = |runtime: &mut crate::host::rt::Runtime| {
+                runtime.task(|scope| bind::run_script(scope, "liveEntry({count: 2})", "assert.js").unwrap().number_value(scope).unwrap())
+            };
+            send(runtime, "Debugger.enable", json!({}));
+
+            let original = scripts.lock().unwrap().last().unwrap().clone();
+            for (which, expected) in [(0, 3.0), (1, 102.0)] {
+                if which == 1 {
+                    edited.set(true);
+                    let edit = send(runtime, "Debugger.setScriptSource", json!({"scriptId":original["scriptId"],"scriptSource":AFTER}));
+                    assert_eq!(edit["result"]["status"], "Ok", "{edit}");
+                    assert_eq!(run(runtime), expected, "run the replacement and compile its eval script in the same module session");
+                }
+
+                let parsed = scripts.lock().unwrap().last().unwrap().clone();
+                let script_id = parsed["scriptId"].as_str().unwrap();
+                let advertised = parsed["sourceMapURL"].as_str().expect("V8 reported a source map");
+                let map = if let Some(encoded) = advertised.strip_prefix("data:application/json;base64,") {
+                    sourcemap::SourceMap::from_slice(&base64::engine::general_purpose::STANDARD.decode(encoded).unwrap()).unwrap()
+                } else {
+                    assert_eq!(advertised, "app.js.map");
+                    sourcemap::SourceMap::from_slice((if which == 0 { BEFORE_MAP } else { AFTER_MAP }).as_bytes()).unwrap()
+                };
+                let locations = send(runtime, "Debugger.getPossibleBreakpoints", json!({"start":{"scriptId":script_id,"lineNumber":0,"columnNumber":0}}));
+                let authored = |location: &Value| {
+                    map.lookup_token(location["lineNumber"].as_u64()? as u32, location["columnNumber"].as_u64()? as u32)
+                        .filter(|token| token.get_source().is_some_and(|url| url.ends_with("source.ts")))
+                };
+                let location = locations["result"]["locations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|location| location.get("type").is_none() && authored(location).is_some_and(|token| token.get_src_line() == 2))
+                    .unwrap_or_else(|| {
+                        let tokens =
+                            map.tokens().map(|t| (t.get_dst_line(), t.get_dst_col(), t.get_src_line(), t.get_src_col(), t.get_source())).collect::<Vec<_>>();
+                        panic!("the authored TypeScript calculation is breakable: {locations} {tokens:?}");
+                    });
+                let token = authored(location).unwrap();
+                let requested = (token.get_src_line(), token.get_src_col());
+                assert!(map.tokens().any(|token| (token.get_src_line(), token.get_src_col()) == (2, 32)));
+                let contents = token.get_source_view().unwrap().source();
+                assert!(contents.contains(if which == 0 { "count + 1;" } else { "count + 100;" }), "{contents}");
+                let breakpoint = send(
+                    runtime,
+                    "Debugger.setBreakpoint",
+                    json!({"location":{
+                        "scriptId":script_id,"lineNumber":location["lineNumber"],"columnNumber":location["columnNumber"]
+                    }}),
+                );
+                let breakpoint_id = breakpoint["result"]["breakpointId"].as_str().expect("a raw breakpoint for the mapped TS location").to_owned();
+
+                let driving = remote.clone();
+                let events = rx.clone();
+                let driver = std::thread::spawn(move || {
+                    let pause = next(&events.lock().unwrap(), Duration::from_secs(3), |event| event["method"] == "Debugger.paused");
+                    if pause.is_some() {
+                        driving.send(session, r#"{"id":100,"method":"Debugger.resume","params":{}}"#.to_owned());
+                    } else {
+                        driving.disconnect(session);
+                    }
+                    pause
+                });
+                assert_eq!(run(runtime), expected);
+                let pause =
+                    driver.join().unwrap().unwrap_or_else(|| panic!("the mapped breakpoint actually paused execution for revision {which}: {breakpoint}"));
+                let location = &pause["params"]["callFrames"][0]["location"];
+                let actual = scripts.lock().unwrap().iter().find(|script| script["scriptId"] == location["scriptId"]).cloned().unwrap();
+                assert_eq!(actual["sourceMapURL"], advertised);
+                let token = authored(location).unwrap();
+                assert_eq!((token.get_src_line(), token.get_src_col()), requested);
+                send(runtime, "Debugger.removeBreakpoint", json!({"breakpointId":breakpoint_id}));
+
+                let driving = remote.clone();
+                let events = rx.clone();
+                let driver = std::thread::spawn(move || {
+                    let pause = next(&events.lock().unwrap(), Duration::from_millis(150), |event| event["method"] == "Debugger.paused");
+                    if pause.is_some() {
+                        driving.disconnect(session);
+                    }
+                    pause
+                });
+                assert_eq!(run(runtime), expected);
+                assert!(driver.join().unwrap().is_none(), "the removed mapped breakpoint no longer pauses");
+            }
+            remote.disconnect(session);
+            runtime.task(dispatch_posted);
+            stop();
+        });
     }
 }

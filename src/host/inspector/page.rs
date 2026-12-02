@@ -36,6 +36,10 @@ impl PageSide {
         self.sinks.borrow_mut().insert(id, sink);
     }
 
+    pub(super) fn sink(&self, id: u32) -> Option<Sink> {
+        self.sinks.borrow().get(&id).cloned()
+    }
+
     pub(super) fn resolving(&self, id: u32) -> Resolving {
         self.resolving.borrow_mut().entry(id).or_default().clone()
     }
@@ -114,7 +118,7 @@ pub(super) fn set_inspected(scope: &mut v8::PinScope, session: u32, message: &st
     let Some((inspector, Some(sink))) = target else { return true };
     let mut answer = match (found, inspector) {
         (Some(node), Some(inspector)) => {
-            inspector.add_inspected_object(v8::inspector::Inspectable::new(Box::new(Inspected(node))));
+            inspector.session.add_inspected_object(v8::inspector::Inspectable::new(Box::new(Inspected(node))));
             serde_json::json!({"id": value["id"], "result": {}})
         }
         _ => serde_json::json!({"id": value["id"], "error": {"code": -32000, "message": "No node with given id found"}}),
