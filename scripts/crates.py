@@ -16,8 +16,7 @@ What stage rewrites (only in DIR; the repositories stay as they are):
 - the blitz fork's crates are published as acde-blitz-* (blitz-* on crates.io is upstream's); dependents keep the
   names blitz-* through `package =`, so the code does not change. acss_taffy and debug_timer keep their names;
 - an acss release whose crate records the exact pin is reused from crates.io;
-- taffy (upstream DioxusLabs/taffy at a commit) is not staged: it must already be on crates.io as acde-taffy at
-  <version>-git.<commit> (published by hand, its lib named taffy);
+- taffy is an exact crates.io dependency and keeps its registry name;
 - `publish = false` goes, the repository is this one, libacde gets a description;
 - [patch.crates-io] (vendor/wgpu-hal, vendor/fontique) stays in the staged root but is not part of what crates.io
   serves: a dependent that wants the patched wgpu-hal and fontique writes the same patch in its own root.
@@ -48,8 +47,10 @@ DESCRIPTION = (
     " and a GPU compositor"
 )
 BLITZ_CRATES = ["blitz-traits", "blitz-fonts", "blitz-dom", "blitz-paint"]
-TAFFY_URL = "https://github.com/DioxusLabs/taffy"
-ACSS_REGISTRY_RELEASES = {"f260e145846cad07930614b7099dd45d1fe3658e": "0.0.24"}
+ACSS_REGISTRY_RELEASES = {
+    "f260e145846cad07930614b7099dd45d1fe3658e": "0.0.24",
+    "4160bffdb54e88f06acab6b8ae8dca87ad890fca": "0.0.24",
+}
 
 
 def fail(message: str) -> None:
@@ -104,10 +105,9 @@ def pins() -> dict:
     acss_url, acss_rev = git_dep(blitz, "acss")
     published_acss = ACSS_REGISTRY_RELEASES.get(acss_rev)
     acss_version = published_acss or git_version(field(show(acss_url, acss_rev, "Cargo.toml"), "version"), acss_rev)
-    taffy_url, taffy_rev = git_dep(blitz, "taffy")
-    if taffy_url != TAFFY_URL:
-        fail(f"taffy comes from {taffy_url}, not {TAFFY_URL}")
-    taffy_version = field(show(TAFFY_URL, taffy_rev, "Cargo.toml"), "version")
+    taffy = re.search(r'^taffy = \{ version = "=(\d+\.\d+\.\d+)"', blitz, re.M)
+    if not taffy:
+        fail("taffy must use an exact stable registry version")
     blitz_version = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', blitz, re.M)
     if not blitz_version:
         fail("no [workspace.package] version in the blitz fork")
@@ -118,7 +118,7 @@ def pins() -> dict:
         "acde-scene": scene_version,
         "acss": (acss_url, acss_rev, acss_version),
         "reuse_acss": published_acss is not None,
-        "taffy": git_version(taffy_version, taffy_rev),
+        "taffy": taffy[1],
         "debug_timer": field(run("git", "show", "HEAD:vendor/blitz/packages/debug_timer/Cargo.toml", cwd=ROOT, capture=True), "version"),
     }
 
@@ -201,8 +201,8 @@ def stage(directory: Path) -> None:
     if directory.exists() and any(directory.iterdir()):
         fail(f"{directory} is not empty")
     p = pins()
-    if not on_crates_io("acde-taffy", p["taffy"]):
-        fail(f"acde-taffy {p['taffy']} is not on crates.io: publish taffy at that commit by hand first")
+    if not on_crates_io("taffy", p["taffy"]):
+        fail(f"taffy {p['taffy']} is not on crates.io")
     if not on_crates_io("debug_timer", p["debug_timer"]):
         fail(f"debug_timer {p['debug_timer']} is not on crates.io")
     directory.mkdir(parents=True, exist_ok=True)
@@ -216,7 +216,7 @@ def stage(directory: Path) -> None:
         manifest = directory / "acss/Cargo.toml"
         text = manifest.read_text(encoding="utf-8")
         text = sub(text, r'^version = "[^"]+"$', f'version = "{acss_version}"')
-        manifest.write_text(drop_publish_false(text), encoding="utf-8")
+        manifest.write_text(re.sub(r"^publish = false\n", "", text, flags=re.M), encoding="utf-8")
 
     blitz_tree, blitz_version = p["blitz"]
     archive(ROOT, blitz_tree, directory / "blitz")
@@ -236,11 +236,6 @@ def stage(directory: Path) -> None:
     text = sub(
         text, r'^acde-scene = \{ path = "\.\./\.\./scene" \}$',
         f'acde-scene = {{ version = "={scene_version}", path = "../libacde/scene" }}',
-    )
-    text = sub(
-        text,
-        rf'^(taffy = \{{ )git = "{re.escape(TAFFY_URL)}", rev = "[0-9a-f]{{40}}"',
-        rf'\g<1>package = "acde-taffy", version = "={p["taffy"]}"',
     )
     manifest.write_text(text, encoding="utf-8")
     for crate in BLITZ_CRATES:
@@ -331,7 +326,7 @@ def on_crates_io(crate: str, version: str) -> bool:
 
 def plan(p: dict | None = None) -> None:
     p = p or pins()
-    print(f"acde-taffy {p['taffy']} (reused: {'on' if on_crates_io('acde-taffy', p['taffy']) else 'NOT on'} crates.io)")
+    print(f"taffy {p['taffy']} (reused: {'on' if on_crates_io('taffy', p['taffy']) else 'NOT on'} crates.io)")
     for crate, version, _ in order(p):
         print(f"{crate} {version} ({'on crates.io' if on_crates_io(crate, version) else 'to publish'})")
 
@@ -339,16 +334,19 @@ def plan(p: dict | None = None) -> None:
 def check(directory: Path) -> None:
     lib = directory / "libacde"
     target = ["--target-dir", str(directory / "target")]
-    run("cargo", "check", "--all-targets", *target, cwd=lib)
+    run("cargo", "check", "--locked", "--all-targets", *target, cwd=lib)
     print("crates.py: the staged libacde builds")
     manifest = lib / "Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
+    lock = lib / "Cargo.lock"
+    locked = lock.read_bytes()
     try:
         manifest.write_text(sub(text, r"^\[patch\.crates-io\]\n(?:.+\n)*", ""), encoding="utf-8")
         run("cargo", "check", *target, cwd=lib)
         print("crates.py: and without [patch.crates-io]")
     finally:
         manifest.write_text(text, encoding="utf-8")
+        lock.write_bytes(locked)
 
 
 def publish(directory: Path) -> None:

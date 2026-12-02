@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::sync::mpsc;
 
+use async_io::block_on;
 use napi::Result;
 use serde_json::{Value, json};
-use zbus::blocking::{Connection, Proxy};
-use zbus::proxy::CacheProperties;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value as Variant};
+use zbus::Connection;
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant as OwnedValue, Variant};
 
 use super::{NetCall, SETTLE};
+use crate::runtime::dbus::Proxy;
 use crate::runtime::failure;
 
 const NM: &str = "org.freedesktop.NetworkManager";
@@ -84,18 +85,10 @@ pub(super) struct Nm {
 
 impl Nm {
     fn proxy(&self, path: &str, interface: &'static str) -> zbus::Result<Proxy<'static>> {
-        zbus::blocking::proxy::Builder::new(&self.connection)
-            .destination(NM)?
-            .path(path.to_owned())?
-            .interface(interface)?
-            .cache_properties(CacheProperties::No)
-            .build()
+        Proxy::uncached(&self.connection, NM, path.to_owned(), interface)
     }
 
-    fn get<T: TryFrom<OwnedValue>>(&self, path: &str, interface: &'static str, name: &str) -> zbus::Result<T>
-    where
-        T::Error: Into<zbus::Error>,
-    {
+    fn get<T: serde::de::DeserializeOwned + zbus::Type>(&self, path: &str, interface: &'static str, name: &str) -> zbus::Result<T> {
         self.proxy(path, interface)?.get_property(name)
     }
 
@@ -285,8 +278,8 @@ impl Nm {
                 let setting = self.proxy(connection.as_str(), SETTING).map_err(bus)?;
                 let mut settings: HashMap<String, HashMap<String, OwnedValue>> = setting.call("GetSettings", &()).map_err(bus)?;
                 let security = settings.entry("802-11-wireless-security".into()).or_default();
-                security.insert("key-mgmt".into(), Variant::from("wpa-psk").try_into().map_err(|e: zbus::zvariant::Error| bus(e.into()))?);
-                security.insert("psk".into(), Variant::from(password).try_into().map_err(|e: zbus::zvariant::Error| bus(e.into()))?);
+                security.insert("key-mgmt".into(), Variant::from("wpa-psk").try_into().map_err(|e: zbus::wire::Error| bus(e.into()))?);
+                security.insert("psk".into(), Variant::from(password).try_into().map_err(|e: zbus::wire::Error| bus(e.into()))?);
                 setting.call::<_, _, ()>("Update", &(settings,)).map_err(bus)?;
                 nm.call::<_, _, OwnedObjectPath>("ActivateConnection", &(&connection, &device, &ap.path)).map_err(bus)?;
             }
@@ -323,7 +316,7 @@ impl Nm {
 
 impl Nm {
     pub(super) fn open() -> Result<Self> {
-        let connection = Connection::system().map_err(|e| failure("network_unavailable", &e.to_string()))?;
+        let connection = block_on(Connection::system()).map_err(|e| failure("network_unavailable", &e.to_string()))?;
         let nm = Nm { connection };
         nm.proxy(NM_PATH, NM)
             .and_then(|p| p.get_property::<String>("Version"))
@@ -351,7 +344,7 @@ impl Nm {
 
     pub(super) fn start_watching(&self, notify: impl Fn(Value) + Send + 'static) -> Result<()> {
         let signals =
-            crate::runtime::bus::signals(&self.connection, |b| b.sender(NM)?.path_namespace(NM_PATH)?.interface(PROPERTIES)?.member("PropertiesChanged"))
+            crate::runtime::bus::signals(&self.connection, |b| b.sender(NM).path_namespace(NM_PATH).interface(PROPERTIES).member("PropertiesChanged"))
                 .map_err(bus)?;
         let (tx, rx) = mpsc::channel::<()>();
         crate::runtime::bus::listen("acde-network", signals, move |_| tx.send(()).is_ok()).map_err(|e| napi::Error::from_reason(e.to_string()))?;

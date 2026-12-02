@@ -207,6 +207,13 @@ impl Collection {
     /// added to that family.
     ///
     /// Optionally, you can override various aspects of the font's metadata.
+    ///
+    /// When newly registered fonts join an existing family, they are placed before
+    /// previously-registered fonts. This ordering can be useful, for example, for implementing CSS
+    /// `@font-face` behavior, where faces defined later are checked first. See
+    /// [CSS Fonts 4 § 4.5.1][css-composite-fonts].
+    ///
+    /// [css-composite-fonts]: https://www.w3.org/TR/css-fonts-4/#composite-fonlater
     pub fn register_fonts(
         &mut self,
         data: Blob<u8>,
@@ -256,7 +263,7 @@ struct Inner {
 
 impl Inner {
     /// Creates a new collection with the given options.
-    pub fn new(options: CollectionOptions) -> Self {
+    fn new(options: CollectionOptions) -> Self {
         let system = options.system_fonts.then(System::new);
         let shared = options.shared.then(|| Arc::new(Shared::default()));
         Self {
@@ -269,7 +276,7 @@ impl Inner {
     }
 
     #[cfg(feature = "std")]
-    pub fn make_shared(&mut self) {
+    fn make_shared(&mut self) {
         if self.shared.is_none() {
             self.shared = Some(Arc::new(Shared {
                 data: Mutex::new(self.data.clone()),
@@ -279,14 +286,14 @@ impl Inner {
     }
 
     /// Load system fonts. If system fonts are already loaded then they will be reloaded.
-    pub fn load_system_fonts(&mut self) {
+    fn load_system_fonts(&mut self) {
         self.system = Some(System::new());
     }
 
     /// Returns an iterator over all available family names in the collection.
     ///
     /// This includes both system and registered fonts.
-    pub fn family_names(&mut self) -> impl Iterator<Item = &str> + '_ + Clone {
+    fn family_names(&mut self) -> impl Iterator<Item = &str> + '_ + Clone {
         self.sync_shared();
         FamilyNames {
             ours: self.data.family_names.iter(),
@@ -298,7 +305,7 @@ impl Inner {
     /// Returns an iterator over all available family identifiers in the collection.
     ///
     /// This includes both system and registered fonts.
-    pub fn family_ids(&mut self) -> impl Iterator<Item = FamilyId> + '_ + Clone {
+    fn family_ids(&mut self) -> impl Iterator<Item = FamilyId> + '_ + Clone {
         self.sync_shared();
         self.data.family_names.ids().chain(
             self.system
@@ -310,7 +317,7 @@ impl Inner {
     }
 
     /// Returns the family identifier for the given family name.
-    pub fn family_id(&mut self, name: &str) -> Option<FamilyId> {
+    fn family_id(&mut self, name: &str) -> Option<FamilyId> {
         self.sync_shared();
         self.data
             .family_names
@@ -324,7 +331,7 @@ impl Inner {
     }
 
     /// Returns the family name for the given family identifier.
-    pub fn family_name(&mut self, id: FamilyId) -> Option<&str> {
+    fn family_name(&mut self, id: FamilyId) -> Option<&str> {
         self.sync_shared();
         self.data
             .family_names
@@ -338,7 +345,7 @@ impl Inner {
     }
 
     /// Returns the family object for the given family identifier.
-    pub fn family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
+    fn family(&mut self, id: FamilyId) -> Option<FamilyInfo> {
         self.sync_shared();
         if let Some(family) = self.data.families.get(&id) {
             family.as_ref().cloned()
@@ -359,7 +366,7 @@ impl Inner {
     }
 
     /// Returns the family object for the given name.
-    pub fn family_by_name(&mut self, name: &str) -> Option<FamilyInfo> {
+    fn family_by_name(&mut self, name: &str) -> Option<FamilyInfo> {
         if let Some(id) = self.family_id(name) {
             self.family(id)
         } else {
@@ -369,7 +376,7 @@ impl Inner {
 
     /// Returns an iterator over the family identifiers for the given
     /// generic family.
-    pub fn generic_families(
+    fn generic_families(
         &mut self,
         family: GenericFamily,
     ) -> impl Iterator<Item = FamilyId> + '_ + Clone {
@@ -385,7 +392,7 @@ impl Inner {
 
     /// Replaces the set of family identifiers associated with the given generic
     /// family.
-    pub fn set_generic_families(
+    fn set_generic_families(
         &mut self,
         generic: GenericFamily,
         families: impl Iterator<Item = FamilyId>,
@@ -408,7 +415,7 @@ impl Inner {
     }
 
     /// Appends the set of family identifiers to the given generic family.
-    pub fn append_generic_families(
+    fn append_generic_families(
         &mut self,
         generic: GenericFamily,
         families: impl Iterator<Item = FamilyId>,
@@ -432,7 +439,7 @@ impl Inner {
 
     /// Returns an iterator over the fallback families for the given
     /// key.
-    pub fn fallback_families(
+    fn fallback_families(
         &mut self,
         key: impl Into<FallbackKey>,
     ) -> impl Iterator<Item = FamilyId> + '_ + Clone {
@@ -444,20 +451,18 @@ impl Inner {
         }
         let script = selector.script();
         let lang_key = selector.locale();
+        // Sync the collection and resets the fallback cache if another handle changed the shared
+        // data.
+        self.sync_shared();
         if self.fallback_cache.script != Some(script) || self.fallback_cache.language != lang_key {
-            self.sync_shared();
             self.fallback_cache.reset();
             #[cfg(feature = "system")]
             if let Some(families) = self.data.fallbacks.get(selector) {
                 self.fallback_cache.set(script, lang_key, families);
             } else if let Some(system) = self.system.as_ref() {
-                // Some platforms don't need mut System
-                #[allow(unused_mut)]
-                let mut system = system.fonts.lock().unwrap();
-                if let Some(family) = system.fallback(selector) {
-                    self.data.fallbacks.set(selector, core::iter::once(family));
-                    self.fallback_cache.set(script, lang_key, &[family]);
-                }
+                let family = system.fonts.lock().unwrap().fallback(selector);
+                self.data.fallbacks.set(selector, family.into_iter());
+                self.fallback_cache.set(script, lang_key, family.as_slice());
             }
             #[cfg(not(feature = "system"))]
             if let Some(families) = self.data.fallbacks.get(selector) {
@@ -469,7 +474,7 @@ impl Inner {
 
     /// Replaces the set of family identifiers associated with the fallback
     /// key.
-    pub fn set_fallbacks(
+    fn set_fallbacks(
         &mut self,
         key: impl Into<FallbackKey>,
         families: impl Iterator<Item = FamilyId>,
@@ -489,7 +494,7 @@ impl Inner {
     }
 
     /// Appends the set of family identifiers to the given fallback key.
-    pub fn append_fallbacks(
+    fn append_fallbacks(
         &mut self,
         key: impl Into<FallbackKey>,
         families: impl Iterator<Item = FamilyId>,
@@ -510,7 +515,7 @@ impl Inner {
 
     /// Loads all fonts that exist in the specified directory(s)
     #[cfg(feature = "std")]
-    pub fn load_fonts_from_paths(&mut self, paths: impl IntoIterator<Item = impl AsRef<Path>>) {
+    fn load_fonts_from_paths(&mut self, paths: impl IntoIterator<Item = impl AsRef<Path>>) {
         #[cfg(feature = "std")]
         if let Some(shared) = &self.shared {
             shared.data.lock().unwrap().load_fonts_from_paths(paths);
@@ -526,7 +531,7 @@ impl Inner {
     ///
     /// Returns a list of pairs each containing the family identifier and fonts
     /// added to that family.
-    pub fn register_fonts(
+    fn register_fonts(
         &mut self,
         data: Blob<u8>,
         info_override: Option<FontInfoOverride<'_>>,
@@ -550,7 +555,7 @@ impl Inner {
     /// Unregisters the font with the given attributes from the given family.
     ///
     /// Returns true if a font was removed from the family, false otherwise.
-    pub fn unregister_font(
+    fn unregister_font(
         &mut self,
         family: FamilyId,
         width: FontWidth,
@@ -580,15 +585,14 @@ impl Inner {
     /// Clears this collection. Un-registers all fonts previously registered via
     /// [`Self::register_fonts`], and unsets all previously-set generic families
     /// and fallbacks. This will not remove any system fonts.
-    pub fn clear(&mut self) {
+    fn clear(&mut self) {
         #[cfg(feature = "std")]
         if let Some(shared) = &self.shared {
             shared.data.lock().unwrap().clear();
             shared.bump_version();
-        } else {
-            self.data.clear();
         }
         self.data.clear();
+        self.fallback_cache.reset();
     }
 
     fn sync_shared(&mut self) {
@@ -813,7 +817,7 @@ impl CommonData {
     fn merge_families(&mut self, families: &HashMap<FamilyId, (FamilyName, Vec<FontInfo>)>) {
         for (id, (name, fonts)) in families.iter() {
             if let Some(Some(family)) = self.families.get_mut(id) {
-                let new_fonts = family.fonts().iter().chain(fonts).cloned();
+                let new_fonts = fonts.iter().chain(family.fonts()).cloned();
                 *family = FamilyInfo::new(name.clone(), new_fonts);
             } else {
                 let family = FamilyInfo::new(name.clone(), fonts.iter().cloned());
@@ -870,6 +874,9 @@ impl Shared {
     any(
         target_os = "linux",
         target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
         target_os = "macos",
         target_os = "windows"
     )
@@ -887,8 +894,10 @@ fn make_shared_matches_local() {
         "/Library/Fonts",
         #[cfg(target_os = "linux")]
         "/usr/share/fonts",
-        #[cfg(target_os = "freebsd")]
+        #[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "dragonfly"))]
         "/usr/local/share/fonts",
+        #[cfg(target_os = "netbsd")]
+        "/usr/pkg/share/fonts",
         #[cfg(target_os = "windows")]
         "C:\\Windows\\Fonts",
     ]
@@ -922,6 +931,9 @@ fn make_shared_matches_local() {
     any(
         target_os = "linux",
         target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly",
         target_os = "macos",
         target_os = "windows"
     )
@@ -940,8 +952,10 @@ fn load_fonts_from_paths_registers_each_face_once() {
         "/Library/Fonts",
         #[cfg(target_os = "linux")]
         "/usr/share/fonts",
-        #[cfg(target_os = "freebsd")]
+        #[cfg(any(target_os = "freebsd", target_os = "openbsd", target_os = "dragonfly"))]
         "/usr/local/share/fonts",
+        #[cfg(target_os = "netbsd")]
+        "/usr/pkg/share/fonts",
         #[cfg(target_os = "windows")]
         "C:\\Windows\\Fonts",
     ]
@@ -971,4 +985,19 @@ fn load_fonts_from_paths_registers_each_face_once() {
             );
         }
     }
+}
+
+#[test]
+fn clear_empties_fallbacks() {
+    let mut collection = Collection::new(CollectionOptions {
+        shared: false,
+        system_fonts: false,
+    });
+    let latin = Script::from_bytes(*b"Latn");
+    collection.set_fallbacks(latin, core::iter::once(FamilyId::new()));
+    // This read fills the cache.
+    assert_eq!(collection.fallback_families(latin).count(), 1);
+
+    collection.clear();
+    assert_eq!(collection.fallback_families(latin).count(), 0);
 }

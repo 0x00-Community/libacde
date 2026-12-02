@@ -1,8 +1,11 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use async_io::block_on;
 use serde_json::{Value, json};
-use zbus::blocking::{Connection, MessageIterator, Proxy};
+use zbus::Connection;
+
+use crate::runtime::dbus::{MessageIterator, Proxy};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -87,28 +90,27 @@ pub struct Fcitx;
 impl Fcitx {
     fn connection() -> Result<Connection> {
         static SESSION: OnceLock<std::result::Result<Connection, String>> = OnceLock::new();
-        SESSION.get_or_init(|| Connection::session().map_err(|e| format!("the session bus: {e}"))).clone()
+        SESSION.get_or_init(|| block_on(Connection::session()).map_err(|e| format!("the session bus: {e}"))).clone()
     }
 
     fn proxy() -> Result<Proxy<'static>> {
         let connection = Self::connection()?;
-        let builder = zbus::blocking::proxy::Builder::new(&connection).destination(SERVICE).and_then(|b| b.path(PATH)).and_then(|b| b.interface(INTERFACE));
-        builder.map(|b| b.cache_properties(zbus::proxy::CacheProperties::No)).and_then(|b| b.build()).map_err(|e| format!("{SERVICE}: {e}"))
+        Proxy::uncached(&connection, SERVICE, PATH, INTERFACE).map_err(|e| format!("{SERVICE}: {e}"))
     }
 
     fn call<B, R>(method: &str, body: &B) -> Result<R>
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType,
-        R: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
+        B: serde::Serialize + zbus::DynamicType,
+        R: for<'d> zbus::wire::DynamicDeserialize<'d>,
     {
-        let reply = Self::proxy()?.call_with_flags(method, zbus::proxy::MethodFlags::NoAutoStart.into(), body);
+        let reply = Self::proxy()?.call_with_flags(method, zbus::proxy::MethodFlags::NO_AUTO_START, body);
         reply.map_err(|e| format!("{SERVICE} {method}: {e}"))?.ok_or_else(|| format!("{SERVICE} {method}: no reply"))
     }
 
     pub fn watch(changed: impl Fn() -> bool + Send + Sync + 'static) {
         let changed = std::sync::Arc::new(changed);
         let signals = Self::connection().ok().and_then(|connection| {
-            let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(INTERFACE).ok()?.member(GROUPS_CHANGED).ok()?.build();
+            let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(INTERFACE).member(GROUPS_CHANGED).build().ok()?;
             MessageIterator::for_match_rule(rule, &connection, None).ok()
         });
         if let Some(signals) = signals {

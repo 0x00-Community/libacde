@@ -308,8 +308,8 @@ impl Engine {
             let layout = root.final_layout();
             m.client_width = width;
             m.client_height = height;
-            m.scroll_width = width.max(f64::from(layout.size.width.max(layout.scrollable_overflow_rect.right)));
-            m.scroll_height = height.max(f64::from(layout.size.height.max(layout.scrollable_overflow_rect.bottom)));
+            m.scroll_width = width.max(f64::from(layout.size.width.max(layout.scrollable_overflow_rect.right())));
+            m.scroll_height = height.max(f64::from(layout.size.height.max(layout.scrollable_overflow_rect.bottom())));
         }
         m.offset_parent = parent.map(|p| self.ids.id_of(p));
         Some(m)

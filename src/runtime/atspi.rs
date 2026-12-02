@@ -7,7 +7,8 @@ use napi::Result;
 use napi_derive::napi;
 use serde_json::{Map, Value, json};
 use zbus::Connection;
-use zbus::zvariant::{DynamicDeserialize, DynamicType, OwnedObjectPath, OwnedValue, Value as Variant};
+use zbus::wire::DynamicDeserialize;
+use zbus::{DynamicType, OwnedObjectPath, OwnedVariant as OwnedValue, Variant};
 
 use crate::runtime::{blocking, failure};
 
@@ -359,7 +360,7 @@ impl Walker {
         let session = Connection::session().await?;
         session.call_method(Some(A11Y_BUS), A11Y_PATH, Some(PROPERTIES), "Set", &("org.a11y.Status", "IsEnabled", Variant::from(true))).await?;
         let address: String = session.call_method(Some(A11Y_BUS), A11Y_PATH, Some(A11Y_BUS), "GetAddress", &()).await?.body().deserialize()?;
-        let bus = zbus::connection::Builder::address(address.as_str())?.build().await?;
+        let bus = zbus::connection::Builder::address(address.as_str()).build().await?;
         Ok(Self { bus })
     }
 

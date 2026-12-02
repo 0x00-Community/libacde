@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
-use zbus::blocking::{Connection, Proxy};
-use zbus::proxy::CacheProperties;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::Connection;
+use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue};
+
+use crate::runtime::dbus::Proxy;
 
 pub const UPOWER: &str = "org.freedesktop.UPower";
 pub const UPOWER_PATH: &str = "/org/freedesktop/UPower";
@@ -26,12 +27,7 @@ pub fn said(error: zbus::Error) -> String {
 }
 
 pub fn proxy(bus: &Connection, destination: &'static str, path: &str, interface: &'static str) -> zbus::Result<Proxy<'static>> {
-    zbus::blocking::proxy::Builder::new(bus)
-        .destination(destination)?
-        .path(path.to_owned())?
-        .interface(interface)?
-        .cache_properties(CacheProperties::No)
-        .build()
+    Proxy::uncached(bus, destination, path.to_owned(), interface)
 }
 
 struct Props(HashMap<String, OwnedValue>);
@@ -199,7 +195,7 @@ pub fn set_brightness(bus: &Connection, name: &str, value: u32) -> Result<(), St
     proxy(bus, LOGIN, SESSION_PATH, SESSION).and_then(|s| s.call::<_, _, ()>("SetBrightness", &("backlight", name, value))).map_err(said)
 }
 
-pub fn inhibit(bus: &Connection, what: &str, why: &str) -> Result<zbus::zvariant::OwnedFd, String> {
+pub fn inhibit(bus: &Connection, what: &str, why: &str) -> Result<zbus::OwnedFd, String> {
     manager(bus).and_then(|m| m.call("Inhibit", &(what, "acde", why, "block"))).map_err(said)
 }
 

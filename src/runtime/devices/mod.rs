@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use zbus::blocking::MessageIterator;
 
+use crate::runtime::dbus::MessageIterator;
 use crate::runtime::sync::Locked;
 use automount::{Settings, When};
 use udisks::{Udisks, Volume};
@@ -241,11 +241,7 @@ impl Devices {
             self.hub.locked().watching = false;
             return;
         };
-        let rule = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .sender(udisks::UDISKS)
-            .and_then(|b| b.path_namespace(udisks::ROOT))
-            .map(|b| b.build());
+        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(udisks::UDISKS).path_namespace(udisks::ROOT).build();
         let signals = match rule.and_then(|rule| MessageIterator::for_match_rule(rule, udisks.bus(), None)) {
             Ok(signals) => signals,
             Err(e) => {

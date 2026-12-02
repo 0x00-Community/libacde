@@ -164,7 +164,7 @@ pub struct Machine {
 }
 
 impl Machine {
-    pub fn probe(bus: Option<&zbus::blocking::Connection>) -> Self {
+    pub fn probe(bus: Option<&zbus::Connection>) -> Self {
         match bus {
             Some(b) => Machine {
                 can_suspend: super::bus::can(b, "CanSuspend"),

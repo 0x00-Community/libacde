@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
+use async_io::block_on;
 use serde_json::{Value, json};
-use zbus::blocking::{Connection, Proxy};
-use zbus::proxy::CacheProperties;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value as Variant};
+use zbus::Connection;
+use zbus::{OwnedObjectPath, OwnedVariant as OwnedValue, Variant};
+
+use crate::runtime::dbus::Proxy;
 
 pub const UDISKS: &str = "org.freedesktop.UDisks2";
 pub const ROOT: &str = "/org/freedesktop/UDisks2";
@@ -125,7 +127,7 @@ fn options() -> HashMap<&'static str, Variant<'static>> {
 
 impl Udisks {
     pub fn open() -> Result<Self, String> {
-        let bus = Connection::system().map_err(said)?;
+        let bus = block_on(Connection::system()).map_err(said)?;
         let udisks = Udisks { bus };
         udisks.objects().map_err(|e| format!("UDisks2 is not running: {e}"))?;
         Ok(udisks)
@@ -136,13 +138,7 @@ impl Udisks {
     }
 
     fn proxy(&self, path: &str, interface: &'static str) -> Result<Proxy<'static>, String> {
-        zbus::blocking::proxy::Builder::new(&self.bus)
-            .destination(UDISKS)
-            .and_then(|b| b.path(path.to_owned()))
-            .and_then(|b| b.interface(interface))
-            .map(|b| b.cache_properties(CacheProperties::No))
-            .and_then(|b| b.build())
-            .map_err(said)
+        Proxy::uncached(&self.bus, UDISKS, path.to_owned(), interface).map_err(said)
     }
 
     fn objects(&self) -> Result<Objects, String> {

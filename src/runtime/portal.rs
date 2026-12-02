@@ -1,17 +1,18 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use async_io::block_on;
 use napi::bindgen_prelude::Unknown;
 use napi::{Env, Result};
 use napi_derive::napi;
 use serde::Deserialize;
-use zbus::blocking::{Connection, MessageIterator, Proxy};
+use zbus::{Connection, OwnedObjectPath, OwnedVariant as OwnedValue, Variant};
 
-type Options<'a> = HashMap<&'static str, Variant<'a>>;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value as Variant};
-
+use crate::runtime::dbus::{MessageIterator, Proxy};
 use crate::runtime::js::{Watch, notify};
 use crate::runtime::{blocking, failure};
+
+type Options<'a> = HashMap<&'static str, Variant<'a>>;
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -73,7 +74,7 @@ impl FileChooser {
     fn request(&self, method: &str, title: &str, mut options: Options<'_>) -> zbus::Result<Option<Vec<String>>> {
         let token = format!("acde{}_{}", std::process::id(), TOKENS.fetch_add(1, Ordering::Relaxed));
         options.insert("handle_token", Variant::from(token));
-        let signals = crate::runtime::bus::signals(&self.connection, |b| b.interface(REQUEST)?.member("Response"))?;
+        let signals = crate::runtime::bus::signals(&self.connection, |b| b.interface(REQUEST).member("Response"))?;
         let proxy = Proxy::new(&self.connection, PORTAL, PORTAL_PATH, FILE_CHOOSER)?;
         let handle: OwnedObjectPath = proxy.call(method, &("", title, options))?;
         for message in signals {
@@ -112,7 +113,7 @@ impl FileChooser {
     }
 
     fn session() -> std::result::Result<Self, String> {
-        let connection = Connection::session().map_err(|e| format!("no session bus: {e}"))?;
+        let connection = block_on(Connection::session()).map_err(|e| format!("no session bus: {e}"))?;
         Self::on(connection).map_err(|e| format!("no FileChooser portal: {e}"))
     }
 }
@@ -139,7 +140,7 @@ fn dark_scheme(value: &Variant<'_>) -> bool {
 
 fn number(value: &Variant<'_>) -> Option<u32> {
     match value {
-        Variant::Value(inner) => number(inner),
+        Variant::Variant(inner) => number(inner),
         Variant::U32(n) => Some(*n),
         _ => None,
     }
@@ -151,7 +152,7 @@ fn accent(value: &Variant<'_>) -> Option<String> {
         _ => None,
     };
     match value {
-        Variant::Value(inner) => accent(inner),
+        Variant::Variant(inner) => accent(inner),
         Variant::Structure(color) => match color.fields() {
             [r, g, b] => Some(format!("#{:02x}{:02x}{:02x}", channel(r)?, channel(g)?, channel(b)?)),
             _ => None,
@@ -167,7 +168,7 @@ fn wall_tones(value: &Variant<'_>) -> serde_json::Value {
         _ => serde_json::Value::Null,
     };
     match value {
-        Variant::Value(inner) => wall_tones(inner),
+        Variant::Variant(inner) => wall_tones(inner),
         Variant::Dict(tones) => {
             let named = tones.iter().filter_map(|(output, value)| match output {
                 Variant::Str(name) => Some((name.to_string(), tone(value))),
@@ -181,7 +182,7 @@ fn wall_tones(value: &Variant<'_>) -> serde_json::Value {
 
 fn text(value: &Variant<'_>) -> Option<String> {
     match value {
-        Variant::Value(inner) => text(inner),
+        Variant::Variant(inner) => text(inner),
         Variant::Str(text) if !text.is_empty() => Some(text.to_string()),
         _ => None,
     }
@@ -230,7 +231,7 @@ impl Appearance {
     }
 
     fn changes(connection: &Connection) -> zbus::Result<MessageIterator> {
-        crate::runtime::bus::signals(connection, |b| b.path(PORTAL_PATH)?.interface(SETTINGS)?.member("SettingChanged"))
+        crate::runtime::bus::signals(connection, |b| b.path(PORTAL_PATH).interface(SETTINGS).member("SettingChanged"))
     }
 
     fn on(connection: Connection) -> Self {
@@ -242,7 +243,7 @@ impl Appearance {
 impl Appearance {
     #[napi(factory)]
     pub async fn open() -> Result<Self> {
-        blocking(|| Connection::session().map(Self::on).map_err(|e| failure("portal_unavailable", &format!("no session bus: {e}")))).await
+        blocking(|| block_on(Connection::session()).map(Self::on).map_err(|e| failure("portal_unavailable", &format!("no session bus: {e}")))).await
     }
 
     #[napi]
@@ -379,17 +380,11 @@ mod tests {
             eprintln!("no dbus-daemon: skipped");
             return;
         };
-        let connect = || zbus::blocking::connection::Builder::address(address.as_str()).unwrap().build().unwrap();
+        let connect = || block_on(zbus::connection::Builder::address(address.as_str()).build()).unwrap();
         assert!(FileChooser::on(connect()).is_err());
         let calls = Calls::default();
-        let _portal = zbus::blocking::connection::Builder::address(address.as_str())
-            .unwrap()
-            .name(PORTAL)
-            .unwrap()
-            .serve_at(PORTAL_PATH, Stand { calls: calls.clone() })
-            .unwrap()
-            .build()
-            .unwrap();
+        let _portal =
+            block_on(zbus::connection::Builder::address(address.as_str()).name(PORTAL).serve_at(PORTAL_PATH, Stand { calls: calls.clone() }).build()).unwrap();
         let chooser = FileChooser::on(connect()).unwrap();
         let open =
             |title: &str, multiple: bool, list: &[Filter]| chooser.request("OpenFile", title, options([("multiple", Variant::from(multiple))], list)).unwrap();
@@ -447,7 +442,7 @@ mod tests {
         }
 
         async fn read(&self, _namespace: &str, _key: &str) -> zbus::fdo::Result<OwnedValue> {
-            Ok(Variant::Value(Box::new(Variant::U32(self.scheme.load(Ordering::SeqCst)))).try_into().unwrap())
+            Ok(Variant::Variant(Box::new(Variant::U32(self.scheme.load(Ordering::SeqCst)))).try_into().unwrap())
         }
     }
 
@@ -457,19 +452,18 @@ mod tests {
             eprintln!("no dbus-daemon: skipped");
             return;
         };
-        let connect = || zbus::blocking::connection::Builder::address(address.as_str()).unwrap().build().unwrap();
+        let connect = || block_on(zbus::connection::Builder::address(address.as_str()).build()).unwrap();
         let client = connect();
         assert!(Appearance::read(&client).is_err());
         let scheme = Arc::new(std::sync::atomic::AtomicU32::new(1));
         let read_one = Arc::new(AtomicBool::new(true));
-        let portal = zbus::blocking::connection::Builder::address(address.as_str())
-            .unwrap()
-            .name(PORTAL)
-            .unwrap()
-            .serve_at(PORTAL_PATH, Settings { scheme: scheme.clone(), read_one: read_one.clone() })
-            .unwrap()
-            .build()
-            .unwrap();
+        let portal = block_on(
+            zbus::connection::Builder::address(address.as_str())
+                .name(PORTAL)
+                .serve_at(PORTAL_PATH, Settings { scheme: scheme.clone(), read_one: read_one.clone() })
+                .build(),
+        )
+        .unwrap();
         assert!(Appearance::read(&client).unwrap());
         scheme.store(2, Ordering::SeqCst);
         assert!(!Appearance::read(&client).unwrap());
@@ -477,10 +471,15 @@ mod tests {
         scheme.store(1, Ordering::SeqCst);
         assert!(Appearance::read(&client).unwrap());
         let mut changes = Appearance::changes(&client).unwrap();
-        portal
-            .emit_signal(None::<&str>, PORTAL_PATH, SETTINGS, "SettingChanged", &("org.gnome.desktop.interface", "gtk-theme", Variant::from("Adwaita")))
-            .unwrap();
-        portal.emit_signal(None::<&str>, PORTAL_PATH, SETTINGS, "SettingChanged", &(APPEARANCE, COLOR_SCHEME, Variant::from(1u32))).unwrap();
+        block_on(portal.emit_signal(
+            None::<&str>,
+            PORTAL_PATH,
+            SETTINGS,
+            "SettingChanged",
+            &("org.gnome.desktop.interface", "gtk-theme", Variant::from("Adwaita")),
+        ))
+        .unwrap();
+        block_on(portal.emit_signal(None::<&str>, PORTAL_PATH, SETTINGS, "SettingChanged", &(APPEARANCE, COLOR_SCHEME, Variant::from(1u32)))).unwrap();
         let seen: Vec<(String, String, bool)> = changes
             .by_ref()
             .take(2)
@@ -512,7 +511,7 @@ mod tests {
     fn the_accent_is_three_srgb_channels_or_unset() {
         let color = |r: f64, g: f64, b: f64| Variant::from((r, g, b));
         assert_eq!(accent(&color(1.0, 0.839, 0.039)), Some("#ffd60a".to_string()));
-        assert_eq!(accent(&Variant::Value(Box::new(color(0.0, 0.25, 0.5)))), Some("#004080".to_string()));
+        assert_eq!(accent(&Variant::Variant(Box::new(color(0.0, 0.25, 0.5)))), Some("#004080".to_string()));
         assert_eq!(accent(&color(-1.0, -1.0, -1.0)), None, "the portal's unset");
         assert_eq!(accent(&color(0.5, 1.5, 0.5)), None, "out of range");
         assert_eq!(accent(&Variant::U32(1)), None);
@@ -523,13 +522,13 @@ mod tests {
 
     #[test]
     fn wall_tones_name_each_output_light_dark_or_unknown() {
-        let mut dict = zbus::zvariant::Dict::new(&zbus::zvariant::Signature::Str, &zbus::zvariant::Signature::U32);
+        let mut dict = zbus::Dict::new(&zbus::Signature::Str, &zbus::Signature::U32);
         for (output, tone) in [("HDMI-1", 1u32), ("DP-2", 2), ("eDP-1", 0), ("odd", 7)] {
             dict.add(output, tone).unwrap();
         }
         let expected = serde_json::json!({ "HDMI-1": "light", "DP-2": "dark", "eDP-1": null, "odd": null });
         assert_eq!(wall_tones(&Variant::Dict(dict.try_clone().unwrap())), expected);
-        assert_eq!(wall_tones(&Variant::Value(Box::new(Variant::Dict(dict)))), expected);
+        assert_eq!(wall_tones(&Variant::Variant(Box::new(Variant::Dict(dict)))), expected);
         assert_eq!(wall_tones(&Variant::U32(1)), serde_json::json!({}));
         let change = appearance_change(ACDE_APPEARANCE, PRIMARY_OUTPUT, &Variant::from("HDMI-1"));
         assert_eq!(change, Some(serde_json::json!({ "primaryOutput": "HDMI-1" })));
@@ -542,7 +541,7 @@ mod tests {
         assert!(dark_scheme(&Variant::U32(1)));
         assert!(!dark_scheme(&Variant::U32(2)));
         assert!(!dark_scheme(&Variant::U32(0)));
-        assert!(dark_scheme(&Variant::Value(Box::new(Variant::Value(Box::new(Variant::U32(1)))))));
+        assert!(dark_scheme(&Variant::Variant(Box::new(Variant::Variant(Box::new(Variant::U32(1)))))));
         assert!(!dark_scheme(&Variant::from("dark")));
     }
 
