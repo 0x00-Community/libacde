@@ -109,6 +109,41 @@ export const BackendPlace = {
   },
 }
 
+export type CallError = Error & { status?: number; code?: string }
+
+export interface BackendHost {
+  call(name: string, args: Readonly<Record<string, unknown>>): unknown
+  started?(): void
+  ended?(): void
+}
+
+export type ExitPolicy = (code: number | null, signal: number | null) => 'restart' | 'end'
+
+export const BackendCalls = {
+  ENV: 'ACDE_APP_CALLS',
+
+  take(line: string, host: BackendHost | null, answer: (text: string, waiting: boolean) => void, report: (line: string) => void): void {
+    let given: { id?: unknown; call?: unknown; args?: unknown; wait?: unknown }
+    try {
+      given = JSON.parse(line) as typeof given
+    } catch {
+      return report('a call from the backend is not JSON; left unanswered')
+    }
+    const { id, call, args, wait } = given ?? {}
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || typeof call !== 'string') return report('a call from the backend has no id or name; left unanswered')
+    const waiting = wait === true
+    const reply = (fields: object) => answer(`${JSON.stringify({ id, ...fields })}\n`, waiting)
+    const failed = (error: CallError) => reply({
+      ok: false, error: { message: error.message, code: error.code ?? 'failed', ...(error.status !== undefined && { status: error.status }) },
+    })
+    if (!host) return failed(Object.assign(new Error(`${call}: this session answers no calls from backends`), { status: 501, code: 'unsupported' }))
+    const named = args !== null && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : {}
+    Promise.resolve()
+      .then(() => host.call(call, named))
+      .then((value) => reply({ ok: true, value: value ?? null }), failed)
+  },
+}
+
 export interface BackendHandle {
   readonly running: boolean
   readonly keepsOnReload: boolean
@@ -119,8 +154,9 @@ export interface BackendHandle {
 }
 
 export class AppBackend implements BackendHandle {
-  static of(found: Found): BackendHandle {
-    return found.app.backend?.lifetime === 'app' ? SharedBackend.acquire(found) : new AppBackend(found)
+  static of(found: Found, host: BackendHost | null = null): BackendHandle {
+    const lifetime = found.app.backend?.lifetime
+    return lifetime === 'app' || lifetime === 'self' ? SharedBackend.acquire(found, host) : new AppBackend(found, host)
   }
 
   readonly keepsOnReload: boolean = false
@@ -136,9 +172,15 @@ export class AppBackend implements BackendHandle {
   #end: () => void = () => undefined
   #generation = 0
   #crashes: number[] = []
+  readonly #host: BackendHost | null
+  readonly #policy: ExitPolicy
+  readonly #over: () => void
 
-  constructor(found: Found) {
+  constructor(found: Found, host: BackendHost | null = null, policy: ExitPolicy = () => 'restart', over: () => void = () => undefined) {
     this.#found = found
+    this.#host = host
+    this.#policy = policy
+    this.#over = over
   }
 
   get #app(): AppManifest {
@@ -241,7 +283,12 @@ export class AppBackend implements BackendHandle {
     }
     Object.assign(env, sys().proxyEnv(), { ACDE_APP_ID: id, ACDE_APP_DATA: data, PORT: String(backend!.port), NODE_ENV: 'production' })
     if (!BackendPlace.windows()) env['ACDE_APP_SOCKETS'] = BackendPlace.socketDir(id)
+    if (this.#calls) env[BackendCalls.ENV] = 'fd'
     return env
+  }
+
+  get #calls(): boolean {
+    return !BackendPlace.windows() && sys().answer !== undefined
   }
 
   #spawn(generation: number): void {
@@ -265,7 +312,12 @@ export class AppBackend implements BackendHandle {
     const options = { cwd: BackendPlace.dataDir(this.#app.id), env: this.#env(), prefix: `[${this.#name}] ` }
     const { spawn, spawnBackend } = sys()
     if (spawnBackend) return spawnBackend(argv, { ...options, app: this.#app.id, mode: BackendPlace.mode(argv), preload }, onExit)
-    return spawn!(argv, options, onExit)
+    if (!this.#calls) return spawn!(argv, options, onExit)
+    let pid = 0
+    const answer = (text: string, waiting: boolean) => void sys().answer?.(pid, text, waiting)
+    const called = (line: string) => BackendCalls.take(line, this.#host, answer, (why) => this.#report(why, Level.Warn))
+    pid = spawn!(argv, { ...options, calls: true }, onExit, undefined, called)
+    return pid
   }
 
   #exited(generation: number, code: number | null, signal: number | null): void {
@@ -275,6 +327,14 @@ export class AppBackend implements BackendHandle {
     if (generation !== this.#generation) return
     const leftovers = pid === null || sys().stopBackend ? Promise.resolve() : endGroup(pid, AppBackend.STOP_MS)
     const why = signal === null ? `exit ${code}` : `signal ${signal}`
+    if (this.#policy(code, signal) === 'end') {
+      this.#generation++
+      void leftovers.then(() => {
+        if (!BackendPlace.windows()) rmSync(BackendPlace.socketDir(this.#app.id), { recursive: true, force: true })
+      })
+      this.#report(`ended (${why})`)
+      return this.#over()
+    }
     const now = Date.now()
     this.#crashes = [...this.#crashes.filter((time) => now - time < AppBackend.CRASH_WINDOW_MS), now]
     if (this.#crashes.length > AppBackend.RESTARTS) {
@@ -290,8 +350,10 @@ export class AppBackend implements BackendHandle {
   }
 }
 
+type Shared = { backend: AppBackend; users: number; restarting: Promise<void> | null; readonly host: BackendHost | null; readonly self: boolean }
+
 export class SharedBackend implements BackendHandle {
-  static readonly #shared = new Map<string, { backend: AppBackend; users: number; restarting: Promise<void> | null }>()
+  static readonly #shared = new Map<string, Shared>()
   readonly keepsOnReload: boolean = true
   readonly #id: string
   #closed = false
@@ -300,16 +362,42 @@ export class SharedBackend implements BackendHandle {
     this.#id = id
   }
 
-  static acquire(found: Found): SharedBackend {
+  static acquire(found: Found, host: BackendHost | null = null): SharedBackend {
     const id = found.app.id
     const entry = SharedBackend.#shared.get(id)
     if (entry) entry.users++
-    else SharedBackend.#shared.set(id, { backend: new AppBackend(found), users: 1, restarting: null })
+    else SharedBackend.#shared.set(id, SharedBackend.#made(found, host))
     return new SharedBackend(id)
+  }
+
+  static #made(found: Found, host: BackendHost | null): Shared {
+    const id = found.app.id
+    const self = found.app.backend?.lifetime === 'self'
+    const policy: ExitPolicy = () => (self ? 'end' : 'restart')
+    const over = () => {
+      if (SharedBackend.#shared.get(id) === entry) SharedBackend.#shared.delete(id)
+      entry.host?.ended?.()
+    }
+    const entry: Shared = { backend: new AppBackend(found, host, policy, over), users: 1, restarting: null, host, self }
+    return entry
   }
 
   static users(id: string): number {
     return SharedBackend.#shared.get(id)?.users ?? 0
+  }
+
+  static alone(id: string): boolean {
+    const entry = SharedBackend.#shared.get(id)
+    return entry !== undefined && entry.self && entry.users === 0 && entry.backend.running
+  }
+
+  static async stopAll(): Promise<void> {
+    const left = [...SharedBackend.#shared.entries()].filter(([, entry]) => entry.users === 0)
+    for (const [id] of left) SharedBackend.#shared.delete(id)
+    await Promise.all(left.map(async ([, entry]) => {
+      await entry.backend.close()
+      entry.host?.ended?.()
+    }))
   }
 
   get #entry() {
@@ -325,7 +413,11 @@ export class SharedBackend implements BackendHandle {
   }
 
   start(): void {
-    if (!this.#closed) this.#entry?.backend.start()
+    const entry = this.#entry
+    if (this.#closed || !entry) return
+    const was = entry.backend.running
+    entry.backend.start()
+    if (entry.self && !was && entry.backend.running) entry.host?.started?.()
   }
 
   restart(found?: Found): Promise<void> {
@@ -341,8 +433,9 @@ export class SharedBackend implements BackendHandle {
     const entry = this.#entry
     if (!entry) return
     entry.users--
-    if (entry.users > 0) return
+    if (entry.users > 0 || (entry.self && entry.backend.running)) return
     SharedBackend.#shared.delete(this.#id)
     await entry.backend.close()
+    if (entry.self) entry.host?.ended?.()
   }
 }

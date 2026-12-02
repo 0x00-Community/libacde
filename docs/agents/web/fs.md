@@ -241,7 +241,8 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
 给它路径不多给权限; 用途是 Electron 应用的 `dialog.showOpenDialog` / `showSaveDialog`. 这样的应用 `fs` 授权的 `paths` 也为真 (根带 `path`, `locate` / `openPath` 可用).
 页面调用 `page.choose` → 启动器 (`PageCalls.#choose`, 查 `Manifest.paths`, 不许回 403 `forbidden`) → `Lending.choose`: 宿主上 (单应用会话和本地会话, 启动器与会话同一进程)
 直接调启动器的 `sys.pickPaths(kind, title, multiple, filters, name)` (src/host `picker.rs`, 在 `acde-picker` 线程上调 `Platform::open_files` (`folder` 带 `directory`) /
-`save_file`); 有管家时问管家 `fs.choose` (acdes `docs/agents/manager/calls.md`, 同样只给有后端、声明了 `fs.paths` 的应用).
+`save_file`); 有管家时问管家 `fs.choose` (acdes `docs/agents/manager/calls.md`, 同样只给有后端、声明了 `fs.paths` 的应用). 后端也能不经页面直接要
+(`docs/agents/web/backend.md`「后端的调用通道」的 `choose`, 同一个判断 `mayChoose`), Electron 的 `showOpenDialogSync` 走那条.
 **打开和保存文件**: `showOpenFilePicker` / `<input type=file>` / `showSaveFilePicker` (acde-dom `dom/picker.ts`、`dom/forms.ts`) → `env.files.open` /
 `save` → acde-host `pagecalls.ts` 的页面调用 `open` / `save` → 启动器 (`launcher/src/app/page.ts` `PageCalls` 拼标题 `<窗口当前标题>: 打开/保存`、
 清理 filter, `main.ts` `#openFiles` / `#saveFile`), filter 是 `{name, globs, mimes}` (页面的 `types` / `accept` 换来的). 选中的文件交出的是

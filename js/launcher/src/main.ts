@@ -33,6 +33,7 @@ import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { Frame } from '../../page/src/frame'
 import { WindowFrames } from '../../page/src/windowframe'
 import { AppBackend, type BackendHandle } from './backend/backend'
+import { BackendCallsHost, hostMessageBox, mayChoose } from './backend/calls'
 import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePortal, type Glass, WallToneOf } from './app/appearance'
 import { PagePort } from './manager/pageport'
 import { LentCallbacks } from './manager/lent'
@@ -124,10 +125,10 @@ class Launcher {
       openFiles: (title: string, multiple: boolean, filters: readonly FileFilter[]) => this.#lending.openFiles(title, multiple, filters),
       saveFile: (title: string, name: string, filters: readonly FileFilter[]) => this.#lending.saveFile(title, name, filters),
       choose: (kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string) => {
-        const app = this.session.found?.app
-        if (!app || !Manifest.paths(app)) {
-          const why = 'acde:fs choose gives host paths: the app declares capabilities.fs.paths (only an app with a backend may)'
-          return Promise.reject(Object.assign(new Error(why), { status: 403, code: 'forbidden' }))
+        try {
+          mayChoose(this.session.found?.app)
+        } catch (error) {
+          return Promise.reject(error as Error)
         }
         return this.#lending.choose(kind, title, multiple, filters, name)
       },
@@ -163,9 +164,17 @@ class Launcher {
       trace: this.#trace,
     }, fixed === true)
     void followAppearance(seat?.appearance ?? natives.native.Appearance, fixed !== null, (change) => this.#appearance(change))
-    this.#backend = session.kind === 'app' && session.found?.app.backend ? AppBackend.of(session.found) : null
+    this.#backend = session.kind === 'app' && session.found?.app.backend ? AppBackend.of(session.found, seat?.backend ?? this.#ownBackendHost()) : null
     const port = manager?.welcome.port
     this.#port = port ? new PagePort(port.data ?? null, manager.connectBackend?.bind(manager), (line) => process.stderr.write(`acdev: ${line}\n`)) : null
+  }
+
+  #ownBackendHost(): BackendCallsHost {
+    return new BackendCallsHost({
+      app: () => this.session.found?.app,
+      choose: (choice) => this.#lending.choose(choice.kind, choice.title, choice.multiple, choice.filters, choice.name),
+      messageBox: hostMessageBox,
+    })
   }
 
   static localParts(natives: LauncherNatives, args: LaunchArgs): LocalDesktopParts {

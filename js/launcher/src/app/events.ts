@@ -25,18 +25,26 @@ const TEXT = (value: unknown): string | null => (typeof value === 'string' ? val
 const NO_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 }
 
 export class WindowSnapshots {
-  static readonly FOLDED: ReadonlySet<string> = new Set(['window', 'windowclose', 'windowcrash'])
+  static readonly FOLDED: ReadonlySet<string> = new Set(['window', 'windowclose', 'windowcrash', 'apprunning'])
   readonly #windows = new Map<number, Snapshot>()
+  readonly #running = new Set<string>()
 
   clear(): void {
     this.#windows.clear()
+    this.#running.clear()
   }
 
   replay(): ShellEvent[] {
-    return [...this.#windows.values()].map(({ changed: _changed, previous: _previous, ...snapshot }) => ({ ...snapshot, first: true }))
+    const windows = [...this.#windows.values()].map(({ changed: _changed, previous: _previous, ...snapshot }) => ({ ...snapshot, first: true }))
+    return [...windows, ...[...this.#running].map((app) => ({ type: 'apprunning', app, running: true }))]
   }
 
   toDesktop(event: ShellEvent): ShellEvent {
+    if (event.type === 'apprunning' && typeof event['app'] === 'string') {
+      if (event['running'] === true) this.#running.add(event['app'])
+      else this.#running.delete(event['app'])
+      return event
+    }
     const id = event.window
     if (event.type === 'window' && NUMBER(id)) {
       this.#windows.set(id, event as Snapshot)

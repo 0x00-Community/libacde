@@ -1,4 +1,4 @@
-import type { AppsChangedEvent, DesktopEventMap, ShortcutEvent, WindowGrabEvent, WindowGrabLostEvent, WindowsEvents } from './events'
+import type { AppRunningEvent, AppsChangedEvent, DesktopEventMap, ShortcutEvent, WindowGrabEvent, WindowGrabLostEvent, WindowsEvents } from './events'
 import type { AcdeIcons } from './names'
 import type { AcdeOffice } from './office'
 import type { AcdePermissions } from './permissions'
@@ -381,7 +381,9 @@ export interface AcdeServices {
   on(type: 'changed', handler: (event: ServicesChangedEvent) => void): () => boolean
 }
 
-export interface AcdeApps extends AcdeAppList, AcdeOpenFiles {
+export interface AcdeApps extends Omit<AcdeAppList, 'on'>, AcdeOpenFiles {
+  on(type: 'changed', handler: (event: AppsChangedEvent) => void): () => boolean
+  on(type: 'running', handler: (event: AppRunningEvent) => void): () => boolean
   refresh(): Promise<DesktopApp[]>
   install(dir: string): Promise<{ id: string; dir: string; apps: DesktopApp[] }>
   natives(): Promise<NativeApp[]>

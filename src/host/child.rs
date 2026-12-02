@@ -17,7 +17,13 @@ use crate::host::binding::{Callback, Error, ErrorKind, Hold, Input, Value};
 
 struct Spawned {
     input: Option<Sender<Vec<u8>>>,
+    answers: Option<Answers>,
     _hold: Hold,
+}
+
+struct Answers {
+    later: Sender<Vec<u8>>,
+    now: Sender<Vec<u8>>,
 }
 
 thread_local! {
@@ -89,6 +95,7 @@ struct Options {
     cwd: Option<String>,
     prefix: String,
     stdin: bool,
+    calls: bool,
     env: Vec<(String, String)>,
 }
 
@@ -99,6 +106,7 @@ impl Options {
             cwd: fields.string("cwd"),
             prefix: fields.string("prefix").unwrap_or_default(),
             stdin: fields.is_true("stdin"),
+            calls: fields.is_true("calls"),
             env: fields.string_pairs("env"),
         })
     }
@@ -108,7 +116,7 @@ fn failed(program: &str, e: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::Error, format!("spawn {program}: {e}"))
 }
 
-fn feed(mut input: std::process::ChildStdin) -> Sender<Vec<u8>> {
+fn feed(mut input: impl Write + Send + 'static) -> Sender<Vec<u8>> {
     let (feed, fed) = channel::<Vec<u8>>();
     _ = std::thread::Builder::new().name("acde-child-in".into()).spawn(move || {
         for bytes in fed {
@@ -132,8 +140,59 @@ fn exit_signal(status: Option<std::process::ExitStatus>) -> Option<i32> {
     })
 }
 
-fn start(program: &str, rest: &[String], options: Options, on_exit: Callback, on_stdout: Option<Callback>, hold: Hold) -> Result<u32, Error> {
-    let Options { cwd, prefix, stdin, env } = options;
+#[cfg(unix)]
+struct CallLink {
+    later: std::os::unix::net::UnixStream,
+    calls: std::os::unix::net::UnixStream,
+    now: std::os::unix::net::UnixStream,
+    theirs: [std::os::unix::net::UnixStream; 3],
+}
+
+#[cfg(unix)]
+impl CallLink {
+    const FIRST: i32 = 3;
+
+    fn new() -> std::io::Result<Self> {
+        use std::os::unix::net::UnixStream;
+        let (later, later_theirs) = UnixStream::pair()?;
+        let (calls, calls_theirs) = UnixStream::pair()?;
+        let (now, now_theirs) = UnixStream::pair()?;
+        later.shutdown(std::net::Shutdown::Read)?;
+        calls.shutdown(std::net::Shutdown::Write)?;
+        now.shutdown(std::net::Shutdown::Read)?;
+        Ok(CallLink { later, calls, now, theirs: [later_theirs, calls_theirs, now_theirs] })
+    }
+
+    fn give(&self, command: &mut Command) {
+        use std::os::fd::AsRawFd;
+        let theirs = self.theirs.each_ref().map(|end| end.as_raw_fd());
+        unsafe { command.pre_exec(move || Self::placed(theirs)) };
+    }
+
+    fn placed(theirs: [std::os::fd::RawFd; 3]) -> std::io::Result<()> {
+        use std::os::fd::{BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
+        let mut high = [0; 3];
+        for (at, fd) in theirs.into_iter().enumerate() {
+            high[at] = rustix::io::fcntl_dupfd_cloexec(unsafe { BorrowedFd::borrow_raw(fd) }, 10)?.into_raw_fd();
+        }
+        for (at, fd) in high.into_iter().enumerate() {
+            let mut target = std::mem::ManuallyDrop::new(unsafe { OwnedFd::from_raw_fd(Self::FIRST + at as i32) });
+            rustix::io::dup2(unsafe { BorrowedFd::borrow_raw(fd) }, &mut target)?;
+        }
+        Ok(())
+    }
+}
+
+fn start(
+    program: &str,
+    rest: &[String],
+    options: Options,
+    on_exit: Callback,
+    on_stdout: Option<Callback>,
+    on_call: Option<Callback>,
+    hold: Hold,
+) -> Result<u32, Error> {
+    let Options { cwd, prefix, stdin, calls, env } = options;
     let (reader, writer) = std::io::pipe().map_err(|e| failed(program, e))?;
     let mut command = Command::new(program);
     command.args(rest).env_clear().envs(env).stdin(if stdin { Stdio::piped() } else { Stdio::null() });
@@ -147,9 +206,31 @@ fn start(program: &str, rest: &[String], options: Options, on_exit: Callback, on
         command.current_dir(cwd);
     }
     detach(&mut command);
+    #[cfg(unix)]
+    let link = match (calls, &on_call) {
+        (true, Some(_)) => Some(CallLink::new().map_err(|e| failed(program, e))?),
+        _ => None,
+    };
+    #[cfg(unix)]
+    if let Some(link) = &link {
+        link.give(&mut command);
+    }
+    #[cfg(not(unix))]
+    let _ = (calls, &on_call);
     let mut child = fork(command).map_err(|e| failed(program, e))?;
     let pid = child.id();
     adopt(&child);
+    #[cfg(unix)]
+    let answers = link.and_then(|CallLink { later, calls, now, theirs }| {
+        drop(theirs);
+        let on_call = on_call?;
+        _ = each_line(calls, move |line| {
+            on_call.call_with(move || CHILDREN.with(|c| c.borrow().contains_key(&pid)).then(|| vec![line.into()]), || {});
+        });
+        Some(Answers { later: feed(later), now: feed(now) })
+    });
+    #[cfg(not(unix))]
+    let answers = None;
     _ = each_line(reader, move |line| log::info!("{prefix}{line}"));
     let input = child.stdin.take().map(feed);
     let read = lines.zip(on_stdout).map(|(lines, on_stdout)| {
@@ -170,7 +251,7 @@ fn start(program: &str, rest: &[String], options: Options, on_exit: Callback, on
         on_exit.call_with(move || CHILDREN.with(|c| c.borrow_mut().remove(&pid)).map(|_| vec![code.into(), signal.into()]), || {});
     });
     waiter.map_err(|e| failed(program, e))?;
-    CHILDREN.with(|c| c.borrow_mut().insert(pid, Spawned { input, _hold: hold }));
+    CHILDREN.with(|c| c.borrow_mut().insert(pid, Spawned { input, answers, _hold: hold }));
     Ok(pid)
 }
 
@@ -200,8 +281,22 @@ crate::host::binding::natives! { pub(crate) CHILD:
             return Err(Error::new(ErrorKind::Type, "spawn: onExit is not a function"));
         };
         let on_stdout = args.callback(3);
+        let on_call = args.callback(4);
         let hold = args.hold();
-        start(program, rest, options, on_exit, on_stdout, hold).map(Value::from)
+        start(program, rest, options, on_exit, on_stdout, on_call, hold).map(Value::from)
+    }
+    "answer" => fn answer(args) {
+        let pid = to_uint32(args.f64(0));
+        let text = args.string(1);
+        let now = args.bool(2);
+        Ok(CHILDREN
+            .with(|c| {
+                c.borrow().get(&pid).and_then(|c| c.answers.as_ref()).is_some_and(|answers| {
+                    let to = if now { &answers.now } else { &answers.later };
+                    to.send(text.into_bytes()).is_ok()
+                })
+            })
+            .into())
     }
     "write" => fn write(args) {
         let pid = to_uint32(args.f64(0));

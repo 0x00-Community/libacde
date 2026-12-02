@@ -17,6 +17,7 @@ export class Host {
   static label = ''
   static readonly NOTICES = new Map<string, readonly string[]>([
     ['appschanged', ['apps:changed']],
+    ['apprunning', ['apps:running']],
     ['iconschanged', ['icons:changed']],
     ['soundschanged', ['sounds:changed']],
     ['download', ['desktop:download']],

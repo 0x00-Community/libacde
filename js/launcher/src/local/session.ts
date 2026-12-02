@@ -15,6 +15,8 @@ import { LocalServices } from './services'
 import { LocalGrants, declares } from './grants'
 import { sys } from '../../../page/src/sys/natives'
 import { DesktopBackend, type DesktopBackendOptions } from './backend'
+import { SharedBackend, type BackendHost } from '../backend/backend'
+import { BackendCallsHost, hostChoose, hostMessageBox } from '../backend/calls'
 import { SessionAppearance, checkLockLook, checkThemes, type AppearanceStore } from './appearance'
 import type { AppearancePortal } from '../app/appearance'
 import { LocalWallpapers, type WallpaperAsk, type WallpaperPage } from './wallpapers'
@@ -47,6 +49,7 @@ export interface Seat {
   readonly grant: (() => GrantOptions) | null
   readonly windows: SessionWindows
   readonly appearance?: AppearancePortal
+  readonly backend?: BackendHost
   fresh(): Fresh | null
 }
 
@@ -137,6 +140,8 @@ export class LocalSession implements PeerSide {
   readonly #places = new Map<number, readonly [number, number, number, number]>()
   readonly #devtools: SessionDevTools
   readonly #lentFolders = new Map<number, Map<string, string>>()
+  readonly #backendHosts = new Map<string, BackendHost>()
+  readonly #runningApps = new Set<string>()
   readonly #hostOpens: string[] = []
   #desktopShown = false
   #nextRef = 1
@@ -299,6 +304,7 @@ export class LocalSession implements PeerSide {
     this.#ending = true
     this.#wallpapers.closeAll()
     await Promise.allSettled(this.#apps().map((r) => r.launcher.close(true)))
+    await SharedBackend.stopAll()
     for (const { link } of this.#services.running.values()) link.close()
     this.#desktop?.link.close()
     await this.#backend.stop()
@@ -942,6 +948,7 @@ export class LocalSession implements PeerSide {
     }
     const seat: Seat = {
       shell: view.shell, devtools: this.#devtools.for(peer.id), grant, windows: this.windows, appearance: this.#appearance.portalFor(peer.id),
+      backend: this.#backendHost(id),
       fresh: () => {
         const now = this.host.rescan().app(id)
         if (!now) return null
@@ -973,6 +980,34 @@ export class LocalSession implements PeerSide {
       },
     )
     return { kind: 'acde', id, app: id, window: record.window, pid: process.pid, instance }
+  }
+
+  #backendHost(id: string): BackendHost {
+    const known = this.#backendHosts.get(id)
+    if (known) return known
+    const peer = this.#peer('app', id, null, 0)
+    const host = new BackendCallsHost({
+      app: () => this.#registry.app(id)?.app,
+      choose: hostChoose,
+      messageBox: hostMessageBox,
+      open: ({ request, options }) => this.call(peer, 'apps', 'open', [id, request, { ...options, newWindow: true }]),
+      started: () => this.#appRunning(id, true),
+      ended: () => this.#appEnded(id),
+    })
+    this.#backendHosts.set(id, host)
+    return host
+  }
+
+  #appRunning(id: string, running: boolean): void {
+    if (running === this.#runningApps.has(id)) return
+    if (running) this.#runningApps.add(id)
+    else this.#runningApps.delete(id)
+    if (!this.#ending) this.#toDesktop({ type: 'apprunning', app: id, running })
+  }
+
+  #appEnded(id: string): void {
+    this.#appRunning(id, false)
+    for (const record of this.#apps().filter((r) => r.app!.app.id === id)) void record.launcher.close(true)
   }
 
   #gone(record: Running): void {
