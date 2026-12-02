@@ -38,29 +38,40 @@ const BUILTINS: &[&str] = &[
 
 impl FileLoader {
     fn package(name: &str, subpath: &str, from: &Path) -> Result<PathBuf, String> {
-        let mut dir = Some(from);
-        while let Some(d) = dir {
-            let root = d.join("node_modules").join(name);
-            let manifest = root.join("package.json");
-            if manifest.is_file() {
-                let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-                let json: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", manifest.display()))?;
-                if let Some(exports) = json.get("exports") {
-                    let key = if subpath.is_empty() { ".".to_owned() } else { format!("./{subpath}") };
-                    if let Some(target) = Self::exports(exports, &key) {
-                        return Ok(root.join(target.trim_start_matches("./")));
-                    }
-                    return Err(format!("libacde: {name} does not export {key}"));
-                }
-                if subpath.is_empty() {
-                    let main = json.get("module").or_else(|| json.get("main")).and_then(Value::as_str).unwrap_or("index.js");
-                    return Self::file(&root.join(main));
-                }
-                return Self::file(&root.join(subpath));
+        if let Some(root) = super::package_graph::package(name, from)? {
+            let path = Self::package_entry(&root, name, subpath)?;
+            let path = std::fs::canonicalize(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let boundary = std::fs::canonicalize(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+            if !path.starts_with(boundary) {
+                return Err(format!("libacde: {name}/{subpath} resolves outside its package"));
             }
-            dir = d.parent();
+            return Ok(path);
+        }
+        for dir in from.ancestors() {
+            let root = dir.join("node_modules").join(name);
+            if root.join("package.json").is_file() {
+                return Self::package_entry(&root, name, subpath);
+            }
         }
         Err(format!("libacde: cannot find package {name} from {}", from.display()))
+    }
+
+    fn package_entry(root: &Path, name: &str, subpath: &str) -> Result<PathBuf, String> {
+        let manifest = &root.join("package.json");
+        let text = std::fs::read_to_string(manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+        let json: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", manifest.display()))?;
+        if let Some(exports) = json.get("exports") {
+            let key = if subpath.is_empty() { ".".to_owned() } else { format!("./{subpath}") };
+            if let Some(target) = Self::exports(exports, &key) {
+                return Ok(root.join(target.trim_start_matches("./")));
+            }
+            return Err(format!("libacde: {name} does not export {key}"));
+        }
+        if subpath.is_empty() {
+            let main = json.get("module").or_else(|| json.get("main")).and_then(Value::as_str).unwrap_or("index.js");
+            return Self::file(&root.join(main));
+        }
+        Self::file(&root.join(subpath))
     }
 
     fn exports(exports: &Value, key: &str) -> Option<String> {

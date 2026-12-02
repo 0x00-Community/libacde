@@ -26,6 +26,7 @@ mod languages;
 mod modules;
 mod napi;
 mod offload;
+mod package_graph;
 mod picker;
 mod platform;
 mod profile;

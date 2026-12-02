@@ -402,3 +402,6 @@ iframe 里的键不经这条路 (焦点在 iframe 里时菜单快捷键不起作
 
 **重载时交还快捷键**: 页面经 `windows.shortcut` 登记的会话级和桌面级快捷键都登记在启动器这个进程的 Shell 上, 页面重载 (`window.reload`、开发重载) 时进程和连接都不变,
 旧的登记会留着, 新页面再登记同一组合就被 acompositor 以 "another holds it" 拒掉. 启动器记下本页登记过的快捷键, 重起页面前逐个 `unshortcut` 交还.
+
+`acdev run` 的文件模块加载器识别项目的 `.acde-pm/current`。它指向一次完整安装的依赖图。项目入口按根依赖别名加载包，包内的裸导入按该包的 locator 查依赖；同名的不同版本以及 peer 上下文可以共存。已从旧图载入的文件继续按旧图解析。每个包的子路径再按 package.json 的 exports 或入口解析。
+没有当前图时，加载器也能读 v1 工具锁装在 `.acde/packages/` 里的包（包括 `@esbuild/<平台>`）；安装完成的包带有 `.acdev-integrity`。已有 v2 图的项目按图中声明的依赖解析。
