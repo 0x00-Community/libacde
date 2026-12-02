@@ -378,7 +378,7 @@ async function boot(natives: WebNatives): Promise<void> {
   StartupTimeline.mark('page load started')
   const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null
   const asset = htmlEntry && !files ? host.readAsset(`${PageSource.ORIGIN}${init.app!.entry}`) : null
-  const schemeDocument = htmlEntry && !!init.app?.backend && !!init.url && appSchemes.url(init.url)
+  const schemeDocument = htmlEntry && !!init.app?.backend && !!init.url && appSchemes.documentUrl(init.url)
   const served = htmlEntry && (PageSource.isServer(init.app!.entry) || schemeDocument)
   const fromBackend = !served && htmlEntry && !!init.app?.backend && PageSource.fromBackend(init.url, isAsset)
   // asking the backend must not read the page's own URL as the entry; it does again if the backend gives no page

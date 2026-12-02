@@ -554,10 +554,11 @@ export interface AcdeWindow {
   alias(from: string, to: string): void
   /** Makes `name` (a URL scheme without the colon, not one of the web's or the runtime's) a scheme of the app's own: every load of
    * its URLs in this window (documents, modules, fetch, XHR, stylesheets, images, fonts, workers) goes to the app's backend, which
-   * gets the path with the `Host` of the URL and the runtime's `acde-scheme: <name>` header. A document can live at such a URL
-   * (`load('app://host/index.html')`): `location`, `document.URL` and relative URLs follow it. A `standard` scheme's URLs have an
-   * origin of their own (`<name>://<host>[:<port>]`), isolated from the app's `http://acde.local` and from each other by the same-origin
-   * policy and CORS, like Electron's `registerSchemesAsPrivileged` standard schemes; others have an opaque origin. It holds for the
+   * gets the path with the `Host` of the URL and the runtime's `acde-scheme: <name>` header. A `standard` scheme's URLs have an
+   * origin of their own, and a document can live at one with a host (`load('app://host/index.html')`): `location`, `document.URL`
+   * and relative URLs follow it. The origin is `<name>://<host>[:<port>]`, isolated from the app's `http://acde.local` and from each
+   * other by the same-origin policy and CORS, like Electron's `registerSchemesAsPrivileged` standard schemes; other schemes' URLs have
+   * an opaque origin and no document lives at them. It holds for the
    * window's later documents too. */
   serveScheme(name: string, options?: { standard?: boolean }): void
   /** Loads `url` (relative to the page) in this window the way the user agent does, like a browser's address bar or Electron's

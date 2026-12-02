@@ -32,7 +32,7 @@
   的 `path` 是整个地址). 原生层 (`src/host/backend.rs` `scheme_request` → `schemes::backend_request`) 把它拆成路径 + `Host: <地址的主机>`, 加上
   `acde-scheme: <名字>`; 页面自己写的 `acde-scheme` 一律去掉 (同 `acde-window`), 没登记的 scheme 的地址拒绝, 所以后端可以信这个头. 标准的 scheme
   (`standard: true`, 同 Electron 的 `registerSchemesAsPrivileged` standard) 的地址有自己的源 `<scheme>://<主机>[:端口]` (`url_fields` 的 `origin`,
-  也算 `blob:<这个源>/…`), 别的是不透明源. 文档可以就在这样的地址上: `acde:window` `load('app://obsidian.md/index.html')` (或页面自己导航过去,
+  也算 `blob:<这个源>/…`), 别的是不透明源. 文档可以就在标准 scheme 带主机的地址上 (`appSchemes.documentUrl`; 不是标准的、没有主机的 (`app:///x`) 没有源, 页面不跟过去, 打一行 warn): `acde:window` `load('app://obsidian.md/index.html')` (或页面自己导航过去,
   `WebAppPage.#navigate` 和启动器 `#reload` 只认 `http://acde.local/` 和这个窗口登记过的 scheme 的地址), 新文档从后端取 (`PageSource.served`, 后端答什么
   就显示什么, 不回退到 entry), `location`、`document.URL`、`origin`、相对地址和 `/` 开头的地址都按它. 登记随窗口: 页面经 `window.serveScheme` 告诉启动器,
   之后的文档 `init.schemes` 带着它在解析地址之前登记; Worker 随 `WorkerEnv.schemes`.

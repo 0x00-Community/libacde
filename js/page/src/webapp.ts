@@ -84,11 +84,12 @@ export class WebAppPage {
   }
 
   #navigate(url: string, target: string, session: SessionHandoff | null): void {
-    if (url.startsWith(`${PageSource.ORIGIN}/`) || appSchemes.url(url)) {
+    if (url.startsWith(`${PageSource.ORIGIN}/`) || appSchemes.documentUrl(url)) {
       if (this.#leave()) this.#afterTask('reload', url, session)
       return
     }
     if (/^https?:\/\//i.test(url)) return this.#call('openUrl', url)
+    if (appSchemes.url(url)) return Log.write(Level.Warn, 'acde_host', `[${this.#name}] does not follow ${url}: a document lives only at a URL of a standard scheme of the app's with a host`)
     Log.write(Level.Info, 'acde_host', `[${this.#name}] does not follow ${url} (${target})`)
   }
 

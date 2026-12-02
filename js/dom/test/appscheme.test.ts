@@ -82,3 +82,9 @@ test('a no-cors request redirected onto another origin\'s packaged file is opaqu
   await web.wait(20)
   assert.deepEqual(web.json('out'), { noCors: ['opaque', 0, '', 0, 0], cors: 'TypeError' })
 })
+
+test('a page does not navigate to a URL of a scheme that is not standard, or without a host: such a document would have no origin', async () => {
+  using web = await page('<!doctype html><html><body></body></html>', { schemes: [['app', true], ['plain', false]] })
+  const docs = web.json(`[__acdeDom.appSchemes.documentUrl('app://obsidian.md/x'), __acdeDom.appSchemes.documentUrl('app:///index.html'), __acdeDom.appSchemes.documentUrl('plain://h/x'), __acdeDom.appSchemes.documentUrl('http://acde.local/')]`)
+  assert.deepEqual(docs, [true, false, false, false])
+})

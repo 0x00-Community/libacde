@@ -11,7 +11,8 @@ export class ServedSchemes {
 
   static pageUrl(served: Served, url: string): boolean {
     if (url.startsWith(`${PageSource.ORIGIN}/`)) return true
-    const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]?.toLowerCase()
-    return !!scheme && served.some(([n]) => n === scheme)
+    const found = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]+)/i.exec(url)
+    const scheme = found?.[1]?.toLowerCase()
+    return !!scheme && served.some(([n, standard]) => n === scheme && standard)
   }
 }

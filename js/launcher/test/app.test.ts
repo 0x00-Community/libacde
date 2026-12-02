@@ -107,6 +107,8 @@ test('a window keeps the schemes its pages serve; it loads documents of them and
   assert.equal(ServedSchemes.pageUrl(served, 'app://obsidian.md/index.html'), true)
   assert.equal(ServedSchemes.pageUrl(served, 'http://acde.local/x'), true)
   assert.equal(ServedSchemes.pageUrl(served, 'vscode-file://vscode-app/x'), false)
+  assert.equal(ServedSchemes.pageUrl(served, 'app:///index.html'), false, 'no host: no origin to live at')
+  assert.equal(ServedSchemes.pageUrl(ServedSchemes.added([], 'plain', false)!, 'plain://x/index.html'), false, 'not standard: an opaque origin')
   assert.equal(ServedSchemes.pageUrl(served, 'https://example.com/'), false)
   const entry = { url: 'app://obsidian.md/', key: 'k', id: 'i', doc: '', classic: null, state: null }
   assert.equal(SessionHistory.kept({ entries: [entry], index: 1, type: 'push', from: null }), null, 'an index past the list')

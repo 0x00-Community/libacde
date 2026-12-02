@@ -33,6 +33,16 @@ export const appSchemes = {
     const at = origin.indexOf('://')
     return at > 0 && appSchemes.standard(origin.slice(0, at))
   },
+  /** whether a document can live at `href`: a URL of a standard app scheme with a host, which has an origin of its own */
+  documentUrl(href: string): boolean {
+    let parsed: { protocol: string; host: string; origin: string } | null
+    try {
+      parsed = host.parseUrl(href, null)
+    } catch {
+      return false
+    }
+    return !!parsed && parsed.host !== '' && appSchemes.standard(parsed.protocol) && parsed.origin !== 'null'
+  },
   url(href: string): boolean {
     const at = href.indexOf(':')
     return at > 0 && appSchemes.has(href.slice(0, at))
