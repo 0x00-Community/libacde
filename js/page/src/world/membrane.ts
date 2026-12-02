@@ -37,6 +37,17 @@ interface Intrinsics {
   readonly Set: SetConstructor
   readonly ArrayBuffer: ArrayBufferConstructor
   readonly typed: Map<string, new (buffer: ArrayBuffer) => ArrayBufferView>
+  readonly ports: MainPorts | null
+}
+
+interface MainPorts {
+  readonly Channel: new () => object
+  readonly proto: object
+  readonly clone: AnyFunction
+  readonly post: AnyFunction
+  readonly close: AnyFunction
+  readonly onmessage: (this: object, value: unknown) => void
+  readonly onclose: (this: object, value: unknown) => void
 }
 
 const { apply, construct, defineProperty, get, getOwnPropertyDescriptor, getPrototypeOf, has, ownKeys, set } = Reflect
@@ -58,6 +69,7 @@ export class Membrane {
   readonly #bridged = new WeakMap<AnyFunction, AnyFunction>()
   readonly #bridgedBack = new WeakMap<AnyFunction, AnyFunction>()
   readonly #expandos = new WeakMap<object, Map<PropertyKey, unknown>>()
+  readonly #relays = new WeakMap<object, object>()
   readonly #main_: Intrinsics
 
   constructor(main: MainSide, mode: WorldMode) {
@@ -81,8 +93,72 @@ export class Membrane {
       dateProto: proto('Date'), Date: own('Date'), regexpProto: proto('RegExp'), RegExp: own('RegExp'),
       mapProto: proto('Map'), Map: own('Map'), setProto: proto('Set'), Set: own('Set'), ArrayBuffer: own('ArrayBuffer'),
       typed: new Map(TYPED.map((name) => [name, own(name)])),
+      ports: Membrane.#mainPorts(own('MessageChannel'), own('MessagePort'), own('structuredClone')),
     }
     this.window = this.#proxy(this.global)
+  }
+
+  static #mainPorts(Channel: unknown, Port: unknown, clone: unknown): MainPorts | null {
+    if (typeof Channel !== 'function' || typeof Port !== 'function' || typeof clone !== 'function') return null
+    const proto = (Port as { prototype: object }).prototype
+    const find = (key: string): PropertyDescriptor | undefined => {
+      for (let at: object | null = proto; at; at = getPrototypeOf(at)) {
+        const found = getOwnPropertyDescriptor(at, key)
+        if (found) return found
+      }
+      return undefined
+    }
+    const post = find('postMessage')?.value, close = find('close')?.value, onmessage = find('onmessage')?.set, onclose = find('onclose')?.set
+    if (typeof post !== 'function' || typeof close !== 'function' || !onmessage || !onclose) return null
+    return { Channel: Channel as new () => object, proto, clone: clone as AnyFunction, post, close, onmessage, onclose }
+  }
+
+  #receiver(value: unknown): unknown {
+    const ports = this.#main_.ports
+    if (ports && value !== null && typeof value === 'object' && this.#inherits(value, ports.proto)) return this.#proxy(value)
+    return this.fromMain(value)
+  }
+
+  #portToMain(port: MessagePort, ports: MainPorts): object {
+    const known = this.#relays.get(port)
+    if (known) return known
+    const channel = construct(ports.Channel, [])
+    const near = get(channel, 'port1') as object
+    const far = get(channel, 'port2') as object
+    const [own] = globalThis.structuredClone([port], { transfer: [port] })
+    this.#relays.set(port, far)
+    this.#join(own!, near, ports)
+    return far
+  }
+
+  #portFromMain(port: object, ports: MainPorts): MessagePort {
+    const known = this.#relays.get(port)
+    if (known) return known as MessagePort
+    const list = this.toMain([]) as unknown[]
+    defineProperty(list, 0, { value: port, writable: true, enumerable: true, configurable: true })
+    const options = new this.#main_.Object()
+    defineProperty(options, 'transfer', { value: list, writable: true, enumerable: true, configurable: true })
+    const own = get(apply(ports.clone, undefined, [list, options]) as object, 0) as object
+    const channel = new globalThis.MessageChannel()
+    this.#relays.set(port, channel.port2)
+    this.#join(channel.port1, own, ports)
+    return channel.port2
+  }
+
+  #join(world: MessagePort, main: object, ports: MainPorts): void {
+    world.onmessage = (event) => {
+      try {
+        apply(ports.post, main, [this.toMain(event.data), this.toMain([...event.ports])])
+      } catch {
+        console.warn('a MessagePort message could not cross from the isolated world to the page; it was dropped')
+      }
+    }
+    world.addEventListener('close', () => apply(ports.close, main, []))
+    apply(ports.onmessage, main, [this.#bridge((event: unknown) => {
+      const { data, ports: moved } = event as { data: unknown; ports: readonly MessagePort[] }
+      world.postMessage(data, [...moved])
+    })])
+    apply(ports.onclose, main, [this.#bridge(() => world.close())])
   }
 
   #capture(start: object | null): void {
@@ -131,6 +207,7 @@ export class Membrane {
 
   #copyIn(object: object, seen: Map<object, unknown>): unknown {
     const intrinsics = this.#main_
+    if (intrinsics.ports && this.#inherits(object, intrinsics.ports.proto)) return this.#portFromMain(object, intrinsics.ports)
     if (isView(object)) {
       const view = object as ArrayBufferView
       const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice()
@@ -204,6 +281,7 @@ export class Membrane {
     if (seen.has(object)) return seen.get(object)
     if (typeof object === 'function') return this.#bridge(object as AnyFunction)
     const intrinsics = this.#main_
+    if (intrinsics.ports && typeof globalThis.MessagePort === 'function' && object instanceof globalThis.MessagePort) return this.#portToMain(object, intrinsics.ports)
     if (object instanceof Promise) {
       return new intrinsics.Promise((resolve, reject) => {
         object.then(
@@ -291,7 +369,7 @@ export class Membrane {
     const membrane = this
     const made = this.#main.bridge(function (this: unknown, ...args: unknown[]) {
       try {
-        return membrane.toMain(apply(fn, membrane.fromMain(this), args.map((arg) => membrane.fromMain(arg))))
+        return membrane.toMain(apply(fn, membrane.#receiver(this), args.map((arg) => membrane.fromMain(arg))))
       } catch (error) {
         throw membrane.thrownToMain(error)
       }

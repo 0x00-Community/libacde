@@ -552,6 +552,12 @@
 - **MessageChannel / MessagePort** (acde-dom `core/message.ts`): 同一个页面里两端互发, `postMessage` 当场结构化克隆; 没有 `start()` 也没设
   `onmessage` 之前消息在收端排队, `start()` 后按顺序派发. 关闭 (全局行为变化, 照 HTML 规范和 Chrome 123 起的做法): 一端
   `close()` 后, 另一端在下一个任务里收到一次 `close` 事件 (`onclose` 也有), 之后两端互发都静默丢弃; 关的那一端自己不收 `close`, 再关一次什么也不做.
+  转移: 端口在 `postMessage` (端口的和 `window` 的) 或 `structuredClone` 的转移列表里时, 收方得到一个新的 `MessagePort` (`MessageEvent.ports` 按转移列表的顺序,
+  数据里引用到它的地方也是这个新对象), 它接替原来那个的另一端和还没派发的排队消息; 原来那个作废 (`postMessage` / `start` / `close` 什么也不做, 再转移抛
+  `DataCloneError`). 照 HTML 的 StructuredSerializeWithTransfer 的次序: 转移列表的类型和重复先查, 再序列化 (数据里的 getter 先跑、先抛), 最后才查已作废的
+  转移对象 (ArrayBuffer、MessagePort、ImageBitmap 等; 序列化途中被别处转走的也算); 交给 Worker 的那条路是一次原生调用, 仍在序列化之前查.
+  不在转移列表里却出现在数据里、或者转移自己, 抛 `DataCloneError`; 把收方那一端转出去的消息丢掉 (同规范). 实现: `MessagePort` 是
+  `serializable` + `transferable` 的平台对象 (`core/clone.ts`), 写出时登记一个号, 复原时建新端口, 克隆完成后 `handOver` 把对端接过去. 交给 Worker 还不行.
 - **启动时交给页面的端口** (运行时一侧见 `docs/agents/runtime/layout.md` 同名一条): 管家要给页面一条通往别处的连接时 (如 Dopame 的
   插件窗口), 页面在 `load` 事件之后的下一个任务里收到一次标准的 `message` 事件 (发在 `window` 上, `data` 由管家给, `ports[0]` 是一个
   `MessagePort`, `source` 为 null). 页面的约定:
