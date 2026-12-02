@@ -1,6 +1,8 @@
 use super::*;
 use std::{path::PathBuf, process::Command};
 
+use crate::runtime::failure::Errno;
+
 struct Scratch {
     path: PathBuf,
     root: FinderRoot,
