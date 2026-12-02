@@ -563,10 +563,10 @@ export class Inspect {
     const rpc = this.#host.web(window.id)
     if (!rpc) return { ok: false, text: this.#absent(window) }
     if (!Array.isArray(events) || !events.length) return { ok: false, text: 'input needs a list of events' }
-    const [ox, oy] = (await rpc.call('inspect', 'offset', [])) as [number, number]
+    const [ox, oy, zoom = 1] = (await rpc.call('inspect', 'offset', [])) as [number, number, number?]
     const at = (e: { x: number; y: number }) => {
       if (!Number.isFinite(e.x) || !Number.isFinite(e.y)) throw new Error('input: x and y are page coordinates (numbers)')
-      return { x: window.rect[0] + ox + e.x, y: window.rect[1] + oy + e.y }
+      return { x: window.rect[0] + ox + e.x * zoom, y: window.rect[1] + oy + e.y * zoom }
     }
     this.#focus(window)
     await this.#play(events, rpc, at)
@@ -586,6 +586,7 @@ export class Inspect {
         continue
       }
       await flush()
+      if (this.#host.shell.commit?.(String(event.text ?? ''))) continue
       if (!rpc) throw new Error('input: text needs a page')
       await rpc.call('inspect', 'text', [String(event.text ?? '')])
     }

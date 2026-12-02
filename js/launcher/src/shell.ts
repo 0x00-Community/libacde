@@ -46,6 +46,7 @@ export interface LauncherShell extends DevShell, Omit<InspectShell, 'focus' | 's
   windows(): ReturnType<InspectShell['windows']>
   inject?(event: Parameters<InspectShell['inject']>[0]): void
   injectSequence?(events: Parameters<InspectShell['play']>[0]): Promise<unknown>
+  commitText?(text: string): void
   screenshot(path: string): Promise<{ width: number; height: number }>
   animate?(window: number, options: object): void
   shortcut?(combo: string, scope: string, owner: number): void

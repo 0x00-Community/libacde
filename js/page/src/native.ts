@@ -116,6 +116,7 @@ export interface NativeSurface {
   setSizeLimits?(minWidth: number, minHeight: number, maxWidth: number, maxHeight: number): void
   center?(): void
   setVisible?(visible: boolean): void
+  setFrame?(...args: import('./windowframe.ts').FrameArgs): readonly [number, number]
   requestGrab(kind: 'pointer' | 'keyboard'): void
   readonly pointerLock?: boolean
   lockPointer?(on: boolean): void

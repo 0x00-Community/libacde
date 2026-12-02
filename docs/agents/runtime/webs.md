@@ -21,6 +21,11 @@
   (见 `docs/agents/runtime/desktop.md`), 启动器从原生 `titlebarHeight()` 取, 没有时用 `frame.ts` 的缺省 `Frame.HEIGHT` (32), 经 `WebInit.titlebar` 和
   `claimSurface(token, {frame})` 交给 surface; 画法在 render 的 `Decoration`. 全屏时窗框照旧在. `acde:inspect` 看不到窗框
   (页面坐标加 `contentOffset`).
+  - **换窗框**: `acde.window.setFrame(frame, controls?)` (`js/page/src/windowframe.ts` `WindowFrames`) 查参数、调 surface 的 `setFrame` (回新的 `contentOffset`,
+    inspect 和渲染报告按它换算坐标), 再把选择 (`FrameChoice`) 经 `window.setFrame` 报给启动器; 启动器记在窗口上, 页面重起 (导航、重载) 时放进 `WebInit.frame`,
+    新文档的 `claimSurface` 直接按它认领 (浮层的按钮样式随后补一次 `setFrame`), 不会先闪一下清单的窗框.
+    显隐同理: 本地会话里页面重起时宿主窗口的表项随旧 surface 去掉, 启动器在结束旧页面前记下窗口现在藏没藏 (`#keepShown`), 重新 grant 和
+    `WebInit.hidden` 都用它, 不再按打开时的 `hidden: true` (清单 `window.hidden` 的应用, 如 Electron) 把重载后的窗口藏起来.
   - **CSS 环境变量**: 浮层窗口 (`frame: 'overlay'`) 收到 `titlebararea` 时, js/dom 的 `WindowControlsOverlay.set` 先经 DomNative `setEnvironment`
     把 `env(titlebar-area-x / -y / -width / -height)` 设成那块区域 (页面 CSS 像素, 带 `px`), 再发 `geometrychange`, 事件处理里读到的样式已是新值;
     按钮收起 (四项都没有) 时收回这四个名字, `env()` 用页面写的后备值 (没写后备时整条声明无效), 和浏览器一样. 一路是 render `Dom::set_environment` → blitz
@@ -120,7 +125,8 @@
     状态由运行时决定, 页面没请求的变化 (桌面最小化、窗框按钮、给最小化的窗口焦点) 也发 `state`, 页面必须照事件更新自己, 不能只记自己请求过什么.
     `acde.window.output` 是窗口所在输出的 `{width, height, scale, workArea}` (逻辑像素), 变了发 `on('output')`; 合成的桌面里所有窗口一样
     (Broker 的 `screen` 消息带上 `scale`, `WebInit.workArea` 没给时是整个输出). 窗口位置只是相对当前输出的提示, 应用接口里没有绝对屏幕坐标.
-    `acde.window.hostControls` 为真时宿主 (平台) 提供窗口控件, 页面应藏起自己的最小化 / 最大化 / 关闭按钮.
+    `acde.window.hostControls` 为真时宿主 (平台) 提供窗口控件, 页面应藏起自己的最小化 / 最大化 / 关闭按钮. 换窗框能让它变 (宿主窗口去掉系统标题栏而又没有浮层按钮时为假):
+    宿主发 `hostcontrols` 事件 (`code` 1 / 0), acde-host `host.ts` 交给 `WindowSelf.hostControlsChanged`, 变了才发 `on('hostcontrols')`.
     `requestActivate` 可能被拒或变成提醒用户 (attention), `requestGrab` 可能以 `denied` 拒绝, `animate` 可能立刻做完 (照样发 `windowanimated`).
     桌面 / 系统应用经 `acde.windows.requestState(id, state)` 改任何窗口 (不认识的状态 400, 会话里 501), 收 `on('state')`; `list()` 的每一行都带 `state`
     (SDK `NativeWindow.state` 必有; web 侧 `remote.ts` 的 `WindowList.deliver` 按 `window` 快照 (和 `windowclose`、`windowcrash`) 维护行, 先发 `window`, 再按快照的 `first` / `changed` 推出已过时的 `open` / `title` / `state` / `activate` / `parent` / `desk` / `geometry` 照发,

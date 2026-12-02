@@ -13,6 +13,7 @@ import { nativeModules, type ModuleNatives } from './modules/index'
 import { FsModule } from './fsmodule'
 import { Host } from './host'
 import { claimSurface, type DialogNatives, type SurfaceNatives } from './native'
+import { WindowFrames } from './windowframe'
 import { DevHot } from './dev/hot'
 import { DevToolsPage } from './devtools'
 import { CssDomain } from './devtools/css'
@@ -45,6 +46,7 @@ import { settle, worldFailure } from './world/settle'
 import { WebAppPage, WindowTitle } from './webapp'
 import { LaunchPort } from './launchport'
 import { SourceMaps } from './dev/log'
+import { PageZoom, zoomedSurface } from './zoom'
 
 export interface WebNatives extends Natives, ModuleNatives {
   readonly host: HostNative & {
@@ -99,8 +101,14 @@ async function boot(natives: WebNatives): Promise<void> {
   if (init.reducedMotion) dom.setReducedMotion?.(true)
   const files = natives.sys !== undefined
   const framed = init.kind === 'window'
-  const frame = { frame: framed ? Frame.height(init.app, init.titlebar) : 0, overlay: framed && Frame.overlay(init.app) }
-  const surface = claimSurface(natives.surface, init.token, frame, host, natives.beforeWait)
+  const titlebar = init.titlebar ?? Frame.HEIGHT
+  const choice = init.frame ?? WindowFrames.of(init.app ? init.app.frame : false)
+  const claimed = WindowFrames.args(choice, titlebar)
+  const frame = { frame: framed && claimed[0] !== 0 ? claimed[1] : 0, overlay: framed && claimed[0] === 2 }
+  const zoom = new PageZoom()
+  const surface = zoomedSurface(claimSurface(natives.surface, init.token, frame, host, natives.beforeWait), zoom)
+  let contentOffset = surface.contentOffset
+  if (framed && init.frame && surface.setFrame) contentOffset = surface.setFrame(...claimed)
   const windowTitle = new WindowTitle((text) => surface.setTitle(text), init.app?.label ?? init.name)
   const title = (text: string) => windowTitle.show(text)
   title('')
@@ -180,7 +188,11 @@ async function boot(natives: WebNatives): Promise<void> {
     if (!host.addUrlAlias) throw new TypeError('acde.window.alias: this runtime has no URL aliases')
     host.addUrlAlias(from, `${PageSource.ORIGIN}${path}`, PageSource.ORIGIN)
   }
-  const self = init.kind === 'window' && init.app ? new WindowSelf(rpc, surface, globalThis as never, init.request ?? null, output, alias) : null
+  const frames = new WindowFrames(surface, titlebar, choice, (chosen, offset) => {
+    contentOffset = offset
+    void rpc.call('window', 'setFrame', [chosen]).catch(() => undefined)
+  })
+  const self = init.kind === 'window' && init.app ? new WindowSelf(rpc, surface, globalThis as never, init.request ?? null, output, alias, frames) : null
   self?.placed({ x: 0, y: 0, width: init.width, height: init.height }, init.hidden !== true)
   self?.tint(init.accent ?? null)
   self?.shade(init.wallTone ?? null)
@@ -191,10 +203,10 @@ async function boot(natives: WebNatives): Promise<void> {
   const actions = self && init.app ? new Actions(init.app.actions ?? [], (event) => void rpc.call('actions', 'event', [event]).catch(() => undefined)) : null
   if (actions) bridge.value['actions'] = actions.api
   if (natives.backend) installBackendTransport({ ...natives.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
-  const web = new Host(page, dom, init.scale, windows, FrameInput.of(page, natives.iframes))
+  const web = new Host(page, dom, init.scale, windows, FrameInput.of(page, natives.iframes, zoom), zoom)
   const debug = !!natives.env['ACDE_DEBUG_DIR'] || !!natives.env['ACDE_DEV']
-  const inspect = new PageInspect(page, dom, web, surface.contentOffset)
-  const rendering = new PageRenderReport(dom, surface.contentOffset, surface.hosted === true)
+  const inspect = new PageInspect(page, dom, web, () => contentOffset)
+  const rendering = new PageRenderReport(dom, () => contentOffset, surface.hosted === true)
   if (natives.env['ACDE_DEV']) {
     const href = () => String((page.window as { location?: { href?: unknown } }).location?.href ?? '')
     const source = PageDom.source(page, dom)
@@ -323,6 +335,11 @@ async function boot(natives: WebNatives): Promise<void> {
   web.onMenuKey = (chord) => port.post({ menukey: chord })
   web.onState = (state, previous) => self?.changed(state, previous)
   web.onBounds = (bounds) => self?.placed(bounds)
+  web.onHostControls = (on) => self?.hostControlsChanged(on)
+  if (self) {
+    self.onZoom = (factor) => web.setZoom(factor)
+    self.zoomOf = () => web.zoom
+  }
   web.onFrameButton = (key) => {
     if (!self) return
     if (key === 'close') void rpc.call('window', 'requestClose').catch(() => undefined)
@@ -331,7 +348,7 @@ async function boot(natives: WebNatives): Promise<void> {
   }
   if (init.kind === 'desktop') {
     web.onFirstFrame = () => void rpc.call('page', 'shown').catch(() => undefined)
-    const pinned = new Pinned(rpc, surface, dom, page as never, init.anchors === true)
+    const pinned = new Pinned(rpc, surface, dom, page as never, init.anchors === true, zoom)
     web.onPanelMove = (id, extent) => pinned.extend(id, extent)
     web.onPanelEnded = (id, why) => pinned.ended(id, why)
     bridge.value['desktop'] = {

@@ -352,7 +352,9 @@
       `colorSpace` 解它自己编的块, 颜色照样对), 所以 VP8 解码同样标 bt709; `tests/fixtures/media/chrome-flat.vp8.json` 是 Chrome 编的四种纯色,
       解回来和 Chrome 差 2 级以内.
     - 解码器的 `max-errors` 设 0 (坏数据当场报错, 和 Chrome 一样); `optimizeForLatency` (`Config::VideoDecoder::realtime`) 时 `avdec_*` 只用
-      切片线程 (帧线程会扣住线程数那么多帧, 实时解码就晚了), 不给时照 libav 默认 (Chrome 也是这样分的).
+      切片线程 (帧线程会扣住线程数那么多帧, 实时解码就晚了), 不给时照 libav 默认 (Chrome 也是这样分的); NVIDIA 的解码器 (`nvh264dec`、`nvh265dec`、`nvvp9dec` 等, 有 `max-display-delay`) 这时设 `max-display-delay=0`:
+      默认的 -1 对不是 live 的上游 (我们的 appsrc) 在重排序之外再扣住 2 帧 (GStreamer 1.24 `gstnvh264dec.cpp` 的 `get_preferred_output_delay`,
+      为了吞吐), 实时解码就少出这 2 帧, 要到 flush 才给.
     - `vp8enc` / `vp9enc`: realtime deadline、`lag-in-frames` 0、关键帧只在第一帧和页面要的时候 (`keyframe-mode=disabled`, 页面要时在
       `appsrc` 上发 force-key-unit 事件), 没给码率时 `target-bitrate` 0 (按分辨率自动). `x264enc`: `tune=zerolatency` (每帧当场出块, 和
       VideoToolbox、Chrome 的 openh264 一样)、没有 B 帧和 AUD、关键帧间隔 7200; 只收偶数尺寸.

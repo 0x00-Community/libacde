@@ -8,6 +8,7 @@ export type Route =
   | 'requestClose'
   | 'minimize'
   | 'reload'
+  | 'frame'
   | 'devreload'
   | 'capabilities'
   | 'panel'
@@ -31,6 +32,7 @@ const LOCAL: Readonly<Record<string, Route>> = {
   'window.minimize': 'minimize',
   'window.requestState': 'minimize',
   'window.reload': 'reload',
+  'window.setFrame': 'frame',
   'page.devreload': 'devreload',
   'capabilities.get': 'capabilities',
   'capabilities.list': 'capabilities',

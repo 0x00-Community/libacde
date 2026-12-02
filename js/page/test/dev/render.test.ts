@@ -13,7 +13,7 @@ function report(raster: Record<string, unknown>, backdrops: unknown[], hosted: b
     hitTestAll: () => new Uint32Array([31, 30]),
     computedStyle: (id: number) => (id === 30 ? 'blur(12px)' : 'none'),
   }
-  return new PageRenderReport(dom as never, [0, 32], hosted).report()
+  return new PageRenderReport(dom as never, () => [0, 32], hosted).report()
 }
 
 describe('the render path a page reports', () => {

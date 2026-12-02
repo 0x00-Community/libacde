@@ -18,6 +18,8 @@ describe('the single-app launcher answers its window and page calls', () => {
     assert.equal(route('window', 'setTitle', ['x'], { ...alone, managed: true }), 'manager')
     assert.equal(route('page', 'devreload', [], alone), 'devreload')
     assert.equal(route('page', 'devreload', [], { ...alone, managed: true }), 'devreload')
+    assert.equal(route('window', 'setFrame', [{}], alone), 'frame', 'the launcher keeps the frame a page chose for its next document')
+    assert.equal(route('window', 'setFrame', [{}], { ...alone, managed: true }), 'frame')
   })
 
   test('a page dialog is routed here, managed or not, and answers its token with what the manager said', async () => {

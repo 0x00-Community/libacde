@@ -352,7 +352,8 @@ impl Outgoing {
             | SurfaceCommand::Bounds(_)
             | SurfaceCommand::SizeLimits(_)
             | SurfaceCommand::Center
-            | SurfaceCommand::Visible(_) => return None,
+            | SurfaceCommand::Visible(_)
+            | SurfaceCommand::Frame(..) => return None,
             SurfaceCommand::OpenPanel { id, token, rect, exclusive, user_only, .. } => {
                 AcdeCommand { id, token, rect, flag: exclusive, number: u32::from(user_only), ..Kind::OpenPanel.into() }
             }

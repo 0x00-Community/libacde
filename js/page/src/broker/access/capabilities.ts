@@ -43,7 +43,7 @@ export class CapabilityCheck {
   static readonly #SHELL: ReadonlySet<string> = new Set(SHELL_MODULES)
   static readonly #WEB: ReadonlySet<string> = new Set(WEB_CAPABILITIES)
   static readonly #STARTS: ReadonlySet<CapabilityState> = new Set<CapabilityState>(['available', 'not-asked', 'asking', 'denied'])
-  static readonly #NO_FEATURES: WindowFeatures = { backdrop: 'unsupported', size: 'unsupported', position: 'unsupported', visibility: 'unsupported' }
+  static readonly #NO_FEATURES: WindowFeatures = { backdrop: 'unsupported', size: 'unsupported', position: 'unsupported', visibility: 'unsupported', frame: 'unsupported' }
   readonly #host: CapabilityHost
 
   constructor(host: CapabilityHost) {

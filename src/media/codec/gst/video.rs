@@ -170,10 +170,13 @@ pub(super) fn decoder(codec: Codec, config: &Config, waker: Waker) -> Result<Box
     let factory = decoder_factory(codec, config, &caps).ok_or_else(|| format!("{name}: no GStreamer decoder"))?;
     let decode = make(&factory)?;
     strict(&decode);
-    if let Config::VideoDecoder { realtime: true, .. } = config
-        && decode.find_property("thread-type").is_some()
-    {
-        decode.set_property_from_str("thread-type", "slice");
+    if let Config::VideoDecoder { realtime: true, .. } = config {
+        if decode.find_property("thread-type").is_some() {
+            decode.set_property_from_str("thread-type", "slice");
+        }
+        if decode.find_property("max-display-delay").is_some() {
+            decode.set_property("max-display-delay", 0i32);
+        }
     }
     let parser = parser(codec);
     let mut caps = caps;

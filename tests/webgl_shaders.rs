@@ -237,7 +237,7 @@ fn the_varying_limit_is_the_contexts() {
 
 #[test]
 fn hostile_preprocessor_input_fails_to_compile_instead_of_exhausting_the_process() {
-    let compile = |source: String| shader::compile(ShaderStage::Fragment, &source, &[], LIMITS.varyings).map(drop);
+    let compile = compile_on_web_stack;
     let body = "precision mediump float; void main() { gl_FragColor = vec4(1.0); }";
     let bangs = format!("#if {}1\n#endif\n{body}", "!".repeat(100_000));
     assert!(compile(bangs).unwrap_err().contains("RecursionLimitReached"));

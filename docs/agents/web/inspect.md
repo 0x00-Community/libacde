@@ -37,7 +37,10 @@
   可以在别的窗口) 先量目标 (`point`, 可能滚动; 目标被别的窗口盖住时回错, 什么都不按), 再把整组 (移到源、按下、分 10 步移过去、松开) 一次交给 `InspectShell.play`
   (宿主窗口里是 `Shell.injectSequence`, 客户机里是管家的 `dev.input`). 节奏只在 acde-scene 的 `input::pace` 里定一份 : 按下后到第一次移动停 150 ms
   (像真人, 不然合成器在客户端还没发移动请求时就看到按键松开了, 客户机里拖标题栏会被拒), 两次移动隔一帧 16 ms, 松开前停一帧, 脚本自己写了 wait 的地方不叠加;
-  启动器只生成事件, 不等待. `input(window, events)` 同样整组交出 (页面坐标先换成屏幕坐标, `text` 照旧经页面, 它把序列分段), 一段里有写错的事件时整段不发. 页面的指针拖动和
+  启动器只生成事件, 不等待. `input(window, events)` 同样整组交出 (页面坐标先换成屏幕坐标; `text` 把序列分段: 前一段交出后, 宿主能提交文字时 (`InspectShell.commit`,
+  宿主窗口里是 napi `commitText`, 走 hostwin 注入按键的同一条通道, 到页面是 `imecommit`) 交给宿主, 排在前面的键之后; 不能时 (客户机里经管家放的序列) 才直接调页面的
+  `inspect.text`, 那样会抢在还在路上的键前面), 一段里有写错的事件时整段不发. 按键的 `key` 是一个字符时 (`"A"`、`"!"`、`" "`) 键码取它所在的键 (Shift 层的字符取底下那个键),
+  宿主窗口照这个字符打字, 不按 Shift 推. 页面的指针拖动和
   HTML5 拖放 (也跨窗口) 都靠它. 窗口 ref 能 focus / restore / minimize / close / key. `open(name)` 按 id、名字找应用或原生程序起它. `query({selector, window?, ref?, limit?, attributes?})` →
   窗口 ref 还能 fill / fullscreen (`setState` 设成 `filled` / `fullscreen`), restore 把这两种设回 `normal`; 桌面和铺满宿主的窗口不行.
   窗口 ref 还能 move / resize / raise (`dev/inspect/place.ts` 的 `Placing`, 填充、最小化也在那里): `move` 的 arg 是屏幕逻辑坐标 `"100,80"`, 大小不变;

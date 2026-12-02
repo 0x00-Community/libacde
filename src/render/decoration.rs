@@ -211,6 +211,80 @@ impl FrameTheme {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlsShown {
+    #[default]
+    Always,
+    Hover,
+    Never,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowControls {
+    pub shown: ControlsShown,
+    pub background: Option<Rgba>,
+    pub symbol: Option<Rgba>,
+    pub first: Option<[f64; 2]>,
+    pub area: bool,
+}
+
+impl Default for WindowControls {
+    fn default() -> Self {
+        Self { shown: ControlsShown::Always, background: None, symbol: None, first: None, area: true }
+    }
+}
+
+impl WindowControls {
+    pub fn shift(&self, theme: &FrameTheme, m: &FrameMetrics, height: f64) -> [f64; 2] {
+        match (self.first, theme.style(), theme.side()) {
+            (Some([x, y]), FrameStyle::Mac, ButtonSide::Left) => [x - (m.inset + m.dot / 2.0), y - height / 2.0],
+            _ => [0.0, 0.0],
+        }
+    }
+
+    pub fn rect(&self, theme: &FrameTheme, m: &FrameMetrics, width: f64, height: f64) -> Option<[f64; 4]> {
+        if self.shown == ControlsShown::Never {
+            return None;
+        }
+        let [dx, dy] = self.shift(theme, m, height);
+        let reserved = (theme.style().reserved(m) + dx).clamp(0.0, width.max(0.0));
+        let tall = height.max(height + 2.0 * dy);
+        Some(match theme.side() {
+            ButtonSide::Left => [0.0, 0.0, reserved, tall],
+            ButtonSide::Right => [width - reserved, 0.0, reserved, tall],
+        })
+    }
+
+    pub fn titlebar_area(&self, theme: &FrameTheme, m: &FrameMetrics, width: f64, height: f64) -> Option<[f64; 4]> {
+        if !self.area {
+            return None;
+        }
+        let taken = self.rect(theme, m, width, height).map_or(0.0, |[_, _, w, _]| w);
+        Some(match theme.side() {
+            ButtonSide::Left => [taken, 0.0, (width - taken).max(0.0), height],
+            ButtonSide::Right => [0.0, 0.0, (width - taken).max(0.0), height],
+        })
+    }
+
+    pub fn button_at(&self, bar: &Bar, m: &FrameMetrics, x: f64, y: f64) -> Option<FrameButton> {
+        if self.shown == ControlsShown::Never {
+            return None;
+        }
+        let [dx, dy] = self.shift(&bar.resolved_theme(), m, bar.height);
+        bar.button_by(m, x - dx, y - dy)
+    }
+
+    fn inked(&self, bar: &Bar) -> Bar {
+        let mut bar = bar.clone();
+        if let (Some(symbol), FrameStyle::Windows) = (self.symbol, bar.style()) {
+            bar.theme.active.buttons = Some(symbol);
+            bar.theme.inactive.buttons = Some(symbol);
+            bar.theme.light = [FrameColors { buttons: Some(symbol), ..bar.theme.light[0] }, FrameColors { buttons: Some(symbol), ..bar.theme.light[1] }];
+        }
+        bar
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameButton {
     Close,
@@ -335,6 +409,10 @@ impl Bar {
 
     fn align(&self) -> TitleAlign {
         self.theme.align.unwrap_or_else(|| self.style().align())
+    }
+
+    pub fn resolved_theme(&self) -> FrameTheme {
+        FrameTheme { style: Some(self.style()), side: Some(self.side()), ..self.theme }
     }
 
     pub fn pixels(&self) -> (u32, u32) {
@@ -495,22 +573,11 @@ impl Decoration {
         let colors = bar.theme.colors(bar.active, bar.dark_page);
         let paint = |rgba: Rgba| Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
         let text = colors.title.map_or(Color::TRANSPARENT, paint);
-        let off = text.multiply_alpha(Self::OFF_ALPHA);
         if !self.controls_only {
             scene.fill(Fill::EvenOdd, scale, colors.background.map_or(Color::TRANSPARENT, paint), None, &self.ground(bar));
             scene.fill(Fill::NonZero, scale, colors.line.map_or(Color::TRANSPARENT, paint), None, &Rect::new(0.0, h - 1.0, w, h));
         }
-        let (style, side) = (bar.style(), bar.side());
-        for dot in self.dots(bar).into_iter().filter(|_| !self.glass_dots) {
-            scene.fill(Fill::NonZero, scale, paint(dot.color), None, &Circle::new(dot.centre, dot.radius));
-            scene.stroke(&Stroke::new(0.5), scale, Self::RING, None, &Circle::new(dot.centre, dot.radius - 0.25));
-        }
-        for button in FrameButton::ALL.into_iter().filter(|_| style == FrameStyle::Windows) {
-            let (from, to) = button.slot(style, side, w, &self.metrics);
-            let glyph = Self::glyph(button, bar.fullscreen, ((from + to) / 2.0 - Self::GLYPH / 2.0).round(), ((h - Self::GLYPH) / 2.0).round());
-            let ink = if bar.minimize || button != FrameButton::Minimize { colors.buttons.map_or(text, paint) } else { off };
-            scene.stroke(&Stroke::new(1.0), scale, ink, None, &glyph);
-        }
+        self.buttons(&mut scene, bar, scale);
         if self.controls_only {
             return scene;
         }
@@ -525,6 +592,49 @@ impl Decoration {
         let lead = labels.last().map(|[x, _, w, _]| x + w);
         self.title(&mut scene, bar, text, lead);
         scene
+    }
+
+    fn buttons(&self, scene: &mut Scene, bar: &Bar, place: Affine) {
+        let (w, h) = (bar.width, bar.height);
+        let colors = bar.theme.colors(bar.active, bar.dark_page);
+        let paint = |rgba: Rgba| Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
+        let text = colors.title.map_or(Color::TRANSPARENT, paint);
+        let off = text.multiply_alpha(Self::OFF_ALPHA);
+        let (style, side) = (bar.style(), bar.side());
+        for dot in self.dots(bar).into_iter().filter(|_| !self.glass_dots) {
+            scene.fill(Fill::NonZero, place, paint(dot.color), None, &Circle::new(dot.centre, dot.radius));
+            scene.stroke(&Stroke::new(0.5), place, Self::RING, None, &Circle::new(dot.centre, dot.radius - 0.25));
+        }
+        for button in FrameButton::ALL.into_iter().filter(|_| style == FrameStyle::Windows) {
+            let (from, to) = button.slot(style, side, w, &self.metrics);
+            let glyph = Self::glyph(button, bar.fullscreen, ((from + to) / 2.0 - Self::GLYPH / 2.0).round(), ((h - Self::GLYPH) / 2.0).round());
+            let ink = if bar.minimize || button != FrameButton::Minimize { colors.buttons.map_or(text, paint) } else { off };
+            scene.stroke(&Stroke::new(1.0), place, ink, None, &glyph);
+        }
+    }
+
+    pub fn controls(&mut self, bar: &Bar, controls: &WindowControls, hovered: bool) -> Scene {
+        let mut scene = Scene::new();
+        let theme = bar.resolved_theme();
+        let Some([x, y, w, h]) = controls.rect(&theme, &self.metrics, bar.width, bar.height) else { return scene };
+        let scale = Affine::scale(bar.scale);
+        if let Some([r, g, b, a]) = controls.background {
+            scene.fill(Fill::NonZero, scale, Color::from_rgba8(r, g, b, a), None, &Rect::new(x, y, x + w, y + h));
+        }
+        if controls.shown == ControlsShown::Hover && !hovered {
+            return scene;
+        }
+        let [dx, dy] = controls.shift(&theme, &self.metrics, bar.height);
+        self.buttons(&mut scene, &controls.inked(bar), scale * Affine::translate((dx, dy)));
+        scene
+    }
+
+    pub fn controls_rect(&self, bar: &Bar, controls: &WindowControls) -> Option<[f64; 4]> {
+        controls.rect(&bar.resolved_theme(), &self.metrics, bar.width, bar.height)
+    }
+
+    pub fn controls_area(&self, bar: &Bar, controls: &WindowControls) -> Option<[f64; 4]> {
+        controls.titlebar_area(&bar.resolved_theme(), &self.metrics, bar.width, bar.height)
     }
 
     fn glyph(button: FrameButton, fullscreen: bool, x: f64, y: f64) -> BezPath {
@@ -754,5 +864,42 @@ mod tests {
         let right = FrameTheme { side: Some(ButtonSide::Right), ..mac };
         assert_eq!(deco.titlebar_area(&right, 640.0, 40.0), [0.0, 0.0, 640.0 - m.buttons(), 40.0]);
         assert_eq!(deco.grab_hints(&mac, 640.0, 480.0, 40.0)[0], (deco.titlebar_area(&mac, 640.0, 40.0), 0), "the bar's move hint is the same area");
+    }
+
+    #[test]
+    fn overlay_controls_take_the_box_the_theme_gives_them_unless_moved_or_hidden() {
+        let m = FrameMetrics::default();
+        let mac = FrameTheme { style: Some(FrameStyle::Mac), ..FrameTheme::default() };
+        let windows = FrameTheme { style: Some(FrameStyle::Windows), ..FrameTheme::default() };
+        let plain = WindowControls::default();
+        assert_eq!(plain.titlebar_area(&mac, &m, 640.0, 40.0), Some(mac.titlebar_area(&m, 640.0, 40.0)), "unmoved, the same area as the bar's");
+        assert_eq!(plain.titlebar_area(&windows, &m, 640.0, 40.0), Some(windows.titlebar_area(&m, 640.0, 40.0)));
+        assert_eq!(plain.rect(&windows, &m, 640.0, 40.0), Some([640.0 - 3.0 * m.caption, 0.0, 3.0 * m.caption, 40.0]));
+        let moved = WindowControls { first: Some([24.0, 17.0]), ..plain };
+        assert_eq!(moved.shift(&mac, &m, 40.0), [24.0 - 18.0, 17.0 - 20.0]);
+        assert_eq!(moved.rect(&mac, &m, 640.0, 40.0), Some([0.0, 0.0, m.buttons() + 6.0, 40.0]), "moving right widens the box, moving up keeps its height");
+        assert_eq!(moved.titlebar_area(&mac, &m, 640.0, 40.0), Some([m.buttons() + 6.0, 0.0, 640.0 - m.buttons() - 6.0, 40.0]));
+        assert_eq!(moved.shift(&windows, &m, 40.0), [0.0, 0.0], "Windows-style buttons stay at their edge");
+        let low = WindowControls { first: Some([18.0, 30.0]), ..plain };
+        assert_eq!(low.rect(&mac, &m, 640.0, 40.0).map(|r| r[3]), Some(60.0), "moving down makes the box taller");
+        let hidden = WindowControls { shown: ControlsShown::Never, ..plain };
+        assert_eq!(hidden.rect(&mac, &m, 640.0, 40.0), None);
+        assert_eq!(hidden.titlebar_area(&mac, &m, 640.0, 40.0), Some([0.0, 0.0, 640.0, 40.0]), "hidden buttons leave the whole bar");
+        assert_eq!(WindowControls { area: false, ..plain }.titlebar_area(&mac, &m, 640.0, 40.0), None, "no area for a page that asked for none");
+    }
+
+    #[test]
+    fn moved_controls_are_pressed_where_they_are_drawn() {
+        let m = FrameMetrics::default();
+        let bar = Bar { height: 40.0, width: 640.0, ..bar() };
+        let moved = WindowControls { first: Some([30.0, 12.0]), ..WindowControls::default() };
+        assert_eq!(moved.button_at(&bar, &m, 30.0, 12.0), Some(FrameButton::Close));
+        assert_eq!(moved.button_at(&bar, &m, 18.0, 20.0), None, "not where the theme alone would put it");
+        assert_eq!(moved.button_at(&bar, &m, 30.0 + m.dot + m.gap, 12.0), Some(FrameButton::Minimize));
+        assert_eq!(WindowControls { shown: ControlsShown::Never, ..moved }.button_at(&bar, &m, 30.0, 12.0), None);
+        let mut deco = Decoration::new();
+        let hover = WindowControls { shown: ControlsShown::Hover, ..WindowControls::default() };
+        assert!(deco.controls(&bar, &hover, false).commands.is_empty(), "hover-only buttons are not drawn without the pointer");
+        assert!(!deco.controls(&bar, &hover, true).commands.is_empty());
     }
 }

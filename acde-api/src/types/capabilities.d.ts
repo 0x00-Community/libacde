@@ -9,6 +9,7 @@ export interface WindowFeatures {
   readonly size: FeatureSupport
   readonly position: FeatureSupport
   readonly visibility: FeatureSupport
+  readonly frame: FeatureSupport
 }
 
 export interface PlatformSupport {

@@ -15,7 +15,10 @@
 - 输入法: 走 text-input-v3, 见 `docs/agents/graphics/render.md`「输入法」; 运行时不经 D-Bus 连输入法.
   `wait()` 是待定结果, 新的 `wait` 让旧的立即落定; 唤醒、`waitThen` 的回调和剪贴板的回答都从窗口线程直接交回页面, 不经 rt 的任务.
 - 事件 (`Event`, 坐标逻辑像素, button / code 是 evdev 码). 给 surface 的: `pointermove` / `pointerdown` / `pointerup` / `wheel` (带 `scale` 的是触控板捏合这一步的倍数: 页面胶水 `keys.ts` 照 Chrome 换成按着 Ctrl 的 `wheel`, `deltaY = -100 · ln(scale)`, 页面用 `Math.exp(-deltaY / 100)` 换回倍数; acdes 的窗口客户端经 `zwp_pointer_gestures_v1` 的 pinch 发它) /
-  `pointerleave`、`keydown` / `keyup {code, key}` (按着不放时前端照重复速率再发 `keydown`, 不夹 `keyup`; 页面胶水 `keys.ts` 记着按下的键, 这样的 `keydown` 派发成 `repeat: true`)、`imepreedit` / `imecommit` (宿主窗口)、`activate` / `deactivate`、`framebutton {key}`、
+  `pointerleave`、`keydown` / `keyup {code, key}` (按着不放时前端照重复速率再发 `keydown`, 不夹 `keyup`; 页面胶水 `keys.ts` 记着按下的键, 这样的 `keydown` 派发成 `repeat: true`;
+  事件不带修饰键状态, `keys.ts` 由修饰键自己的按下松开推出 `shiftKey` 等. 窗口收到 `deactivate` (宿主窗口失焦、会话里焦点换了窗口) 时把记着的键全当松开:
+  松开常常落在别的窗口里, 不清会让之后每个键都带着 ⌘ (VS Code 里打 f 成了查找). `keyup` 不带 `key` 文字, `key` 取按下时的那个 (Shift 没变时, 同 Chrome
+  `!` 起来还是 `!`), 否则按美式键位推 (`-`、`` ` `` 等不再是 `Unidentified`))、`imepreedit` / `imecommit` (宿主窗口)、`activate` / `deactivate`、`framebutton {key}`、
   `frame {time}`、`resize {width, height, scale}` (页面的物理像素, 已减去窗框)、`dndenter` / `dndmove` / `dndleave` / `dnddrop {x, y, data}`
   (data 是类型 → 文本, 松手时已读好)、`dragend {button}` (1: 放到了别的窗口上)、`grab` / `grablost`. 给 Broker 的: `output`、`windowopen` /
   `windowclose` / `windowtitle` (原生窗口)、`windowstate {window, state, previous}`、`windowactivate`、`windowanimated`、

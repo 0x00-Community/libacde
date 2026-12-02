@@ -80,3 +80,36 @@ test('a keydown while the key is still held is a repeat, until its keyup', () =>
   assert.equal(repeat('keyup'), false)
   assert.equal(repeat('keydown'), false, 'pressed again after it was let go')
 })
+
+test('keys held when the window loses the keyboard are released: no modifier sticks to later keys', () => {
+  const input = new ShellInput(() => 7, 1)
+  const key = (type: 'keydown' | 'keyup', code: number, text?: string) => {
+    const event = input.normalize({ type, code, ...(text !== undefined && { key: text }) })
+    return event && (event.type === 'keydown' || event.type === 'keyup') ? event : null
+  }
+  assert.equal(key('keydown', keyCode('meta')!)?.modifiers?.meta, true)
+  input.release()
+  const f = key('keydown', keyCode('f')!, 'f')
+  assert.deepEqual(f?.modifiers, { shift: false, ctrl: false, alt: false, meta: false })
+  assert.equal(f?.repeat, false)
+  key('keyup', keyCode('f')!)
+  assert.equal(key('keydown', keyCode('a')!, 'a')?.repeat, false)
+  input.release()
+  assert.equal(key('keydown', keyCode('a')!, 'a')?.repeat, false)
+})
+
+test('a key goes up with the key it went down with, as in Chrome, and punctuation is never Unidentified', () => {
+  const input = new ShellInput(() => 7, 1)
+  const key = (type: 'keydown' | 'keyup', code: number, text?: string) => input.normalize({ type, code, ...(text !== undefined && { key: text }) })
+  const named = (event: ReturnType<typeof key>) => (event && 'key' in event ? event.key : null)
+  key('keydown', keyCode('shift')!)
+  assert.equal(named(key('keydown', keyCode('1')!, '!')), '!')
+  assert.equal(named(key('keyup', keyCode('1')!)), '!')
+  assert.equal(named(key('keydown', keyCode('-')!, '_')), '_')
+  key('keyup', keyCode('shift')!)
+  assert.equal(named(key('keyup', keyCode('-')!)), '-')
+  assert.equal(named(key('keydown', keyCode('`')!, '`')), '`')
+  assert.equal(named(key('keyup', keyCode('`')!)), '`')
+  assert.equal(named(key('keyup', keyCode('/')!)), '/')
+  assert.equal(named(key('keyup', keyCode('2')!)), '2')
+})

@@ -599,3 +599,65 @@ test('window.event and the other replaceable Window attributes take an assignmen
   })()`)
   assert.deepEqual(out, [true, 'b', 12, 'me', true, 'object'])
 })
+
+test('typing in a textarea fires what Chrome fires: keydown, keypress, beforeinput, input, keyup, with its keyCodes', async () => {
+  using web = await page('<!doctype html><html><body><textarea id="t"></textarea></body></html>')
+  web.run(`
+    globalThis.log = []
+    const t = document.getElementById('t')
+    for (const type of ['keydown', 'keypress', 'keyup', 'beforeinput', 'input'])
+      t.addEventListener(type, (e) => log.push(e.type.startsWith('key')
+        ? [e.type, e.key, e.code, e.keyCode, e.which, e.charCode, e.location, e.shiftKey].join(' ')
+        : [e.type, e.inputType, e.data, t.value].join(' ')))
+    t.focus()
+  `)
+  const input = web.internals.input
+  input.onKeyDefault = (target, key, modifiers) => web.internals.editing.editKey(target as never, key, !!(modifiers.ctrl || modifiers.meta), !!modifiers.shift)
+  const shift = { modifiers: { shift: true } }
+  input.key('keydown', 'a', 'KeyA')
+  input.key('keyup', 'a', 'KeyA')
+  input.key('keydown', 'Shift', 'ShiftLeft', shift)
+  input.key('keydown', '!', 'Digit1', shift)
+  input.key('keyup', '!', 'Digit1', shift)
+  input.key('keyup', 'Shift', 'ShiftLeft')
+  input.key('keydown', 'Enter', 'Enter')
+  input.key('keyup', 'Enter', 'Enter')
+  input.key('keydown', '7', 'Numpad7')
+  input.key('keydown', 'Control', 'ControlRight', { modifiers: { ctrl: true } })
+  assert.deepEqual(web.json('log'), [
+    'keydown a KeyA 65 65 0 0 false',
+    'keypress a KeyA 97 97 97 0 false',
+    'beforeinput insertText a ',
+    'input insertText a a',
+    'keyup a KeyA 65 65 0 0 false',
+    'keydown Shift ShiftLeft 16 16 0 1 true',
+    'keydown ! Digit1 49 49 0 0 true',
+    'keypress ! Digit1 33 33 33 0 true',
+    'beforeinput insertText ! a',
+    'input insertText ! a!',
+    'keyup ! Digit1 49 49 0 0 true',
+    'keyup Shift ShiftLeft 16 16 0 1 false',
+    'keydown Enter Enter 13 13 0 0 false',
+    'keypress Enter Enter 13 13 13 0 false',
+    'beforeinput insertLineBreak  a!',
+    'input insertLineBreak  a!\n',
+    'keyup Enter Enter 13 13 0 0 false',
+    'keydown 7 Numpad7 103 103 0 3 false',
+    'keypress 7 Numpad7 55 55 55 3 false',
+    'beforeinput insertText 7 a!\n',
+    'input insertText 7 a!\n7',
+    'keydown Control ControlRight 17 17 0 2 false',
+  ])
+})
+
+test('a cancelled Enter keypress keeps the line break out, as in Chrome', async () => {
+  using web = await page('<!doctype html><html><body><textarea id="t"></textarea></body></html>')
+  web.run(`const t = document.getElementById('t'); t.addEventListener('keypress', (e) => e.preventDefault()); t.focus()`)
+  const input = web.internals.input
+  input.onKeyDefault = (target, key, modifiers) => web.internals.editing.editKey(target as never, key, !!(modifiers.ctrl || modifiers.meta), !!modifiers.shift)
+  input.key('keydown', 'Enter', 'Enter')
+  assert.equal(web.run('t.value'), '')
+  web.run(`t.replaceWith(t.cloneNode()); document.getElementById('t').focus()`)
+  input.key('keydown', 'Enter', 'Enter')
+  assert.equal(web.run(`document.getElementById('t').value`), '\n')
+})

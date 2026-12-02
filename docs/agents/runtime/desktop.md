@@ -187,6 +187,12 @@
   `grab_hints` 标题栏那一格同一个出处) 发事件 `titlebararea {x, y, width, height}` (`Event::titlebar_area`, 页面 CSS 像素; 全屏时四项都没有, 表示按钮收起),
   只发给浮层窗口, 值没变不发. 页面据此给出 `navigator.windowControlsOverlay` (`visible`、`getTitlebarAreaRect()`、`geometrychange`, `js/dom` 的 `dom/window.ts`) 和 CSS `env(titlebar-area-*)` (见 `docs/agents/runtime/webs.md`「窗框」).
   约定写在 acdes `docs/agents/window-paint.md`「浮层窗框」.
+- 窗框建窗后可以换: 页面 `acde.window.setFrame(frame, controls)` (见 `docs/agents/acde-api.md`) 经 surface 发 `SurfaceCommand::Frame(WindowFrame, WindowControls)`.
+  `WindowControls` 是浮层按钮的样子 (`shown`: 总在 / 指针在上才画 / 不画, `background` 底色, `symbol` Windows 样式的符号色, `first` 第一个圆点的中心, `area` 报不报
+  `titlebararea`); 几何 (`WindowControls::rect` / `titlebar_area` / `button_at`) 和画法 (`Decoration::controls(bar, controls, hovered)`) 只在 render 一处, 宿主照它画和命中.
+  宿主收到后换窗框: 内容区尺寸不变 (普通状态的窗口外框加减标题栏高), 重算 `titlebararea` 并在变了时发 (从浮层换回别的窗框时发一次四项都没有的). 已建的窗口不再「建窗后不变」:
+  acdev 的宿主窗口 (`crates/hostwin`) 已照此实现; acdes 的 `crates/window` 还要跟上 (它的 `on_page_command` 对 `SurfaceCommand` 穷举匹配, 加这一项才编得过), 在那之前
+  `acde:capabilities` 的 `window.frame` 在 acdes 会话里是 `unsupported`.
 - 桌面只能**声明**样子和行为: `acde:desktop.setFrameTheme(theme | null)` (SDK `FrameTheme`: 活动 / 非活动的颜色、`buttonStyle`、`buttonSide`、
   `titleAlign`、给不支持深色的页面用的 `light`; 每次给整个主题, `null` 回到默认) 和 `setDoubleClick('fill' | 'minimize' | 'none')`.
   未知的键忽略并记 warn, 坏颜色抛 TypeError. 规则见 `docs/agents/runtime/webs.md`「窗框」.

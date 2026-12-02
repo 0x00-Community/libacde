@@ -23,7 +23,7 @@ for (let i = 0; i < 10; i++) KEYS[59 + i] = [`F${i + 1}`, `F${i + 1}`]
 const ALIASES: Record<string, number> = {
   ctrl: 29, control: 29, shift: 42, alt: 56, option: 56, super: 125, meta: 125, win: 125, cmd: 125, command: 125, enter: 28, return: 28, esc: 1, escape: 1, tab: 15, space: 57,
   backspace: 14, delete: 111, del: 111, up: 103, down: 108, left: 105, right: 106, home: 102, end: 107, pageup: 104, pagedown: 109,
-  insert: 110, menu: 127, '-': 12, '=': 13, '[': 26, ']': 27, ';': 39, "'": 40, '`': 41, '\\': 43, ',': 51, '.': 52, '/': 53,
+  insert: 110, menu: 127, ' ': 57, '-': 12, '=': 13, '[': 26, ']': 27, ';': 39, "'": 40, '`': 41, '\\': 43, ',': 51, '.': 52, '/': 53,
 }
 
 const SHIFTED: Record<string, string> = {
@@ -73,14 +73,20 @@ export function keyCode(name: string): number | null {
   return null
 }
 
+const US_SHIFTED_DIGITS = ')!@#$%^&*('
+const US_PUNCTUATION: Record<string, readonly [string, string]> = {
+  Minus: ['-', '_'], Equal: ['=', '+'], BracketLeft: ['[', '{'], BracketRight: [']', '}'], Backslash: ['\\', '|'], Semicolon: [';', ':'],
+  Quote: ["'", '"'], Backquote: ['`', '~'], Comma: [',', '<'], Period: ['.', '>'], Slash: ['/', '?'], Space: [' ', ' '],
+}
 const BUTTONS: Record<number, number> = { 272: 0, 273: 2, 274: 1, 275: 3, 276: 4 }
 const MODIFIER: Record<string, keyof Modifiers> = { Shift: 'shift', Control: 'ctrl', Alt: 'alt', Meta: 'meta' }
 
 export class ShellInput {
   readonly #hitTest: (x: number, y: number) => number | null
   readonly #mods = { shift: false, ctrl: false, alt: false, meta: false }
-  readonly #held = new Set<number>()
+  readonly #held = new Map<number, { key: string; shift: boolean } | null>()
   #scale: number
+  #zoom = 1
 
   constructor(hitTest: (x: number, y: number) => number | null, scale: number) {
     this.#hitTest = hitTest
@@ -94,16 +100,24 @@ export class ShellInput {
     const down = raw.type === 'keydown'
     if (mod) this.#mods[mod] = down
     const repeat = down && this.#held.has(raw.code ?? 0)
-    if (down) this.#held.add(raw.code ?? 0)
-    else this.#held.delete(raw.code ?? 0)
+    if (down && !repeat) this.#held.set(raw.code ?? 0, null)
+    else if (!down) this.#held.delete(raw.code ?? 0)
     return repeat
+  }
+
+  release(): void {
+    for (const name of Object.keys(this.#mods) as (keyof Modifiers)[]) this.#mods[name] = false
+    this.#held.clear()
   }
 
   normalize(raw: RawShellEvent): ShellEvent | null {
     switch (raw.type) {
       case 'frame': return { type: 'frame', time: raw.time ?? performance.now() }
       case 'close': return { type: 'close' }
-      case 'panelmove': return { type: 'panelmove', id: raw.code ?? 0, x: raw.x ?? 0, y: raw.y ?? 0, width: raw.width ?? 0, height: raw.height ?? 0 }
+      case 'panelmove': {
+        const [x, y, width, height] = [raw.x ?? 0, raw.y ?? 0, raw.width ?? 0, raw.height ?? 0].map((v) => this.#in(v)) as [number, number, number, number]
+        return { type: 'panelmove', id: raw.code ?? 0, x, y, width, height }
+      }
       case 'panelended': return { type: 'panelended', id: raw.code ?? 0, why: raw.key === 'parent-closed' ? 'parent-closed' : 'refused' }
       case 'panelclosed': return raw.key === 'dismissed' ? { type: 'panelended', id: raw.code ?? 0, why: 'dismissed' } : null
       case 'exit': return { type: 'exit' }
@@ -111,12 +125,18 @@ export class ShellInput {
       case 'titlebararea': {
         const { x, y, width, height } = raw
         const shown = x !== undefined && y !== undefined && width !== undefined && height !== undefined
-        return { type: 'titlebararea', area: shown ? [x, y, width, height] : null }
+        return { type: 'titlebararea', area: shown ? [this.#in(x), this.#in(y), this.#in(width), this.#in(height)] : null }
       }
-      case 'dndenter': return { type: 'dndenter', target: this.#hitTest(raw.x ?? 0, raw.y ?? 0), x: raw.x ?? 0, y: raw.y ?? 0, mime: raw.mime ?? [] }
-      case 'dndmove': return { type: 'dndmove', target: this.#hitTest(raw.x ?? 0, raw.y ?? 0), x: raw.x ?? 0, y: raw.y ?? 0 }
+      case 'dndenter': {
+        const [x, y] = [this.#in(raw.x ?? 0), this.#in(raw.y ?? 0)]
+        return { type: 'dndenter', target: this.#hitTest(x, y), x, y, mime: raw.mime ?? [] }
+      }
+      case 'dndmove': {
+        const [x, y] = [this.#in(raw.x ?? 0), this.#in(raw.y ?? 0)]
+        return { type: 'dndmove', target: this.#hitTest(x, y), x, y }
+      }
       case 'dnddrop': {
-        const [x, y] = [raw.x ?? 0, raw.y ?? 0]
+        const [x, y] = [this.#in(raw.x ?? 0), this.#in(raw.y ?? 0)]
         return { type: 'dnddrop', target: this.#hitTest(x, y), x, y, data: raw.data ?? {}, files: raw.files ?? [] }
       }
       case 'dndleave': return { type: 'dndleave' }
@@ -126,23 +146,27 @@ export class ShellInput {
       case 'pointerdown':
       case 'pointerup':
       case 'wheel': {
-        const x = raw.x ?? 0, y = raw.y ?? 0
+        const x = this.#in(raw.x ?? 0), y = this.#in(raw.y ?? 0)
         const modifiers = { ...this.#mods }
         if (raw.type === 'wheel' && raw.scale !== undefined && raw.scale > 0) {
           return { type: 'wheel', target: this.#hitTest(x, y), x, y, deltaX: 0, deltaY: -100 * Math.log(raw.scale), modifiers: { ...modifiers, ctrl: true } }
         }
-        if (raw.type === 'wheel') return { type: 'wheel', target: this.#hitTest(x, y), x, y, deltaX: raw.deltaX ?? 0, deltaY: raw.deltaY ?? 0, modifiers }
+        if (raw.type === 'wheel') return { type: 'wheel', target: this.#hitTest(x, y), x, y, deltaX: this.#in(raw.deltaX ?? 0), deltaY: this.#in(raw.deltaY ?? 0), modifiers }
         const target = raw.type === 'pointermove' ? undefined : this.#hitTest(x, y)
-        const movement = raw.type === 'pointermove' && raw.deltaX !== undefined ? ([raw.deltaX, raw.deltaY ?? 0] as const) : undefined
+        const movement = raw.type === 'pointermove' && raw.deltaX !== undefined ? ([this.#in(raw.deltaX), this.#in(raw.deltaY ?? 0)] as const) : undefined
         const button = BUTTONS[raw.button ?? 272] ?? 0
         return { type: raw.type, target, x, y, button: raw.pen?.eraser && button === 0 ? 5 : button, movement, modifiers, time: raw.stamp, pen: raw.pen }
       }
       case 'keydown':
       case 'keyup': {
         const [code, named] = KEYS[raw.code ?? -1] ?? [`Unidentified${raw.code}`]
+        const pressed = raw.type === 'keyup' ? this.#held.get(raw.code ?? 0) : null
         const repeat = this.track(raw)
         const char = raw.key && raw.key >= ' ' && raw.key !== '\x7f' ? raw.key : null
-        const key = named && named.length > 1 ? named : (char ?? named ?? ShellInput.#fallback(code, this.#mods.shift))
+        const shift = this.#mods.shift
+        const typed = pressed && pressed.shift === shift ? pressed.key : null
+        const key = named && named.length > 1 ? named : (char ?? typed ?? named ?? ShellInput.#fallback(code, shift))
+        if (raw.type === 'keydown' && this.#held.has(raw.code ?? 0)) this.#held.set(raw.code ?? 0, { key, shift })
         return { type: raw.type, key, code, keycode: raw.code ?? 0, repeat, modifiers: { ...this.#mods } }
       }
       default: return null
@@ -153,9 +177,18 @@ export class ShellInput {
     this.#scale = scale
   }
 
+  set zoom(zoom: number) {
+    this.#zoom = zoom
+  }
+
+  #in(value: number): number {
+    return value / this.#zoom
+  }
+
   static #fallback(code: string, shift: boolean): string {
     if (code.startsWith('Key')) return shift ? code.slice(3) : code.slice(3).toLowerCase()
-    if (code.startsWith('Digit')) return code.slice(5)
-    return code === 'Space' ? ' ' : 'Unidentified'
+    if (code.startsWith('Digit')) return shift ? US_SHIFTED_DIGITS[Number(code.slice(5))]! : code.slice(5)
+    const us = US_PUNCTUATION[code]
+    return us ? us[shift ? 1 : 0] : 'Unidentified'
   }
 }

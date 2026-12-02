@@ -69,6 +69,17 @@ export interface PageHost {
   readonly mode: RunningMode
 }
 
+/** A window's frame as the page last chose it (acde.window.setFrame), kept by the launcher for the window's next document. */
+export interface FrameChoice {
+  readonly frame: boolean | 'overlay'
+  readonly height: number | null
+  readonly shown: 'always' | 'hover' | 'never'
+  readonly color: number | null
+  readonly symbol: number | null
+  readonly position: readonly [number, number] | null
+  readonly area: boolean
+}
+
 export interface WebInit {
   readonly kind: 'desktop' | 'window'
   readonly name: string
@@ -85,6 +96,7 @@ export interface WebInit {
   readonly glass?: { readonly level: number; readonly reducedTransparency: boolean }
   readonly reducedMotion?: boolean
   readonly titlebar?: number
+  readonly frame?: FrameChoice
   readonly languages: Languages
   readonly navigator: PageNavigator
   readonly host: PageHost

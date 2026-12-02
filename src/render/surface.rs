@@ -259,6 +259,7 @@ pub enum SurfaceCommand {
     SizeLimits([f64; 4]),
     Center,
     Visible(bool),
+    Frame(WindowFrame, crate::render::WindowControls),
 }
 
 #[cfg(test)]

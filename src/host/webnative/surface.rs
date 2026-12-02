@@ -196,6 +196,32 @@ fn frame_theme(a: &mut dyn Args) -> crate::render::FrameTheme {
     }
 }
 
+fn window_frame(a: &mut dyn Args) -> Result<(WindowFrame, crate::render::WindowControls), Error> {
+    use crate::render::{ControlsShown, WindowControls};
+    let height = a.f64(1);
+    let height = (height.is_finite() && height >= 1.0).then(|| height.round().min(f64::from(u16::MAX)) as u32);
+    let frame = match (a.f64(0) as i64, height) {
+        (0, _) => WindowFrame::None,
+        (1, Some(height)) => WindowFrame::Bar { height },
+        (2, Some(height)) => WindowFrame::Overlay { height },
+        _ => return Err(type_error("setFrame: the frame is 0 (none), 1 (title bar) or 2 (overlay), with a height of at least 1")),
+    };
+    let mut color = |i: usize| {
+        let v = a.f64(i);
+        (0.0..=f64::from(u32::MAX)).contains(&v).then(|| (v as u32).to_be_bytes())
+    };
+    let (background, symbol) = (color(3), color(4));
+    let (x, y) = (a.f64(5), a.f64(6));
+    let controls = WindowControls {
+        shown: [ControlsShown::Always, ControlsShown::Hover, ControlsShown::Never].get(a.f64(2) as usize).copied().unwrap_or_default(),
+        background,
+        symbol,
+        first: (x.is_finite() && y.is_finite()).then_some([x, y]),
+        area: a.bool(7),
+    };
+    Ok((frame, controls))
+}
+
 crate::host::binding::natives! { pub(crate) SURFACE:
     "claim" => fn surface_claim(a) {
         let token = token(a, 0, "claimSurface")?;
@@ -338,6 +364,14 @@ crate::host::binding::natives! { pub(crate) SURFACE:
     "center" => fn surface_center(a) {
         surface(Surface::center)?;
         Ok(Value::Undefined)
+    }
+    "setFrame" => fn surface_set_frame(a) {
+        let (frame, controls) = window_frame(a)?;
+        let offset = surface(|surface| {
+            surface.set_frame(frame, controls);
+            surface.content_offset()
+        })?;
+        Ok(Value::Array(vec![offset.0.into(), offset.1.into()]))
     }
     "setVisible" => fn surface_set_visible(a) {
         let visible = a.bool(0);

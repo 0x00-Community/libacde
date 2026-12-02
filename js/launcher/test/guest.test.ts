@@ -199,6 +199,39 @@ describe('input to a page', () => {
     assert.deepEqual(played[1]![1], { type: 'wait', ms: 40 })
   })
 
+  test('text goes through the host after the keys before it when the host commits text, so it keeps its place', async () => {
+    const order: string[] = []
+    const call = async (_service: string, method: string, args: unknown[]) => {
+      if (method === 'text') order.push(`page:${args[0]}`)
+      return method === 'offset' ? [0, 0] : null
+    }
+    const plain = base(7, [])
+    const shell = {
+      ...plain.shell, windows: () => [row7],
+      play: async (events: readonly PlayEvent[]) => void order.push(...events.map((e) => ('key' in e ? `${e.type}:${e.key}:${e.code}` : e.type))),
+      commit: (text: string) => (order.push(`host:${text}`), true),
+    }
+    const host: InspectHost = { ...plain, web: () => ({ call }) as never, shell }
+    const events = [
+      { type: 'keydown', key: 'A' }, { type: 'keyup', key: 'A' }, { type: 'text', text: 'hi' }, { type: 'keydown', key: ' ' }, { type: 'keydown', key: '!' },
+    ] as const
+    assert.equal((await new Inspect(host).input(7, events)).ok, true)
+    assert.deepEqual(order, ['keydown:A:30', 'keyup:A:30', 'host:hi', 'keydown: :57', 'keydown:!:2'])
+  })
+
+  test('a host that cannot commit text leaves it to the page', async () => {
+    const typed: unknown[] = []
+    const call = async (_service: string, method: string, args: unknown[]) => {
+      if (method === 'text') typed.push(args[0])
+      return method === 'offset' ? [0, 0] : null
+    }
+    const plain = base(7, [])
+    const shell = { ...plain.shell, windows: () => [row7], commit: () => false }
+    const host: InspectHost = { ...plain, web: () => ({ call }) as never, shell }
+    assert.equal((await new Inspect(host).input(7, [{ type: 'text', text: 'yo' }])).ok, true)
+    assert.deepEqual(typed, ['yo'])
+  })
+
   test('a pen on move, down and up goes along with its defaults filled in, and a pen out of range is refused', async () => {
     const played: (readonly PlayEvent[])[] = []
     const plain = base(7, [])
