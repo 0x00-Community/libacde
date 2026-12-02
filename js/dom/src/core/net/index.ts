@@ -4,6 +4,7 @@ import {
   backendTarget,
   cookies,
   crossApp,
+  originHeader,
   dialOf,
   isRemote,
   requestHeaders,
@@ -657,7 +658,8 @@ export function exchange(
   const remote = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Uint8Array | null): void => {
     if (request.mode === 'same-origin') return fail(`mode 'same-origin' does not allow a request to ${target.origin}`)
     const page = allowedHeaders(pageHeaders)
-    const browserHeaders = (given: readonly Header[], accept: boolean): Header[] => (isRemote(target) ? pageBrowserHeaders(given, accept) : [['host', target.host], ...pageBrowserHeaders(given, accept)])
+    const browserHeaders = (given: readonly Header[], accept: boolean): Header[] =>
+      isRemote(target) ? pageBrowserHeaders(given, accept) : [['host', target.host], ...pageBrowserHeaders(given.filter(([n]) => n.toLowerCase() !== 'cookie'), accept)]
     if (request.mode === 'script') {
       let mine: number | null = null
       const headers = browserHeaders(page, true).concat([['referer', `${own}/`]])
@@ -696,7 +698,7 @@ export function exchange(
   }
   const send = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Uint8Array | null): void => {
     if (isRemote(target) || crossApp(target, own)) return remote(target, url, method, pageHeaders, body)
-    const headers = requestHeaders(pageHeaders, target, { origin: method !== 'GET' && method !== 'HEAD', cookies: withCookies })
+    const headers = requestHeaders(pageHeaders, target, { origin: method !== 'GET' && method !== 'HEAD' ? originHeader(target, own) : null, cookies: withCookies })
     if (!headers.some(([n]) => n.toLowerCase() === 'accept')) headers.push(['accept', '*/*'])
     let mine: number | null = null
     current = mine = ask(target, method, headers, body, listen(target, url, method, pageHeaders, body, () => mine, 'basic'))

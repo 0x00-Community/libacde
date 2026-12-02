@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { bindHost } from '../src/core/host.ts'
-import { installBackendTransport, requestHeaders, crossApp, type BackendTarget } from '../src/core/backend.ts'
+import { cookies, installBackendTransport, requestHeaders, crossApp, type BackendTarget } from '../src/core/backend.ts'
+import { WebSocket } from '../src/core/net/websocket.ts'
 import { net, route } from '../src/core/net/index.ts'
 import { MockHost } from './mock/host.ts'
 
@@ -37,12 +38,34 @@ test('an app scheme\'s URLs go to the app\'s backend whole, from its documents a
     const scheme = route('app://obsidian.md/x', 'GET') as { target: BackendTarget }
     assert.equal(crossApp(scheme.target, 'http://acde.local'), true)
     assert.equal(crossApp(scheme.target, 'app://obsidian.md'), false)
-    assert.deepEqual(requestHeaders([['acde-window', '9'], ['x-a', '1']], scheme.target, { origin: true, cookies: true }), [['host', 'obsidian.md'], ['acde-window', '9'], ['x-a', '1'], ['origin', 'app://obsidian.md']], 'no home cookies; the runtime replaces acde-window and acde-scheme')
+    assert.deepEqual(requestHeaders([['acde-window', '9'], ['x-a', '1']], scheme.target, { origin: 'app://obsidian.md', cookies: true }), [['host', 'obsidian.md'], ['acde-window', '9'], ['x-a', '1'], ['origin', 'app://obsidian.md']], 'no home cookies; the runtime replaces acde-window and acde-scheme')
     net.base = () => 'https://example.com/'
     assert.deepEqual(route('app://obsidian.md/x', 'GET'), null, 'a document of another site does not reach the app\'s schemes')
   } finally {
     net.base = base
     installBackendTransport(null)
     mock.schemes.length = 0
+  }
+})
+
+test('a WebSocket to another of the app\'s origins says the document\'s origin, not the target\'s, and carries no home cookies', () => {
+  const sent: [unknown, string, [string, string][]][] = []
+  installBackendTransport({ port: 39517, websocket: (to: unknown, path: string, headers: [string, string][]) => (sent.push([to, path, headers]), 1) } as never)
+  mock.addAppScheme('app', true)
+  cookies.store('sid=home', '/')
+  const base = net.base
+  try {
+    net.base = () => 'app://obsidian.md/index.html'
+    new WebSocket('ws://acde.local/socket')
+    net.base = () => 'http://acde.local/'
+    new WebSocket('ws://acde.local/socket')
+    const origin = (headers: [string, string][]) => headers.find(([n]) => n === 'origin')?.[1]
+    const cookie = (headers: [string, string][]) => headers.find(([n]) => n === 'cookie')?.[1] ?? null
+    assert.deepEqual(sent.map(([, , h]) => [origin(h), cookie(h)]), [['app://obsidian.md', null], ['http://localhost', 'sid=home']])
+  } finally {
+    net.base = base
+    installBackendTransport(null)
+    mock.schemes.length = 0
+    cookies.jar.clear()
   }
 })

@@ -109,9 +109,17 @@ export function crossApp(target: Target, own: string): boolean {
   return !isRemote(target) && target.origin !== null && (target.origin === 'null' || target.origin !== own)
 }
 
-export function requestHeaders(page: Iterable<readonly [string, string]>, target: BackendTarget, options: { origin: boolean; cookies: boolean }): Header[] {
+/** the Origin a request from a document of origin `own` to its app's backend carries: the document's own origin, written as the
+ * backend sees its home (`http://localhost`) when the document is the home origin's */
+export function originHeader(target: BackendTarget, own: string): string {
+  if (target.origin === HOME_ORIGIN && own === HOME_ORIGIN) return `http://${target.host}`
+  if (target.origin === null && !appSchemes.ownsOrigin(own)) return `http://${target.host}`
+  return own
+}
+
+export function requestHeaders(page: Iterable<readonly [string, string]>, target: BackendTarget, options: { origin: string | null; cookies: boolean }): Header[] {
   const out: Header[] = [['host', target.host], ...allowedHeaders(page)]
-  if (options.origin) out.push(['origin', target.scheme ? target.origin! : `http://${target.host}`])
+  if (options.origin !== null) out.push(['origin', options.origin])
   const cookie = options.cookies && !target.scheme ? cookies.header(target.path) : ''
   if (cookie) out.push(['cookie', cookie])
   return out
