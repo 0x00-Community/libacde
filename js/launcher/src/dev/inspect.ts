@@ -500,7 +500,15 @@ export class Inspect {
 
   async #measure(window: InspectWindow, rpc: Rpc, node: number): Promise<PagePoint> {
     if (window.hidden) return { error: Inspect.#minimized(window) }
-    return (await rpc.call('inspect', 'point', [node])) as PagePoint
+    const point = (await rpc.call('inspect', 'point', [node])) as PagePoint
+    return window.kind === 'desktop' && !('error' in point) ? this.#placed(point) : point
+  }
+
+  #placed(point: { readonly x: number; readonly y: number }): PagePoint {
+    const { x, y } = point
+    const inside = ([left, top, width, height]: readonly number[]) => x >= left! && y >= top! && x < left! + width! && y < top! + height!
+    const row = this.#host.shell.windows().find((r) => r.asked && this.#host.panel(r.window ?? r.id) && inside(r.asked))
+    return row?.asked ? { x: x + row.x - row.asked[0], y: y + row.y - row.asked[1] } : point
   }
 
   #uncovered(window: InspectWindow, x: number, y: number): Point {

@@ -1,22 +1,21 @@
 [workspace]
 resolver = "3"
 # wire: the session manager's control channel and the acompositor client protocols, shared by acdes and acdev's guest agent
-members = ["wire"]
-# vendor/blitz: the blitz fork (submodule), its own workspace
+members = ["scene", "wire"]
+# vendor/blitz: the in-tree Blitz workspace
 exclude = ["vendor"]
 
 [workspace.package]
-version = "1.1.1"
+version = "1.1.4"
 license = "AGPL-3.0-only"
 edition = "2024"
 repository = "https://github.com/0x00-Community/libacde"
 
 [workspace.dependencies]
-# acde-scene: Akira-TL/acde-scene, the same commit the blitz fork pins
-acde-scene = { git = "ssh://git@github.com/Akira-TL/acde-scene.git", rev = "ddc9a179ae35f673c81205e3b983d6a4882e4596" }
+acde-scene = { path = "scene" }
 acde-dirs = { path = "dirs" }
 acde-wire = { path = "wire" }
-# blitz: our fork (submodule vendor/blitz, Akira-TL/blitz)
+# blitz: in-tree source snapshot, see vendor/blitz/UPSTREAM
 blitz-dom = { path = "vendor/blitz/packages/blitz-dom", default-features = false }
 blitz-paint = { path = "vendor/blitz/packages/blitz-paint", default-features = false }
 blitz-traits = { path = "vendor/blitz/packages/blitz-traits", default-features = false }
@@ -35,8 +34,9 @@ links = "acde"
 # the package is the library: its sources, the header, the Wayland protocols, the page files build.rs bundles from js/ with
 # manifest/, and the contract level src/host reads from acde-api/api-level
 include = [
-  "/src/**", "/build.rs", "/cbindgen.toml", "/include/**", "/protocol/**", "/js/tsconfig.json", "/js/bundle.ts", "/js/dom/src/**",
-  "/js/page/src/**", "/js/launcher/src/**", "/manifest/**", "/acde-api/api-level", "/LICENSE",
+  "/src/**", "/build.rs", "/cbindgen.toml", "/include/**", "/protocol/**", "/js/tsconfig.json", "/js/acde.lock", "/js/bundle.ts", "/js/dom/src/**",
+  "/js/packed/**", "/js/page/src/**", "/js/launcher/src/**", "/manifest/**", "/acde-api/api-level", "/acde-api/min-api-level",
+  "/acde-api/legacy-icons.json", "/acde-api/vendor/plugin-api/src/**", "/LICENSE",
 ]
 
 [lib]
@@ -218,6 +218,9 @@ engine-j8 = ["dep:j8", "j8/napi"]
 engine-v8 = ["dep:v8"]
 
 [build-dependencies]
+hex = "=0.4.3"
+sha2 = "=0.11.1"
+regex = "=1.13.2"
 cbindgen = { version = "=0.29.4", default-features = false }
 
 [profile.dev]

@@ -96,10 +96,11 @@ fn ok(r: &Value, name: &str) -> Value {
 
 #[test]
 fn the_built_in_module_runs_on_j8() {
-    let bus = Bus::private();
+    let bus = cfg!(target_os = "linux").then(Bus::private);
     let r = check();
     assert!(r.get("failed").is_none(), "{r}");
-    let classes = ["Accessibility", "Appearance", "DesktopBus", "DevTools", "Finder", "Greetd", "Voice"];
+    let classes: &[&str] =
+        if bus.is_some() { &["Accessibility", "Appearance", "DesktopBus", "DevTools", "Finder", "Greetd", "Voice"] } else { &["DevTools", "Finder"] };
     assert_eq!(r["exports"], json!(classes));
     assert!(classes.iter().all(|c| r["kinds"][c] == "function"), "{}", r["kinds"]);
 
@@ -108,6 +109,11 @@ fn the_built_in_module_runs_on_j8() {
     assert_eq!(failure(&r, "Finder.locate(42)").0, "StringExpected");
     assert_eq!(ok(&r, "Finder.call"), json!({ "probe": true }));
 
+    ok(&r, "DevTools.open");
+    assert_eq!(ok(&r, "DevTools.targets"), json!("<undefined>"));
+    assert_eq!(ok(&r, "DevTools.reloading"), json!("<undefined>"));
+
+    let Some(bus) = bus else { return };
     let greetd = std::env::var_os("GREETD_SOCK").is_some();
     assert_eq!(ok(&r, "Greetd.available"), json!(greetd));
     assert_eq!(ok(&r, "Greetd.users"), json!(true));
@@ -115,9 +121,6 @@ fn the_built_in_module_runs_on_j8() {
         assert_eq!(reply_code(&r, "Greetd.login"), "greetd_unavailable");
     }
 
-    ok(&r, "DevTools.open");
-    assert_eq!(ok(&r, "DevTools.targets"), json!("<undefined>"));
-    assert_eq!(ok(&r, "DevTools.reloading"), json!("<undefined>"));
     assert_eq!(ok(&r, "Voice.stop"), json!(false));
 
     if bus.up() {

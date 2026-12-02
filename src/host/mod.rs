@@ -36,6 +36,7 @@ mod modules;
 #[cfg(feature = "engine-v8")]
 mod napi;
 mod offload;
+mod package_graph;
 mod picker;
 mod platform;
 #[cfg(feature = "engine-v8")]

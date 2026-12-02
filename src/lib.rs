@@ -22,6 +22,7 @@ pub mod terminal;
 pub mod vello;
 pub mod webgl;
 
+pub use acde_scene as scene;
 pub use ffi::*;
 pub use host::*;
 #[cfg(feature = "engine-v8")]

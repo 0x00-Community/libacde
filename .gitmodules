@@ -1,4 +1,0 @@
-[submodule "vendor/blitz"]
-	path = vendor/blitz
-	url = git@github.com:Akira-TL/blitz.git
-	branch = main

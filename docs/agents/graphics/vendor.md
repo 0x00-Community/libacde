@@ -1,8 +1,7 @@
 # vendor
 
-依赖来自 crates.io, 加上 git: `vendor/blitz` 是子模块 (`Akira-TL/blitz`, `.gitmodules` 写相对地址 `../blitz.git`, 跟着本仓库的 origin 走;
-fork 自 DioxusLabs/blitz), blitz 的 taffy 照上游 Blitz 钉 DioxusLabs/taffy 的 git 提交 `4e59968`, acss 和 acde-scene 也是钉提交号的 git 依赖
-(见 `docs/agents/dev/release.md`). 根 `Cargo.toml` 用 `[patch.crates-io]` 把 blitz-* 换成子模块里的. 克隆后 `git submodule update --init`.
+`vendor/blitz` 是 DioxusLabs/blitz 的仓内 fork 快照，直接依赖本仓库的 `scene/`. 来源和提交见 `vendor/blitz/UPSTREAM`.
+taffy 和 acss 钉公开 Git 提交 (见 `docs/agents/dev/release.md`). 根 `Cargo.toml` 用路径依赖取 blitz-*.
 小补丁不留: stylo、parley、vello、taffy、libseat-sys、fslock、async-dnssd 都用 crates.io 原版 (servo 版 stylo 没有的 `@container`、
 `accent-color`、`field-sizing`、`prefers-reduced-motion` 和 SVG 的 `pointer-events` 取值随之没有).
 
@@ -10,7 +9,7 @@ fork 自 DioxusLabs/blitz), blitz 的 taffy 照上游 Blitz 钉 DioxusLabs/taffy
 | --- | --- |
 | `wgpu-hal` | crates.io `wgpu-hal` 30.0.2 原样拷入, 只改 EGL 建上下文那几行, 见下 |
 | `fontique` | crates.io `fontique` 0.12.0 原样拷入, 只改回退字体查询的缓存键 (4 行), 见下 |
-| `blitz` (子模块) | DioxusLabs/blitz main `fb297a38` 上接我们的提交: 只留 blitz-dom / blitz-paint / blitz-traits / stylo_taffy / debug_timer (`MIT OR Apache-2.0`) |
+| `blitz` (源码快照) | DioxusLabs/blitz main `fb297a38` 上接我们的提交: 保留 blitz-dom / blitz-paint / blitz-traits / blitz-fonts / acss_taffy / debug_timer (`MIT OR Apache-2.0`) |
 
 blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ever TreeSink; `build_inline_layout_into` 在 `layout/inline/build.rs`; `paint_scene`
 先录进 `acde-scene` 的 `Scene` 再回放 (没有 anyrender, 它的 SVG 画法成了 blitz-paint 的 `svg.rs`); blitz-dom 重新导出 `taffy`, 以及 `style`、`style_dom`、`style_traits`、`parley`、`cssparser` (本仓库不写它们的版本, 经 `blitz_dom::` 用). 验证: 在

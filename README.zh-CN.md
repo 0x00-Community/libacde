@@ -33,13 +33,13 @@ import self from 'acde:window'
 ## 构建
 
 ```sh
-git clone --recurse-submodules https://github.com/0x00-Community/libacde.git
+git clone https://github.com/0x00-Community/libacde.git
 cd libacde
 cargo build
 ```
 
-Blitz fork (`vendor/blitz`) 和 acde-scene 是 GitHub 上的私有仓库, 经 ssh 拉取. 没有它们的权限, 干净构建解析不了依赖.
-构建还要有 bun: `build.rs` 把 `js/` 打包进二进制. 细节见 [docs/agents/dev/build-run.md](docs/agents/dev/build-run.md).
+Blitz fork 和场景 crate 都在本仓库. 构建用到的其他 Git 依赖是公开仓库.
+源码构建用原生 esbuild 或 Bun 打包 `js/`. crates.io 包已带经校验的 bundle，不需要 JavaScript 工具链. 细节见 [docs/agents/dev/build-run.md](docs/agents/dev/build-run.md).
 
 ### 分支
 

@@ -21,6 +21,7 @@ export interface ShellWindow {
   readonly minimize?: boolean
   readonly stage?: boolean
   readonly output?: string
+  readonly asked?: readonly [number, number, number, number]
 }
 
 export interface InjectEvent {

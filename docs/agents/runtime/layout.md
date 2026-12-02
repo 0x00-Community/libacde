@@ -7,7 +7,7 @@
 | `src/render` | Blitz 包成的渲染引擎 (`Document` / `Dom` / `RenderHandle`), 窗框 `Decoration`. `Dom` 在 `dom.rs` (结构、加锁读写的辅助、小工具) 和 `dom/`: `types.rs` (`NodeType` / `Ns` / `Viewport` / `Quad`)、`values.rs` (控件种类、数值字符串、`RangeValue`)、`dom_tree.rs` / `dom_view.rs` (`Dom` 的公开方法: 树、属性、文本、选择器 / 表单、几何、样式、图片、样式表、画布)、`engine_tree.rs` / `engine_state.rs` (`Engine` 上对应的实现: 节点与树操作、解析、属性 / 控件值、焦点选区、滚动、图片状态、innerText)、`select.rs`、`semantics.rs` |
 | `src/gpu` | 设备层: 共享设备 `Gpu` (包着 src/vello 的 `Shared`; WebGPU / WebGL / video / canvas 图都在它上面), 接口 `Compositor` (前端在发布 `Gpu` 时用 `Gpu::set_compositor` 装上) 交出 `Offscreen` (render 画 canvas、滤镜、阴影、截图用); 平铺导出 `acde-scene` 的 2D 场景 (`Scene` / `PaintScene` / 滤镜)、`Part` / `Pass` / `Content`、`Px` / `Backdrop` / `Shadow` / `Effect`、`GpuImage` |
 | `src/vello` | wgpu 后端: vello 画场景 (`Vello`), 合成 (`Composer`, `compose.wgsl`), 离屏 (`Offscreen`: canvas、滤镜、阴影, `blur.wgsl` / `matrix.wgsl`), `GpuImage` / `ImageSet` / `Shared`, `VelloCompositor`; Linux 上 dma-buf 画布导入和 sync_file (`Device`, 会话的 `Raster`). acdev runtime 和会话用它. detour 后端以后放 `src/detour` (feature `detour`) |
-| (git 依赖) | `acde-scene` (独立仓库 `Akira-TL/acde-scene`): 2D 场景 (`Scene` / `PaintScene` / `RenderCommand`)、滤镜 (`Filter` / `FilterEffect`)、合成的部件 (`Part` / `Pass` / `Content` / `Px` / `Backdrop` / `Shadow` / `Effect`, unix 上 `Dmabuf` / `Submitted`). blitz fork、本库和后端共用, 只依赖 kurbo / peniko |
+| `scene/` | `acde-scene`: 2D 场景 (`Scene` / `PaintScene` / `RenderCommand`)、滤镜 (`Filter` / `FilterEffect`)、合成的部件 (`Part` / `Pass` / `Content` / `Px` / `Backdrop` / `Shadow` / `Effect`, unix 上 `Dmabuf` / `Submitted`). blitz fork、本库和后端共用, 只依赖 kurbo / peniko |
 | `wire/` | `acde-wire` (不发到 ac): 会话管家控制套接字的帧格式 (`channel`: JSON 帧、SCM_RIGHTS 描述符、超过 `FRAME_MAX` 经 memfd 的大帧、`Frame` / `Refusal` / `answer` / `event`、接口级别), 原样搬自 acdes `crates/manager/src/wire.rs`; feature `acompositor` 由下面 `protocol/acompositor/` 的 XML 生成 wayland-client 绑定 (`desktop`: 窗口表、`capture`、`window`; `inject`; `shortcut::parse`: 快捷键组合的文字如 `super+h` 换成 `bind_shortcut` 的修饰键与 evdev 键码, 单按 `super` 是键 0, 输入法和桌面都用这一份). `asr`: 本地语音识别服务 (acdes `crates/asr`, Akira-TL/acdes#41) 的线上格式: 套接字路径 `socket_path()` (`$XDG_RUNTIME_DIR/acdes/asr.socket`), 帧 (`u32` 小端长度 + 类型字节 `0x01` JSON 控制 / `0x02` 16 kHz 单声道 s16le 音频, 上限 `MAX_FRAME` 1 MiB; 增量解码 `Frames`), 第 2 版 (`VERSION`): 麦克风只由服务开, 客户端不送音频. 请求 `hello` / `start {client: input-method | voice, hotwords, recognize?, name?}` (按当前默认输入设备开一段; 热词至多 200 个、每个至多 32 字; `recognize: false` 只要音频; `name` 是菜单栏用的稳定标识, 至多 128 字) / `finish` (关麦克风、识别完余下的) / `cancel` (关麦克风直接结束) 与回答 `ready` / `unavailable` / `recording` / `level {value}` (约 50 ms 一次, 0 到 1) / `partial` / `final` (只在识别时) / 音频帧 (只在 `recognize: false` 时, 方向反过来) / `error` (之后接 `done`) / `done`, 原因 `model-missing` / `model-broken` / `runtime-failed` / `bad-request` / `service-missing` (由客户端在连不上时给) / `microphone-failed`; 可多路同时开, 没有占用. 服务端 (acdes) 与 `acde:voice` 的两个后端共用这一份. acdes (管家、会话、合成器) 和 acdev 的客户机代理 `acdev-agent` 都用这一份; 只依赖 rustix 与 serde_json, 开 `acompositor` 才带 wayland-client |
 | `dirs/` | `acde-dirs`: XDG 用户目录 (`Place`: desktop、documents、downloads、music、pictures、videos 与变量名、缺省英文名的对照) 和 `~/.config/user-dirs.dirs` 的读法 (`listed`、`$HOME` 展开的 `expanded`、Unix 上的取法 `user_dir`: 列的值是绝对路径且不是主目录本身才用, 否则用缺省名). 本库 `runtime/fs/workspace/userdirs.rs` 与 acdes 的管家 (给受限应用挂公共位置)、会话 (截图的默认目录) 都用这一份, 不另写; 只用标准库, 发到 ac |
 | `protocol/acompositor/` | acompositor 的私有协议 `acompositor-desktop-v1.xml`、`acompositor-inject-v1.xml`, 合成器 (acdes, 服务端) 与客户端 (acdes 会话、acdev 代理, 经 `acde-wire`) 共用这一份. **协议的主人是 acdes**: 放在这里只因为两个仓都要用 (只此一份), 改协议要 acdes 一方同意, 改动和 acdes 的实现同一波推 |
@@ -25,11 +25,18 @@
 ## js: 运行时自带的 JS
 
 网页接口层和页面胶水在 `js/` (原 `web/` 删除后从 git 历史 91e7dd1e^ 取回; "不出现 JS" 只针对 SDK), 是运行时的内部组件: 不发布、不进 SDK,
-也不再有单独的 `web.js` 文件. `build.rs` 用 bun (`ACDEV_BUN`, 默认 `bun`) 把 `js/page/src/worker.ts` 打成一个 ES 模块
+也不再有单独的 `web.js` 文件. 源码构建时 `build.rs` 用原生 esbuild（或 Bun）把 `js/page/src/worker.ts` 打成一个 ES 模块
 (`$OUT_DIR/page.js`, 压缩空白和语法、保留名字), 契约级别取 `acde-api/api-level`、最低支持级别取 `acde-api/min-api-level`、版本取包版本 (`ACDEV_API_LEVEL`、
 `ACDEV_MIN_API_LEVEL`、`ACDEV_RUNTIME_VERSION` 三个 define), `src/host/web.rs` 用 `include_str!` 嵌进二进制, web 线程从 `acde-runtime:/page.js` 加载它
 (`WebLoader` 认这个地址); 同样把 `js/page/src/webworker.ts` 打成 `webworker.js`, Web Worker 的线程从 `acde-runtime:/webworker.js` 加载它
-(它只引 acde-dom 的 `core/` 和 `worker/`, 不带 DOM). 所以构建运行时库要有 bun. 打包命令只在 `js/bundle.ts` 一处 (`bun bundle.ts [输出目录] [版本]`, 默认 `js/dist`, `build.rs` 也调它).
+(它只引 acde-dom 的 `core/` 和 `worker/`, 不带 DOM).
+不用 Node/Bun 的运行时引导使用 acdev 仓库的 `scripts/pm/install.mjs`，命令见 acdev 的 `docs/agents/runtime-build.md`。
+也可以用已有内置包管理的 acdev 对本仓的 `js/` 运行 `acdev pm install js --target linux-arm64`。
+把它返回的路径设为 `ACDEV_ESBUILD`，再按原有 Cargo 命令构建。
+引导从 `js/acde.lock` 读取精确版本和 SHA-512, 用 curl 和 tar 从 registry.npmjs.org 装到 `js/.acde/packages`.
+锁只包含原生 esbuild 0.28.2 的各平台包。Cargo 用它编译四个模块，输入全部是仓库源码。
+旧 CI 也可从 `js/node_modules` 找已有的原生 esbuild. 未装 esbuild 的源码环境可用 Bun. crates.io 包携带这四个已打包
+的模块，构建脚本校验后直接使用. JS 测试和开发脚本仍使用原有的 Bun 环境.
 **名字不能被打包改掉**: 一个包里两个同名的顶层符号, bun 把后一个改名 (`URL2`), 而 bun 1.4.4 的 `--keep-names` 对这种改名不补 `name`,
 页面里 `URL.name` 就成了 `"URL2"`, WPT 和 idlharness 按名字认接口 (11-22 `DOMException2` 一次掉了约 160 个子测试). 测试 (`dom/test/harness.ts`) 用 esbuild 的 `keepNames` 打包,
 看不出这个问题, 所以 `bundle.ts` 打完每个包都查一遍: 包里有 `class X<数字>`, 而源码里声明了 `X`、没声明 `X<数字>`, 就报错退出
@@ -395,3 +402,6 @@ iframe 里的键不经这条路 (焦点在 iframe 里时菜单快捷键不起作
 
 **重载时交还快捷键**: 页面经 `windows.shortcut` 登记的会话级和桌面级快捷键都登记在启动器这个进程的 Shell 上, 页面重载 (`window.reload`、开发重载) 时进程和连接都不变,
 旧的登记会留着, 新页面再登记同一组合就被 acompositor 以 "another holds it" 拒掉. 启动器记下本页登记过的快捷键, 重起页面前逐个 `unshortcut` 交还.
+
+`acdev run` 的文件模块加载器识别项目的 `.acde-pm/current`。它指向一次完整安装的依赖图。项目入口按根依赖别名加载包，包内的裸导入按该包的 locator 查依赖；同名的不同版本以及 peer 上下文可以共存。已从旧图载入的文件继续按旧图解析。每个包的子路径再按 package.json 的 exports 或入口解析。
+没有当前图时，加载器也能读 v1 工具锁装在 `.acde/packages/` 里的包（包括 `@esbuild/<平台>`）；安装完成的包带有 `.acdev-integrity`。已有 v2 图的项目按图中声明的依赖解析。

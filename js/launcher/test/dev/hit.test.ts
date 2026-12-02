@@ -64,3 +64,23 @@ describe('what lies under a point of the screen', () => {
     assert.deepEqual(await new Inspect(host([], answer)).hit(1, 1), { x: 1, y: 1, window: null, surface: 'none' })
   })
 })
+
+describe('a desktop panel the compositor anchored away from where the page asked', () => {
+  test('act on its element presses where the panel is drawn, and hit finds the panel there', async () => {
+    const played: { type: string; x?: number; y?: number }[] = []
+    const desktop = row(0, -1, [0, 0, 1280, 800])
+    const panel = row(1108, 9, [394, 34, 630, 226], { mode: 'pinned', asked: [394, 0, 630, 226] })
+    const rpc = { call: async (_s: string, method: string) => (method === 'point' ? { x: 563, y: 64 } : null) } as unknown as Rpc
+    const inspect = new Inspect({
+      ...host([desktop, panel], () => null, [1108]),
+      web: (window) => (window === 0 ? rpc : null),
+      shell: { focus: () => {}, windows: () => [desktop, panel], inject: () => {}, play: async (events) => void played.push(...events) },
+    })
+    const done = await inspect.act('w0.12', 'click', null)
+    assert.equal(done.ok, true, done.text)
+    const pressed = played.filter((e) => e.type === 'down' || e.type === 'up')
+    assert.deepEqual(pressed.map((e) => [e.x, e.y]), [[563, 98], [563, 98]])
+    const hit = await inspect.hit(563, 98)
+    assert.deepEqual([hit.surface, hit.local], ['panel', [169, 64]])
+  })
+})

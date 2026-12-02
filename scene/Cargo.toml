@@ -1,0 +1,15 @@
+[package]
+name = "acde-scene"
+description = "The 2D scene that blitz paints into and the GPU backends draw: commands, filters, compose parts"
+version = "0.1.0"
+edition = "2024"
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+kurbo = "=0.13.1"
+peniko = "=0.6.1"
+
+[dev-dependencies]
+naga = { version = "=30.0.2", features = ["wgsl-in"] }
