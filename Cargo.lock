@@ -1438,7 +1438,7 @@ dependencies = [
 name = "fontique"
 version = "0.14.0"
 dependencies = [
- "hashbrown 0.17.2",
+ "hashbrown",
  "linebender_resource_handle",
  "memmap2",
  "objc2",
@@ -1792,7 +1792,7 @@ name = "gpu-allocator"
 version = "0.28.0"
 dependencies = [
  "ash",
- "hashbrown 0.16.1",
+ "hashbrown",
  "log",
  "presser",
  "thiserror 2.0.21",
@@ -2010,17 +2010,6 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
-version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
-dependencies = [
- "allocator-api2",
- "equivalent",
- "foldhash",
-]
-
-[[package]]
-name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
@@ -2038,7 +2027,7 @@ version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
 dependencies = [
- "hashbrown 0.17.2",
+ "hashbrown",
 ]
 
 [[package]]
@@ -2389,7 +2378,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
- "hashbrown 0.17.2",
+ "hashbrown",
  "serde",
  "serde_core",
 ]
@@ -3083,7 +3072,7 @@ dependencies = [
  "cfg_aliases",
  "codespan-reporting",
  "half",
- "hashbrown 0.17.2",
+ "hashbrown",
  "indexmap",
  "libm",
  "log",
@@ -3102,7 +3091,7 @@ version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "14474170feb673cfb18b3565111a9869797cc1d290fb9ec969c53f5e1e231c6d"
 dependencies = [
- "hashbrown 0.17.2",
+ "hashbrown",
  "indexmap",
  "rustc-hash 1.1.0",
  "serde",
@@ -3598,7 +3587,7 @@ dependencies = [
  "bitflags",
  "foldhash",
  "futures-core",
- "hashbrown 0.17.2",
+ "hashbrown",
  "log",
  "ntex-bytes",
  "ntex-error",
@@ -4103,7 +4092,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61c998861be0826caf644770d2c2471af7c8167d39094dc863fa02e46de7ae73"
 dependencies = [
  "fontique",
- "hashbrown 0.17.2",
+ "hashbrown",
  "linebender_resource_handle",
  "parlance",
  "parley_engine",
@@ -4710,7 +4699,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9776093b7ca170454ab1406954f7b7d97a57c51dc6c0642957fb2ef25c2d399"
 dependencies = [
  "bytes",
- "hashbrown 0.17.2",
+ "hashbrown",
  "indexmap",
  "munge",
  "ptr_meta",
@@ -6454,7 +6443,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "document-features",
- "hashbrown 0.17.2",
+ "hashbrown",
  "js-sys",
  "log",
  "naga",
@@ -6485,7 +6474,7 @@ dependencies = [
  "bytemuck",
  "cfg_aliases",
  "document-features",
- "hashbrown 0.17.2",
+ "hashbrown",
  "indexmap",
  "log",
  "naga",
@@ -6549,7 +6538,7 @@ dependencies = [
  "glow",
  "glutin_wgl_sys",
  "gpu-allocator",
- "hashbrown 0.17.2",
+ "hashbrown",
  "js-sys",
  "khronos-egl",
  "libc",

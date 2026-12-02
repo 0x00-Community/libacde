@@ -90,7 +90,7 @@ required-features = [
 ]
 
 [dependencies.ash]
-version = "0.38"
+version = "=0.38.0"
 features = ["debug"]
 optional = true
 default-features = false
@@ -106,23 +106,23 @@ optional = true
 default-features = false
 
 [dependencies.hashbrown]
-version = "0.16.0"
+version = "=0.17.2"
 optional = true
 
 [dependencies.log]
-version = "0.4"
+version = "=0.4.35"
 default-features = false
 
 [dependencies.presser]
-version = "0.3"
+version = "=0.3.1"
 default-features = false
 
 [dependencies.thiserror]
-version = "2.0"
+version = "=2.0.21"
 default-features = false
 
 [dev-dependencies.ash]
-version = "0.38"
+version = "=0.38.0"
 features = [
     "debug",
     "loaded",
@@ -130,20 +130,20 @@ features = [
 default-features = false
 
 [dev-dependencies.env_logger]
-version = "0.11"
+version = "=0.11.12"
 
 [target.'cfg(target_vendor = "apple")'.dependencies.objc2]
-version = "0.6"
+version = "=0.6.5"
 optional = true
 default-features = false
 
 [target.'cfg(target_vendor = "apple")'.dependencies.objc2-foundation]
-version = "0.3"
+version = "=0.3.2"
 optional = true
 default-features = false
 
 [target.'cfg(target_vendor = "apple")'.dependencies.objc2-metal]
-version = "0.3"
+version = "=0.3.2"
 features = [
     "MTLAccelerationStructure",
     "MTLAllocation",
@@ -159,7 +159,7 @@ optional = true
 default-features = false
 
 [target.'cfg(target_vendor = "apple")'.dev-dependencies.objc2-metal]
-version = "0.3"
+version = "=0.3.2"
 features = ["MTLPixelFormat"]
 default-features = false
 
