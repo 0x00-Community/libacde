@@ -81,7 +81,7 @@ function pageBrowserHeaders(page: readonly Header[], accept: boolean): Header[] 
 }
 
 type Loaded = { bytes: Uint8Array; type: string }
-type Routed = { target: Target } | { asset: Loaded } | null
+type Routed = { target: Target } | { asset: Loaded; crossOrigin?: true } | null
 
 export const NO_NETWORK = 'another host, and this page has no network'
 
@@ -122,7 +122,10 @@ function servedModule(url: string): Loaded | null {
   if (!transport?.requestSync) return null
   const routed = route(url, 'GET')
   if (!routed) return null
-  if ('asset' in routed) return routed.asset
+  if ('asset' in routed) {
+    if (routed.crossOrigin) throw new TypeError(`Failed to load module script: ${url}: CORS: No 'Access-Control-Allow-Origin' header is present on the requested resource.`)
+    return routed.asset
+  }
   if (isRemote(routed.target)) return null
   let answer: ReturnType<typeof exchangeSync>
   try {
@@ -188,10 +191,16 @@ export function route(given: string, method: string): Routed {
     return null
   }
   const own = ownPlace()
-  const home = appSchemes.ownsOrigin(own.origin) ? HOME_ORIGIN : own.origin
-  if (!connection && parsed.origin === home && (method === 'GET' || method === 'HEAD')) {
+  const reading = !connection && (method === 'GET' || method === 'HEAD')
+  if (reading && parsed.origin === own.origin) {
     const bytes = host.readAsset(parsed.href)
     if (bytes) return { asset: { bytes, type: typeOfName(parsed.pathname) || 'application/octet-stream' } }
+  }
+  // the app's files seen from another of its origins (an app scheme's document): another origin's resources, which the
+  // answer marks so that CORS-mode readers refuse them (the files send no Access-Control-Allow-Origin) and no-cors ones taint
+  if (reading && parsed.origin === HOME_ORIGIN && own.origin !== HOME_ORIGIN && appSchemes.ownsOrigin(own.origin)) {
+    const bytes = host.readAsset(parsed.href)
+    if (bytes) return { asset: { bytes, type: typeOfName(parsed.pathname) || 'application/octet-stream' }, crossOrigin: true }
   }
   const target = backendTarget(parsed, own)
   if (target) return { target }
@@ -629,6 +638,7 @@ export function exchange(
           return send(routed.target, next, nextMethod, nextHeaders, toGet ? null : body)
         }
         if (!routed) return fail(`redirected to ${next}, which cannot be reached`)
+        if (routed.crossOrigin && request.mode !== 'no-cors') return blocked(`No 'Access-Control-Allow-Origin' header is present on ${next}.`)
         finished = true
         on.head({ status: 200, statusText: 'OK', headers: assetHead(routed.asset), url: next, redirected: true, type: 'basic' })
         if (nextMethod !== 'HEAD') on.chunk(routed.asset.bytes)
@@ -757,6 +767,13 @@ function aborted(signal: SignalLike): unknown {
   return signal.reason ?? new DOMException('The user aborted a request.', 'AbortError')
 }
 
+function opaqueResponse(): Response {
+  const response = new Response(null)
+  Object.defineProperty(response, 'status', { value: 0 })
+  Object.defineProperty(response, 'type', { value: 'opaque' })
+  return response
+}
+
 function assetResponse(request: Request, found: Loaded): Response {
   const response = new Response(request.method === 'HEAD' ? null : found.bytes, { status: 200, statusText: 'OK', headers: assetHead(found) })
   response.url = request.url
@@ -776,9 +793,7 @@ async function fetchBackend(request: Request, target: Target, signal: SignalLike
       head(head) {
         if (head.type === 'opaque') {
           settle()
-          response = new Response(null)
-          Object.defineProperty(response, 'status', { value: 0 })
-          Object.defineProperty(response, 'type', { value: 'opaque' })
+          response = opaqueResponse()
           return resolve(response)
         }
         if (head.status < 200 || head.status > 599) {
@@ -912,6 +927,15 @@ export function fetch(input: string | URL | Request, init?: RequestInit): Promis
       if (!routed) {
         tracked?.error(unreachable(request.url))
         return reject(new TypeError('Failed to fetch'))
+      }
+      if (routed.crossOrigin) {
+        if (request.mode !== 'no-cors') {
+          tracked?.error('CORS: no Access-Control-Allow-Origin')
+          return reject(new TypeError('Failed to fetch', { cause: new Error(`CORS: No 'Access-Control-Allow-Origin' header is present on ${request.url}.`) }))
+        }
+        tracked?.response(200, 'OK', assetHead(routed.asset))
+        tracked?.end(0)
+        return resolve(opaqueResponse())
       }
       tracked?.response(200, 'OK', assetHead(routed.asset))
       tracked?.received(routed.asset.bytes.length, routed.asset.bytes)

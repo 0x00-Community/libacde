@@ -37,10 +37,12 @@
   就显示什么, 不回退到 entry), `location`、`document.URL`、`origin`、相对地址和 `/` 开头的地址都按它. 登记随窗口: 页面经 `window.serveScheme` 告诉启动器,
   之后的文档 `init.schemes` 带着它在解析地址之前登记; Worker 随 `WorkerEnv.schemes`.
   源之间的隔离: 应用的各个源 (`http://acde.local` 和各个标准 scheme 的) 之间的请求是跨源的 (`core/backend.ts` `crossApp`): 带 `Origin`、非简单请求先预检、
-  回答要允许这个源 (CORS, 同对网络), 不带 cookie; cookie 罐只是 `http://acde.local` 的 (scheme 的文档 `document.cookie` 是空的, 写入不存; 发往 scheme
-  的请求不带也不存). 例外: 应用包里的文件 (`http://acde.local` 的资源, GET / HEAD) 应用自己的哪个源都能直接读, 它们是应用发出来的代码和资源, 不是哪个源的
-  数据 (Electron 的 preload 要从包里 `require`). 别的站点的文档 (`<iframe>` 里的远程页面) 碰不到应用的 scheme. 还没有: 网页存储 (`localStorage`、IndexedDB、
-  Cache) 仍按应用分区, 不按源, 同一应用的几个源共用一份.
+  回答要允许这个源 (CORS, 同对网络), `Origin` 是发请求的文档的源 (WebSocket 也是, `originHeader`), 不带 cookie; cookie 罐只是 `http://acde.local` 的
+  (scheme 的文档 `document.cookie` 是空的, 写入不存; 发往 scheme 的请求不带也不存). 应用包里的文件 (`http://acde.local` 的资源) 对 scheme 的文档也是
+  别的源的: `route` 给它们标 `crossOrigin`, CORS 模式的读 (`fetch`、XHR、字体、带 `crossorigin` 的样式表、模块脚本经 `moduleSource`) 失败, no-cors 的
+  (`<img>`、样式表、经典脚本、`fetch` 的 `no-cors`) 照取, 结果不透明. 移植层要读包里的文件时由应用自己的后端供 (Electron 的 hub 在每个源上答
+  `/__acde_electron/app/…`). 别的站点的文档 (`<iframe>` 里的远程页面) 碰不到应用的 scheme. 还没有: 网页存储 (`localStorage`、IndexedDB、
+  Cache) 仍按应用分区, 不按源, 同一应用的几个源共用一份; `import` 包里的模块 (`modules.rs` 直接读盘的那条路) 不查源, 预加载模块靠它载入.
   **地址别名** (`acde:window` `alias(from, to)`, 已过时, 改用 `serveScheme`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
   之后以 `from` 开头的地址都从 `ORIGIN + to + 余下部分` 取: 模块 (`modules.rs` `mapped` 解析完再换, `import` 的入口也换; 表在线程里, 页面和它的隔离世界共用) 和
   `core/net` `route` (fetch、XHR、样式表、图片、字体都经它). 同一个 `from` 再设就换掉旧的; 最长前缀优先. 表按线程: 页面开 Worker 时把当时的别名随 `WorkerEnv.aliases` 交给它 (`urlAliases`), Worker 线程里照设一遍; 脚本地址本身是别名地址的也先换掉.

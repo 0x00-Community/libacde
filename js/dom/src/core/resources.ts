@@ -69,11 +69,16 @@ export function loadResource(given: string, destination: string, cors: string, d
     failed(url, unreachable(url))
     return done(null, false)
   }
-  if ('asset' in routed) {
-    served(kind, url, routed.asset)
-    return done(routed.asset.bytes, false)
-  }
   const font = destination === 'font'
+  if ('asset' in routed) {
+    if (routed.crossOrigin && (font || cors)) {
+      Tracked.start(kind, 'GET', url)?.error('CORS: no Access-Control-Allow-Origin')
+      failed(url, `CORS: No 'Access-Control-Allow-Origin' header is present on the requested resource.`)
+      return done(null, false)
+    }
+    served(kind, url, routed.asset)
+    return done(routed.asset.bytes, routed.crossOrigin === true)
+  }
   const accept = ACCEPT[destination]
   const headers: Header[] = accept ? [['accept', accept]] : []
   const credentials = font || cors === 'anonymous' ? 'same-origin' : 'include'

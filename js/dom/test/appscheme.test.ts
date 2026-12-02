@@ -39,3 +39,22 @@ test('a page navigates to an app scheme\'s URL as to its own, firing navigate; a
   assert.deepEqual(out, ['app://obsidian.md/index.html'])
   assert.deepEqual(web.json('kinds'), [], 'another origin: no navigate event')
 })
+
+test('the app\'s packaged files are another origin\'s to a scheme document: CORS-mode reads fail, no-cors ones are opaque', async () => {
+  using web = await page('<!doctype html><html><body></body></html>', { url: 'app://obsidian.md/index.html', schemes: [['app', true]] })
+  web.host.assets.set('/pkg.json', '{"secret":1}')
+  web.run(`globalThis.out = {}
+    fetch('http://acde.local/pkg.json').then((r) => r.text()).then((t) => out.cors = t, (e) => out.cors = e.name)
+    fetch('http://acde.local/pkg.json', { mode: 'no-cors' }).then((r) => out.opaque = [r.type, r.status], (e) => out.opaque = e.name)
+    try { const x = new XMLHttpRequest(); x.open('GET', 'http://acde.local/pkg.json', false); x.send(); out.xhr = x.responseText } catch (e) { out.xhr = e.name }`)
+  await web.wait(5)
+  assert.deepEqual(web.json('out'), { xhr: 'NetworkError', cors: 'TypeError', opaque: ['opaque', 0] })
+})
+
+test('the home origin\'s document still reads its packaged files', async () => {
+  using web = await page('<!doctype html><html><body></body></html>', { schemes: [['app', true]] })
+  web.host.assets.set('/pkg.json', '{"own":1}')
+  web.run(`globalThis.out = null; fetch('/pkg.json').then((r) => r.json()).then((j) => out = j)`)
+  await web.wait(5)
+  assert.deepEqual(web.json('out'), { own: 1 })
+})
