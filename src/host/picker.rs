@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 
-use crate::model::{FileFilter, OpenRequest, SaveRequest};
+use crate::model::{FileFilter, MessageBoxAnswer, MessageBoxRequest, OpenRequest, SaveRequest};
 use crate::runtime::{Dropped, EntryKind, FsError, LentFile, LentRoot, Opened, PickedFolders, Range, Workspace};
 
 use crate::host::binding::{Args, Error, ErrorKind, Later, Runner, Value};
@@ -285,7 +285,54 @@ fn chosen_paths(chosen: Result<Option<Vec<String>>, String>) -> Result<Value, Er
     }
 }
 
+#[derive(serde::Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct MessageBox {
+    r#type: String,
+    title: String,
+    message: String,
+    detail: String,
+    buttons: Vec<String>,
+    default_id: usize,
+    cancel_id: usize,
+    checkbox_label: String,
+    checkbox_checked: bool,
+}
+
+fn message_box(given: Option<serde_json::Value>) -> Result<MessageBoxRequest, Error> {
+    let given: MessageBox =
+        given.map(serde_json::from_value).transpose().map_err(|e| Error::new(ErrorKind::Type, format!("messageBox: {e}")))?.unwrap_or_default();
+    let buttons = if given.buttons.is_empty() { vec!["OK".to_owned()] } else { given.buttons };
+    let last = buttons.len() - 1;
+    Ok(MessageBoxRequest {
+        kind: given.r#type,
+        title: given.title,
+        message: given.message,
+        detail: given.detail,
+        default_id: given.default_id.min(last),
+        cancel_id: given.cancel_id.min(last),
+        buttons,
+        checkbox_label: given.checkbox_label,
+        checkbox_checked: given.checkbox_checked,
+    })
+}
+
+fn answered(answer: Result<Option<MessageBoxAnswer>, String>) -> Result<Value, Error> {
+    match answer {
+        Ok(Some(MessageBoxAnswer { response, checkbox_checked })) => {
+            Ok(Value::Object(vec![("response", (response as f64).into()), ("checkboxChecked", checkbox_checked.into())]))
+        }
+        Ok(None) => Ok(Value::Null),
+        Err(message) => Err(Error::new(ErrorKind::Error, message)),
+    }
+}
+
 crate::host::binding::natives! { pub(crate) PICK:
+    "messageBox" => fn show_message_box(args) {
+        let request = message_box(args.given_json(0))?;
+        let platform = crate::host::sys::platform()?;
+        picked(move || platform.message_box(request), answered)
+    }
     "pickPaths" => fn pick_paths(args) {
         let kind = args.text(0).unwrap_or_default();
         let (title, multiple, filters) = (args.text(1).unwrap_or_default(), args.flag(2).unwrap_or(false), filters(args.given_json(3)));

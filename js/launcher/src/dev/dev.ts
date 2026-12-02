@@ -30,6 +30,7 @@ export interface DevShell {
   answerFolder?(path: string | null): void
   answerOpen?(paths: string[] | null): void
   answerSave?(path: string | null): void
+  answerMessage?(button: number | null, checked: boolean): void
   drop?(window: number, paths: string[], x?: number, y?: number): void
   readClipboard?(): string
   writeClipboard?(text: string): void
@@ -446,12 +447,18 @@ export class DevChannel {
   }
 
   #choose(args: Record<string, unknown>): Record<string, unknown> {
-    const kinds = (['folder', 'open', 'save'] as const).filter((kind) => args[kind] !== undefined)
-    if (kinds.length !== 1) throw new Error('choose: give exactly one of folder, open or save')
+    const kinds = (['folder', 'open', 'save', 'button'] as const).filter((kind) => args[kind] !== undefined)
+    if (kinds.length !== 1) throw new Error('choose: give exactly one of folder, open, save or button')
     const kind = kinds[0]!
     const answer = args[kind]
     const path = (value: unknown) => typeof value === 'string' && isAbsolute(value)
     const shell = this.#host.shell
+    if (kind === 'button') {
+      if (!shell.answerMessage) throw new Error('choose: this runtime shows no message boxes of its own, so there is nothing to answer beforehand')
+      if (answer !== null && !(Number.isInteger(answer) && (answer as number) >= 0)) throw new Error("choose: button is a button's index (0 is the first), or null to cancel")
+      shell.answerMessage(answer as number | null, args['checked'] === true)
+      return { button: answer, checked: args['checked'] === true }
+    }
     if (!shell.answerFolder || !shell.answerOpen || !shell.answerSave) {
       throw new Error('choose: this backend asks the portal, it cannot be answered beforehand (host windows only)')
     }

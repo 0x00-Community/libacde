@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { AppBackend, BackendPlace, SharedBackend } from '../src/backend/backend.ts'
+import { AppBackend, BackendCalls, BackendPlace, SharedBackend } from '../src/backend/backend.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
-import { endGroup } from '../../page/src/sys/process.ts'
+import { endGroup, process } from '../../page/src/sys/process.ts'
 
 bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, env: () => ({}), stderr: () => undefined } } as never)
 
@@ -53,6 +53,17 @@ test('ending a backend group: SIGTERM, then SIGKILL for whatever in it outlives 
   assert.deepEqual(polite.signals, ['SIGTERM'])
 })
 
+test("an app backend gets the session's temp folder and places, so its own paths are the ones the runtime gives pages", () => {
+  const session: Record<string, string> = {
+    HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/Users/me/Dopame', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
+    XDG_DOWNLOAD_DIR: '/Users/me/Dopame/Downloads', ACDE_DEV: '1', SECRET_TOKEN: 'no', XDG_CONFIG_HOME: '/Users/me/.config',
+  }
+  assert.deepEqual(BackendPlace.session((key) => session[key]), {
+    HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/Users/me/Dopame', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
+    XDG_DOWNLOAD_DIR: '/Users/me/Dopame/Downloads',
+  })
+})
+
 describe('the lifetime of an app backend', () => {
   const found = (id: string, lifetime?: 'window' | 'app') =>
     ({ dir: '/pkg', resources: [], app: { id, backend: { entry: `/app/${id}/backend/server.js`, port: 3000, ...(lifetime && { lifetime }) } } }) as never
@@ -79,5 +90,146 @@ describe('the lifetime of an app backend', () => {
     const again = AppBackend.of(found('editor', 'app'))
     assert.equal(SharedBackend.users('editor'), 1)
     await again.close()
+  })
+})
+
+describe('the call link of an app backend (ACDE_APP_CALLS=fd)', () => {
+  const answers: [string, boolean][] = []
+  const answer = (text: string, waiting: boolean) => void answers.push([text, waiting])
+  const reported: string[] = []
+  const report = (line: string) => void reported.push(line)
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  test('a call is answered on the fd the backend waits on, with its value or its error', async () => {
+    answers.length = 0
+    const host = {
+      call: (name: string, args: Readonly<Record<string, unknown>>) => {
+        if (name === 'fails') throw Object.assign(new Error('no'), { status: 403, code: 'forbidden' })
+        return { name, args }
+      },
+    }
+    BackendCalls.take(JSON.stringify({ id: 1, call: 'choose', args: { kind: 'open' }, wait: true }), host, answer, report)
+    BackendCalls.take(JSON.stringify({ id: 2, call: 'fails' }), host, answer, report)
+    BackendCalls.take(JSON.stringify({ id: 3, call: 'open', args: [1] }), host, answer, report)
+    await settle()
+    assert.deepEqual(answers.map(([text, waiting]) => [JSON.parse(text), waiting, text.endsWith('\n')]), [
+      [{ id: 1, ok: true, value: { name: 'choose', args: { kind: 'open' } } }, true, true],
+      [{ id: 2, ok: false, error: { message: 'no', code: 'forbidden', status: 403 } }, false, true],
+      [{ id: 3, ok: true, value: { name: 'open', args: {} } }, false, true],
+    ])
+  })
+
+  test('lines that are not calls are reported and left unanswered; without a host every call is refused', async () => {
+    answers.length = 0
+    reported.length = 0
+    BackendCalls.take('not json', null, answer, report)
+    BackendCalls.take(JSON.stringify({ call: 'x' }), null, answer, report)
+    BackendCalls.take(JSON.stringify({ id: 4, call: 'choose', wait: true }), null, answer, report)
+    await settle()
+    assert.equal(reported.length, 2)
+    assert.equal(answers.length, 1)
+    assert.deepEqual(JSON.parse(answers[0]![0]).error.code, 'unsupported')
+  })
+})
+
+describe('an app whose backend lives by itself (lifetime: self)', () => {
+  type Spawned = { argv: readonly string[]; options: { env: Record<string, string>; calls?: boolean }; exit: (code: number | null, signal: number | null) => void; call?: (line: string) => void }
+  const spawned: Spawned[] = []
+  const said: [number, string, boolean][] = []
+  let pid = 100
+  const logged: string[] = []
+  const natives = (answer = true) => bindNatives({
+    host: { log: (_level: number, _target: string, text: string) => void logged.push(text), logEnabled: () => true },
+    sys: {
+      platform: 'linux', argv: [], pid: 1, getuid: () => 1000, env: () => ({ PATH: '/bin', XDG_RUNTIME_DIR: '/run/test', XDG_DATA_HOME: '/data' }),
+      stderr: () => undefined, remove: () => undefined, mkdir: () => undefined, chmod: () => undefined, readDir: () => [], exists: () => false,
+      stat: (path: string) => (path === '/bin/node' || path.endsWith('.js') ? { isFile: true, isDirectory: false } : null),
+      proxyEnv: () => ({}), kill: () => false, homedir: () => '/home/me', tmpdir: () => '/tmp',
+      spawn: (argv: readonly string[], options: Spawned['options'], exit: Spawned['exit'], _out: unknown, call?: Spawned['call']) => {
+        spawned.push({ argv, options, exit, ...(call && { call }) })
+        return ++pid
+      },
+      ...(answer && { answer: (to: number, text: string, waiting: boolean) => said.push([to, text, waiting]) > 0 }),
+    },
+  } as never) ?? Object.assign(process.env, { PATH: '/bin', XDG_RUNTIME_DIR: '/run/test', XDG_DATA_HOME: '/data' })
+  const found = { dir: '/pkg', resources: [{ prefix: '/app/notes/', dirs: ['/pkg/web'] }], app: { id: 'notes', backend: { entry: '/app/notes/server.js', port: 3000, runtime: 'node', lifetime: 'self' } } } as never
+  const events: string[] = []
+  const host = { call: (name: string) => name, started: () => void events.push('started'), ended: () => void events.push('ended') }
+
+  test('it gets the call link, outlives its last window, and its own exit ends the app', async () => {
+    natives()
+    spawned.length = 0
+    events.length = 0
+    const window = AppBackend.of(found, host)
+    window.start()
+    assert.deepEqual(logged.filter((line) => line.includes('not started')), [])
+    assert.equal(spawned.length, 1)
+    assert.equal(spawned[0]!.options.calls, true)
+    assert.equal(spawned[0]!.options.env['ACDE_APP_CALLS'], 'fd')
+    assert.deepEqual(events, ['started'])
+    spawned[0]!.call!(JSON.stringify({ id: 7, call: 'ping', wait: true }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.deepEqual(said.at(-1), [pid, '{"id":7,"ok":true,"value":"ping"}\n', true])
+    await window.close()
+    assert.equal(SharedBackend.alone('notes'), true)
+    assert.deepEqual(events, ['started'])
+    const again = AppBackend.of(found, host)
+    again.start()
+    assert.equal(spawned.length, 1)
+    assert.equal(SharedBackend.alone('notes'), false)
+    await again.close()
+    spawned[0]!.exit(0, null)
+    assert.deepEqual(events, ['started', 'ended'])
+    assert.equal(SharedBackend.users('notes'), 0)
+    assert.equal(SharedBackend.alone('notes'), false)
+  })
+
+  test('a crash ends it too (an Electron app is its main process), and the session stops the ones left without windows', async () => {
+    natives()
+    spawned.length = 0
+    events.length = 0
+    const window = AppBackend.of(found, host)
+    window.start()
+    spawned[0]!.exit(null, 11)
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    assert.equal(spawned.length, 1)
+    assert.deepEqual(events, ['started', 'ended'])
+    await window.close()
+    const next = AppBackend.of(found, host)
+    next.start()
+    await next.close()
+    assert.equal(SharedBackend.alone('notes'), true)
+    const stopping = SharedBackend.stopAll()
+    spawned[1]!.exit(null, 15)
+    await stopping
+    assert.deepEqual(events, ['started', 'ended', 'started', 'ended'])
+    assert.equal(SharedBackend.alone('notes'), false)
+  })
+
+  test('the session ends: a self backend stops even while a window still holds it', async () => {
+    natives()
+    spawned.length = 0
+    events.length = 0
+    const window = AppBackend.of(found, host)
+    window.start()
+    const stopping = SharedBackend.stopAll()
+    spawned[0]!.exit(null, 15)
+    await stopping
+    assert.deepEqual(events, ['started', 'ended'])
+    assert.equal(SharedBackend.users('notes'), 0)
+    await window.close()
+  })
+
+  test('a runtime without the call link (or Windows) starts it without one', async () => {
+    natives(false)
+    spawned.length = 0
+    const window = AppBackend.of(found, host)
+    window.start()
+    assert.equal(spawned[0]!.options.calls, undefined)
+    assert.equal(spawned[0]!.options.env['ACDE_APP_CALLS'], undefined)
+    const stopping = window.close()
+    spawned[0]!.exit(0, null)
+    await stopping
+    await SharedBackend.stopAll()
   })
 })

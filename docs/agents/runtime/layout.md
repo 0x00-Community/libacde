@@ -114,7 +114,9 @@
   - 借文件夹 (`apps.open(id, request, {root})`, 只给桌面, 应用要声明 `fs`, 否则 403 / 409): `lendPaths` 借给它, 请求带 `root: <借出名>`, 再给它的启动器推 `lend`,
     启动器给页面发 `fsroots` (加一个根); 在跑的应用同样先借再交请求. `apps.unlend(dir)` 给借过这个文件夹的应用推 `unlend` (启动器 `unlendRoot` 并发 `fsroots` 去掉), 回 `{revoked}`.
   - 应用开在桌面之上的 `free` 窗口里 (`grant({mode: 'free', size?})`, 尺寸同上), 起来后告诉桌面 `windowopen {window, appId, title, web, instance}`,
-    退出时放掉它的窗口并告诉 `windowclose`; 页面名 `<应用 id>#<实例号>`. 页面重起 (重载、重建后的 `devreload`) 时启动器带着原来的窗口号再要窗口,
+    退出时放掉它的窗口并告诉 `windowclose`; 页面名 `<应用 id>#<实例号>`. 后端寿命是 `'self'` 的应用 (Electron) 没有窗口也算在跑: 后端起来时告诉桌面
+    `apprunning {app, running: true}`, 后端结束时 `running: false` (`acde:apps` 的 `on('running')`, 桌面页重载时同窗口快照一起补发, `WindowSnapshots`); 用户再开它
+    (`apps.open(id)`) 时照常开一个窗口, 启动页接上还在跑的后端 (Electron 那边发 `activate`). 页面重起 (重载、重建后的 `devreload`) 时启动器带着原来的窗口号再要窗口,
     会话把宿主窗口删掉旧表项时发的 `windowgone` (正常状态的位置; 不交给桌面, acdes 不发这个) 或最后一次正常状态的 `windowgeometry` 作 `rect` 给它,
     所以窗口号、位置都不变 (要之前先把宿主窗口积压的事件取完). 位置、状态、焦点的变化由宿主窗口自己发 (`windowgeometry`、`windowstate`、
     `windowactivate`), 启动器折成 `window` 快照交给桌面 (下面「窗口」).

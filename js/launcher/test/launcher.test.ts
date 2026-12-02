@@ -598,3 +598,15 @@ describe('the wall tone of the window', () => {
     assert.equal(walls.tone, null)
   })
 })
+
+test('an app running without windows is replayed to a desktop page that comes back, until it ends', () => {
+  const snapshots = new WindowSnapshots()
+  snapshots.toDesktop({ type: 'apprunning', app: 'zettlr', running: true })
+  snapshots.toDesktop({ type: 'apprunning', app: 'probe', running: true })
+  snapshots.toDesktop({ type: 'apprunning', app: 'probe', running: false })
+  snapshots.toDesktop({ type: 'windowopen', window: 4, appId: 'notes', title: 'Notes' })
+  const replayed = snapshots.replay()
+  assert.deepEqual(replayed.filter((event) => event.type === 'apprunning'), [{ type: 'apprunning', app: 'zettlr', running: true }])
+  assert.equal(replayed.filter((event) => event.type === 'window').length, 1)
+  assert.equal(WindowSnapshots.FOLDED.has('apprunning'), true)
+})

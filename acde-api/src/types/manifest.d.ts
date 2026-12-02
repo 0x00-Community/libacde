@@ -82,7 +82,11 @@ export interface AppWindow {
   readonly world?: 'main' | 'isolated'
 }
 
-export type BackendLifetime = 'window' | 'app'
+/** `window`: each window has its own backend, started again when the page reloads; `app`: the app's windows share one
+ * backend, which page reloads leave running and the last window's close stops; `self`: shared as with `app`, but the
+ * app runs as long as its backend does, with or without windows, until the backend exits by itself (an Electron app's
+ * main process). Host sessions share; an acdes session keeps one per window. */
+export type BackendLifetime = 'window' | 'app' | 'self'
 
 export interface AppBackend {
   readonly entry: string

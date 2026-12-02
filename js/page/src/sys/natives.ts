@@ -50,10 +50,23 @@ export interface SysNative {
   onSignal(callback: (name: 'SIGINT' | 'SIGTERM' | 'SIGHUP') => void): void
   spawn?(
     argv: readonly string[],
-    options: { cwd?: string; env: Record<string, string>; prefix: string; stdin?: boolean },
+    options: { cwd?: string; env: Record<string, string>; prefix: string; stdin?: boolean; calls?: boolean },
     onExit: (code: number | null, signal: number | null) => void,
     onStdout?: (line: string) => void,
+    onCall?: (line: string) => void,
   ): number
+  answer?(pid: number, text: string, waiting: boolean): boolean
+  messageBox?(box: {
+    readonly type: string
+    readonly title: string
+    readonly message: string
+    readonly detail: string
+    readonly buttons: readonly string[]
+    readonly defaultId: number
+    readonly cancelId: number
+    readonly checkboxLabel: string
+    readonly checkboxChecked: boolean
+  }): Promise<{ readonly response: number; readonly checkboxChecked: boolean } | null>
   spawnBackend?(
     argv: readonly string[],
     options: { cwd?: string; env: Record<string, string>; prefix: string; app: string; mode: 'channel' | 'sockets'; preload: string },

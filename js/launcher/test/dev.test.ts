@@ -5,7 +5,7 @@ import { bindNatives } from '../../page/src/sys/natives.ts'
 
 bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, stderr: () => undefined } } as never)
 
-function channel(evaluate: (code: string) => unknown = () => null, production = false) {
+function channel(evaluate: (code: string) => unknown = () => null, production = false, extra: Partial<DevHost['shell']> = {}) {
   const answers: { id: number; ok: boolean; payload: unknown }[] = []
   const posted: Record<string, unknown>[] = []
   const calls: [string, string, readonly unknown[]][] = []
@@ -24,6 +24,7 @@ function channel(evaluate: (code: string) => unknown = () => null, production = 
       devRespond: (id, ok, payload) => void answers.push({ id, ok, payload: ok ? JSON.parse(payload) : payload }),
       devUpdate: (id, json) => updates.push([id, JSON.parse(json)]) > 0,
       screenshot: async () => ({ width: 10, height: 20 }),
+      ...extra,
     },
     page: () => page,
     inspect: () => { throw new Error('no inspect in this test') },
@@ -37,6 +38,20 @@ function channel(evaluate: (code: string) => unknown = () => null, production = 
   }
   return { dev, answers, posted, calls, updates, ask, reloads: () => reloads }
 }
+
+describe('choose answers the next message box the runtime shows for a backend', () => {
+  test('a button by its index, the checkbox, or null to cancel; nothing else, and only where the runtime shows them', async () => {
+    const given: [number | null, boolean][] = []
+    const { ask } = channel(() => null, false, { answerMessage: (button, checked) => void given.push([button, checked]) })
+    assert.deepEqual(await ask({ id: 1, op: 'choose', button: 1, checked: true }), { id: 1, ok: true, payload: { button: 1, checked: true } })
+    assert.deepEqual(await ask({ id: 2, op: 'choose', button: null }), { id: 2, ok: true, payload: { button: null, checked: false } })
+    assert.match(String((await ask({ id: 3, op: 'choose', button: -1 })).payload), /button's index/)
+    assert.match(String((await ask({ id: 4, op: 'choose', button: 1, open: ['/a'] })).payload), /exactly one/)
+    assert.deepEqual(given, [[1, true], [null, false]])
+    const bare = channel()
+    assert.match(String((await bare.ask({ id: 5, op: 'choose', button: 0 })).payload), /no message boxes/)
+  })
+})
 
 describe('the single-app dev channel', () => {
   test('webs lists the one page, eval answers through the page, console reads what it posted', async () => {

@@ -568,7 +568,7 @@ export class Manifest {
       return 'backend.entry must be a same-origin URL of a .js module under the assets (/app/<id>/backend/server.js)'
     if (typeof port !== 'number' || !Number.isInteger(port) || port < 0 || port > 65535)
       return 'backend.port must be a port number (0 to 65535)'
-    if (lifetime !== 'window' && lifetime !== 'app') return "backend.lifetime is 'window' (the default) or 'app'"
+    if (lifetime !== 'window' && lifetime !== 'app' && lifetime !== 'self') return "backend.lifetime is 'window' (the default), 'app' or 'self'"
     if (runtime !== null && runtime !== 'bun' && runtime !== 'node') return "backend.runtime is 'bun' or 'node', the one to start the backend with when both are there"
     const variables = Manifest.#backendEnv(env)
     if (typeof variables === 'string') return variables

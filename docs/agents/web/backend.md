@@ -9,7 +9,9 @@
   3 秒后组里还有进程就 SIGKILL 整组, 后端自己先退了也一样, 等组里全空才算停完, `endGroup`), 只有一种例外: acdev 说后端产物没变 (宿主的 `devreload` 事件 `data.backend = "same"`, 管家的 `backend: false`) 或原地换失败后页面自己要的
   `page.devreload`, 且后端还在跑, 就只重载页面, 后端留着 (`AppBackend.running`, 启动器 `#devReload`); 意外退出时打 warn `[<app>#backend] stopped (exit N); starting it again`, 先照停止的做法结束它组里剩下的子进程, 0.5 秒后重起, 一分钟内第 4 次崩溃后打 warn 不再起, 直到下次重载.
   这些行的目标是 `acde_host`, 后端自己的输出是 `acde::host::child` (Windows `acde::host::backends`, 日志目标是模块路径) 的 `[<app>#backend] …`, `acdev dev` 都留下. `child.rs` 起: 自己的会话和进程组, 环境从零建 (`ACDE_APP_ID` / `ACDE_APP_DATA` /
-  `ACDE_APP_SOCKETS` / `PORT` / `NODE_ENV=production` + 会话的 HOME、PATH、LANG 等), 工作目录 `$XDG_DATA_HOME/acde/apps/<id>/`, 输出前缀
+  `ACDE_APP_SOCKETS` / `PORT` / `NODE_ENV=production` + 会话的 HOME、PATH、LANG、TMPDIR 等 (`BackendPlace.ENV`), 再加会话的位置: `ACDE_PLACES` 和
+  `XDG_DESKTOP_DIR` / `XDG_DOCUMENTS_DIR` / `XDG_DOWNLOAD_DIR` / `XDG_MUSIC_DIR` / `XDG_PICTURES_DIR` / `XDG_VIDEOS_DIR`, 会话设了才有 (`BackendPlace.PLACES`, `BackendPlace.session`):
+  后端自己算文稿、下载这些位置时 (Electron 的 `app.getPath('documents')`) 得到的是运行时给页面的同一批, 不是宿主用户真实的家目录), 工作目录 `$XDG_DATA_HOME/acde/apps/<id>/`, 输出前缀
   `[<app>#backend]`, `PR_SET_PDEATHSIG` (子进程都由 `acde-fork` 线程 fork). preload 把 listen 换成 unix socket (`<acdev 的运行时目录>/<运行时的 pid>/<id>/`, acdev 的运行时目录是 `sys/os.ts` `ownRuntimeDir`: 有 `XDG_RUNTIME_DIR` 或在 Linux 上是那里的 `acde/`, 别处 `$TMPDIR/acde-<uid>` 本身就是 acdev 的, 不再套一层 (macOS 的 `TMPDIR` 很长, 104 字节里每个字都要省; 这样应用 id 能比 0.0.9 长 4 个字): 每个会话一份, acdev dev 和 acdev test 同时跑
   同一个应用不再互相删 socket; 应用的后端停了删它的目录, 启动器退出时删整个 pid 目录, 第一次起后端时扫掉进程已不在的 pid 目录;
   `<端口>.sock` 的路径超过 `sun_path` (macOS 104 字节, Linux 108) 时不起, 打一行 warn. Linux 上没有 `XDG_RUNTIME_DIR` 时用
@@ -19,7 +21,32 @@
   - `'app'`: 同一个进程里这个应用的所有窗口共用一个后端 (`SharedBackend`, 按应用编号计数): 第一个窗口起它, 页面重载和导航不动它, 最后一个窗口关掉才停;
     `acdev dev` 的 `devreload` 照旧按后端产物变没变决定重起, 几个窗口同时要重起只起一次. 用途: 一个后端管几个窗口的程序 (Electron 应用的主进程, 见 acdev 的 Electron 框架).
     只在启动器同处一个进程时共用: 宿主上的本地会话 (`acdev dev`、Dopame.app) 是; acdes 会话里每个实例一个进程, 仍各起各的.
+  - `'self'`: 同 `'app'` 共用一个, 但应用活多久由后端自己定 (Electron 应用的主进程: 关掉最后一个窗口应用还在, 退出或 `app.quit()` 才算结束). `SharedBackend` 的
+    最后一个窗口关掉时后端还在跑就留着 (`SharedBackend.alone(id)` 为真, 窗口数为 0), 下一个窗口照常接上; 后端自己退出 (不管退出码, 同 Electron 主进程崩了应用也就没了)
+    不再重起 (`AppBackend` 的退出策略 `ExitPolicy` 回 `'end'`), 登记删掉, 告诉会话 (`BackendHost.ended`); 起来时告诉会话 (`started`). 本地会话据此给桌面推
+    `apprunning {app, running}` (见 `docs/agents/runtime/layout.md`「本地会话」), 后端结束时关掉这个应用还开着的窗口; 会话结束时 (`#shutdown`) `SharedBackend.stopAll()`
+    停掉所有 `'self'` 的后端, 不管还有没有窗口占着 (启动器在 `run()` 的末尾才放掉自己那份, 晚于这一步; `PR_SET_PDEATHSIG` 只在 Linux 有, macOS 上要靠这一步).
+    单应用会话只有一个窗口: 窗口关掉启动器就结束, `run()` 末尾 `SharedBackend.stopAll()` 停掉后端; 后端自己结束 (`app.quit()`) 时启动器跟着结束 (`BackendHost.ended`),
+    窗口不留在一个已经没了的主进程上 (还没有「没有窗口的单应用」).
   - 启动器结束时只删自己应用的 socket 目录; 运行时 pid 目录空了才删 (同一进程里几个应用的启动器不再互相删 socket).
+- **后端的调用通道** (unix, `sys.spawn` 的 `calls: true` + 第五个回调, src/host `child.rs` `CallLink`; 启动器 `BackendCalls`、`launcher/src/backend/calls.ts`):
+  后端不经页面直接请运行时做事 (Electron 主进程的 `dialog.showOpenDialogSync`: 页面正卡在 `sendSync` 里, 借不到页面). 运行时 (`sys().answer` 在、不是 Windows 的后端) 起后端时
+  另给三个 fd, 环境里 `ACDE_APP_CALLS=fd`: 3 = 运行时 → 后端, 非阻塞调用的回答; 4 = 后端 → 运行时, 调用; 5 = 运行时 → 后端, 阻塞调用的回答. 都是 socketpair 的一端
+  (Node 在 macOS 上包不了管道 fd: `new net.Socket({fd})` 报 `ENOTTY`), `pre_exec` 里先 `F_DUPFD_CLOEXEC` 到 10 以上再 `dup2` 到 3、4、5, 这样源和目标的号重了也不会互相盖掉.
+  它们不带 close-on-exec, 但后端再起的子进程拿不到: Node 和 Bun 起子进程时只留标准输入输出 (实测 macOS 上 Node 26 / Bun 1.4.4、Linux 容器里 Node 24 / Bun 1.4.4 的
+  `execFileSync` / `spawn`, 子进程里 `/dev/fd/3`、`/dev/fd/4` 都不在); 原生扩展自己 `fork` 的不在此列. 运行时一侧一条线程按行读 4, 两条线程写 3 和 5; 后端退出 (4 读到 EOF) 时都结束.
+  每行一个 JSON: 调用 `{id, call, args, wait?}`, 回答 `{id, ok: true, value}` 或 `{id, ok: false, error: {message, code, status?}}`, `wait: true` 的回答写到 5 (后端在那里
+  `readSync` 阻塞着等, 主线程不转), 别的写到 3 (后端异步读). 不是 JSON、没有 `id` 或名字的行打 warn 不答. 调用 (`BackendCallsHost`, 参数逐项查型和长度):
+  - `choose {kind, title?, multiple?, filters?, name?}` → `{paths} | null`: 同页面的 `acde:fs.choose`, 只给声明了 `fs.paths` 的应用 (`mayChoose`, 和页面那条用同一个判断),
+    宿主上直接 `sys.pickPaths`.
+  - `messageBox {type, title, message, detail, buttons, defaultId, cancelId, checkboxLabel, checkboxChecked}` → `{response, checkboxChecked}`: `sys.messageBox` (src/host
+    `picker.rs`, `Platform::message_box`, 缺省回 null = 这个宿主没有消息框, 启动器回 501 `unsupported`). acdev 的宿主窗口在 macOS 上是挂在宿主窗口上的 NSAlert sheet,
+    别处还没有.
+  - `open {request, options}` → `apps.open` 的回答: 后端给自己的应用开一个新窗口 (Electron 应用一个窗口都没有时开 `BrowserWindow`). 本地会话以这个应用的身份 (实例号 0 的
+    peer) 走 `LocalSession.call('apps', 'open', [id, request, {...options, newWindow: true}])`, 所以 `admit` 和 `#open` 的检查 (`capabilities.open`、`hidden`、`parent`) 照旧;
+    单应用会话回 501.
+  会话一级的处理 (`BackendHost`) 由本地会话按应用编号给 (`Seat.backend`, 同一应用的窗口共用一个, 不随开它的窗口走), 单应用会话由启动器自己给. Windows 上的后端还没有这条通道
+  (那里的 fd 3 / 4 是控制帧, 见下面「Windows 后端契约」), 以后把调用作为新的帧类型加进去.
 - **后端的调试器** (只在开发模式, `BackendPlace.inspector` / `inspected`): 环境里有 `ACDE_DEV` 和 `ACDE_INSPECT_BACKEND=<0–65535>` (acdev dev 的
   `--inspect-backend[=PORT]` 设, 见 acdev `docs/agents/acde-dev.md`「后端的调试器」) 时, 后端的命令行在 bun / node 后面加 `--inspect=127.0.0.1:<端口>`
   (0 是系统挑的空闲端口; bun 和 node 认同一个写法, Bun 是 WebKit inspector 协议, Node 是 Chrome DevTools 协议), `started (…)` 那行注明调试端口;
