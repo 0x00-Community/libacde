@@ -1,0 +1,8 @@
+{"version":1,"registry":"https://registry.npmjs.org","packages":{
+  "@esbuild/darwin-arm64": {"version":"0.28.2","integrity":"sha512-n4KqkOQrraxHJcgjM1RvwbigfQKIKJVpM7xp+KsxiyUSrRdIXnt73VhrPAx0fV44hgfmIVKjxMN9J1t5jySVkw=="},
+  "@esbuild/darwin-x64": {"version":"0.28.2","integrity":"sha512-uq6suIWYP37qzGddBKPw5QEQPi6HiLGsO7UmkpfyaYNQ3D+rN6w6WfwH+nuqcGXWvawGwxOEroO4YGnFh95azw=="},
+  "@esbuild/linux-arm64": {"version":"0.28.2","integrity":"sha512-pW4AC0P3it8c7do9MVM4p51FzHzdM/TZrerurgRcHJ2WTa1VQ1CIq18xncfpBJw4ojkiZZrKW2yIBWBP92j6Ug=="},
+  "@esbuild/linux-x64": {"version":"0.28.2","integrity":"sha512-4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ=="},
+  "@esbuild/win32-arm64": {"version":"0.28.2","integrity":"sha512-PIhhEkE9uPBleRBrQEJpUn7MBnibZzbGzYWPmY3x+YoVg/95zbjB4CxPPOQ8l5tYYM4mMaCthF8/1DIfBQQyWQ=="},
+  "@esbuild/win32-x64": {"version":"0.28.2","integrity":"sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g=="}
+}}
