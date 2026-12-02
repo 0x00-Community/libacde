@@ -88,6 +88,11 @@ export class Manifest {
     return typeof fs === 'object' && fs && Array.isArray(fs.roots) ? fs.roots.filter((root) => Manifest.#ROOTS.has(root)) : []
   }
 
+  static paths(app: Pick<AppManifest, 'capabilities' | 'backend'>): boolean {
+    const fs = app.capabilities.fs
+    return app.backend !== null && typeof fs === 'object' && fs !== null && fs.paths === true
+  }
+
   static place(capability: string): string | null {
     const name = capability.startsWith('fs.') ? capability.slice(3) : ''
     return Manifest.#ROOTS.has(name) ? name : null
@@ -96,7 +101,9 @@ export class Manifest {
   static #roots(fs: unknown): string[] {
     if (typeof fs !== 'object' || !fs) return []
     const shared = FS_ROOTS.join(', ')
-    const roots = (fs as { roots?: unknown }).roots
+    const { roots, paths } = fs as { roots?: unknown; paths?: unknown }
+    if (paths !== undefined && typeof paths !== 'boolean') return ['fs.paths is true or false']
+    if (roots === undefined && paths !== undefined) return []
     if (!Array.isArray(roots)) return [`fs.roots lists shared places (${shared})`]
     return roots.filter((root) => !Manifest.#ROOTS.has(root)).map((root) => {
       const named = Manifest.#placeIn(root)
@@ -443,6 +450,9 @@ export class Manifest {
           shellFindings.push(`${at}: acde:${name} is a shell module: only system apps (of a desktop package, or the community store) may declare it`)
       }
       for (const finding of Manifest.#roots(app.capabilities.fs)) shellFindings.push(`${at}: ${finding}`)
+      const fs = app.capabilities.fs
+      if (typeof fs === 'object' && fs !== null && fs.paths === true && !app.backend)
+        errors.push(`${at}: fs.paths gives the app host file paths; only an app with a backend (which reads any file already) may declare it`)
       for (const finding of Manifest.#processes(app.capabilities.processes)) shellFindings.push(`${at}: ${finding}`)
       for (const name of Object.keys(app.capabilities).filter((k) => !Manifest.CAPABILITIES.has(k))) {
         if (services.has(name)) errors.push(`${at}: capability ${JSON.stringify(name)} is a desktop service: list it under services`)

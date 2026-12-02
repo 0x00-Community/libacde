@@ -66,6 +66,7 @@ export interface SysNative {
   pickFolder?(app: string, title: string, writable: boolean): Promise<{ readonly name: string; readonly label: string } | null>
   pickFiles?(app: string, title: string, multiple: boolean, filters: readonly FileFilter[]): Promise<{ readonly files: LentFile[] } | null>
   pickSave?(app: string, title: string, name: string, filters: readonly FileFilter[]): Promise<LentFile | null>
+  pickPaths?(kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string): Promise<{ readonly paths: string[] } | null>
   unlendRoot?(app: string, name: string): boolean
   dialogAnswer?(token: number, answer: string): void
   lendPaths?(app: string, paths: readonly string[]): Omit<Lent, 'fd'>[]

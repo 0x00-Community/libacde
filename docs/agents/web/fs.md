@@ -236,6 +236,12 @@ Linux 用 `openat2(RESOLVE_BENEATH)`, 其他平台由 `cap-std` 模拟; root 内
 rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的各写入函数和 `copy` 开头的 `FinderRoot::writable`); `mode: 'readwrite'` 的选择提示明确读写授权, 根可写.
 桌面没有应用编号, 选不了文件夹.
 
+**选路径** (`acde:fs.choose({kind, title?, multiple?, name?, filters?})`, `kind` 是 `open` / `save` / `folder`, 缺省 `open`; 回 `{paths}`, 取消回 null): 和上面的选择面板同一个,
+但交回的是宿主上的绝对路径, 不借出文件. 只给清单 `capabilities.fs.paths: true` 的应用, 而清单规则 (`Manifest.check`) 只许有后端的应用这么写: 后端本来就能读写本机任意文件,
+给它路径不多给权限; 用途是 Electron 应用的 `dialog.showOpenDialog` / `showSaveDialog`. 这样的应用 `fs` 授权的 `paths` 也为真 (根带 `path`, `locate` / `openPath` 可用).
+页面调用 `page.choose` → 启动器 (`PageCalls.#choose`, 查 `Manifest.paths`, 不许回 403 `forbidden`) → `Lending.choose`: 宿主上 (单应用会话和本地会话, 启动器与会话同一进程)
+直接调启动器的 `sys.pickPaths(kind, title, multiple, filters, name)` (src/host `picker.rs`, 在 `acde-picker` 线程上调 `Platform::open_files` (`folder` 带 `directory`) /
+`save_file`); 有管家时问管家 `fs.choose` (acdes 还没有, 回 501).
 **打开和保存文件**: `showOpenFilePicker` / `<input type=file>` / `showSaveFilePicker` (acde-dom `dom/picker.ts`、`dom/forms.ts`) → `env.files.open` /
 `save` → acde-host `pagecalls.ts` 的页面调用 `open` / `save` → 启动器 (`launcher/src/app/page.ts` `PageCalls` 拼标题 `<窗口当前标题>: 打开/保存`、
 清理 filter, `main.ts` `#openFiles` / `#saveFile`), filter 是 `{name, globs, mimes}` (页面的 `types` / `accept` 换来的). 选中的文件交出的是

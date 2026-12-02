@@ -89,7 +89,7 @@ export interface AppBackend {
 }
 
 export interface Capabilities {
-  readonly fs?: boolean | { readonly roots: readonly FsRootName[] }
+  readonly fs?: boolean | { readonly roots?: readonly FsRootName[]; readonly paths?: boolean }
   readonly terminal?: boolean
   readonly network?: boolean
   readonly system?: boolean

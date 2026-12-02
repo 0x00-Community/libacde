@@ -53,6 +53,18 @@ export class Lending {
     return this.#host.local ? null : this.#host.manager
   }
 
+  async choose(
+    kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string,
+  ): Promise<{ readonly paths: readonly string[] } | null> {
+    const manager = this.#manager
+    if (!manager) {
+      const pick = sys().pickPaths
+      if (!pick) throw Object.assign(new Error('acde:fs choose: this session has no file chooser'), { status: 501, code: 'unsupported' })
+      return pick(kind, title, multiple, filters, name)
+    }
+    return (await manager.call('fs', 'choose', [{ kind, title, multiple, filters, name }])) as { paths: string[] } | null
+  }
+
   async folder(title: string, writable: boolean): Promise<{ readonly name: string; readonly label: string } | null> {
     const app = this.#host.app()
     const manager = this.#manager

@@ -132,8 +132,21 @@ export interface MkdirOptions {
   recursive?: boolean
 }
 
+export interface ChooseOptions {
+  readonly kind?: 'open' | 'save' | 'folder'
+  readonly title?: string
+  readonly multiple?: boolean
+  readonly name?: string
+  readonly filters?: readonly { readonly name: string; readonly globs?: readonly string[]; readonly mimes?: readonly string[] }[]
+}
+
+export interface Chosen {
+  readonly paths: readonly string[]
+}
+
 export interface AcdeFs {
   roots(): Promise<FinderRoot[]>
+  choose?(options?: ChooseOptions): Promise<Chosen | null>
   list(
     root: string,
     path?: string,

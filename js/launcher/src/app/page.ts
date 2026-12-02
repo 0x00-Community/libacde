@@ -9,13 +9,14 @@ export interface PageCallsHost {
   openFiles(title: string, multiple: boolean, filters: readonly FileFilter[]): Promise<readonly LentFile[] | null>
   saveFile(title: string, name: string, filters: readonly FileFilter[]): Promise<LentFile | null>
   folder(title: string, writable: boolean): Promise<{ readonly name: string; readonly label: string } | null>
+  choose(kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string): Promise<{ readonly paths: readonly string[] } | null>
   unlend(name: string): Promise<void>
   dropped(uris: string): Promise<readonly LentEntry[] | null>
   notify?(title: string, body: string, subtitle: string): void
 }
 
 export class PageCalls {
-  static readonly METHODS: ReadonlySet<string> = new Set(['open', 'save', 'folder', 'unlend', 'dropped', 'notify'])
+  static readonly METHODS: ReadonlySet<string> = new Set(['open', 'save', 'folder', 'choose', 'unlend', 'dropped', 'notify'])
   readonly #host: PageCallsHost
 
   constructor(host: PageCallsHost) {
@@ -30,8 +31,17 @@ export class PageCalls {
     if (method === 'folder') return this.#host.folder(PageCalls.#text(options['title'], 300), options['writable'] === true)
     const strings = HostStrings.of(this.#host.language())
     const filters = PageCalls.#filters(options['filters'])
+    if (method === 'choose') return this.#choose(options, filters, strings)
     if (method === 'open') return this.#host.openFiles(`${this.#host.title()}: ${strings.open}`, options['multiple'] === true, filters)
     return this.#host.saveFile(`${this.#host.title()}: ${strings.save}`, PageCalls.#text(options['name'], 255), filters)
+  }
+
+  #choose(options: Record<string, unknown>, filters: FileFilter[], strings: ReturnType<typeof HostStrings.of>): Promise<unknown> {
+    const kind = options['kind'] ?? 'open'
+    if (kind !== 'open' && kind !== 'save' && kind !== 'folder') throw new TypeError(`acde:fs choose: kind is open, save or folder, not ${String(kind)}`)
+    const given = PageCalls.#text(options['title'], 300)
+    const title = given || `${this.#host.title()}: ${kind === 'save' ? strings.save : strings.open}`
+    return this.#host.choose(kind, title, options['multiple'] === true, filters, PageCalls.#text(options['name'], 255))
   }
 
   #notify(options: Record<string, unknown>): boolean {

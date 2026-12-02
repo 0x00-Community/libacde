@@ -333,6 +333,7 @@ async function boot(natives: WebNatives): Promise<void> {
     power: managerPower,
     roots: fsRoots,
     unlend: async (root) => void (await rpc.call('page', 'unlend', [root])),
+    choose: (options) => rpc.call('page', 'choose', [options]),
     lentFile: (handle) => calls.lentFile(handle),
   })
   Object.assign(bridge.value, modules)

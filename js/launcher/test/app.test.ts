@@ -88,16 +88,25 @@ describe('the single-app launcher answers its window and page calls', () => {
         seen.push({ title, writable })
         return { name: 'work', label: 'Notes' }
       },
+      choose: async (kind, title, multiple, filters, name) => {
+        seen.push({ kind, title, multiple, filters, name })
+        return { paths: ['/Users/me/a.epub'] }
+      },
       unlend: async () => undefined,
       dropped: async () => null,
     })
     assert.deepEqual(await pages.call('open', [{ multiple: true, filters: [{ name: 'Books', globs: ['*.epub'] }] }]), [book])
     assert.deepEqual(await pages.call('save', [{ name: 'notes.md' }]), out)
     assert.deepEqual(await pages.call('folder', [{ title: 'Reader: Pick', writable: true }]), { name: 'work', label: 'Notes' })
+    assert.deepEqual(await pages.call('choose', [{ kind: 'save', name: 'x.md' }]), { paths: ['/Users/me/a.epub'] })
+    assert.deepEqual(await pages.call('choose', [{ kind: 'folder', title: 'Pick a project', multiple: true }]), { paths: ['/Users/me/a.epub'] })
+    await assert.rejects(pages.call('choose', [{ kind: 'drive' }]), /kind is open, save or folder/)
     assert.deepEqual(seen, [
       { title: 'a.epub: Open', multiple: true, filters: [{ name: 'Books', globs: ['*.epub'], mimes: [] }] },
       { title: 'a.epub: Save', name: 'notes.md', filters: [] },
       { title: 'Reader: Pick', writable: true },
+      { kind: 'save', title: 'a.epub: Save', multiple: false, filters: [], name: 'x.md' },
+      { kind: 'folder', title: 'Pick a project', multiple: true, filters: [], name: '' },
     ])
   })
 })
