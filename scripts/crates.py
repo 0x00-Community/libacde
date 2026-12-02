@@ -334,16 +334,19 @@ def plan(p: dict | None = None) -> None:
 def check(directory: Path) -> None:
     lib = directory / "libacde"
     target = ["--target-dir", str(directory / "target")]
-    run("cargo", "check", "--all-targets", *target, cwd=lib)
+    run("cargo", "check", "--locked", "--all-targets", *target, cwd=lib)
     print("crates.py: the staged libacde builds")
     manifest = lib / "Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
+    lock = lib / "Cargo.lock"
+    locked = lock.read_bytes()
     try:
         manifest.write_text(sub(text, r"^\[patch\.crates-io\]\n(?:.+\n)*", ""), encoding="utf-8")
         run("cargo", "check", *target, cwd=lib)
         print("crates.py: and without [patch.crates-io]")
     finally:
         manifest.write_text(text, encoding="utf-8")
+        lock.write_bytes(locked)
 
 
 def publish(directory: Path) -> None:
