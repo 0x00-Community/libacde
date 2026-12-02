@@ -39,7 +39,7 @@ cargo build
 ```
 
 Blitz fork 和场景 crate 都在本仓库. 构建用到的其他 Git 依赖是公开仓库.
-构建还要有 bun: `build.rs` 把 `js/` 打包进二进制. 细节见 [docs/agents/dev/build-run.md](docs/agents/dev/build-run.md).
+源码构建用原生 esbuild 或 Bun 打包 `js/`. crates.io 包已带经校验的 bundle，不需要 JavaScript 工具链. 细节见 [docs/agents/dev/build-run.md](docs/agents/dev/build-run.md).
 
 ### 分支
 

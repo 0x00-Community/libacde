@@ -4,7 +4,7 @@
   crates.py plan              the crates, their versions and whether crates.io has them
   crates.py stage DIR         writes the crates' sources into DIR (empty or missing): libacde at HEAD, the blitz fork
                                from the vendored source tree, and acss at the commit the fork pins, with
-                               manifests rewritten for crates.io (below)
+                               manifests rewritten and JS prebuilt for crates.io (below)
   crates.py check DIR         cargo check of the staged libacde, then again without [patch.crates-io] (what a
                                dependent builds unless it repeats the patch)
   crates.py publish DIR       cargo publish of each staged crate crates.io does not have yet, in dependency order
@@ -22,12 +22,14 @@ What stage rewrites (only in DIR; the repositories stay as they are):
 - [patch.crates-io] (vendor/wgpu-hal, vendor/fontique) stays in the staged root but is not part of what crates.io
   serves: a dependent that wants the patched wgpu-hal and fontique writes the same patch in its own root.
 
-publish needs `cargo login` done beforehand (the token stays in cargo's credentials). Versions on crates.io cannot be
+stage needs the pinned native esbuild on PATH or in ACDEV_ESBUILD. Published crates ship the resulting modules and
+require no JavaScript toolchain. publish needs `cargo login` done beforehand (the token stays in cargo's credentials). Versions on crates.io cannot be
 replaced, only yanked: check before publish.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -161,6 +163,40 @@ def drop_publish_false(text: str) -> str:
     return sub(text, r"^publish = false\n", "")
 
 
+def pack_bundle(workspace: Path, target: Path, version: str) -> None:
+    tool = shutil.which(os.environ.get("ACDEV_ESBUILD", "esbuild"))
+    lock = json.loads((workspace / "js/acde.lock").read_text(encoding="utf-8"))
+    pinned = {package["version"] for package in lock["packages"].values()}
+    if not tool or run(tool, "--version", capture=True).strip() not in pinned:
+        fail(f"staging needs pinned esbuild ({', '.join(sorted(pinned))}) on PATH or in ACDEV_ESBUILD")
+    metadata = json.loads(run("cargo", "metadata", "--no-deps", "--format-version", "1", cwd=workspace, capture=True))
+    package_id = next(p["id"] for p in metadata["packages"] if p["name"] == "libacde")
+    result = subprocess.run(
+        ["cargo", "check", "-p", "libacde", "--target-dir", str(target), "--message-format=json"],
+        cwd=workspace, env=os.environ | {"ACDEV_ESBUILD": str(Path(tool).resolve())},
+        text=True, stdout=subprocess.PIPE,
+    )
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    if result.returncode:
+        for event in events:
+            if event["reason"] == "compiler-message" and event["message"]["level"] == "error":
+                print(event["message"]["rendered"], file=sys.stderr)
+        fail("bundling Cargo package failed")
+    out = next((Path(e["out_dir"]) for e in events if e["reason"] == "build-script-executed" and e["package_id"] == package_id), None)
+    if out is None:
+        fail("cargo did not report the libacde build script output directory")
+    packed = workspace / "js/packed"
+    packed.mkdir()
+    hashes = [version]
+    for name in ("page.js", "webworker.js", "world.js", "launcher.js"):
+        data = (out / name).read_bytes()
+        if not data:
+            fail(f"empty embedded module: {name}")
+        (packed / name).write_bytes(data)
+        hashes.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
+    (packed / "SHA256SUMS").write_text("\n".join(hashes) + "\n", encoding="utf-8")
+
+
 def stage(directory: Path) -> None:
     if directory.exists() and any(directory.iterdir()):
         fail(f"{directory} is not empty")
@@ -253,6 +289,7 @@ def stage(directory: Path) -> None:
     channel.write_text(sub(channel.read_text(encoding="utf-8"), r'\.\./\.\./acde-api/', '../acde-api/', count=2), encoding="utf-8")
     compositor = wire / "src/acompositor.rs"
     compositor.write_text(sub(compositor.read_text(encoding="utf-8"), r'\.\./protocol/acompositor/', 'protocol/acompositor/', count=6), encoding="utf-8")
+    pack_bundle(lib, directory / "target", p["version"])
     (directory / "source-commit").write_text(run("git", "rev-parse", "HEAD", cwd=ROOT, capture=True), encoding="utf-8")
     print(f"crates.py: staged in {directory}")
     plan(p)

@@ -25,7 +25,7 @@
 ## js: 运行时自带的 JS
 
 网页接口层和页面胶水在 `js/` (原 `web/` 删除后从 git 历史 91e7dd1e^ 取回; "不出现 JS" 只针对 SDK), 是运行时的内部组件: 不发布、不进 SDK,
-也不再有单独的 `web.js` 文件. `build.rs` 用原生 esbuild 把 `js/page/src/worker.ts` 打成一个 ES 模块
+也不再有单独的 `web.js` 文件. 源码构建时 `build.rs` 用原生 esbuild（或 Bun）把 `js/page/src/worker.ts` 打成一个 ES 模块
 (`$OUT_DIR/page.js`, 压缩空白和语法、保留名字), 契约级别取 `acde-api/api-level`、最低支持级别取 `acde-api/min-api-level`、版本取包版本 (`ACDEV_API_LEVEL`、
 `ACDEV_MIN_API_LEVEL`、`ACDEV_RUNTIME_VERSION` 三个 define), `src/host/web.rs` 用 `include_str!` 嵌进二进制, web 线程从 `acde-runtime:/page.js` 加载它
 (`WebLoader` 认这个地址); 同样把 `js/page/src/webworker.ts` 打成 `webworker.js`, Web Worker 的线程从 `acde-runtime:/webworker.js` 加载它
@@ -35,7 +35,8 @@
 把它返回的路径设为 `ACDEV_ESBUILD`，再按原有 Cargo 命令构建。
 引导从 `js/acde.lock` 读取精确版本和 SHA-512, 用 curl 和 tar 从 registry.npmjs.org 装到 `js/.acde/packages`.
 锁只包含原生 esbuild 0.28.2 的各平台包。Cargo 用它编译四个模块，输入全部是仓库源码。
-旧 CI 也可从 `js/node_modules` 找已有的原生 esbuild。JS 测试和开发脚本仍使用原有的 Bun 环境。
+旧 CI 也可从 `js/node_modules` 找已有的原生 esbuild. 未装 esbuild 的源码环境可用 Bun. crates.io 包携带这四个已打包
+的模块，构建脚本校验后直接使用. JS 测试和开发脚本仍使用原有的 Bun 环境.
 **名字不能被打包改掉**: 一个包里两个同名的顶层符号, bun 把后一个改名 (`URL2`), 而 bun 1.4.4 的 `--keep-names` 对这种改名不补 `name`,
 页面里 `URL.name` 就成了 `"URL2"`, WPT 和 idlharness 按名字认接口 (11-22 `DOMException2` 一次掉了约 160 个子测试). 测试 (`dom/test/harness.ts`) 用 esbuild 的 `keepNames` 打包,
 看不出这个问题, 所以 `bundle.ts` 打完每个包都查一遍: 包里有 `class X<数字>`, 而源码里声明了 `X`、没声明 `X<数字>`, 就报错退出

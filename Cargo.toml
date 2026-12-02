@@ -6,7 +6,7 @@ members = ["scene", "wire"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "1.1.2"
+version = "1.1.3"
 license = "AGPL-3.0-only"
 edition = "2024"
 repository = "https://github.com/0x00-Community/libacde"
@@ -34,8 +34,8 @@ links = "acde"
 # the package is the library: its sources, the header, the Wayland protocols, the page files build.rs bundles from js/ with
 # manifest/, and the contract level src/host reads from acde-api/api-level
 include = [
-  "/src/**", "/build.rs", "/cbindgen.toml", "/include/**", "/protocol/**", "/js/tsconfig.json", "/js/bundle.ts", "/js/dom/src/**",
-  "/js/page/src/**", "/js/launcher/src/**", "/manifest/**", "/acde-api/api-level", "/acde-api/min-api-level",
+  "/src/**", "/build.rs", "/cbindgen.toml", "/include/**", "/protocol/**", "/js/tsconfig.json", "/js/acde.lock", "/js/bundle.ts", "/js/dom/src/**",
+  "/js/packed/**", "/js/page/src/**", "/js/launcher/src/**", "/manifest/**", "/acde-api/api-level", "/acde-api/min-api-level",
   "/acde-api/legacy-icons.json", "/acde-api/vendor/plugin-api/src/**", "/LICENSE",
 ]
 
@@ -210,6 +210,8 @@ napi = []
 phase-times = ["blitz-dom/log-phase-times"]
 
 [build-dependencies]
+hex = "=0.4.3"
+sha2 = "=0.11.1"
 regex = "=1.13.2"
 cbindgen = { version = "=0.29.4", default-features = false }
 

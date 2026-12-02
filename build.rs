@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use regex::Regex;
+use sha2::{Digest, Sha256};
 
 const HEADER: &str = "include/acde.h";
 const FFI: &str = "src/ffi.rs";
@@ -61,39 +62,74 @@ fn main() {
 }
 
 fn bundle_js(dir: &Path, out: &Path) {
-    let watched =
-        ["js/bundle.ts", "js/page/src", "js/dom/src", "js/launcher/src", "js/tsconfig.json", "manifest", "acde-api/api-level", "acde-api/min-api-level"];
+    let watched = [
+        "js/bundle.ts",
+        "js/page/src",
+        "js/dom/src",
+        "js/launcher/src",
+        "js/tsconfig.json",
+        "manifest",
+        "acde-api/api-level",
+        "acde-api/min-api-level",
+        "acde-api/legacy-icons.json",
+        "acde-api/vendor/plugin-api/src",
+    ];
     for watched in watched {
         println!("cargo:rerun-if-changed={watched}");
     }
+    println!("cargo:rerun-if-env-changed=ACDEV_BUN");
     println!("cargo:rerun-if-env-changed=ACDEV_ESBUILD");
+    println!("cargo:rerun-if-changed=js/packed");
     println!("cargo:rerun-if-changed=js/acde.lock");
     let version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
-    let tool = std::env::var_os("ACDEV_ESBUILD").map(PathBuf::from).unwrap_or_else(|| esbuild(dir));
-    println!("cargo:rerun-if-changed={}", tool.display());
-    bundle_esbuild(dir, out, &version, &tool);
+    let packed = dir.join("js/packed");
+    if packed.exists() {
+        copy_bundle(&packed, out, &version);
+    } else if let Some(tool) = std::env::var_os("ACDEV_ESBUILD").map(PathBuf::from).or_else(|| esbuild(dir)) {
+        println!("cargo:rerun-if-changed={}", tool.display());
+        bundle_esbuild(dir, out, &version, &tool);
+    } else {
+        let bun = std::env::var_os("ACDEV_BUN").unwrap_or_else(|| "bun".into());
+        let status = Command::new(&bun)
+            .current_dir(dir.join("js"))
+            .arg("bundle.ts")
+            .arg(out)
+            .arg(&version)
+            .status()
+            .unwrap_or_else(|error| panic!("bundling checked-out JS needs esbuild (ACDEV_ESBUILD) or Bun (ACDEV_BUN): {error}"));
+        assert!(status.success(), "bun js/bundle.ts failed ({status})");
+    }
 }
 
-fn esbuild(dir: &Path) -> PathBuf {
+fn copy_bundle(packed: &Path, out: &Path, version: &str) {
+    let manifest = std::fs::read_to_string(packed.join("SHA256SUMS")).expect("packaged JS checksums");
+    let mut lines = manifest.lines();
+    assert_eq!(lines.next(), Some(version), "packaged JS version must match libacde");
+    for (_, name) in BUNDLE_ENTRIES {
+        let bytes = std::fs::read(packed.join(name)).unwrap_or_else(|error| panic!("packaged JS {name}: {error}"));
+        assert!(!bytes.is_empty(), "packaged JS {name} is empty");
+        let digest = hex::encode(Sha256::digest(&bytes));
+        let expected = format!("{digest}  {name}");
+        assert_eq!(lines.next(), Some(expected.as_str()), "packaged JS checksum mismatch for {name}");
+        std::fs::write(out.join(name), bytes).unwrap_or_else(|error| panic!("copying JS {name}: {error}"));
+    }
+    assert!(lines.next().is_none(), "unexpected packaged JS checksums");
+}
+
+fn esbuild(dir: &Path) -> Option<PathBuf> {
     let arch = match std::env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "x64",
-        other => panic!("no pinned esbuild for {other}; set ACDEV_ESBUILD"),
+        _ => return None,
     };
     let (os, exe) = match std::env::consts::OS {
         "linux" => ("linux", "bin/esbuild"),
         "macos" => ("darwin", "bin/esbuild"),
         "windows" => ("win32", "esbuild.exe"),
-        other => panic!("no pinned esbuild for {other}; set ACDEV_ESBUILD"),
+        _ => return None,
     };
     let package = format!("@esbuild/{os}-{arch}/{exe}");
-    let installed = dir.join("js/.acde/packages").join(&package);
-    if installed.is_file() {
-        return installed;
-    }
-    let legacy = dir.join("js/node_modules").join(package);
-    assert!(legacy.is_file(), "install the native tool from js/acde.lock with acdev pm, or set ACDEV_ESBUILD");
-    legacy
+    ["js/.acde/packages", "js/node_modules"].into_iter().map(|root| dir.join(root).join(&package)).find(|path| path.is_file())
 }
 
 const BUNDLE_ENTRIES: [(&str, &str); 4] = [

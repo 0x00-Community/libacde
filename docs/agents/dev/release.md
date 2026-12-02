@@ -11,7 +11,8 @@ libacde 和编进它的几个 crate 也发在 crates.io. 仓库里的 crate 仍�
 - `python3 scripts/crates.py plan`: 要发的 crate、各自的版本、crates.io 上有没有.
 - `python3 scripts/crates.py stage DIR`: 把 libacde (HEAD, 含 `scene/` 和 `vendor/blitz`) 的发版源码放进 DIR,
   改写清单: git 依赖换成精确 registry 版本或带精确版本的 staging path 依赖, 去掉 `publish = false`, 为各包带上许可证.
-  已发布且提交一致的 acss 直接复用 registry 版本.
+  已发布且提交一致的 acss 直接复用 registry 版本. staging 用 `js/acde.lock` 钉住的原生 esbuild（从 PATH 或
+  `ACDEV_ESBUILD` 取）预编译四个 JS 模块，并写版本和 SHA-256 清单.
 - `python3 scripts/crates.py check DIR`: cargo check 放好的 libacde, 再去掉 `[patch.crates-io]` 查一次.
 - 先 `cargo login` (一次, token 只在 cargo 自己的 credentials 里), 再 `python3 scripts/crates.py publish DIR`: 按依赖顺序发
   crates.io 上还没有的版本. 在 macOS 等非 Linux 主机发布时, 用 `ACDE_WIRE_TARGET` 指定已安装的 Linux Rust 目标, 用于验证 `acde-wire`.
@@ -23,7 +24,8 @@ blitz fork 的 crate 在 crates.io 上叫 `acde-blitz-*` (`blitz-*` 是上游的
 debug_timer 不改名. taffy 是上游的提交, 以 `acde-taffy` 手工发 (lib 名仍是 `taffy`): 钉的提交变了要先手工发新的, 脚本只检查它在.
 crates.io 上的版本删不掉、不能重发, 只能 yank.
 
-从 crates.io 用 libacde 的人要知道两件事: 编它要有 bun (`build.rs` 用它打包 `js/`, 或以 `ACDEV_BUN` 指定); `[patch.crates-io]`
+从 crates.io 编 libacde 时，`build.rs` 校验预编译模块的版本和 SHA-256，再复制进 `OUT_DIR`. 消费者不需要 Node、Bun 或 esbuild.
+`[patch.crates-io]`
 (`vendor/wgpu-hal`、`vendor/fontique`) 不随包走, 不在自己的根写同样的 patch 也能编, 只是用的是两个 crate 的原版 (改了什么见
 `docs/agents/graphics/vendor.md`).
 

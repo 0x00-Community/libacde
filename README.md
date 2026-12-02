@@ -43,7 +43,7 @@ cd libacde
 cargo build
 ```
 
-The Blitz fork and scene crate are included in this checkout. The remaining Git dependencies are public. Building also needs bun: `build.rs` bundles `js/` into the binary. Details:
+The Blitz fork and scene crate are included in this checkout. The remaining Git dependencies are public. Source builds bundle `js/` with native esbuild or Bun. The crates.io package ships the checked bundles, so it needs no JavaScript toolchain. Details:
 [docs/agents/dev/build-run.md](docs/agents/dev/build-run.md).
 
 ### Branches
