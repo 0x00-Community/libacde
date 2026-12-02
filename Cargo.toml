@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 # wire: the session manager's control channel and the acompositor client protocols, shared by acdes and acdev's guest agent
-members = ["wire"]
+members = ["scene", "wire"]
 # vendor/blitz: the blitz fork (submodule), its own workspace
 exclude = ["vendor"]
 
@@ -12,8 +12,7 @@ edition = "2024"
 repository = "https://github.com/0x00-Community/libacde"
 
 [workspace.dependencies]
-# acde-scene: Akira-TL/acde-scene, the same commit the blitz fork pins
-acde-scene = { git = "ssh://git@github.com/Akira-TL/acde-scene.git", rev = "ddc9a179ae35f673c81205e3b983d6a4882e4596" }
+acde-scene = { path = "scene" }
 acde-dirs = { path = "dirs" }
 acde-wire = { path = "wire" }
 # blitz: our fork (submodule vendor/blitz, Akira-TL/blitz)

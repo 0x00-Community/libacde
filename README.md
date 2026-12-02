@@ -43,8 +43,8 @@ cd libacde
 cargo build
 ```
 
-The Blitz fork (`vendor/blitz`) and acde-scene are private GitHub repositories fetched over ssh. Without access to them a
-clean build does not resolve its dependencies. Building also needs bun: `build.rs` bundles `js/` into the binary. Details:
+The Blitz fork (`vendor/blitz`) and its acss dependency are private GitHub repositories fetched over SSH. The scene
+crate is part of this checkout. Building also needs bun: `build.rs` bundles `js/` into the binary. Details:
 [docs/agents/dev/build-run.md](docs/agents/dev/build-run.md).
 
 ### Branches

@@ -1,8 +1,8 @@
 # vendor
 
-依赖来自 crates.io, 加上 git: `vendor/blitz` 是子模块 (`Akira-TL/blitz`, `.gitmodules` 写相对地址 `../blitz.git`, 跟着本仓库的 origin 走;
-fork 自 DioxusLabs/blitz), blitz 的 taffy 照上游 Blitz 钉 DioxusLabs/taffy 的 git 提交 `4e59968`, acss 和 acde-scene 也是钉提交号的 git 依赖
-(见 `docs/agents/dev/release.md`). 根 `Cargo.toml` 用 `[patch.crates-io]` 把 blitz-* 换成子模块里的. 克隆后 `git submodule update --init`.
+`vendor/blitz` 是子模块 (`Akira-TL/blitz`, fork 自 DioxusLabs/blitz), 直接依赖本仓库的 `scene/`.
+taffy 和 acss 钉 Git 提交 (见 `docs/agents/dev/release.md`). 根 `Cargo.toml` 用路径依赖取子模块里的 blitz-*.
+克隆后 `git submodule update --init`.
 小补丁不留: stylo、parley、vello、taffy、libseat-sys、fslock、async-dnssd 都用 crates.io 原版 (servo 版 stylo 没有的 `@container`、
 `accent-color`、`field-sizing`、`prefers-reduced-motion` 和 SVG 的 `pointer-events` 取值随之没有).
 

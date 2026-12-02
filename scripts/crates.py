@@ -3,16 +3,16 @@
 
   crates.py plan              the crates, their versions and whether crates.io has them
   crates.py stage DIR         writes the crates' sources into DIR (empty or missing): libacde at HEAD, the blitz fork
-                               at the vendor/blitz submodule's commit, acss and acde-scene at the commits the fork and
-                               the root Cargo.toml pin, with manifests rewritten for crates.io (below)
+                               at the vendor/blitz submodule's commit, and acss at the commit the fork pins, with
+                               manifests rewritten for crates.io (below)
   crates.py check DIR         cargo check of the staged libacde, then again without [patch.crates-io] (what a
                                dependent builds unless it repeats the patch)
   crates.py publish DIR       cargo publish of each staged crate crates.io does not have yet, in dependency order
 
 What stage rewrites (only in DIR; the repositories stay as they are):
 - a git dependency becomes a path dependency on its staged copy with an exact version; a crate pinned at a commit is
-  published as <version>-git.<commit> (<version>.git.<commit> when the version is already a prerelease), so a version
-  names one commit;
+  published as <version>-git.<commit> (<version>.git.<commit> when the version is already a prerelease). The bundled
+  scene uses its source tree hash, which also versions the Blitz manifests that depend on it;
 - the blitz fork's crates are published as acde-blitz-* (blitz-* on crates.io is upstream's); dependents keep the
   names blitz-* through `package =`, so the code does not change. acss_taffy and debug_timer keep their names;
 - taffy (upstream DioxusLabs/taffy at a commit) is not staged: it must already be on crates.io as acde-taffy at
@@ -88,15 +88,17 @@ def git_dep(text: str, key: str) -> tuple[str, str]:
 
 def pins() -> dict:
     """Every pinned commit and the version each crate gets, from libacde's and the blitz fork's manifests."""
-    root = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    root = run("git", "show", "HEAD:Cargo.toml", cwd=ROOT, capture=True)
     tree = run("git", "ls-tree", "HEAD", "vendor/blitz", cwd=ROOT, capture=True).split()
     if len(tree) < 3 or tree[1] != "commit":
         fail("vendor/blitz is not a submodule at HEAD")
     blitz_rev = tree[2]
     blitz = show(BLITZ_URL, blitz_rev, "Cargo.toml")
-    scene_url, scene_rev = git_dep(root, "acde-scene")
-    if git_dep(blitz, "acde-scene") != (scene_url, scene_rev):
-        fail("libacde and the blitz fork pin different acde-scene commits (docs/agents/dev/release.md)")
+    scene_tree = run("git", "rev-parse", "HEAD:scene", cwd=ROOT, capture=True).strip()
+    scene = run("git", "show", "HEAD:scene/Cargo.toml", cwd=ROOT, capture=True)
+    scene_version = git_version(field(scene, "version"), scene_tree)
+    if not re.search(r'^acde-scene = \{ path = "\.\./\.\./scene" \}$', blitz, re.M):
+        fail("the blitz fork must use the enclosing libacde checkout's scene crate")
     acss_url, acss_rev = git_dep(blitz, "acss")
     taffy_url, taffy_rev = git_dep(blitz, "taffy")
     if taffy_url != TAFFY_URL:
@@ -108,8 +110,8 @@ def pins() -> dict:
     version = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', root, re.M)[1]
     return {
         "version": version,
-        "blitz": (BLITZ_URL, blitz_rev, git_version(blitz_version[1], blitz_rev)),
-        "acde-scene": (scene_url, scene_rev, git_version(field(show(scene_url, scene_rev, "Cargo.toml"), "version"), scene_rev)),
+        "blitz": (BLITZ_URL, blitz_rev, f"{git_version(blitz_version[1], blitz_rev)}.scene.s{scene_tree[:7]}"),
+        "acde-scene": scene_version,
         "acss": (acss_url, acss_rev, git_version(field(show(acss_url, acss_rev, "Cargo.toml"), "version"), acss_rev)),
         "taffy": git_version(taffy_version, taffy_rev),
         "debug_timer": field(show(BLITZ_URL, blitz_rev, "packages/debug_timer/Cargo.toml"), "version"),
@@ -121,6 +123,10 @@ CACHE = ROOT / "target/crates-git"
 
 def fetch(url: str, rev: str) -> Path:
     """A bare repository holding rev, under target/ (fetched once)."""
+    if url == BLITZ_URL and (ROOT / "vendor/blitz/.git").exists():
+        checkout = ROOT / "vendor/blitz"
+        if subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=checkout, stderr=subprocess.DEVNULL).returncode == 0:
+            return checkout
     repo = CACHE / re.sub(r"[^A-Za-z0-9]+", "-", url).strip("-")
     if not repo.exists():
         run("git", "init", "-q", "--bare", str(repo))
@@ -165,14 +171,13 @@ def stage(directory: Path) -> None:
         fail(f"debug_timer {p['debug_timer']} is not on crates.io")
     directory.mkdir(parents=True, exist_ok=True)
 
-    for name in ("acss", "acde-scene"):
-        url, rev, version = p[name]
-        archive(fetch(url, rev), rev, directory / name)
-        manifest = directory / name / "Cargo.toml"
-        text = manifest.read_text(encoding="utf-8")
-        text = sub(text, r'^version = "[^"]+"$', f'version = "{version}"')
-        text = sub(text, r'^repository = "[^"]+"$', f'repository = "{REPOSITORY}"')
-        manifest.write_text(drop_publish_false(text), encoding="utf-8")
+    acss_url, acss_rev, acss_version = p["acss"]
+    archive(fetch(acss_url, acss_rev), acss_rev, directory / "acss")
+    manifest = directory / "acss/Cargo.toml"
+    text = manifest.read_text(encoding="utf-8")
+    text = sub(text, r'^version = "[^"]+"$', f'version = "{acss_version}"')
+    text = sub(text, r'^repository = "[^"]+"$', f'repository = "{REPOSITORY}"')
+    manifest.write_text(drop_publish_false(text), encoding="utf-8")
 
     url, rev, blitz_version = p["blitz"]
     archive(fetch(url, rev), rev, directory / "blitz")
@@ -187,10 +192,12 @@ def stage(directory: Path) -> None:
             rf'^({re.escape(crate)} = \{{ )version = "=[^"]+", path',
             rf'\g<1>{package}version = "={blitz_version}", path',
         )
-    acss_url, acss_rev, acss_version = p["acss"]
     text = path_dep(text, "acss", acss_url, acss_rev, acss_version, "../acss")
-    scene_url, scene_rev, scene_version = p["acde-scene"]
-    text = path_dep(text, "acde-scene", scene_url, scene_rev, scene_version, "../acde-scene")
+    scene_version = p["acde-scene"]
+    text = sub(
+        text, r'^acde-scene = \{ path = "\.\./\.\./scene" \}$',
+        f'acde-scene = {{ version = "={scene_version}", path = "../libacde/scene" }}',
+    )
     text = sub(
         text,
         rf'^(taffy = \{{ )git = "{re.escape(TAFFY_URL)}", rev = "[0-9a-f]{{40}}"',
@@ -207,7 +214,10 @@ def stage(directory: Path) -> None:
     lib = directory / "libacde"
     manifest = lib / "Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
-    text = path_dep(text, "acde-scene", scene_url, scene_rev, scene_version, "../acde-scene")
+    text = sub(
+        text, r'^acde-scene = \{ path = "scene" \}$',
+        f'acde-scene = {{ version = "={scene_version}", path = "scene" }}',
+    )
     for crate in ("acde-dirs", "acde-wire"):
         text = sub(text, rf'^({crate} = \{{ )path', rf'\g<1>version = "={p["version"]}", path')
     for crate in ("blitz-dom", "blitz-paint", "blitz-traits"):
@@ -217,6 +227,9 @@ def stage(directory: Path) -> None:
             rf'\g<1>package = "acde-{crate}", version = "={blitz_version}", path = "../blitz/packages/{crate}"',
         )
     text = sub(text, r'^(name = "libacde"\n)', rf'\g<1>description = "{DESCRIPTION}"\n')
+    manifest.write_text(drop_publish_false(text), encoding="utf-8")
+    manifest = lib / "scene/Cargo.toml"
+    text = sub(manifest.read_text(encoding="utf-8"), r'^version = "[^"]+"$', f'version = "{scene_version}"')
     manifest.write_text(drop_publish_false(text), encoding="utf-8")
     for crate in ("dirs", "wire"):
         member = lib / crate / "Cargo.toml"
@@ -230,7 +243,7 @@ def order(p: dict) -> list[tuple[str, str, str]]:
     blitz = p["blitz"][2]
     return [
         ("acss", p["acss"][2], "acss"),
-        ("acde-scene", p["acde-scene"][2], "acde-scene"),
+        ("acde-scene", p["acde-scene"], "libacde"),
         ("debug_timer", p["debug_timer"], "blitz"),
         ("acde-blitz-traits", blitz, "blitz"),
         ("acde-blitz-fonts", blitz, "blitz"),

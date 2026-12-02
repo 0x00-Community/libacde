@@ -41,7 +41,7 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
 - `tests/`: Rust 集成测试, 一个子系统一个测试程序 (`<子系统>_<主题>.rs`; 测试多的子系统是一个目录, 如 `tests/render/` 按主题分子目录, `main.rs` 列出各模块);
   要整个进程只给自己的测试另成一个程序 (`tests/render_alone/`). 共用代码在 `tests/common/`, 测试数据在 `tests/fixtures/`.
 - 跨仓契约, 位置固定, 别的仓按路径引用: `acde-api/` (SDK `@acde/api`)、`manifest/` (清单规则)、`protocol/` (`acde_*` 协议)、`include/` (C 头文件);
-  `wire/`、`dirs/` 是两个仓共用的小 crate (`acde-wire`、`acde-dirs`).
+  `scene/`、`wire/`、`dirs/` 是前端共用的 crate (`acde-scene`、`acde-wire`、`acde-dirs`).
 - `scripts/`: 开发与验收脚本, 一项检查一个目录, 入口固定叫 `check.sh` (外壳) 和 `check.ts` (本体), 同一检查的辅助文件放同一目录
   (`scripts/standalone/`、`scripts/backends/` …); 单个文件就能完成的工具直接放 `scripts/` (`scripts/plugin-api.ts`).
 - `vendor/`: 上游代码 (blitz 子模块、fontique、wgpu-hal), 保持上游布局.

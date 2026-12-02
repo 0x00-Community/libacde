@@ -38,7 +38,7 @@ cd libacde
 cargo build
 ```
 
-Blitz fork (`vendor/blitz`) 和 acde-scene 是 GitHub 上的私有仓库, 经 ssh 拉取. 没有它们的权限, 干净构建解析不了依赖.
+Blitz fork (`vendor/blitz`) 和它用的 acss 是 GitHub 上的私有仓库, 经 SSH 拉取. 场景 crate 在本仓库的 `scene/`.
 构建还要有 bun: `build.rs` 把 `js/` 打包进二进制. 细节见 [docs/agents/dev/build-run.md](docs/agents/dev/build-run.md).
 
 ### 分支
