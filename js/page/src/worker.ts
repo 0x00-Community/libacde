@@ -312,7 +312,7 @@ async function boot(natives: WebNatives): Promise<void> {
   web.onState = (state, previous) => self?.changed(state, previous)
   web.onFrameButton = (key) => {
     if (!self) return
-    if (key === 'close') void self.api.close()
+    if (key === 'close') void rpc.call('window', 'requestClose').catch(() => undefined)
     else if (key === 'minimize') void self.api.minimize()
     else if (key === 'fullscreen' || key === 'restore') self.api.requestState(key === 'fullscreen' ? 'fullscreen' : 'normal')
   }

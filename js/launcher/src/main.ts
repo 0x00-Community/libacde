@@ -406,6 +406,9 @@ class Launcher {
       case 'close':
         void this.close(true)
         return true
+      case 'requestClose':
+        void this.close(false)
+        return true
       case 'minimize':
         if (method === 'requestState' && args[0] !== 'minimized') throw unsupported(service, `${method}(${String(args[0])})`)
         return this.#rpc!.call('window', 'minimize')

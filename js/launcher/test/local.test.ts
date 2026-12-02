@@ -182,7 +182,10 @@ class FakeLauncher implements SeatedLauncher {
     this.#end?.(code)
   }
 
-  close(): Promise<boolean> {
+  readonly closes: boolean[] = []
+
+  close(force = false): Promise<boolean> {
+    this.closes.push(force)
     this.end(0)
     return Promise.resolve(true)
   }
@@ -331,6 +334,17 @@ describe('the local session of acdev dev: a desktop and its apps in one host win
     await desktop.link.call('apps', 'open', ['appa', null, { parent: appb.window, modal: true }])
     const appa = launchers[2]!
     assert.deepEqual(appa.seat.grant!(), { mode: 'free', parent: appb.window, modal: true })
+    local.end(0)
+  })
+
+  test('the desktop closing an app window asks the app first (beforeclose); killing it does not', async () => {
+    const { desktop, launchers, local } = await started()
+    await desktop.link.call('apps', 'open', ['appa'])
+    await desktop.link.call('apps', 'open', ['appb'])
+    const [appa, appb] = [launchers[1]!, launchers[2]!]
+    desktop.seat.shell.close(appa.window)
+    desktop.seat.shell.kill!(appb.window)
+    assert.deepEqual([appa.closes, appb.closes], [[false], [true]])
     local.end(0)
   })
 
