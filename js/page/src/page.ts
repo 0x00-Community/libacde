@@ -127,6 +127,17 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     return `${PageSource.ORIGIN}${inside}`
   }
 
+  /** The page of the app's origin at `path` (`/…`, with any query; not `//host`), or null for anything else. */
+  static ownPage(path: unknown): string | null {
+    if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return null
+    try {
+      const url = new globalThis.URL(path, PageSource.ORIGIN)
+      return url.origin === PageSource.ORIGIN && !url.hash ? url.href : null
+    } catch {
+      return null
+    }
+  }
+
   static assetUrl(path: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
     const match = PageSource.#longest(path, resources)
     return `${PageSource.ORIGIN}/${match ? path.slice(match.prefix.length) : path.replace(/^\/+/, '')}`

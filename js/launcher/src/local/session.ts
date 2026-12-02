@@ -21,6 +21,7 @@ import { LocalWallpapers, type WallpaperAsk, type WallpaperPage } from './wallpa
 import { stat } from '../../../page/src/sys/fs'
 import { homedir } from '../../../page/src/sys/os'
 import { basename } from '../../../page/src/sys/path'
+import { PageSource } from '../../../page/src/page'
 import { HostStrings, SessionLanguage } from '../../../page/src/language'
 import { SessionDevTools } from './dev/devtools'
 import { gatherPages, gatherWebs } from './dev/gather'
@@ -89,6 +90,8 @@ interface Placing {
   readonly parent: number | null
   readonly modal: boolean
   readonly hidden?: boolean
+  /** the page the new window opens at instead of the app's entry */
+  readonly path?: string
 }
 
 interface Running {
@@ -713,7 +716,8 @@ export class LocalSession implements PeerSide {
       if (typeof kind !== 'string') throw refusal(400, 'untyped_request', `a request to ${target} needs a kind`)
       if (!app.app.requests.includes(kind)) throw refusal(409, 'not_accepted', `${target} does not accept ${kind} requests (its manifest's requests)`)
     }
-    return this.#start(app, request, newWindow, root?.dir ?? null, this.#placing(peer, options, target))
+    const path = LocalSession.#path(peer, app, options?.['path'])
+    return this.#start(app, request, newWindow, root?.dir ?? null, { ...this.#placing(peer, options, target), ...(path !== null && { path }) })
   }
 
   #placing(peer: Peer, options: Record<string, unknown> | undefined, target: string): Placing {
@@ -732,6 +736,15 @@ export class LocalSession implements PeerSide {
     if (!owner) throw notFound(`no window ${parent}`)
     if (peer.kind !== 'desktop' && owner.app?.app.id !== peer.app) throw forbidden(`window ${parent} is not one of ${peer.app ?? 'this caller'}'s`)
     return { size: sized, parent, modal: options?.['modal'] === true, ...shown }
+  }
+
+  /** `options.path`: an app opens a new window of its own at one of its pages instead of its entry (`/…` of its origin) */
+  static #path(peer: Peer, app: LocalApp, given: unknown): string | null {
+    if (given === undefined || given === null) return null
+    if (peer.kind !== 'app' || peer.app !== app.app.id) throw forbidden('only an app opens a window of its own at a page (options.path)')
+    if (!PageSource.isHtml(app.app.entry)) throw badRequest(`options.path: ${app.app.id}'s entry is not an HTML page`)
+    if (PageSource.ownPage(given) === null) throw badRequest("options.path is a page of the app's own origin: /…, no fragment")
+    return given as string
   }
 
   static #folder(given: unknown): { dir: string } {
@@ -911,7 +924,8 @@ export class LocalSession implements PeerSide {
     const peer = this.#peer('app', id, null, instance)
     const lent = folder === null ? null : sys().lendPaths?.(id, [folder])?.[0] ?? null
     if (folder !== null && (!lent || lent.kind !== 'directory')) throw badRequest(`${folder} is not a folder this session can lend`)
-    const welcome = this.#grants.appWelcome(app, instance, request && lent ? { ...request, root: lent.name } : request)
+    const given = this.#grants.appWelcome(app, instance, request && lent ? { ...request, root: lent.name } : request)
+    const welcome = placing.path === undefined ? given : { ...given, path: placing.path }
     const link = new LocalLink(welcome, peer, this)
     const view = this.hub.view()
     const sized: GrantOptions = {
