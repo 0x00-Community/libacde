@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 const ENTRIES = [
   ['page/src/worker.ts', 'page.js'],
   ['page/src/webworker.ts', 'webworker.js'],
+  ['page/src/world/index.ts', 'world.js'],
   ['launcher/src/main.ts', 'launcher.js'],
 ] as const
 

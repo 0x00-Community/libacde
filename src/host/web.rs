@@ -729,6 +729,7 @@ fn run_web(runtime: &mut rt::Runtime, init: Init, env: &[(String, String)], gran
         bind::set(scope, natives, "env", env.into());
         match init {
             Init::Page(_) => {
+                crate::host::world::install(scope, natives);
                 let sys = crate::host::sys::object(scope, &[]);
                 bind::set(scope, natives, "sys", sys.into());
                 if let Some(own) = v8::Function::builder(own_env).data(env.into()).build(scope) {

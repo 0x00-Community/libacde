@@ -124,6 +124,9 @@
 - `AcdeWindow.on('suspend' | 'resume')` (J3): 系统挂起、恢复这扇窗口的应用时发; 收到 `suspend` 后页面的计时器和动画帧被节流, 清单
   `lifecycle.suspendable: true` 的应用会被冻结 (这之后不再跑任何代码, 所以要存的东西在处理函数里同步存好). 清单的 `lifecycle: {suspendable?, endsAnytime?}`
   (缺省都为 false) 见 `docs/agents/runtime/webs.md`「挂起与恢复」; `endsAnytime` 告诉系统这个应用可以不经询问直接结束.
+- `acde:world` (`AcdeWorld`, 只在 `window.world: 'isolated'` 的 preload 的隔离世界里能 import): `exposeInMainWorld(key, value)` 把值抄到页面的 `window[key]` (不可改),
+  函数变成页面里能调的函数; `executeInMainWorld({func, args})` 在页面的世界里跑 `func` 的源码; `importInMainWorld(url)` 在页面的世界里 import 一个模块; `mode` 是
+  `isolated` 或 `shared`. 见 `docs/agents/runtime/realms.md`「隔离世界」.
 - `AcdeWindow.on('beforeclose')`: 两个重载, 处理函数返回 `boolean` (或它的 Promise) 或 `void`; 等同于签名 `() => boolean | void | Promise<boolean | void>`.
 
 ## 系统模块的错误与事件

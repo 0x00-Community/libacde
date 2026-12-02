@@ -39,6 +39,7 @@ mod webgl;
 mod webgpu;
 mod webnative;
 mod worker;
+mod world;
 
 pub use bind::*;
 pub use offload::{failure, run as offload};

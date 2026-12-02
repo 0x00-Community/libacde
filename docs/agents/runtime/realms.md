@@ -69,3 +69,36 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
 还没分的: `worker` 的 `PAGE` 把 Worker 表和 `onEvent` (属于文档) 与同时运行的名额、堆预算 (属于整个 web) 放在一起, Worker 线程发回页面的任务也没带 realm;
 拆开 (表和监听跟 realm, 名额和预算留在线程上, 起 Worker 时记下 realm、回送时进它) 留到同线程 iframe 要用 Worker 时做.
 
+
+## 隔离世界 (`src/host/world.rs`, `js/page/src/world/`, `js/dom/src/world/`)
+
+同一个文档的第二个 JS 世界, 照 Blink 的 isolated world (Electron 的 preload 在 `contextIsolation` 下跑在这里): 和页面共用 DOM, 但全局、内建、原型都是自己的,
+页面改不了它用的东西, 也拿不到它的对象. 页面线程上一个 realm (`realm::open`) 加一个 `v8::Context`.
+
+- **开**: 页面的 `natives.world.create(options)` (只给 web 页面, `web.rs` 的 `Init::Page`; 只能在主世界里调). Rust 一侧: 主 context 登记为 MAIN (`realm::v8::adopt`),
+  新 context 设一个自己的 security token (和页面的不同: 两边的全局代理互相读不了, V8 抛 `no access`), 登记成新 realm; 在里面装 `host` (同页面一套: 定时器、上报、
+  模块按 realm 记)、`backend` 原生接口 (到本应用后端的请求, 线程上一份), 资源目录抄主 realm 的 (`dom::adopt_resources`), 模块加载器委托给主 realm 的
+  `WebLoader` (`WorldLoader`). 然后 import `acde-runtime:/world.js` (`js/bundle.ts` 的第四个入口) 并调它的默认导出, `create` 回一个 promise, 落定为世界的控制对象
+  (`defineModules`, `importModule`).
+- **世界自己的平台** (`installWorldScope`, 同 worker 的那套去掉 worker 的部分): console、定时器、`fetch` / XHR (含同步) / `EventSource` / `WebSocket`、流、URL、
+  编码、crypto、`structuredClone`, 都是世界里新的一份 JS, 用世界自己的内建. 世界的 `fetch` 等走同一个后端通道和同一条线程 (`acde-window` 照样由原生层写).
+  未捕获的错误进世界的 console.
+- **DOM 经膜** (`js/page/src/world/membrane.ts` 的 `Membrane`): 世界的 `window` / `self` 和页面全局上其余的名字 (`document`、`location`、各 DOM 类、`addEventListener`…;
+  `Event` / `EventTarget` / `CustomEvent` 这些事件类也用页面的, 好让世界造的事件派进页面的 DOM) 是页面对象的代理. 规则:
+  - 世界创建时 (页面脚本还没跑) 记下页面全局的自有属性和所有接口原型链上的描述符; 之后经代理取属性、调方法用记下的那份, 页面改了原型 (`Node.prototype.appendChild = …`)
+    世界不受影响. 记下的没有的才读当时的值 (动态属性、页面加的 expando).
+  - 页面的全局本身有访问检查, 世界不能直接读写它: 经 Rust 在主 context 里编好的辅助函数 (`MAIN_HELPER`: get / set / has / keys / descriptor / define / delete / proto,
+    创建时取好 `Reflect` 的方法).
+  - 页面对象进世界: 纯数据 (普通对象、数组、TypedArray、ArrayBuffer、Date、RegExp、Map、Set、Error) 抄成世界的值; promise 变成世界的 promise; 函数和其他对象
+    (DOM 节点、事件、window) 变成稳定的代理 (同一个对象同一个代理, `instanceof` 对页面的类成立).
+  - 世界的值进页面: 同样抄 (用页面的构造器, 抄出来的是页面的对象), 代理还原成页面对象, 函数变成页面 context 里的原生函数 (Rust `bridge`: 数据里放着世界的函数,
+    页面拿到的函数的 `constructor` 是页面的 `Function`, 碰不到世界), 抛出的错误抄成页面的错误; 别的类实例照 Electron 的 contextBridge 抄成只有自有字段的普通对象.
+  - `isolated` (缺省): 世界往 `window` 上放的东西只在世界里 (expando 留在膜上); DOM 节点上的写照写到页面. `shared` 时一律写到页面 (给 Electron 的 `contextIsolation: false` 用).
+- **给 preload 的模块** `acde:world` (只在世界里有): `world.exposeInMainWorld(key, value)` (在页面 `window` 上定义一个不可改的属性, 值照上面抄过去, 已有这个名字时抛错, 同
+  Electron), `world.executeInMainWorld({func, args})` (函数源码由 Rust 在主 context 里编译 (`mainFunction`): V8 不许从 token 不同的世界调页面的 `Function`), `world.importInMainWorld(url)`
+  (在页面的世界里 import 一个模块), `world.mode`. 页面授予的 `acde:` 模块也在世界里 (`defineModules`, 值是页面那份经膜的代理).
+- **清单**: `window.preload` 加 `window.world: 'isolated'` 时 preload 在隔离世界里跑 (缺省 `main` 和以前一样跑在页面的世界). 页面加载等 preload 连同顶层 `await` 做完.
+- **开销**: 有第二个 realm 后页面的原生调用不再走「只有 MAIN」的捷径; 实测 20 万次 DOM 原生调用 (`getAttribute` + `setAttribute`), 有隔离世界 34.13 ms、没有 34.10 ms.
+- **检查**: `cargo test --lib host::world` (两个 token 互相读不了全局, 辅助函数和 `bridge` 可用, 桥出来的函数属于页面); `js/page/test/world.test.ts` 用两个真 realm (`node:vm`) 查膜:
+  DOM 共用且代理稳定、页面改原型不影响世界、世界的监听收页面事件、isolated / shared 的写、`exposeInMainWorld` 的抄、promise 和错误两个方向、类实例抄成普通对象.
+- j8 (for-j8): 没有同一个 isolate 里的第二个 context, 不给 `natives.world`; 清单要隔离世界时 preload 照旧跑在页面的世界里, 打一行警告.

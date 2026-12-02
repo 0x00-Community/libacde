@@ -789,6 +789,13 @@ export interface AcdeError extends Error {
   readonly reason?: string
 }
 
+export interface AcdeWorld {
+  readonly mode: 'isolated' | 'shared'
+  exposeInMainWorld(key: string, value: unknown): void
+  executeInMainWorld<A extends unknown[], R>(script: { readonly func: (...args: A) => R; readonly args?: A }): R
+  importInMainWorld(url: string): Promise<void>
+}
+
 export interface AcdePage {
   readonly fs?: AcdeFs
   readonly office?: AcdeOffice

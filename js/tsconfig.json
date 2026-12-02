@@ -19,6 +19,7 @@
       "@acde/dom": ["./dom/src/index.ts"],
       "@acde/dom/core": ["./dom/src/core/index.ts"],
       "@acde/dom/worker": ["./dom/src/worker/index.ts"],
+      "@acde/dom/world": ["./dom/src/world/index.ts"],
       "@acde/api": ["../acde-api/src/index.d.ts"],
       "@acde/api/manifest": ["../manifest/index.ts"]
     }
