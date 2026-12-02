@@ -54,6 +54,7 @@ export class Host {
   onFrameButton: (key: string) => void = () => {}
   onState: (state: string, previous: string) => void = () => {}
   onBounds: (bounds: { x: number; y: number; width: number; height: number }) => void = () => {}
+  onHostControls: (on: boolean) => void = () => {}
   onFirstFrame: () => void = () => {}
 
   set handOver(handOver: HandOver) {
@@ -327,6 +328,10 @@ export class Host {
         }
         if (raw.type === 'state') {
           this.onState(raw.state ?? 'normal', raw.previous ?? 'normal')
+          continue
+        }
+        if (raw.type === 'hostcontrols') {
+          this.onHostControls(raw.code === 1)
           continue
         }
         if (raw.type === 'imecommit' || raw.type === 'imepreedit' || raw.type === 'imedelete') {

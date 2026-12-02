@@ -335,6 +335,7 @@ async function boot(natives: WebNatives): Promise<void> {
   web.onMenuKey = (chord) => port.post({ menukey: chord })
   web.onState = (state, previous) => self?.changed(state, previous)
   web.onBounds = (bounds) => self?.placed(bounds)
+  web.onHostControls = (on) => self?.hostControlsChanged(on)
   if (self) {
     self.onZoom = (factor) => web.setZoom(factor)
     self.zoomOf = () => web.zoom

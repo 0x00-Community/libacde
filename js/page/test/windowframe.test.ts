@@ -68,3 +68,15 @@ test('only a title bar moves the page down', () => {
   assert.equal(WindowFrames.offset(WindowFrames.of(false), 40), 0)
   assert.deepEqual(WindowFrames.args(WindowFrames.of(false), 40).slice(0, 2), [0, 40])
 })
+
+test('hostControls follows the host window when its title bar comes or goes', () => {
+  const self = new WindowSelf(new Rpc(() => {}), { hostControls: true } as never, {} as never, null, WindowSelf.output(800, 600, 1))
+  const heard: unknown[] = []
+  self.api.on('hostcontrols', (on) => void heard.push(on))
+  assert.equal(self.hostControls, true)
+  self.hostControlsChanged(false)
+  self.hostControlsChanged(false)
+  assert.equal(self.hostControls, false)
+  self.hostControlsChanged(true)
+  assert.deepEqual(heard, [false, true])
+})

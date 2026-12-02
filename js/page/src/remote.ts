@@ -219,6 +219,7 @@ export class WindowSelf {
   #state: WindowState = 'normal'
   #bounds: WindowBounds = Object.freeze({ x: 0, y: 0, width: 0, height: 0 })
   #visible = true
+  #hostControls: boolean | null = null
   #output: WindowOutput
   #accent: string | null = null
   #wallTone: WallTone = null
@@ -282,7 +283,13 @@ export class WindowSelf {
   }
 
   get hostControls(): boolean {
-    return this.#surface.hostControls === true
+    return this.#hostControls ?? this.#surface.hostControls === true
+  }
+
+  hostControlsChanged(on: boolean): void {
+    if (on === this.hostControls) return
+    this.#hostControls = on
+    this.emit('hostcontrols', on)
   }
 
   dragRegions(rects: Float64Array): void {
