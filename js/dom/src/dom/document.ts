@@ -251,7 +251,7 @@ export class Document extends Node {
 
   #collection(selector: string, tree = true): HTMLCollection {
     const id = this[ID]
-    return liveCollection(() => dom.querySelectorAll(id, selector), HTMLCollection, tree)
+    return liveCollection(this, () => dom.querySelectorAll(id, selector), HTMLCollection, tree)
   }
   get images(): HTMLCollection {
     return this.#collection('img')

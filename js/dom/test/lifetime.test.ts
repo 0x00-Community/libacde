@@ -321,6 +321,31 @@ test('a dropped subtree whose top was never wrapped stays whole while any part o
   assert.equal(web.run('section.parentNode'), null)
 })
 
+test('a live collection over a detached tree keeps the tree after GC', needsGc, async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  web.run(`
+    const tree = () => {
+      const root = document.createElement('div')
+      root.innerHTML = '<span class="c"><b class="c"></b><b class="c"></b><i></i></span><form><input name="a"><input name="b"></form>'
+      return root
+    }
+    globalThis.lists = {
+      byTag: tree().getElementsByTagName('b'),
+      byClass: tree().getElementsByClassName('c'),
+      children: tree().firstChild.children,
+      childNodes: tree().firstChild.childNodes,
+      elements: tree().querySelector('form').elements,
+    }
+  `)
+  web.endTask()
+  await collect(web)
+  web.endTask()
+  await collect(web)
+  assert.deepEqual(web.json('Object.fromEntries(Object.entries(lists).map(([k, l]) => [k, l.length]))'), { byTag: 2, byClass: 3, children: 3, childNodes: 3, elements: 2 })
+  web.run('lists.byTag[0].parentNode.append(document.createElement("b"))')
+  assert.equal(web.run('lists.byTag.length'), 3, 'still live')
+})
+
 test('fresh nodes appended where they belong cost no subtree walks', async () => {
   using web = await page('<!doctype html><html><body><ul id="list"></ul></body></html>')
   const calls = callsOf(web, `

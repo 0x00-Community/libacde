@@ -397,7 +397,7 @@ const CELLS = Symbol('cells')
 function within(element: Element, key: symbol, selector: string): HTMLCollection {
   const holder = element as unknown as Record<symbol, HTMLCollection | undefined>
   const id = element[ID]
-  return (holder[key] ??= liveCollection<HTMLCollection>(() => dom.querySelectorAll(id, selector)))
+  return (holder[key] ??= liveCollection<HTMLCollection>(element, () => dom.querySelectorAll(id, selector)))
 }
 
 export class HTMLTableElement extends HTMLElement {

@@ -32,6 +32,7 @@ const CACHE = Symbol('cache')
 const CACHE_VERSION = Symbol('cacheVersion')
 const TREE = Symbol('tree')
 const ITEMS = Symbol('items')
+const OWNER = Symbol('owner')
 
 const HANDLER = Symbol('handler')
 
@@ -41,7 +42,8 @@ class LiveList {
   [SOURCE]: (() => Uint32Array) | null = null;
   [CACHE]: Uint32Array | null = null;
   [CACHE_VERSION] = -1;
-  [TREE] = false
+  [TREE] = false;
+  [OWNER]: object | null = null
   declare [HANDLER]: ProxyHandler<LiveList>
 
   constructor() {
@@ -181,12 +183,13 @@ export function collectionShape<T extends HTMLCollection>(extra: LegacyShape<T> 
 }
 listShape(HTMLCollection, collectionShape())
 
-export function liveCollection<T extends LiveList>(source: () => Uint32Array, cls: new () => T = HTMLCollection as never, tree = false): T {
+export function liveCollection<T extends LiveList>(owner: object, source: () => Uint32Array, cls: new () => T = HTMLCollection as never, tree = false): T {
   listConstructing = true
   try {
     const list = new cls()
     list[SOURCE] = source
     list[TREE] = tree
+    list[OWNER] = owner
     return new Proxy(list, list[HANDLER] as ProxyHandler<T>)
   } finally {
     listConstructing = false
@@ -449,7 +452,7 @@ export class Node extends EventTarget implements Wrapper {
     let list = this[CHILD_LIST]
     if (!list) {
       const id = this[ID]
-      list = this[CHILD_LIST] = liveCollection(() => dom.childNodes(id), NodeList, true)
+      list = this[CHILD_LIST] = liveCollection(this, () => dom.childNodes(id), NodeList, true)
     }
     return list
   }
@@ -658,7 +661,7 @@ export class ParentNodeMixin {
     let list = self[CHILDREN]
     if (!list) {
       const id = self[ID]
-      list = self[CHILDREN] = liveCollection(() => dom.children(id), HTMLCollection, true)
+      list = self[CHILDREN] = liveCollection(self, () => dom.children(id), HTMLCollection, true)
     }
     return list
   }
@@ -702,17 +705,17 @@ export class ParentNodeMixin {
 
   getElementsByTagName(this: Node, name: string): HTMLCollection {
     const id = this[ID], n = String(name)
-    return liveCollection(() => dom.getElementsByTagName(id, n), HTMLCollection, true)
+    return liveCollection(this, () => dom.getElementsByTagName(id, n), HTMLCollection, true)
   }
 
   getElementsByTagNameNS(this: Node, namespace: string | null, name: string): HTMLCollection {
     const id = this[ID], ns = namespace === '*' ? '*' : (nullable(namespace) ?? ''), local = String(name)
-    return liveCollection(() => dom.getElementsByTagNameNS(id, ns, local), HTMLCollection, true)
+    return liveCollection(this, () => dom.getElementsByTagNameNS(id, ns, local), HTMLCollection, true)
   }
 
   getElementsByClassName(this: Node, names: string): HTMLCollection {
     const id = this[ID], n = String(names)
-    return liveCollection(() => dom.getElementsByClassName(id, n))
+    return liveCollection(this, () => dom.getElementsByClassName(id, n))
   }
 }
 

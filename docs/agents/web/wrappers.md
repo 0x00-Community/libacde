@@ -32,6 +32,8 @@
   - 连接状态 (`[CONNECTED]` 和 `lifecycle` 钩子) 与分组分开: `connect` / `disconnect` 只改标志、按树序调钩子 (自定义元素的回调靠这个顺序),
     仍由 `pinnedIn` 的结果给出.
 - **ShadowRoot** 是摊平的: 它和宿主同一个 id, `[CONNECTED]`、`[GROUP]` 都读宿主的; `joined` / `emptiedInto` 经它的 `[HOLDER]` 换成宿主的包装对象再操作.
+- **活集合** (`liveCollection` 建的 `HTMLCollection`、`NodeList`、`RadioNodeList` …) 强引用建它的节点 (`[OWNER]`, 第一个参数), 它的源函数
+  只记 id: 页面只拿着集合时, 那棵树照样活着, 集合不会读到已释放的节点 (WPT `dom/collections/HTMLCollection-detached-root-gc.html`).
 - **代价**: 新建节点插进连着的父节点不建组, 也省掉了原来每次插入的 `pinnedIn` (`test/lifetime.test.ts`「fresh nodes appended where
   they belong cost no subtree walks」); 在文档外一层层搭树时每次插入是常数时间 (并组按大小). 从一棵断开的树中间搬走或移除子树时走那棵子树;
   `textContent` / `innerHTML` 只在原生里走被换掉的子树 (原来连着的父节点要在前后各走一遍整棵子树).
