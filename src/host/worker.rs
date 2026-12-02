@@ -495,7 +495,7 @@ impl Start {
     }
 }
 
-/// the stopping flag of the worker running on this thread; `None` on a page's thread (which must never block)
+/// the stopping flag of the worker running on this thread; `None` on a page's thread (a page blocks only on its own backend, see `webnative::page_stopping`)
 pub(crate) fn stopping() -> Option<Arc<AtomicBool>> {
     SELF.with(|s| s.borrow().as_ref().map(|inside| inside.stopping.clone()))
 }
