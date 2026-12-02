@@ -1,3 +1,4 @@
+import { serializable } from './clone'
 import { defineHandlers, Event, EventTarget, fire, MessageEvent } from './event'
 import { DOMException } from './exception'
 import { host, illegal, KEY, report, tag } from './host'
@@ -62,7 +63,7 @@ export function structuredClone<T>(value: T, options?: { transfer?: unknown }): 
   const list = options?.transfer === undefined ? [] : Array.from(options.transfer as Iterable<unknown>)
   const buffers: ArrayBuffer[] = []
   for (const item of list) {
-    if (item instanceof MessagePort || waysOf(item)) continue
+    if (waysOf(item)) continue
     if (!(item instanceof ArrayBuffer)) throw new DOMException('Value at index ' + list.indexOf(item) + ' does not have a transferable type.', 'DataCloneError')
     if (buffers.includes(item)) throw new DOMException('ArrayBuffer at index ' + list.indexOf(item) + ' is a duplicate of an earlier ArrayBuffer.', 'DataCloneError')
     if ((item as { detached?: boolean }).detached) throw new DOMException('An ArrayBuffer is detached and could not be cloned.', 'DataCloneError')
@@ -80,18 +81,36 @@ export function structuredClone<T>(value: T, options?: { transfer?: unknown }): 
   return result as T
 }
 
+export interface Posted {
+  readonly data: unknown
+  readonly ports: readonly MessagePort[]
+}
+
+export function posting(message: unknown, transfer: unknown[]): Posted {
+  const ports = transfer.filter((item): item is MessagePort => item instanceof MessagePort)
+  const [data, moved] = structuredClone([message, ports], { transfer })
+  return { data, ports: moved }
+}
+
 const UNREADABLE = Symbol('unreadable')
 
 let entangle: (a: MessagePort, b: MessagePort) => void
 let sinkInto: (port: MessagePort, sink: (data: unknown) => void) => void
-let receive: (port: MessagePort, data: unknown) => void
+let receive: (port: MessagePort, data: unknown, ports?: readonly MessagePort[]) => void
 let disentangled: (port: MessagePort) => void
+let handOver: (from: MessagePort, to: MessagePort) => void
+let neutered: (port: MessagePort) => boolean
+
+const leaving = new Map<number, MessagePort>()
+const arrived = new Map<MessagePort, MessagePort>()
+let tokens = 1
 
 export class MessagePort extends EventTarget {
   #other: MessagePort | null = null
   #started = false
   #closed = false
-  #queue: unknown[] = []
+  #neutered = false
+  #queue: { data: unknown; ports: readonly MessagePort[] }[] = []
   #sink: ((data: unknown) => void) | null = null
 
   constructor(...key: unknown[]) {
@@ -107,13 +126,13 @@ export class MessagePort extends EventTarget {
     sinkInto = (port, sink) => {
       port.#sink = sink
     }
-    receive = (port, data) => {
+    receive = (port, data, ports = []) => {
       if (port.#closed) return
-      if (!port.#started) return void port.#queue.push(data)
+      if (!port.#started) return void port.#queue.push({ data, ports })
       host.setTimer(0, () => {
         if (port.#closed) return
         try {
-          fire(port, data === UNREADABLE ? new MessageEvent('messageerror') : new MessageEvent('message', { data }))
+          fire(port, data === UNREADABLE ? new MessageEvent('messageerror') : new MessageEvent('message', { data, ports: [...ports] }))
         } catch (error) {
           report(error)
         }
@@ -128,26 +147,44 @@ export class MessagePort extends EventTarget {
         }
       })
     }
+    handOver = (from, to) => {
+      const other = from.#other
+      to.#other = other
+      if (other) other.#other = to
+      to.#closed = from.#closed
+      to.#queue = from.#queue
+      to.#sink = from.#sink
+      from.#other = null
+      from.#queue = []
+      from.#sink = null
+      from.#neutered = true
+    }
+    neutered = (port) => port.#neutered
   }
 
   postMessage(message: unknown, transfer?: unknown): void {
     if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.")
-    const data = structuredClone(message, { transfer: transferList(transfer) })
+    const list = transferList(transfer)
+    if (list.includes(this)) throw new DOMException("Failed to execute 'postMessage' on 'MessagePort': Port at index " + list.indexOf(this) + ' contains the source port.', 'DataCloneError')
+    const { data, ports } = posting(message, list)
     const other = this.#other
-    if (!other || this.#closed) return
-    if (other.#sink) other.#sink(data)
-    else receive(other, data)
+    if (!other || this.#closed || this.#neutered || ports.includes(other)) return
+    if (other.#sink) {
+      if (ports.length > 0) throw new DOMException('this port carries JSON only (MessagePort values are not JSON)', 'DataCloneError')
+      other.#sink(data)
+    } else receive(other, data, ports)
   }
 
   start(): void {
-    if (this.#started) return
+    if (this.#started || this.#neutered) return
     this.#started = true
     const queued = this.#queue
     this.#queue = []
-    for (const data of queued) receive(this, data)
+    for (const { data, ports } of queued) receive(this, data, ports)
   }
 
   close(): void {
+    if (this.#neutered) return
     this.#closed = true
     const other = this.#other
     this.#other = null
@@ -171,6 +208,36 @@ export class MessagePort extends EventTarget {
 }
 defineHandlers(MessagePort.prototype, ['messageerror', 'close'])
 tag(MessagePort)
+
+serializable(
+  MessagePort,
+  'MessagePort',
+  (port) => {
+    if (!inTransfer(port)) throw new DOMException('A MessagePort could not be cloned because it was not transferred.', 'DataCloneError')
+    const token = tokens++
+    leaving.set(token, port)
+    return [token]
+  },
+  ([token]) => {
+    const port = leaving.get(token as number)
+    leaving.delete(token as number)
+    const fresh = new MessagePort(KEY)
+    if (port) arrived.set(port, fresh)
+    return fresh
+  },
+  { storable: false },
+)
+
+transferable(MessagePort, {
+  check: (port) => {
+    if (neutered(port)) throw new DOMException('Port is already neutered.', 'DataCloneError')
+  },
+  detach: (port) => {
+    const fresh = arrived.get(port) ?? new MessagePort(KEY)
+    arrived.delete(port)
+    handOver(port, fresh)
+  },
+})
 
 export class MessageChannel {
   readonly port1 = new MessagePort(KEY)

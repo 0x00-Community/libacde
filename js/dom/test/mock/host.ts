@@ -4,6 +4,8 @@ import zlib from 'node:zlib'
 import vm from 'node:vm'
 import type { CompressionNative, HostNative } from '../../src/native.ts'
 
+const HOST_OBJECT = '\u0000acde-host-object'
+
 export class MockHost implements HostNative {
   readonly start = performance.now()
   readonly errors: unknown[] = []
@@ -141,11 +143,86 @@ export class MockHost implements HostNative {
       return null
     }
   }
+  #hooks: { brand: symbol; revive: (root: unknown, placeholders: readonly [object, unknown][]) => unknown } | null = null
+  cloneHooks(brand: symbol, revive: (root: unknown, placeholders: readonly [object, unknown][]) => unknown): void {
+    this.#hooks = { brand, revive }
+  }
   serialize(value: unknown): Uint8Array {
-    return serialize(value)
+    const hooks = this.#hooks
+    if (!hooks) return serialize(value)
+    const copies = new Map<object, unknown>()
+    const copy = (item: unknown): unknown => {
+      if (item === null || typeof item !== 'object') return item
+      if (copies.has(item)) return copies.get(item)
+      const write = (item as Record<symbol, unknown>)[hooks.brand]
+      if (typeof write === 'function') {
+        const marker = { [HOST_OBJECT]: null as unknown }
+        copies.set(item, marker)
+        marker[HOST_OBJECT] = copy(write.call(item))
+        return marker
+      }
+      if (Array.isArray(item)) {
+        const out: unknown[] = []
+        copies.set(item, out)
+        for (const entry of item) out.push(copy(entry))
+        return out
+      }
+      if (item instanceof Map) {
+        const out = new Map()
+        copies.set(item, out)
+        for (const [k, v] of item) out.set(copy(k), copy(v))
+        return out
+      }
+      if (item instanceof Set) {
+        const out = new Set()
+        copies.set(item, out)
+        for (const v of item) out.add(copy(v))
+        return out
+      }
+      const proto = Object.getPrototypeOf(item)
+      if (proto !== null && Object.getPrototypeOf(proto) !== null) return item
+      const out: Record<string, unknown> = {}
+      copies.set(item, out)
+      for (const [k, v] of Object.entries(item)) out[k] = copy(v)
+      return out
+    }
+    return serialize(copy(value))
   }
   deserialize(bytes: Uint8Array): unknown {
-    return deserialize(bytes)
+    const root = deserialize(bytes)
+    const hooks = this.#hooks
+    if (!hooks) return root
+    const pairs: [object, unknown][] = []
+    const swapped = new Map<object, object>()
+    const seen = new Set<object>()
+    const swap = (item: unknown): unknown => {
+      if (item === null || typeof item !== 'object') return item
+      if (Object.prototype.hasOwnProperty.call(item, HOST_OBJECT)) {
+        let placeholder = swapped.get(item)
+        if (!placeholder) {
+          placeholder = {}
+          swapped.set(item, placeholder)
+          pairs.push([placeholder, swap((item as Record<string, unknown>)[HOST_OBJECT])])
+        }
+        return placeholder
+      }
+      if (seen.has(item)) return item
+      seen.add(item)
+      if (item instanceof Map) {
+        const entries = [...item].map(([k, v]) => [swap(k), swap(v)] as const)
+        item.clear()
+        for (const [k, v] of entries) item.set(k, v)
+      } else if (item instanceof Set) {
+        const values = [...item].map(swap)
+        item.clear()
+        for (const v of values) item.add(v)
+      } else if (Array.isArray(item) || Object.getPrototypeOf(Object.getPrototypeOf(item) ?? Object.prototype) === null) {
+        for (const [k, v] of Object.entries(item)) (item as Record<string, unknown>)[k] = swap(v)
+      }
+      return item
+    }
+    const value = swap(root)
+    return pairs.length === 0 ? value : hooks.revive(value, pairs)
   }
   randomBytes(buffer: Uint8Array): void {
     randomFillSync(buffer)

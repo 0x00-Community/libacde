@@ -8,7 +8,7 @@ import { dialogAnswer, type DialogAnswer, type DialogType } from '../core/observ
 import { G, getters, globals, host, illegal, KEY, tag } from '../core/host'
 import { capturePermission, MediaDevices, Permissions } from '../media/stream'
 import { idlePermission } from '../device/idle'
-import { structuredClone, transferList } from '../core/message'
+import { posting, structuredClone, transferList } from '../core/message'
 import { objectUrls, URL } from '../core/url'
 import { Blob } from '../core/blob'
 import { NONE, NodeType } from '../native'
@@ -742,10 +742,10 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
       scrollViewport(rootScroll(0) + dx!, rootScroll(1) + dy!, smooth)
     },
     postMessage: (message: unknown, origin?: unknown, transfer?: unknown) => {
-      const data = structuredClone(message, { transfer: transferList(typeof origin === 'object' && origin !== null ? origin : transfer) })
+      const { data, ports } = posting(message, transferList(typeof origin === 'object' && origin !== null ? origin : transfer))
       host.setTimer(0, () => {
         const MessageEvent = G['MessageEvent'] as new (type: string, init: object) => Event
-        fire(global as unknown as EventTarget, new MessageEvent('message', { data, origin: here().origin, source: global }))
+        fire(global as unknown as EventTarget, new MessageEvent('message', { data, origin: here().origin, source: global, ports: [...ports] }))
       })
     },
     alert: (message: unknown = '') => {

@@ -203,6 +203,63 @@ test('MessagePort: closing one end fires close at the other, once; later message
   assert.deepEqual(JSON.parse(result), [1, 1, 'object', 0, 0, 'ab', 'ab'])
 })
 
+test('MessagePort transfer: ports move through postMessage and structuredClone, keep queued messages, neuter the original', async () => {
+  using web = await page()
+  const result = await web.run<Promise<string>>(`(async () => {
+    const out = {}
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 5))
+    const a = new MessageChannel(), b = new MessageChannel()
+    b.port1.postMessage('early')
+    const event = await new Promise((resolve) => { a.port2.onmessage = resolve; a.port1.postMessage({ hello: 1, port: b.port2 }, [b.port2]) })
+    const moved = event.ports[0]
+    out.event = [event.ports.length, moved instanceof MessagePort, moved !== b.port2, event.data.port === moved, event.data.hello, Object.isFrozen(event.ports)]
+    const heard = []
+    moved.onmessage = (e) => heard.push(e.data)
+    b.port1.postMessage('later')
+    await tick()
+    out.heard = heard
+    const back = await new Promise((resolve) => { b.port1.onmessage = (e) => resolve(e.data); moved.postMessage('reply') })
+    out.back = back
+    b.port2.postMessage('from the old port')
+    await tick()
+    out.neutered = []
+    try { a.port1.postMessage(null, [b.port2]) } catch (e) { out.neutered.push(e.name) }
+    try { a.port1.postMessage(b.port1) } catch (e) { out.neutered.push(e.name) }
+    try { a.port1.postMessage(null, [a.port1]) } catch (e) { out.neutered.push(e.name) }
+    const c = new MessageChannel()
+    const cloned = structuredClone({ p: c.port1 }, { transfer: [c.port1] })
+    const viaClone = await new Promise((resolve) => { cloned.p.onmessage = (e) => resolve(e.data); c.port2.postMessage('cloned') })
+    out.clone = [cloned.p !== c.port1, viaClone]
+    let closed = 0
+    b.port1.addEventListener('close', () => closed++)
+    moved.close()
+    await tick()
+    out.closed = closed
+    const d = new MessageChannel()
+    const windowEvent = await new Promise((resolve) => { addEventListener('message', resolve, { once: true }); postMessage('w', '*', [d.port1]) })
+    out.window = [windowEvent.data, windowEvent.ports.length, windowEvent.ports[0] instanceof MessagePort]
+    const doomed = new MessageChannel()
+    let doomedHeard = 0
+    doomed.port2.onmessage = () => doomedHeard++
+    doomed.port1.postMessage('x', [doomed.port2])
+    await tick()
+    out.doomed = doomedHeard
+    out.blob = structuredClone(new Blob(['x'])) instanceof Blob
+    return JSON.stringify(out)
+  })()`)
+  assert.deepEqual(JSON.parse(result), {
+    event: [1, true, true, true, 1, true],
+    heard: ['early', 'later'],
+    back: 'reply',
+    neutered: ['DataCloneError', 'DataCloneError', 'DataCloneError'],
+    clone: [true, 'cloned'],
+    closed: 1,
+    window: ['w', 1, true],
+    doomed: 0,
+    blob: true,
+  })
+})
+
 test('linePort: a MessagePort whose other end is lines of JSON, at most 256 KiB, with DataCloneError and messageerror', async () => {
   using web = await page()
   const result = await web.run<Promise<string>>(`(async () => {
