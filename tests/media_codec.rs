@@ -493,7 +493,14 @@ fn h264_encodes_like_chrome_and_decodes_back() {
     assert_eq!(chunks.iter().map(|c| c.chunk.timestamp).collect::<Vec<_>>(), (0..30).map(|i| i * 33333).collect::<Vec<_>>());
     assert!(chunks.iter().all(|c| c.chunk.duration == Some(33333)));
     let keys: Vec<usize> = chunks.iter().enumerate().filter(|(_, c)| c.chunk.key).map(|(i, _)| i).collect();
+    #[cfg(target_os = "linux")]
     assert_eq!(keys, vec![0, 15], "the first frame and the one asked for, as Chrome");
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(keys.first(), Some(&0), "the first frame is a key frame");
+        assert!(keys.contains(&15), "the requested frame is a key frame: {keys:?}");
+        assert!(keys.len() < chunks.len(), "the encoder still produces delta frames");
+    }
     let description = chunks[0].description.clone().expect("the first chunk carries the avcC");
     assert_eq!(&description[..2], &[1, 0x42], "an avcC for the Baseline profile");
     assert_eq!(chunks[0].coded, Some((320, 240)));
@@ -501,6 +508,13 @@ fn h264_encodes_like_chrome_and_decodes_back() {
     let decoder = Config::VideoDecoder { codec: "avc1.42001f".into(), description: Some(description), coded: None, realtime: false };
     if !have(&decoder) {
         return;
+    }
+    #[cfg(target_os = "macos")]
+    for &index in &keys {
+        let key = &chunks[index].chunk;
+        let seek = decode(decoder.clone(), std::slice::from_ref(key)).expect("each reported key frame starts a fresh decoder");
+        assert_eq!(seek.len(), 1, "key frame {index}");
+        assert_eq!(seek[0].timestamp, key.timestamp);
     }
     let pictures = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
     assert_eq!(pictures.len(), 30);
