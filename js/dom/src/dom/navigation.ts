@@ -146,7 +146,7 @@ export function startSession(handoff: SessionHandoff | null | undefined): void {
     session.entries = [new SessionEntry(url, host.randomUUID(), documentKey(), null, null)]
     session.index = 0
   }
-  navigation[INIT](type, from)
+  navInit(navigation, type, from)
 }
 
 export function handoff(entries: SessionEntry[], index: number, type: NavigationType, from: SessionEntry | null): SessionHandoff {
@@ -247,7 +247,7 @@ class Tracker {
   commitTo(entry: NavigationHistoryEntry): void {
     if (this.#settledCommit) return
     this.committedTo = entry
-    if (this.state) entry[SHE].state = this.state
+    if (this.state) sheOf(entry).state = this.state
     this.#settledCommit = true
     this.#commit(entry)
   }
@@ -276,34 +276,38 @@ function earlyError(error: unknown): NavigationResult {
   return { committed, finished }
 }
 
-const SHE = Symbol('entry')
+const entryOf = new WeakMap<NavigationHistoryEntry, SessionEntry>()
+
+function sheOf(wrapper: NavigationHistoryEntry): SessionEntry {
+  const entry = entryOf.get(wrapper)
+  if (!entry) throw new TypeError('Illegal invocation')
+  return entry
+}
 
 export class NavigationHistoryEntry extends EventTarget {
-  readonly [SHE]: SessionEntry
-
   constructor(token: unknown, entry: SessionEntry) {
     illegal(token)
     super()
-    this[SHE] = entry
+    entryOf.set(this, entry)
   }
 
   get url(): string | null {
-    return this[SHE].url
+    return sheOf(this).url
   }
   get key(): string {
-    return this[SHE].key
+    return sheOf(this).key
   }
   get id(): string {
-    return this[SHE].id
+    return sheOf(this).id
   }
   get index(): number {
-    return navigation[LIST]().indexOf(this)
+    return navList(navigation).indexOf(this)
   }
   get sameDocument(): boolean {
-    return this[SHE].doc === documentKey()
+    return sheOf(this).doc === documentKey()
   }
   getState(): unknown {
-    return deserialize(this[SHE].state)
+    return deserialize(sheOf(this).state)
   }
 }
 defineHandlers(NavigationHistoryEntry.prototype, ['dispose'])
@@ -434,7 +438,7 @@ interface Interceptor {
   live: boolean
 }
 
-const INTERCEPTOR = Symbol('interceptor')
+const interceptors = new WeakMap<NavigateEvent, Interceptor>()
 
 function enumValue<T extends string>(value: unknown, allowed: readonly T[], name: string): T {
   const text = String(value)
@@ -454,7 +458,6 @@ export class NavigateEvent extends Event {
   readonly #info: unknown
   readonly #hasUAVisualTransition: boolean
   readonly #sourceElement: Element | null
-  [INTERCEPTOR]: Interceptor | null = null
 
   constructor(type: string, init: NavigateEventInit) {
     if (arguments.length < 2) throw new TypeError(`Failed to construct 'NavigateEvent': 2 arguments required, but only ${arguments.length} present.`)
@@ -510,7 +513,7 @@ export class NavigateEvent extends Event {
   }
 
   #sharedChecks(method: string): Interceptor {
-    const own = this[INTERCEPTOR]
+    const own = interceptors.get(this)
     if (!this.isTrusted || !own) throw new DOMException(`Failed to execute '${method}' on 'NavigateEvent': ${method}() may only be called on a trusted event.`, 'SecurityError')
     if (!own.live) throw new DOMException(`Failed to execute '${method}' on 'NavigateEvent': ${method}() may not be called in a detached window.`, 'InvalidStateError')
     if (this.defaultPrevented) throw new DOMException(`Failed to execute '${method}' on 'NavigateEvent': ${method}() may not be called if the event has been canceled.`, 'InvalidStateError')
@@ -617,13 +620,12 @@ export interface NavigationRequest {
   readonly tracker?: Tracker | null
 }
 
-const INIT = Symbol('init')
-const FIRE = Symbol('fire')
-const ABORT = Symbol('abort')
-const UPDATED = Symbol('updated')
-const LEAVE = Symbol('leave')
-const UPCOMING = Symbol('upcoming')
-const LIST = Symbol('list')
+let navInit: (navigation: Navigation, type: NavigationType, from: SessionEntry | null) => void
+let navList: (navigation: Navigation) => NavigationHistoryEntry[]
+let navFire: (navigation: Navigation, request: FireRequest) => 'continue' | 'cancel' | 'handled'
+let navUpdated: (navigation: Navigation, replaced: SessionEntry | null, type: NavigationType, dropped?: readonly SessionEntry[]) => void
+let navLeave: (navigation: Navigation) => void
+let navUpcoming: (navigation: Navigation) => Tracker | null
 
 function finishScroll(own: Interceptor): void {
   if (own.scroll !== 'manual' && own.state === 'committed') processScroll(own)
@@ -632,7 +634,7 @@ function finishScroll(own: Interceptor): void {
 function processScroll(own: Interceptor): void {
   own.state = 'scrolled'
   if (own.type === 'traverse' || own.type === 'reload') {
-    const entry = own.destination.entry?.[SHE] ?? current()
+    const entry = own.destination.entry ? sheOf(own.destination.entry) : current()
     if (entry.scroll) restoreScroll(entry)
     return
   }
@@ -657,7 +659,16 @@ class Navigation extends EventTarget {
     super()
   }
 
-  [INIT](type: NavigationType, from: SessionEntry | null): void {
+  static {
+    navInit = (navigation, type, from) => navigation.#init(type, from)
+    navList = (navigation) => navigation.#list()
+    navFire = (navigation, request) => navigation.#fire(request)
+    navUpdated = (navigation, replaced, type, dropped) => navigation.#updated(replaced, type, dropped)
+    navLeave = (navigation) => navigation.#leave()
+    navUpcoming = (navigation) => navigation.#upcoming
+  }
+
+  #init(type: NavigationType, from: SessionEntry | null): void {
     this.#rebuild()
     const entry = this.currentEntry
     if (!entry || eventsDisabled()) return
@@ -665,7 +676,7 @@ class Navigation extends EventTarget {
     this.#activation = new NavigationActivation(KEY, previous, entry, type)
   }
 
-  [LIST](): NavigationHistoryEntry[] {
+  #list(): NavigationHistoryEntry[] {
     return eventsDisabled() ? [] : this.#entries
   }
 
@@ -687,15 +698,15 @@ class Navigation extends EventTarget {
     let end = at
     while (end < list.length - 1 && sameOrigin(list[end + 1]!.url, origin)) end++
     const kept = list.slice(start, end + 1)
-    const removed = this.#entries.filter((e) => !kept.includes(e[SHE]))
+    const removed = this.#entries.filter((e) => !kept.includes(sheOf(e)))
     this.#entries = kept.map((e) => this.#wrap(e))
     this.#index = at - start
-    for (const gone of removed) this.#wrappers.delete(gone[SHE])
+    for (const gone of removed) this.#wrappers.delete(sheOf(gone))
     return removed
   }
 
   entries(): NavigationHistoryEntry[] {
-    return [...this[LIST]()]
+    return [...this.#list()]
   }
 
   get currentEntry(): NavigationHistoryEntry | null {
@@ -708,7 +719,7 @@ class Navigation extends EventTarget {
     const entry = this.currentEntry
     if (!entry) throw new DOMException("Failed to execute 'updateCurrentEntry' on 'Navigation': updateCurrentEntry() cannot be called when navigation.currentEntry is null.", 'InvalidStateError')
     const state = serializeForStorage(options.state)
-    entry[SHE].state = state
+    sheOf(entry).state = state
     fire(this, new NavigationCurrentEntryChangeEvent('currententrychange', { navigationType: null, from: entry }))
   }
 
@@ -808,16 +819,16 @@ class Navigation extends EventTarget {
     if (existing) return existing.result()
     const tracker = new Tracker(key, info, null)
     this.#upcomingTraverse.set(key, tracker)
-    traverseTo(session.entries.indexOf(target[SHE]), 'none')
+    traverseTo(session.entries.indexOf(sheOf(target)), 'none')
     return tracker.result()
   }
 
-  [FIRE](request: FireRequest): 'continue' | 'cancel' | 'handled' {
+  #fire(request: FireRequest): 'continue' | 'cancel' | 'handled' {
     if (eventsDisabled()) {
       request.apply?.()
       return request.apply ? 'handled' : 'continue'
     }
-    if (this.#ongoing) this[ABORT]()
+    if (this.#ongoing) this.#abort()
     const type = request.type
     let tracker: Tracker | null
     if (type === 'traverse') {
@@ -849,13 +860,13 @@ class Navigation extends EventTarget {
       cancelable,
       sourceElement: request.source ?? null,
     })
-    event[INTERCEPTOR] = own
+    interceptors.set(event, own)
     this.#ongoing = event
     this.#controller = controller
     this.#focusAt = focus.revision
     const proceed = fire(this, event)
     if (!proceed) {
-      if (!controller.signal.aborted) this[ABORT](event)
+      if (!controller.signal.aborted) this.#abort(event)
       return 'cancel'
     }
     if (this.#ongoing !== event) return own.state === 'none' && !request.sameDocument ? 'continue' : 'cancel'
@@ -912,7 +923,7 @@ class Navigation extends EventTarget {
     const destination = own.destination
     if (request.apply && own.type === request.type && destination.url.href === run.href) request.apply()
     else if (own.type === 'push' || own.type === 'replace') commitSameDocument(destination.url.href, own.type, request.classic ?? null, destination.state)
-    else if (own.type === 'reload') this[UPDATED](null, 'reload')
+    else if (own.type === 'reload') this.#updated(null, 'reload')
     run.committedYet = true
     run.commit()
   }
@@ -979,9 +990,9 @@ class Navigation extends EventTarget {
     own.state = 'finished'
   }
 
-  [ABORT](event: NavigateEvent | null = this.#ongoing, error: unknown = new DOMException('Navigation was aborted', 'AbortError')): void {
+  #abort(event: NavigateEvent | null = this.#ongoing, error: unknown = new DOMException('Navigation was aborted', 'AbortError')): void {
     if (!event) return
-    const own = event[INTERCEPTOR]
+    const own = interceptors.get(event)
     const controller = this.#controller
     if (eventDispatching(event)) eventCancel(event)
     if (this.#ongoing === event) {
@@ -1004,7 +1015,7 @@ class Navigation extends EventTarget {
     if (own) own.live = false
   }
 
-  [UPDATED](replaced: SessionEntry | null, type: NavigationType, dropped: readonly SessionEntry[] = []): void {
+  #updated(replaced: SessionEntry | null, type: NavigationType, dropped: readonly SessionEntry[] = []): void {
     if (eventsDisabled()) return
     const from = replaced ? this.#wrap(replaced) : this.currentEntry
     const removed = this.#rebuild()
@@ -1017,13 +1028,10 @@ class Navigation extends EventTarget {
     for (const gone of new Set(disposed)) if (gone !== now) fire(gone, new Event('dispose'))
   }
 
-  [LEAVE](): void {
-    if (this.#ongoing) this[ABORT]()
+  #leave(): void {
+    if (this.#ongoing) this.#abort()
   }
 
-  [UPCOMING](): Tracker | null {
-    return this.#upcoming
-  }
 }
 defineHandlers(Navigation.prototype, ['navigate', 'navigatesuccess', 'navigateerror', 'currententrychange'])
 tag(Navigation)
@@ -1069,7 +1077,20 @@ function fires(url: URL): boolean {
   return schemeHooks.rewritable(url.protocol)
 }
 
+function rewritable(href: string): boolean {
+  let url: URL
+  try {
+    url = new URL(href)
+  } catch {
+    return false
+  }
+  if (canRewrite(url, here())) return true
+  host.print(1, `acde-dom: a same-document navigation to ${href.slice(0, 120)} is not this document's; refused`)
+  return false
+}
+
 function commitSameDocument(href: string, type: 'push' | 'replace', classic: Uint8Array | null, state: Uint8Array | null): void {
+  if (!rewritable(href)) return
   const old = current()
   keepScroll(old)
   const entry = new SessionEntry(href, type === 'replace' ? old.key : host.randomUUID(), documentKey(), classic, state)
@@ -1080,12 +1101,12 @@ function commitSameDocument(href: string, type: 'push' | 'replace', classic: Uin
     session.index = session.entries.length - 1
   } else session.entries[session.index] = entry
   env.url = href
-  navigation[UPDATED](type === 'replace' ? old : null, type, dropped)
+  navUpdated(navigation, type === 'replace' ? old : null, type, dropped)
 }
 
 export function updateHistory(href: string, type: 'push' | 'replace', classic: Uint8Array | null): boolean {
   const url = new URL(href)
-  const step = navigation[FIRE]({
+  const step = navFire(navigation, {
     type,
     destination: { url, entry: null, state: null, sameDocument: true },
     sameDocument: true,
@@ -1107,7 +1128,7 @@ function fragment(url: URL, type: 'push' | 'replace', request: NavigationRequest
     })
   }
   if (request.user === 'browser UI') return apply()
-  navigation[FIRE]({ type, destination: { url, entry: null, state: request.state ?? null, sameDocument: true }, sameDocument: true, user: request.user ?? 'none', source: request.source ?? null, apply })
+  navFire(navigation, { type, destination: { url, entry: null, state: request.state ?? null, sameDocument: true }, sameDocument: true, user: request.user ?? 'none', source: request.source ?? null, apply })
 }
 
 export function beginNavigation(request: NavigationRequest): void {
@@ -1120,7 +1141,7 @@ export function beginNavigation(request: NavigationRequest): void {
   const sameDoc = url.hash !== '' || url.href.endsWith('#')
   if (sameDoc && withoutFragment(url) === withoutFragment(now)) return fragment(url, type, request)
   if (user !== 'browser UI' && sameOrigin(url.href, now.href) && fires(url)) {
-    const step = navigation[FIRE]({ type, destination: { url, entry: null, state: request.state ?? null, sameDocument: false }, sameDocument: false, user, source: request.source ?? null, download: request.download ?? null })
+    const step = navFire(navigation, { type, destination: { url, entry: null, state: request.state ?? null, sameDocument: false }, sameDocument: false, user, source: request.source ?? null, download: request.download ?? null })
     if (step !== 'continue') return
   }
   leaveFor(url.href, type, request.state ?? null)
@@ -1146,7 +1167,7 @@ function leaveFor(href: string, type: 'push' | 'replace', state: Uint8Array | nu
 export function reloadDocument(request: { user: UserInvolvement; state?: Uint8Array | null }): void {
   const now = here()
   if (request.user !== 'browser UI') {
-    const step = navigation[FIRE]({ type: 'reload', destination: { url: now, entry: null, state: request.state ?? current().state, sameDocument: false }, sameDocument: false, user: request.user })
+    const step = navFire(navigation, { type: 'reload', destination: { url: now, entry: null, state: request.state ?? current().state, sameDocument: false }, sameDocument: false, user: request.user })
     if (step !== 'continue') return
   }
   const old = current()
@@ -1164,16 +1185,16 @@ export function traverseTo(target: number, user: UserInvolvement): void {
   host.setTimer(0, () => {
     if (session.entries[target] !== entry) return
     const sameDocument = entry.doc === documentKey()
-    const wrapper = navigation.entries().find((e) => e[SHE] === entry) ?? null
+    const wrapper = navigation.entries().find((e) => sheOf(e) === entry) ?? null
     const url = new URL(entry.url)
     if (sameDocument) {
       const apply = () => applyTraversal(target)
       if (user === 'browser UI') return apply()
-      navigation[FIRE]({ type: 'traverse', destination: { url, entry: wrapper, state: entry.state, sameDocument: true }, sameDocument: true, user, apply })
+      navFire(navigation, { type: 'traverse', destination: { url, entry: wrapper, state: entry.state, sameDocument: true }, sameDocument: true, user, apply })
       return
     }
     if (user !== 'browser UI' && wrapper) {
-      const step = navigation[FIRE]({ type: 'traverse', destination: { url, entry: wrapper, state: entry.state, sameDocument: false }, sameDocument: false, user })
+      const step = navFire(navigation, { type: 'traverse', destination: { url, entry: wrapper, state: entry.state, sameDocument: false }, sameDocument: false, user })
       if (step === 'cancel') return
     }
     const old = current()
@@ -1184,12 +1205,13 @@ export function traverseTo(target: number, user: UserInvolvement): void {
 
 function applyTraversal(target: number): void {
   const entry = session.entries[target]!
+  if (!rewritable(entry.url)) return
   const old = current()
   keepScroll(old)
   const oldURL = env.url
   session.index = target
   env.url = entry.url
-  navigation[UPDATED](null, 'traverse')
+  navUpdated(navigation, null, 'traverse')
   fire(G as unknown as EventTarget, new PopStateEvent('popstate', { state: historyState.state }))
   const before = new URL(oldURL)
   const after = new URL(entry.url)
@@ -1206,7 +1228,7 @@ export function traverseBy(delta: number, user: UserInvolvement): void {
 
 export function navigationLeaving(): void {
   leaving.value = true
-  navigation[LEAVE]()
+  navLeave(navigation)
 }
 
 export function navigationStays(): void {
@@ -1214,5 +1236,5 @@ export function navigationStays(): void {
 }
 
 export function upcomingTracker(): unknown {
-  return navigation[UPCOMING]()
+  return navUpcoming(navigation)
 }

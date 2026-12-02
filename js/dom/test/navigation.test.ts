@@ -194,3 +194,24 @@ test('navigation: a document started with a handed-over history lists the earlie
   assert.equal(out[0]!.session?.type, 'traverse')
   assert.equal(out[0]!.session?.index, 0)
 })
+
+test('navigation: page script cannot reach an entry\'s or an event\'s internals to move the document to another origin', async () => {
+  using web = await page(PAGE)
+  web.run(`history.pushState(null, '', '/one')`)
+  const found = web.json(`(() => {
+    const out = []
+    const entry = navigation.entries()[0]
+    out.push(Object.getOwnPropertySymbols(entry).length - Object.getOwnPropertySymbols(new EventTarget()).length, Object.getOwnPropertyNames(entry).length)
+    out.push(Object.getOwnPropertySymbols(Navigation.prototype).filter((s) => typeof Navigation.prototype[s] === 'function').length)
+    for (const s of Object.getOwnPropertySymbols(entry)) { try { entry[s].url = 'https://evil.example/' } catch {} }
+    navigation.addEventListener('navigate', (e) => {
+      globalThis.eventSymbols = Object.getOwnPropertySymbols(e).length - Object.getOwnPropertySymbols(new Event('x')).length
+      for (const s of Object.getOwnPropertySymbols(e)) { try { e[s].destination.url = new URL('https://evil.example/') } catch {} }
+    }, { once: true })
+    return out
+  })()`)
+  assert.deepEqual(found, [0, 0, 0])
+  web.run(`navigation.back()`)
+  await web.wait(5)
+  assert.deepEqual(web.json('[eventSymbols, location.href, navigation.currentEntry.url, document.URL]'), [0, 'http://acde.local/', 'http://acde.local/', 'http://acde.local/'])
+})
