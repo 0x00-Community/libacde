@@ -95,7 +95,8 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
     页面拿到的函数的 `constructor` 是页面的 `Function`, 碰不到世界), 抛出的错误抄成页面的错误; 别的类实例照 Electron 的 contextBridge 抄成只有自有字段的普通对象.
   - `MessagePort` 两个世界各有一套, 不能直接用对方的. 世界的端口进页面时 (比如 `window.postMessage(data, '*', [port])` 的转移列表) 先转移到膜手里, 换成页面的
     一对端口, 膜在世界那端和页面那端之间互转消息 (消息里的端口照样换)、互传 `close`, 页面拿到的是页面的 `MessagePort`; 页面的端口进世界同理. 事件处理函数的
-    `this` 是端口时给代理, 不换 (否则一调处理函数端口就被转走了).
+    `this` 是端口时给代理, 不换 (否则一调处理函数端口就被转走了). 和 Chromium 不同: Chromium 里两个世界拿着同一个端口, 这里一个端口只能在一边; 世界读到页面的端口
+    (比如世界的 `message` 监听读了 `event.ports`) 就把它从页面转走了, 页面手里那个作废. 中转一侧的消息交不过去时只在世界的 console 打一句固定的话, 不把页面的值转成字符串.
   - `isolated` (缺省): 世界往 `window` 上放的东西只在世界里 (expando 留在膜上); DOM 节点上的写照写到页面. `shared` 时一律写到页面 (给 Electron 的 `contextIsolation: false` 用).
 - **错误和 promise 不带出世界的对象**: 桥出来的函数 (Rust `bridged`) 在 TryCatch 里调世界的函数, 抛出来的不是页面 realm 的对象就换成页面的新 `Error`
   (原始值照传); 膜的抛出路径 (`thrownToMain`) 先按规则抄, 抄不了也给页面的新 `Error`, 世界的 promise 落定时转换出错同样; 错误按 `name` 选构造器只从固定的

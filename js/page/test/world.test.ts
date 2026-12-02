@@ -215,6 +215,7 @@ class MessagePort extends EventTarget {
   get onclose() { return this.#onclose }
   set onclose(fn) { this.#onclose = fn }
   postMessage(data, transfer = []) {
+    if (data === 'explode') throw { toString() { globalThis.stringified = true; throw new Error('page toString ran') } }
     const other = this.#other
     const ports = [...transfer].map((port) => port.moved())
     if (other) Promise.resolve().then(() => other.#onmessage?.({ data: JSON.parse(JSON.stringify(data ?? null)), ports }))
@@ -269,12 +270,23 @@ describe('MessagePorts cross between the worlds', () => {
     port.postMessage(text)
   })
 
-  test('a world port given to the page becomes a page port that talks back and closes with it', async () => {
+  test('a world port given to the page becomes a page port that talks back and closes with it; a page failure is not stringified', async () => {
     const { window, page } = ports()
     const { port1, port2 } = new MessageChannel()
     window['receivePort'](port2)
     assert.equal(page('received instanceof MessagePort'), true)
     assert.equal(await answer(port1, 'hello'), 'page heard hello with 0 port(s)')
+    const warn = console.warn
+    const warned: unknown[] = []
+    console.warn = (...args: unknown[]) => void warned.push(args)
+    try {
+      port1.postMessage('explode')
+      assert.equal(await answer(port1, 'after'), 'page heard after with 0 port(s)')
+    } finally {
+      console.warn = warn
+    }
+    assert.equal(page('globalThis.stringified'), undefined, 'the world never runs the page\'s toString')
+    assert.deepEqual(warned, [['a MessagePort message could not cross from the isolated world to the page; it was dropped']])
     port1.close()
     await new Promise((resolve) => setTimeout(resolve, 20))
     assert.deepEqual(JSON.parse(page('JSON.stringify(log)') as string), ['the world closed it'])

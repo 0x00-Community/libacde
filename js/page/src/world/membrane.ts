@@ -149,8 +149,8 @@ export class Membrane {
     world.onmessage = (event) => {
       try {
         apply(ports.post, main, [this.toMain(event.data), this.toMain([...event.ports])])
-      } catch (error) {
-        world.dispatchEvent(new globalThis.MessageEvent('messageerror', { data: String(error) }))
+      } catch {
+        console.warn('a MessagePort message could not cross from the isolated world to the page; it was dropped')
       }
     }
     world.addEventListener('close', () => apply(ports.close, main, []))
