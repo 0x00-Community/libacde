@@ -9,7 +9,7 @@ type Edges = { left: number; top: number; right: number; bottom: number; width: 
 
 function harness(pointerEvents = 'auto', anchors = false, popped: boolean | undefined = undefined) {
   const calls: Call[] = []
-  const nodes = new Map<number, { layoutBox: () => Edges }>()
+  const nodes = new Map<number, { layoutBox: () => Edges; drawnBox?: () => Edges }>()
   let answer: { resolve: (value: unknown) => void; reject: (error: Error) => void } | null = null
   const style = { pointerEvents, visibility: 'visible', opacity: '1' }
   const element = {
@@ -49,7 +49,7 @@ function harness(pointerEvents = 'auto', anchors = false, popped: boolean | unde
       getComputedStyle: () => style,
     },
     document,
-    idOf: (node: { panelId?: number; layoutBox: () => Edges }) => {
+    idOf: (node: { panelId?: number; layoutBox: () => Edges; drawnBox?: () => Edges }) => {
       const id = node.panelId ?? 7
       nodes.set(id, node)
       return id
@@ -80,6 +80,11 @@ function harness(pointerEvents = 'auto', anchors = false, popped: boolean | unde
       const box = nodes.get(id)?.layoutBox()
       return box ? Float64Array.of(box.left, box.top, box.width, box.height) : new Float64Array(4)
     },
+    rect: (id: number) => {
+      const node = nodes.get(id)
+      const box = (node?.drawnBox ?? node?.layoutBox)?.()
+      return box ? Float64Array.of(box.left, box.top, box.width, box.height) : new Float64Array(4)
+    },
   }
   const pinned = new Pinned(rpc, surface as never, dom, page as never, anchors)
   return { calls, style, element, pinned, page, frame, watchers, documentListeners, answer: () => answer! }
@@ -100,16 +105,31 @@ test('once the panel opens it is placed with the input box of the element', asyn
   assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 100, 50])
 })
 
-test('a transform animating the element keeps the panel at its layout box', async () => {
+test('a transform shrinking the element keeps the panel at its layout box, and the input box is what is drawn', async () => {
   const { calls, element, pinned, answer } = harness()
   const shrunk = { left: 60, top: 45, right: 60, bottom: 45, width: 0, height: 0 }
-  Object.assign(element, { getBoundingClientRect: () => shrunk })
+  Object.assign(element, { drawnBox: () => shrunk })
   pinned.pin(element as unknown as Element)
   answer().resolve({ window: 1048577, token: 5n })
   await Promise.resolve()
   pinned.update()
-  assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 0, 0, 100, 50])
+  assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 10, 20, 100, 50, 50, 25, 0, 0])
 })
+
+for (const css of ['translate: -50% -50%', 'transform: translate(-50%, -50%)']) {
+  test(`an element centred with ${css} takes input where it is drawn, and the panel covers both boxes`, async () => {
+    const { calls, element, pinned, answer } = harness()
+    Object.assign(element, {
+      layoutBox: () => ({ left: 400, top: 300, right: 500, bottom: 350, width: 100, height: 50 }),
+      drawnBox: () => ({ left: 350, top: 275, right: 450, bottom: 325, width: 100, height: 50 }),
+    })
+    pinned.pin(element as unknown as Element)
+    assert.deepEqual(calls[0], ['setPanel', 7, 350, 275, 150, 75])
+    answer().resolve({ window: 1048577, token: 5n })
+    await Promise.resolve()
+    assert.deepEqual(calls.filter((c) => c[0] === 'placePanel').at(-1), ['placePanel', 7, 350, 275, 150, 75, 0, 0, 100, 50])
+  })
+}
 
 test('a panel that could not open goes back into the page plane', async () => {
   const { calls, element, pinned, answer } = harness()

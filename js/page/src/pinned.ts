@@ -9,6 +9,7 @@ type PanelSurface = Pick<NativeSurface, 'openPanel' | 'placePanel' | 'closePanel
 interface PanelDom {
   setPanel(id: number, x: number, y: number, width: number, height: number): void
   layoutRect(id: number): Float64Array
+  rect(id: number): Float64Array
 }
 
 interface PinnedPage {
@@ -28,6 +29,15 @@ interface PinnedPage {
 }
 
 type Box = readonly [number, number, number, number]
+
+interface Edges {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly width: number
+  readonly height: number
+}
 
 interface Panel {
   readonly element: Element
@@ -287,14 +297,16 @@ export class Pinned {
     void this.#rpc.call('panel', 'close', [panel.window]).catch(() => undefined)
   }
 
-  #box(panel: Panel): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
-    const [left = 0, top = 0, width = 0, height = 0] = this.#dom.layoutRect(panel.id)
+  #box(panel: Panel, drawn = false): Edges {
+    const [left = 0, top = 0, width = 0, height = 0] = drawn ? this.#dom.rect(panel.id) : this.#dom.layoutRect(panel.id)
     return { left, top, right: left + width, bottom: top + height, width, height }
   }
 
   #measure(panel: Panel): { rect: Box; input: Box } | null {
-    const box = this.#box(panel)
-    if (!panel.element.isConnected || box.width <= 0 || box.height <= 0) return null
+    const layout = this.#box(panel)
+    if (!panel.element.isConnected || layout.width <= 0 || layout.height <= 0) return null
+    const drawn = this.#box(panel, true)
+    const box = Pinned.#union(layout, drawn)
     const { innerWidth, innerHeight } = this.#page.window
     const e = this.#extent(panel)
     let x = Math.max(0, Math.floor(Math.min(box.left - panel.margin, e?.[0] ?? Infinity)))
@@ -310,8 +322,13 @@ export class Pinned {
     else if (edge) [y, bottom] = [Math.min(y, innerHeight - bottom), Math.max(bottom, innerHeight - y)]
     const style = this.#page.window.getComputedStyle(panel.element)
     const inert = style.pointerEvents === 'none' || style.visibility === 'hidden'
-    const input: Box = inert ? [0, 0, 0, 0] : [Math.floor(box.left) - x, Math.floor(box.top) - y, Math.ceil(box.width), Math.ceil(box.height)]
+    const input: Box = inert ? [0, 0, 0, 0] : [Math.floor(drawn.left) - x, Math.floor(drawn.top) - y, Math.ceil(drawn.width), Math.ceil(drawn.height)]
     return { rect: [x, y, right - x, bottom - y], input }
+  }
+
+  static #union(a: Edges, b: Edges): Edges {
+    const [left, top, right, bottom] = [Math.min(a.left, b.left), Math.min(a.top, b.top), Math.max(a.right, b.right), Math.max(a.bottom, b.bottom)]
+    return { left, top, right, bottom, width: right - left, height: bottom - top }
   }
 
   #place(panel: Panel): void {

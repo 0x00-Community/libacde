@@ -32,9 +32,9 @@
     所以页面自己的改大小提示压过拖动区). `setGrabHint` 照旧: 宽或高 ≤ 0 清空页面给的那部分, 其余追加 (最多 256 条). SDK 里 `setGrabHint` 标为过时,
     新代码用 CSS `app-region`.
 - **钉住的面板** (Dock、菜单栏、弹出层): 桌面页面调 `acde.desktop.pin(element, {margin?})` → `{update(), unpin()}`, 元素成为单独的 `pinned`
-  窗口, 状态和 React 树还在同一个文档里. `pinned.ts` 量元素的布局框 (DomNative `layoutRect`: 不带任何 transform 的边框盒, 所以元素上缩放、平移的动画只在表面里面画, 动画期间表面的尺寸和位置不动; 按 `getBoundingClientRect` 量时表面每帧跟着变形后的外框改尺寸, 合成器又晚一帧换上, 收起、长出时会抖、会跳) (并上 render 报的绘制范围 `panelmove`, 页面坐标由 render 用画那一帧的面板矩形算 (`Panel.reach`); 绘制范围记在当时的视口坐标里, 视口宽高或 `devicePixelRatio` 变了就丢掉重量, 并完截到视口以内是裁边不是平移), 要令牌 (`Shell.grant({mode: 'pinned', rect})`),
+  窗口, 状态和 React 树还在同一个文档里. `pinned.ts` 量元素的布局框 (DomNative `layoutRect`: 不带任何 transform 的边框盒) 和画出来的框 (DomNative `rect`, 即 `getBoundingClientRect`: 带元素自己的 `transform`、`translate`、`rotate`、`scale` 和祖先的变换), 表面取两者的并, 所以缩小、从 `scale(0)` 长出这类留在布局框以内的动画只在表面里面画, 动画期间表面的尺寸和位置不动 (只按画出来的框量时表面每帧改尺寸, 合成器又晚一帧换上, 收起、长出时会抖、会跳), 用 `translate(-50%, -50%)` 之类摆到别处的元素表面也盖得住; 输入区域是画出来的框, 点得到看见的地方 (并上 render 报的绘制范围 `panelmove`, 页面坐标由 render 用画那一帧的面板矩形算 (`Panel.reach`); 绘制范围记在当时的视口坐标里, 视口宽高或 `devicePixelRatio` 变了就丢掉重量, 并完截到视口以内是裁边不是平移), 要令牌 (`Shell.grant({mode: 'pinned', rect})`),
   再开一个 toplevel (acdes 的 `crates/window` `panel.rs`; 宿主窗口里是 owner 为桌面的表项), `Dom::set_panel` 让 render 单独画它 (`Frame.panels`). 输入区域只是
-  元素的盒子, 照命中测试的规则只在 `pointer-events: none` 或 `visibility: hidden` 时为空 (`opacity: 0` 照样收输入, 淡入的菜单一开出就能点),
+  元素画出来的框, 照命中测试的规则只在 `pointer-events: none` 或 `visibility: hidden` 时为空 (`opacity: 0` 照样收输入, 淡入的菜单一开出就能点),
   指针送回同一个文档; 主窗口或任一面板有焦点就算 `activate`. 重新量 (量不到时 `hide`) 只有两条路: 元素自己的尺寸变了 (ResizeObserver, 当时就量;
   字体、图片这类不经 DOM 改动的排版变化靠它), 以及只要有面板钉着, 整个文档的 DOM 改动 (MutationObserver, subtree) 和任何动画、过渡事件
   (在 document 上捕获, 祖先上的过渡结束也收得到) 让所有面板在下一帧重量 (按帧合并的 `#schedule`), 变了才发 `placePanel`; 最后一个面板取消钉住时停止监看.
