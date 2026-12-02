@@ -3,7 +3,7 @@ use std::sync::Arc;
 use kurbo::{Affine, BezPath, Cap, Join, Point, Rect, RoundedRect, RoundedRectRadii, Shape, Stroke, Vec2};
 use peniko::{BlendMode, Color, Compose, Fill, Gradient, ImageQuality, Mix};
 
-use super::{Canvas, Env, Font, Pattern, Shadow, Source, Spacing, Style};
+use super::{Canvas, Env, Font, Pattern, Shadow, Spacing, Style};
 use crate::gpu::{PaintScene, Scene};
 use crate::render::error::{Error, Result};
 
@@ -94,16 +94,8 @@ impl Canvas {
                     let [a, b, c, d, e, f] = r.fs::<6>()?;
                     self.state.transform = Affine::new([a, b, c, d, e, f]);
                 }
-                4 => {
-                    if let Some(style) = Self::style(r.paint()?, env) {
-                        self.state.fill = style;
-                    }
-                }
-                5 => {
-                    if let Some(style) = Self::style(r.paint()?, env) {
-                        self.state.stroke_paint = style;
-                    }
-                }
+                4 => self.state.fill = Self::style(r.paint()?, env),
+                5 => self.state.stroke_paint = Self::style(r.paint()?, env),
                 13 => {
                     let color = r.color()?;
                     let [blur, x, y] = r.fs::<3>()?;
@@ -357,19 +349,22 @@ impl Canvas {
         Ok((!effects.is_empty()).then(|| Arc::new(effects.into_iter().collect())))
     }
 
-    fn style(painted: Painted, env: &dyn Env) -> Option<Style> {
+    fn style(painted: Painted, env: &dyn Env) -> Style {
         let (kind, id, repeat, matrix) = match painted {
-            Painted::Paint(paint) => return Some(Style { paint, pattern: None }),
+            Painted::Paint(paint) => return Style { paint, pattern: None },
             Painted::Pattern { kind, id, repeat, matrix } => (kind, id, repeat, matrix),
         };
-        let Source::Raster(mut brush) = env.source(kind, id)? else { return None };
+        let Some(mut brush) = env.pattern(kind, id) else {
+            log::debug!("canvas: pattern source {kind}/{id} has no image; the pattern paints nothing");
+            return Style::solid(Color::TRANSPARENT);
+        };
         let size = (f64::from(brush.image.width), f64::from(brush.image.height));
         let extend = |on: bool| if on { peniko::Extend::Repeat } else { peniko::Extend::Pad };
         brush.sampler.x_extend = extend(matches!(repeat, 0 | 1));
         brush.sampler.y_extend = extend(matches!(repeat, 0 | 2));
-        Some(Style {
+        Style {
             paint: crate::gpu::Paint::Image(brush),
             pattern: Some(Pattern { size, matrix: if matrix.is_finite() { matrix } else { Default::default() }, repeat }),
-        })
+        }
     }
 }

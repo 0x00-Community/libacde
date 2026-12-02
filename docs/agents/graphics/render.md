@@ -103,6 +103,12 @@
   `shadowBlur` 的范围仍限 4096² 像素, 更大时这次绘制的滤镜 / 阴影不画.
   画布本身不认文档: 命令流里的文字经 `canvas::Shaper` 排版, `drawImage` 和图案按种类与编号经 `canvas::Env::source` 找来源; 文档里的画布用 `tree.rs` 的
   `CanvasEnv` (文档的字体, 来源是文档里的 `<img>` 和 `<canvas>`).
+  图案 (`createPattern`) 要的是像素: `Env::pattern` 取来源的图 (`Source::raster`), 来源是场景 (没有纹理也没留 CPU 位图的画布, 即 CPU 会话里
+  用矢量命令画过的画布; SVG 的 `<img>`) 时按它的像素大小画成图, 有离屏设备用 GPU, 没有用登记的 CPU 光栅器; 画布的这张图留在 `Canvas.raster`,
+  画布一变就丢. 来源找不到时这个填充 / 描边样式是透明的 (不沿用上一个样式). acde-dom 的 `createPattern` 拿 canvas / `OffscreenCanvas` 时先
+  `drawImage` 进一张新 `OffscreenCanvas` 并立刻送出命令 (`canvasSources.snapshot`, `dom/bitmap.ts`), 图案用这份拷贝, 以后在原画布上画不影响图案
+  (HTML 规范); `CanvasPattern` 持有它的来源对象, 否则没人引用的离屏画布被回收、节点从文档删掉, 图案就没了来源. `repeat-x` / `repeat-y`
+  的条带裁剪只伸到画布外一个画布大小 (`Style::clip`), 不用 ±1e7: vello GPU 粗光栅是 f32, 那么长的边在条带上下画出零碎的横纹.
   画布的 `width` / `height` (acde-dom `dom/canvas/element.ts` `HTMLCanvasElement`) 是解析好的数, 在 `[ATTRIBUTE_CHANGED]` 里清掉、下次读时才向原生 `getAttribute`:
   2D 上下文每个绘制调用 (`#check`, 包括 `lineTo`、`moveTo`) 都读这两个属性看位图有没有变大小, 以前每次两回原生调用 (约 0.4 µs 一回),
   画路径多的页面 (选区的蚂蚁线、套索的活线) 页面线程忙的时间里有 5–9 % 花在这里. 属性的所有写法 (`setAttribute`、属性赋值、`Attr.value`、

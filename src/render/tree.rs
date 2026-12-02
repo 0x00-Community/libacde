@@ -314,4 +314,11 @@ impl crate::render::canvas::Env for CanvasEnv<'_> {
             }),
         }
     }
+
+    fn pattern(&self, kind: u8, source: u32) -> Option<peniko::ImageBrush> {
+        match self.ids.canvases.get(&source).filter(|_| kind != 0) {
+            Some(canvas) => canvas.pattern(),
+            None => self.source(kind, source)?.raster(),
+        }
+    }
 }
