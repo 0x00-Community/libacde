@@ -2,11 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use async_io::block_on;
 use serde_json::{Value, json};
-use zbus::blocking::{Connection, Proxy};
+use zbus::Connection;
 
 use super::SKIP_GIB;
 use super::timedated;
+
+use crate::runtime::dbus::Proxy;
 
 pub(super) use timedated::{set_ntp, set_time, set_timezone, sync_now, time, timezones};
 
@@ -242,7 +245,7 @@ pub(super) fn storage() -> Value {
 }
 
 pub(super) fn system_bus() -> Result<Connection, String> {
-    Connection::system().map_err(said)
+    block_on(Connection::system()).map_err(said)
 }
 
 pub(super) fn set_hostname(name: &str) -> Result<Value, String> {
@@ -274,7 +277,7 @@ fn passwd(uid: u32) -> Option<(String, String)> {
 fn accounts(uid: u32) -> Option<(String, String, Option<String>)> {
     let bus = system_bus().ok()?;
     let manager = Proxy::new(&bus, "org.freedesktop.Accounts", "/org/freedesktop/Accounts", "org.freedesktop.Accounts").ok()?;
-    let path: zbus::zvariant::OwnedObjectPath = manager.call("FindUserById", &(u64::from(uid),)).ok()?;
+    let path: zbus::OwnedObjectPath = manager.call("FindUserById", &(u64::from(uid),)).ok()?;
     let user = Proxy::new(&bus, "org.freedesktop.Accounts", path, "org.freedesktop.Accounts.User").ok()?;
     let name = user.get_property::<String>("UserName").ok()?;
     let full = user.get_property::<String>("RealName").unwrap_or_default();

@@ -30,7 +30,6 @@ impl Algorithm {
 
     fn digest(self, data: &[u8]) -> Vec<u8> {
         use sha1::Digest as _;
-        use sha2::Digest as _;
         match self {
             Algorithm::Sha1 => sha1::Sha1::digest(data).to_vec(),
             Algorithm::Sha256 => sha2::Sha256::digest(data).to_vec(),

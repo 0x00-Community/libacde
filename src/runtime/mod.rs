@@ -8,6 +8,8 @@ pub mod channel;
 #[cfg(windows)]
 mod conpty;
 #[cfg(target_os = "linux")]
+mod dbus;
+#[cfg(target_os = "linux")]
 mod devices;
 pub mod devtools;
 mod failure;

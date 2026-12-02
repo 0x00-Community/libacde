@@ -9,13 +9,14 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use async_io::block_on;
 use serde_json::{Value, json};
-use zbus::blocking::MessageIterator;
 
 pub use backlight::brightness as backlight_brightness;
 use settings::{Action, Group, Machine, Settings};
 use shared::PolicyMark;
 
+use crate::runtime::dbus::MessageIterator;
 use crate::runtime::sync::Locked;
 
 pub enum PowerCall {
@@ -43,7 +44,7 @@ struct Inner {
     machine: OnceLock<Machine>,
     sinks: Mutex<Vec<Sink>>,
     pump: Mutex<Option<Sender<Event>>>,
-    system: Mutex<Option<zbus::blocking::Connection>>,
+    system: Mutex<Option<zbus::Connection>>,
     path: OnceLock<Option<PathBuf>>,
     watching: AtomicBool,
 }
@@ -233,12 +234,12 @@ impl Power {
         self.inner.sinks.locked().retain(|sink| sink(event.clone()));
     }
 
-    fn system(&self) -> Result<zbus::blocking::Connection, String> {
+    fn system(&self) -> Result<zbus::Connection, String> {
         let mut slot = self.inner.system.locked();
         if let Some(connection) = slot.as_ref() {
             return Ok(connection.clone());
         }
-        let connection = zbus::blocking::Connection::system().map_err(|e| format!("system bus: {e}"))?;
+        let connection = block_on(zbus::Connection::system()).map_err(|e| format!("system bus: {e}"))?;
         *slot = Some(connection.clone());
         Ok(connection)
     }
@@ -258,8 +259,7 @@ impl Power {
     }
 
     fn watch_bus(&self, tx: Sender<Event>) {
-        let rules = [bus::UPOWER_PATH, "/net/hadess"]
-            .map(|path| zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).path_namespace(path).map(|b| b.build()));
+        let rules = [bus::UPOWER_PATH, "/net/hadess"].map(|path| zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).path_namespace(path).build());
         let Ok(connection) = self.system() else { return };
         for rule in rules.into_iter().flatten() {
             let Ok(signals) = MessageIterator::for_match_rule(rule, &connection, None) else { continue };

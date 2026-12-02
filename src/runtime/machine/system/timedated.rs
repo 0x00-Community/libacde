@@ -1,9 +1,10 @@
 use serde_json::{Value, json};
-use zbus::blocking::Proxy;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::linked_zone;
 use super::linux::{read, said, system_bus};
+
+use crate::runtime::dbus::Proxy;
 
 const TIMESYNCD: &str = "systemd-timesyncd.service";
 const AUTOMATIC_TIME: &str = "org.freedesktop.timedate1.AutomaticTimeSyncEnabled";

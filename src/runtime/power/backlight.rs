@@ -53,7 +53,7 @@ impl Backlight {
         self.raw().map(|raw| (f64::from(raw) / f64::from(self.max)).clamp(0.0, 1.0))
     }
 
-    pub fn set(&self, bus: &zbus::blocking::Connection, value: f64) -> Result<(), String> {
+    pub fn set(&self, bus: &zbus::Connection, value: f64) -> Result<(), String> {
         if !value.is_finite() {
             return Err(crate::runtime::bad_request("acde.power.setBrightness: the value is 0..1"));
         }
@@ -71,7 +71,7 @@ pub fn brightness() -> Option<f64> {
     Backlight::find()?.get()
 }
 
-pub fn set_brightness(bus: &zbus::blocking::Connection, value: f64) -> Result<(), String> {
+pub fn set_brightness(bus: &zbus::Connection, value: f64) -> Result<(), String> {
     Backlight::find().ok_or("this computer has no backlight")?.set(bus, value)
 }
 

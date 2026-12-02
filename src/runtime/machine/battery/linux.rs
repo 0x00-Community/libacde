@@ -1,5 +1,8 @@
+use async_io::block_on;
 use serde_json::{Value, json};
-use zbus::blocking::{Connection, MessageIterator, Proxy};
+use zbus::Connection;
+
+use crate::runtime::dbus::{MessageIterator, Proxy};
 
 pub struct Battery {
     bus: Connection,
@@ -16,7 +19,7 @@ impl Battery {
     const PERCENT: f64 = 100.0;
 
     pub fn open() -> Result<Self, String> {
-        Connection::system().map(|bus| Self { bus }).map_err(|e| format!("system bus: {e}"))
+        block_on(Connection::system()).map(|bus| Self { bus }).map_err(|e| format!("system bus: {e}"))
     }
 
     pub fn status(&self) -> Value {
@@ -52,9 +55,9 @@ impl Battery {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .path(Self::DISPLAY)
-            .and_then(|b| b.interface("org.freedesktop.DBus.Properties"))
-            .and_then(|b| b.member("PropertiesChanged"))
-            .map(|b| b.build())
+            .interface("org.freedesktop.DBus.Properties")
+            .member("PropertiesChanged")
+            .build()
             .map_err(|e| e.to_string())?;
         let signals = MessageIterator::for_match_rule(rule, &self.bus, None).map_err(|e| e.to_string())?;
         let mut last = self.status();

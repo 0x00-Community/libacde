@@ -82,7 +82,7 @@ pub struct OfficeFiles(pub Arc<Finder>);
 
 impl OfficeFiles {
     fn stamp() -> String {
-        jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::system()).strftime("%m-%d %H-%M").to_string()
+        jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%m-%d %H-%M").to_string()
     }
 
     pub fn extension(path: &str) -> String {

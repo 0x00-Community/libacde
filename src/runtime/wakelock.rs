@@ -1,5 +1,8 @@
-use zbus::blocking::{Connection, Proxy};
-use zbus::zvariant::OwnedFd;
+use async_io::block_on;
+use zbus::Connection;
+use zbus::OwnedFd;
+
+use crate::runtime::dbus::Proxy;
 
 pub struct WakeLock {
     _logind: Option<OwnedFd>,
@@ -19,13 +22,13 @@ impl WakeLock {
     }
 
     fn logind(why: &str) -> zbus::Result<OwnedFd> {
-        let bus = Connection::system()?;
+        let bus = block_on(Connection::system())?;
         let manager = Proxy::new(&bus, "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")?;
         manager.call("Inhibit", &("idle", Self::WHO, why, "block"))
     }
 
     fn screensaver(why: &str) -> zbus::Result<(Connection, u32)> {
-        let bus = Connection::session()?;
+        let bus = block_on(Connection::session())?;
         let saver = Proxy::new(&bus, "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver")?;
         let cookie: u32 = saver.call("Inhibit", &(Self::WHO, why))?;
         Ok((bus, cookie))

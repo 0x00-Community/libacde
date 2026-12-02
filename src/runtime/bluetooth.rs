@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::time::Duration;
 
+use async_io::block_on;
 use futures_channel::oneshot;
 use serde_json::{Value, json};
-use zbus::blocking::{Connection, MessageIterator, Proxy};
+use zbus::Connection;
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
+use zbus::{ObjectPath, OwnedObjectPath, OwnedVariant as OwnedValue};
 
+use crate::runtime::dbus::{MessageIterator, Proxy};
 use crate::runtime::sync::Locked;
 
 const BLUEZ: &str = "org.bluez";
@@ -167,12 +169,7 @@ struct Bluez {
 
 impl Bluez {
     fn proxy(&self, path: &str, interface: &'static str) -> zbus::Result<Proxy<'static>> {
-        zbus::blocking::proxy::Builder::new(&self.connection)
-            .destination(BLUEZ)?
-            .path(path.to_owned())?
-            .interface(interface)?
-            .cache_properties(CacheProperties::No)
-            .build()
+        Proxy::uncached(&self.connection, BLUEZ, path.to_owned(), interface)
     }
 
     fn objects(&self) -> zbus::Result<Objects> {
@@ -270,7 +267,7 @@ impl Bluez {
         })
     }
 
-    fn set(&self, path: &str, interface: &'static str, name: &str, value: impl Into<zbus::zvariant::Value<'static>> + Send) -> Result<(), String> {
+    fn set(&self, path: &str, interface: &'static str, name: &str, value: impl Into<zbus::Variant<'static>> + Send) -> Result<(), String> {
         let proxy = self.proxy(path, interface).map_err(said)?;
         proxy.set_property(name, value.into()).map_err(fdo)
     }
@@ -409,10 +406,9 @@ impl Agent {
     async fn alias(connection: &zbus::Connection, device: &OwnedObjectPath) -> String {
         let proxy = zbus::proxy::Builder::<zbus::Proxy>::new(connection)
             .destination(BLUEZ)
-            .and_then(|b| b.path(device.clone()))
-            .and_then(|b| b.interface(DEVICE))
-            .map(|b| b.cache_properties(CacheProperties::No));
-        let Ok(proxy) = proxy else { return String::new() };
+            .path(device.clone())
+            .interface(DEVICE)
+            .cache_properties(CacheProperties::No);
         match proxy.build().await {
             Ok(proxy) => proxy.get_property::<String>("Alias").await.unwrap_or_default(),
             Err(_) => String::new(),
@@ -525,7 +521,7 @@ impl Bluetooths {
 
     fn start(&self, bluez: Bluez) -> std::result::Result<(), String> {
         let agent = Agent { hub: Arc::downgrade(&self.hub) };
-        bluez.connection.object_server().at(AGENT_PATH, agent).map_err(said)?;
+        block_on(bluez.connection.object_server().at(AGENT_PATH, agent)).map_err(said)?;
         if let Err(e) = bluez.register() {
             log::warn!("bluetooth: no pairing agent yet: {}", said(e));
         }
@@ -548,7 +544,7 @@ impl Bluetooths {
         if let Some(bluez) = self.hub.locked().bluez.clone() {
             return Ok(bluez);
         }
-        let connection = Connection::system().map_err(|e| format!("no system bus: {e}"))?;
+        let connection = block_on(Connection::system()).map_err(|e| format!("no system bus: {e}"))?;
         let bluez = Bluez { connection };
         self.start(bluez.clone())?;
         Ok(bluez)
@@ -558,10 +554,10 @@ impl Bluetooths {
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender("org.freedesktop.DBus")
-            .and_then(|b| b.interface("org.freedesktop.DBus"))
-            .and_then(|b| b.member("NameOwnerChanged"))
-            .and_then(|b| b.add_arg(BLUEZ))
-            .map(|b| b.build());
+            .interface("org.freedesktop.DBus")
+            .member("NameOwnerChanged")
+            .add_arg(BLUEZ)
+            .build();
         let signals = match rule.and_then(|rule| MessageIterator::for_match_rule(rule, &bluez.connection, None)) {
             Ok(signals) => signals,
             Err(e) => return log::warn!("bluetooth: not following bluetoothd: {e}"),
@@ -692,7 +688,7 @@ impl Bluetooths {
     }
 
     fn watch(&self, bluez: &Bluez) -> std::result::Result<(), String> {
-        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(BLUEZ).map_err(said)?.build();
+        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(BLUEZ).build().map_err(said)?;
         let signals = MessageIterator::for_match_rule(rule, &bluez.connection, None).map_err(said)?;
         let (tx, rx) = mpsc::channel::<()>();
         let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| std::thread::Builder::new().name(name.into()).spawn(f).map(drop).map_err(|e| e.to_string());
@@ -967,23 +963,18 @@ mod tests {
             return;
         };
         let device = "/org/bluez/hci0/dev_00_11_22_33_44_55";
-        let _bluez = zbus::blocking::connection::Builder::address(address.as_str())
-            .unwrap()
-            .name(BLUEZ)
-            .unwrap()
-            .serve_at("/", zbus::fdo::ObjectManager)
-            .unwrap()
-            .serve_at("/org/bluez", StandManager::default())
-            .unwrap()
-            .serve_at("/org/bluez/hci0", StandAdapter { powered: true, discoverable: false, pairable: false, discovering: false, alias: "box".into() })
-            .unwrap()
-            .serve_at(device, StandDevice { alias: "Buds".into(), paired: AtomicBool::new(false), trusted: false, connected: false })
-            .unwrap()
-            .serve_at(device, StandBattery)
-            .unwrap()
-            .build()
-            .unwrap();
-        let client = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().build().unwrap();
+        let _bluez = block_on(
+            zbus::connection::Builder::address(address.as_str())
+                .name(BLUEZ)
+                .serve_at("/", zbus::fdo::ObjectManager)
+                .serve_at("/org/bluez", StandManager::default())
+                .serve_at("/org/bluez/hci0", StandAdapter { powered: true, discoverable: false, pairable: false, discovering: false, alias: "box".into() })
+                .serve_at(device, StandDevice { alias: "Buds".into(), paired: AtomicBool::new(false), trusted: false, connected: false })
+                .serve_at(device, StandBattery)
+                .build(),
+        )
+        .unwrap();
+        let client = block_on(zbus::connection::Builder::address(address.as_str()).build()).unwrap();
         let bt = Bluetooths::on(client, dir.join("bluetooth.json")).unwrap();
 
         let state = bt.call(BtCall::State).unwrap();
