@@ -321,3 +321,15 @@ export async function createImageBitmap(source: unknown, ...args: unknown[]): Pr
 
 const resolveBefore = canvasSources.resolve
 canvasSources.resolve = (image) => (image instanceof ImageBitmap ? (bitmaps.canvas(image) as unknown) : resolveBefore(image))
+
+canvasSources.snapshot = (image) => {
+  const local = (image as { localName?: string } | null)?.localName
+  if (local !== 'canvas' && !(image instanceof OffscreenCanvas)) return image
+  const { width, height } = image as Sized
+  const copy = new OffscreenCanvas(width, height)
+  const context = copy.getContext('2d')
+  if (!context) return image
+  context.drawImage(image, 0, 0)
+  canvases.flush()
+  return copy
+}
