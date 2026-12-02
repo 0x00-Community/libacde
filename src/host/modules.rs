@@ -1106,7 +1106,11 @@ mod cdp_compat {
             } else {
                 None
             };
-            let update = send(runtime, 3, "Debugger.setScriptSource", json!({"scriptId":script_id,"scriptSource":replacement}));
+            let update = if replacement.is_empty() {
+                Value::Null
+            } else {
+                send(runtime, 3, "Debugger.setScriptSource", json!({"scriptId":script_id,"scriptSource":replacement}))
+            };
             if remove && let Some(id) = &breakpoint_id {
                 send(runtime, 4, "Debugger.removeBreakpoint", json!({"breakpointId":id}));
             }
@@ -1140,6 +1144,18 @@ mod cdp_compat {
         let removed = probe(source, "", &update, "entry(2)", true, true);
         assert_eq!(removed["update"]["result"]["status"], "Ok", "{removed}");
         assert_eq!(removed["result"], "102", "{removed}");
+        assert!(removed["location"].is_null(), "{removed}");
+    }
+
+    #[test]
+    fn a_line_only_breakpoint_stops_in_the_module_before_an_edit() {
+        let source = "export function entry(n) { return n + 1; }\nglobalThis.entry = entry;\n";
+        let kept = probe(source, "", "", "entry(2)", true, false);
+        assert_eq!(kept["result"], "3", "{kept}");
+        assert_eq!(kept["location"]["scriptId"], kept["originalScript"], "{kept}");
+        assert_eq!(kept["location"]["lineNumber"], 0, "{kept}");
+        let removed = probe(source, "", "", "entry(2)", true, true);
+        assert_eq!(removed["result"], "3", "{removed}");
         assert!(removed["location"].is_null(), "{removed}");
     }
 
@@ -1284,6 +1300,8 @@ mod cdp_compat {
                         panic!("the authored TypeScript calculation is breakable: {locations} {tokens:?}");
                     });
                 let token = authored(location).unwrap();
+                let requested = (token.get_src_line(), token.get_src_col());
+                assert!(map.tokens().any(|token| (token.get_src_line(), token.get_src_col()) == (2, 32)));
                 let contents = token.get_source_view().unwrap().source();
                 assert!(contents.contains(if which == 0 { "count + 1;" } else { "count + 100;" }), "{contents}");
                 let breakpoint = send(
@@ -1312,7 +1330,8 @@ mod cdp_compat {
                 let location = &pause["params"]["callFrames"][0]["location"];
                 let actual = scripts.lock().unwrap().iter().find(|script| script["scriptId"] == location["scriptId"]).cloned().unwrap();
                 assert_eq!(actual["sourceMapURL"], advertised);
-                assert_eq!(authored(location).unwrap().get_src_line(), 2);
+                let token = authored(location).unwrap();
+                assert_eq!((token.get_src_line(), token.get_src_col()), requested);
                 send(runtime, "Debugger.removeBreakpoint", json!({"breakpointId":breakpoint_id}));
 
                 let driving = remote.clone();

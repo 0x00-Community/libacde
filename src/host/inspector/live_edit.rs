@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::ops::Range;
+use std::rc::Rc;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -14,7 +15,7 @@ use oxc_syntax::scope::ScopeFlags;
 
 use crate::host::{bind, modules, realm::realm_local};
 
-use super::live_map::{self, Rendered};
+use super::live_map::{self, Positions, Rendered};
 
 const SPECIFIER: &str = "acde:dev-live-edit";
 
@@ -128,6 +129,7 @@ struct Script {
     source: String,
     shape: Sites,
     by_id: Vec<usize>,
+    positions: Option<Rc<Positions>>,
     lookup: String,
     revision: u32,
 }
@@ -163,7 +165,7 @@ impl Script {
             site.method = shape.methods.binary_search(&site.header).is_ok();
         }
         let by_id = (0..shape.sites.len()).collect();
-        Ok(Self { source: source.into(), shape, by_id, lookup, revision: 0 })
+        Ok(Self { source: source.into(), shape, by_id, positions: None, lookup, revision: 0 })
     }
 
     fn outline(&self, range: Range<usize>, children: &[usize]) -> Vec<&str> {
@@ -232,7 +234,7 @@ impl Script {
         }
     }
 
-    fn render(&self, url: &str) -> String {
+    fn render(&mut self, url: &str) -> String {
         let mut out = Rendered::default();
         let start = if self.source.starts_with("#!") { self.source.find('\n').map_or(self.source.len(), |end| end + 1) } else { 0 };
         out.copy(&self.source, 0..start);
@@ -243,6 +245,7 @@ impl Script {
         );
         let encoded_url = serde_json::to_string(url).unwrap();
         self.render_scope(&encoded_url, start..self.source.len(), &self.shape.roots, false, &mut out);
+        self.positions = Some(Rc::new(out.positions(&self.source)));
         out.finish(url, &self.source, live_map::original(url, &self.source).as_ref())
     }
 
@@ -281,6 +284,7 @@ impl Script {
 
     fn update(&self, url: &str, source: &str) -> Result<(Self, Vec<usize>), String> {
         let mut next = Self::parse(source, self.lookup.clone())?;
+        next.positions = self.positions.clone();
         next.revision = self.revision.checked_add(1).ok_or("too many source edits")?;
         if source.contains(&self.lookup) {
             return Err("the edit conflicts with a live-edit binding".into());
@@ -364,7 +368,7 @@ pub(super) fn prepare(scope: &mut v8::PinScope, url: &str, source: &[u8]) -> Opt
     while source.contains(&lookup) {
         lookup.push('_');
     }
-    let script = Script::parse(source, lookup).ok()?;
+    let mut script = Script::parse(source, lookup).ok()?;
     if script.shape.sites.is_empty() {
         return None;
     }
@@ -458,6 +462,10 @@ fn super_set(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut 
     if set.call(scope, undefined.into(), &[args.get(1), args.get(2)]).is_some() {
         rv.set_bool(true);
     }
+}
+
+pub(super) fn source_position(url: &str, line: u32, column: u32) -> Option<(u32, u32)> {
+    SCRIPTS.with(|scripts| scripts.borrow().get(url)?.positions.as_ref()?.source_position(line, column))
 }
 
 pub(super) fn is_editable(url: &str) -> bool {

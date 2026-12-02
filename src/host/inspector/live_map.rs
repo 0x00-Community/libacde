@@ -11,6 +11,7 @@ pub(super) struct Rendered {
     spans: Vec<Span>,
 }
 
+#[derive(Clone)]
 struct Span {
     source: Range<usize>,
     generated: usize,
@@ -35,6 +36,10 @@ impl Rendered {
         let generated = self.text.len();
         self.text.push_str(&source[range.clone()]);
         self.spans.push(Span { source: range, generated });
+    }
+
+    pub fn positions(&self, source: &str) -> Positions {
+        Positions { input: Lines::new(source), output: Lines::new(&self.text), spans: self.spans.clone() }
     }
 
     pub fn finish(mut self, url: &str, source: &str, original: Option<&SourceMap>) -> String {
@@ -130,6 +135,22 @@ pub(super) fn original(url: &str, source: &str) -> Option<SourceMap> {
     Some(rebased.into_sourcemap())
 }
 
+pub(super) struct Positions {
+    input: Lines,
+    output: Lines,
+    spans: Vec<Span>,
+}
+
+impl Positions {
+    pub fn source_position(&self, line: u32, column: u32) -> Option<(u32, u32)> {
+        let byte = self.output.offset_at(line, column)?;
+        let index = self.spans.partition_point(|span| span.generated + span.source.len() <= byte);
+        let span = self.spans.get(index)?;
+        let offset = byte.checked_sub(span.generated)?;
+        self.input.position(span.source.start + offset)
+    }
+}
+
 struct Lines {
     lines: Vec<Line>,
 }
@@ -170,11 +191,15 @@ impl Lines {
     }
 
     fn offset(&self, text: &str, line: u32, column: u32) -> Option<usize> {
+        self.offset_at(line, column).filter(|&byte| text.is_char_boundary(byte))
+    }
+
+    fn offset_at(&self, line: u32, column: u32) -> Option<usize> {
         let line = self.lines.get(line as usize)?;
         let index = line.non_ascii.partition_point(|&(_, at)| at <= column);
         let (start, start_column) = index.checked_sub(1).map_or((line.start, 0), |index| line.non_ascii[index]);
         let byte = start.checked_add((column - start_column) as usize)?;
-        (byte <= line.end && text.is_char_boundary(byte)).then_some(byte)
+        (byte <= line.end).then_some(byte)
     }
 
     fn position(&self, byte: usize) -> Option<(u32, u32)> {

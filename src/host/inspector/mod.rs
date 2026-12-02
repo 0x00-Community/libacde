@@ -104,9 +104,16 @@ impl ChannelImpl for Replies {
 
 #[derive(Default)]
 struct Breakpoints {
-    pending: RefCell<HashMap<i32, String>>,
+    pending: RefCell<HashMap<i32, BreakpointRequest>>,
+    anchors: RefCell<HashMap<String, String>>,
+    internal: RefCell<Option<serde_json::Value>>,
     discarded: RefCell<Vec<String>>,
     cleaning: Cell<bool>,
+}
+
+struct BreakpointRequest {
+    script: String,
+    anchor: Option<serde_json::Value>,
 }
 
 type BreakpointReplies = Rc<Breakpoints>;
@@ -117,10 +124,11 @@ impl ChannelImpl for Forward {
     fn send_response(&self, id: i32, mut message: UniquePtr<StringBuffer>) {
         if let Some(text) = message.as_mut().map(|m| m.string().to_string()) {
             if self.2.cleaning.get() && id == i32::MIN {
+                *self.2.internal.borrow_mut() = serde_json::from_str(&text).ok();
                 return;
             }
             let original = self.2.pending.borrow_mut().remove(&id);
-            let text = original.and_then(|script_id| breakpoint_reply(&self.2, &text, &script_id)).unwrap_or(text);
+            let text = original.and_then(|request| breakpoint_reply(&self.2, &text, request)).unwrap_or(text);
             (self.0)(page::resolved(&self.1, text));
         }
     }
@@ -260,7 +268,8 @@ pub fn dispatch_posted(scope: &mut v8::PinScope) {
                 }
                 let session = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.extra.borrow().get(&id).cloned()));
                 if let Some(session) = session {
-                    let message = breakpoint_message(&session.breakpoints, &message).unwrap_or(message);
+                    remove_anchor(&session, &message);
+                    let message = breakpoint_message(&session, &message).unwrap_or(message);
                     session.session.dispatch_protocol_message(StringView::from(message.as_bytes()));
                     clear_discarded_breakpoints(&session);
                 }
@@ -407,7 +416,7 @@ fn script_url(script_id: &str) -> Option<String> {
     })
 }
 
-fn breakpoint_message(pending: &BreakpointReplies, message: &str) -> Option<String> {
+fn breakpoint_message(session: &ExtraSession, message: &str) -> Option<String> {
     use serde_json::{Value, json};
 
     if !message.contains("Debugger.setBreakpoint") {
@@ -421,10 +430,15 @@ fn breakpoint_message(pending: &BreakpointReplies, message: &str) -> Option<Stri
     let params = &request["params"];
     let location = &params["location"];
     let script_id = location["scriptId"].as_str()?;
+    let line = location["lineNumber"].as_u64()?;
+    let column = location["columnNumber"].as_u64().unwrap_or(0);
+    let condition = params["condition"].as_str().unwrap_or_default();
+    let mut anchor = None;
     let address = if let Some(url) = script_url(script_id) {
         if location.get("columnNumber").is_some() || !live_edit::is_editable(&url) {
             return None;
         }
+        anchor = original_breakpoint(session, &url, script_id, line, condition);
         let mut pattern = String::from("^");
         for letter in url.chars() {
             if ".^$*+?()[]{}|\\".contains(letter) {
@@ -443,45 +457,85 @@ fn breakpoint_message(pending: &BreakpointReplies, message: &str) -> Option<Stri
         })?;
         ("scriptHash", hash)
     };
-    let line = location["lineNumber"].as_u64()?;
-    let column = location["columnNumber"].as_u64().unwrap_or(0);
-    let condition = params["condition"].as_str().unwrap_or_default();
-    pending.pending.borrow_mut().insert(id, script_id.into());
+    session.breakpoints.pending.borrow_mut().insert(id, BreakpointRequest { script: script_id.into(), anchor });
     let mut params = json!({ "lineNumber": line, "columnNumber": column, "condition": condition });
     params[address.0] = Value::String(address.1);
     Some(json!({ "id": id, "method": "Debugger.setBreakpointByUrl", "params": params }).to_string())
 }
 
-fn breakpoint_reply(pending: &BreakpointReplies, text: &str, script_id: &str) -> Option<String> {
+fn original_breakpoint(session: &ExtraSession, url: &str, script: &str, line: u64, condition: &str) -> Option<serde_json::Value> {
+    use serde_json::json;
+
+    let possible = internal_breakpoint(
+        session,
+        "Debugger.getPossibleBreakpoints",
+        json!({"start":{"scriptId":script,"lineNumber":line,"columnNumber":0},"end":{"scriptId":script,"lineNumber":line.checked_add(1)?,"columnNumber":0}}),
+    )?;
+    let locations = possible["result"]["locations"].as_array()?;
+    let mut candidates = locations.iter().filter(|location| {
+        let Some((line_in_script, column)) = location["lineNumber"].as_u64().zip(location["columnNumber"].as_u64()) else { return false };
+        live_edit::source_position(url, line_in_script as u32, column as u32).is_some_and(|(source_line, _)| u64::from(source_line) == line)
+    });
+    let location = candidates.clone().find(|location| location.get("type").is_none()).or_else(|| candidates.next())?;
+    internal_breakpoint(session, "Debugger.setBreakpoint", json!({"location":location,"condition":condition})).and_then(|reply| reply.get("result").cloned())
+}
+
+fn breakpoint_reply(pending: &BreakpointReplies, text: &str, request: BreakpointRequest) -> Option<String> {
     use serde_json::{Value, json};
 
     let mut reply: Value = serde_json::from_str(text).ok()?;
-    let result = reply["result"].as_object_mut()?;
+    let Some(result) = reply["result"].as_object_mut() else {
+        return request.anchor.map(|anchor| json!({"id":reply["id"],"result":anchor}).to_string());
+    };
     let locations = result.remove("locations")?;
-    if let Some(location) = locations.as_array()?.iter().find(|location| location["scriptId"] == script_id) {
-        result.insert("actualLocation".into(), location.clone());
-    } else if let Some(location) = locations.as_array()?.first() {
+    let location = locations.as_array()?.iter().find(|location| location["scriptId"] == request.script).or_else(|| locations.as_array()?.first());
+    let id = result.get("breakpointId").and_then(Value::as_str).map(str::to_owned);
+    if let Some(anchor) = request.anchor {
+        if let (Some(id), Some(native)) = (id, anchor["breakpointId"].as_str()) {
+            if location == Some(&anchor["actualLocation"]) {
+                pending.discarded.borrow_mut().push(native.to_owned());
+            } else {
+                pending.anchors.borrow_mut().insert(id, native.to_owned());
+            }
+            result.insert("actualLocation".into(), anchor["actualLocation"].clone());
+        }
+    } else if let Some(location) = location {
         result.insert("actualLocation".into(), location.clone());
     } else {
-        if let Some(id) = result.get("breakpointId").and_then(Value::as_str) {
-            pending.discarded.borrow_mut().push(id.to_owned());
+        if let Some(id) = id {
+            pending.discarded.borrow_mut().push(id);
         }
         reply = json!({"id": reply["id"], "error": {"code": -32000, "message": "Could not resolve breakpoint"}});
     }
     Some(reply.to_string())
 }
 
-fn clear_discarded_breakpoints(session: &ExtraSession) {
+fn internal_breakpoint(session: &ExtraSession, method: &str, params: serde_json::Value) -> Option<serde_json::Value> {
     let pending = &session.breakpoints;
-    let discarded = std::mem::take(&mut *pending.discarded.borrow_mut());
+    let request = serde_json::json!({"id": i32::MIN, "method": method, "params": params}).to_string();
+    pending.cleaning.set(true);
+    session.session.dispatch_protocol_message(StringView::from(request.as_bytes()));
+    pending.cleaning.set(false);
+    pending.internal.borrow_mut().take()
+}
+
+fn remove_anchor(session: &ExtraSession, message: &str) {
+    if message.contains("Debugger.removeBreakpoint")
+        && let Ok(request) = serde_json::from_str::<serde_json::Value>(message)
+        && request["method"] == "Debugger.removeBreakpoint"
+        && let Some(id) = request["params"]["breakpointId"].as_str()
+    {
+        let native = session.breakpoints.anchors.borrow_mut().remove(id);
+        if let Some(native) = native {
+            internal_breakpoint(session, "Debugger.removeBreakpoint", serde_json::json!({"breakpointId":native}));
+        }
+    }
+}
+
+fn clear_discarded_breakpoints(session: &ExtraSession) {
+    let discarded = std::mem::take(&mut *session.breakpoints.discarded.borrow_mut());
     for breakpoint in discarded {
-        let request = serde_json::json!({
-            "id": i32::MIN, "method": "Debugger.removeBreakpoint", "params": { "breakpointId": breakpoint }
-        })
-        .to_string();
-        pending.cleaning.set(true);
-        session.session.dispatch_protocol_message(StringView::from(request.as_bytes()));
-        pending.cleaning.set(false);
+        internal_breakpoint(session, "Debugger.removeBreakpoint", serde_json::json!({"breakpointId":breakpoint}));
     }
 }
 
