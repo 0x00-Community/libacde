@@ -165,8 +165,9 @@ impl NetProvider for LocalNet {
             "data" => data_url::DataUrl::process(url.as_str()).ok().and_then(|d| d.decode_to_vec().ok()).map(|(bytes, _)| bytes),
             _ => self.path(&url).and_then(|p| std::fs::read(p).ok()),
         };
+        // the page's loader also takes the app's own schemes, which a URL alias (acde:window alias) may serve from the page's origin
         if let (None, Some(loader)) = (&bytes, &self.loader)
-            && matches!(url.scheme(), "http" | "https" | "blob")
+            && !matches!(url.scheme(), "data" | "file" | "acde")
         {
             let (arrived, wake, resolved) = (self.arrived.clone(), self.wake.clone(), url.to_string());
             let (destination, cors) = (handler.destination(), handler.cors());
