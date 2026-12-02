@@ -18,7 +18,7 @@ export interface ImeInputMethod {
   readonly running: boolean
   readonly available: readonly ImeChoice[]
   readonly mode?: ImeMode
-  readonly pinyin?: 'ready' | 'missing'
+  readonly pinyin?: 'ready' | 'missing' | 'downloading'
 }
 
 export type ImeRerank = 'auto' | 'on' | 'off'
@@ -121,10 +121,10 @@ export interface ImeNumberOption extends ImeOptionBase {
 
 export interface ImeComponentOption extends ImeOptionBase {
   readonly kind: 'component'
-  readonly package: string
-  readonly installed: boolean
-  readonly inRepo: boolean
-  readonly sizeMb?: number
+  readonly state: 'installed' | 'missing' | 'downloading' | 'failed'
+  readonly sizeMb: number
+  readonly progress?: number
+  readonly error?: string
 }
 
 export type ImeOption = ImeChoiceOption | ImeSwitchOption | ImeKeyOption | ImeNumberOption | ImeComponentOption
@@ -167,5 +167,6 @@ export interface AcdeIme {
   setHotwords(list: readonly string[]): Promise<{ hotwords: ImeHotword[] }>
   options(): Promise<ImeOptions>
   setOption(key: string, value: ImeOptionValue): Promise<ImeOptions>
+  download(key: string): Promise<void>
   on(type: 'changed', handler: (event: ImeChangedEvent) => void): () => boolean
 }
