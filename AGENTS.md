@@ -76,7 +76,7 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
 - 依赖版本在 `Cargo.toml` 里精确锁定 (`wgpu = "=30.0.2"`), 和并排的 acdes 共用的包锁同一个版本; 升级就是改这些版本号 (本仓库与 acdes 一起改), 单独一个提交.
   blitz-* 锁 `=0.3.0-beta.5` (path 依赖). stylo (`style`、`style_dom`、`style_traits`)、parley、cssparser 不自己写版本, 经 blitz-dom 的重新导出用
   (`blitz_dom::style::…`), 版本跟着 blitz.
-- `Cargo.lock` 不进 git: 直接依赖按上面锁定的版本, 间接依赖每次构建全新解析; 前端 (acdev、acdes) 用它们自己的锁.
+- 工作区根的 `Cargo.lock` 随发版提交，源码验证用 `cargo --locked`。crates.io staging 改写依赖来源后重新生成发布包的锁文件。前端 (acdev、acdes) 用各自的锁。
 - `js/bun.lock`、`scripts/wpt/bun.lock` 进 git, 改依赖时放在同一个提交里.
 - 诊断用 `log` 的宏, 不用 `eprintln!` (测试、命令行输出除外).
 - 格式化: Rust 只格式化自己改的文件: `rustfmt --edition 2024 --config-path rustfmt.toml <文件...>` (宽 160). 不跑不带参数的 `cargo fmt` / `cargo fmt --all`:

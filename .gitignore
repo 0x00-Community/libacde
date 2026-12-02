@@ -11,5 +11,4 @@ logs/
 
 
 # dependencies resolve afresh on every build (AGENTS.md)
-Cargo.lock
 /js/.acde/

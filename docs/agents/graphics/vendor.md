@@ -8,6 +8,7 @@ taffy 钉 crates.io 版本，acss 钉公开 Git 提交 (见 `docs/agents/dev/rel
 | 目录 | 上游 |
 | --- | --- |
 | `wgpu-hal` | crates.io `wgpu-hal` 30.0.2 原样拷入, 只改 EGL 建上下文那几行, 见下 |
+| `gpu-allocator` | crates.io `gpu-allocator` 0.28.0。保持原版分配逻辑，Windows 绑定约束与 wgpu-hal 一起升到 0.101.0，DX12 共享同一组 COM 类型。 |
 | `fontique` | crates.io `fontique` 0.14.0 原样拷入, 只改回退字体查询的缓存键 (4 行), 见下 |
 | `blitz` (源码快照) | DioxusLabs/blitz main `fb297a38` 上接我们的提交: 保留 blitz-dom / blitz-paint / blitz-traits / blitz-fonts / acss_taffy / debug_timer (`MIT OR Apache-2.0`) |
 

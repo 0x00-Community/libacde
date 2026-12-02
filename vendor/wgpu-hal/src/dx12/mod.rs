@@ -131,7 +131,7 @@ impl DynLib {
     where
         P: AsRef<std::ffi::OsStr>,
     {
-        unsafe { libloading::Library::new(filename) }.map(|inner| Self { inner })
+        unsafe { libloading::Library::new(filename.as_ref()) }.map(|inner| Self { inner })
     }
 
     unsafe fn get<T>(
@@ -142,9 +142,9 @@ impl DynLib {
             libloading::Error::GetProcAddress { .. } | libloading::Error::GetProcAddressUnknown => {
                 crate::DeviceError::Unexpected
             }
-            libloading::Error::IncompatibleSize
-            | libloading::Error::CreateCString { .. }
-            | libloading::Error::CreateCStringWithTrailing { .. } => crate::hal_internal_error(e),
+            libloading::Error::IncompatibleSize | libloading::Error::InteriorZeroElements => {
+                crate::hal_internal_error(e)
+            }
             _ => crate::DeviceError::Unexpected, // could be unreachable!() but we prefer to be more robust
         })
     }

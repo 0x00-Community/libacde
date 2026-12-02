@@ -134,7 +134,6 @@ impl FontInfo {
 struct DWriteSystemFonts {
     collection: IDWriteFontCollection,
     fallback: Option<IDWriteFontFallback>,
-    map_buf: Vec<u16>,
 }
 
 impl DWriteSystemFonts {
@@ -153,7 +152,6 @@ impl DWriteSystemFonts {
             Ok(Self {
                 collection,
                 fallback,
-                map_buf: vec![],
             })
         }
     }
@@ -197,15 +195,11 @@ impl DWriteSystemFonts {
     }
 
     fn family_name_for_text(&mut self, text: &str, locale: Option<&str>) -> Option<String> {
-        self.map_buf.clear();
-        self.map_buf.extend(text.encode_utf16());
-        let text_len = self.map_buf.len();
-        if let Some(locale) = locale {
-            self.map_buf.extend(locale.encode_utf16());
-        }
-        self.map_buf.push(0);
-        let (text, locale) = self.map_buf.split_at(text_len);
-        let source: IDWriteTextAnalysisSource = TextSource { text, locale }.into();
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        let text_len = units.len();
+        units.extend(locale.unwrap_or_default().encode_utf16());
+        units.push(0);
+        let source: IDWriteTextAnalysisSource = TextSource { units, text_len }.into();
         unsafe {
             let mut cur_offset = 0;
             while cur_offset < text_len {
@@ -329,12 +323,12 @@ impl DWriteFont {
 }
 
 #[implement(IDWriteTextAnalysisSource)]
-struct TextSource<'a> {
-    text: &'a [u16],
-    locale: &'a [u16],
+struct TextSource {
+    units: Vec<u16>,
+    text_len: usize,
 }
 
-impl IDWriteTextAnalysisSource_Impl for TextSource_Impl<'_> {
+impl IDWriteTextAnalysisSource_Impl for TextSource_Impl {
     fn GetLocaleName(
         &self,
         textposition: u32,
@@ -342,8 +336,8 @@ impl IDWriteTextAnalysisSource_Impl for TextSource_Impl<'_> {
         localename: *mut *mut u16,
     ) -> windows::core::Result<()> {
         unsafe {
-            *textlength = (self.text.len() as u32).saturating_sub(textposition);
-            *localename = core::mem::transmute::<*const u16, *mut u16>(self.locale.as_ptr());
+            *textlength = (self.text_len as u32).saturating_sub(textposition);
+            *localename = core::mem::transmute::<*const u16, *mut u16>(self.units[self.text_len..].as_ptr());
         }
         Ok(())
     }
@@ -356,7 +350,7 @@ impl IDWriteTextAnalysisSource_Impl for TextSource_Impl<'_> {
     ) -> windows::core::Result<()> {
         numbersubstitution.write(None)?;
         unsafe {
-            *textlength = (self.text.len() as u32).saturating_sub(textposition);
+            *textlength = (self.text_len as u32).saturating_sub(textposition);
         }
         Ok(())
     }
@@ -372,7 +366,7 @@ impl IDWriteTextAnalysisSource_Impl for TextSource_Impl<'_> {
         textlength: *mut u32,
     ) -> windows::core::Result<()> {
         unsafe {
-            let text = self.text.get(textposition as usize..).unwrap_or_default();
+            let text = self.units[..self.text_len].get(textposition as usize..).unwrap_or_default();
             *textlength = text.len() as _;
             *textstring = core::mem::transmute::<*const u16, *mut u16>(text.as_ptr());
         }
@@ -386,7 +380,7 @@ impl IDWriteTextAnalysisSource_Impl for TextSource_Impl<'_> {
         textlength: *mut u32,
     ) -> windows::core::Result<()> {
         unsafe {
-            let text = self.text.get(..textposition as usize).unwrap_or_default();
+            let text = self.units[..self.text_len].get(..textposition as usize).unwrap_or_default();
             *textlength = text.len() as _;
             *textstring = core::mem::transmute::<*const u16, *mut u16>(text.as_ptr());
         }
