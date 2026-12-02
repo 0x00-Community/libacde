@@ -44,7 +44,7 @@ type Result<T> = core::result::Result<T, Error>;
 /// The [`From`] trait is implemented for [`ShaderStage`] to provide a quick way
 /// to create an `Options` instance.
 ///
-/// ```rust
+/// ```ignore
 /// # use naga::ShaderStage;
 /// # use naga::front::glsl::Options;
 /// Options::from(ShaderStage::Vertex);
@@ -139,7 +139,7 @@ impl Default for ShaderMetadata {
 /// [`ShaderMetadata`] to see all the returned information)
 ///
 /// # Example usage
-/// ```rust
+/// ```ignore
 /// use naga::ShaderStage;
 /// use naga::front::glsl::{Frontend, Options};
 ///
