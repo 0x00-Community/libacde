@@ -193,7 +193,15 @@ fn compile_graph<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::
     }
     let source = match url.starts_with("blob:") || url.starts_with("data:") {
         true => inline_source(scope, url)?,
-        false => thrown(scope, loader().and_then(|loader| loader.load(url)))?,
+        false => match loader().and_then(|loader| loader.load(url)) {
+            Ok(source) => source,
+            // no local file: a page's own origin may have it from its app's backend, which the page's JS asks
+            Err(error) if url.starts_with("http:") || url.starts_with("https:") => match served_source(scope, url)? {
+                Some(source) => source,
+                None => return thrown(scope, Err(error)),
+            },
+            Err(error) => return thrown(scope, Err(error)),
+        },
     };
     let module = compile(scope, url, &source)?;
     imports(scope, module, url)?;
@@ -244,6 +252,17 @@ fn inline_source(scope: &mut v8::PinScope, url: &str) -> Option<String> {
         return thrown(scope, Err(format!("libacde: module {url}: no such blob: or data: URL")));
     }
     Some(source.to_rust_string_lossy(scope))
+}
+
+/// The source the realm's module source function gives for `url`: `Some(None)` when it has none (or there is no such
+/// function), `None` when it threw (the exception stays pending).
+fn served_source(scope: &mut v8::PinScope, url: &str) -> Option<Option<String>> {
+    let Some(function) = MAP.with(|m| m.borrow().inline_source.clone()) else { return Some(None) };
+    let function = v8::Local::new(scope, function);
+    let receiver = v8::undefined(scope).into();
+    let arg = v8::String::new(scope, url)?.into();
+    let source = function.call(scope, receiver, &[arg])?;
+    Some((!source.is_null_or_undefined()).then(|| source.to_rust_string_lossy(scope)))
 }
 
 fn thrown<T>(scope: &mut v8::PinScope, result: Result<T, String>) -> Option<T> {

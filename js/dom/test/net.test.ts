@@ -619,6 +619,37 @@ test('moduleSource: the text of blob: and data: modules, for JavaScript MIME typ
   assert.equal(moduleSource('blob:http://acde.local/none'), null)
 })
 
+test('moduleSource: a module of the page\'s origin with no local file comes from the app\'s backend, synchronously', async () => {
+  using web = await page()
+  web.host.assets.set('/app/local.js', 'export const local = 1')
+  web.run(`(() => {
+    const enc = new TextEncoder()
+    const answers = {
+      '/served/mod.js': [200, 'text/javascript; charset=utf-8', 'export default 3'],
+      '/served/data.json': [200, 'application/json', '{}'],
+      '/served/gone.js': [404, 'text/plain', 'nope'],
+    }
+    globalThis.asked = []
+    __acdeDom.installBackendTransport({
+      port: 3000,
+      request() { throw new Error('asynchronous request not expected') },
+      requestSync(to, method, path) {
+        asked.push(method + ' ' + path)
+        const [status, type, body] = answers[path] ?? [404, 'text/plain', '']
+        return [{ type: 'head', status, statusText: 'X', headers: [['content-type', type]] }, { type: 'chunk', data: enc.encode(body) }, { type: 'end' }]
+      },
+      abort() {}, websocket() { return 0 }, send() {}, close() {},
+    })
+  })()`)
+  const moduleSource = web.host.moduleSource!
+  assert.equal(moduleSource('http://acde.local/served/mod.js'), 'export default 3')
+  assert.equal(moduleSource('http://acde.local/app/local.js'), 'export const local = 1', 'a local file needs no backend')
+  assert.throws(() => moduleSource('http://acde.local/served/data.json'), /expected a JavaScript module script/)
+  assert.throws(() => moduleSource('http://acde.local/served/gone.js'), /HTTP 404/)
+  assert.equal(moduleSource('https://example.com/x.js'), null, 'another host is not the app\'s backend')
+  assert.deepEqual(web.json('asked'), ['GET /served/mod.js', 'GET /served/data.json', 'GET /served/gone.js'])
+})
+
 test('transform streams: a transform or flush that throws errors the readable side too', async () => {
   using web = await page('<!doctype html><html><body></body></html>')
   web.run(`globalThis.out = []

@@ -94,14 +94,34 @@ const JAVASCRIPT_TYPES = new Set([
   'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript',
 ])
 
+/** The source of a module the runtime has no local file for: a blob: or data: URL, or a module of the page's origin its
+ * app's backend serves (fetched before this returns, as a synchronous request to the app's own backend). Null when
+ * nothing has it, so the runtime reports its own error. */
 export function moduleSource(url: string): string | null {
-  const found = inline(url)
+  const found = url.startsWith('blob:') || url.startsWith('data:') ? inline(url) : servedModule(url)
   if (!found) return null
   const essence = found.type.split(';')[0]!.trim().toLowerCase()
   if (!JAVASCRIPT_TYPES.has(essence)) {
     throw new TypeError(`Failed to load module script: expected a JavaScript module script, but ${url} has the MIME type "${found.type}"`)
   }
   return host.decode(found.bytes, 'utf-8', false, false)
+}
+
+function servedModule(url: string): Loaded | null {
+  if (!transport?.requestSync) return null
+  const routed = route(url, 'GET')
+  if (!routed) return null
+  if ('asset' in routed) return routed.asset
+  if (isRemote(routed.target)) return null
+  let answer: ReturnType<typeof exchangeSync>
+  try {
+    answer = exchangeSync(routed.target, { url, method: 'GET', headers: [], body: null, redirect: 'follow', credentials: 'same-origin', mode: 'cors' }, 'fetch')
+  } catch (error) {
+    throw new TypeError(`Failed to load module script: ${url}: ${String((error as Error)?.message ?? error)}`)
+  }
+  const { head, body } = answer
+  if (head.status < 200 || head.status > 299) throw new TypeError(`Failed to load module script: ${url}: HTTP ${head.status}`)
+  return { bytes: body, type: headerOf(head.headers, 'content-type') ?? '' }
 }
 
 function objectBlob(url: string): Blob | null {
