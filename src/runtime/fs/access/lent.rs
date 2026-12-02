@@ -25,6 +25,7 @@ struct Held {
     place: Option<Place>,
     asks: bool,
     granted: AtomicBool,
+    staged: Mutex<Option<File>>,
 }
 
 #[derive(Debug)]
@@ -41,7 +42,7 @@ pub(crate) struct Draft {
 
 impl LentFile {
     fn held(name: String, label: String, writable: bool, file: File, place: Option<Place>, asks: bool) -> Self {
-        let held = Held { file: Mutex::new(Arc::new(file)), place, asks, granted: AtomicBool::new(false) };
+        let held = Held { file: Mutex::new(Arc::new(file)), place, asks, granted: AtomicBool::new(false), staged: Mutex::new(None) };
         Self { name, label, writable, held: Arc::new(held) }
     }
 
@@ -105,6 +106,19 @@ impl LentFile {
         self.may_write()
     }
 
+    pub fn stage(&self, draft: File) {
+        *self.held.staged.locked() = Some(draft);
+    }
+
+    pub fn reopened(&self, file: File) {
+        *self.held.staged.locked() = None;
+        *self.held.file.locked() = Arc::new(file);
+    }
+
+    fn staged(&self) -> Option<File> {
+        self.held.staged.locked().take()
+    }
+
     pub fn folder(&self) -> Option<String> {
         self.held.place.as_ref().map(|place| place.folder.clone())
     }
@@ -133,6 +147,11 @@ impl LentFile {
 
     pub(crate) fn write(&self, data: &[u8]) -> Outcome<()> {
         self.writable()?;
+        if let Some(staged) = self.staged() {
+            write_all_at(&staged, data, 0)?;
+            staged.set_len(data.len() as u64)?;
+            return Ok(staged.sync_all()?);
+        }
         match self.draft()? {
             Some(mut draft) => match draft.file.write_all(data) {
                 Ok(()) => self.commit(draft),
@@ -229,7 +248,10 @@ impl LentFile {
     }
 
     pub(crate) fn pour(&self, scratch: &mut File) -> io::Result<()> {
-        let file = self.file();
+        let (file, staged) = match self.staged() {
+            Some(staged) => (Arc::new(staged), true),
+            None => (self.file(), false),
+        };
         scratch.seek(SeekFrom::Start(0))?;
         let mut buffer = vec![0; BUFFER];
         let mut offset = 0;
@@ -244,7 +266,7 @@ impl LentFile {
             offset += read as u64;
         }
         file.set_len(offset)?;
-        file.sync_data()
+        if staged { file.sync_all() } else { file.sync_data() }
     }
 
     pub(crate) fn copy_into(&self, scratch: &mut File) -> io::Result<u64> {
@@ -487,6 +509,32 @@ mod tests {
         assert_eq!((std::fs::read(&path).unwrap(), inode(&path)), (b"in place".to_vec(), before));
         assert!(lent.folder().is_none() && !lent.asks());
         _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_staged_draft_takes_the_next_write_and_a_reopened_file_takes_its_place() {
+        let (dir, path) = scratch("staged", b"original");
+        let fd: std::os::fd::OwnedFd = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap().into();
+        let lent = LentFile::from_fd("file".into(), "doc.psd".into(), true, fd);
+        let clone = lent.clone();
+        let draft = dir.join("draft");
+        lent.stage(std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&draft).unwrap());
+        clone.write(b"staged").unwrap();
+        assert_eq!((std::fs::read(&path).unwrap(), std::fs::read(&draft).unwrap()), (b"original".to_vec(), b"staged".to_vec()));
+        std::fs::rename(&draft, &path).unwrap();
+        lent.reopened(std::fs::File::open(&path).unwrap());
+        assert_eq!(clone.read().unwrap().data, b"staged");
+        lent.stage(std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&draft).unwrap());
+        let mut scratch_file = tempfile_in(&dir, b"poured");
+        clone.pour(&mut scratch_file).unwrap();
+        assert_eq!((std::fs::read(&path).unwrap(), std::fs::read(&draft).unwrap()), (b"staged".to_vec(), b"poured".to_vec()));
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn tempfile_in(dir: &std::path::Path, contents: &[u8]) -> File {
+        let path = dir.join("scratch");
+        std::fs::write(&path, contents).unwrap();
+        std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap()
     }
 
     #[test]

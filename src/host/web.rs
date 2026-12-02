@@ -308,9 +308,23 @@ fn adopt(owner: &str, lent: Lent, fds: &mut [Option<std::os::fd::OwnedFd>]) -> O
     let (what, adopted) = match lent.kind.as_str() {
         "directory" => ("folder", lend(owner, LentRoot::from_fd(lent.name, lent.label, lent.writable, fd)).map(Adopted::Folder)),
         "file" => ("file", lend_file(owner, LentFile::from_fd(lent.name, lent.label, lent.writable, fd)).map(Adopted::File)),
+        "draft" | "reopened" => ("file", restage(owner, &lent.name, lent.kind == "draft", std::fs::File::from(fd)).map(Adopted::File)),
         _ => return None,
     };
     adopted.inspect_err(|error| log::warn!("{owner}: a lent {what} is refused: {}", error.message)).ok()
+}
+
+#[cfg(unix)]
+fn restage(owner: &str, name: &str, draft: bool, file: std::fs::File) -> Result<String, crate::runtime::FsError> {
+    let Some(lent) = lent_file(owner, name) else {
+        return Err(crate::runtime::FsError { status: 404, code: "ENOENT", message: format!("no file {name} is lent to {owner}") });
+    };
+    if draft {
+        lent.stage(file)
+    } else {
+        lent.reopened(file)
+    }
+    Ok(name.to_owned())
 }
 
 #[cfg(unix)]

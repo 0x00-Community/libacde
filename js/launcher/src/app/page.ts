@@ -1,5 +1,5 @@
 import type { FileFilter, LentFile } from '../../../page/src/sys/natives'
-import type { LentEntry } from './lending'
+import type { LentEntry, Staged } from './lending'
 import { HostStrings } from '../../../page/src/language'
 
 export interface PageCallsHost {
@@ -9,6 +9,8 @@ export interface PageCallsHost {
   openFiles(title: string, multiple: boolean, filters: readonly FileFilter[], startIn: string): Promise<readonly LentFile[] | null>
   saveFile(title: string, name: string, filters: readonly FileFilter[], startIn: string): Promise<LentFile | null>
   permit(title: string, message: string, name: string, buttons: readonly string[]): Promise<boolean>
+  stage?(name: string): Promise<Staged>
+  replace?(name: string, keep: boolean): Promise<Staged>
   folder(title: string, writable: boolean): Promise<{ readonly name: string; readonly label: string } | null>
   choose(kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string): Promise<{ readonly paths: readonly string[] } | null>
   unlend(name: string): Promise<void>
@@ -17,7 +19,7 @@ export interface PageCallsHost {
 }
 
 export class PageCalls {
-  static readonly METHODS: ReadonlySet<string> = new Set(['open', 'save', 'permit', 'folder', 'choose', 'unlend', 'dropped', 'notify'])
+  static readonly METHODS: ReadonlySet<string> = new Set(['open', 'save', 'permit', 'stage', 'replace', 'folder', 'choose', 'unlend', 'dropped', 'notify'])
   readonly #host: PageCallsHost
 
   constructor(host: PageCallsHost) {
@@ -29,6 +31,8 @@ export class PageCalls {
     if (method === 'notify') return this.#notify(options)
     if (method === 'unlend') return this.#host.unlend(PageCalls.#text(args[0], 200))
     if (method === 'dropped') return this.#host.dropped(PageCalls.#text(options['uris'], 256 * 1024))
+    if (method === 'stage') return this.#host.stage?.(PageCalls.#text(options['name'], 200)) ?? { done: false }
+    if (method === 'replace') return this.#host.replace?.(PageCalls.#text(options['name'], 200), options['keep'] === true) ?? { done: false }
     if (method === 'folder') return this.#host.folder(PageCalls.#text(options['title'], 300), options['writable'] === true)
     const strings = HostStrings.of(this.#host.language())
     if (method === 'permit') {

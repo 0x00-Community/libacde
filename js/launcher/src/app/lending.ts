@@ -6,6 +6,7 @@ export type LentEntry = Pick<Lent, 'name' | 'label' | 'kind' | 'writable'>
 export type Adopted = { readonly folders: readonly string[]; readonly files: readonly string[] }
 type Request = Record<string, unknown>
 type Answer = { readonly fds?: unknown }
+export type Staged = { readonly done: boolean; readonly code?: string; readonly message?: string }
 
 export interface LendingHost {
   readonly manager: ManagerLink | null
@@ -81,7 +82,7 @@ export class Lending {
     const manager = this.#manager
     if (!app) return null
     if (!manager) return (await sys().pickFiles?.(app, title, multiple, filters, startIn))?.files ?? null
-    const picked = (await manager.call('fs', 'pick', [{ kind: 'open', title, multiple, filters }])) as ({ files?: unknown } & Answer) | null
+    const picked = (await manager.call('fs', 'pick', [Lending.#start({ kind: 'open', title, multiple, filters }, startIn)])) as ({ files?: unknown } & Answer) | null
     const files = this.#files(picked?.files, picked?.fds)
     return files.length ? files : null
   }
@@ -91,14 +92,55 @@ export class Lending {
     const manager = this.#manager
     if (!app) return null
     if (!manager) return (await sys().pickSave?.(app, title, name, filters, startIn)) ?? null
-    const lent = (await manager.call('fs', 'pick', [{ kind: 'save', title, name, filters }])) as (Lent & Answer) | null
+    const lent = (await manager.call('fs', 'pick', [Lending.#start({ kind: 'save', title, name, filters }, startIn)])) as (Lent & Answer) | null
     return lent ? (this.#files([lent], lent.fds)[0] ?? null) : null
   }
 
   async permit(title: string, message: string, name: string, buttons: readonly string[] = []): Promise<boolean> {
     const app = this.#host.app()
-    if (!app || !name || this.#manager) return false
-    return (await sys().permitWrite?.(app, name, title, message, buttons)) === true
+    const manager = this.#manager
+    if (!app || !name) return false
+    if (!manager) return (await sys().permitWrite?.(app, name, title, message, buttons)) === true
+    const given = (await manager.call('fs', 'permit', [{ name }])) as (Lent & Answer & { readonly granted?: unknown }) | null
+    if (given?.granted !== true || given.name !== name) return false
+    return this.adopt([given], given.fds).files.includes(name)
+  }
+
+  async stage(name: string): Promise<Staged> {
+    const manager = this.#manager
+    if (!this.#host.app() || !name || !manager) return { done: false }
+    try {
+      const given = (await manager.call('fs', 'draft', [{ name }])) as (Lent & Answer) | null
+      return { done: !!given && this.#again(given, name, 'draft') }
+    } catch (error) {
+      return Lending.#failed(error)
+    }
+  }
+
+  async replace(name: string, keep: boolean): Promise<Staged> {
+    const manager = this.#manager
+    if (!this.#host.app() || !name || !manager) return { done: false }
+    try {
+      const given = (await manager.call('fs', 'replace', [{ name, discard: !keep }])) as (Lent & Answer) | null
+      return { done: !!given && this.#again(given, name, 'reopened') }
+    } catch (error) {
+      return Lending.#failed(error)
+    }
+  }
+
+  #again(given: Lent & Answer, name: string, kind: 'draft' | 'reopened'): boolean {
+    const entry = { ...given, name, kind } as unknown as Lent
+    return this.adopt([entry], given.fds).files.includes(name)
+  }
+
+  static #failed(error: unknown): Staged {
+    const status = (error as { status?: unknown })?.status
+    const code = status === 404 ? 'ENOENT' : status === 409 ? 'ECONFLICT' : status === 403 ? 'EACCES' : 'EIO'
+    return { done: false, code, message: String((error as Error)?.message ?? error) }
+  }
+
+  static #start(ask: Request, startIn: string): Request {
+    return startIn.startsWith('lent-file:') || startIn.startsWith('lent:') ? { ...ask, startIn } : ask
   }
 
   async dropped(uris: string): Promise<readonly LentEntry[] | null> {
