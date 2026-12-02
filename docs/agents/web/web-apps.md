@@ -30,6 +30,22 @@
   之后以 `from` 开头的地址都从 `ORIGIN + to + 余下部分` 取: 模块 (`modules.rs` `mapped` 解析完再换, `import` 的入口也换; 表在线程里, 页面和它的隔离世界共用) 和
   `core/net` `route` (fetch、XHR、样式表、图片、字体都经它). 同一个 `from` 再设就换掉旧的; 最长前缀优先. 表按线程: 页面开 Worker 时把当时的别名随 `WorkerEnv.aliases` 交给它 (`urlAliases`), Worker 线程里照设一遍; 脚本地址本身是别名地址的也先换掉.
   Electron 预加载按主进程注册了 `protocol.handle` 的 scheme 设 `<scheme>://` → `/__acde_electron/protocol/<scheme>/~`.
+- **代码缓存** (src/host `code_cache.rs` 存取, 和引擎无关; `modules.rs` 的 `lookup` / `settled` / `produce_owed` 是 V8 这边), 同 Chromium 给 V8 的
+  `CachedData`: 页面从地址取来的模块 (本地文件或后端供的) 和 classic `<script src>` (`host.runScriptBytes`, 没有它的引擎照旧 `runScript` 文字),
+  源码至少 1 KiB 的, 第一次编译后把 V8 的代码缓存写到盘上, 下次同样的源码直接反序列化, 不再解析. 内联脚本、内联模块、`blob:` / `data:`、Worker 不缓存.
+  - 放哪: 每个应用一个目录 `<根>/<存储分区>` (分区同网页存储的 `app-<id>`; 只给有存储目录的分区, 内存分区如登录页不落盘), 根是 `$ACDE_CODE_CACHE_DIR`
+    (绝对路径), 否则 `$XDG_CACHE_HOME/acde/code`, 再否则 `~/.cache/acde/code`; `ACDE_CODE_CACHE=off` 整个关掉. 每个目录上限 128 MiB, 每写一条后
+    按修改时间删最旧的 (命中时改修改时间, 所以是 LRU), 比上限还大的不写.
+  - 键: 文件名是 (种类 module / classic、引擎标记、URL) 的 SHA-256 前 16 字节, 同一地址的新源码覆盖旧的; 引擎标记是 V8 版本加
+    `CachedDataVersionTag` (V8 版本和全部标志的哈希: dev 模式的 `--inspector-live-edit` 和正式运行各一份, 不互相覆盖).
+    文件头记种类、引擎标记、URL、源码的 SHA-256、载荷长度和 CRC32, 头补齐到 8 字节 (载荷对齐, V8 不再拷).
+  - 校验在 V8 之前: V8 自己只比版本、标志和源码长度 (同长度的改动它照收), 正式版也不校验载荷, 所以源码的哈希、长度和 CRC32 由我们先对上;
+    对不上的 (改过的源码) 算没命中, 写坏、写一半的文件删掉 (`warn`). V8 仍拒绝的 (`rejected`) 删掉重做. 都只是没命中, 页面照常从源码编译.
+  - 写: 没命中的脚本跑完之后, 在下一个任务里 `CreateCodeCache` (这时顶层跑过时编译的函数也在里面, 下次少编译), 交给 `acde-code-cache` 线程写临时文件
+    再改名 (两个窗口同时写同一条也不会读到半个文件); 进程退出时 (`host::exit`) 等它写完. 热重载换源码 (`liveEdit`) 之前先把欠着的缓存做掉, 缓存里只有
+    和键里源码一致的代码.
+  - 看命中: `RUST_LOG=perf=debug,code_cache=debug`, `perf::script` 每次编译一行 `cache=hit|miss|rejected|off`、读缓存和编译的毫秒数, 写的一行 `cached`.
+  - 测试: `cargo test --lib host::code_cache host::modules` (第二次载入命中、改源码、写坏、半个文件、V8 拒绝、classic、内联不缓存、上限).
   内联脚本照浏览器以页面地址为名、位置按 HTML 算: 解析器记下每个 `<script>` 开始标签结束的那一行 (`render/parse.rs` 的 `set_current_line`,
   dom 原生方法 `scriptLine`; 不是解析器建的是 0), `dom/page.ts` 的 `inlineSource` 在源码前补这么多换行、首行再补到列 (内容跨行时用这行末尾的
   那段算, 单行时找 `>内容</`), 末尾加 `//# sourceURL=<页面地址>` (作者自己写了就不加). 引擎不另给行列偏移的接口, 所以这样补位.

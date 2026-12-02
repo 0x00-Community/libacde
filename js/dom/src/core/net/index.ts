@@ -825,13 +825,17 @@ async function fetchBackend(request: Request, target: Target, signal: SignalLike
   })
 }
 
-export async function scriptSource(url: string): Promise<string> {
+export async function scriptBytes(url: string): Promise<Uint8Array> {
   const routed = route(url, 'GET')
   if (!routed) throw new Error(`<script src=${url}>: ${unreachable(url)}`)
-  if ('asset' in routed) return new TextDecoder().decode(routed.asset.bytes)
+  if ('asset' in routed) return routed.asset.bytes
   const response = await fetchBackend(new Request(url), routed.target, null, 'script')
   if (!response.ok) throw new Error(`<script src=${url}>: HTTP ${response.status}`)
-  return response.text()
+  return new Uint8Array(await response.arrayBuffer())
+}
+
+export async function scriptSource(url: string): Promise<string> {
+  return new TextDecoder().decode(await scriptBytes(url))
 }
 
 function fetchObject(request: Request, blob: Blob, signal: SignalLike | null): Promise<Response> {

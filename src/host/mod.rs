@@ -1,5 +1,4 @@
 mod audio;
-pub(crate) mod codecs;
 mod backend;
 #[cfg(windows)]
 mod backends;
@@ -9,6 +8,8 @@ mod bundle;
 mod capabilities;
 mod capture;
 mod child;
+mod code_cache;
+pub(crate) mod codecs;
 mod compression;
 mod crypto;
 mod device;
@@ -90,6 +91,7 @@ pub fn exit(code: i32) -> ! {
     child::stop_all();
     crate::terminal::close_all();
     crate::storage::flush_all();
+    code_cache::flush();
     crate::log::flush();
     leave(code)
 }

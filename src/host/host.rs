@@ -29,6 +29,7 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
         "setModuleBytes" => set_module_bytes,
         "runModule" => run_module,
         "runScript" => run_script,
+        "runScriptBytes" => run_script_bytes,
         "readAsset" => read_asset,
         "readSourceMap" => read_source_map,
         "liveEdit" => live_edit,
@@ -196,6 +197,20 @@ fn run_script(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut
     let url = bind::arg_string(scope, &args, 1);
     if let Some(value) = bind::run_script(scope, &source, &url) {
         rv.set(value);
+    }
+}
+
+fn run_script_bytes(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    let url = bind::arg_string(scope, &args, 1);
+    let compiled = bind::with_bytes(args.get(0), |source| crate::host::modules::compile_classic(scope, source, &url));
+    match compiled {
+        Some(Some(script)) => {
+            if let Some(value) = script.run(scope) {
+                rv.set(value);
+            }
+        }
+        Some(None) => {}
+        None => bind::throw_type_error(scope, "runScriptBytes(source, url): source is a Uint8Array"),
     }
 }
 
@@ -523,6 +538,7 @@ fn inspected(_: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8:
 fn live_edit(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
     let url = bind::arg_string(scope, &args, 0);
     let source = bind::arg_string(scope, &args, 1);
+    crate::host::modules::produce_owed(scope);
     if let Err(e) = crate::host::inspector::live_edit(&url, &source) {
         rv.set(bind::string(scope, &e).into());
     }

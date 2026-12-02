@@ -329,6 +329,8 @@ impl Grants {
         crate::host::webnative::adopt(self.app, crate::host::rt::current().platform());
         crate::host::backend::install_config(scope, natives, self.backend);
         if let Some(place) = self.storage {
+            let cache = place.dir.as_ref().and_then(|_| crate::host::code_cache::Store::for_partition(&place.key));
+            crate::host::code_cache::use_store(cache);
             crate::host::storage::install(scope, natives, place);
         }
         if let Some(fs) = self.fs {
