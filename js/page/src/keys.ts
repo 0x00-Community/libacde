@@ -99,6 +99,11 @@ export class ShellInput {
     return repeat
   }
 
+  release(): void {
+    for (const name of Object.keys(this.#mods) as (keyof Modifiers)[]) this.#mods[name] = false
+    this.#held.clear()
+  }
+
   normalize(raw: RawShellEvent): ShellEvent | null {
     switch (raw.type) {
       case 'frame': return { type: 'frame', time: raw.time ?? performance.now() }

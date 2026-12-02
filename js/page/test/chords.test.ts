@@ -80,3 +80,20 @@ test('a keydown while the key is still held is a repeat, until its keyup', () =>
   assert.equal(repeat('keyup'), false)
   assert.equal(repeat('keydown'), false, 'pressed again after it was let go')
 })
+
+test('keys held when the window loses the keyboard are released: no modifier sticks to later keys', () => {
+  const input = new ShellInput(() => 7, 1)
+  const key = (type: 'keydown' | 'keyup', code: number, text?: string) => {
+    const event = input.normalize({ type, code, ...(text !== undefined && { key: text }) })
+    return event && (event.type === 'keydown' || event.type === 'keyup') ? event : null
+  }
+  assert.equal(key('keydown', keyCode('meta')!)?.modifiers?.meta, true)
+  input.release()
+  const f = key('keydown', keyCode('f')!, 'f')
+  assert.deepEqual(f?.modifiers, { shift: false, ctrl: false, alt: false, meta: false })
+  assert.equal(f?.repeat, false)
+  key('keyup', keyCode('f')!)
+  assert.equal(key('keydown', keyCode('a')!, 'a')?.repeat, false)
+  input.release()
+  assert.equal(key('keydown', keyCode('a')!, 'a')?.repeat, false)
+})

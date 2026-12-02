@@ -115,6 +115,7 @@ export class Host {
   }
 
   setActive(active: boolean): void {
+    if (!active) this.#shellInput.release()
     this.#text.surfaceActive = active
     this.#page.setActive(active)
     this.onActivation(active)
