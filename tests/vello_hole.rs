@@ -52,6 +52,12 @@ impl Bench {
         let view = target.create_view(&Default::default());
         self.vello.render([(scene.clone(), Affine::IDENTITY)], &mut self.overrides, &view, (W, H), Color::TRANSPARENT, None).expect("vello renders");
         self.read(&target)
+            .into_iter()
+            .map(|[r, g, b, a]| {
+                let premultiply = |c| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
+                [premultiply(r), premultiply(g), premultiply(b), a]
+            })
+            .collect()
     }
 
     fn by_hole(&mut self, hole: &Hole) -> Vec<[u8; 4]> {
