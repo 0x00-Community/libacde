@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { BackendPlace } from '../src/backend/backend.ts'
+import { AppBackend, BackendPlace, SharedBackend } from '../src/backend/backend.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
 import { endGroup } from '../../page/src/sys/process.ts'
 
@@ -51,4 +51,33 @@ test('ending a backend group: SIGTERM, then SIGKILL for whatever in it outlives 
   const polite = group(false)
   await endGroup(42, 100)
   assert.deepEqual(polite.signals, ['SIGTERM'])
+})
+
+describe('the lifetime of an app backend', () => {
+  const found = (id: string, lifetime?: 'window' | 'app') =>
+    ({ dir: '/pkg', resources: [], app: { id, backend: { entry: `/app/${id}/backend/server.js`, port: 3000, ...(lifetime && { lifetime }) } } }) as never
+
+  test('window (the default): each window has its own backend, started again when the page reloads', () => {
+    const one = AppBackend.of(found('notes'))
+    const two = AppBackend.of(found('notes', 'window'))
+    assert.equal(one.keepsOnReload, false)
+    assert.notEqual(one, two)
+    assert.equal(SharedBackend.users('notes'), 0)
+  })
+
+  test('app: the windows of an app share one backend, kept over reloads, stopped with the last window', async () => {
+    bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, getuid: () => 1000, remove: () => undefined, env: () => ({ XDG_RUNTIME_DIR: '/nonexistent-acde-test' }), stderr: () => undefined } } as never)
+    const first = AppBackend.of(found('editor', 'app'))
+    const second = AppBackend.of(found('editor', 'app'))
+    assert.equal(first.keepsOnReload, true)
+    assert.equal(SharedBackend.users('editor'), 2)
+    await first.close()
+    await first.close()
+    assert.equal(SharedBackend.users('editor'), 1)
+    await second.close()
+    assert.equal(SharedBackend.users('editor'), 0)
+    const again = AppBackend.of(found('editor', 'app'))
+    assert.equal(SharedBackend.users('editor'), 1)
+    await again.close()
+  })
 })

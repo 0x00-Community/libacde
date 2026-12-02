@@ -10,6 +10,12 @@
   同一个应用不再互相删 socket; 应用的后端停了删它的目录, 启动器退出时删整个 pid 目录, 第一次起后端时扫掉进程已不在的 pid 目录;
   `<端口>.sock` 的路径超过 `sun_path` (macOS 104 字节, Linux 108) 时不起, 打一行 warn. Linux 上没有 `XDG_RUNTIME_DIR` 时用
   `/run/user/<uid>`; `sys.pid` 给出运行时的 pid; 只扫纯数字的目录, 同一处的 `acde/` (旧布局、`exec`) 不动), 指定端口的 UDP bind 拒绝; 原生扩展开的端口管不到.
+- **后端的寿命** (清单 `backend.lifetime`, `manifest/index.ts` `Manifest.#backend`; 启动器 `js/launcher/src/backend/backend.ts` 的 `AppBackend.of`):
+  - `'window'` (缺省, 上面说的): 每个窗口 (应用实例, 一个启动器) 起自己的后端, 页面 `location.reload()` 和导航 (`location` 赋值) 都先停后端再起.
+  - `'app'`: 同一个进程里这个应用的所有窗口共用一个后端 (`SharedBackend`, 按应用编号计数): 第一个窗口起它, 页面重载和导航不动它, 最后一个窗口关掉才停;
+    `acdev dev` 的 `devreload` 照旧按后端产物变没变决定重起, 几个窗口同时要重起只起一次. 用途: 一个后端管几个窗口的程序 (Electron 应用的主进程, 见 acdev 的 Electron 框架).
+    只在启动器同处一个进程时共用: 宿主上的本地会话 (`acdev dev`、Dopame.app) 是; acdes 会话里每个实例一个进程, 仍各起各的.
+  - 启动器结束时只删自己应用的 socket 目录; 运行时 pid 目录空了才删 (同一进程里几个应用的启动器不再互相删 socket).
 - **后端的调试器** (只在开发模式, `BackendPlace.inspector` / `inspected`): 环境里有 `ACDE_DEV` 和 `ACDE_INSPECT_BACKEND=<0–65535>` (acdev dev 的
   `--inspect-backend[=PORT]` 设, 见 acdev `docs/agents/acde-dev.md`「后端的调试器」) 时, 后端的命令行在 bun / node 后面加 `--inspect=127.0.0.1:<端口>`
   (0 是系统挑的空闲端口; bun 和 node 认同一个写法, Bun 是 WebKit inspector 协议, Node 是 Chrome DevTools 协议), `started (…)` 那行注明调试端口;

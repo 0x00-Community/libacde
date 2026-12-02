@@ -80,9 +80,12 @@ export interface AppWindow {
   readonly preload?: string
 }
 
+export type BackendLifetime = 'window' | 'app'
+
 export interface AppBackend {
   readonly entry: string
   readonly port?: number
+  readonly lifetime?: BackendLifetime
 }
 
 export interface Capabilities {

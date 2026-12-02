@@ -528,8 +528,8 @@ export class Manifest {
 
   static #backend(raw: unknown): Required<AppBackend> | null | string {
     if (raw === undefined || raw === null) return null
-    if (typeof raw !== 'object' || Array.isArray(raw)) return 'backend must be an object {entry, port?}'
-    const { entry, port = 3000 } = raw as { entry?: unknown; port?: unknown }
+    if (typeof raw !== 'object' || Array.isArray(raw)) return 'backend must be an object {entry, port?, lifetime?}'
+    const { entry, port = 3000, lifetime = 'window' } = raw as { entry?: unknown; port?: unknown; lifetime?: unknown }
     if (
       typeof entry !== 'string' ||
       !entry.startsWith('/') ||
@@ -540,6 +540,7 @@ export class Manifest {
       return 'backend.entry must be a same-origin URL of a .js module under the assets (/app/<id>/backend/server.js)'
     if (typeof port !== 'number' || !Number.isInteger(port) || port < 0 || port > 65535)
       return 'backend.port must be a port number (0 to 65535)'
-    return { entry, port }
+    if (lifetime !== 'window' && lifetime !== 'app') return "backend.lifetime is 'window' (the default) or 'app'"
+    return { entry, port, lifetime }
   }
 }
