@@ -844,3 +844,63 @@ mod live_edit_tests {
         assert_eq!(store.stats().hits.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
 }
+
+#[cfg(test)]
+mod live_edit_behavior {
+    use std::rc::Rc;
+
+    use super::code_cache_tests::{Memory, URL, engine_runs};
+    use super::*;
+
+    const ORIGINAL: &str = r#"
+export let calls = 0;
+export function make(start) {
+    let captured = start;
+    return function handler(step) {
+        calls++;
+        captured += step;
+        return captured + 1;
+    };
+}
+globalThis.savedHandler = make(10);
+globalThis.registeredHandler = globalThis.savedHandler;
+globalThis.editSession = {};
+"#;
+
+    #[test]
+    fn editing_a_module_updates_a_registered_closure_without_resetting_state() {
+        engine_runs(|runtime| {
+            set_loader(Rc::new(Memory(ORIGINAL.to_owned())));
+            runtime.task(|scope| {
+                crate::host::inspector::attach(scope, "closure-live-edit");
+                let promise = import(scope, URL).expect("an import promise");
+                scope.perform_microtask_checkpoint();
+                assert_eq!(promise.state(), v8::PromiseState::Fulfilled);
+                let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).unwrap();
+                let evaluate = |scope: &mut v8::PinScope, js| bind::run_script(scope, js, "assert.js").and_then(|value| value.number_value(scope)).unwrap();
+                assert_eq!(evaluate(scope, "globalThis.savedHandler(2)"), 13.0);
+                let make_key = bind::string(scope, "make");
+                let script = namespace.get(scope, make_key.into()).unwrap();
+                let make = v8::Local::<v8::Function>::try_from(script).unwrap();
+                let script_id = make.script_id();
+
+                let broken = ORIGINAL.replace("captured + 1;", "captured + ;");
+                assert!(crate::host::inspector::live_edit(URL, &broken).unwrap_err().contains("compile error"));
+                assert_eq!(evaluate(scope, "globalThis.savedHandler(2)"), 15.0);
+
+                let update = ORIGINAL.replace("captured + 1;", "captured + 100;");
+                crate::host::inspector::live_edit(URL, &update).expect("an edit inside the existing closure applies");
+                assert_eq!(evaluate(scope, "globalThis.registeredHandler(2)"), 116.0);
+                assert_eq!(evaluate(scope, "Number(globalThis.registeredHandler === globalThis.savedHandler)"), 1.0);
+                assert_eq!(make.script_id(), script_id);
+                let key = bind::string(scope, "calls");
+                assert_eq!(namespace.get(scope, key.into()).unwrap().number_value(scope), Some(3.0));
+
+                let top_level = update.replace("calls = 0;", "calls = 42;");
+                assert!(crate::host::inspector::live_edit(URL, &top_level).is_err());
+                assert_eq!(evaluate(scope, "globalThis.savedHandler(1)"), 117.0);
+            });
+            crate::host::inspector::stop();
+        });
+    }
+}
