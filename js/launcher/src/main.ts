@@ -114,7 +114,9 @@ class Launcher {
     this.#menus = new AppMenus(this.#shell, () => this.#window, menuKeys)
     const report = process.env['ACDE_DEV'] ? (code: string, text: string) => this.#thread?.post({ rpc: 'violation', code, text }) : null
     this.#lent = new LentCallbacks({ send: (frame) => manager?.send?.(frame), report })
-    this.#lending = new Lending({ manager, app: () => this.session.found?.app.id, post: (message) => this.#thread?.post(message) })
+    this.#lending = new Lending({
+      manager, local: seat !== null, app: () => this.session.found?.app.id, post: (message) => this.#thread?.post(message),
+    })
     this.#pages = new PageCalls({
       label: session.label,
       title: () => this.#title,

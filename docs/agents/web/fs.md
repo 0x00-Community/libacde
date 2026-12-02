@@ -243,7 +243,7 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
 - 会话里调管家 `fs.pick({kind: 'open', title, multiple, filters})` → `{files: Lent[]}` + `fds` (只读描述符), `fs.pick({kind: 'save', title, name, filters})`
   → 一个 `Lent` + 可写描述符; 应答交 `sys.adoptLent`. 管家打开要保存的文件用读写加创建、不截断 (`O_RDWR | O_CREAT`, 不带 `O_TRUNC`), 原文件在页面提交写入前不变.
   用户选了一个原本不存在的文件名又放弃保存时, 管家已经建出的空文件留着 (和浏览器一样; libacde 拿着描述符也删不了它). 打开和保存都不记住.
-- 宿主窗口里没有管家, 调 `sys.pickFiles(应用编号, title, multiple, filters)` / `sys.pickSave(应用编号, title, name, filters)` (src/host `picker.rs`):
+- 宿主上 (没有管家的单应用会话, 和本地会话: 启动器与会话同一进程, `Lending` 的 `local`) 调 `sys.pickFiles(应用编号, title, multiple, filters)` / `sys.pickSave(应用编号, title, name, filters)` (src/host `picker.rs`):
   在 `acde-picker` 线程上调宿主的 `Platform::open_files` / `save_file`, 拿到的路径当场打开 (`LentFile::open`: 打开只读; 保存读写加创建、不截断), 路径不经 JS.
 - 两种都回 `{name, label, writable}` (打开是它的数组), 名字由管家给或 libacde 取 (`file`、`file-2`…), 登记在进程内 (`fs/mod.rs` 的 `Shared.files`,
   按应用编号; 撤销 `unlend {name}` 同时查文件和文件夹). 页面的文件 handle 内部键是 `lent-file:<name>`, 读写都经 `natives.picker` 到 `PickedFolders`,
