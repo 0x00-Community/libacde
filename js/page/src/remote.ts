@@ -224,6 +224,10 @@ export class WindowSelf {
   #material: CurrentMaterial = Object.freeze({ material: 'none', options: Object.freeze({}) })
   onVisible: (visible: boolean) => void = () => {}
   onTitle: (title: string) => void = () => {}
+  onZoom: (factor: number) => number = () => {
+    throw new TypeError('acde.window.setZoom: this window has no page zoom')
+  }
+  zoomOf: () => number = () => 1
   handOver: HandOver | null = null
 
   readonly #addAlias: (from: string, path: string) => void
@@ -401,6 +405,7 @@ export class WindowSelf {
     requestActivate: () => this.#surface.requestActivate(),
     alias: (from: string, to: string) => this.#alias(from, to),
     setBounds: (bounds: Partial<WindowBounds>) => this.#setBounds(bounds),
+    setZoom: (factor: number) => void this.onZoom(factor),
     setSizeLimits: (limits: WindowSizeLimits) => this.#setSizeLimits(limits),
     center: () => this.#geometry('center').center!(),
     show: () => this.#show(true),
@@ -621,6 +626,7 @@ export class RemoteBridge {
     Object.defineProperty(value, 'visible', { get: () => self.visible, enumerable: true })
     Object.defineProperty(value, 'hostControls', { get: () => self.hostControls, enumerable: true })
     Object.defineProperty(value, 'minimizable', { get: () => self.minimizable, enumerable: true })
+    Object.defineProperty(value, 'zoom', { get: () => self.zoomOf(), enumerable: true })
     return value
   }
 

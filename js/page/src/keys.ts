@@ -86,6 +86,7 @@ export class ShellInput {
   readonly #mods = { shift: false, ctrl: false, alt: false, meta: false }
   readonly #held = new Map<number, { key: string; shift: boolean } | null>()
   #scale: number
+  #zoom = 1
 
   constructor(hitTest: (x: number, y: number) => number | null, scale: number) {
     this.#hitTest = hitTest
@@ -113,7 +114,10 @@ export class ShellInput {
     switch (raw.type) {
       case 'frame': return { type: 'frame', time: raw.time ?? performance.now() }
       case 'close': return { type: 'close' }
-      case 'panelmove': return { type: 'panelmove', id: raw.code ?? 0, x: raw.x ?? 0, y: raw.y ?? 0, width: raw.width ?? 0, height: raw.height ?? 0 }
+      case 'panelmove': {
+        const [x, y, width, height] = [raw.x ?? 0, raw.y ?? 0, raw.width ?? 0, raw.height ?? 0].map((v) => this.#in(v)) as [number, number, number, number]
+        return { type: 'panelmove', id: raw.code ?? 0, x, y, width, height }
+      }
       case 'panelended': return { type: 'panelended', id: raw.code ?? 0, why: raw.key === 'parent-closed' ? 'parent-closed' : 'refused' }
       case 'panelclosed': return raw.key === 'dismissed' ? { type: 'panelended', id: raw.code ?? 0, why: 'dismissed' } : null
       case 'exit': return { type: 'exit' }
@@ -121,12 +125,18 @@ export class ShellInput {
       case 'titlebararea': {
         const { x, y, width, height } = raw
         const shown = x !== undefined && y !== undefined && width !== undefined && height !== undefined
-        return { type: 'titlebararea', area: shown ? [x, y, width, height] : null }
+        return { type: 'titlebararea', area: shown ? [this.#in(x), this.#in(y), this.#in(width), this.#in(height)] : null }
       }
-      case 'dndenter': return { type: 'dndenter', target: this.#hitTest(raw.x ?? 0, raw.y ?? 0), x: raw.x ?? 0, y: raw.y ?? 0, mime: raw.mime ?? [] }
-      case 'dndmove': return { type: 'dndmove', target: this.#hitTest(raw.x ?? 0, raw.y ?? 0), x: raw.x ?? 0, y: raw.y ?? 0 }
+      case 'dndenter': {
+        const [x, y] = [this.#in(raw.x ?? 0), this.#in(raw.y ?? 0)]
+        return { type: 'dndenter', target: this.#hitTest(x, y), x, y, mime: raw.mime ?? [] }
+      }
+      case 'dndmove': {
+        const [x, y] = [this.#in(raw.x ?? 0), this.#in(raw.y ?? 0)]
+        return { type: 'dndmove', target: this.#hitTest(x, y), x, y }
+      }
       case 'dnddrop': {
-        const [x, y] = [raw.x ?? 0, raw.y ?? 0]
+        const [x, y] = [this.#in(raw.x ?? 0), this.#in(raw.y ?? 0)]
         return { type: 'dnddrop', target: this.#hitTest(x, y), x, y, data: raw.data ?? {}, files: raw.files ?? [] }
       }
       case 'dndleave': return { type: 'dndleave' }
@@ -136,14 +146,14 @@ export class ShellInput {
       case 'pointerdown':
       case 'pointerup':
       case 'wheel': {
-        const x = raw.x ?? 0, y = raw.y ?? 0
+        const x = this.#in(raw.x ?? 0), y = this.#in(raw.y ?? 0)
         const modifiers = { ...this.#mods }
         if (raw.type === 'wheel' && raw.scale !== undefined && raw.scale > 0) {
           return { type: 'wheel', target: this.#hitTest(x, y), x, y, deltaX: 0, deltaY: -100 * Math.log(raw.scale), modifiers: { ...modifiers, ctrl: true } }
         }
-        if (raw.type === 'wheel') return { type: 'wheel', target: this.#hitTest(x, y), x, y, deltaX: raw.deltaX ?? 0, deltaY: raw.deltaY ?? 0, modifiers }
+        if (raw.type === 'wheel') return { type: 'wheel', target: this.#hitTest(x, y), x, y, deltaX: this.#in(raw.deltaX ?? 0), deltaY: this.#in(raw.deltaY ?? 0), modifiers }
         const target = raw.type === 'pointermove' ? undefined : this.#hitTest(x, y)
-        const movement = raw.type === 'pointermove' && raw.deltaX !== undefined ? ([raw.deltaX, raw.deltaY ?? 0] as const) : undefined
+        const movement = raw.type === 'pointermove' && raw.deltaX !== undefined ? ([this.#in(raw.deltaX), this.#in(raw.deltaY ?? 0)] as const) : undefined
         const button = BUTTONS[raw.button ?? 272] ?? 0
         return { type: raw.type, target, x, y, button: raw.pen?.eraser && button === 0 ? 5 : button, movement, modifiers, time: raw.stamp, pen: raw.pen }
       }
@@ -165,6 +175,14 @@ export class ShellInput {
 
   set scale(scale: number) {
     this.#scale = scale
+  }
+
+  set zoom(zoom: number) {
+    this.#zoom = zoom
+  }
+
+  #in(value: number): number {
+    return value / this.#zoom
   }
 
   static #fallback(code: string, shift: boolean): string {

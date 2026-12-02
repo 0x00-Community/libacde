@@ -45,6 +45,7 @@ import { settle, worldFailure } from './world/settle'
 import { WebAppPage, WindowTitle } from './webapp'
 import { LaunchPort } from './launchport'
 import { SourceMaps } from './dev/log'
+import { PageZoom, zoomedSurface } from './zoom'
 
 export interface WebNatives extends Natives, ModuleNatives {
   readonly host: HostNative & {
@@ -100,7 +101,8 @@ async function boot(natives: WebNatives): Promise<void> {
   const files = natives.sys !== undefined
   const framed = init.kind === 'window'
   const frame = { frame: framed ? Frame.height(init.app, init.titlebar) : 0, overlay: framed && Frame.overlay(init.app) }
-  const surface = claimSurface(natives.surface, init.token, frame, host, natives.beforeWait)
+  const zoom = new PageZoom()
+  const surface = zoomedSurface(claimSurface(natives.surface, init.token, frame, host, natives.beforeWait), zoom)
   const windowTitle = new WindowTitle((text) => surface.setTitle(text), init.app?.label ?? init.name)
   const title = (text: string) => windowTitle.show(text)
   title('')
@@ -191,7 +193,7 @@ async function boot(natives: WebNatives): Promise<void> {
   const actions = self && init.app ? new Actions(init.app.actions ?? [], (event) => void rpc.call('actions', 'event', [event]).catch(() => undefined)) : null
   if (actions) bridge.value['actions'] = actions.api
   if (natives.backend) installBackendTransport({ ...natives.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
-  const web = new Host(page, dom, init.scale, windows, FrameInput.of(page, natives.iframes))
+  const web = new Host(page, dom, init.scale, windows, FrameInput.of(page, natives.iframes), zoom)
   const debug = !!natives.env['ACDE_DEBUG_DIR'] || !!natives.env['ACDE_DEV']
   const inspect = new PageInspect(page, dom, web, surface.contentOffset)
   const rendering = new PageRenderReport(dom, surface.contentOffset, surface.hosted === true)
@@ -323,6 +325,10 @@ async function boot(natives: WebNatives): Promise<void> {
   web.onMenuKey = (chord) => port.post({ menukey: chord })
   web.onState = (state, previous) => self?.changed(state, previous)
   web.onBounds = (bounds) => self?.placed(bounds)
+  if (self) {
+    self.onZoom = (factor) => web.setZoom(factor)
+    self.zoomOf = () => web.zoom
+  }
   web.onFrameButton = (key) => {
     if (!self) return
     if (key === 'close') void rpc.call('window', 'requestClose').catch(() => undefined)
@@ -331,7 +337,7 @@ async function boot(natives: WebNatives): Promise<void> {
   }
   if (init.kind === 'desktop') {
     web.onFirstFrame = () => void rpc.call('page', 'shown').catch(() => undefined)
-    const pinned = new Pinned(rpc, surface, dom, page as never, init.anchors === true)
+    const pinned = new Pinned(rpc, surface, dom, page as never, init.anchors === true, zoom)
     web.onPanelMove = (id, extent) => pinned.extend(id, extent)
     web.onPanelEnded = (id, why) => pinned.ended(id, why)
     bridge.value['desktop'] = {

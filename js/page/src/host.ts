@@ -10,6 +10,7 @@ import { screenshotFile } from './sys/os'
 import { TextEntry } from './text'
 import { StartupTimeline } from './timeline'
 import { Level, Log } from './log'
+import { PageZoom } from './zoom'
 
 export class Host {
   static label = ''
@@ -38,6 +39,7 @@ export class Host {
   readonly #drag: DragSource
   readonly #windows: WindowList
   readonly #frames: FrameInput | null
+  readonly #zoom: PageZoom
   #surface: NativeSurface | null = null
   #closed = false
   #buttons = 0
@@ -60,9 +62,10 @@ export class Host {
   }
   #framed = false
 
-  constructor(page: WebInternals, dom: DomNative, scale: number, windows: WindowList, frames: FrameInput | null) {
+  constructor(page: WebInternals, dom: DomNative, scale: number, windows: WindowList, frames: FrameInput | null, zoom = new PageZoom()) {
     this.#page = page
     this.#dom = dom
+    this.#zoom = zoom
     this.#windows = windows
     this.#frames = frames
     this.#shellInput = new ShellInput((x, y) => {
@@ -90,6 +93,21 @@ export class Host {
       }
       page.editing.editKey(target as never, key, ctrl, !!modifiers.shift)
     }
+  }
+
+  get zoom(): number {
+    return this.#zoom.factor
+  }
+
+  setZoom(factor: number): number {
+    const zoom = PageZoom.clamp(factor)
+    if (zoom === this.#zoom.factor) return zoom
+    this.#zoom.factor = zoom
+    this.#shellInput.zoom = zoom
+    this.#dom.setZoom?.(zoom)
+    this.#page.resize()
+    this.#text.report()
+    return zoom
   }
 
   insertText(text: string): void {

@@ -223,6 +223,16 @@ impl Engine {
         self.touch();
     }
 
+    pub(crate) fn set_zoom(&mut self, zoom: f32) {
+        if self.doc.viewport().zoom() == zoom {
+            return;
+        }
+        let mut viewport = self.doc.viewport().clone();
+        viewport.set_zoom(zoom);
+        self.doc.set_viewport(viewport);
+        self.touch();
+    }
+
     pub(crate) fn set_reduced_motion(&mut self, reduced: bool) {
         let preset = if reduced { acde_scene::motion::Preset::Reduced } else { acde_scene::motion::Preset::Standard };
         if acde_scene::motion::set_system(preset) {

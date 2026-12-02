@@ -55,6 +55,7 @@ export interface DomNative {
   ancestors(id: number): Uint32Array
   describe(id: number): [NodeType, Ns, boolean, string]
   resize?(width: number, height: number, scale: number): void
+  setZoom?(zoom: number): void
   setDark?(on: boolean): void
   setGlass?(level: number, reducedTransparency: boolean): void
   setReducedMotion?(reduced: boolean): void

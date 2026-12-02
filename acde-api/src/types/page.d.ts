@@ -527,6 +527,10 @@ export interface AcdeWindow {
    * An Electron app's `vscode-file://` pages are served this way. The same `from` again replaces the earlier `to`. */
   alias(from: string, to: string): void
   setBounds(bounds: Partial<WindowBounds>): void
+  /** Page zoom, as in a browser: one CSS pixel spans `zoom` window pixels, so `innerWidth` and `devicePixelRatio` follow it
+   * and the page lays out again (a `resize` event). From 0.25 to 5, 1 is 100%. */
+  readonly zoom: number
+  setZoom(factor: number): void
   setSizeLimits(limits: WindowSizeLimits): void
   center(): void
   show(): void

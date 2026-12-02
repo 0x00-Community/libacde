@@ -69,7 +69,7 @@ export class PageInspect {
       case 'settle':
         return this.settle(Number(args[0]) || 200, Number(args[1]) || 3000)
       case 'offset':
-        return [this.offset[0], this.offset[1]]
+        return [this.offset[0], this.offset[1], this.host.zoom]
       case 'text':
         return this.host.insertText(String(args[0] ?? ''))
       case 'guarded':
@@ -125,10 +125,11 @@ export class PageInspect {
 
   #moved(node: PageNode): PageNode {
     const [dx, dy] = this.offset
-    if (!dx && !dy) return node
+    const z = this.host.zoom
+    if (!dx && !dy && z === 1) return node
     return {
       ...node,
-      rect: [node.rect[0] + dx, node.rect[1] + dy, node.rect[2], node.rect[3]],
+      rect: [node.rect[0] * z + dx, node.rect[1] * z + dy, node.rect[2] * z, node.rect[3] * z],
       ...(node.children ? { children: node.children.map((c) => this.#moved(c)) } : {}),
     }
   }
@@ -189,7 +190,7 @@ export class PageInspect {
 
   hit(x: number, y: number): PageHit {
     const window = this.page.window as unknown as Window
-    const [px, py] = [x - this.offset[0], y - this.offset[1]]
+    const [px, py] = [(x - this.offset[0]) / this.host.zoom, (y - this.offset[1]) / this.host.zoom]
     if (px < 0 || py < 0) return { decoration: true }
     if (px >= window.innerWidth || py >= window.innerHeight) return { outside: true }
     const id = this.dom.hitTest(px, py)
@@ -215,12 +216,12 @@ export class PageInspect {
     const window = this.page.window as unknown as Window
     const at = id >= 0 ? this.point(id) : this.#windowPoint(window.innerWidth / 2, window.innerHeight / 2)
     if ('error' in at) return null
-    const hit = this.dom.hitTest(at.x - this.offset[0], at.y - this.offset[1])
+    const hit = this.dom.hitTest((at.x - this.offset[0]) / this.host.zoom, (at.y - this.offset[1]) / this.host.zoom)
     return hit < 0 ? null : this.#element(hit)
   }
 
   #windowPoint(x: number, y: number): PagePoint {
-    return { x: Math.round(x + this.offset[0]), y: Math.round(y + this.offset[1]) }
+    return { x: Math.round(x * this.host.zoom + this.offset[0]), y: Math.round(y * this.host.zoom + this.offset[1]) }
   }
 
   type(id: number, text: string, replace: boolean): { value: string | null } {

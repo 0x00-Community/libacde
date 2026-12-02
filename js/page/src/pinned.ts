@@ -3,6 +3,7 @@ import type { PanelKind, PanelReserve, PinAnchor, PinClosed, PinnedPanel, PinOpt
 import type { NativeSurface, PanelEnd } from './native'
 import { anchorOf, type Anchor, type AnchorWire } from './pinanchor'
 import type { Rpc } from './rpc'
+import { PageZoom } from './zoom'
 
 type PanelSurface = Pick<NativeSurface, 'openPanel' | 'placePanel' | 'closePanel' | 'reservePanel'>
 
@@ -81,8 +82,11 @@ export class Pinned {
 
   readonly #anchors: boolean
 
-  constructor(rpc: Rpc, surface: PanelSurface, dom: PanelDom, page: PinnedPage, anchors = false) {
+  readonly #zoom: PageZoom
+
+  constructor(rpc: Rpc, surface: PanelSurface, dom: PanelDom, page: PinnedPage, anchors = false, zoom = new PageZoom()) {
     this.#anchors = anchors
+    this.#zoom = zoom
     this.#rpc = rpc
     this.#surface = surface
     this.#dom = dom
@@ -349,11 +353,11 @@ export class Pinned {
     if (panel.window === null) return this.#open(panel, rect, input)
     if (moved) {
       this.#dom.setPanel(panel.id, ...rect)
-      void this.#rpc.call('panel', 'place', [panel.window, rect]).catch(() => undefined)
+      void this.#rpc.call('panel', 'place', [panel.window, this.#out(rect)]).catch(() => undefined)
     }
     if (reshaped) {
       panel.input = input
-      this.#surface.placePanel(panel.id, ...rect, ...input)
+      this.#surface.placePanel(panel.id, ...this.#out(rect), ...this.#out(input))
       this.#sendAnchor(panel, input)
     }
     this.#reserve(panel, rect)
@@ -368,7 +372,11 @@ export class Pinned {
     const key = `${edge}:${thickness}`
     if (key === panel.reserved || (panel.reserved === '' && edge === 0)) return
     panel.reserved = key
-    this.#surface.reservePanel?.(panel.id, edge, thickness)
+    this.#surface.reservePanel?.(panel.id, edge, Math.round(this.#zoom.out(thickness)))
+  }
+
+  #out(box: Box): Box {
+    return box.map((v) => this.#zoom.out(v)) as unknown as Box
   }
 
   #open(panel: Panel, rect: Box, input: Box): void {
@@ -376,16 +384,16 @@ export class Pinned {
     this.#dom.setPanel(panel.id, ...rect)
     const wire = this.#wire(panel, input)
     if (wire) panel.sent = JSON.stringify(wire)
-    this.#rpc.call('panel', 'open', wire ? [rect, wire] : [rect]).then(
+    this.#rpc.call('panel', 'open', wire ? [this.#out(rect), wire] : [this.#out(rect)]).then(
       (granted) => {
         panel.opening = false
         const { window, token } = granted as { window: number; token: bigint | string }
         if (this.#panels.get(panel.element) !== panel) return void this.#rpc.call('panel', 'close', [window]).catch(() => undefined)
         panel.window = window
-        const popped = this.#surface.openPanel(panel.id, token, ...rect, panel.exclusive, panel.userOnly, panel.popup, panel.parent, panel.kind)
+        const popped = this.#surface.openPanel(panel.id, token, ...this.#out(rect), panel.exclusive, panel.userOnly, panel.popup, panel.parent, panel.kind)
         panel.popped = panel.popup && popped === true
         this.#dom.setPanel(panel.id, ...rect)
-        this.#surface.placePanel(panel.id, ...rect, ...input)
+        this.#surface.placePanel(panel.id, ...this.#out(rect), ...this.#out(input))
         panel.input = input
         this.#place(panel)
       },

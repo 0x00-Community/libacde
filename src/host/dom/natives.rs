@@ -449,6 +449,13 @@ dom_table! {
         dom.resize(w, h, scale);
         Ok(())
     }
+    "setZoom" => fn set_zoom(args, dom) {
+        let zoom = args.f64(0);
+        if zoom.is_finite() && zoom > 0.0 {
+            dom.set_zoom(zoom as f32);
+        }
+        Ok(())
+    }
     "setDark" => fn set_dark(args, dom) {
         dom.set_dark(args.bool(0));
         Ok(())
