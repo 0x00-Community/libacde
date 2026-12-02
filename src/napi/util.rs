@@ -189,6 +189,12 @@ macro_rules! check_arg {
 #[macro_export]
 macro_rules! napi_wrap {
   ( $( # [ $attr:meta ] )* $vis:vis fn $name:ident $( < $( $x:lifetime ),* > )? ( $env:ident : & $( $lt:lifetime )? mut Env $( , $ident:ident : $ty:ty )* $(,)? ) -> napi_status $body:block ) => {
+    #[cfg(target_os = "linux")]
+    $( # [ $attr ] )*
+    mod $name {
+      core::arch::global_asm!(".hidden {symbol}", symbol = sym super::$name);
+    }
+
     $( # [ $attr ] )*
     #[unsafe(no_mangle)]
     $vis unsafe extern "C" fn $name $( < $( $x ),* > )? ( env_ptr : *mut Env , $( $ident : $ty ),* ) -> napi_status {
@@ -231,6 +237,12 @@ macro_rules! napi_wrap {
   };
 
   ( $( # [ $attr:meta ] )* $vis:vis fn $name:ident $( < $( $x:lifetime ),* > )? ( $( $ident:ident : $ty:ty ),* $(,)? ) -> napi_status $body:block ) => {
+    #[cfg(target_os = "linux")]
+    $( # [ $attr ] )*
+    mod $name {
+      core::arch::global_asm!(".hidden {symbol}", symbol = sym super::$name);
+    }
+
     $( # [ $attr ] )*
     #[unsafe(no_mangle)]
     $vis unsafe extern "C" fn $name $( < $( $x ),* > )? ( $( $ident : $ty ),* ) -> napi_status {
