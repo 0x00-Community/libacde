@@ -541,7 +541,7 @@ fn live_edit(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut 
     let url = bind::arg_string(scope, &args, 0);
     let source = bind::arg_string(scope, &args, 1);
     crate::host::modules::produce_owed(scope);
-    if let Err(e) = crate::host::inspector::live_edit(&url, &source) {
+    if let Err(e) = crate::host::inspector::live_edit(scope, &url, &source) {
         rv.set(bind::string(scope, &e).into());
     }
 }

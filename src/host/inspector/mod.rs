@@ -14,6 +14,7 @@ use crate::host::rt;
 
 mod devtools;
 mod ignore;
+mod live_edit;
 mod page;
 mod remote;
 
@@ -77,6 +78,7 @@ impl ChannelImpl for Replies {
         let params = &value["params"];
         if let (Some(url), Some(id)) = (params["url"].as_str(), params["scriptId"].as_str())
             && !url.is_empty()
+            && params["isModule"].as_bool() == Some(true)
         {
             self.0.scripts.borrow_mut().insert(url.to_owned(), id.to_owned());
         }
@@ -151,20 +153,18 @@ fn dev() -> bool {
     crate::runtime::dev_mode()
 }
 
-const TAIL: &str = "\n;";
-
-pub fn module_text<'a>(url: &str, source: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
-    if !dev() {
+pub fn module_text<'a>(scope: &mut v8::PinScope, url: &str, source: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+    if !(dev() || cfg!(test) && STATE.with(|state| state.borrow().is_some())) {
         return source.into();
     }
-    let map = ignore::map_for(url, source, || source.iter().filter(|b| **b == b'\n').count() + TAIL.matches('\n').count() + 1);
-    let mut text = Vec::with_capacity(source.len() + TAIL.len() + map.as_ref().map_or(0, String::len));
-    text.extend_from_slice(source);
-    text.extend_from_slice(TAIL.as_bytes());
-    if let Some(map) = map {
+    if crate::host::bundle::is_bundle(url) {
+        let Some(map) = ignore::map_for(url, source, || source.iter().filter(|b| **b == b'\n').count() + 1) else { return source.into() };
+        let mut text = Vec::with_capacity(source.len() + map.len());
+        text.extend_from_slice(source);
         text.extend_from_slice(map.as_bytes());
+        return text.into();
     }
-    text.into()
+    live_edit::prepare(scope, url, source).map_or_else(|| source.into(), |text| text.into_bytes().into())
 }
 
 pub fn start(scope: &mut v8::PinScope, name: &str) {
@@ -215,6 +215,13 @@ pub fn dispatch_posted(scope: &mut v8::PinScope) {
                 }
             }),
             Posted::Message(id, message) => {
+                if let Some(reply) = live_edit_reply(scope, &message) {
+                    let sink = STATE.with(|state| state.borrow().as_ref().and_then(|state| state.page.sink(id)));
+                    if let Some(sink) = sink {
+                        sink(reply);
+                    }
+                    continue;
+                }
                 let session = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.extra.borrow().get(&id).cloned()));
                 if let Some(session) = session {
                     session.dispatch_protocol_message(StringView::from(message.as_bytes()));
@@ -354,24 +361,64 @@ fn debugging() {
     }
 }
 
-pub fn live_edit(url: &str, source: &str) -> Result<(), String> {
+fn live_edit_reply(scope: &mut v8::PinScope, message: &str) -> Option<String> {
+    use serde_json::{Value, json};
+
+    if !message.contains("Debugger.setScriptSource") && !message.contains("Debugger.getScriptSource") {
+        return None;
+    }
+    let request: Value = serde_json::from_str(message).ok()?;
+    let method = request["method"].as_str()?;
+    let params = &request["params"];
+    let script_id = params["scriptId"].as_str()?;
     debugging();
-    let id = STATE.with(|s| s.borrow().as_ref().and_then(|s| s.main.inbox.scripts.borrow().get(url).cloned()));
-    let Some(id) = id else {
-        return Err(if dev() { format!("no script {url}") } else { "not under acde dev".into() });
+    let url = STATE.with(|state| {
+        let state = state.borrow();
+        let scripts = state.as_ref()?.main.inbox.scripts.borrow();
+        scripts.iter().find(|(_, id)| id.as_str() == script_id).map(|(url, _)| url.clone())
+    })?;
+    let result = match method {
+        "Debugger.getScriptSource" => json!({ "scriptSource": live_edit::source(&url)? }),
+        "Debugger.setScriptSource" => {
+            crate::host::modules::produce_owed(scope);
+            match live_edit_checked(scope, &url, params["scriptSource"].as_str()?, params["dryRun"].as_bool().unwrap_or(false)) {
+                Ok(()) => json!({ "status": "Ok" }),
+                Err(error) if matches!(error.as_str(), "BlockedByActiveFunction" | "BlockedByTopLevelEsModuleChange") => json!({ "status": error }),
+                Err(error) if error.starts_with("compile error:") => json!({ "status": "CompileError", "exceptionDetails": {
+                    "exceptionId": 0, "text": error, "lineNumber": 0, "columnNumber": 0, "scriptId": script_id
+                } }),
+                Err(error) => return Some(json!({ "id": request["id"], "error": { "code": -32000, "message": error } }).to_string()),
+            }
+        }
+        _ => return None,
     };
-    let params = serde_json::json!({ "scriptId": id, "scriptSource": format!("{source}{TAIL}"), "allowTopFrameEditing": false }).to_string();
-    let reply = send("Debugger.setScriptSource", &params).ok_or("no reply")?;
-    let value: serde_json::Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
-    if let Some(error) = value.get("error") {
-        return Err(error["message"].as_str().unwrap_or("error").to_owned());
+    Some(json!({ "id": request["id"], "result": result }).to_string())
+}
+
+pub fn live_edit(scope: &mut v8::PinScope, url: &str, source: &str) -> Result<(), String> {
+    live_edit_checked(scope, url, source, false)
+}
+
+fn live_edit_checked(scope: &mut v8::PinScope, url: &str, source: &str, dry_run: bool) -> Result<(), String> {
+    if !STATE.with(|state| state.borrow().is_some()) {
+        return Err("not under acde dev".into());
     }
-    match value["result"]["status"].as_str() {
-        Some("Ok") => Ok(()),
-        Some("CompileError") => Err(format!("compile error: {}", value["result"]["exceptionDetails"]["text"].as_str().unwrap_or(""))),
-        Some(status) => Err(status.to_owned()),
-        None => Err("no status".into()),
+    if STATE.with(|state| state.borrow().as_ref().is_some_and(|state| state.pause.depth.get() > 0)) {
+        return Err("BlockedByActiveFunction".into());
     }
+    let stack = v8::StackTrace::current_stack_trace(scope, 1024);
+    if let Some(stack) = stack {
+        for offset in 0..stack.get_frame_count() {
+            if stack
+                .get_frame(scope, offset)
+                .and_then(|frame| frame.get_script_name_or_source_url(scope))
+                .is_some_and(|name| name.to_rust_string_lossy(scope) == url)
+            {
+                return Err("BlockedByActiveFunction".into());
+            }
+        }
+    }
+    live_edit::edit(scope, url, source, dry_run)
 }
 
 #[cfg(test)]

@@ -148,17 +148,19 @@ HTML 去掉样式和脚本引用后一样时发 `hot: true`. Broker 给那个应
 都能热替换才动手, 否则整页重载:
 
 1. 样式: 新旧 HTML 的 `<style>` / `<link rel=stylesheet>` 按顺序和页面里的对上, 换文字或 `href` (加 `acde-dev=<n>` 让 render 重读).
-2. JS 函数体: 内容变了的 module 脚本经 V8 inspector 的 `Debugger.setScriptSource` 换源码 (src/host `inspector/`: 有 `ACDE_DEV` 时每个
-   isolate 一个 inspector session, V8 带 `--inspector-live-edit` (单元测试也带); 性能采样 `profile.rs` 也用这个 session, 同步 `inspector::send`).
-   这个 session 第一次热替换时才开 `Debugger` 域 (`inspector::debugging`): V8 这时补报已经编译的脚本 (`scriptParsed`, 记下 URL → scriptId),
-   并且给每个报出的脚本的源码算 SHA-256; 一开页面就开的话, 每次载入都要为每个脚本算一遍 (VS Code 21 MB 的 workbench 约 0.1 s).
-   热替换前先把页面欠着的代码缓存做掉 (`modules::produce_owed`, 见 `docs/agents/web/web-apps.md`「代码缓存」).
-   同一个 inspector 还能开别的 session (给开发者工具用): 页面线程上 `inspector::remote()` 拿到可跨线程的 `Remote`,
-   `connect(sink)` → session 号, `send(session, 协议消息 JSON)`, `disconnect(session)`. 投递进一个队列 (`Pending`, 带 Condvar,
-   断点暂停时的消息循环 也从它取), 队列由空变非空时给页面事件循环发一个任务 `dispatch_posted`, 所以页面空闲时也立刻处理;
-   这些 session 的回复和通知都原样交给 `sink` (在页面线程上调用, `sink` 自己转到别的线程); 页面的上下文登记时带 auxData `{isDefault: true, type: "default", frameId: <web 名>}`,
-   所以不带 `contextId` 的 `Runtime.evaluate` (DevTools 控制台默认这样发) 落在它上面. dev 模式下模块源码末尾加 `"\n;"` (`inspector::module_source`), 换源码时也加:
-   V8 LiveEdit 的 diff 把文件末尾追加的代码当成没变. 改了模块顶层 (`BlockedByTopLevelEsModuleChange`)、函数在栈上、classic 脚本变了都整页重载.
+2. JS 函数体: 开发模式在模块首次编译时为函数体加入口（`src/host/inspector/live_edit.rs`）。编辑先解析和编译新源码，确认顶层、函数结构
+   及当前暂停状态，再一次替换函数体。调用已注册的回调仍经过原函数，因此引用、闭包和 ES 模块绑定保留；语法错误不会更改正在运行的源码。
+   暂停时拒绝编辑；挂起的异步调用保留它已经开始执行的代码。顶层、函数结构、生成器函数体和 classic 脚本的变更走既有整页重载路径。
+   热替换前先做掉页面欠着的代码缓存（`modules::produce_owed`）。缓存按准备后的源码计哈希，缓存命中后仍能编辑。
+   原模块和它的函数对象保留 V8 的 scriptId；编辑后的函数体由 V8 编译成带同一 URL 的 eval 脚本，暂停帧报告这个脚本的 ID。
+   按 URL 行号设的断点能命中编辑后的代码；直接绑到某个 scriptId 的断点不迁移。eval 脚本按编辑后的源码行对齐；
+   列号及该 eval 脚本到原始源文件的 source map 不做完整映射。
+   开发者工具的 `Debugger.getScriptSource` 和 `Debugger.setScriptSource` 仍可用原模块的 scriptId 获取或修改源码。
+   同一个 inspector 可以开多个开发者工具 session：页面线程上 `inspector::remote()` 拿到可跨线程的 `Remote`，
+   `connect(sink)` → session 号，`send(session, 协议消息 JSON)`，`disconnect(session)`。投递进一个队列（`Pending`，带 Condvar，
+   断点暂停时也从它取消息），队列由空变非空时给页面事件循环发一个 `dispatch_posted` 任务。除了 libacde 接管的请求，协议消息由 V8 处理，
+   回复和通知在页面线程交给 `sink`。页面上下文登记时带 auxData `{isDefault: true, type: "default", frameId: <web 名>}`，
+   所以不带 `contextId` 的 `Runtime.evaluate` 落在页面上下文。
    退回整页重载时页面线程调 `page.devreload`, 单应用启动器在路由里 (`js/launcher/src/app/calls.ts`, 有没有管家都留在本进程) 接住走 `#devReload(false)`.
    整页重载 (`#devReload`) 按现在的清单重来: 单应用重读清单并重算授权 (`standalone()`), 本地会话的应用经 `Seat.fresh()` 拿到新清单和按它算的授权、
    `tier`; 新页面用这份授权起, 运行中加的能力或 `fs.roots` 不用重启就生效.

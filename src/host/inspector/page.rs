@@ -38,6 +38,10 @@ impl PageSide {
         self.sinks.borrow_mut().insert(id, sink);
     }
 
+    pub(super) fn sink(&self, id: u32) -> Option<Sink> {
+        self.sinks.borrow().get(&id).cloned()
+    }
+
     pub(super) fn resolving(&self, id: u32) -> Resolving {
         self.resolving.borrow_mut().entry(id).or_default().clone()
     }
