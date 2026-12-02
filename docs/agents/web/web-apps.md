@@ -11,6 +11,9 @@
 
 - **入口**: `entry` 是 HTML (当文档加载, 应用目录 (entry 所在的资源目录, 不是 entry 自己的子目录) 同时挂在 `/`; 地址是 entry 在应用目录里的位置, `index.html` 写成它的目录: 在应用目录根上是 `http://acde.local/`, 在子目录里如 `http://acde.local/editor/`, 别的文件名照写; `PageSource.rooted` / `pageUrl`, #36), 或以 `/` 结尾 (后端渲染: 装好后端传输后
   `fetch(init.url)` 取 HTML; `page.ts` `PageSource.served`). `backend: {entry, port?}` (默认 3000).
+  HTML 入口的窗口导航到同源、不是资源文件的地址 (根 `/` 除外) 时, 有后端就先问后端 (`PageSource.fromBackend` / `backendPage`): 回 2xx 且是 HTML
+  (`text/html`、`application/xhtml+xml`) 就用它当文档, 否则 (404、别的类型、连不上) 照旧用入口 (单页应用的路由刷新). 文档是后端给的时, 页面自己的地址不再当入口读 (`readAsset` 的那条回退只在文档是入口时有, 否则 `fetch(location.href)` 会拿到入口). Electron 应用自己的 scheme
+  (`vscode-file:` 的 workbench.html) 就靠这个由主进程供页面; 以前一律回入口 (启动页).
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
   内联脚本照浏览器以页面地址为名、位置按 HTML 算: 解析器记下每个 `<script>` 开始标签结束的那一行 (`render/parse.rs` 的 `set_current_line`,

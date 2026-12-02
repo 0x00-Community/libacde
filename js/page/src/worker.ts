@@ -107,11 +107,15 @@ async function boot(natives: WebNatives): Promise<void> {
   host.requestFrame = () => surface.requestFrame()
 
   const htmlEntry = init.kind === 'window' && !!init.app && PageSource.isHtml(init.app.entry)
+  // the page's own URL reads as the entry while the entry is its document (a single-page app's route); not when the backend gave it
+  let ownIsEntry = true
+  let isAsset: (url: string) => boolean = () => false
   if (htmlEntry) {
     const read = host.readAsset.bind(host)
     const entry = `${PageSource.ORIGIN}${init.app!.entry}`
     const own = (init.url ?? `${PageSource.ORIGIN}/`).split(/[?#]/)[0]
-    host.readAsset = (url) => read(url) ?? (url.split(/[?#]/)[0] === own ? read(entry) : null)
+    isAsset = (url) => read(url) !== null
+    host.readAsset = (url) => read(url) ?? (ownIsEntry && url.split(/[?#]/)[0] === own ? read(entry) : null)
   }
   const maps = new SourceMaps(
     (url) => host.readAsset(url),
@@ -349,7 +353,15 @@ async function boot(natives: WebNatives): Promise<void> {
   const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null
   const asset = htmlEntry && !files ? host.readAsset(`${PageSource.ORIGIN}${init.app!.entry}`) : null
   const served = htmlEntry && PageSource.isServer(init.app!.entry)
-  const fetched = served ? await PageSource.served(page.window as never, init.url ?? `${PageSource.ORIGIN}/`) : null
+  const fromBackend = !served && htmlEntry && !!init.app?.backend && PageSource.fromBackend(init.url, isAsset)
+  // asking the backend must not read the page's own URL as the entry; it does again if the backend gives no page
+  if (fromBackend) ownIsEntry = false
+  const fetched = served
+    ? await PageSource.served(page.window as never, init.url ?? `${PageSource.ORIGIN}/`)
+    : fromBackend
+      ? await PageSource.backendPage(page.window as never, init.url!)
+      : null
+  if (fromBackend && !fetched) ownIsEntry = true
   const html =
     init.kind === 'desktop'
       ? init.standalone

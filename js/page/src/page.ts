@@ -49,6 +49,35 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     }
   }
 
+  /** Whether a window of an app with a backend should ask the backend for the document at `url`: a page URL of the
+   * app's origin whose path is not one of its asset files (an app that serves pages itself, like an Electron app's
+   * own scheme). The entry stays the answer when the backend does not give HTML (a single-page app's route). */
+  static fromBackend(url: string | null | undefined, isAsset: (url: string) => boolean): boolean {
+    if (!url) return false
+    let parsed: URL
+    try {
+      parsed = new globalThis.URL(url)
+    } catch {
+      return false
+    }
+    return parsed.origin === PageSource.ORIGIN && parsed.pathname !== '/' && !isAsset(`${parsed.origin}${parsed.pathname}`)
+  }
+
+  /** The document the backend answers for `url`, or null when it answers anything but a successful HTML page. */
+  static async backendPage(
+    window: { fetch(url: string, init?: object): Promise<{ ok: boolean; headers: { get(name: string): string | null }; text(): Promise<string> }> },
+    url: string,
+  ): Promise<{ text: string; type: string } | null> {
+    try {
+      const response = await window.fetch(url, { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } })
+      const type = response.headers.get('content-type') ?? ''
+      if (!response.ok || !/^(text\/html|application\/xhtml\+xml)\b/i.test(type)) return null
+      return { text: await response.text(), type }
+    } catch {
+      return null
+    }
+  }
+
   static html(entry: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
     const file = PageSource.file(entry, resources)
     if (!file) throw new Error(`${entry}: not a file of the installed packages' assets`)
