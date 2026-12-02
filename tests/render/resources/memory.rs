@@ -36,7 +36,7 @@ fn same_font_face_registers_once() {
     for round in 0..5 {
         let style = doc.create_element("style").unwrap();
         let css = doc
-            .create_text(&format!("@font-face {{ font-family: Bullet; src: url(/fonts/moz-bullet-font.otf) }} .r{round} {{ font-family: Bullet }}"))
+            .create_text(&format!("@font-face {{ font-family: Bullet; src: url(/fonts/Mozilla_Bullet.ttf) }} .r{round} {{ font-family: Bullet }}"))
             .unwrap();
         doc.append_child(style, css).unwrap();
         doc.append_child(body, style).unwrap();
