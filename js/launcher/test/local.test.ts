@@ -339,6 +339,26 @@ describe('the local session of acdev dev: a desktop and its apps in one host win
     local.end(0)
   })
 
+  test('apps.open option path: an app opens a new window of its own at one of its pages; nobody else, nothing outside its origin', async () => {
+    const multi = { ...TREE, '/work/appc/package.json': pkg('appc', { apps: [app('appc', { multiple: true, capabilities: { open: ['appc', 'appa'] } }), app('srv', { entry: '/srv/', backend: { entry: '/app/srv/backend/server.js' }, multiple: true, capabilities: { open: ['srv'] } })] }) }
+    const { desktop, launchers, local } = await started(multi)
+    await desktop.link.call('apps', 'open', ['appc'])
+    const appc = launchers[1]!
+    assert.equal(appc.session.path, null, 'a window opens at its entry unless asked')
+    await appc.link.call('apps', 'open', ['appc', null, { newWindow: true, path: '/__start.html?bw=2' }])
+    assert.equal(launchers[2]!.session.path, '/__start.html?bw=2')
+    assert.equal(launchers[2]!.link.welcome.path, '/__start.html?bw=2')
+    await assert.rejects(desktop.link.call('apps', 'open', ['appc', null, { newWindow: true, path: '/x.html' }]), { status: 403 } as never)
+    await assert.rejects(appc.link.call('apps', 'open', ['appa', null, { path: '/x.html' }]), { status: 403 } as never)
+    for (const path of ['x.html', '//evil.example/x.html', '/a#b', '/\\evil', 7])
+      await assert.rejects(appc.link.call('apps', 'open', ['appc', null, { newWindow: true, path }]), { status: 400 } as never, String(path))
+    await desktop.link.call('apps', 'open', ['srv'])
+    const srv = launchers.at(-1)!
+    await srv.link.call('apps', 'open', ['srv', null, { newWindow: true, path: '/?bw=4' }])
+    assert.equal(launchers.at(-1)!.session.path, '/?bw=4', 'a server-rendered app asks its backend for that page')
+    local.end(0)
+  })
+
   test('the desktop closing an app window asks the app first (beforeclose); killing it does not', async () => {
     const { desktop, launchers, local } = await started()
     await desktop.link.call('apps', 'open', ['appa'])

@@ -20,12 +20,13 @@ Clients hand over finished buffers; compositing only produces a plan of layers a
 
 ## Opening apps
 
-`acde:apps.open(id, request?, {parent, modal, newWindow, root, size})` answers `{window, instance?, running?}`.
+`acde:apps.open(id, request?, {parent, modal, newWindow, root, size, path})` answers `{window, instance?, running?}`.
 
 - The `window` in the answer may be 0 because the window does not exist yet (acdes always answers this way). The desktop claims the window from the following `first` snapshot by `appId` (and `instance`), and must cope with the snapshot arriving before or after the answer.
 - A single-instance app that already runs receives the request (`running: true`) instead of a new window; `newWindow: true` asks for another (honoured for apps with `multiple`).
 - `size: [width, height]` sets this new window's page size (logical pixels, title bar excluded; each 1–16384), only when a new process really starts.
 - `root` lends a folder to this launch: the session manager decides whether to grant it.
+- `path` (`/page.html?x=1`: a page of the app's own origin, no fragment) opens an app's new window of its own at that page instead of its entry (a server-rendered app's backend is asked for it). Only an app opening itself may give it (403 otherwise); an app whose entry is neither an HTML page nor server-rendered gets 400.
 - `acde:openPath(path)` answering `no_app` (404) shows nothing; the desktop draws its own "open with" from `acde:handlers` and `acde:setDefault`.
 - Native programs start with `acde:launch.start(argv)` or `acde:packages.runNative(id)`; `acde:packages.natives()` lists the visible `.desktop` entries with icons and keywords. Their windows are claimed from snapshots the same way.
 

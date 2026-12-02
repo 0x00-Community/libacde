@@ -1,6 +1,11 @@
 import { readFileSync, stat } from './sys/fs'
 import { dirname, join, normalize } from './sys/path'
 
+/** what a window asks its backend for its document with (the page's own fetch) */
+interface DocumentFetch {
+  fetch(url: string, init?: object): Promise<{ ok: boolean; url?: string; redirected?: boolean; headers: { get(name: string): string | null }; text(): Promise<string> }>
+}
+
 export class PageSource {
   static readonly ORIGIN = 'http://acde.local'
 
@@ -33,20 +38,24 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     return entry.split(/[?#]/)[0]!.endsWith('/')
   }
 
-  static async served(
-    window: { fetch(url: string, init?: object): Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }> },
-    url: string,
-  ): Promise<{ text: string; type: string }> {
+  /** The document a server-rendered app's backend answers for `url` (whatever it is), or a page that says why there is
+   * none. `url` is where it lives, as for `backendPage`. */
+  static async served(window: DocumentFetch, url: string): Promise<{ text: string; type: string; url: string }> {
     try {
-      const response = await window.fetch(url, { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } })
-      return { text: await response.text(), type: response.headers.get('content-type') ?? 'text/html' }
+      const response = await PageSource.#document(window, url)
+      return { text: await response.text(), type: response.headers.get('content-type') ?? 'text/html', url: PageSource.#landed(url, response) }
     } catch (error) {
       const esc = PageSource.escape
       const head = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(url)}</title></head>`
       const reason = esc(String((error as Error)?.message ?? error))
       const body = `<body style="font: 14px/1.5 system-ui, sans-serif; padding: 24px"><p>${esc(url)}: ${reason}</p></body></html>`
-      return { text: head + body, type: 'text/html' }
+      return { text: head + body, type: 'text/html', url }
     }
+  }
+
+  /** a window's request for its document: the runtime follows a redirect and the document takes the address it lands on */
+  static #document(window: DocumentFetch, url: string): ReturnType<DocumentFetch['fetch']> {
+    return window.fetch(url, { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8', [PageSource.DOCUMENT_HEADER]: '1' } })
   }
 
   /** Whether a window of an app with a backend should ask the backend for the document at `url`: a page URL of the
@@ -63,18 +72,30 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     return parsed.origin === PageSource.ORIGIN && parsed.pathname !== '/' && !isAsset(`${parsed.origin}${parsed.pathname}`)
   }
 
-  /** The document the backend answers for `url`, or null when it answers anything but a successful HTML page. */
-  static async backendPage(
-    window: { fetch(url: string, init?: object): Promise<{ ok: boolean; headers: { get(name: string): string | null }; text(): Promise<string> }> },
-    url: string,
-  ): Promise<{ text: string; type: string } | null> {
+  /** on a window's request to its backend for its document: the runtime follows a redirect and the document takes the
+   * address it lands on, so a backend redirects only a runtime that says so (older ones keep the address asked for) */
+  static readonly DOCUMENT_HEADER = 'acde-document'
+
+  /** The document the backend answers for `url`, or null when it answers anything but a successful HTML page.
+   * `url` is where the document lives: the address the backend redirected to, when it did and that is of the app's
+   * origin (a browser's document has its response's URL), otherwise the one asked for. */
+  static async backendPage(window: DocumentFetch, url: string): Promise<{ text: string; type: string; url: string } | null> {
     try {
-      const response = await window.fetch(url, { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } })
+      const response = await PageSource.#document(window, url)
       const type = response.headers.get('content-type') ?? ''
       if (!response.ok || !/^(text\/html|application\/xhtml\+xml)\b/i.test(type)) return null
-      return { text: await response.text(), type }
+      return { text: await response.text(), type, url: PageSource.#landed(url, response) }
     } catch {
       return null
+    }
+  }
+
+  static #landed(asked: string, response: { url?: string; redirected?: boolean }): string {
+    if (!response.redirected || !response.url) return asked
+    try {
+      return new globalThis.URL(response.url).origin === PageSource.ORIGIN ? response.url : asked
+    } catch {
+      return asked
     }
   }
 
@@ -106,6 +127,17 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     return `${PageSource.ORIGIN}${inside}`
   }
 
+  /** The page of the app's origin at `path` (`/…`, with any query; not `//host`), or null for anything else. */
+  static ownPage(path: unknown): string | null {
+    if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return null
+    try {
+      const url = new globalThis.URL(path, PageSource.ORIGIN)
+      return url.origin === PageSource.ORIGIN && !url.hash ? url.href : null
+    } catch {
+      return null
+    }
+  }
+
   static assetUrl(path: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
     const match = PageSource.#longest(path, resources)
     return `${PageSource.ORIGIN}/${match ? path.slice(match.prefix.length) : path.replace(/^\/+/, '')}`
@@ -120,6 +152,18 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
       return entry
     }
     return PageSource.isHtml(path) && PageSource.file(path, resources) ? path : entry
+  }
+
+  /** the path of the app's HTML file at `url` of its origin, or null when it is no such file */
+  static htmlFile(url: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string | null {
+    let parsed: URL
+    try {
+      parsed = new globalThis.URL(url)
+    } catch {
+      return null
+    }
+    if (parsed.origin !== PageSource.ORIGIN || !PageSource.isHtml(parsed.pathname) || PageSource.isServer(parsed.pathname)) return null
+    return PageSource.file(parsed.pathname, resources) ? parsed.pathname : null
   }
 
   static file(path: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string | null {

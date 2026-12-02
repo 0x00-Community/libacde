@@ -71,6 +71,20 @@ describe('the single-app launcher', () => {
     assert.deepEqual([init.services, init.tier.shell, init.app?.id], [{}, [], 'hello'])
   })
 
+  test('a window asked to open at a page of the app (apps.open path) has that address; anything else falls back to the entry', () => {
+    const found = lookup({ '/w/package.json': pkg([app('hello')]) }).find('/w', [], '/')
+    const place = {
+      width: 800, height: 600, scale: 1, languages: { language: 'en-US' }, navigator: hostNavigator('linux'),
+      host: { platform: 'linux', mode: 'session' as const },
+      dark: false, accent: null, wallTone: 'light' as const, glass: { level: 1, reducedTransparency: false }, reducedMotion: false, titlebar: 32,
+    }
+    assert.equal(webInit(found, 1n, place, { path: '/__start.html?bw=3' }).url, 'http://acde.local/__start.html?bw=3')
+    const entry = webInit(found, 1n, place).url
+    for (const path of ['//evil.example/x', 'x.html', '/a#b', null]) assert.equal(webInit(found, 1n, place, { path }).url, entry, String(path))
+    const served = lookup({ '/s/package.json': pkg([{ ...app('srv', '/app/srv/'), backend: { entry: '/app/srv/backend/server.js' } }]) }).find('/s', [], '/')
+    assert.deepEqual([webInit(served, 1n, place).url, webInit(served, 1n, place, { path: '/?bw=3' }).url], [null, 'http://acde.local/?bw=3'])
+  })
+
   test('a page has the address of its entry in the app, with the app folder at /: index.html as its folder, the root as /', () => {
     const files = { '/w/package.json': pkg([app('ed', '/app/ed/editor/index.html'), app('root', '/app/root/index.html'), app('about', '/app/about/about.html')], { assets: { '/app/ed/': ['web'], '/app/root/': ['web'], '/app/about/': ['web'] } }) }
     const place = {

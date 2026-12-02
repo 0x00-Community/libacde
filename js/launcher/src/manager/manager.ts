@@ -37,6 +37,8 @@ export interface Welcome {
   readonly confirm?: unknown
   readonly greeter?: boolean
   readonly instance?: number
+  /** the page of the app's own origin this window opens at instead of its entry (`apps.open` option `path`) */
+  readonly path?: string
   readonly lent?: readonly Lent[]
   readonly fds?: readonly string[]
 }
@@ -131,6 +133,7 @@ export interface Session {
   readonly confirm: boolean
   readonly greeter: boolean
   readonly instance?: number
+  readonly path: string | null
 }
 
 export function sessionOf(welcome: Welcome, wanted: 'app' | 'desktop' | 'service'): Session {
@@ -139,7 +142,8 @@ export function sessionOf(welcome: Welcome, wanted: 'app' | 'desktop' | 'service
   const lock = welcome.kind === 'desktop' && welcome.lock === true
   const confirm = lock && typeof welcome.confirm === 'object' && welcome.confirm !== null
   const greeter = welcome.kind === 'desktop' && !lock && welcome.greeter === true
-  const shared = { tier: welcome.tier, grants: welcome.grants, request: welcome.request ?? null, services: welcome.services ?? {}, own, lock, confirm, greeter }
+  const path = typeof welcome.path === 'string' ? welcome.path : null
+  const shared = { tier: welcome.tier, grants: welcome.grants, request: welcome.request ?? null, services: welcome.services ?? {}, own, lock, confirm, greeter, path }
   if (welcome.kind === 'desktop') {
     const desktop = welcome.desktop
     if (!desktop) throw new Error('the session manager sent no desktop in its welcome')

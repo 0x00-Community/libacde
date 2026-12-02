@@ -324,6 +324,8 @@ export interface OpenWindowOptions {
   readonly root?: LentRoot
   readonly newWindow?: boolean
   readonly size?: readonly [width: number, height: number]
+  /** an app opening a new window of its own: the page of its origin it opens at instead of its entry (`/page.html?x=1`, no fragment) */
+  readonly path?: string
 }
 
 export interface OpenFileRequest {

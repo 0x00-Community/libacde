@@ -131,6 +131,8 @@ export interface Given {
   readonly tier?: WebTier | null
   readonly request?: Record<string, unknown> | null
   readonly services?: WebInit['services']
+  /** a page of the app's origin to open at instead of the entry (an app whose entry is an HTML page or server-rendered) */
+  readonly path?: string | null
 }
 
 function common(token: bigint | string, window: number, place: Place, services: WebInit['services'] = {}) {
@@ -163,7 +165,11 @@ export function webInit(found: Found, token: bigint | string, place: Place, give
     app,
     theme: '',
     request: given.request ?? null,
-    url: PageSource.isHtml(app.entry) && !PageSource.isServer(app.entry) ? PageSource.pageUrl(app.entry, found.resources) : null,
+    url: PageSource.isServer(app.entry)
+      ? PageSource.ownPage(given.path)
+      : PageSource.isHtml(app.entry)
+        ? (PageSource.ownPage(given.path) ?? PageSource.pageUrl(app.entry, found.resources))
+        : null,
     tier: given.tier ?? { level: API_LEVEL, shell: [], refused: {} },
   }
 }

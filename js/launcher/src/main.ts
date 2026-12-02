@@ -323,7 +323,7 @@ class Launcher {
     const request = this.#seat ? session.request : Lending.entered(session.request, welcome?.lent, adopted)
     const init = this.#desktop
       ? desktopInit(session.page!, session.resources, grant.token, this.#place(), session.tier!, session.services)
-      : webInit(session.found!, grant.token, this.#place(), { tier: session.tier, request, services: session.services }, grant.window)
+      : webInit(session.found!, grant.token, this.#place(), { tier: session.tier, request, services: session.services, path: session.path }, grant.window)
     this.#backend?.start()
     if (session.grants?.office) Launcher.#openOffice()
     if (this.#desktop && this.manager && !this.#seat && session.grants?.devices) sys().startDevices?.()

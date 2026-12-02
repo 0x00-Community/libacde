@@ -79,11 +79,14 @@
 - **关窗口** (宿主上的本地会话): 桌面的 `acde:windows.close(id)` 和 driver 的 `close` (`acdev act w… close`) 关应用窗口时先问它 (`launcher.close(false)`: 页面的
   `beforeclose`, 3 秒不答就关), 同 acdes 发给窗口的关闭请求; `windows.kill(id)` 不问 (`ShellHub` 的 `closes`, `js/launcher/src/local/hub.ts`). 运行时画的窗框上的
   关闭按钮也是请求 (`window.requestClose`, 启动器 `close(false)`), 页面自己调 `acde.window.close()` 才是直接关.
-- **打开应用**: `acde:apps.open(id, request?, {parent, modal, newWindow, root, size})` → `{window, instance?, running?}`. 回答里的 `window` 可能是 0
+- **打开应用**: `acde:apps.open(id, request?, {parent, modal, newWindow, root, size, path})` → `{window, instance?, running?}`. 回答里的 `window` 可能是 0
   (窗口还没出来, acdes 总是这样): 桌面按随后 `first` 快照的 `appId` (有 `instance` 时再对 `instance`) 认领, 认领要能在回答之前或之后发生.
   带请求打开已在运行的单例应用时请求交给它 (`running: true`), 不开新窗口; 要新窗口给 `newWindow: true` (清单 `multiple` 的应用才真开).
   宿主上的本地会话 (`js/launcher/src/local/session.ts` `#placing`) 把 `size` (整数逻辑像素, 不对是 400) 作新窗口的内容尺寸 (代替清单的 `size`), `parent` / `modal`
   交给宿主窗口 (`GrantOptions`), `hidden` (不给时看清单 `window.hidden`) 让新窗口藏着开 (只有桌面和应用开自己时能给 `hidden: true`, 别的应用 403: 否则能悄悄起一个看不见的别家应用): `parent` 是开着的窗口号 (不存在 404), 应用只能写自己应用的窗口 (别人的 403), 桌面任意; 有父窗口时不用记住的位置, 居中在父窗口上方.
+  `path` (`/…`, 可带查询, 不带片段, 不能是 `//主机`; `PageSource.ownPage`) 让应用自己的新窗口开在自己源上的这一页, 不是入口 (欢迎消息的 `path` → 会话的 `path` → `webInit` 的 `url`;
+  只有应用开自己时能给, 桌面和别的应用 403, 入口不是 HTML 页 (也不是后端渲染的 `/` 结尾) 的 400; 后端渲染的应用就向后端取这一页; 只在真起新窗口时用, 交给已在运行的实例时不管).
+  重载回到它当时的地址, `acdev dev` 的重载回入口. Electron 应用开新 `BrowserWindow` 用它直接到 hub 的启动地址 (`/?bw=<号>`).
   `size: [宽, 高]`  是这次新窗口的页面尺寸, 单位同清单 `size` (内容区的逻辑像素, 窗框另算), 只在真起新进程时用, 已在运行的单例不改;
   管家要两个有限正数 (取整后 1–16384), 否则 400 `bad_request`, 不给或 null 等于没给; 带请求打开 (`open-file`、`open-link`) 同理.
   `acde:openPath(path)` 回 `no_app` (404) 时运行时不弹任何东西, 「打开方式」由桌面自己画 (`acde:handlers` + `acde:setDefault`).
