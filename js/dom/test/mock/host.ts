@@ -93,6 +93,20 @@ export class MockHost implements HostNative {
     return [...this.aliases]
   }
 
+  readonly schemes: [string, boolean][] = []
+
+  addAppScheme(name: string, standard: boolean): void {
+    const key = name.toLowerCase()
+    if (['http', 'https', 'file', 'data', 'blob', 'acde', 'javascript', 'about', 'ws', 'wss'].includes(key)) throw new TypeError(`${key}: URLs are the web's or the runtime's, not the app's own`)
+    const known = this.schemes.find(([n]) => n === key)
+    if (known) known[1] ||= standard
+    else this.schemes.push([key, standard])
+  }
+
+  appSchemes(): [string, boolean][] {
+    return this.schemes.map(([n, s]) => [n, s])
+  }
+
   urlAlias(url: string): string | undefined {
     const found = this.aliases.filter(([from]) => url.startsWith(from)).sort((a, b) => b[0].length - a[0].length)[0]
     return found ? `${found[1]}${url.slice(found[0].length)}` : undefined
@@ -158,7 +172,10 @@ export class MockHost implements HostNative {
   parseUrl(input: string, base: string | null) {
     try {
       const u = base === null ? new URL(input) : new URL(input, base)
-      return { href: u.href, origin: u.origin, protocol: u.protocol, username: u.username, password: u.password, host: u.host, hostname: u.hostname, port: u.port, pathname: u.pathname, search: u.search, hash: u.hash }
+      const own = u.protocol === 'blob:' ? URL.parse(u.pathname) : u
+      const scheme = own?.protocol.slice(0, -1)
+      const standard = own && this.schemes?.some(([n, s]) => n === scheme && s) && own.host
+      return { href: u.href, origin: standard ? `${scheme}://${own.host}` : u.origin, protocol: u.protocol, username: u.username, password: u.password, host: u.host, hostname: u.hostname, port: u.port, pathname: u.pathname, search: u.search, hash: u.hash }
     } catch {
       return null
     }

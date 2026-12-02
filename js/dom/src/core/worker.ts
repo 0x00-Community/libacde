@@ -27,6 +27,8 @@ export interface WorkerEnv {
   readonly backendPort: number | null
   /** the page's URL aliases (acde:window alias), which the worker's thread loads its modules and requests through too */
   readonly aliases?: readonly (readonly [string, string])[]
+  /** the schemes the app's backend serves ([name, standard]), which the worker loads and gives origins to as its page does */
+  readonly schemes?: readonly (readonly [string, boolean])[]
 }
 
 const RECEIVE = Symbol('receive')
@@ -64,6 +66,7 @@ function environment(url: string, name: string): WorkerEnv {
     hardwareConcurrency: Number(navigator.hardwareConcurrency ?? 4),
     backendPort: backendPort(),
     aliases: host.urlAliases?.() ?? [],
+    schemes: host.appSchemes?.() ?? [],
   }
 }
 

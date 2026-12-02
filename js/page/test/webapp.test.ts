@@ -153,3 +153,16 @@ test('acde.window.load and reload hand the navigation to the page as the user ag
   assert.throws(() => self.api.load(1 as never), /url is a string/)
   assert.throws(() => self.api.load('/x', { history: 'auto' as never }), /history is 'push' or 'replace'/)
 })
+
+test('acde.window.serveScheme takes a scheme name and hands it to the page', async () => {
+  const { WindowSelf } = await import('../src/remote.ts')
+  const surface = new Proxy({}, { get: () => () => undefined })
+  const self = new WindowSelf({} as never, surface as never, globalThis as never, null, WindowSelf.output(0, 0, 1))
+  const served: [string, boolean][] = []
+  self.onServeScheme = (name, standard) => void served.push([name, standard])
+  self.api.serveScheme('app', { standard: true })
+  self.api.serveScheme('vscode-file')
+  assert.deepEqual(served, [['app', true], ['vscode-file', false]])
+  assert.throws(() => self.api.serveScheme('app://'), /a URL scheme, without the colon/)
+  assert.throws(() => self.api.serveScheme('1x'), /a URL scheme/)
+})

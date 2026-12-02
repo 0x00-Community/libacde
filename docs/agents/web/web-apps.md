@@ -26,10 +26,24 @@
   源码一路是字节, 不在 JS 里解码: `requestSync` 把回应的各块在 Rust 里接成一块 (`one_body`), `exchangeSync` 只有一块时原样交回, `moduleBytes` 交回这个
   `Uint8Array`, `modules.rs` 就地读它 (去掉 UTF-8 BOM), 经 `String::new_from_utf8` (ASCII 只拷一次, 别的用 simdutf 转) 建成 V8 字符串; dev 模式的尾巴
   (`inspector::module_text`) 也拼在字节上, 行数只给运行时自己的包数. `moduleSource` 是解码成文字的版本, 给只收文字的引擎 (`setModuleSource`).
-  **地址别名** (`acde:window` `alias(from, to)`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
+  **应用自己的 scheme** (`acde:window` `serveScheme(name, {standard})`; 登记在运行时的表里, Rust `src/host/schemes.rs`, 按线程, 页面和它的隔离世界共用,
+  JS 经 `host.addAppScheme` / `appSchemes` 读写, acde-dom `core/schemes.ts`): 窗口的这个 scheme 的地址都是应用的, 所有载入 (文档、模块、`fetch`、XHR、
+  样式表、图片、字体、Worker) 都经后端 (`core/backend.ts` `backendTarget`: 只给应用自己的文档, 即源是 `http://acde.local` 或已登记的 scheme 的; 目标
+  的 `path` 是整个地址). 原生层 (`src/host/backend.rs` `scheme_request` → `schemes::backend_request`) 把它拆成路径 + `Host: <地址的主机>`, 加上
+  `acde-scheme: <名字>`; 页面自己写的 `acde-scheme` 一律去掉 (同 `acde-window`), 没登记的 scheme 的地址拒绝, 所以后端可以信这个头. 标准的 scheme
+  (`standard: true`, 同 Electron 的 `registerSchemesAsPrivileged` standard) 的地址有自己的源 `<scheme>://<主机>[:端口]` (`url_fields` 的 `origin`,
+  也算 `blob:<这个源>/…`), 别的是不透明源. 文档可以就在这样的地址上: `acde:window` `load('app://obsidian.md/index.html')` (或页面自己导航过去,
+  `WebAppPage.#navigate` 和启动器 `#reload` 只认 `http://acde.local/` 和这个窗口登记过的 scheme 的地址), 新文档从后端取 (`PageSource.served`, 后端答什么
+  就显示什么, 不回退到 entry), `location`、`document.URL`、`origin`、相对地址和 `/` 开头的地址都按它. 登记随窗口: 页面经 `window.serveScheme` 告诉启动器,
+  之后的文档 `init.schemes` 带着它在解析地址之前登记; Worker 随 `WorkerEnv.schemes`.
+  源之间的隔离: 应用的各个源 (`http://acde.local` 和各个标准 scheme 的) 之间的请求是跨源的 (`core/backend.ts` `crossApp`): 带 `Origin`、非简单请求先预检、
+  回答要允许这个源 (CORS, 同对网络), 不带 cookie; cookie 罐只是 `http://acde.local` 的 (scheme 的文档 `document.cookie` 是空的, 写入不存; 发往 scheme
+  的请求不带也不存). 例外: 应用包里的文件 (`http://acde.local` 的资源, GET / HEAD) 应用自己的哪个源都能直接读, 它们是应用发出来的代码和资源, 不是哪个源的
+  数据 (Electron 的 preload 要从包里 `require`). 别的站点的文档 (`<iframe>` 里的远程页面) 碰不到应用的 scheme. 还没有: 网页存储 (`localStorage`、IndexedDB、
+  Cache) 仍按应用分区, 不按源, 同一应用的几个源共用一份.
+  **地址别名** (`acde:window` `alias(from, to)`, 已过时, 改用 `serveScheme`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
   之后以 `from` 开头的地址都从 `ORIGIN + to + 余下部分` 取: 模块 (`modules.rs` `mapped` 解析完再换, `import` 的入口也换; 表在线程里, 页面和它的隔离世界共用) 和
   `core/net` `route` (fetch、XHR、样式表、图片、字体都经它). 同一个 `from` 再设就换掉旧的; 最长前缀优先. 表按线程: 页面开 Worker 时把当时的别名随 `WorkerEnv.aliases` 交给它 (`urlAliases`), Worker 线程里照设一遍; 脚本地址本身是别名地址的也先换掉.
-  Electron 预加载按主进程注册了 `protocol.handle` 的 scheme 设 `<scheme>://` → `/__acde_electron/protocol/<scheme>/~`.
 - **代码缓存** (src/host `code_cache.rs` 存取, 和引擎无关; `modules.rs` 的 `lookup` / `settled` / `produce_owed` 是 V8 这边), 同 Chromium 给 V8 的
   `CachedData`: 页面从地址取来的模块 (本地文件或后端供的) 和 classic `<script src>` (`host.runScriptBytes`, 没有它的引擎照旧 `runScript` 文字),
   源码至少 1 KiB 的, 第一次编译后把 V8 的代码缓存写到盘上, 下次同样的源码直接反序列化, 不再解析. 内联脚本、内联模块、`blob:` / `data:`、Worker 不缓存.

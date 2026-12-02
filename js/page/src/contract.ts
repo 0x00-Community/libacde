@@ -110,6 +110,7 @@ export interface WebInit {
   readonly request?: Record<string, unknown> | null
   readonly url?: string | null
   readonly history?: SessionHandoff | null
+  readonly schemes?: readonly (readonly [string, boolean])[]
   readonly sockets?: string
   readonly channel?: boolean
   readonly devState?: unknown

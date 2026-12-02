@@ -1,4 +1,4 @@
-import { hostTime, type SessionHandoff, type WebInternals } from '@acde/dom'
+import { appSchemes, hostTime, type SessionHandoff, type WebInternals } from '@acde/dom'
 import { PageSource } from './page'
 import { WindowSelf } from './remote'
 import type { Rpc } from './rpc'
@@ -84,7 +84,7 @@ export class WebAppPage {
   }
 
   #navigate(url: string, target: string, session: SessionHandoff | null): void {
-    if (url.startsWith(`${PageSource.ORIGIN}/`)) {
+    if (url.startsWith(`${PageSource.ORIGIN}/`) || appSchemes.url(url)) {
       if (this.#leave()) this.#afterTask('reload', url, session)
       return
     }

@@ -3,6 +3,7 @@ import {
   allowedHeaders,
   backendTarget,
   cookies,
+  crossApp,
   dialOf,
   isRemote,
   requestHeaders,
@@ -22,6 +23,7 @@ import { acceptLanguage } from './language'
 import { isDisturbed, readAllBytes, ReadableStream, streamOfBytes, type ReadableStreamDefaultController } from '../streams'
 import { objectUrls, URL, URLSearchParams } from '../url'
 import { Headers, type HeadersInit } from './headers'
+import { appSchemes, HOME_ORIGIN } from '../schemes'
 
 export const net = {
   base: () => 'http://acde.local/',
@@ -65,6 +67,10 @@ export function backendFailed(method: string, url: string, message: string): voi
 }
 
 export function browserHeaders(page: readonly Header[], accept: boolean): Header[] {
+  return pageBrowserHeaders(page, accept)
+}
+
+function pageBrowserHeaders(page: readonly Header[], accept: boolean): Header[] {
   const out: Header[] = [...page]
   const has = (name: string) => out.some(([n]) => n.toLowerCase() === name)
   const navigator = G['navigator'] as { userAgent?: string; languages?: readonly string[] } | undefined
@@ -182,7 +188,8 @@ export function route(given: string, method: string): Routed {
     return null
   }
   const own = ownPlace()
-  if (!connection && parsed.origin === own.origin && (method === 'GET' || method === 'HEAD')) {
+  const home = appSchemes.ownsOrigin(own.origin) ? HOME_ORIGIN : own.origin
+  if (!connection && parsed.origin === home && (method === 'GET' || method === 'HEAD')) {
     const bytes = host.readAsset(parsed.href)
     if (bytes) return { asset: { bytes, type: typeOfName(parsed.pathname) || 'application/octet-stream' } }
   }
@@ -579,7 +586,7 @@ export function exchange(
     switch (event.type) {
       case 'head': {
         const all = event.headers ?? []
-        if (!isRemote(target) && withCookies) for (const [name, value] of all) if (name.toLowerCase() === 'set-cookie') cookies.store(value, target.path)
+        if (!isRemote(target) && !target.scheme && !crossApp(target, own) && withCookies) for (const [name, value] of all) if (name.toLowerCase() === 'set-cookie') cookies.store(value, target.path)
         const location = headerOf(all, 'location')
         const redirecting = REDIRECTS.has(event.status) && location !== null && request.redirect !== 'manual'
         if (tainting === 'cors') {
@@ -637,9 +644,10 @@ export function exchange(
         return fail(event.message)
     }
   }
-  const remote = (target: RemoteTarget, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Uint8Array | null): void => {
+  const remote = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Uint8Array | null): void => {
     if (request.mode === 'same-origin') return fail(`mode 'same-origin' does not allow a request to ${target.origin}`)
     const page = allowedHeaders(pageHeaders)
+    const browserHeaders = (given: readonly Header[], accept: boolean): Header[] => (isRemote(target) ? pageBrowserHeaders(given, accept) : [['host', target.host], ...pageBrowserHeaders(given, accept)])
     if (request.mode === 'script') {
       let mine: number | null = null
       const headers = browserHeaders(page, true).concat([['referer', `${own}/`]])
@@ -677,7 +685,7 @@ export function exchange(
     current = mine = ask(target, 'OPTIONS', browserHeaders(preflight, false).concat([['referer', `${own}/`]]), null, onPreflight)
   }
   const send = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Uint8Array | null): void => {
-    if (isRemote(target)) return remote(target, url, method, pageHeaders, body)
+    if (isRemote(target) || crossApp(target, own)) return remote(target, url, method, pageHeaders, body)
     const headers = requestHeaders(pageHeaders, target, { origin: method !== 'GET' && method !== 'HEAD', cookies: withCookies })
     if (!headers.some(([n]) => n.toLowerCase() === 'accept')) headers.push(['accept', '*/*'])
     let mine: number | null = null

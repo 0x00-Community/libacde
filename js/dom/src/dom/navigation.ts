@@ -5,6 +5,7 @@ import { defineHandlers, ErrorEvent, Event, eventCancel, eventDispatching, Event
 import { DOMException } from '../core/exception'
 import { G, host, illegal, KEY, tag } from '../core/host'
 import { cloneFailure } from '../core/message'
+import { appSchemes } from '../core/schemes'
 import { URL } from '../core/url'
 import { NONE } from '../native'
 import type { Element } from './element'
@@ -171,14 +172,10 @@ function withoutFragment(url: URL): string {
   return url.hash ? url.href.slice(0, -url.hash.length).replace(/#$/, '') : url.href.replace(/#$/, '')
 }
 
-export const schemeHooks = {
-  rewritable: (_protocol: string): boolean => false,
-}
-
 export function canRewrite(target: URL, document: URL): boolean {
   if (target.protocol !== document.protocol || target.username !== document.username || target.password !== document.password) return false
   if (target.host !== document.host || target.port !== document.port) return false
-  if (target.protocol === 'http:' || target.protocol === 'https:' || schemeHooks.rewritable(target.protocol)) return true
+  if (target.protocol === 'http:' || target.protocol === 'https:' || appSchemes.standard(target.protocol)) return true
   if (target.protocol === 'file:') return target.pathname === document.pathname
   return target.pathname === document.pathname && target.search === document.search
 }
@@ -1074,7 +1071,7 @@ export const leaving = { value: false }
 
 function fires(url: URL): boolean {
   if (['http:', 'https:', 'about:', 'blob:', 'data:', 'file:'].includes(url.protocol)) return true
-  return schemeHooks.rewritable(url.protocol)
+  return appSchemes.standard(url.protocol)
 }
 
 function rewritable(href: string): boolean {

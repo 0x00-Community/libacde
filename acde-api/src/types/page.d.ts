@@ -550,10 +550,16 @@ export interface AcdeWindow {
     effect?: import('./window-look/index').BackdropEffect,
   ): void
   requestActivate(): void
-  /** URLs that start with `from` (`<scheme>://…`, a scheme of the app's own, not http(s), file, data, blob or acde) load
-   * from the page's origin at `to` (a path, `/…`) + the rest: modules, fetch, XHR, stylesheets, images and fonts, page-wide.
-   * An Electron app's `vscode-file://` pages are served this way. The same `from` again replaces the earlier `to`. */
+  /** @deprecated 改用 serveScheme */
   alias(from: string, to: string): void
+  /** Makes `name` (a URL scheme without the colon, not one of the web's or the runtime's) a scheme of the app's own: every load of
+   * its URLs in this window (documents, modules, fetch, XHR, stylesheets, images, fonts, workers) goes to the app's backend, which
+   * gets the path with the `Host` of the URL and the runtime's `acde-scheme: <name>` header. A document can live at such a URL
+   * (`load('app://host/index.html')`): `location`, `document.URL` and relative URLs follow it. A `standard` scheme's URLs have an
+   * origin of their own (`<name>://<host>[:<port>]`), isolated from the app's `http://acde.local` and from each other by the same-origin
+   * policy and CORS, like Electron's `registerSchemesAsPrivileged` standard schemes; others have an opaque origin. It holds for the
+   * window's later documents too. */
+  serveScheme(name: string, options?: { standard?: boolean }): void
   /** Loads `url` (relative to the page) in this window the way the user agent does, like a browser's address bar or Electron's
    * `loadURL`: the page gets no `navigate` event and cannot cancel it (its `beforeunload` is still asked). `history` adds a session
    * history entry (`push`, the default) or replaces the current one. */

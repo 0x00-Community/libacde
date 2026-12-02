@@ -50,6 +50,7 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
         "setReporter" => set_reporter,
     );
     crate::host::binding::v8::install(scope, obj, crate::host::encoding::ENCODING);
+    crate::host::binding::v8::install(scope, obj, crate::host::schemes::SCHEMES_NATIVE);
     let compression = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, compression, crate::host::compression::COMPRESSION);
     bind::set(scope, obj, "compression", compression.into());
@@ -309,7 +310,7 @@ pub(crate) fn url_fields(input: &str, base: Option<&str>) -> Option<[(&'static s
     let hash = url.fragment().filter(|f| !f.is_empty()).map(|f| format!("#{f}")).unwrap_or_default();
     Some([
         ("href", url.as_str().to_owned()),
-        ("origin", url.origin().ascii_serialization()),
+        ("origin", crate::host::schemes::origin_of(&url).unwrap_or_else(|| url.origin().ascii_serialization())),
         ("protocol", format!("{}:", url.scheme())),
         ("username", url.username().to_owned()),
         ("password", url.password().unwrap_or("").to_owned()),
@@ -354,6 +355,7 @@ pub fn clear() {
     let placeholders = PLACEHOLDERS.with(|p| std::mem::take(&mut *p.borrow_mut()));
     drop((hooks, placeholders));
     crate::host::encoding::clear();
+    crate::host::schemes::clear();
 }
 
 fn clone_hooks(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {

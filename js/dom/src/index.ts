@@ -81,6 +81,7 @@ import {
   deliverObservations, deliverResizes, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, watching,
 } from './dom/observers'
 import { loadedHooks, loadPage } from './dom/page'
+import { appSchemes } from './core/schemes'
 import {
   Navigation,
   NavigateEvent,
@@ -143,6 +144,7 @@ export { allows, frameOf, type FrameSource, type IframesNative } from './dom/ifr
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
 export { NO_NETWORK } from './core/net'
 export type { SessionHandoff } from './dom/navigation'
+export { appSchemes, HOME_ORIGIN } from './core/schemes'
 export { linePort, PORT_LIMIT, type LinePort, type PortLine } from './core/message'
 export {
   observe,
@@ -176,6 +178,8 @@ export interface InstallOptions extends CoreOptions, NavigatorOptions {
   readonly scripting?: boolean
   readonly opaqueOrigin?: boolean
   readonly session?: SessionHandoff | null
+  /** the schemes the app's backend serves ([name, standard]): registered before the document's URL is parsed */
+  readonly schemes?: readonly (readonly [string, boolean])[]
 }
 
 export interface WebInternals {
@@ -239,6 +243,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       if (destination === 'style') loads.expect()
     })
   })
+  appSchemes.load(options.schemes ?? [])
   documentUrlWatch.changed = (href) => domNative.setBaseUrl(href)
   domNative.setBaseUrl(env.url)
   env.url = hostNative.parseUrl(options.url, null)?.href ?? options.url

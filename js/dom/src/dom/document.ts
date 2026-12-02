@@ -1,4 +1,5 @@
 import { CustomEvent, defineHandlers, Event, EventTarget } from '../core/event'
+import { appSchemes } from '../core/schemes'
 import { URL } from '../core/url'
 import { cookies } from '../core/backend'
 import { DOMException, guard } from '../core/exception'
@@ -217,9 +218,11 @@ export class Document extends Node {
     if (this.documentElement) setAttribute(this.documentElement, 'dir', String(value))
   }
   get cookie(): string {
-    return cookies.header(new URL(env.url).pathname, true)
+    const url = new URL(env.url)
+    return appSchemes.has(url.protocol) ? '' : cookies.header(url.pathname, true)
   }
   set cookie(value: string) {
+    if (appSchemes.has(new URL(env.url).protocol)) return
     cookies.store(String(value), '/', true)
   }
   get timeline(): unknown {

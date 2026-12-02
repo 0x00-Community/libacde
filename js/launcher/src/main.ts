@@ -10,6 +10,7 @@ import { Rpc } from '../../page/src/rpc'
 import { SessionLanguage } from '../../page/src/language'
 import { PageSource } from '../../page/src/page'
 import { SessionHistory } from '../../page/src/history'
+import { ServedSchemes } from './app/schemes'
 import { appIconFile, desktopInit, hostNavigator, webInit, type Place } from './app/app'
 import { FakeLock } from './app/lock'
 import { PageCalls } from './app/page'
@@ -444,6 +445,8 @@ class Launcher {
         return undefined
       case 'reload':
         return this.#reload(args[0], args[1])
+      case 'serveScheme':
+        return this.#serveScheme(args[0], args[1])
       case 'devreload':
         return void this.#devReload(false, true)
       case 'capabilities':
@@ -466,9 +469,15 @@ class Launcher {
     }
   }
 
+  #serveScheme(name: unknown, standard: unknown): boolean {
+    const served = ServedSchemes.added(this.#init!.schemes ?? [], name, standard)
+    if (served) this.#init = { ...this.#init!, schemes: served }
+    return served !== null
+  }
+
   #reload(url: unknown, history: unknown): boolean {
     const given = url === undefined || url === null ? null : String(url)
-    if (this.#closing || this.#reloading || (given !== null && !given.startsWith(`${PageSource.ORIGIN}/`))) return false
+    if (this.#closing || this.#reloading || (given !== null && !ServedSchemes.pageUrl(this.#init!.schemes ?? [], given))) return false
     if (given !== null) this.#init = { ...this.#init!, url: given }
     this.#init = { ...this.#init!, history: SessionHistory.kept(history) }
     this.#reloading = true

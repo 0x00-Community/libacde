@@ -1,5 +1,5 @@
 import { Notices } from './notices'
-import { install, installBackendTransport, linePort, observe } from '@acde/dom'
+import { appSchemes, install, installBackendTransport, linePort, observe } from '@acde/dom'
 import type {
   AudioNative, BackendTransport, CaptureNative, CodecsNative, DeviceNative, DomNative, GpuNative, HostNative, IframesNative, Reporter, StorageNative, WebglNative,
   WorkersNative,
@@ -148,6 +148,7 @@ async function boot(natives: WebNatives): Promise<void> {
   const page = install(globalThis, dom, host, {
     url: (htmlEntry ? init.url : undefined) ?? `${PageSource.ORIGIN}/`,
     session: htmlEntry ? (init.history ?? null) : null,
+    schemes: init.kind === 'window' ? (init.schemes ?? []) : [],
     ...init.languages,
     ...init.navigator,
     ...(natives.storage && { storage: natives.storage }),
@@ -336,6 +337,10 @@ async function boot(natives: WebNatives): Promise<void> {
   web.onBounds = (bounds) => self?.placed(bounds)
   web.onHostControls = (on) => self?.hostControlsChanged(on)
   if (self) {
+    self.onServeScheme = (name, standard) => {
+      appSchemes.add(name, standard)
+      void rpc.call('window', 'serveScheme', [name.toLowerCase(), standard]).catch(() => undefined)
+    }
     self.onLoad = (url, history) => page.userAgentNavigate(url === null ? null : new globalThis.URL(url, page.env.url).href, history)
     self.onZoom = (factor) => web.setZoom(factor)
     self.zoomOf = () => web.zoom
@@ -373,10 +378,11 @@ async function boot(natives: WebNatives): Promise<void> {
   StartupTimeline.mark('page load started')
   const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null
   const asset = htmlEntry && !files ? host.readAsset(`${PageSource.ORIGIN}${init.app!.entry}`) : null
-  const served = htmlEntry && PageSource.isServer(init.app!.entry)
+  const schemeDocument = htmlEntry && !!init.app?.backend && !!init.url && appSchemes.url(init.url)
+  const served = htmlEntry && (PageSource.isServer(init.app!.entry) || schemeDocument)
   const fromBackend = !served && htmlEntry && !!init.app?.backend && PageSource.fromBackend(init.url, isAsset)
   // asking the backend must not read the page's own URL as the entry; it does again if the backend gives no page
-  if (fromBackend) ownIsEntry = false
+  if (fromBackend || schemeDocument) ownIsEntry = false
   const asked = init.url ?? `${PageSource.ORIGIN}/`
   const fetched = served ? await PageSource.served(page.window as never, asked) : fromBackend ? await PageSource.backendPage(page.window as never, asked) : null
   if (fromBackend && !fetched) ownIsEntry = true
@@ -413,7 +419,7 @@ async function boot(natives: WebNatives): Promise<void> {
       if (init.app?.window?.world === 'isolated' && natives.world) {
         const create = natives.world.create
         const options: WorldOptions = {
-          origin: PageSource.ORIGIN,
+          origin: String(page.window.location.origin),
           backendPort: init.app.backend ? init.app.backend.port : null,
           mode: 'isolated',
           importInMain: (inMain) => host.importModule(inMain),

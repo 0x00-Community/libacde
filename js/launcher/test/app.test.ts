@@ -93,3 +93,25 @@ test('a wallpaper is a #rrggbb or #rrggbbaa colour and an optional absolute imag
   assert.throws(() => wallpaperOf({ color: '#fff' }), (e: { code?: string }) => e.code === 'bad_color')
   assert.throws(() => wallpaperOf({ color: '#FFFFFF', image: 'wall.png' }), (e: { code?: string }) => e.code === 'bad_request')
 })
+
+test('a window keeps the schemes its pages serve; it loads documents of them and of the app\'s origin only', async () => {
+  const { ServedSchemes } = await import('../src/app/schemes.ts')
+  const { SessionHistory } = await import('../../page/src/history.ts')
+  const caller = { window: 3, desktop: false, managed: true }
+  assert.equal(route('window', 'serveScheme', ['app', true], caller), 'serveScheme', 'kept here, also under a manager')
+  let served = ServedSchemes.added([], 'app', true)!
+  served = ServedSchemes.added(served, 'app', false)!
+  assert.deepEqual(served, [['app', true]], 'standard once is standard')
+  assert.equal(ServedSchemes.added(served, 'App', true), null)
+  assert.equal(ServedSchemes.added(served, 'a b', true), null)
+  assert.equal(ServedSchemes.pageUrl(served, 'app://obsidian.md/index.html'), true)
+  assert.equal(ServedSchemes.pageUrl(served, 'http://acde.local/x'), true)
+  assert.equal(ServedSchemes.pageUrl(served, 'vscode-file://vscode-app/x'), false)
+  assert.equal(ServedSchemes.pageUrl(served, 'https://example.com/'), false)
+  const entry = { url: 'app://obsidian.md/', key: 'k', id: 'i', doc: '', classic: null, state: null }
+  assert.equal(SessionHistory.kept({ entries: [entry], index: 1, type: 'push', from: null }), null, 'an index past the list')
+  assert.equal(SessionHistory.kept({ entries: [{ ...entry, url: 1 }], index: 0, type: 'push', from: null }), null)
+  assert.equal(SessionHistory.kept({ entries: [entry], index: 0, type: 'jump', from: null }), null)
+  const long = SessionHistory.kept({ entries: Array.from({ length: 60 }, (_, i) => ({ ...entry, key: `k${i}` })), index: 59, type: 'push', from: null })!
+  assert.deepEqual([long.entries.length, long.index, long.entries[0]!.key], [50, 49, 'k10'])
+})

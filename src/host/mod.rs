@@ -31,6 +31,7 @@ mod platform;
 mod profile;
 pub(crate) mod realm;
 mod rt;
+pub(crate) mod schemes;
 mod storage;
 mod surface;
 mod sys;
