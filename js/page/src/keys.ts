@@ -73,13 +73,18 @@ export function keyCode(name: string): number | null {
   return null
 }
 
+const US_SHIFTED_DIGITS = ')!@#$%^&*('
+const US_PUNCTUATION: Record<string, readonly [string, string]> = {
+  Minus: ['-', '_'], Equal: ['=', '+'], BracketLeft: ['[', '{'], BracketRight: [']', '}'], Backslash: ['\\', '|'], Semicolon: [';', ':'],
+  Quote: ["'", '"'], Backquote: ['`', '~'], Comma: [',', '<'], Period: ['.', '>'], Slash: ['/', '?'], Space: [' ', ' '],
+}
 const BUTTONS: Record<number, number> = { 272: 0, 273: 2, 274: 1, 275: 3, 276: 4 }
 const MODIFIER: Record<string, keyof Modifiers> = { Shift: 'shift', Control: 'ctrl', Alt: 'alt', Meta: 'meta' }
 
 export class ShellInput {
   readonly #hitTest: (x: number, y: number) => number | null
   readonly #mods = { shift: false, ctrl: false, alt: false, meta: false }
-  readonly #held = new Set<number>()
+  readonly #held = new Map<number, { key: string; shift: boolean } | null>()
   #scale: number
 
   constructor(hitTest: (x: number, y: number) => number | null, scale: number) {
@@ -94,8 +99,8 @@ export class ShellInput {
     const down = raw.type === 'keydown'
     if (mod) this.#mods[mod] = down
     const repeat = down && this.#held.has(raw.code ?? 0)
-    if (down) this.#held.add(raw.code ?? 0)
-    else this.#held.delete(raw.code ?? 0)
+    if (down && !repeat) this.#held.set(raw.code ?? 0, null)
+    else if (!down) this.#held.delete(raw.code ?? 0)
     return repeat
   }
 
@@ -145,9 +150,13 @@ export class ShellInput {
       case 'keydown':
       case 'keyup': {
         const [code, named] = KEYS[raw.code ?? -1] ?? [`Unidentified${raw.code}`]
+        const pressed = raw.type === 'keyup' ? this.#held.get(raw.code ?? 0) : null
         const repeat = this.track(raw)
         const char = raw.key && raw.key >= ' ' && raw.key !== '\x7f' ? raw.key : null
-        const key = named && named.length > 1 ? named : (char ?? named ?? ShellInput.#fallback(code, this.#mods.shift))
+        const shift = this.#mods.shift
+        const typed = pressed && pressed.shift === shift ? pressed.key : null
+        const key = named && named.length > 1 ? named : (char ?? typed ?? named ?? ShellInput.#fallback(code, shift))
+        if (raw.type === 'keydown' && this.#held.has(raw.code ?? 0)) this.#held.set(raw.code ?? 0, { key, shift })
         return { type: raw.type, key, code, keycode: raw.code ?? 0, repeat, modifiers: { ...this.#mods } }
       }
       default: return null
@@ -160,7 +169,8 @@ export class ShellInput {
 
   static #fallback(code: string, shift: boolean): string {
     if (code.startsWith('Key')) return shift ? code.slice(3) : code.slice(3).toLowerCase()
-    if (code.startsWith('Digit')) return code.slice(5)
-    return code === 'Space' ? ' ' : 'Unidentified'
+    if (code.startsWith('Digit')) return shift ? US_SHIFTED_DIGITS[Number(code.slice(5))]! : code.slice(5)
+    const us = US_PUNCTUATION[code]
+    return us ? us[shift ? 1 : 0] : 'Unidentified'
   }
 }
