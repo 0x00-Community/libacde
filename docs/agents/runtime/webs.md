@@ -21,6 +21,9 @@
   (见 `docs/agents/runtime/desktop.md`), 启动器从原生 `titlebarHeight()` 取, 没有时用 `frame.ts` 的缺省 `Frame.HEIGHT` (32), 经 `WebInit.titlebar` 和
   `claimSurface(token, {frame})` 交给 surface; 画法在 render 的 `Decoration`. 全屏时窗框照旧在. `acde:inspect` 看不到窗框
   (页面坐标加 `contentOffset`).
+  - **换窗框**: `acde.window.setFrame(frame, controls?)` (`js/page/src/windowframe.ts` `WindowFrames`) 查参数、调 surface 的 `setFrame` (回新的 `contentOffset`,
+    inspect 和渲染报告按它换算坐标), 再把选择 (`FrameChoice`) 经 `window.setFrame` 报给启动器; 启动器记在窗口上, 页面重起 (导航、重载) 时放进 `WebInit.frame`,
+    新文档的 `claimSurface` 直接按它认领 (浮层的按钮样式随后补一次 `setFrame`), 不会先闪一下清单的窗框.
   - **CSS 环境变量**: 浮层窗口 (`frame: 'overlay'`) 收到 `titlebararea` 时, js/dom 的 `WindowControlsOverlay.set` 先经 DomNative `setEnvironment`
     把 `env(titlebar-area-x / -y / -width / -height)` 设成那块区域 (页面 CSS 像素, 带 `px`), 再发 `geometrychange`, 事件处理里读到的样式已是新值;
     按钮收起 (四项都没有) 时收回这四个名字, `env()` 用页面写的后备值 (没写后备时整条声明无效), 和浏览器一样. 一路是 render `Dom::set_environment` → blitz

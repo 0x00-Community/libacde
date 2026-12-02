@@ -1,6 +1,6 @@
 import type {
-  AppMenu, BackdropEffect, CurrentMaterial, MaterialName, MaterialOptions, NativeWindow, WindowApp, WindowEdge, WindowEventName, WindowMaterial, WindowMode,
-  WallTone, WindowBounds, WindowOutput, WindowRect, WindowSizeLimits, WindowState,
+  AppFrame, AppMenu, BackdropEffect, CurrentMaterial, MaterialName, MaterialOptions, NativeWindow, WindowApp, WindowEdge, WindowEventName, WindowMaterial, WindowMode,
+  WallTone, WindowBounds, WindowControlsOptions, WindowOutput, WindowRect, WindowSizeLimits, WindowState,
 } from '@acde/api'
 import type { AppOrigin, ServiceShape, WebInit, WireMenu } from './contract'
 import { Level, Log } from './log'
@@ -13,6 +13,7 @@ import type { Approval } from './broker/access/approval/permissions'
 import type { HandOver } from './pagecalls'
 import { cornerShape } from './frametheme.ts'
 import { CAPABILITY_MODULES, type CapabilityStatus } from '@acde/api/manifest'
+import type { WindowFrames } from './windowframe'
 
 export class WindowList {
   static readonly EVENTS = WINDOWS_EVENT_NAMES
@@ -231,6 +232,7 @@ export class WindowSelf {
   handOver: HandOver | null = null
 
   readonly #addAlias: (from: string, path: string) => void
+  readonly #frames: WindowFrames | null
 
   constructor(
     rpc: Rpc,
@@ -241,7 +243,9 @@ export class WindowSelf {
     addAlias: (from: string, path: string) => void = () => {
       throw new TypeError('acde.window.alias: this page loads no aliased URLs')
     },
+    frames: WindowFrames | null = null,
   ) {
+    this.#frames = frames
     this.#rpc = rpc
     this.#surface = surface
     this.#page = page
@@ -258,6 +262,15 @@ export class WindowSelf {
 
   get state(): WindowState {
     return this.#state
+  }
+
+  get frame(): AppFrame {
+    return this.#frames?.frame ?? true
+  }
+
+  #setFrame(frame: AppFrame, controls?: WindowControlsOptions): void {
+    if (!this.#frames) throw Object.assign(new Error('acde.window.setFrame: this window has no frame to change'), { name: 'NotSupportedError' })
+    this.#frames.set(frame, controls)
   }
 
   get output(): WindowOutput {
@@ -404,6 +417,7 @@ export class WindowSelf {
     wallTone: (): WallTone => this.#wallTone,
     requestActivate: () => this.#surface.requestActivate(),
     alias: (from: string, to: string) => this.#alias(from, to),
+    setFrame: (frame: AppFrame, controls?: WindowControlsOptions) => this.#setFrame(frame, controls),
     setBounds: (bounds: Partial<WindowBounds>) => this.#setBounds(bounds),
     setZoom: (factor: number) => void this.onZoom(factor),
     setSizeLimits: (limits: WindowSizeLimits) => this.#setSizeLimits(limits),
@@ -624,6 +638,7 @@ export class RemoteBridge {
     Object.defineProperty(value, 'output', { get: () => self.output, enumerable: true })
     Object.defineProperty(value, 'bounds', { get: () => self.bounds, enumerable: true })
     Object.defineProperty(value, 'visible', { get: () => self.visible, enumerable: true })
+    Object.defineProperty(value, 'frame', { get: () => self.frame, enumerable: true })
     Object.defineProperty(value, 'hostControls', { get: () => self.hostControls, enumerable: true })
     Object.defineProperty(value, 'minimizable', { get: () => self.minimizable, enumerable: true })
     Object.defineProperty(value, 'zoom', { get: () => self.zoomOf(), enumerable: true })

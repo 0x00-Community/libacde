@@ -49,7 +49,7 @@ export class PageInspect {
     readonly page: WebInternals,
     readonly dom: DomNative,
     readonly host: Host,
-    readonly offset: readonly [number, number],
+    readonly offset: () => readonly [number, number],
   ) {}
 
   serve(method: string, args: unknown[]): unknown {
@@ -69,7 +69,7 @@ export class PageInspect {
       case 'settle':
         return this.settle(Number(args[0]) || 200, Number(args[1]) || 3000)
       case 'offset':
-        return [this.offset[0], this.offset[1], this.host.zoom]
+        return [this.offset()[0], this.offset()[1], this.host.zoom]
       case 'text':
         return this.host.insertText(String(args[0] ?? ''))
       case 'guarded':
@@ -124,7 +124,7 @@ export class PageInspect {
   }
 
   #moved(node: PageNode): PageNode {
-    const [dx, dy] = this.offset
+    const [dx, dy] = this.offset()
     const z = this.host.zoom
     if (!dx && !dy && z === 1) return node
     return {
@@ -190,7 +190,7 @@ export class PageInspect {
 
   hit(x: number, y: number): PageHit {
     const window = this.page.window as unknown as Window
-    const [px, py] = [(x - this.offset[0]) / this.host.zoom, (y - this.offset[1]) / this.host.zoom]
+    const [px, py] = [(x - this.offset()[0]) / this.host.zoom, (y - this.offset()[1]) / this.host.zoom]
     if (px < 0 || py < 0) return { decoration: true }
     if (px >= window.innerWidth || py >= window.innerHeight) return { outside: true }
     const id = this.dom.hitTest(px, py)
@@ -216,12 +216,12 @@ export class PageInspect {
     const window = this.page.window as unknown as Window
     const at = id >= 0 ? this.point(id) : this.#windowPoint(window.innerWidth / 2, window.innerHeight / 2)
     if ('error' in at) return null
-    const hit = this.dom.hitTest((at.x - this.offset[0]) / this.host.zoom, (at.y - this.offset[1]) / this.host.zoom)
+    const hit = this.dom.hitTest((at.x - this.offset()[0]) / this.host.zoom, (at.y - this.offset()[1]) / this.host.zoom)
     return hit < 0 ? null : this.#element(hit)
   }
 
   #windowPoint(x: number, y: number): PagePoint {
-    return { x: Math.round(x * this.host.zoom + this.offset[0]), y: Math.round(y * this.host.zoom + this.offset[1]) }
+    return { x: Math.round(x * this.host.zoom + this.offset()[0]), y: Math.round(y * this.host.zoom + this.offset()[1]) }
   }
 
   type(id: number, text: string, replace: boolean): { value: string | null } {

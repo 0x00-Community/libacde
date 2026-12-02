@@ -127,5 +127,6 @@ impl Surface {
         set_size_limits(limits: [f64; 4]) => C::SizeLimits(limits);
         center() => C::Center;
         set_visible(visible: bool) => C::Visible(visible);
+        set_frame(frame: crate::render::WindowFrame, controls: crate::render::WindowControls) => C::Frame(frame, controls);
     }
 }

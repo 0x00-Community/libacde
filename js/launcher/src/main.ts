@@ -1,5 +1,5 @@
 import { installCore } from '@acde/dom/core'
-import type { WebInit, WebTier } from '../../page/src/contract'
+import type { FrameChoice, WebInit, WebTier } from '../../page/src/contract'
 import type { FileFilter, Lent, WebGrants, WebThreadHandle } from '../../page/src/sys/natives'
 import { bindNatives, sys, type Natives } from '../../page/src/sys/natives'
 import { Manifest } from '@acde/api/manifest'
@@ -32,6 +32,7 @@ import { standalone } from './standalone'
 import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { Frame } from '../../page/src/frame'
+import { WindowFrames } from '../../page/src/windowframe'
 import { AppBackend, type BackendHandle } from './backend/backend'
 import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePortal, type Glass, WallToneOf } from './app/appearance'
 import { PagePort } from './manager/pageport'
@@ -76,6 +77,7 @@ class Launcher {
   #window = 0
   #closing = false
   #reloading = false
+  #frame: FrameChoice | null = null
   readonly #shortcuts = new Map<string, [string, string]>()
   readonly #panels = new Map<number, { rect: [number, number, number, number]; hidden: boolean }>()
   #services: Readonly<Record<string, ServiceShape>> = {}
@@ -253,7 +255,7 @@ class Launcher {
     const app = desktop ? null : (this.session.found?.app.id ?? null)
     const call = (service: string, method: string, args: readonly unknown[]) => rpc.call(service, method, args)
     const post = (message: Record<string, unknown>) => this.#thread?.post(message)
-    const frame = desktop ? 0 : Frame.height(this.session.found?.app, this.#titlebar)
+    const frame = desktop ? 0 : WindowFrames.offset(this.#frame ?? WindowFrames.of(this.session.found?.app.frame), this.#titlebar)
     const lock = this.session.lock ? { lock: true } : {}
     const window = this.#guest?.global(this.#window) ?? this.#window
     return { name: init.name, app, kind, window, title: this.#title, frame, ...lock, call, post }
@@ -428,6 +430,9 @@ class Launcher {
       case 'minimize':
         if (method === 'requestState' && args[0] !== 'minimized') throw unsupported(service, `${method}(${String(args[0])})`)
         return this.#rpc!.call('window', 'minimize')
+      case 'frame':
+        this.#frame = WindowFrames.kept(args[0])
+        return undefined
       case 'reload':
         return this.#reload(args[0])
       case 'devreload':
@@ -506,7 +511,7 @@ class Launcher {
     this.#lent.releaseAll()
     this.#reloading = false
     const grant = this.#grant()
-    this.#spawn({ ...this.#init!, token: grant.token, ...this.#look, ...this.#shown(grant.window) })
+    this.#spawn({ ...this.#init!, token: grant.token, ...this.#look, ...this.#shown(grant.window), ...(this.#frame && { frame: this.#frame }) })
   }
 
   #shown(window: number): { hidden: boolean } {

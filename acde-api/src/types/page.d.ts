@@ -11,6 +11,7 @@ import type { AcdeLock } from './lock/index'
 import type { AcdeSession } from './session/index'
 import type { AcdeInspect } from './inspect/index'
 import type { AcdeAudio, AcdeBluetooth, AcdeDevices, AcdeDisplay, AcdeInput, AcdePower } from './hardware/index'
+import type { AppFrame } from './manifest'
 
 export type * from './events'
 export type * from './office'
@@ -493,6 +494,22 @@ export interface WindowOutput {
   readonly workArea: WindowRect
 }
 
+/** The window controls an overlay frame (`frame: 'overlay'`) floats over the page. */
+export interface WindowControlsOptions {
+  /** The height of the title bar area and of the controls, in CSS px (16–128); the desktop's title bar height when not given. */
+  readonly height?: number
+  /** A CSS color (#rgb, #rgba, #rrggbb, #rrggbbaa, rgb(), rgba()) filled behind the controls; none when not given. */
+  readonly color?: string | null
+  /** The color of the controls' symbols (Windows-style buttons; traffic lights keep their own colors). */
+  readonly symbolColor?: string | null
+  /** true (the default), false, or 'hover': drawn only while the pointer is over them. */
+  readonly visible?: boolean | 'hover'
+  /** The centre of the first traffic-light button, in window CSS px (buttons on the left); null puts them where the desktop's theme does. */
+  readonly position?: { readonly x: number; readonly y: number } | null
+  /** Whether the page gets navigator.windowControlsOverlay and env(titlebar-area-*) for the area beside the controls (default true). */
+  readonly titlebarArea?: boolean
+}
+
 export interface AcdeWindowError extends Error {
   readonly code: 'unavailable'
   readonly status: 409
@@ -504,6 +521,8 @@ export interface AcdeWindow {
   readonly output: WindowOutput
   readonly bounds: WindowBounds
   readonly visible: boolean
+  /** The window's frame now: the manifest's `frame` until setFrame changes it. */
+  readonly frame: AppFrame
   readonly hostControls: boolean
   readonly minimizable: boolean
   readonly host: WindowHost
@@ -526,6 +545,9 @@ export interface AcdeWindow {
    * from the page's origin at `to` (a path, `/…`) + the rest: modules, fetch, XHR, stylesheets, images and fonts, page-wide.
    * An Electron app's `vscode-file://` pages are served this way. The same `from` again replaces the earlier `to`. */
   alias(from: string, to: string): void
+  /** Changes the window's frame (true: the runtime's title bar, false: none, 'overlay': controls over the page) and, for an overlay, its
+   * controls. The page keeps its content size; the choice stays with the window across its documents. */
+  setFrame(frame: AppFrame, controls?: WindowControlsOptions): void
   setBounds(bounds: Partial<WindowBounds>): void
   /** Page zoom, as in a browser: one CSS pixel spans `zoom` window pixels, so `innerWidth` and `devicePixelRatio` follow it
    * and the page lays out again (a `resize` event). From 0.25 to 5, 1 is 100%. */

@@ -13,6 +13,7 @@ import { nativeModules, type ModuleNatives } from './modules/index'
 import { FsModule } from './fsmodule'
 import { Host } from './host'
 import { claimSurface, type DialogNatives, type SurfaceNatives } from './native'
+import { WindowFrames } from './windowframe'
 import { DevHot } from './dev/hot'
 import { DevToolsPage } from './devtools'
 import { CssDomain } from './devtools/css'
@@ -100,9 +101,14 @@ async function boot(natives: WebNatives): Promise<void> {
   if (init.reducedMotion) dom.setReducedMotion?.(true)
   const files = natives.sys !== undefined
   const framed = init.kind === 'window'
-  const frame = { frame: framed ? Frame.height(init.app, init.titlebar) : 0, overlay: framed && Frame.overlay(init.app) }
+  const titlebar = init.titlebar ?? Frame.HEIGHT
+  const choice = init.frame ?? WindowFrames.of(init.app ? init.app.frame : false)
+  const claimed = WindowFrames.args(choice, titlebar)
+  const frame = { frame: framed && claimed[0] !== 0 ? claimed[1] : 0, overlay: framed && claimed[0] === 2 }
   const zoom = new PageZoom()
   const surface = zoomedSurface(claimSurface(natives.surface, init.token, frame, host, natives.beforeWait), zoom)
+  let contentOffset = surface.contentOffset
+  if (framed && init.frame && surface.setFrame) contentOffset = surface.setFrame(...claimed)
   const windowTitle = new WindowTitle((text) => surface.setTitle(text), init.app?.label ?? init.name)
   const title = (text: string) => windowTitle.show(text)
   title('')
@@ -182,7 +188,11 @@ async function boot(natives: WebNatives): Promise<void> {
     if (!host.addUrlAlias) throw new TypeError('acde.window.alias: this runtime has no URL aliases')
     host.addUrlAlias(from, `${PageSource.ORIGIN}${path}`, PageSource.ORIGIN)
   }
-  const self = init.kind === 'window' && init.app ? new WindowSelf(rpc, surface, globalThis as never, init.request ?? null, output, alias) : null
+  const frames = new WindowFrames(surface, titlebar, choice, (chosen, offset) => {
+    contentOffset = offset
+    void rpc.call('window', 'setFrame', [chosen]).catch(() => undefined)
+  })
+  const self = init.kind === 'window' && init.app ? new WindowSelf(rpc, surface, globalThis as never, init.request ?? null, output, alias, frames) : null
   self?.placed({ x: 0, y: 0, width: init.width, height: init.height }, init.hidden !== true)
   self?.tint(init.accent ?? null)
   self?.shade(init.wallTone ?? null)
@@ -195,8 +205,8 @@ async function boot(natives: WebNatives): Promise<void> {
   if (natives.backend) installBackendTransport({ ...natives.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
   const web = new Host(page, dom, init.scale, windows, FrameInput.of(page, natives.iframes, zoom), zoom)
   const debug = !!natives.env['ACDE_DEBUG_DIR'] || !!natives.env['ACDE_DEV']
-  const inspect = new PageInspect(page, dom, web, surface.contentOffset)
-  const rendering = new PageRenderReport(dom, surface.contentOffset, surface.hosted === true)
+  const inspect = new PageInspect(page, dom, web, () => contentOffset)
+  const rendering = new PageRenderReport(dom, () => contentOffset, surface.hosted === true)
   if (natives.env['ACDE_DEV']) {
     const href = () => String((page.window as { location?: { href?: unknown } }).location?.href ?? '')
     const source = PageDom.source(page, dom)

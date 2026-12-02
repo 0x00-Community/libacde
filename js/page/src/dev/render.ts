@@ -41,7 +41,7 @@ export interface PageRender {
 export class PageRenderReport {
   constructor(
     readonly dom: DomNative,
-    readonly offset: readonly [number, number],
+    readonly offset: () => readonly [number, number],
     readonly hosted: boolean,
   ) {}
 
@@ -64,7 +64,7 @@ export class PageRenderReport {
     const degraded = fact.leftOut ? 'group-full' : drawn === 'cpu-glass-frosted' ? 'cpu-cannot-refract' : null
     return {
       ...(fact.panel !== null && { panel: fact.panel }),
-      rect: fact.panel === null ? [x + this.offset[0], y + this.offset[1], width, height] : fact.rect,
+      rect: fact.panel === null ? [x + this.offset()[0], y + this.offset()[1], width, height] : fact.rect,
       kind: fact.glass ? 'glass' : 'frost',
       ...(fact.group !== null && { group: fact.group, pieces: fact.pieces }),
       ...(element !== null && { element }),

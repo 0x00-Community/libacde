@@ -118,6 +118,16 @@
   的 `ShellInput` 里除以 `zoom` (落在 iframe 上的指针事件在 `iframe/input.ts` 的 `FrameInput` 里先除, 命中和交给子页面都用 CSS 像素; 子页面的倍数里已含父页面的缩放), 出去的矩形 (输入法位置、可拖区域、背景材质、面板) 由 `zoom.ts` 的 `zoomedSurface` 和 `Pinned` 乘上 `zoom`; `acde:inspect` 的
   树和点 (`act` 点的位置、`input` 的页面坐标) 也按它换. 缩放只属于这个文档, 换页从 1 开始 (Electron 壳在新文档的欢迎消息里把 webContents 的缩放带过去).
   拖动时的图标不跟着缩放.
+- `AcdeWindow.frame` / `setFrame(frame, controls?)`: 换窗框, 取值同清单 `frame` (`true` 运行时的标题栏、`false` 没有、`'overlay'` 按钮浮在页面上), `frame` 是现在的
+  (起初是清单的). 换的时候页面 (内容区) 尺寸不变, 窗口外框跟着加减标题栏高 (铺满、全屏的窗口外框不变, 页面变). `controls` 只对 `'overlay'` 有用 (SDK
+  `WindowControlsOptions`): `height` 是按钮区和标题栏区域的高 (16–128 CSS px, 缺省是桌面声明的标题栏高)、`color` 是按钮区底色、`symbolColor` 是 Windows 样式按钮的
+  符号色 (红绿灯保持自己的颜色; 颜色写法同 `setFrameTheme`)、`visible` (`true` 缺省、`false` 不画、`'hover'` 指针在按钮区上才画)、`position: {x, y}` 是第一个
+  (关闭) 圆点的中心, 窗口 CSS px (只对在左边的圆点, Windows 样式的按钮总在自己那一边)、`titlebarArea` (缺省 true) 决定页面有没有
+  `navigator.windowControlsOverlay` 和 `env(titlebar-area-*)`. 不认识的键、坏颜色、越界的高抛 TypeError. 选择留在窗口上: 页面导航、重载后的新文档照旧
+  (启动器记下 `window.setFrame` 的回报, 重起页面时放进 `WebInit.frame`, 新文档按它认领 surface). 平台做不到的抛 `NotSupportedError`, 看 `acde:capabilities` 的
+  `window.frame` (宿主窗口 `full`; acdes 会话还没接 `SurfaceCommand::Frame`, 是 `unsupported`). 经 surface 的 `set_frame` 交给宿主
+  (`SurfaceCommand::Frame(WindowFrame, WindowControls)`, `render/decoration.rs`), C 接口不转. `WindowControls` 的几何 (`rect`、`titlebar_area`、`button_at`、
+  `shift`) 和画法 (`Decoration::controls`) 在 render 里, 前端只按它画和命中.
 - `AcdeWindow.accent()` / `on('accent', handler)` (类型同在 `types/window-look/`): 系统强调色的原值 `#rrggbb`, 系统没设 (门户的 `accent-color` 是 -1 或越界) 或没有门户 (宿主会话) 时是 `null`;
   原值变了发 `accent`, 参数是新值. 用来分清"没设"和"用户正好选了默认色": CSS 的 `AccentColor` 在没设时是默认的 `#0075ff`, 区分不开. 来源只有一条, 同 `AccentColor`
   (门户 → launcher → 页面消息 `{type: 'accent', color}`, 见 `docs/agents/dev/build-run.md` 的强调色); 页面初始化参数 `accent` 和这条消息都原样保留 `null`, 渲染收空串表示没设.
