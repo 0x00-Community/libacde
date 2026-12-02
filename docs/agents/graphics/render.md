@@ -8,7 +8,7 @@
 - 线程: 文档由 JS 线程和 `acde-render` 线程共用 (一把锁). 出帧时损伤、切段和面板 (`Finish::run`) 在这把锁外做, 用的绘制缓存和损伤状态在另一把锁 (`Framer`) 里; JS 线程上要清它们的调用 (钉面板、换玻璃偏好、`recover`) 等这一段做完.
 - DOM: `Dom` 实现 acde-dom 的 `DomNative` (契约 `js/dom/src/native.ts`, 同名 snake_case). 节点 id 是 u32 不复用, `<html>` 是 0;
   查询是 CSS 像素; 错误说明以 DOMException 名字开头. 改了文档还没 `Dom::commit` 时 render 不出帧, 期间的指针和滚动在 commit 时按顺序放回.
-  连在文档上的节点一直活着, 断开的子树有 JS 包装 (pin) 才活; 包装对象连着时强引用, 断开变 WeakRef, 回收时 unpin (acde-dom `realm.ts`).
+  连在文档上的节点一直活着, 断开的子树有 JS 包装 (pin) 才活; 包装对象按树同生同死, 回收时 unpin, 见 [../web/wrappers.md](../web/wrappers.md).
   `hit_test` 返回节点 id (坐标是视口的, 整页滚动过也对: blitz 的 `hit` 要页面坐标, `element_from_point` 加上视口的滚动); `metrics` 对根元素照 CSSOM View 给: `clientWidth` / `clientHeight` 是视口的大小 (不是内容的), `scrollWidth` / `scrollHeight` 不小于视口 (acde-dom 的 `scrollIntoView` 靠这个判断整页能不能滚); `caret_rect` / `caret_from_point` / `text_rects` (偏移是 UTF-16). `<select>`: `options` / `option_selected` /
   `set_option_selected` / `selected_index` / `set_selected_index` / `reset_select` / `list_box_option_at`; 选项列表 `open_picker` /
   `close_picker` / `picker_state` (`[select 或 -1, 高亮的选项序号或 -1, 一页几行]`) / `picker_option_at` (-2 在列表外, -1 在列表里但不是

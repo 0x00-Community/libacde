@@ -6,7 +6,7 @@ import { env, loads } from './env'
 import { DOMRect, rectList, type DOMRectList } from './geometry'
 import { computedStyleOf, metricGetters, metricsOf, rectOf } from './layout'
 import { attributeObservers, observing, recordAttribute } from './mutation'
-import { ChildNodeMixin, insert, mixin, Node, nodeKind, ParentNodeMixin, remove, replaceAll, Text, type DocumentFragment } from './node'
+import { ChildNodeMixin, insert, KIND, mixin, Node, nodeKind, ParentNodeMixin, remove, replaceAll, Text, type DocumentFragment } from './node'
 import { bodyId, changed, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved, wrap, inner } from './realm'
 import { requestPointerLock, type PointerLockOptions } from './pointerlock'
 import { string } from './reflect'
@@ -448,7 +448,7 @@ function setInnerHTML(element: Element, html: string): void {
   noteMarkup(html)
   const id = element[ID]
   const fragment = guard(() => dom.parseFragment(id, html))
-  const stand = { [ID]: fragment, [CONNECTED_KEY]: false } as unknown as Node
+  const stand = { [ID]: fragment, [CONNECTED_KEY]: false, [KIND]: NodeType.DocumentFragment } as unknown as Node
   replaceAll(element, [stand], () => dom.replaceChildren(id, Uint32Array.of(fragment)))
   parsed(element)
 }

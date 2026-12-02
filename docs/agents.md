@@ -15,6 +15,7 @@
 | 改 web 的出帧、窗框、钉住的面板、`acde:` 模块的注入 (层级、能力、批准)、沙箱或 web 的生命周期 | [agents/runtime/webs.md](agents/runtime/webs.md) |
 | 改页面线程上每个文档一份的状态 (`realm_local!`)、realm 的进出与关闭, 或同源 iframe 的同线程文档 | [agents/runtime/realms.md](agents/runtime/realms.md) |
 | 写或迁一个原生模块 (`acde:` 模块、DOM、宿主接口) 的绑定, 或改 V8 的适配层 | [agents/runtime/engine/interface.md](agents/runtime/engine/interface.md) |
+| 改 DOM 包装对象的缓存与生命期 (`realm.ts` 的分组, 插入、移除节点时怎么跟着改), 或查监听器、expando 在 GC 后丢失 | [agents/web/wrappers.md](agents/web/wrappers.md) |
 | 改应用入口和脚本加载, 或某个浏览器接口 (表单控件、XML、通知、声音、视频、设备、摄像头和麦克风) | [agents/web/web-apps.md](agents/web/web-apps.md) |
 | 改网页存储 (localStorage、IndexedDB、cookie、Cache API、`navigator.storage`) | [agents/web/storage.md](agents/web/storage.md) |
 | 改应用后端的起停、代理变量、Windows 后端契约, 或 fetch / XHR / WebSocket 的路由 | [agents/web/backend.md](agents/web/backend.md) |
