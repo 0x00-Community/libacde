@@ -226,6 +226,11 @@ test('MessagePort transfer: ports move through postMessage and structuredClone, 
     try { a.port1.postMessage(null, [b.port2]) } catch (e) { out.neutered.push(e.name) }
     try { a.port1.postMessage(b.port1) } catch (e) { out.neutered.push(e.name) }
     try { a.port1.postMessage(null, [a.port1]) } catch (e) { out.neutered.push(e.name) }
+    const custom = new Error('getter first')
+    try { a.port1.postMessage({ get boom() { throw custom } }, [b.port2]) } catch (e) { out.neutered.push(e === custom) }
+    const midway = new MessageChannel()
+    try { a.port1.postMessage({ get a() { postMessage(null, '*', [midway.port1]) } }, [midway.port1]) } catch (e) { out.neutered.push(e.name) }
+    try { postMessage({ get boom() { throw custom } }, '*', [b.port2]) } catch (e) { out.neutered.push(e === custom) }
     const c = new MessageChannel()
     const cloned = structuredClone({ p: c.port1 }, { transfer: [c.port1] })
     const viaClone = await new Promise((resolve) => { cloned.p.onmessage = (e) => resolve(e.data); c.port2.postMessage('cloned') })
@@ -251,7 +256,7 @@ test('MessagePort transfer: ports move through postMessage and structuredClone, 
     event: [1, true, true, true, 1, true],
     heard: ['early', 'later'],
     back: 'reply',
-    neutered: ['DataCloneError', 'DataCloneError', 'DataCloneError'],
+    neutered: ['DataCloneError', 'DataCloneError', 'DataCloneError', true, 'DataCloneError', true],
     clone: [true, 'cloned'],
     closed: 1,
     window: ['w', 1, true],

@@ -26,12 +26,13 @@ export function transferList(options: unknown): unknown[] {
 interface Transferable {
   check(item: object): void
   detach(item: object): void
+  abandon?(item: object): void
 }
 
 const transferables = new Map<object, Transferable>()
 let moving: ReadonlySet<object> = new Set()
 
-export function transferable<T extends object>(cls: { prototype: T }, ways: { check(item: T): void; detach(item: T): void }): void {
+export function transferable<T extends object>(cls: { prototype: T }, ways: { check(item: T): void; detach(item: T): void; abandon?(item: T): void }): void {
   transferables.set(cls.prototype, ways as Transferable)
 }
 
@@ -43,17 +44,22 @@ function waysOf(item: unknown): Transferable | undefined {
   return item !== null && typeof item === 'object' ? transferables.get(Object.getPrototypeOf(item)) : undefined
 }
 
-export function transferring(transfer: unknown[], send: (rest: unknown[]) => void): void {
+export function transferring(transfer: unknown[], send: (rest: unknown[]) => void, checkAfterSerializing = false): void {
   const own = transfer.filter(waysOf) as object[]
   own.forEach((item, i) => {
     if (own.indexOf(item) !== i) throw new DOMException(`Value at index ${transfer.lastIndexOf(item)} is a duplicate of an earlier value.`, 'DataCloneError')
-    waysOf(item)!.check(item)
+    if (!checkAfterSerializing) waysOf(item)!.check(item)
   })
+  const outer = moving
   moving = new Set(own)
   try {
     send(transfer.filter((item) => !waysOf(item)))
+    if (checkAfterSerializing) for (const item of own) waysOf(item)!.check(item)
+  } catch (error) {
+    for (const item of own) waysOf(item)!.abandon?.(item)
+    throw error
   } finally {
-    moving = new Set()
+    moving = outer
   }
   for (const item of own) waysOf(item)!.detach(item)
 }
@@ -66,14 +72,17 @@ export function structuredClone<T>(value: T, options?: { transfer?: unknown }): 
     if (waysOf(item)) continue
     if (!(item instanceof ArrayBuffer)) throw new DOMException('Value at index ' + list.indexOf(item) + ' does not have a transferable type.', 'DataCloneError')
     if (buffers.includes(item)) throw new DOMException('ArrayBuffer at index ' + list.indexOf(item) + ' is a duplicate of an earlier ArrayBuffer.', 'DataCloneError')
-    if ((item as { detached?: boolean }).detached) throw new DOMException('An ArrayBuffer is detached and could not be cloned.', 'DataCloneError')
     buffers.push(item)
   }
   let result: T | undefined
   try {
     transferring(list, () => {
-      result = host.deserialize(host.serialize(value)) as T
-    })
+      const bytes = host.serialize(value)
+      if (buffers.some((buffer) => (buffer as { detached?: boolean }).detached)) {
+        throw new DOMException('An ArrayBuffer is detached and could not be cloned.', 'DataCloneError')
+      }
+      result = host.deserialize(bytes) as T
+    }, true)
   } catch (error) {
     throw cloneFailure(error)
   }
@@ -231,6 +240,10 @@ serializable(
 transferable(MessagePort, {
   check: (port) => {
     if (neutered(port)) throw new DOMException('Port is already neutered.', 'DataCloneError')
+  },
+  abandon: (port) => {
+    arrived.delete(port)
+    for (const [token, leavingPort] of leaving) if (leavingPort === port) leaving.delete(token)
   },
   detach: (port) => {
     const fresh = arrived.get(port) ?? new MessagePort(KEY)
