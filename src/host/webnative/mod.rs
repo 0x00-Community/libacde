@@ -8,7 +8,7 @@ use crate::host::surface::{Event, Surface};
 mod dialog;
 mod surface;
 
-pub(crate) use dialog::DIALOG_ANSWER;
+pub(crate) use dialog::{DIALOG_ANSWER, page_stopping};
 #[cfg(feature = "engine-v8")]
 pub(crate) use dialog::{DIALOG, watch_stopping};
 pub(crate) use surface::{SURFACE, clipboard_files};

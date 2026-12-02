@@ -365,6 +365,14 @@ async function boot(natives: WebNatives): Promise<void> {
       }
     }
   }
+  const preload = init.kind === 'window' ? init.app?.window?.preload : undefined
+  if (preload) {
+    try {
+      await host.importModule(PageSource.assetUrl(preload, init.resources ?? []))
+    } catch (error) {
+      page.reportError(error)
+    }
+  }
   await page.loadPage(html, fetched?.type)
   launched?.hand(page.window as never)
   if (init.kind === 'window' && Frame.height(init.app, init.titlebar) > 0) Frame.followScheme(page.window as never, surface, (run) => void setTimeout(run, 50))

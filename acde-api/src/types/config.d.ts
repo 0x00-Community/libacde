@@ -32,6 +32,7 @@ export interface WindowAppConfig {
 export interface BackendConfig {
   readonly entry?: string
   readonly port?: number
+  readonly lifetime?: import('./manifest').BackendLifetime
   readonly files?: readonly string[]
 }
 

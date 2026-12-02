@@ -21,6 +21,11 @@
   脚本总是开着: 解析器按开着脚本解析 (`render/parse.rs` 的 `scripting_enabled`, `<noscript>` 的内容是文本), render 的 UA 样式补一条
   `noscript { display: none !important }` (blitz 的 `default.css` 写在 `@media (scripting)` 里, stylo 的 servo 模式不认这个媒体特性,
   所以那条不生效). 还没有: 页面自己的 `@media (scripting)` / `matchMedia('(scripting)')`.
+- **预加载模块** (清单 `window.preload`, `manifest/index.ts` `Manifest.preload`; `js/page/src/worker.ts`): 包里一个 `.js` / `.mjs` 的路径 (写法同 `entry`, 如 `/app/<id>/preload.js`,
+  `Manifest.check` 查它在资源目录里). 应用的每个窗口每载入一个文档 (含 `location` 导航和 `reload()` 后的新文档), 运行时先把它当模块脚本载入并求值
+  (`host.importModule`, 地址按资源前缀换成页面地址 `PageSource.assetUrl`, 和页面自己的脚本同一个全局), 等它连同顶层 `await` 做完, 才解析文档、跑文档里的脚本.
+  所以它装的全局 (`window.x = …`)、事件监听 (`DOMContentLoaded`) 在页面脚本之前就在, 它可以 `await import('acde:…')` 拿到应用能用的模块.
+  它抛错时报到控制台, 文档照常载入. 只给应用窗口, 桌面页和 `<iframe>` 的子文档不跑. 用途: 给移植来的程序 (如 Electron 应用的 preload) 先铺好环境.
 - **相对地址**: 都按文档的地址解析, 和浏览器一样: acde-dom 的 `env.url` 一变 (加载、`pushState` / `replaceState`、前进后退) 就经 DomNative
   `setBaseUrl` 交给 render (blitz `set_base_url`), 所以 HTML 里写的、JS 设的属性 (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的
   `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 还没有: `<base href>`.

@@ -8,7 +8,7 @@ import { constants, getters, host, tag } from '../host'
 import { readAllBytes } from '../streams'
 import { URL } from '../url'
 import { Headers } from './headers'
-import { type BodyInit, NULL_BODY, assetHead, backendFailed, exchange, extractBody, headerOf, net, onDemandObject, route, unreachable } from './index'
+import { type BodyInit, NULL_BODY, assetHead, backendFailed, exchange, exchangeSync, extractBody, headerOf, net, onDemandObject, route, unreachable } from './index'
 
 export class XMLHttpRequestEventTarget extends EventTarget {}
 defineHandlers(XMLHttpRequestEventTarget.prototype, ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'])
@@ -72,10 +72,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     if (mock) return this.#mocked(mock, token)
     const routed = route(this.#url, this.#method)
     if (routed && 'target' in routed) {
-      if (!this.#async) {
-        const what = `synchronous requests to the app's backend or the network are not supported ('${this.#url}').`
-        throw new DOMException(`Failed to execute 'send' on 'XMLHttpRequest': ${what}`, 'NetworkError')
-      }
+      if (!this.#async) return this.#backendSync(routed.target, body)
       fire(this, new ProgressEvent('loadstart'))
       return this.#backend(routed.target, token, body)
     }
@@ -208,6 +205,39 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     }
     if (stream) readAllBytes(stream).then(start, () => live() && finish('error'))
     else start(bytes)
+  }
+
+  #backendSync(target: Target, init: BodyInit): void {
+    const fail = (why: string): never => {
+      this.status = 0
+      this.statusText = ''
+      this.#responseHeaders = null
+      this.#bytes = null
+      this.#state(4)
+      backendFailed(this.#method, this.#url, why)
+      throw new DOMException(`Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${this.#url}': ${why}`, 'NetworkError')
+    }
+    const { bytes, stream, type } = this.#method === 'GET' || this.#method === 'HEAD' ? { bytes: null, stream: null, type: null } : extractBody(init)
+    if (stream) fail('a synchronous request cannot send a stream')
+    if (type && !this.#headers.has('content-type')) this.#headers.set('content-type', type)
+    const credentials = this.withCredentials ? 'include' : 'same-origin'
+    let answer: ReturnType<typeof exchangeSync>
+    try {
+      answer = exchangeSync(target, { url: this.#url, method: this.#method, headers: this.#headers, body: bytes, redirect: 'follow', credentials, mode: 'cors' }, 'xhr')
+    } catch (error) {
+      return fail(String((error as Error)?.message ?? error))
+    }
+    this.status = answer.head.status
+    this.statusText = answer.head.statusText
+    this.responseURL = answer.head.url
+    this.#responseHeaders = answer.head.headers
+    this.#type = headerOf(answer.head.headers, 'content-type') ?? ''
+    this.#chunks = []
+    this.#bytes = answer.body
+    this.#state(4)
+    const total = answer.body.length
+    fire(this, new ProgressEvent('load', { lengthComputable: true, loaded: total, total }))
+    fire(this, new ProgressEvent('loadend', { lengthComputable: true, loaded: total, total }))
   }
 
   #joined(): Uint8Array | null {

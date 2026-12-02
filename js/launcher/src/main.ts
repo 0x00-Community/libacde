@@ -31,7 +31,7 @@ import { standalone } from './standalone'
 import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { Frame } from '../../page/src/frame'
-import { AppBackend } from './backend/backend'
+import { AppBackend, type BackendHandle } from './backend/backend'
 import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePortal, type Glass, WallToneOf } from './app/appearance'
 import { PagePort } from './manager/pageport'
 import { LentCallbacks } from './manager/lent'
@@ -90,7 +90,7 @@ class Launcher {
   readonly #guest: GuestWindows | null
   readonly #relay: DevRelay | null
   #devState: unknown = null
-  readonly #backend: AppBackend | null
+  readonly #backend: BackendHandle | null
   readonly #port: PagePort | null
   #glass: Glass = { level: 0, reducedTransparency: false }
   #reducedMotion = false
@@ -153,7 +153,7 @@ class Launcher {
       trace: this.#trace,
     }, fixed === true)
     void followAppearance(seat?.appearance ?? natives.native.Appearance, fixed !== null, (change) => this.#appearance(change))
-    this.#backend = session.kind === 'app' && session.found?.app.backend ? new AppBackend(session.found) : null
+    this.#backend = session.kind === 'app' && session.found?.app.backend ? AppBackend.of(session.found) : null
     const port = manager?.welcome.port
     this.#port = port ? new PagePort(port.data ?? null, manager.connectBackend?.bind(manager), (line) => process.stderr.write(`acdev: ${line}\n`)) : null
   }
@@ -440,7 +440,7 @@ class Launcher {
     if (given !== null) this.#init = { ...this.#init!, url: given }
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
-    void this.#backend?.restart()
+    if (!this.#backend?.keepsOnReload) void this.#backend?.restart()
     this.#thread?.terminate()
     return true
   }

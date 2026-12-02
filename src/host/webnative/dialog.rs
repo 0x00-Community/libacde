@@ -62,6 +62,11 @@ pub(crate) fn watch_stopping(stopping: Arc<AtomicBool>) {
     STOPPING.with(|s| *s.borrow_mut() = Some(stopping));
 }
 
+/// the stopping flag of the page running on this thread; `None` off a page's thread
+pub(crate) fn page_stopping() -> Option<Arc<AtomicBool>> {
+    STOPPING.with(|s| s.borrow().clone())
+}
+
 fn wait_idle(token: u32) -> Option<String> {
     let stopping = STOPPING.with(|s| s.borrow().clone()).unwrap_or_default();
     idle(|| ANSWERS.wait(token, &stopping))

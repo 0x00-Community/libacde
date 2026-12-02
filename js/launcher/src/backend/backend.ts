@@ -99,7 +99,22 @@ export const BackendPlace = {
   },
 }
 
-export class AppBackend {
+export interface BackendHandle {
+  readonly running: boolean
+  readonly keepsOnReload: boolean
+  init(): BackendInit
+  start(): void
+  restart(found?: Found): Promise<void>
+  close(): Promise<void>
+}
+
+export class AppBackend implements BackendHandle {
+  static of(found: Found): BackendHandle {
+    return found.app.backend?.lifetime === 'app' ? SharedBackend.acquire(found) : new AppBackend(found)
+  }
+
+  readonly keepsOnReload: boolean = false
+
   static readonly RESTARTS = 3
   static readonly CRASH_WINDOW_MS = 60_000
   static readonly RESTART_MS = 500
@@ -163,7 +178,9 @@ export class AppBackend {
 
   async close(): Promise<void> {
     await this.stop()
-    if (!BackendPlace.windows()) rmSync(join(ownRuntimeDir(), String(process.pid)), { recursive: true, force: true })
+    if (BackendPlace.windows()) return
+    const own = join(ownRuntimeDir(), String(process.pid))
+    if (readDirOr(own).length === 0) rmSync(own, { recursive: true, force: true })
   }
 
   #prepare(sockets: string | null): boolean {
@@ -258,5 +275,62 @@ export class AppBackend {
         if (generation === this.#generation && this.#pid === null) this.#spawn(generation)
       })
     }, AppBackend.RESTART_MS)
+  }
+}
+
+export class SharedBackend implements BackendHandle {
+  static readonly #shared = new Map<string, { backend: AppBackend; users: number; restarting: Promise<void> | null }>()
+  readonly keepsOnReload: boolean = true
+  readonly #id: string
+  #closed = false
+
+  private constructor(id: string) {
+    this.#id = id
+  }
+
+  static acquire(found: Found): SharedBackend {
+    const id = found.app.id
+    const entry = SharedBackend.#shared.get(id)
+    if (entry) entry.users++
+    else SharedBackend.#shared.set(id, { backend: new AppBackend(found), users: 1, restarting: null })
+    return new SharedBackend(id)
+  }
+
+  static users(id: string): number {
+    return SharedBackend.#shared.get(id)?.users ?? 0
+  }
+
+  get #entry() {
+    return SharedBackend.#shared.get(this.#id)
+  }
+
+  get running(): boolean {
+    return this.#entry?.backend.running ?? false
+  }
+
+  init(): BackendInit {
+    return this.#entry!.backend.init()
+  }
+
+  start(): void {
+    if (!this.#closed) this.#entry?.backend.start()
+  }
+
+  restart(found?: Found): Promise<void> {
+    const entry = this.#entry
+    if (!entry || this.#closed) return Promise.resolve()
+    entry.restarting ??= entry.backend.restart(found).finally(() => (entry.restarting = null))
+    return entry.restarting
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return
+    this.#closed = true
+    const entry = this.#entry
+    if (!entry) return
+    entry.users--
+    if (entry.users > 0) return
+    SharedBackend.#shared.delete(this.#id)
+    await entry.backend.close()
   }
 }

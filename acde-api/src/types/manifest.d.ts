@@ -77,11 +77,15 @@ export interface AppLifecycle {
 
 export interface AppWindow {
   readonly material?: import('./window-look/index').MaterialName | import('./window-look/index').WindowMaterial
+  readonly preload?: string
 }
+
+export type BackendLifetime = 'window' | 'app'
 
 export interface AppBackend {
   readonly entry: string
   readonly port?: number
+  readonly lifetime?: BackendLifetime
 }
 
 export interface Capabilities {

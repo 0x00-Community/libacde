@@ -10,6 +10,12 @@
   同一个应用不再互相删 socket; 应用的后端停了删它的目录, 启动器退出时删整个 pid 目录, 第一次起后端时扫掉进程已不在的 pid 目录;
   `<端口>.sock` 的路径超过 `sun_path` (macOS 104 字节, Linux 108) 时不起, 打一行 warn. Linux 上没有 `XDG_RUNTIME_DIR` 时用
   `/run/user/<uid>`; `sys.pid` 给出运行时的 pid; 只扫纯数字的目录, 同一处的 `acde/` (旧布局、`exec`) 不动), 指定端口的 UDP bind 拒绝; 原生扩展开的端口管不到.
+- **后端的寿命** (清单 `backend.lifetime`, `manifest/index.ts` `Manifest.#backend`; 启动器 `js/launcher/src/backend/backend.ts` 的 `AppBackend.of`):
+  - `'window'` (缺省, 上面说的): 每个窗口 (应用实例, 一个启动器) 起自己的后端, 页面 `location.reload()` 和导航 (`location` 赋值) 都先停后端再起.
+  - `'app'`: 同一个进程里这个应用的所有窗口共用一个后端 (`SharedBackend`, 按应用编号计数): 第一个窗口起它, 页面重载和导航不动它, 最后一个窗口关掉才停;
+    `acdev dev` 的 `devreload` 照旧按后端产物变没变决定重起, 几个窗口同时要重起只起一次. 用途: 一个后端管几个窗口的程序 (Electron 应用的主进程, 见 acdev 的 Electron 框架).
+    只在启动器同处一个进程时共用: 宿主上的本地会话 (`acdev dev`、Dopame.app) 是; acdes 会话里每个实例一个进程, 仍各起各的.
+  - 启动器结束时只删自己应用的 socket 目录; 运行时 pid 目录空了才删 (同一进程里几个应用的启动器不再互相删 socket).
 - **后端的调试器** (只在开发模式, `BackendPlace.inspector` / `inspected`): 环境里有 `ACDE_DEV` 和 `ACDE_INSPECT_BACKEND=<0–65535>` (acdev dev 的
   `--inspect-backend[=PORT]` 设, 见 acdev `docs/agents/acde-dev.md`「后端的调试器」) 时, 后端的命令行在 bun / node 后面加 `--inspect=127.0.0.1:<端口>`
   (0 是系统挑的空闲端口; bun 和 node 认同一个写法, Bun 是 WebKit inspector 协议, Node 是 Chrome DevTools 协议), `started (…)` 那行注明调试端口;
@@ -91,7 +97,11 @@
     以 `CORS:` 开头); 页面只看得到安全名单里的响应头和 `Access-Control-Expose-Headers` 列的. `Request.mode`: `no-cors` 只许 GET / HEAD / POST
     和安全名单里的头, 回不透明响应 (status 0, type `opaque`, 没有头和 body); `same-origin` 不许跨源. 重定向照常跟 (每跳都查 CORS, 换到第三个源后
     `Origin: null`). 跨源请求不带也不存 cookie (所有主机对 `acde.local` 都是第三方, 和 Safari 拦第三方 cookie 一样); 同源 (后端) 的 cookie 照旧.
-  - 被禁的请求头 (Host、Cookie、Origin、Referer、Accept-Encoding、`Sec-*`、`Proxy-*` …) 页面设了也不发. 同步 XHR 只给本地资源.
+  - 到自己应用后端的请求 (HTTP、同步 XHR、WebSocket、EventSource) 由原生层 (`src/host/backend.rs` `stamped`) 加上 `acde-window: <窗口号>`, 即发请求的应用窗口的
+    `acde.window.id` (worker 用开它的页面的; 桌面页不加); 页面自己设的同名头先被去掉, 所以后端可以信它分辨请求来自哪个窗口. 发往网络的请求不加.
+  - 被禁的请求头 (Host、Cookie、Origin、Referer、Accept-Encoding、`Sec-*`、`Proxy-*` …) 页面设了也不发. 同步 XHR: 包里的文件当场读; 到自己应用后端的 (同源非资源路径、`localhost:<port>`) 走阻塞的 `requestSync` (`js/dom/src/core/net/xhr.ts` `#backendSync`, 同 `exchangeSync`:
+    重定向、Cookie、CORS 都照异步的走), 页面线程一直等到响应完 (等的时候不算忙, 卡死检测不报; 窗口关掉或页面线程要停时放弃, 抛 `NetworkError`), 响应上限同 worker 的 `importScripts`;
+    页面的同步请求不发到网络 (`src/host/backend.rs` 拒绝 `Dial::Url`, 抛 `NetworkError`). 用途: Electron 应用的 `ipcRenderer.sendSync`.
   - body (acde-dom `core/net/index.ts` `Body`): 读 body (`text()` 等) 用流的 reader 读完且不放锁 (规范的 fully read), 之后 `body.locked` 是 true;
     null body 读了不算 `bodyUsed`. `Response.clone()` 保留 `error` / `opaque` 的 status 0 和 type. URL 带用户名或密码的 `Request` 抛 TypeError.
   - 经典 `<script src>` 从别的主机取时不查 CORS (和浏览器一样, 不带 `crossorigin` 的脚本照样执行): `page.ts` 经 `core/net/` 的内部 `scriptSource`, 不是页面能用的接口.
