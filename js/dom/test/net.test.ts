@@ -659,6 +659,17 @@ test('a URL of the app\'s own scheme the page aliases loads from the page\'s ori
   assert.equal(web.json('out'), 'export default 4')
 })
 
+test('an image or font of an aliased app scheme the backend serves loads as the page\'s own (not opaque)', async () => {
+  using web = await webWithBackend()
+  web.host.addUrlAlias('app-file://', 'http://acde.local/api/')
+  web.dom.loader!(901, 'app-file://echo?font=1', 'font', '')
+  web.dom.loader!(902, 'app-file://echo?image=1', 'image', '')
+  for (let i = 0; i < 50 && !(web.dom.loads.has(901) && web.dom.loads.has(902)); i++) await web.wait(2)
+  const body = JSON.parse(new TextDecoder().decode(web.dom.loads.get(901)!)) as { path: string }
+  assert.equal(body.path, '/api/echo?font=1')
+  assert.deepEqual([web.dom.opaqueLoads.has(901), web.dom.opaqueLoads.has(902)], [false, false])
+})
+
 test('transform streams: a transform or flush that throws errors the readable side too', async () => {
   using web = await page('<!doctype html><html><body></body></html>')
   web.run(`globalThis.out = []

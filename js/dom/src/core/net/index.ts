@@ -157,9 +157,14 @@ function ownPlace(): URL {
   return base.origin === 'null' ? base : new URL(`${base.origin}/`)
 }
 
+/** Where `url` loads from: itself, or the URL of the page's origin an acde:window alias gives it. */
+export function aliasedUrl(url: string): string {
+  return host.urlAlias?.(url) ?? url
+}
+
 export function route(given: string, method: string): Routed {
   // a URL of the app's own scheme the page serves from its origin (acde:window alias) loads from there
-  const url = host.urlAlias?.(given) ?? given
+  const url = aliasedUrl(given)
   const connection = method === 'WS' || method === 'SSE'
   if (!connection && (url.startsWith('data:') || url.startsWith('blob:'))) {
     const found = inline(url)
@@ -527,12 +532,14 @@ type ExchangeTransport = Pick<BackendTransport, 'request' | 'abort'>
 
 export function exchange(
   first: Target,
-  request: ExchangeRequest,
+  givenRequest: ExchangeRequest,
   given: ExchangeHandlers,
   kind: RequestKind,
-  tracked: Tracked | null = Tracked.start(kind, request.method, request.url, request.body?.length ?? 0, false, request.headers, request.body),
+  tracked: Tracked | null = Tracked.start(kind, givenRequest.method, givenRequest.url, givenRequest.body?.length ?? 0, false, givenRequest.headers, givenRequest.body),
   backend: ExchangeTransport = transport!,
 ): () => void {
+  // a URL of an app scheme the page aliases is that URL of the page's origin: same-origin for CORS, cookies and redirects
+  const request = { ...givenRequest, url: aliasedUrl(givenRequest.url) }
   const on = tracking(tracked, given)
   const withCookies = request.credentials !== 'omit'
   const include = request.credentials === 'include'
