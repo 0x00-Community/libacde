@@ -210,7 +210,7 @@ class Launcher {
       ...(shell.setState && { setState: (window, state) => shell.setState!(window, state) }),
       ...(shell.setTopmost && { setTopmost: (window, on) => shell.setTopmost!(window, on) }),
       place: (window, change) => Promise.resolve(Launcher.place(shell, window, change)),
-      windows: () => shell.windows(),
+      windows: () => this.#panels.over(shell.windows()),
       ...(shell.menus && { menus: (window) => shell.menus!(window) }),
       inject: (event) => {
         if (!shell.inject) throw new Error('input: this runtime injects no input here (in a guest it goes through the manager)')

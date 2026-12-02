@@ -30,9 +30,18 @@ export class DesktopPanels {
   }
 
   rows(): ShellWindow[] {
-    return [...this.#entries].map(([id, { rect: asked, placed, hidden }]) => {
-      const [x, y, width, height] = placed ?? asked
-      return { id, window: id, canvas: 0, mode: 'pinned', x, y, width, height, z: 0, focus: false, hidden }
+    return [...this.#entries].map(([id, { rect, placed, hidden }]) => {
+      const [x, y, width, height] = placed ?? rect
+      return { id, window: id, canvas: 0, mode: 'pinned', x, y, width, height, z: 0, focus: false, hidden, ...(placed && { asked: rect }) }
+    })
+  }
+
+  over(rows: readonly ShellWindow[]): ShellWindow[] {
+    return rows.map((row) => {
+      const entry = this.#entries.get(row.window ?? row.id)
+      if (!entry?.placed) return row
+      const [x, y, width, height] = entry.placed
+      return { ...row, x, y, width, height, asked: entry.rect }
     })
   }
 
