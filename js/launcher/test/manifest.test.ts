@@ -237,6 +237,15 @@ describe('the preload module of an app\'s windows', () => {
     }
   })
 
+  test('runs in the page\'s world unless window.world is isolated; anything else is refused', () => {
+    const world = (given: unknown) => {
+      const parsed = Manifest.app({ ...base, window: { preload: '/app/notes/preload.js', ...(given !== undefined && { world: given }) } })
+      return typeof parsed === 'string' ? parsed : parsed.window?.world ?? 'main'
+    }
+    assert.deepEqual([world(undefined), world('main'), world('isolated')], ['main', 'main', 'isolated'])
+    assert.match(String(world('hidden')), /window.world is 'main' \(the default\) or 'isolated'/)
+  })
+
   test('must be in an assets directory', () => {
     const manifest = { apiLevel: API_LEVEL, apps: [{ ...base, window: { preload: '/app/notes/gone.js' } }] } as unknown as PackageManifest
     const found = (url: string) => url !== '/app/notes/gone.js'
