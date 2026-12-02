@@ -336,6 +336,7 @@ async function boot(natives: WebNatives): Promise<void> {
   web.onBounds = (bounds) => self?.placed(bounds)
   web.onHostControls = (on) => self?.hostControlsChanged(on)
   if (self) {
+    self.onLoad = (url, history) => page.userAgentNavigate(url === null ? null : new globalThis.URL(url, page.env.url).href, history)
     self.onZoom = (factor) => web.setZoom(factor)
     self.zoomOf = () => web.zoom
   }

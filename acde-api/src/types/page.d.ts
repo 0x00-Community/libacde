@@ -554,6 +554,12 @@ export interface AcdeWindow {
    * from the page's origin at `to` (a path, `/…`) + the rest: modules, fetch, XHR, stylesheets, images and fonts, page-wide.
    * An Electron app's `vscode-file://` pages are served this way. The same `from` again replaces the earlier `to`. */
   alias(from: string, to: string): void
+  /** Loads `url` (relative to the page) in this window the way the user agent does, like a browser's address bar or Electron's
+   * `loadURL`: the page gets no `navigate` event and cannot cancel it (its `beforeunload` is still asked). `history` adds a session
+   * history entry (`push`, the default) or replaces the current one. */
+  load(url: string, options?: { history?: 'push' | 'replace' }): void
+  /** Reloads the window's document the way the user agent does: no `navigate` event, the page cannot cancel it. */
+  reload(): void
   /** Changes the window's frame (true: the runtime's title bar, false: none, 'overlay': controls over the page) and, for an overlay, its
    * controls. The page keeps its content size; the choice stays with the window across its documents. */
   setFrame(frame: AppFrame, controls?: WindowControlsOptions): void

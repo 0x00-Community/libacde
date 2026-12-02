@@ -138,3 +138,18 @@ test('acde.window.alias takes a <scheme>:// prefix and a path of the page\'s ori
   assert.throws(() => self.api.alias('app://', 'https://example.com/'), /to is a path/)
   assert.throws(() => self.api.alias('app://', '//example.com/'), /to is a path/)
 })
+
+test('acde.window.load and reload hand the navigation to the page as the user agent\'s', async () => {
+  const { WindowSelf } = await import('../src/remote.ts')
+  const surface = new Proxy({}, { get: () => () => undefined })
+  const self = new WindowSelf({} as never, surface as never, globalThis as never, null, WindowSelf.output(0, 0, 1))
+  assert.throws(() => self.api.load('/x'), /cannot navigate/, 'a page without a navigator says so')
+  const loads: [string | null, string][] = []
+  self.onLoad = (url, history) => void loads.push([url, history])
+  self.api.load('/index.html')
+  self.api.load('app://obsidian.md/index.html', { history: 'replace' })
+  self.api.reload()
+  assert.deepEqual(loads, [['/index.html', 'push'], ['app://obsidian.md/index.html', 'replace'], [null, 'replace']])
+  assert.throws(() => self.api.load(1 as never), /url is a string/)
+  assert.throws(() => self.api.load('/x', { history: 'auto' as never }), /history is 'push' or 'replace'/)
+})
