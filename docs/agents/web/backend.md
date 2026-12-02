@@ -2,7 +2,10 @@
 
 - **后端** (单应用启动器 `js/launcher/src/backend/backend.ts` 的 `AppBackend`, 原 acde-host `backend.ts` 改写; unix): PATH 上有 `bun` 就 `bun --preload acde-listen.js server.js`, 否则 `node --import <acde-listen.js 的 file: URL> server.js`
   (Node ≥ 22.3; 清单 `backend.runtime` (`'bun'` / `'node'`) 写了就先找它, 否则 `ACDE_RUNTIME=node` (acdev dev 按工程的运行时设) 时先找 node, 没有再 bun;
-  Electron 应用的包写 `node`: Electron 的主进程就是 Node.js, VS Code 这类还要 Bun 没有的 `module.registerHooks`; 两样都没有不起, 打一行 warn; 同一份构建产物两边都能跑, 见 acdev 的「和运行时的契约」), 随应用起, 应用退出时停, 重载 (`acdev dev` 的 `devreload` 和 `window.reload`) 时先停再起 (SIGTERM 进程组,
+  Electron 应用的包写 `node`: Electron 的主进程就是 Node.js, VS Code 这类还要 Bun 没有的 `module.registerHooks`;
+  清单 `backend.env` (变量名 → 字符串) 是后端另外带的环境变量, 在启动器自己的之后、`ACDE_*` 等之前放 (`ACDE_*`、`PORT`、`NODE_ENV`、`NODE_OPTIONS`、`BUN_OPTIONS`、`PATH`、`HOME`、`USER`、
+  `XDG_RUNTIME_DIR` 不让设); 值里的 `${ACDE_APP_DATA}` 换成应用的数据目录 (只有启动器知道), 别的 `${…}` 清单就不收. 用处: 应用自己按家目录算数据位置时,
+  用它的开关把数据放进应用目录 (VSCodium 的 `VSCODE_PORTABLE`); 两样都没有不起, 打一行 warn; 同一份构建产物两边都能跑, 见 acdev 的「和运行时的契约」), 随应用起, 应用退出时停, 重载 (`acdev dev` 的 `devreload` 和 `window.reload`) 时先停再起 (SIGTERM 进程组,
   3 秒后组里还有进程就 SIGKILL 整组, 后端自己先退了也一样, 等组里全空才算停完, `endGroup`), 只有一种例外: acdev 说后端产物没变 (宿主的 `devreload` 事件 `data.backend = "same"`, 管家的 `backend: false`) 或原地换失败后页面自己要的
   `page.devreload`, 且后端还在跑, 就只重载页面, 后端留着 (`AppBackend.running`, 启动器 `#devReload`); 意外退出时打 warn `[<app>#backend] stopped (exit N); starting it again`, 先照停止的做法结束它组里剩下的子进程, 0.5 秒后重起, 一分钟内第 4 次崩溃后打 warn 不再起, 直到下次重载.
   这些行的目标是 `acde_host`, 后端自己的输出是 `acde::host::child` (Windows `acde::host::backends`, 日志目标是模块路径) 的 `[<app>#backend] …`, `acdev dev` 都留下. `child.rs` 起: 自己的会话和进程组, 环境从零建 (`ACDE_APP_ID` / `ACDE_APP_DATA` /

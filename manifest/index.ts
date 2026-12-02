@@ -71,6 +71,9 @@ export interface Findings {
 }
 
 // biome-ignore lint/complexity/noStaticOnlyClass: moved unchanged from @acde/api's validate.ts
+/** What the launcher gives every backend itself: an app's backend.env cannot replace these. */
+const BACKEND_ENV_RESERVED: ReadonlySet<string> = new Set(['PORT', 'NODE_ENV', 'NODE_OPTIONS', 'BUN_OPTIONS', 'PATH', 'HOME', 'USER', 'XDG_RUNTIME_DIR'])
+
 export class Manifest {
   static readonly HEAP_MB = 256
   static readonly MAX_ID_BYTES = 48
@@ -542,8 +545,14 @@ export class Manifest {
 
   static #backend(raw: unknown): Required<AppBackend> | null | string {
     if (raw === undefined || raw === null) return null
-    if (typeof raw !== 'object' || Array.isArray(raw)) return 'backend must be an object {entry, port?, lifetime?, runtime?}'
-    const { entry, port = 3000, lifetime = 'window', runtime = null } = raw as { entry?: unknown; port?: unknown; lifetime?: unknown; runtime?: unknown }
+    if (typeof raw !== 'object' || Array.isArray(raw)) return 'backend must be an object {entry, port?, lifetime?, runtime?, env?}'
+    const { entry, port = 3000, lifetime = 'window', runtime = null, env = {} } = raw as {
+      entry?: unknown
+      port?: unknown
+      lifetime?: unknown
+      runtime?: unknown
+      env?: unknown
+    }
     if (
       typeof entry !== 'string' ||
       !entry.startsWith('/') ||
@@ -556,6 +565,25 @@ export class Manifest {
       return 'backend.port must be a port number (0 to 65535)'
     if (lifetime !== 'window' && lifetime !== 'app') return "backend.lifetime is 'window' (the default) or 'app'"
     if (runtime !== null && runtime !== 'bun' && runtime !== 'node') return "backend.runtime is 'bun' or 'node', the one to start the backend with when both are there"
-    return { entry, port, lifetime, runtime }
+    const variables = Manifest.#backendEnv(env)
+    if (typeof variables === 'string') return variables
+    return { entry, port, lifetime, runtime, env: variables }
+  }
+
+  /** Variables the app's backend starts with, on top of the launcher's own (which they cannot replace). A value may
+   * say `${ACDE_APP_DATA}`, the app's data folder, which only the launcher knows. */
+  static #backendEnv(raw: unknown): Readonly<Record<string, string>> | string {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'backend.env must be an object of variable names to strings'
+    const out: Record<string, string> = {}
+    for (const [name, value] of Object.entries(raw)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return `backend.env: ${JSON.stringify(name)} is not a variable name`
+      if (/^ACDE_/i.test(name) || BACKEND_ENV_RESERVED.has(name.toUpperCase()))
+        return `backend.env: ${name} is the launcher's to set (ACDE_*, ${[...BACKEND_ENV_RESERVED].join(', ')})`
+      if (typeof value !== 'string' || value.length > 4096 || value.includes('\0')) return `backend.env.${name} must be a string of at most 4096 characters, without NUL`
+      const unknown = /\$\{(?!ACDE_APP_DATA\})[^}]*\}?/.exec(value)
+      if (unknown) return `backend.env.${name}: ${unknown[0]} is not known; \${ACDE_APP_DATA} is the one variable a value can name`
+      out[name] = value
+    }
+    return out
   }
 }

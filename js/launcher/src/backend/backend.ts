@@ -227,7 +227,9 @@ export class AppBackend implements BackendHandle {
       if (value) env[key] = value
     }
     const { id, backend } = this.#app
-    Object.assign(env, sys().proxyEnv(), { ACDE_APP_ID: id, ACDE_APP_DATA: BackendPlace.dataDir(id), PORT: String(backend!.port), NODE_ENV: 'production' })
+    const data = BackendPlace.dataDir(id)
+    for (const [name, value] of Object.entries(backend!.env ?? {})) env[name] = value.replaceAll('${ACDE_APP_DATA}', data)
+    Object.assign(env, sys().proxyEnv(), { ACDE_APP_ID: id, ACDE_APP_DATA: data, PORT: String(backend!.port), NODE_ENV: 'production' })
     if (!BackendPlace.windows()) env['ACDE_APP_SOCKETS'] = BackendPlace.socketDir(id)
     return env
   }
