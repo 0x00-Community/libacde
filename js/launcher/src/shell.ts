@@ -18,6 +18,7 @@ export interface GrantOptions {
   readonly rect?: readonly number[]
   readonly parent?: number
   readonly modal?: boolean
+  readonly hidden?: boolean
   readonly host?: boolean
   readonly anchor?: AnchorWire
 }

@@ -40,6 +40,8 @@ import { readFileSync, readTextOr } from './sys/fs'
 import { bindNatives, type Natives } from './sys/natives'
 import { process } from './sys/process'
 import { StartupTimeline } from './timeline'
+import type { WorldControl, WorldOptions } from './world/index'
+import { settle, worldFailure } from './world/settle'
 import { WebAppPage, WindowTitle } from './webapp'
 import { LaunchPort } from './launchport'
 import { SourceMaps } from './dev/log'
@@ -74,6 +76,7 @@ export interface WebNatives extends Natives, ModuleNatives {
   readonly picker?: FolderPicker
   readonly beforeWait?: () => void
   readonly iframes?: IframesNative
+  readonly world?: { create(options: WorldOptions): Promise<WorldControl> }
 }
 
 export type PageNatives = Omit<WebNatives, 'init'> & { readonly init: WebInit | FrameInit }
@@ -170,6 +173,7 @@ async function boot(natives: WebNatives): Promise<void> {
 
   const output = WindowSelf.output(init.screen?.width ?? 0, init.screen?.height ?? 0, init.scale, init.screen?.workArea)
   const self = init.kind === 'window' && init.app ? new WindowSelf(rpc, surface, globalThis as never, init.request ?? null, output) : null
+  self?.placed({ x: 0, y: 0, width: init.width, height: init.height }, init.hidden !== true)
   self?.tint(init.accent ?? null)
   self?.shade(init.wallTone ?? null)
   self?.useMaterial(init.app?.window?.material)
@@ -310,6 +314,7 @@ async function boot(natives: WebNatives): Promise<void> {
   web.onGrab = (event) => self?.emit(event.kind === 'lost' ? 'grablost' : 'grab', event)
   web.onMenuKey = (chord) => port.post({ menukey: chord })
   web.onState = (state, previous) => self?.changed(state, previous)
+  web.onBounds = (bounds) => self?.placed(bounds)
   web.onFrameButton = (key) => {
     if (!self) return
     if (key === 'close') void rpc.call('window', 'requestClose').catch(() => undefined)
@@ -368,8 +373,27 @@ async function boot(natives: WebNatives): Promise<void> {
   }
   const preload = init.kind === 'window' ? init.app?.window?.preload : undefined
   if (preload) {
+    const url = PageSource.assetUrl(preload, init.resources ?? [])
     try {
-      await host.importModule(PageSource.assetUrl(preload, init.resources ?? []))
+      if (init.app?.window?.world === 'isolated' && natives.world) {
+        const create = natives.world.create
+        const options: WorldOptions = {
+          origin: PageSource.ORIGIN,
+          backendPort: init.app.backend ? init.app.backend.port : null,
+          mode: 'isolated',
+          importInMain: (inMain) => host.importModule(inMain),
+        }
+        try {
+          const world = await settle(create(options), (control) => control)
+          world.defineModules(Object.entries(bridge.value))
+          await settle(world.importModule(url), () => undefined)
+        } catch (error) {
+          throw worldFailure(error)
+        }
+      } else {
+        if (init.app?.window?.world === 'isolated') Log.write(Level.Warn, 'acde_host', `[${init.name}] this engine has no isolated world; ${preload} runs in the page's world`)
+        await host.importModule(url)
+      }
     } catch (error) {
       page.reportError(error)
     }

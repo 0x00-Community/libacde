@@ -80,6 +80,10 @@ declare module 'acde:window' {
   const self: import('../types/page').AcdeWindow
   export { self as window, self as default }
 }
+declare module 'acde:world' {
+  const world: import('../types/page').AcdeWorld
+  export { world, world as default }
+}
 declare module 'acde:actions' {
   const actions: import('../types/actions/index').AcdeActions
   export { actions, actions as default }

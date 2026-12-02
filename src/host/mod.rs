@@ -50,6 +50,8 @@ mod webgl;
 mod webgpu;
 mod webnative;
 mod worker;
+#[cfg(feature = "engine-v8")]
+mod world;
 
 #[cfg(feature = "engine-v8")]
 pub use bind::*;

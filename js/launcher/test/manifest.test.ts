@@ -237,6 +237,15 @@ describe('the preload module of an app\'s windows', () => {
     }
   })
 
+  test('runs in the page\'s world unless window.world is isolated; anything else is refused', () => {
+    const world = (given: unknown) => {
+      const parsed = Manifest.app({ ...base, window: { preload: '/app/notes/preload.js', ...(given !== undefined && { world: given }) } })
+      return typeof parsed === 'string' ? parsed : parsed.window?.world ?? 'main'
+    }
+    assert.deepEqual([world(undefined), world('main'), world('isolated')], ['main', 'main', 'isolated'])
+    assert.match(String(world('hidden')), /window.world is 'main' \(the default\) or 'isolated'/)
+  })
+
   test('must be in an assets directory', () => {
     const manifest = { apiLevel: API_LEVEL, apps: [{ ...base, window: { preload: '/app/notes/gone.js' } }] } as unknown as PackageManifest
     const found = (url: string) => url !== '/app/notes/gone.js'
@@ -259,6 +268,18 @@ describe('host paths for an app (fs.paths)', () => {
     assert.equal(typeof parsed === 'object' && Manifest.paths(parsed), true)
     const without = Manifest.app({ ...base, capabilities: { fs: { paths: true } } })
     assert.equal(typeof without === 'object' && Manifest.paths(without), false)
+  })
+})
+
+describe('an app whose windows open hidden', () => {
+  test('window.hidden is true or false; left out, windows open shown', () => {
+    const base = { id: 'notes', label: 'Notes', icon: 'text-editor', entry: '/app/notes/index.html' }
+    const read = (hidden: unknown) => {
+      const parsed = Manifest.app({ ...base, window: { hidden } })
+      return typeof parsed === 'string' ? parsed : parsed.window.hidden ?? false
+    }
+    assert.deepEqual([read(undefined), read(false), read(true)], [false, false, true])
+    assert.equal(read('yes'), 'app notes: window.hidden is true or false')
   })
 })
 

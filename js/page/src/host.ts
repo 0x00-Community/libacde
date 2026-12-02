@@ -51,6 +51,7 @@ export class Host {
   onMenuKey: (chord: string) => void = () => {}
   onFrameButton: (key: string) => void = () => {}
   onState: (state: string, previous: string) => void = () => {}
+  onBounds: (bounds: { x: number; y: number; width: number; height: number }) => void = () => {}
   onFirstFrame: () => void = () => {}
 
   set handOver(handOver: HandOver) {
@@ -299,6 +300,10 @@ export class Host {
         }
         if (raw.type === 'framebutton') {
           this.onFrameButton(raw.key ?? '')
+          continue
+        }
+        if (raw.type === 'bounds') {
+          this.onBounds({ x: raw.x ?? 0, y: raw.y ?? 0, width: raw.width ?? 0, height: raw.height ?? 0 })
           continue
         }
         if (raw.type === 'state') {

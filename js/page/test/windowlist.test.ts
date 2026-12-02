@@ -170,3 +170,45 @@ test('a window kept on top says so in its row until it is let go', () => {
   windows.deliver(event('window', 5, { appId: 'notes', title: 'Notes', state: 'normal', topmost: false, changed: ['topmost'] }))
   assert.deepEqual(windows.api.list(), [{ id: 5, appId: 'notes', title: 'Notes', state: 'normal' }])
 })
+
+test('a window sets its own bounds, size limits and visibility through its surface, and hears where it is', () => {
+  const calls: unknown[][] = []
+  const surface = {
+    setBounds: (...args: unknown[]) => void calls.push(['setBounds', ...args]),
+    setSizeLimits: (...args: unknown[]) => void calls.push(['setSizeLimits', ...args]),
+    center: () => void calls.push(['center']),
+    setVisible: (visible: boolean) => void calls.push(['setVisible', visible]),
+  }
+  const self = new WindowSelf(new Rpc(() => {}), surface as never, {} as never, null, WindowSelf.output(800, 600, 1))
+  self.placed({ x: 0, y: 0, width: 800, height: 600 }, false)
+  const heard: unknown[] = []
+  self.api.on('bounds', (bounds) => void heard.push(bounds))
+  assert.equal(self.visible, false)
+  self.api.setBounds({ width: 420.4, height: 300 })
+  self.api.setBounds({ x: 10, y: 20 })
+  self.api.setSizeLimits({ minWidth: 200, minHeight: 100 })
+  self.api.center()
+  self.api.show()
+  assert.equal(self.visible, true)
+  self.api.hide()
+  assert.deepEqual(calls, [
+    ['setBounds', NaN, NaN, 420, 300],
+    ['setBounds', 10, 20, NaN, NaN],
+    ['setSizeLimits', 200, 100, 0, 0],
+    ['center'],
+    ['setVisible', true],
+    ['setVisible', false],
+  ])
+  assert.throws(() => self.api.setBounds({ width: 0 }), /width is at least 1/)
+  assert.throws(() => self.api.setSizeLimits({ minWidth: 500, maxWidth: 400 }), /a minimum is above its maximum/)
+  self.placed({ x: 10, y: 20, width: 420, height: 300 })
+  self.placed({ x: 10, y: 20, width: 420, height: 300 })
+  assert.deepEqual(heard, [{ x: 10, y: 20, width: 420, height: 300 }])
+  assert.deepEqual(self.bounds, { x: 10, y: 20, width: 420, height: 300 })
+})
+
+test('a window system without geometry says so instead of doing nothing', () => {
+  const self = new WindowSelf(new Rpc(() => {}), {} as never, {} as never, null, WindowSelf.output(800, 600, 1))
+  assert.throws(() => self.api.setBounds({ x: 1 }), { name: 'NotSupportedError' })
+  assert.throws(() => self.api.hide(), /acde.window.hide: this window system cannot do it/)
+})

@@ -26,6 +26,8 @@
   (`host.importModule`, 地址按资源前缀换成页面地址 `PageSource.assetUrl`, 和页面自己的脚本同一个全局), 等它连同顶层 `await` 做完, 才解析文档、跑文档里的脚本.
   所以它装的全局 (`window.x = …`)、事件监听 (`DOMContentLoaded`) 在页面脚本之前就在, 它可以 `await import('acde:…')` 拿到应用能用的模块.
   它抛错时报到控制台, 文档照常载入. 只给应用窗口, 桌面页和 `<iframe>` 的子文档不跑. 用途: 给移植来的程序 (如 Electron 应用的 preload) 先铺好环境.
+  `window.world: 'isolated'` 时它跑在这个文档的隔离世界里 (自己的全局和内建, 经膜操作页面的 DOM, 用 `acde:world` 的 `exposeInMainWorld` 给页面接口),
+  见 `docs/agents/runtime/realms.md`「隔离世界」.
 - **相对地址**: 都按文档的地址解析, 和浏览器一样: acde-dom 的 `env.url` 一变 (加载、`pushState` / `replaceState`、前进后退) 就经 DomNative
   `setBaseUrl` 交给 render (blitz `set_base_url`), 所以 HTML 里写的、JS 设的属性 (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的
   `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 还没有: `<base href>`.
