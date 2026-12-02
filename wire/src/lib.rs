@@ -1,5 +1,5 @@
 pub mod asr;
 pub mod channel;
 
-#[cfg(feature = "acompositor")]
+#[cfg(all(unix, feature = "acompositor"))]
 pub mod acompositor;
