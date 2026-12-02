@@ -18,7 +18,7 @@ export interface ImeInputMethod {
   readonly running: boolean
   readonly available: readonly ImeChoice[]
   readonly mode?: ImeMode
-  readonly pinyin?: 'ready' | 'missing'
+  readonly pinyin?: 'ready' | 'missing' | 'downloading'
 }
 
 export type ImeRerank = 'auto' | 'on' | 'off'
