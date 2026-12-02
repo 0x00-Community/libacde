@@ -14,6 +14,10 @@
   HTML 入口的窗口导航到同源、不是资源文件的地址 (根 `/` 除外) 时, 有后端就先问后端 (`PageSource.fromBackend` / `backendPage`): 回 2xx 且是 HTML
   (`text/html`、`application/xhtml+xml`) 就用它当文档, 否则 (404、别的类型、连不上) 照旧用入口 (单页应用的路由刷新). 文档是后端给的时, 页面自己的地址不再当入口读 (`readAsset` 的那条回退只在文档是入口时有, 否则 `fetch(location.href)` 会拿到入口). Electron 应用自己的 scheme
   (`vscode-file:` 的 workbench.html) 就靠这个由主进程供页面; 以前一律回入口 (启动页).
+  后端对这个请求 (这里的, 和后端渲染的入口取 HTML 的那个) 回重定向时 (取的是 `fetch`, 照常跟), 文档的地址是落到的那个 (浏览器里文档的地址就是响应的地址):
+  落在应用的源上就在预加载和页面脚本之前 `history.replaceState` 到它 (`location`、基准地址、重载都按它), 落到别的源仍用请求的地址 (`PageSource.backendPage` /
+  `served` 回的 `url`). 这两个请求带 `acde-document: 1` (`PageSource.DOCUMENT_HEADER`), 后端据此知道运行时会照落到的地址建文档, 不带的 (更早的运行时)
+  不该被重定向. Electron 应用的窗口靠这个直接开在主进程给的第一个地址上: 入口是后端渲染的 `/`, hub 等到 `BrowserWindow` 有了地址再重定向过去, 不再先载启动页再跳.
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
   模块图也是先读本地资源; 页面同源的模块没有本地文件时 (`WebLoader.load` 报不是本地文件), `modules.rs` `served_source` 问这个 realm 的模块源函数

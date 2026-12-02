@@ -375,12 +375,14 @@ async function boot(natives: WebNatives): Promise<void> {
   const fromBackend = !served && htmlEntry && !!init.app?.backend && PageSource.fromBackend(init.url, isAsset)
   // asking the backend must not read the page's own URL as the entry; it does again if the backend gives no page
   if (fromBackend) ownIsEntry = false
-  const fetched = served
-    ? await PageSource.served(page.window as never, init.url ?? `${PageSource.ORIGIN}/`)
-    : fromBackend
-      ? await PageSource.backendPage(page.window as never, init.url!)
-      : null
+  const asked = init.url ?? `${PageSource.ORIGIN}/`
+  const fetched = served ? await PageSource.served(page.window as never, asked) : fromBackend ? await PageSource.backendPage(page.window as never, asked) : null
   if (fromBackend && !fetched) ownIsEntry = true
+  // the backend redirected the window's first request: the document is at the address it landed on, before any script
+  // runs (the preload's location.href and the page's base URL both name it), as a browser's document has its response's URL
+  if (fetched && fetched.url !== asked) page.window.history.replaceState(null, '', fetched.url)
+  // a redirect that landed on one of the app's HTML files: the document is that file (acdev dev rereads it to swap in place)
+  const landedPage = fetched && fetched.url !== asked ? PageSource.htmlFile(fetched.url, init.resources ?? []) : null
   const html =
     init.kind === 'desktop'
       ? init.standalone
@@ -443,9 +445,11 @@ async function boot(natives: WebNatives): Promise<void> {
       ? init.standalone
         ? null
         : () => readFileSync(init.page!, 'utf8')
-      : !served && htmlPage
-        ? () => PageSource.html(htmlPage, init.resources)
-        : null
+      : landedPage
+        ? () => PageSource.html(landedPage, init.resources)
+        : !served && htmlPage
+          ? () => PageSource.html(htmlPage, init.resources)
+          : null
   const parser = (page.window as never as { DOMParser: ConstructorParameters<typeof DevHot>[1] }).DOMParser
   const hot = reread
     ? new DevHot(page.window.document as never, parser, page.window.location.href, {
