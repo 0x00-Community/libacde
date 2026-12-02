@@ -1,4 +1,4 @@
-import type { AppManifest } from '@acde/api/manifest'
+import { Manifest, type AppManifest } from '@acde/api/manifest'
 import { Level, Log } from '../../../page/src/log'
 import { PageSource } from '../../../page/src/page'
 import { mkdirSync, readDirOr, rmSync, stat } from '../../../page/src/sys/fs'
@@ -228,7 +228,11 @@ export class AppBackend implements BackendHandle {
     }
     const { id, backend } = this.#app
     const data = BackendPlace.dataDir(id)
-    for (const [name, value] of Object.entries(backend!.env ?? {})) env[name] = value.replaceAll('${ACDE_APP_DATA}', data)
+    for (const [name, value] of Object.entries(backend!.env ?? {})) {
+      // a manifest checked by an older validator may still name one
+      if (Manifest.reservedBackendEnv(name)) this.#report(`backend.env: ${name} is not an app's to set; left out`, Level.Warn)
+      else env[name] = value.replaceAll('${ACDE_APP_DATA}', data)
+    }
     Object.assign(env, sys().proxyEnv(), { ACDE_APP_ID: id, ACDE_APP_DATA: data, PORT: String(backend!.port), NODE_ENV: 'production' })
     if (!BackendPlace.windows()) env['ACDE_APP_SOCKETS'] = BackendPlace.socketDir(id)
     return env

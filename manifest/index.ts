@@ -72,7 +72,12 @@ export interface Findings {
 
 // biome-ignore lint/complexity/noStaticOnlyClass: moved unchanged from @acde/api's validate.ts
 /** What the launcher gives every backend itself: an app's backend.env cannot replace these. */
-const BACKEND_ENV_RESERVED: ReadonlySet<string> = new Set(['PORT', 'NODE_ENV', 'NODE_OPTIONS', 'BUN_OPTIONS', 'PATH', 'HOME', 'USER', 'XDG_RUNTIME_DIR'])
+const BACKEND_ENV_RESERVED: ReadonlySet<string> = new Set(['PORT', 'PATH', 'HOME', 'USER', 'XDG_RUNTIME_DIR', 'BASH_ENV', 'ENV'])
+/**
+ * Families an app's backend.env cannot set: the launcher's own (ACDE_*), and the ones that make the dynamic loader
+ * (LD_*, DYLD_*) or the backend's runtime (NODE_*, BUN_*) run other code before the launcher's preload does.
+ */
+const BACKEND_ENV_RESERVED_PREFIX = /^(ACDE_|LD_|DYLD_|NODE_|BUN_)/i
 
 export class Manifest {
   static readonly HEAP_MB = 256
@@ -572,13 +577,18 @@ export class Manifest {
 
   /** Variables the app's backend starts with, on top of the launcher's own (which they cannot replace). A value may
    * say `${ACDE_APP_DATA}`, the app's data folder, which only the launcher knows. */
+  /** Whether `name` is a variable an app's backend.env cannot set (the launcher checks it again when it starts a backend) */
+  static reservedBackendEnv(name: string): boolean {
+    return BACKEND_ENV_RESERVED_PREFIX.test(name) || BACKEND_ENV_RESERVED.has(name.toUpperCase())
+  }
+
   static #backendEnv(raw: unknown): Readonly<Record<string, string>> | string {
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'backend.env must be an object of variable names to strings'
     const out: Record<string, string> = {}
     for (const [name, value] of Object.entries(raw)) {
       if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return `backend.env: ${JSON.stringify(name)} is not a variable name`
-      if (/^ACDE_/i.test(name) || BACKEND_ENV_RESERVED.has(name.toUpperCase()))
-        return `backend.env: ${name} is the launcher's to set (ACDE_*, ${[...BACKEND_ENV_RESERVED].join(', ')})`
+      if (Manifest.reservedBackendEnv(name))
+        return `backend.env: ${name} is not an app's to set (ACDE_*, LD_*, DYLD_*, NODE_*, BUN_*, ${[...BACKEND_ENV_RESERVED].join(', ')})`
       if (typeof value !== 'string' || value.length > 4096 || value.includes('\0')) return `backend.env.${name} must be a string of at most 4096 characters, without NUL`
       const unknown = /\$\{(?!ACDE_APP_DATA\})[^}]*\}?/.exec(value)
       if (unknown) return `backend.env.${name}: ${unknown[0]} is not known; \${ACDE_APP_DATA} is the one variable a value can name`

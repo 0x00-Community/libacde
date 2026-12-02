@@ -308,8 +308,14 @@ describe('the variables an app backend starts with', () => {
     assert.deepEqual(read({ VSCODE_PORTABLE: '${ACDE_APP_DATA}/portable', MODE: 'a$b' }), { VSCODE_PORTABLE: '${ACDE_APP_DATA}/portable', MODE: 'a$b' })
   })
 
-  test('the launcher\'s own variables, bad names, non-strings and other ${…} are refused', () => {
-    for (const name of ['ACDE_APP_DATA', 'acde_x', 'PORT', 'NODE_OPTIONS', 'Path', 'HOME']) assert.match(String(read({ [name]: 'x' })), /is the launcher's to set/)
+  test('the launcher\'s own variables, loader and runtime hooks, bad names, non-strings and other ${…} are refused', () => {
+    const refused = ['ACDE_APP_DATA', 'acde_x', 'PORT', 'NODE_OPTIONS', 'NODE_PATH', 'node_extra_ca_certs', 'BUN_OPTIONS', 'BUN_CONFIG_X',
+      'LD_PRELOAD', 'LD_LIBRARY_PATH', 'DYLD_INSERT_LIBRARIES', 'dyld_library_path', 'Path', 'HOME', 'BASH_ENV', 'ENV']
+    for (const name of refused) {
+      assert.match(String(read({ [name]: 'x' })), /is not an app's to set/, name)
+      assert.ok(Manifest.reservedBackendEnv(name), name)
+    }
+    for (const name of ['VSCODE_PORTABLE', 'ELECTRON_RUN_AS_NODE', 'MY_NODE', 'XLD_X']) assert.ok(!Manifest.reservedBackendEnv(name), name)
     assert.match(String(read({ '1X': 'x' })), /is not a variable name/)
     assert.match(String(read({ X: 1 })), /must be a string/)
     assert.match(String(read({ X: 'a\0b' })), /without NUL/)
