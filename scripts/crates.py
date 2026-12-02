@@ -3,7 +3,7 @@
 
   crates.py plan              the crates, their versions and whether crates.io has them
   crates.py stage DIR         writes the crates' sources into DIR (empty or missing): libacde at HEAD, the blitz fork
-                               at the vendor/blitz submodule's commit, and acss at the commit the fork pins, with
+                               from the vendored source tree, and acss at the commit the fork pins, with
                                manifests rewritten for crates.io (below)
   crates.py check DIR         cargo check of the staged libacde, then again without [patch.crates-io] (what a
                                dependent builds unless it repeats the patch)
@@ -12,7 +12,7 @@
 What stage rewrites (only in DIR; the repositories stay as they are):
 - a git dependency becomes a path dependency on its staged copy with an exact version; a crate pinned at a commit is
   published as <version>-git.<commit> (<version>.git.<commit> when the version is already a prerelease). The bundled
-  scene uses its source tree hash, which also versions the Blitz manifests that depend on it;
+  scene and Blitz use their vendored tree hashes, and Blitz versions also record the scene tree hash;
 - the blitz fork's crates are published as acde-blitz-* (blitz-* on crates.io is upstream's); dependents keep the
   names blitz-* through `package =`, so the code does not change. acss_taffy and debug_timer keep their names;
 - an acss release whose crate records the exact pin is reused from crates.io;
@@ -44,7 +44,6 @@ DESCRIPTION = (
     "The acde runtime library: web-compatible pages on V8 and a Blitz fork, with acde: system modules, WebGPU, WebGL"
     " and a GPU compositor"
 )
-BLITZ_URL = "git@github.com:Akira-TL/blitz.git"
 BLITZ_CRATES = ["blitz-traits", "blitz-fonts", "blitz-dom", "blitz-paint"]
 TAFFY_URL = "https://github.com/DioxusLabs/taffy"
 ACSS_REGISTRY_RELEASES = {"f260e145846cad07930614b7099dd45d1fe3658e": "0.0.24"}
@@ -92,11 +91,8 @@ def git_dep(text: str, key: str) -> tuple[str, str]:
 def pins() -> dict:
     """Every pinned commit and the version each crate gets, from libacde's and the blitz fork's manifests."""
     root = run("git", "show", "HEAD:Cargo.toml", cwd=ROOT, capture=True)
-    tree = run("git", "ls-tree", "HEAD", "vendor/blitz", cwd=ROOT, capture=True).split()
-    if len(tree) < 3 or tree[1] != "commit":
-        fail("vendor/blitz is not a submodule at HEAD")
-    blitz_rev = tree[2]
-    blitz = show(BLITZ_URL, blitz_rev, "Cargo.toml")
+    blitz_tree = run("git", "rev-parse", "HEAD:vendor/blitz", cwd=ROOT, capture=True).strip()
+    blitz = run("git", "show", "HEAD:vendor/blitz/Cargo.toml", cwd=ROOT, capture=True)
     scene_tree = run("git", "rev-parse", "HEAD:scene", cwd=ROOT, capture=True).strip()
     scene = run("git", "show", "HEAD:scene/Cargo.toml", cwd=ROOT, capture=True)
     scene_version = git_version(field(scene, "version"), scene_tree)
@@ -115,12 +111,12 @@ def pins() -> dict:
     version = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', root, re.M)[1]
     return {
         "version": version,
-        "blitz": (BLITZ_URL, blitz_rev, f"{git_version(blitz_version[1], blitz_rev)}.scene.s{scene_tree[:7]}"),
+        "blitz": (blitz_tree, f"{git_version(blitz_version[1], blitz_tree)}.scene.s{scene_tree[:7]}"),
         "acde-scene": scene_version,
         "acss": (acss_url, acss_rev, acss_version),
         "reuse_acss": published_acss is not None,
         "taffy": git_version(taffy_version, taffy_rev),
-        "debug_timer": field(show(BLITZ_URL, blitz_rev, "packages/debug_timer/Cargo.toml"), "version"),
+        "debug_timer": field(run("git", "show", "HEAD:vendor/blitz/packages/debug_timer/Cargo.toml", cwd=ROOT, capture=True), "version"),
     }
 
 
@@ -129,10 +125,6 @@ CACHE = ROOT / "target/crates-git"
 
 def fetch(url: str, rev: str) -> Path:
     """A bare repository holding rev, under target/ (fetched once)."""
-    if url == BLITZ_URL and (ROOT / "vendor/blitz/.git").exists():
-        checkout = ROOT / "vendor/blitz"
-        if subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=checkout, stderr=subprocess.DEVNULL).returncode == 0:
-            return checkout
     repo = CACHE / re.sub(r"[^A-Za-z0-9]+", "-", url).strip("-")
     if not repo.exists():
         run("git", "init", "-q", "--bare", str(repo))
@@ -189,8 +181,8 @@ def stage(directory: Path) -> None:
         text = sub(text, r'^version = "[^"]+"$', f'version = "{acss_version}"')
         manifest.write_text(drop_publish_false(text), encoding="utf-8")
 
-    url, rev, blitz_version = p["blitz"]
-    archive(fetch(url, rev), rev, directory / "blitz")
+    blitz_tree, blitz_version = p["blitz"]
+    archive(ROOT, blitz_tree, directory / "blitz")
     manifest = directory / "blitz/Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
     text = sub(text, r'^(\[workspace\.package\]\nversion = )"[^"]+"', rf'\g<1>"{blitz_version}"')
@@ -226,6 +218,7 @@ def stage(directory: Path) -> None:
 
     archive(ROOT, "HEAD", directory / "libacde")
     lib = directory / "libacde"
+    shutil.rmtree(lib / "vendor/blitz")
     manifest = lib / "Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
     text = sub(
@@ -266,7 +259,7 @@ def stage(directory: Path) -> None:
 
 def order(p: dict) -> list[tuple[str, str, str]]:
     """(crate, version, the staged workspace it is published from), dependencies first."""
-    blitz = p["blitz"][2]
+    blitz = p["blitz"][1]
     return [
         ("acss", p["acss"][2], "acss"),
         ("acde-scene", p["acde-scene"], "libacde"),

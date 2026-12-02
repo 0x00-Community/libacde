@@ -2,7 +2,7 @@
 resolver = "3"
 # wire: the session manager's control channel and the acompositor client protocols, shared by acdes and acdev's guest agent
 members = ["scene", "wire"]
-# vendor/blitz: the blitz fork (submodule), its own workspace
+# vendor/blitz: the in-tree Blitz workspace
 exclude = ["vendor"]
 
 [workspace.package]
@@ -15,7 +15,7 @@ repository = "https://github.com/0x00-Community/libacde"
 acde-scene = { path = "scene" }
 acde-dirs = { path = "dirs" }
 acde-wire = { path = "wire" }
-# blitz: our fork (submodule vendor/blitz, Akira-TL/blitz)
+# blitz: in-tree source snapshot, see vendor/blitz/UPSTREAM
 blitz-dom = { path = "vendor/blitz/packages/blitz-dom", default-features = false }
 blitz-paint = { path = "vendor/blitz/packages/blitz-paint", default-features = false }
 blitz-traits = { path = "vendor/blitz/packages/blitz-traits", default-features = false }

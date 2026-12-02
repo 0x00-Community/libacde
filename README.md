@@ -38,13 +38,12 @@ import self from 'acde:window'
 ## Building
 
 ```sh
-git clone --recurse-submodules https://github.com/0x00-Community/libacde.git
+git clone https://github.com/0x00-Community/libacde.git
 cd libacde
 cargo build
 ```
 
-The Blitz fork (`vendor/blitz`) and its acss dependency are private GitHub repositories fetched over SSH. The scene
-crate is part of this checkout. Building also needs bun: `build.rs` bundles `js/` into the binary. Details:
+The Blitz fork and scene crate are included in this checkout. The remaining Git dependencies are public. Building also needs bun: `build.rs` bundles `js/` into the binary. Details:
 [docs/agents/dev/build-run.md](docs/agents/dev/build-run.md).
 
 ### Branches

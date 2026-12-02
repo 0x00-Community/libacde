@@ -33,12 +33,12 @@ import self from 'acde:window'
 ## 构建
 
 ```sh
-git clone --recurse-submodules https://github.com/0x00-Community/libacde.git
+git clone https://github.com/0x00-Community/libacde.git
 cd libacde
 cargo build
 ```
 
-Blitz fork (`vendor/blitz`) 和它用的 acss 是 GitHub 上的私有仓库, 经 SSH 拉取. 场景 crate 在本仓库的 `scene/`.
+Blitz fork 和场景 crate 都在本仓库. 构建用到的其他 Git 依赖是公开仓库.
 构建还要有 bun: `build.rs` 把 `js/` 打包进二进制. 细节见 [docs/agents/dev/build-run.md](docs/agents/dev/build-run.md).
 
 ### 分支

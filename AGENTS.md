@@ -19,7 +19,7 @@ libacde 是 Dopame 运行时库: 内嵌 V8、自研 DOM 与排版绘制
 >   类型在 SDK `@acde/api`). 清单的 capabilities 决定能导入哪些, 没开的导入直接失败. 「魔改」只许发生在 `acde:` 这一层.
 > - **`acde:` 模块是进程内注入, 不是 RPC**: 像 workerd 的 binding, 直接注入页面所在的 V8 isolate, 调用直接进 Rust 原生实现, 不经 socket /
 >   IPC / 别的进程代办.
-> - 兼容的是标准接口, 不是 Chromium: 渲染器是自研的 (Blitz 的 fork, `vendor/blitz` 子模块, 没有 JS 引擎), 页面 JS 在本库自己的 V8 里. 没有
+> - 兼容的是标准接口, 不是 Chromium: 渲染器是自研的 (Blitz 的 fork, `vendor/blitz`, 没有 JS 引擎), 页面 JS 在本库自己的 V8 里. 没有
 >   Chromium 的浏览器外壳; 正式运行没有远程调试端口, 只在开发模式 (`ACDE_DEV`) 下在本机 `127.0.0.1` 开 CDP 端点 (见 `docs/agents/dev/devtools.md`).
 > - 现有的债 (不是先例, 新代码不许再加, 动到时往这个方向收): web 里除 fs / terminal / network / office / picker 以外的 `acde:` 模块
 >   还是经 `rpc.ts` / `remote.ts` 调到 Broker (见 `docs/agents/runtime/webs.md`「通信」); 服务的 `ctx.spawn` 起的进程不受清单约束.
@@ -44,7 +44,7 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
   `scene/`、`wire/`、`dirs/` 是前端共用的 crate (`acde-scene`、`acde-wire`、`acde-dirs`).
 - `scripts/`: 开发与验收脚本, 一项检查一个目录, 入口固定叫 `check.sh` (外壳) 和 `check.ts` (本体), 同一检查的辅助文件放同一目录
   (`scripts/standalone/`、`scripts/backends/` …); 单个文件就能完成的工具直接放 `scripts/` (`scripts/plugin-api.ts`).
-- `vendor/`: 上游代码 (blitz 子模块、fontique、wgpu-hal), 保持上游布局.
+- `vendor/`: 上游代码 (Blitz、fontique、wgpu-hal), 保持上游布局.
 - `docs/`: `docs/agents/` 给 Agent, `docs/humans/` 给人.
 - 根目录只放入口、清单与配置: `Cargo.toml`、`build.rs`、`cbindgen.toml`、`rustfmt.toml`、`LICENSE`、README、本文件.
 
