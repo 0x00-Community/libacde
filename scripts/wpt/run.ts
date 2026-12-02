@@ -201,7 +201,10 @@ class Worker {
 
   async navigate(url: string) {
     try {
-      await this.eval(`window.__wpt = undefined; window.__old = 1; if (location.pathname + location.search === ${JSON.stringify(url)}) location.reload(); else location.href = ${JSON.stringify(url)}; 1`)
+      const to = JSON.stringify(url)
+      await this.eval(
+        `window.__wpt = undefined; window.__old = 1; import('acde:window').then(({ window: w }) => location.pathname + location.search === ${to} ? w.reload() : w.load(${to})).then(() => 1)`,
+      )
     } catch (e) {
       throw gone(e) ? new Crash(`navigate: ${text(e)}`) : new Hang(`navigate: ${text(e)}`)
     }
