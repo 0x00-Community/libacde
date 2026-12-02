@@ -21,6 +21,7 @@ struct Open {
 struct State {
     sockets: Option<PathBuf>,
     app: Option<String>,
+    window: Option<u64>,
     client: Option<FetchClient>,
     open: bind::Slab<Open>,
 }
@@ -40,20 +41,38 @@ fn by_app(init: &serde_json::Value, sockets: bool) -> Option<String> {
 pub(crate) fn config_of(init: &serde_json::Value) -> Config {
     let sockets = init.get("sockets").and_then(serde_json::Value::as_str).map(PathBuf::from).filter(|dir| dir.is_absolute());
     let app = by_app(init, sockets.is_some());
-    Config { sockets, app }
+    let window = (init.get("kind").and_then(serde_json::Value::as_str) == Some("window"))
+        .then(|| init.get("window").and_then(serde_json::Value::as_u64))
+        .flatten();
+    Config { sockets, app, window }
 }
 
 #[derive(Clone, Default)]
 pub struct Config {
     sockets: Option<PathBuf>,
     app: Option<String>,
+    window: Option<u64>,
 }
 
 pub fn config() -> Config {
     STATE.with(|s| {
         let s = s.borrow();
-        Config { sockets: s.sockets.clone(), app: s.app.clone() }
+        Config { sockets: s.sockets.clone(), app: s.app.clone(), window: s.window }
     })
+}
+
+/// the header that names the window a request to the app's own backend comes from; the runtime writes it, a page cannot
+pub const WINDOW_HEADER: &str = "acde-window";
+
+fn stamped(to: &Dial, mut headers: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    if matches!(to, Dial::Url(_)) {
+        return headers;
+    }
+    headers.retain(|pair| !pair.first().is_some_and(|name| name.eq_ignore_ascii_case(WINDOW_HEADER)));
+    if let Some(window) = STATE.with(|s| s.borrow().window) {
+        headers.push(vec![WINDOW_HEADER.to_owned(), window.to_string()]);
+    }
+    headers
 }
 
 pub fn install_config(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, config: Config) {
@@ -63,11 +82,12 @@ pub fn install_config(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, 
     bind::set(scope, natives, "backend", backend.into());
 }
 
-pub(crate) fn adopt(Config { sockets, app }: Config) {
+pub(crate) fn adopt(Config { sockets, app, window }: Config) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.sockets = sockets;
         s.app = app;
+        s.window = window;
     });
 }
 
@@ -244,6 +264,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         } else {
             None
         };
+        let headers = stamped(&to, headers);
         let on_event = args.callback(5);
         open(on_event, false, |client, deliver| client.request(to, method, path, headers, body, deliver))
     }
@@ -268,6 +289,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         } else {
             None
         };
+        let headers = stamped(&to, headers);
         let busy = page.then(|| crate::host::rt::current().busy());
         if let Some(busy) = &busy {
             busy.store(0, Ordering::Relaxed);
@@ -285,6 +307,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         let Some(protocols) = args.strings(3) else {
             return Err(Error::new(ErrorKind::Type, format!("{NAME}: protocols are strings")));
         };
+        let headers = stamped(&to, headers);
         let on_event = args.callback(4);
         open(on_event, true, |client, deliver| client.websocket(to, path, headers, protocols, deliver))
     }
@@ -421,6 +444,18 @@ mod tests {
     fn a_request_that_cannot_connect_ends_in_an_error() {
         let events = get("/nonexistent/acde/3000.sock", &AtomicBool::new(false));
         assert!(matches!(events.as_slice(), [Event::Error(_)]), "{events:?}");
+    }
+
+    #[test]
+    fn requests_to_the_backend_carry_the_window_the_runtime_knows_not_the_one_a_page_says() {
+        adopt(config_of(&serde_json::json!({ "kind": "window", "window": 7, "sockets": "/tmp/x" })));
+        let given = vec![vec!["Acde-Window".to_owned(), "99".to_owned()], vec!["accept".to_owned(), "*/*".to_owned()]];
+        let to_backend = stamped(&Dial::Socket("/tmp/x/3000.sock".into()), given.clone());
+        assert_eq!(to_backend, vec![vec!["accept".to_owned(), "*/*".to_owned()], vec![WINDOW_HEADER.to_owned(), "7".to_owned()]]);
+        assert_eq!(stamped(&Dial::Url("https://example.com/".into()), given.clone()), given, "the network gets the page's headers as they are");
+        adopt(config_of(&serde_json::json!({ "kind": "desktop", "window": 0, "sockets": "/tmp/x" })));
+        assert_eq!(stamped(&Dial::Socket("/tmp/x/3000.sock".into()), given), vec![vec!["accept".to_owned(), "*/*".to_owned()]]);
+        clear();
     }
 
     #[test]
