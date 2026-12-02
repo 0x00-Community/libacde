@@ -632,7 +632,7 @@ mod code_cache_tests {
         }
 
         pub(super) fn store(&self) -> Arc<Store> {
-            Store::open(self.0.clone(), code_cache::BOUND)
+            Store::open(self.0.clone(), code_cache::BOUND).expect("a private cache folder")
         }
     }
 

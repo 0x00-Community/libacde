@@ -165,13 +165,18 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn open(dir: PathBuf, bound: u64) -> Arc<Store> {
-        Arc::new(Store { dir, bound, stats: Stats::default() })
+    pub fn open(dir: PathBuf, bound: u64) -> std::io::Result<Arc<Store>> {
+        private_dir(&dir, Holds::Entries)?;
+        Ok(Arc::new(Store { dir, bound, stats: Stats::default() }))
     }
 
     pub fn for_partition(partition: &str) -> Option<Arc<Store>> {
         let root = root(|name| std::env::var_os(name))?;
-        safe_name(partition).then(|| Store::open(root.join(partition), BOUND))
+        if !safe_name(partition) {
+            return None;
+        }
+        let opened = private_dir(&root, Holds::Folders).and_then(|()| Store::open(root.join(partition), BOUND));
+        opened.inspect_err(|e| log::warn!(target: "code_cache", "{}: no code cache: {e}", root.join(partition).display())).ok()
     }
 
     pub fn dir(&self) -> &Path {
@@ -227,11 +232,11 @@ impl Store {
     }
 
     fn store(&self, key: &Key, payload: &[u8]) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.dir)?;
+        private_dir(&self.dir, Holds::Entries)?;
         let header = key.header(payload);
         let temp = self.dir.join(format!("{}{TEMP}{}-{}", key.name, std::process::id(), next_temp()));
         let written = (|| {
-            let mut file = std::fs::File::create(&temp)?;
+            let mut file = private_file(&temp)?;
             file.write_all(&header)?;
             file.write_all(payload)?;
             std::fs::rename(&temp, self.dir.join(&key.name))
@@ -255,7 +260,11 @@ impl Store {
                 continue;
             }
             let modified = meta.modified().unwrap_or(now);
-            if entry.file_name().to_string_lossy().contains(TEMP) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !entry_name(&name) {
+                continue;
+            }
+            if name.contains(TEMP) {
                 if now.duration_since(modified).is_ok_and(|age| age > STALE_TEMP) {
                     _ = std::fs::remove_file(entry.path());
                 }
@@ -275,6 +284,56 @@ impl Store {
             }
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Folders,
+    Entries,
+}
+
+fn entry_name(name: &str) -> bool {
+    let base = name.split_once(TEMP).map_or(name, |(base, _)| base);
+    base.len() == 32 && base.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn private_dir(dir: &Path, holds: Holds) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = std::fs::symlink_metadata(dir)?;
+        let refused = |why: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{}: {why}", dir.display()));
+        if !meta.is_dir() {
+            return Err(refused("not a plain folder"));
+        }
+        if meta.uid() != rustix::process::getuid().as_raw() {
+            return Err(refused("another user's folder"));
+        }
+        if meta.mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+            if holds == Holds::Entries {
+                let entries = std::fs::read_dir(dir)?;
+                for entry in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()) && entry_name(&e.file_name().to_string_lossy())) {
+                    std::fs::remove_file(entry.path())?;
+                }
+            }
+            log::warn!(target: "code_cache", "{}: other users could reach it; made private (its entries dropped)", dir.display());
+        }
+    }
+    Ok(())
+}
+
+fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
 }
 
 fn next_temp() -> u64 {
@@ -388,7 +447,7 @@ mod tests {
     #[test]
     fn an_entry_comes_back_only_for_the_same_source_engine_kind_and_url() {
         let scratch = Scratch::new("roundtrip");
-        let store = Store::open(scratch.0.clone(), BOUND);
+        let store = Store::open(scratch.0.clone(), BOUND).unwrap();
         let key = Key::new(Kind::Module, URL, ENGINE, b"export const a = 1");
         assert!(store.read(&key).is_none(), "nothing yet");
         written(&store, &key, b"compiled");
@@ -411,7 +470,7 @@ mod tests {
 
     fn damaged(name: &str, damage: impl FnOnce(&mut Vec<u8>)) {
         let scratch = Scratch::new(name);
-        let store = Store::open(scratch.0.clone(), BOUND);
+        let store = Store::open(scratch.0.clone(), BOUND).unwrap();
         let key = Key::new(Kind::Classic, URL, ENGINE, b"var a = 1");
         written(&store, &key, &[7u8; 4096]);
         let path = scratch.0.join(key.file_name());
@@ -441,7 +500,7 @@ mod tests {
     #[test]
     fn the_oldest_entries_go_when_the_folder_outgrows_its_bound() {
         let scratch = Scratch::new("bound");
-        let store = Store::open(scratch.0.clone(), 10_000);
+        let store = Store::open(scratch.0.clone(), 10_000).unwrap();
         let keys: Vec<Key> = (0..4).map(|i| Key::new(Kind::Module, &format!("http://acde.local/{i}.js"), ENGINE, b"s")).collect();
         for key in &keys {
             written(&store, key, &[1u8; 3000]);
@@ -451,11 +510,56 @@ mod tests {
         assert!(keys[1..].iter().all(|key| scratch.0.join(key.file_name()).exists()));
         written(&store, &Key::new(Kind::Module, "http://acde.local/big.js", ENGINE, b"s"), &[1u8; 20_000]);
         assert!(!scratch.0.join(Key::new(Kind::Module, "http://acde.local/big.js", ENGINE, b"s").file_name()).exists(), "larger than the bound: not kept");
-        std::fs::write(scratch.0.join(format!("x{TEMP}1-1")), b"left by a crash").unwrap();
+        std::fs::write(scratch.0.join(format!("{}{TEMP}1-1", keys[1].file_name())), b"left by a crash").unwrap();
         let old = SystemTime::now() - STALE_TEMP * 2;
-        std::fs::File::options().append(true).open(scratch.0.join(format!("x{TEMP}1-1"))).unwrap().set_modified(old).unwrap();
+        std::fs::File::options().append(true).open(scratch.0.join(format!("{}{TEMP}1-1", keys[1].file_name()))).unwrap().set_modified(old).unwrap();
         written(&store, &keys[0], &[1u8; 10]);
-        assert!(!scratch.0.join(format!("x{TEMP}1-1")).exists(), "an old temporary file goes");
+        assert!(!scratch.0.join(format!("{}{TEMP}1-1", keys[1].file_name())).exists(), "an old temporary file goes");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_is_private_to_the_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let scratch = Scratch::new("private");
+        let store = Store::open(scratch.0.join("app-x"), BOUND).unwrap();
+        assert_eq!((mode(&scratch.0), mode(store.dir())), (0o700, 0o700), "made 0700, its new parents too");
+        let key = Key::new(Kind::Module, URL, ENGINE, b"s");
+        written(&store, &key, b"compiled");
+        assert_eq!(mode(&store.dir().join(key.file_name())), 0o600);
+        assert!(store.read(&key).is_some());
+        std::fs::set_permissions(store.dir(), std::fs::Permissions::from_mode(0o777)).unwrap();
+        let planted = Key::new(Kind::Module, "http://acde.local/planted.js", ENGINE, b"s");
+        std::fs::write(store.dir().join(planted.file_name()), b"code").unwrap();
+        std::fs::write(store.dir().join("notes.txt"), b"not ours").unwrap();
+        let again = Store::open(store.dir().to_path_buf(), BOUND).unwrap();
+        assert_eq!(mode(again.dir()), 0o700, "an open folder is tightened");
+        let left: Vec<_> = std::fs::read_dir(again.dir()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["notes.txt"], "its entries are dropped (anyone may have put them there), nothing else");
+        written(&again, &key, b"compiled again");
+        std::fs::set_permissions(again.dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        written(&again, &Key::new(Kind::Module, "http://acde.local/other.js", ENGINE, b"s"), b"other");
+        assert_eq!(mode(again.dir()), 0o700, "and again before a write");
+        assert!(again.read(&key).is_none(), "what was there when it was open is gone");
+        std::os::unix::fs::symlink(again.dir(), scratch.0.join("link")).unwrap();
+        assert!(Store::open(scratch.0.join("link"), BOUND).is_err(), "a link is not used");
+        std::fs::write(scratch.0.join("file"), b"").unwrap();
+        assert!(Store::open(scratch.0.join("file"), BOUND).is_err());
+        let root = scratch.0.join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("0123456789abcdef0123456789abcdef"), b"a user's file").unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private_dir(&root, Holds::Folders).unwrap();
+        assert_eq!(mode(&root), 0o700, "a root of app folders is tightened");
+        assert!(root.join("0123456789abcdef0123456789abcdef").exists(), "and nothing in it is deleted");
+    }
+
+    #[test]
+    fn only_entry_names_are_the_caches() {
+        let key = Key::new(Kind::Module, URL, ENGINE, b"s");
+        assert!(entry_name(key.file_name()) && entry_name(&format!("{}{TEMP}12-3", key.file_name())));
+        assert!(!entry_name("notes.txt") && !entry_name("0123456789ABCDEF0123456789ABCDEF") && !entry_name(".DS_Store"));
     }
 
     #[test]
