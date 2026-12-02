@@ -25,6 +25,8 @@ export interface WorkerEnv {
   readonly languages: readonly string[]
   readonly hardwareConcurrency: number
   readonly backendPort: number | null
+  /** the page's URL aliases (acde:window alias), which the worker's thread loads its modules and requests through too */
+  readonly aliases?: readonly (readonly [string, string])[]
 }
 
 const RECEIVE = Symbol('receive')
@@ -61,6 +63,7 @@ function environment(url: string, name: string): WorkerEnv {
     languages: Array.from(navigator.languages ?? ['en-US'], String),
     hardwareConcurrency: Number(navigator.hardwareConcurrency ?? 4),
     backendPort: backendPort(),
+    aliases: host.urlAliases?.() ?? [],
   }
 }
 
@@ -79,6 +82,8 @@ export class Worker extends EventTarget {
     let url: URL
     try {
       url = new URL(href, (G.document as { baseURI?: string } | undefined)?.baseURI ?? net.base())
+      const aliased = host.urlAlias?.(url.href)
+      if (aliased) url = new URL(aliased)
     } catch {
       throw new DOMException(`${what}: The script URL ${href} is invalid.`, 'SyntaxError')
     }

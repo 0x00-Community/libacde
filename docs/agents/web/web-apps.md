@@ -11,8 +11,18 @@
 
 - **入口**: `entry` 是 HTML (当文档加载, 应用目录 (entry 所在的资源目录, 不是 entry 自己的子目录) 同时挂在 `/`; 地址是 entry 在应用目录里的位置, `index.html` 写成它的目录: 在应用目录根上是 `http://acde.local/`, 在子目录里如 `http://acde.local/editor/`, 别的文件名照写; `PageSource.rooted` / `pageUrl`, #36), 或以 `/` 结尾 (后端渲染: 装好后端传输后
   `fetch(init.url)` 取 HTML; `page.ts` `PageSource.served`). `backend: {entry, port?}` (默认 3000).
+  HTML 入口的窗口导航到同源、不是资源文件的地址 (根 `/` 除外) 时, 有后端就先问后端 (`PageSource.fromBackend` / `backendPage`): 回 2xx 且是 HTML
+  (`text/html`、`application/xhtml+xml`) 就用它当文档, 否则 (404、别的类型、连不上) 照旧用入口 (单页应用的路由刷新). 文档是后端给的时, 页面自己的地址不再当入口读 (`readAsset` 的那条回退只在文档是入口时有, 否则 `fetch(location.href)` 会拿到入口). Electron 应用自己的 scheme
+  (`vscode-file:` 的 workbench.html) 就靠这个由主进程供页面; 以前一律回入口 (启动页).
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
+  模块图也是先读本地资源; 页面同源的模块没有本地文件时 (`WebLoader.load` 报不是本地文件), `modules.rs` `served_source` 问这个 realm 的模块源函数
+  (`setModuleSource`, 即 `core/net` 的 `moduleSource`, 原来只答 blob: / data:): 它经后端阻塞地 GET (`exchangeSync`, 页面只能这样问自己应用的后端),
+  非 2xx 或不是 JavaScript 的 MIME 类型抛 TypeError, 别的主机答 null (照旧报运行时自己的错). Electron 应用自己的 scheme 下的模块 (VS Code 的 workbench.js 及其依赖) 靠这个.
+  **地址别名** (`acde:window` `alias(from, to)`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
+  之后以 `from` 开头的地址都从 `ORIGIN + to + 余下部分` 取: 模块 (`modules.rs` `mapped` 解析完再换, `import` 的入口也换; 表在线程里, 页面和它的隔离世界共用) 和
+  `core/net` `route` (fetch、XHR、样式表、图片、字体都经它). 同一个 `from` 再设就换掉旧的; 最长前缀优先. 表按线程: 页面开 Worker 时把当时的别名随 `WorkerEnv.aliases` 交给它 (`urlAliases`), Worker 线程里照设一遍; 脚本地址本身是别名地址的也先换掉.
+  Electron 预加载按主进程注册了 `protocol.handle` 的 scheme 设 `<scheme>://` → `/__acde_electron/protocol/<scheme>/~`.
   内联脚本照浏览器以页面地址为名、位置按 HTML 算: 解析器记下每个 `<script>` 开始标签结束的那一行 (`render/parse.rs` 的 `set_current_line`,
   dom 原生方法 `scriptLine`; 不是解析器建的是 0), `dom/page.ts` 的 `inlineSource` 在源码前补这么多换行、首行再补到列 (内容跨行时用这行末尾的
   那段算, 单行时找 `>内容</`), 末尾加 `//# sourceURL=<页面地址>` (作者自己写了就不加). 两个引擎都不另给行列偏移的接口, 补位是共用的做法.

@@ -283,6 +283,41 @@ describe('an app whose windows open hidden', () => {
   })
 })
 
+describe('the runtime an app backend prefers', () => {
+  const base = { id: 'code', label: 'Code', icon: 'text-editor', entry: '/app/code/index.html' }
+  const read = (runtime: unknown) => {
+    const parsed = Manifest.app({ ...base, backend: { entry: '/app/code/backend/server.js', ...(runtime !== undefined && { runtime }) } })
+    return typeof parsed === 'string' ? parsed : parsed.backend?.runtime
+  }
+
+  test('bun or node when given, null when left out, anything else refused', () => {
+    assert.deepEqual([read(undefined), read('bun'), read('node')], [null, 'bun', 'node'])
+    assert.match(String(read('deno')), /backend.runtime is 'bun' or 'node'/)
+  })
+})
+
+describe('the variables an app backend starts with', () => {
+  const base = { id: 'code', label: 'Code', icon: 'text-editor', entry: '/app/code/index.html' }
+  const read = (env: unknown) => {
+    const parsed = Manifest.app({ ...base, backend: { entry: '/app/code/backend/server.js', ...(env !== undefined && { env }) } })
+    return typeof parsed === 'string' ? parsed : parsed.backend?.env
+  }
+
+  test('names to strings, none when left out; a value may name the app data folder', () => {
+    assert.deepEqual(read(undefined), {})
+    assert.deepEqual(read({ VSCODE_PORTABLE: '${ACDE_APP_DATA}/portable', MODE: 'a$b' }), { VSCODE_PORTABLE: '${ACDE_APP_DATA}/portable', MODE: 'a$b' })
+  })
+
+  test('the launcher\'s own variables, bad names, non-strings and other ${…} are refused', () => {
+    for (const name of ['ACDE_APP_DATA', 'acde_x', 'PORT', 'NODE_OPTIONS', 'Path', 'HOME']) assert.match(String(read({ [name]: 'x' })), /is the launcher's to set/)
+    assert.match(String(read({ '1X': 'x' })), /is not a variable name/)
+    assert.match(String(read({ X: 1 })), /must be a string/)
+    assert.match(String(read({ X: 'a\0b' })), /without NUL/)
+    assert.match(String(read({ X: '${HOME}/x' })), /\$\{HOME\} is not known/)
+    assert.match(String(read([])), /backend.env must be an object/)
+  })
+})
+
 describe('the id of an app', () => {
   const app = (id: string) => Manifest.app({ id, label: 'Notes', icon: 'text-editor', entry: '/index.html' })
 

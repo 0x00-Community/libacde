@@ -619,6 +619,57 @@ test('moduleSource: the text of blob: and data: modules, for JavaScript MIME typ
   assert.equal(moduleSource('blob:http://acde.local/none'), null)
 })
 
+test('moduleSource: a module of the page\'s origin with no local file comes from the app\'s backend, synchronously', async () => {
+  using web = await page()
+  web.host.assets.set('/app/local.js', 'export const local = 1')
+  web.run(`(() => {
+    const enc = new TextEncoder()
+    const answers = {
+      '/served/mod.js': [200, 'text/javascript; charset=utf-8', 'export default 3'],
+      '/served/data.json': [200, 'application/json', '{}'],
+      '/served/gone.js': [404, 'text/plain', 'nope'],
+    }
+    globalThis.asked = []
+    __acdeDom.installBackendTransport({
+      port: 3000,
+      request() { throw new Error('asynchronous request not expected') },
+      requestSync(to, method, path) {
+        asked.push(method + ' ' + path)
+        const [status, type, body] = answers[path] ?? [404, 'text/plain', '']
+        return [{ type: 'head', status, statusText: 'X', headers: [['content-type', type]] }, { type: 'chunk', data: enc.encode(body) }, { type: 'end' }]
+      },
+      abort() {}, websocket() { return 0 }, send() {}, close() {},
+    })
+  })()`)
+  const moduleSource = web.host.moduleSource!
+  assert.equal(moduleSource('http://acde.local/served/mod.js'), 'export default 3')
+  assert.equal(moduleSource('http://acde.local/app/local.js'), 'export const local = 1', 'a local file needs no backend')
+  assert.throws(() => moduleSource('http://acde.local/served/data.json'), /expected a JavaScript module script/)
+  assert.throws(() => moduleSource('http://acde.local/served/gone.js'), /HTTP 404/)
+  assert.equal(moduleSource('https://example.com/x.js'), null, 'another host is not the app\'s backend')
+  assert.deepEqual(web.json('asked'), ['GET /served/mod.js', 'GET /served/data.json', 'GET /served/gone.js'])
+})
+
+test('a URL of the app\'s own scheme the page aliases loads from the page\'s origin (modules resolve through the same table, modules.rs)', async () => {
+  using web = await page()
+  web.host.assets.set('/served/a.js', 'export default 4')
+  web.host.addUrlAlias('app-file://', 'http://acde.local/served/')
+  web.run(`globalThis.out = null; fetch('app-file://a.js').then((r) => r.text()).then((t) => { out = t })`)
+  await web.wait(20)
+  assert.equal(web.json('out'), 'export default 4')
+})
+
+test('an image or font of an aliased app scheme the backend serves loads as the page\'s own (not opaque)', async () => {
+  using web = await webWithBackend()
+  web.host.addUrlAlias('app-file://', 'http://acde.local/api/')
+  web.dom.loader!(901, 'app-file://echo?font=1', 'font', '')
+  web.dom.loader!(902, 'app-file://echo?image=1', 'image', '')
+  for (let i = 0; i < 50 && !(web.dom.loads.has(901) && web.dom.loads.has(902)); i++) await web.wait(2)
+  const body = JSON.parse(new TextDecoder().decode(web.dom.loads.get(901)!)) as { path: string }
+  assert.equal(body.path, '/api/echo?font=1')
+  assert.deepEqual([web.dom.opaqueLoads.has(901), web.dom.opaqueLoads.has(902)], [false, false])
+})
+
 test('transform streams: a transform or flush that throws errors the readable side too', async () => {
   using web = await page('<!doctype html><html><body></body></html>')
   web.run(`globalThis.out = []

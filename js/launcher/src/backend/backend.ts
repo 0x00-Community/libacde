@@ -92,7 +92,7 @@ export const BackendPlace = {
   init(app: AppManifest): BackendInit {
     if (!app.backend) return {}
     if (!BackendPlace.windows()) return { sockets: BackendPlace.socketDir(app.id) }
-    const argv = BackendPlace.argv(BackendPlace.env('PATH'), 'acde-listen.js', 'server.js', process.env['ACDE_RUNTIME'])
+    const argv = BackendPlace.argv(BackendPlace.env('PATH'), 'acde-listen.js', 'server.js', app.backend.runtime ?? process.env['ACDE_RUNTIME'])
     if (argv && BackendPlace.mode(argv) === 'channel') return { channel: true }
     const base = BackendPlace.env('XDG_RUNTIME_DIR') || BackendPlace.env('TMP') || BackendPlace.env('TEMP') || ''
     return { sockets: join(base, 'acde', 'b') }
@@ -213,7 +213,7 @@ export class AppBackend implements BackendHandle {
     if (!stat(preload)?.isFile) return `no acde-listen.js beside ${server} (built by an older acdev: acdev build it again)`
     const { spawn, spawnBackend } = sys()
     if (!spawn && !spawnBackend) return 'this runtime cannot start processes'
-    const argv = BackendPlace.argv(BackendPlace.env('PATH'), preload, server, process.env['ACDE_RUNTIME'])
+    const argv = BackendPlace.argv(BackendPlace.env('PATH'), preload, server, this.#app.backend!.runtime ?? process.env['ACDE_RUNTIME'])
     if (!argv) return 'neither bun nor node is on PATH'
     const inspector = BackendPlace.inspector()
     if (typeof inspector === 'string') this.#report(inspector, Level.Warn)
@@ -227,7 +227,9 @@ export class AppBackend implements BackendHandle {
       if (value) env[key] = value
     }
     const { id, backend } = this.#app
-    Object.assign(env, sys().proxyEnv(), { ACDE_APP_ID: id, ACDE_APP_DATA: BackendPlace.dataDir(id), PORT: String(backend!.port), NODE_ENV: 'production' })
+    const data = BackendPlace.dataDir(id)
+    for (const [name, value] of Object.entries(backend!.env ?? {})) env[name] = value.replaceAll('${ACDE_APP_DATA}', data)
+    Object.assign(env, sys().proxyEnv(), { ACDE_APP_ID: id, ACDE_APP_DATA: data, PORT: String(backend!.port), NODE_ENV: 'production' })
     if (!BackendPlace.windows()) env['ACDE_APP_SOCKETS'] = BackendPlace.socketDir(id)
     return env
   }

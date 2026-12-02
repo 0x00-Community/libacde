@@ -37,6 +37,9 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
         "devtoolsHandler" => crate::host::inspector::page_handler,
         "devtoolsSend" => crate::host::inspector::page_reply,
         "addImportMap" => add_import_map,
+        "addUrlAlias" => add_url_alias,
+        "urlAlias" => url_alias,
+        "urlAliases" => url_aliases,
         "serialize" => serialize,
         "deserialize" => deserialize,
         "cloneHooks" => clone_hooks,
@@ -211,6 +214,33 @@ fn add_import_map<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallba
     let imports = strings(scope, args.get(0));
     let scopes = pairs(scope, args.get(1)).into_iter().map(|(prefix, map)| (prefix, strings(scope, map))).collect();
     crate::host::modules::add_import_map(imports, scopes);
+}
+
+fn add_url_alias(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
+    let from = bind::arg_string(scope, &args, 0);
+    let to = bind::arg_string(scope, &args, 1);
+    let origin = bind::arg_string(scope, &args, 2);
+    if let Err(message) = crate::host::modules::add_url_alias(&from, &to, &origin) {
+        bind::throw_type_error(scope, &message);
+    }
+}
+
+fn url_alias(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    let url = bind::arg_string(scope, &args, 0);
+    if let Some(found) = crate::host::modules::url_alias(&url).and_then(|found| v8::String::new(scope, &found)) {
+        rv.set(found.into());
+    }
+}
+
+fn url_aliases(scope: &mut v8::PinScope, _: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    let pairs = crate::host::modules::url_aliases();
+    let list = v8::Array::new(scope, pairs.len() as i32);
+    for (i, (from, to)) in pairs.iter().enumerate() {
+        let (Some(from), Some(to)) = (v8::String::new(scope, from), v8::String::new(scope, to)) else { continue };
+        let pair = v8::Array::new_with_elements(scope, &[from.into(), to.into()]);
+        list.set_index(scope, i as u32, pair.into());
+    }
+    rv.set(list.into());
 }
 
 fn encode_utf8(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {

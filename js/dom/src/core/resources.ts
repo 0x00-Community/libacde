@@ -2,7 +2,7 @@ import type { Header } from './backend'
 import { blobRead } from './blob'
 import { concat } from './encoding'
 import { host } from './host'
-import { assetHead, exchange, headerOf, net, onDemandObject, route, typeOfName, unreachable } from './net'
+import { aliasedUrl, assetHead, exchange, headerOf, net, onDemandObject, route, typeOfName, unreachable } from './net'
 import { observer, Tracked, type RequestKind } from './observe'
 import { URL } from './url'
 
@@ -48,7 +48,8 @@ export function reportServed(url: string, destination: string, cached = false): 
   tracked?.end(0)
 }
 
-export function loadResource(url: string, destination: string, cors: string, done: (bytes: Uint8Array | null, opaque: boolean) => void): void {
+export function loadResource(given: string, destination: string, cors: string, done: (bytes: Uint8Array | null, opaque: boolean) => void): void {
+  const url = aliasedUrl(given)
   const kind = KINDS[destination] ?? 'fetch'
   const onDemand = onDemandObject(url)
   if (onDemand) {

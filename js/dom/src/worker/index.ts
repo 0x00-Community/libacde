@@ -313,7 +313,9 @@ export function installWorkerScope(
   worker.onEvent((kind, payload) => {
     if (kind === 'load') {
       const { url, source, module, env: given } = payload as { url: string; source: string; module: boolean; env: string }
-      void scope.load({ ...(JSON.parse(given) as WorkerEnv), url, module }, source)
+      const env = JSON.parse(given) as WorkerEnv
+      for (const [from, to] of env.aliases ?? []) hostNative.addUrlAlias?.(from, to, new URL(to).origin)
+      void scope.load({ ...env, url, module }, source)
       return
     }
     if (!ready) early.push([kind, payload])

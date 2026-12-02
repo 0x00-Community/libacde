@@ -58,7 +58,7 @@ function warnOnce(method: string, url: string, what: string): void {
 export function backendFailed(method: string, url: string, message: string): void {
   let target: Target | null = null
   try {
-    target = backendTarget(new URL(url), new URL(net.base()))
+    target = backendTarget(new URL(url), ownPlace())
   } catch {
   }
   warnOnce(method, url, target && !isRemote(target) ? `the app's backend: ${message}` : message)
@@ -94,14 +94,34 @@ const JAVASCRIPT_TYPES = new Set([
   'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript',
 ])
 
+/** The source of a module the runtime has no local file for: a blob: or data: URL, or a module of the page's origin its
+ * app's backend serves (fetched before this returns, as a synchronous request to the app's own backend). Null when
+ * nothing has it, so the runtime reports its own error. */
 export function moduleSource(url: string): string | null {
-  const found = inline(url)
+  const found = url.startsWith('blob:') || url.startsWith('data:') ? inline(url) : servedModule(url)
   if (!found) return null
   const essence = found.type.split(';')[0]!.trim().toLowerCase()
   if (!JAVASCRIPT_TYPES.has(essence)) {
     throw new TypeError(`Failed to load module script: expected a JavaScript module script, but ${url} has the MIME type "${found.type}"`)
   }
   return host.decode(found.bytes, 'utf-8', false, false)
+}
+
+function servedModule(url: string): Loaded | null {
+  if (!transport?.requestSync) return null
+  const routed = route(url, 'GET')
+  if (!routed) return null
+  if ('asset' in routed) return routed.asset
+  if (isRemote(routed.target)) return null
+  let answer: ReturnType<typeof exchangeSync>
+  try {
+    answer = exchangeSync(routed.target, { url, method: 'GET', headers: [], body: null, redirect: 'follow', credentials: 'same-origin', mode: 'cors' }, 'fetch')
+  } catch (error) {
+    throw new TypeError(`Failed to load module script: ${url}: ${String((error as Error)?.message ?? error)}`)
+  }
+  const { head, body } = answer
+  if (head.status < 200 || head.status > 299) throw new TypeError(`Failed to load module script: ${url}: HTTP ${head.status}`)
+  return { bytes: body, type: headerOf(head.headers, 'content-type') ?? '' }
 }
 
 function objectBlob(url: string): Blob | null {
@@ -130,7 +150,21 @@ function inline(url: string): Loaded | null {
   return bytes ? { bytes, type: meta.replace(/;base64$/i, '') || 'text/plain;charset=US-ASCII' } : null
 }
 
-export function route(url: string, method: string): Routed {
+/** Where the page (or worker) is, for routing: its origin, so that a worker run from a blob: URL (whose own URL has
+ * no host) still reaches its app's backend at the origin that made it. */
+function ownPlace(): URL {
+  const base = new URL(net.base())
+  return base.origin === 'null' ? base : new URL(`${base.origin}/`)
+}
+
+/** Where `url` loads from: itself, or the URL of the page's origin an acde:window alias gives it. */
+export function aliasedUrl(url: string): string {
+  return host.urlAlias?.(url) ?? url
+}
+
+export function route(given: string, method: string): Routed {
+  // a URL of the app's own scheme the page serves from its origin (acde:window alias) loads from there
+  const url = aliasedUrl(given)
   const connection = method === 'WS' || method === 'SSE'
   if (!connection && (url.startsWith('data:') || url.startsWith('blob:'))) {
     const found = inline(url)
@@ -142,7 +176,7 @@ export function route(url: string, method: string): Routed {
   } catch {
     return null
   }
-  const own = new URL(net.base())
+  const own = ownPlace()
   if (!connection && parsed.origin === own.origin && (method === 'GET' || method === 'HEAD')) {
     const bytes = host.readAsset(parsed.href)
     if (bytes) return { asset: { bytes, type: typeOfName(parsed.pathname) || 'application/octet-stream' } }
@@ -498,12 +532,14 @@ type ExchangeTransport = Pick<BackendTransport, 'request' | 'abort'>
 
 export function exchange(
   first: Target,
-  request: ExchangeRequest,
+  givenRequest: ExchangeRequest,
   given: ExchangeHandlers,
   kind: RequestKind,
-  tracked: Tracked | null = Tracked.start(kind, request.method, request.url, request.body?.length ?? 0, false, request.headers, request.body),
+  tracked: Tracked | null = Tracked.start(kind, givenRequest.method, givenRequest.url, givenRequest.body?.length ?? 0, false, givenRequest.headers, givenRequest.body),
   backend: ExchangeTransport = transport!,
 ): () => void {
+  // a URL of an app scheme the page aliases is that URL of the page's origin: same-origin for CORS, cookies and redirects
+  const request = { ...givenRequest, url: aliasedUrl(givenRequest.url) }
   const on = tracking(tracked, given)
   const withCookies = request.credentials !== 'omit'
   const include = request.credentials === 'include'

@@ -22,6 +22,52 @@ realm_local! {
 
 type Specifiers = Vec<(String, String)>;
 
+thread_local! {
+    /// URL prefixes a page serves from its own origin (`acde:window` `alias`): page-wide, so every realm of the page
+    /// (the page's and its isolated worlds') loads them the same way.
+    static URL_ALIASES: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The schemes an alias may not take over: the web's own and the runtime's.
+const UNALIASED: [&str; 9] = ["http", "https", "ws", "wss", "file", "data", "blob", "javascript", "acde"];
+
+/// Makes URLs that start with `from` (`<scheme>://…`, a scheme of the app's own) load from `to` + the rest, `to` being a
+/// URL of the page's origin `origin`. An alias for the same `from` replaces the earlier one.
+pub fn add_url_alias(from: &str, to: &str, origin: &str) -> Result<(), String> {
+    let scheme = from.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
+    let Some(scheme) = scheme.filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) && s.starts_with(|c: char| c.is_ascii_alphabetic())) else {
+        return Err(format!("alias: {from} does not start with <scheme>://"));
+    };
+    if UNALIASED.contains(&scheme.as_str()) {
+        return Err(format!("alias: {scheme}: URLs are not the app's own to alias"));
+    }
+    if !to.starts_with(&format!("{origin}/")) {
+        return Err(format!("alias: {to} is not a URL of this page's origin ({origin})"));
+    }
+    URL_ALIASES.with(|a| {
+        let mut a = a.borrow_mut();
+        a.retain(|(f, _)| f != from);
+        a.push((from.to_owned(), to.to_owned()));
+    });
+    Ok(())
+}
+
+/// The page's aliases, `(from, to)`, as added.
+pub fn url_aliases() -> Vec<(String, String)> {
+    URL_ALIASES.with(|a| a.borrow().clone())
+}
+
+/// The URL `url` loads from under the page's aliases (the longest `from` it starts with), or None.
+pub fn url_alias(url: &str) -> Option<String> {
+    URL_ALIASES.with(|a| {
+        a.borrow()
+            .iter()
+            .filter(|(from, _)| url.len() >= from.len() && url.is_char_boundary(from.len()) && url[..from.len()].eq_ignore_ascii_case(from))
+            .max_by_key(|(from, _)| from.len())
+            .map(|(from, to)| format!("{to}{}", &url[from.len()..]))
+    })
+}
+
 #[derive(Default)]
 struct ImportMap {
     imports: Specifiers,
@@ -69,11 +115,12 @@ pub fn url_like(specifier: &str) -> bool {
 
 fn mapped(loader: &dyn Loader, specifier: &str, referrer: &str) -> Result<String, String> {
     let key = if url_like(specifier) { loader.resolve(specifier, referrer)? } else { specifier.to_owned() };
-    match IMPORT_MAP.with(|m| m.borrow().lookup(&key, referrer)) {
-        Some(found) => Ok(found),
-        None if url_like(specifier) => Ok(key),
-        None => loader.resolve(specifier, referrer),
-    }
+    let url = match IMPORT_MAP.with(|m| m.borrow().lookup(&key, referrer)) {
+        Some(found) => found,
+        None if url_like(specifier) => key,
+        None => loader.resolve(specifier, referrer)?,
+    };
+    Ok(url_alias(&url).unwrap_or(url))
 }
 
 pub fn set_loader(loader: Rc<dyn Loader>) {
@@ -189,7 +236,15 @@ fn compile_graph<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::
     }
     let source = match url.starts_with("blob:") || url.starts_with("data:") {
         true => inline_source(scope, url)?,
-        false => thrown(scope, loader().and_then(|loader| loader.load(url)))?,
+        false => match loader().and_then(|loader| loader.load(url)) {
+            Ok(source) => source,
+            // no local file: a page's own origin may have it from its app's backend, which the page's JS asks
+            Err(error) if url.starts_with("http:") || url.starts_with("https:") => match served_source(scope, url)? {
+                Some(source) => source,
+                None => return thrown(scope, Err(error)),
+            },
+            Err(error) => return thrown(scope, Err(error)),
+        },
     };
     let module = compile(scope, url, &source)?;
     imports(scope, module, url)?;
@@ -240,6 +295,17 @@ fn inline_source(scope: &mut v8::PinScope, url: &str) -> Option<String> {
         return thrown(scope, Err(format!("libacde: module {url}: no such blob: or data: URL")));
     }
     Some(source.to_rust_string_lossy(scope))
+}
+
+/// The source the realm's module source function gives for `url`: `Some(None)` when it has none (or there is no such
+/// function), `None` when it threw (the exception stays pending).
+fn served_source(scope: &mut v8::PinScope, url: &str) -> Option<Option<String>> {
+    let Some(function) = MAP.with(|m| m.borrow().inline_source.clone()) else { return Some(None) };
+    let function = v8::Local::new(scope, function);
+    let receiver = v8::undefined(scope).into();
+    let arg = v8::String::new(scope, url)?.into();
+    let source = function.call(scope, receiver, &[arg])?;
+    Some((!source.is_null_or_undefined()).then(|| source.to_rust_string_lossy(scope)))
 }
 
 fn thrown<T>(scope: &mut v8::PinScope, result: Result<T, String>) -> Option<T> {
@@ -304,7 +370,8 @@ fn namespace_after<'s>(
 }
 
 pub fn import<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Promise>> {
-    evaluate(scope, |tc| compile_graph(tc, url))
+    let url = url_alias(url).unwrap_or_else(|| url.to_owned());
+    evaluate(scope, |tc| compile_graph(tc, &url))
 }
 
 pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Option<v8::Local<'s, v8::Promise>> {
@@ -382,5 +449,21 @@ mod tests {
     fn a_refused_acde_module_is_forbidden_unless_its_service_stopped() {
         assert_eq!(super::refusal("libacde: 'acde:network' is not given to page.js (the capabilities in its manifest)"), ("forbidden", 403));
         assert_eq!(super::refusal("acde:desks: the service that provided it is no longer running"), ("service_not_running", 503));
+    }
+
+    #[test]
+    fn an_alias_serves_an_app_scheme_from_the_page_origin_and_refuses_the_web_schemes() {
+        let origin = "http://acde.local";
+        let page = "http://acde.local/__acde_electron/protocol/vscode-file/~";
+        super::add_url_alias("vscode-file://", page, origin).unwrap();
+        assert_eq!(super::url_alias("vscode-file://vscode-app/out/a.js").as_deref(), Some("http://acde.local/__acde_electron/protocol/vscode-file/~vscode-app/out/a.js"));
+        assert_eq!(super::url_alias("VSCODE-FILE://vscode-app/x").as_deref(), Some("http://acde.local/__acde_electron/protocol/vscode-file/~vscode-app/x"));
+        super::add_url_alias("vscode-file://vscode-app/special/", "http://acde.local/special/", origin).unwrap();
+        assert_eq!(super::url_alias("vscode-file://vscode-app/special/b.js").as_deref(), Some("http://acde.local/special/b.js"), "the longest prefix wins");
+        assert_eq!(super::url_alias("http://acde.local/a.js"), None);
+        for from in ["http://", "https://x/", "file:///", "acde://", "blob:", "nothing", "1x://"] {
+            assert!(super::add_url_alias(from, page, origin).is_err(), "{from}");
+        }
+        assert!(super::add_url_alias("app://", "https://example.com/", origin).is_err(), "only to the page's own origin");
     }
 }

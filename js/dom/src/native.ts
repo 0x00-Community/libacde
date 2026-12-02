@@ -310,6 +310,12 @@ export interface HostNative {
   devtoolsHandler?(handler: (session: number, text: string | null) => void): string | undefined
   devtoolsSend?(session: number, text: string): void
   addImportMap?(imports: [string, string][], scopes: [string, [string, string][]][]): void
+  /** URLs starting with `from` (a scheme of the app's own) load from `to` (a URL of the page's origin `origin`) + the rest, page-wide */
+  addUrlAlias?(from: string, to: string, origin: string): void
+  /** where `url` loads from under the page's aliases, or undefined */
+  urlAlias?(url: string): string | undefined
+  /** the page's aliases, [from, to] (handed to its workers) */
+  urlAliases?(): [string, string][]
 
   encodeUtf8(text: string): Uint8Array
   decode(bytes: Uint8Array, label: string, fatal: boolean, ignoreBom: boolean): string

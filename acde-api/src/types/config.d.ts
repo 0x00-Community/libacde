@@ -33,6 +33,9 @@ export interface BackendConfig {
   readonly entry?: string
   readonly port?: number
   readonly lifetime?: import('./manifest').BackendLifetime
+  readonly runtime?: 'bun' | 'node'
+  /** Variables the backend starts with; `${ACDE_APP_DATA}` in a value is the app's data folder. */
+  readonly env?: Readonly<Record<string, string>>
   readonly files?: readonly string[]
 }
 
