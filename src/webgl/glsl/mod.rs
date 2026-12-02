@@ -43,12 +43,6 @@ type Result<T> = core::result::Result<T, Error>;
 ///
 /// The [`From`] trait is implemented for [`ShaderStage`] to provide a quick way
 /// to create an `Options` instance.
-///
-/// ```ignore
-/// # use naga::ShaderStage;
-/// # use naga::front::glsl::Options;
-/// Options::from(ShaderStage::Vertex);
-/// ```
 #[derive(Debug)]
 pub struct Options {
     /// The shader stage in the pipeline.
@@ -137,22 +131,6 @@ impl Default for ShaderMetadata {
 /// further information about the previously parsed shader, like version and
 /// extensions used (see the documentation for
 /// [`ShaderMetadata`] to see all the returned information)
-///
-/// # Example usage
-/// ```ignore
-/// use naga::ShaderStage;
-/// use naga::front::glsl::{Frontend, Options};
-///
-/// let glsl = r#"
-///     #version 450 core
-///
-///     void main() {}
-/// "#;
-///
-/// let mut frontend = Frontend::default();
-/// let options = Options::from(ShaderStage::Vertex);
-/// frontend.parse(&options, glsl);
-/// ```
 ///
 /// # Reusability
 ///
