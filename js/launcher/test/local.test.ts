@@ -321,6 +321,19 @@ describe('the local session of acdev dev: a desktop and its apps in one host win
     local.end(0)
   })
 
+  test('apps.open options: size for the new window, and a parent (with modal) of the caller\'s own app', async () => {
+    const { desktop, launchers, local } = await started()
+    await desktop.link.call('apps', 'open', ['appb', null, { size: [420, 300] }])
+    const appb = launchers[1]!
+    assert.deepEqual(appb.seat.grant!(), { mode: 'free', size: [420, 300] })
+    await assert.rejects(appb.link.call('apps', 'open', ['appa', null, { parent: desktop.window }]), { status: 403 } as never)
+    await assert.rejects(appb.link.call('apps', 'open', ['appa', null, { size: [0, 10] }]), { status: 400 } as never)
+    await desktop.link.call('apps', 'open', ['appa', null, { parent: appb.window, modal: true }])
+    const appa = launchers[2]!
+    assert.deepEqual(appa.seat.grant!(), { mode: 'free', parent: appb.window, modal: true })
+    local.end(0)
+  })
+
   test('the system apps of the desktop\'s package get the shell modules they declare', async () => {
     const { desktop, launchers, local } = await started()
     await desktop.link.call('apps', 'open', ['settings'])

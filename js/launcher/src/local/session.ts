@@ -83,6 +83,12 @@ export interface LocalHost {
   readonly nativeAppearance?: AppearancePortal
 }
 
+interface Placing {
+  readonly size: readonly [number, number] | null
+  readonly parent: number | null
+  readonly modal: boolean
+}
+
 interface Running {
   readonly peer: Peer
   readonly link: LocalLink
@@ -696,7 +702,21 @@ export class LocalSession implements PeerSide {
       if (typeof kind !== 'string') throw refusal(400, 'untyped_request', `a request to ${target} needs a kind`)
       if (!app.app.requests.includes(kind)) throw refusal(409, 'not_accepted', `${target} does not accept ${kind} requests (its manifest's requests)`)
     }
-    return this.#start(app, request, newWindow, root?.dir ?? null)
+    return this.#start(app, request, newWindow, root?.dir ?? null, this.#placing(peer, options))
+  }
+
+  #placing(peer: Peer, options: Record<string, unknown> | undefined): Placing {
+    const size = options?.['size']
+    const sized =
+      Array.isArray(size) && size.length === 2 && size.every((n) => Number.isInteger(n) && n > 0) ? ([size[0], size[1]] as const) : null
+    if (size !== undefined && sized === null) throw badRequest('options.size is [width, height] in whole logical pixels')
+    const parent = options?.['parent']
+    if (parent === undefined || parent === null) return { size: sized, parent: null, modal: false }
+    if (typeof parent !== 'number' || !Number.isInteger(parent)) throw badRequest('options.parent is a window number')
+    const owner = this.#all().find((r) => r.window === parent)
+    if (!owner) throw notFound(`no window ${parent}`)
+    if (peer.kind !== 'desktop' && owner.app?.app.id !== peer.app) throw forbidden(`window ${parent} is not one of ${peer.app ?? 'this caller'}'s`)
+    return { size: sized, parent, modal: options?.['modal'] === true }
   }
 
   static #folder(given: unknown): { dir: string } {
@@ -857,7 +877,10 @@ export class LocalSession implements PeerSide {
     return { kind: 'native', id: native.id, window: 0, pid }
   }
 
-  #start(app: LocalApp, request: Record<string, unknown> | null, newWindow: boolean, folder: string | null = null): unknown {
+  #start(
+    app: LocalApp, request: Record<string, unknown> | null, newWindow: boolean, folder: string | null = null,
+    placing: Placing = { size: null, parent: null, modal: false },
+  ): unknown {
     const id = app.app.id
     const fresh = newWindow && app.app.multiple
     const running = fresh ? undefined : this.#apps().filter((r) => r.app!.app.id === id).sort((a, b) => a.peer.instance - b.peer.instance)[0]
@@ -876,12 +899,16 @@ export class LocalSession implements PeerSide {
     const welcome = this.#grants.appWelcome(app, instance, request && lent ? { ...request, root: lent.name } : request)
     const link = new LocalLink(welcome, peer, this)
     const view = this.hub.view()
-    const sized: GrantOptions = { mode: 'free', ...windowGrant(welcome, app.app.size) }
+    const sized: GrantOptions = {
+      mode: 'free',
+      ...windowGrant(welcome, placing.size ?? app.app.size),
+      ...(placing.parent !== null && { parent: placing.parent, modal: placing.modal }),
+    }
     let record: Running | null = null
     const grant = (): GrantOptions => {
       this.hub.flush()
       const place = record && record.window !== 0 ? this.#places.get(record.window) : undefined
-      return place ? { ...sized, rect: [...place] } : sized
+      return place && placing.parent === null ? { ...sized, rect: [...place] } : sized
     }
     const seat: Seat = {
       shell: view.shell, devtools: this.#devtools.for(peer.id), grant, windows: this.windows, appearance: this.#appearance.portalFor(peer.id),
