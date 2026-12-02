@@ -69,8 +69,25 @@ const KEY_CODES: Record<string, number> = {
   F11: 122, F12: 123, ';': 186, '=': 187, ',': 188, '-': 189, '.': 190, '/': 191, '`': 192, '[': 219, '\\': 220, ']': 221, "'": 222,
 }
 
-function keyCodeOf(key: string): number {
-  return KEY_CODES[key] ?? (/^[a-z0-9]$/i.test(key) ? key.toUpperCase().charCodeAt(0) : 0)
+const CODE_KEY_CODES: Record<string, number> = {
+  Minus: 189, Equal: 187, BracketLeft: 219, BracketRight: 221, Backslash: 220, IntlBackslash: 226, Semicolon: 186, Quote: 222, Backquote: 192,
+  Comma: 188, Period: 190, Slash: 191, Space: 32, NumpadMultiply: 106, NumpadAdd: 107, NumpadSubtract: 109, NumpadDecimal: 110,
+  NumpadDivide: 111, NumpadEnter: 13,
+}
+const SIDED = new Set(['Shift', 'Control', 'Alt', 'Meta'])
+
+function keyCodeOf(key: string, code: string): number {
+  if (/^[a-z]$/i.test(key)) return key.toUpperCase().charCodeAt(0)
+  if (/^Key[A-Z]$/.test(code)) return code.charCodeAt(3)
+  if (/^Digit[0-9]$/.test(code)) return code.charCodeAt(5)
+  if (/^Numpad[0-9]$/.test(code)) return 96 + Number(code.slice(6))
+  return CODE_KEY_CODES[code] ?? KEY_CODES[key] ?? (/^[0-9]$/.test(key) ? key.charCodeAt(0) : 0)
+}
+
+function locationOf(code: string): number {
+  if (code.startsWith('Numpad')) return 3
+  const side = /^(.+)(Left|Right)$/.exec(code)
+  return side && SIDED.has(side[1]!) ? (side[2] === 'Left' ? 1 : 2) : 0
 }
 
 function buttonBit(button: number): number {
@@ -348,9 +365,9 @@ export class Input {
     const target = focusedElement() ?? wrap<{ body: Element | null }>(documentId)!.body ?? this.elementAt(null, 0, 0)
     const spacePress = this.#spacePress
     if (key === ' ' && (type === 'keyup' || !options.repeat)) this.#spacePress = null
-    const keyCode = keyCodeOf(key)
+    const keyCode = keyCodeOf(key, code)
     if (type === 'keydown' && key !== 'Escape') activate()
-    const init = { key, code, keyCode, which: keyCode, repeat: !!options.repeat, ...mods(options.modifiers) }
+    const init = { key, code, keyCode, which: keyCode, location: locationOf(code), repeat: !!options.repeat, ...mods(options.modifiers) }
     if (!this.#fire(target, type, init, KeyboardEvent as never)) return false
     if (type === 'keyup') {
       if (key === ' ' && spacePress === focus.revision && this.#keyboardButton(target)) {
@@ -363,8 +380,8 @@ export class Input {
       return true
     }
     const ctrl = !!(options.modifiers?.ctrl || options.modifiers?.meta)
-    if (key.length === 1 && !ctrl) {
-      const char = key.charCodeAt(0)
+    if ((key.length === 1 || key === 'Enter') && !ctrl) {
+      const char = key === 'Enter' ? 13 : key.charCodeAt(0)
       if (!this.#fire(target, 'keypress', { ...init, keyCode: char, charCode: char, which: char }, KeyboardEvent as never)) return false
     }
     if (this.selects.keyDefault(target, key, options.modifiers ?? {})) return true
