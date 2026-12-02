@@ -41,6 +41,7 @@ import { bindNatives, type Natives } from './sys/natives'
 import { process } from './sys/process'
 import { StartupTimeline } from './timeline'
 import type { WorldControl, WorldOptions } from './world/index'
+import { settle, worldFailure } from './world/settle'
 import { WebAppPage, WindowTitle } from './webapp'
 import { LaunchPort } from './launchport'
 import { SourceMaps } from './dev/log'
@@ -375,14 +376,20 @@ async function boot(natives: WebNatives): Promise<void> {
     const url = PageSource.assetUrl(preload, init.resources ?? [])
     try {
       if (init.app?.window?.world === 'isolated' && natives.world) {
-        const world = await natives.world.create({
+        const create = natives.world.create
+        const options: WorldOptions = {
           origin: PageSource.ORIGIN,
           backendPort: init.app.backend ? init.app.backend.port : null,
           mode: 'isolated',
           importInMain: (inMain) => host.importModule(inMain),
-        })
-        world.defineModules(Object.entries(bridge.value))
-        await world.importModule(url)
+        }
+        try {
+          const world = await settle(create(options), (control) => control)
+          world.defineModules(Object.entries(bridge.value))
+          await settle(world.importModule(url), () => undefined)
+        } catch (error) {
+          throw worldFailure(error)
+        }
       } else {
         if (init.app?.window?.world === 'isolated') Log.write(Level.Warn, 'acde_host', `[${init.name}] this engine has no isolated world; ${preload} runs in the page's world`)
         await host.importModule(url)

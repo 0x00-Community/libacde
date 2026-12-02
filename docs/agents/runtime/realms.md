@@ -94,11 +94,17 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
   - 世界的值进页面: 同样抄 (用页面的构造器, 抄出来的是页面的对象), 代理还原成页面对象, 函数变成页面 context 里的原生函数 (Rust `bridge`: 数据里放着世界的函数,
     页面拿到的函数的 `constructor` 是页面的 `Function`, 碰不到世界), 抛出的错误抄成页面的错误; 别的类实例照 Electron 的 contextBridge 抄成只有自有字段的普通对象.
   - `isolated` (缺省): 世界往 `window` 上放的东西只在世界里 (expando 留在膜上); DOM 节点上的写照写到页面. `shared` 时一律写到页面 (给 Electron 的 `contextIsolation: false` 用).
+- **错误和 promise 不带出世界的对象**: 桥出来的函数 (Rust `bridged`) 在 TryCatch 里调世界的函数, 抛出来的不是页面 realm 的对象就换成页面的新 `Error`
+  (原始值照传); 膜的抛出路径 (`thrownToMain`) 先按规则抄, 抄不了也给页面的新 `Error`, 世界的 promise 落定时转换出错同样; 错误按 `name` 选构造器只从固定的
+  标准错误表里选 (两边各在启动时记下), 别的名字一律 `Error`, 页面给的名字 (比如 `Function`) 选不到别的东西. 页面启动代码等世界的 `create` / `importModule` 时经
+  `js/page/src/world/settle.ts` (`settle` / `worldFailure`): 拒绝的原因换成页面 realm 的新错误 (只取 `message`、`stack`、标准 `name` 的字符串), 模块的命名空间不留,
+  所以 `page.reportError` 和页面的 `error` 事件拿不到世界的对象.
 - **给 preload 的模块** `acde:world` (只在世界里有): `world.exposeInMainWorld(key, value)` (在页面 `window` 上定义一个不可改的属性, 值照上面抄过去, 已有这个名字时抛错, 同
   Electron), `world.executeInMainWorld({func, args})` (函数源码由 Rust 在主 context 里编译 (`mainFunction`): V8 不许从 token 不同的世界调页面的 `Function`), `world.importInMainWorld(url)`
   (在页面的世界里 import 一个模块), `world.mode`. 页面授予的 `acde:` 模块也在世界里 (`defineModules`, 值是页面那份经膜的代理).
 - **清单**: `window.preload` 加 `window.world: 'isolated'` 时 preload 在隔离世界里跑 (缺省 `main` 和以前一样跑在页面的世界). 页面加载等 preload 连同顶层 `await` 做完.
 - **开销**: 有第二个 realm 后页面的原生调用不再走「只有 MAIN」的捷径; 实测 20 万次 DOM 原生调用 (`getAttribute` + `setAttribute`), 有隔离世界 34.13 ms、没有 34.10 ms.
 - **检查**: `cargo test --lib host::world` (两个 token 互相读不了全局, 辅助函数和 `bridge` 可用, 桥出来的函数属于页面); `js/page/test/world.test.ts` 用两个真 realm (`node:vm`) 查膜:
-  DOM 共用且代理稳定、页面改原型不影响世界、世界的监听收页面事件、isolated / shared 的写、`exposeInMainWorld` 的抄、promise 和错误两个方向、类实例抄成普通对象.
+  DOM 共用且代理稳定、页面改原型不影响世界、世界的监听收页面事件、isolated / shared 的写、`exposeInMainWorld` 的抄、promise 和错误两个方向、类实例抄成普通对象,
+  页面经抛出、拒绝和错误名都拿不到世界的对象, `settle` 交给页面启动代码的是页面 realm 的值.
 - j8 (for-j8): 没有同一个 isolate 里的第二个 context, 不给 `natives.world`; 清单要隔离世界时 preload 照旧跑在页面的世界里, 打一行警告.

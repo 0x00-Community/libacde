@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import vm from 'node:vm'
 import { Membrane, type MainOp, type WorldMode } from '../src/world/membrane'
+import { settle, worldFailure } from '../src/world/settle'
 
 const HELPER = `(() => {
   const g = globalThis
@@ -144,5 +145,61 @@ describe('an isolated world reaches the page\'s DOM through a membrane', () => {
     const fn = membrane.fromMain(page('(x) => ({ doubled: x * 2 })')) as (x: number) => { doubled: number }
     assert.deepEqual(fn(4), { doubled: 8 })
     assert.equal(Object.getPrototypeOf(fn(4)), Object.prototype)
+  })
+
+  test('a page script gets no world object through thrown errors, rejected promises or error names', async () => {
+    const { membrane, page } = worlds()
+    let named: unknown = null
+    membrane.exposeInMainWorld('risky', {
+      throwsObject: () => {
+        throw { token: 42 }
+      },
+      throwsError: () => {
+        throw new TypeError('typed')
+      },
+      throwsUncopyable: () => {
+        throw {
+          get bad() {
+            throw new Error('getter')
+          },
+        }
+      },
+      rejectsObject: () => Promise.reject({ hidden: 1 }),
+      rejectsError: () => Promise.reject(new RangeError('later')),
+      resolvesUncopyable: () => Promise.resolve({ get bad() { throw new Error('getter') } }),
+      take: (error: unknown) => {
+        named = error
+      },
+    })
+    const caught = (call: string) => page(`(() => { try { ${call} } catch (e) { return e } })()`) as unknown
+    const isPage = page('(v) => v instanceof Object') as (v: unknown) => boolean
+    for (const call of ['risky.throwsObject()', 'risky.throwsError()', 'risky.throwsUncopyable()']) {
+      const thrown = caught(call)
+      assert.equal(isPage(thrown), true, `${call} throws a page object`)
+      assert.equal(thrown instanceof Object, false, `${call} throws no world object`)
+    }
+    assert.equal(page("(() => { try { risky.throwsError() } catch (e) { return e instanceof TypeError && e.message } })()"), 'typed')
+    for (const call of ['risky.rejectsObject()', 'risky.rejectsError()', 'risky.resolvesUncopyable()']) {
+      const reason = await (page(`${call}.then(() => 'resolved', (e) => e)`) as Promise<unknown>)
+      assert.equal(isPage(reason), true, `${call} rejects with a page object`)
+      assert.equal(reason instanceof Object, false, `${call} rejects with no world object`)
+    }
+    page("risky.take(Object.assign(new Error('return globalThis'), { name: 'Function' }))")
+    assert.equal(typeof named, 'object', 'a page error named Function comes in as an error, not a Function')
+    assert.ok(named instanceof Error)
+    assert.equal((named as Error).message, 'return globalThis')
+  })
+
+  test('what the world settles reaches the page\'s boot code as values of the page\'s realm', async () => {
+    const world = vm.createContext({})
+    const rejected = vm.runInContext("Promise.reject(Object.assign(new TypeError('boom'), { secret: globalThis }))", world) as Promise<unknown>
+    const reason = await settle(rejected, () => null).then(() => null, (e: unknown) => e)
+    assert.ok(reason instanceof TypeError, 'a page TypeError')
+    assert.equal((reason as TypeError).message, 'boom')
+    assert.equal('secret' in (reason as object), false)
+    const fromString = worldFailure(vm.runInContext("({ name: 'Function', message: 'x' })", world))
+    assert.ok(fromString instanceof Error)
+    assert.equal(fromString.constructor, Error)
+    assert.equal(await settle(vm.runInContext('Promise.resolve({ a: 1 })', world) as Promise<unknown>, () => 'kept'), 'kept')
   })
 })

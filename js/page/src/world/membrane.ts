@@ -40,6 +40,10 @@ interface Intrinsics {
 }
 
 const { apply, construct, defineProperty, get, getOwnPropertyDescriptor, getPrototypeOf, has, ownKeys, set } = Reflect
+const WORLD_ERRORS: ReadonlyMap<string, ErrorConstructor> = new Map([
+  ['Error', Error], ['TypeError', TypeError], ['RangeError', RangeError], ['SyntaxError', SyntaxError],
+  ['ReferenceError', ReferenceError], ['EvalError', EvalError], ['URIError', URIError],
+])
 const isView = ArrayBuffer.isView
 
 export class Membrane {
@@ -176,8 +180,10 @@ export class Membrane {
       })
     }
     if (this.#inherits(object, intrinsics.errorProto)) {
-      const Own = (globalThis as unknown as Record<string, ErrorConstructor>)[String(get(object, 'name'))] ?? Error
-      const error = new (typeof Own === 'function' ? Own : Error)(String(get(object, 'message') ?? ''))
+      const name = get(object, 'name')
+      const message = get(object, 'message')
+      const Own = (typeof name === 'string' && WORLD_ERRORS.get(name)) || Error
+      const error = new Own(typeof message === 'string' ? message : '')
       const stack = get(object, 'stack')
       if (typeof stack === 'string') defineProperty(error, 'stack', { value: stack, configurable: true, writable: true })
       return error
@@ -200,7 +206,18 @@ export class Membrane {
     const intrinsics = this.#main_
     if (object instanceof Promise) {
       return new intrinsics.Promise((resolve, reject) => {
-        object.then((v) => resolve(this.toMain(v)), (e) => reject(this.toMain(e)))
+        object.then(
+          (v) => {
+            let converted: unknown
+            try {
+              converted = this.toMain(v)
+            } catch (error) {
+              return reject(this.thrownToMain(error))
+            }
+            resolve(converted)
+          },
+          (e) => reject(this.thrownToMain(e)),
+        )
       })
     }
     if (isView(object)) {
@@ -231,9 +248,10 @@ export class Membrane {
       return out
     }
     if (object instanceof Error) {
-      const Main = intrinsics.errors.get(object.name) ?? intrinsics.errors.get('Error')!
-      const error = new Main(object.message)
-      if (object.stack) defineProperty(error, 'stack', { value: object.stack, configurable: true, writable: true })
+      const { name, message, stack } = object as { name: unknown; message: unknown; stack: unknown }
+      const Main = (typeof name === 'string' && intrinsics.errors.get(name)) || intrinsics.errors.get('Error')!
+      const error = new Main(typeof message === 'string' ? message : '')
+      if (typeof stack === 'string') defineProperty(error, 'stack', { value: stack, configurable: true, writable: true })
       return error
     }
     if (typeof (object as { then?: unknown }).then === 'function' && !(object instanceof Promise)) {
@@ -252,6 +270,14 @@ export class Membrane {
     }
   }
 
+  thrownToMain(error: unknown): unknown {
+    try {
+      return this.toMain(error)
+    } catch {
+      return new (this.#main_.errors.get('Error')!)('an error from the isolated world could not cross')
+    }
+  }
+
   #mainBytes(bytes: Uint8Array): ArrayBuffer {
     const MainBytes = this.#main_.typed.get('Uint8Array')! as unknown as new (buffer: ArrayBuffer) => Uint8Array
     const copy = new this.#main_.ArrayBuffer(bytes.byteLength)
@@ -267,7 +293,7 @@ export class Membrane {
       try {
         return membrane.toMain(apply(fn, membrane.fromMain(this), args.map((arg) => membrane.fromMain(arg))))
       } catch (error) {
-        throw membrane.toMain(error)
+        throw membrane.thrownToMain(error)
       }
     })
     this.#bridged.set(fn, made)

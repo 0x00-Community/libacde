@@ -130,9 +130,34 @@ fn bridged(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv
     let Ok(target) = v8::Local::<v8::Function>::try_from(args.data()) else { return };
     let given: Vec<v8::Local<v8::Value>> = (0..args.length()).map(|i| args.get(i)).collect();
     let receiver = args.this().into();
-    if let Some(result) = target.call(scope, receiver, &given) {
-        rv.set(result);
+    let outcome = {
+        v8::tc_scope!(let tc, scope);
+        match target.call(tc, receiver, &given) {
+            Some(result) => Ok(v8::Global::new(tc, result)),
+            None if tc.has_terminated() => return,
+            None => Err(tc.exception().map(|e| v8::Global::new(tc, e))),
+        }
+    };
+    match outcome {
+        Ok(result) => rv.set(v8::Local::new(scope, result)),
+        Err(thrown) => {
+            let thrown = thrown.map(|e| v8::Local::new(scope, e));
+            let safe = match thrown {
+                Some(thrown) if belongs_here(scope, thrown) => thrown,
+                _ => {
+                    let message = bind::string(scope, "an error from the isolated world could not cross");
+                    v8::Exception::error(scope, message)
+                }
+            };
+            scope.throw_exception(safe);
+        }
     }
+}
+
+fn belongs_here(scope: &mut v8::PinScope, value: v8::Local<v8::Value>) -> bool {
+    let Ok(object) = v8::Local::<v8::Object>::try_from(value) else { return true };
+    let here = scope.get_current_context().global(scope);
+    object.get_creation_context(scope).is_some_and(|context| context.global(scope).strict_equals(here.into()))
 }
 
 #[cfg(test)]
@@ -175,11 +200,19 @@ mod tests {
             assert_eq!(eval(scope, "helper('get', 'mainObject').n"), "1", "main objects are ordinary objects to the world");
             assert_eq!(eval(scope, "(() => { try { return String(rawMain.secret) } catch (e) { return 'blocked' } })()"), "blocked", "the main global proxy itself is guarded by its token");
             eval(scope, "globalThis.hidden = 'world'; globalThis.made = bridge(function (a) { return [typeof this, a * 2, typeof hidden].join() })");
+            eval(scope, "globalThis.throws = bridge(function () { throw { world: globalThis } }); globalThis.throwsPlain = bridge(function () { throw 'text' })");
+            eval(scope, "helper('set', 'throws', throws); helper('set', 'throwsPlain', throwsPlain)");
             assert_eq!(eval(scope, "helper('set', 'made', made) && 'set'"), "set");
         });
         rt.task(|scope| {
             assert_eq!(eval(scope, "made(21)"), "object,42,string", "a bridged function runs the world function");
             assert_eq!(eval(scope, "made.constructor === Function"), "true", "a bridged function is the main world's");
+            assert_eq!(
+                eval(scope, "(() => { try { throws() } catch (e) { return [e instanceof Error, 'world' in e, e.message].join() } })()"),
+                "true,false,an error from the isolated world could not cross",
+                "a world object thrown across the bridge is replaced by a main error"
+            );
+            assert_eq!(eval(scope, "(() => { try { throwsPlain() } catch (e) { return e } })()"), "text", "a thrown primitive crosses as it is");
             assert_eq!(eval(scope, "(() => { try { return String(worldGlobal.hidden) } catch (e) { return 'blocked' } })()"), "blocked", "the main world cannot read the world's global");
         });
     }
