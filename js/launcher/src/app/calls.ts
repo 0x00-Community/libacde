@@ -5,6 +5,7 @@ import { join } from '../../../page/src/sys/path'
 export type Route =
   | 'acknowledge'
   | 'close'
+  | 'requestClose'
   | 'minimize'
   | 'reload'
   | 'devreload'
@@ -26,6 +27,7 @@ const PAGE = new Set(['open', 'save', 'folder', 'unlend', 'dropped', 'notify'])
 const PICKERS = new Set(['open', 'save', 'folder', 'unlend', 'dropped'])
 const LOCAL: Readonly<Record<string, Route>> = {
   'window.close': 'close',
+  'window.requestClose': 'requestClose',
   'window.minimize': 'minimize',
   'window.requestState': 'minimize',
   'window.reload': 'reload',

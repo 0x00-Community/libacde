@@ -76,6 +76,9 @@
   不拿人的键盘, 也不占虚拟桌面的编号. 桌面可以在任务栏里单独显示或不显示它; `focus(window)` 就是人接手: 窗口移到当前桌面、照常显示并拿键盘,
   之后 `stage` 为 false. 见 acdes `docs/agents/acompositor/desktop.md`「Agent 的 stage」.
   `ready`、`show`、`attention`、`hang`、`responsive` 不保证发 (今天 acdes 都不发).
+- **关窗口** (宿主上的本地会话): 桌面的 `acde:windows.close(id)` 和 driver 的 `close` (`acdev act w… close`) 关应用窗口时先问它 (`launcher.close(false)`: 页面的
+  `beforeclose`, 3 秒不答就关), 同 acdes 发给窗口的关闭请求; `windows.kill(id)` 不问 (`ShellHub` 的 `closes`, `js/launcher/src/local/hub.ts`). 运行时画的窗框上的
+  关闭按钮也是请求 (`window.requestClose`, 启动器 `close(false)`), 页面自己调 `acde.window.close()` 才是直接关.
 - **打开应用**: `acde:apps.open(id, request?, {parent, modal, newWindow, root, size})` → `{window, instance?, running?}`. 回答里的 `window` 可能是 0
   (窗口还没出来, acdes 总是这样): 桌面按随后 `first` 快照的 `appId` (有 `instance` 时再对 `instance`) 认领, 认领要能在回答之前或之后发生.
   带请求打开已在运行的单例应用时请求交给它 (`running: true`), 不开新窗口; 要新窗口给 `newWindow: true` (清单 `multiple` 的应用才真开).

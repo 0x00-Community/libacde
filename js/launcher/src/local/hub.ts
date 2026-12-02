@@ -19,6 +19,12 @@ export class ShellView {
         hub.claim(grant.window, this)
         return grant
       },
+      close: (window: number) => {
+        if (!hub.closes?.ask(window)) real.close(window)
+      },
+      kill: (window: number) => {
+        if (!hub.closes?.force(window)) (real.kill ?? real.close).call(real, window)
+      },
       ...(real.release && {
         release: (window: number) => {
           this.windows.delete(window)
@@ -47,12 +53,18 @@ export class ShellView {
   }
 }
 
+export interface WindowCloser {
+  ask(window: number): boolean
+  force(window: number): boolean
+}
+
 export class ShellHub {
   readonly #owners = new Map<number, ShellView>()
 
   constructor(
     readonly real: LauncherShell,
     readonly route: (event: ShellEvent, owner: ShellView | null) => void,
+    readonly closes: WindowCloser | null = null,
   ) {
     real.onEvents(() => this.flush())
   }

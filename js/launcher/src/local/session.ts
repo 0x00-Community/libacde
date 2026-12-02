@@ -142,7 +142,7 @@ export class LocalSession implements PeerSide {
       const owner = this.#ownerOf(window)
       return owner ? { kind: 'web', app: owner.app?.app.id ?? null, title: owner.app ? owner.title : null } : null
     },
-    close: (window) => this.#ownerOf(window)?.launcher.close(true) ?? Promise.resolve(this.host.shell.close(window)),
+    close: (window) => this.#ownerOf(window)?.launcher.close(false) ?? Promise.resolve(this.host.shell.close(window)),
     records: () => this.#all().map((r) => r.launcher.page().window),
     ref: (window) => {
       if (window === 0 || window === this.#desktop?.window) return 'w0'
@@ -205,7 +205,10 @@ export class LocalSession implements PeerSide {
       ]),
       ...host.desktopBackend,
     })
-    this.hub = new ShellHub(host.shell, (event, owner) => this.#route(event, owner))
+    this.hub = new ShellHub(host.shell, (event, owner) => this.#route(event, owner), {
+      ask: (window) => this.#closeApp(window, false),
+      force: (window) => this.#closeApp(window, true),
+    })
     for (const line of this.#registry.refused) process.stderr.write(`acdev: ${line}\n`)
   }
 
@@ -302,6 +305,13 @@ export class LocalSession implements PeerSide {
 
   #all(): Running[] {
     return [this.#desktop, ...this.#apps()].filter((r): r is Running => r !== null)
+  }
+
+  #closeApp(window: number, force: boolean): boolean {
+    const owner = this.#ownerOf(window)
+    if (!owner?.app) return false
+    void owner.launcher.close(force)
+    return true
   }
 
   #ownerOf(window: number): Running | null {
