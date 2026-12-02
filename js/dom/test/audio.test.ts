@@ -114,22 +114,27 @@ function web(): { web: Web; audio: ReturnType<typeof fakeAudio> } {
 
 const WAV = 'data:audio/wav;base64,' + Buffer.from('RIFF....WAVEfmt ').toString('base64')
 
-test('a new AudioContext starts suspended, then runs with statechange unless suspended first', async () => {
+test('a new AudioContext starts suspended, then runs with statechange unless suspended first', { timeout: 2000 }, async (t) => {
   const { web: w, audio } = web()
-  w.run(`
+  t.after(() => w.close())
+  await w.run(`
     globalThis.log = []
     globalThis.a = new AudioContext()
     globalThis.b = new AudioContext()
-    a.onstatechange = () => log.push('a ' + a.state)
+    const ready = new Promise(resolve => {
+      a.onstatechange = () => {
+        log.push('a ' + a.state)
+        resolve()
+      }
+    })
     b.onstatechange = () => log.push('b ' + b.state)
     log.push('a ' + a.state + ' ' + a.currentTime, 'b ' + b.state)
     b.suspend()
+    ready
   `)
-  await w.wait(5)
   assert.deepEqual(w.json('log'), ['a suspended 0', 'b suspended', 'a running'])
   assert.deepEqual(w.json('[a.state, a.currentTime, b.state]'), ['running', 1.5, 'suspended'])
   assert.deepEqual(audio.named('setRunning').map((c) => c[1]), [false])
-  w.close()
 })
 
 test('a beep: the graph, its automation, start and stop go to the audio thread', async () => {
