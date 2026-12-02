@@ -213,6 +213,9 @@ HTML 去掉样式和脚本引用后一样时发 `hot: true`. Broker 给那个应
   activated, hidden, state, desktop}]` (acompositor 的窗口表, 上层在前; `desk` 是虚拟桌面号; 最后一行是桌面 `{id: 0, desktop: true, pid}`, 没有坐标). 启动器的 Inspect 有它时用它列窗口 (`dev/guest.ts` `GuestWindows`): 窗口号就是 acompositor 的 id
   (`w<id>`), 桌面是 `w0`; pid 等于本进程的那一行是自己的窗口 (桌面进程认 `desktop: true` 的那行), 有元素, 映射回本地窗口号, 标题也取窗口表里的 (acompositor 显示的那个, 不是启动器记下的清单名); 别的进程的窗口列成 native, 没有元素.
   所以管家按 ref 的窗口号 (w0 给桌面进程, 其余按 pid 找进程) 转发 act 和带 ref 的 snapshot / query.
+  桌面进程钉住的面板不在窗口表里, 由启动器自己列在最上面 (`panels.ts` `DesktopPanels.rows`): 用页面要的矩形; 锚定到窗口的面板由 acompositor
+  按锚点摆 (`acde_anchor_v1`), 实际位置和页面要的不同, 窗口客户端收到 `placed` 后推 `{type: 'panelplaced', code: 页面的面板号, window: 授权给的窗口号, x, y, width, height}`
+  (全局逻辑坐标), 启动器按 `window` 记到那个面板上 (它的面板按窗口号登记; `code` 是页面那边 `panelended` 用的号), 之后这一行用它, act、hit 对准屏幕上真正的位置.
 - 页面名: 管家的 app welcome 带 `instance` (同一应用从 1 起的编号, 和管家 `instances` / `instancegone` 里的一致) 时, 应用的页面名是 `<应用 id>#<instance>`;
   没有时照旧用 `<应用 id>#<本地窗口号>` (宿主上的单应用).
 - 指针和按键 : 有窗口表时, Inspect 的 act (click、double、right、hover、scroll、drag、key) 不经本进程的 shell, 而是发

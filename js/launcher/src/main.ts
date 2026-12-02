@@ -27,9 +27,10 @@ import { DevChannel, type DevOpen, type DevOpened, type DevShell, type DevTarget
 import { DevTrace } from './devtrace'
 import { DevToolsEndpoint, type NativeDevTools } from './dev/devtools'
 import { managerRelay, type DevRelay } from './dev/relay'
-import { Inspect, type InspectHost, type InspectShell, type PlaceChange, type PlayEvent, type ShellWindow } from './dev/inspect'
+import { Inspect, type InspectHost, type InspectShell, type PlaceChange, type PlayEvent } from './dev/inspect'
 import { GuestWindows } from './dev/guest'
 import { standalone } from './standalone'
+import { DesktopPanels, rect } from './panels'
 import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { Frame } from '../../page/src/frame'
@@ -39,7 +40,6 @@ import { BackendCallsHost, hostMessageBox, mayChoose } from './backend/calls'
 import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePortal, type Glass, WallToneOf } from './app/appearance'
 import { PagePort } from './manager/pageport'
 import { LentCallbacks } from './manager/lent'
-import type { AnchorWire } from '../../page/src/pinanchor'
 import type { Grant, GrantOptions, LauncherShell } from './shell'
 
 interface LauncherNatives extends Natives {
@@ -57,11 +57,6 @@ const STOP = new Set(['close', 'exit', 'quit'])
 const CLOSE_WAIT_MS = 3000
 type WindowState = 'normal' | 'minimized' | 'filled' | 'fullscreen'
 const STATES: readonly string[] = ['normal', 'minimized', 'filled', 'fullscreen'] satisfies WindowState[]
-
-function rect(value: unknown): [number, number, number, number] {
-  const v = Array.isArray(value) ? value.map((n) => Math.round(Number(n) || 0)) : []
-  return [v[0] ?? 0, v[1] ?? 0, v[2] ?? 0, v[3] ?? 0]
-}
 
 class Launcher {
   static readonly SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
@@ -82,7 +77,7 @@ class Launcher {
   #frame: FrameChoice | null = null
   #keptHidden: boolean | null = null
   readonly #shortcuts = new Map<string, [string, string]>()
-  readonly #panels = new Map<number, { rect: [number, number, number, number]; hidden: boolean }>()
+  readonly #panels: DesktopPanels
   #services: Readonly<Record<string, ServiceShape>> = {}
   readonly #dev: DevChannel
   readonly #lock = new FakeLock()
@@ -112,6 +107,7 @@ class Launcher {
     this.#shell = seat?.shell ?? Launcher.shell(natives, session.label, session.kind === 'app' && session.found ? appIconFile(session.found) : null)
     this.#replays = !natives.native.Windows
     this.#shell.onEvents(() => this.#notified())
+    this.#panels = new DesktopPanels(this.#shell)
     manager?.onEvents(() => this.#notified())
     this.#services = session.services
     this.#title = session.label
@@ -250,7 +246,7 @@ class Launcher {
     const relay = this.#relay
     const manager = this.manager
     const play = manager && ((events: readonly PlayEvent[]) => manager.call('dev', 'input', [events]))
-    const extras = { ...(relay && { inject: relay.inject, window: relay.window }), ...(play && { play }), panels: () => this.#panelRows() }
+    const extras = { ...(relay && { inject: relay.inject, window: relay.window }), ...(play && { play }), panels: () => this.#panels.rows() }
     this.#inspect = new Inspect(this.#guest ? this.#guest.host(host, () => this.#window, extras) : host)
     return this.#inspect
   }
@@ -452,7 +448,7 @@ class Launcher {
       case 'capabilities':
         return this.#capabilities(method, args)
       case 'panel':
-        return this.#panel(method, args)
+        return this.#panels.call(method, args)
       case 'windows':
         return this.#windowsCall(method, args)
       case 'manager':
@@ -556,46 +552,6 @@ class Launcher {
       return { name, kind: 'service', state, reason: state === 'available' ? '' : `not in the capabilities of ${this.session.label}`, optional: false }
     }
     return method === 'list' ? declared.map(status) : status(String(args[0]))
-  }
-
-  #panelRows(): ShellWindow[] {
-    return [...this.#panels].map(([id, { rect: [x, y, width, height], hidden }]) => ({
-      id, window: id, canvas: 0, mode: 'pinned', x, y, width, height, z: 0, focus: false, hidden,
-    }))
-  }
-
-  #panel(method: string, args: unknown[]): unknown {
-    const id = Number(args[0])
-    switch (method) {
-      case 'open': {
-        const at = rect(args[0])
-        const anchor = args[1] as AnchorWire | undefined
-        if (anchor && !this.#shell.anchors) throw unsupported('panel', 'open with an anchor')
-        const grant = this.#shell.grant({ mode: 'pinned', rect: at, ...(anchor && { anchor: { ...anchor, visible: rect(anchor.visible) } }) })
-        this.#panels.set(grant.window, { rect: at, hidden: false })
-        return grant
-      }
-      case 'place': {
-        if (!this.#panels.has(id)) throw refused(`panel ${id} is not this desktop's`)
-        const at = rect(args[1])
-        const [x, y, width, height] = at
-        const hidden = width <= 0 || height <= 0
-        this.#panels.set(id, { rect: hidden ? this.#panels.get(id)!.rect : at, hidden })
-        if (hidden) return this.#shell.hide(id, true)
-        this.#shell.place(id, x, y, width, height)
-        return this.#shell.hide(id, false)
-      }
-      case 'anchor': {
-        if (!this.#panels.has(id)) throw refused(`panel ${id} is not this desktop's`)
-        const anchor = args[1] as AnchorWire
-        if (!this.#shell.reanchor) throw unsupported('panel', method)
-        return this.#shell.reanchor(id, { ...anchor, visible: rect(anchor.visible) })
-      }
-      case 'close':
-        if (this.#panels.delete(id)) this.#shell.release?.(id)
-        return undefined
-    }
-    throw unsupported('panel', method)
   }
 
   #windowsCall(method: string, args: unknown[]): unknown {
@@ -725,7 +681,7 @@ class Launcher {
       else if (!this.#desktop && (event.type === 'menuselect' || event.type === 'shortcut')) this.#appKey(event)
       else if (event.type === 'devreload') void this.#devReload(event['title'] === 'hot', Launcher.#backendSame(event['data']))
       else if (event.type === 'devbuild') this.#dev.built(event, Log.clock())
-      else if (this.#desktop) this.#toDesktop(this.#snapshots.toDesktop(event))
+      else if (this.#desktop && !this.#panels.placed(event)) this.#toDesktop(this.#snapshots.toDesktop(event))
     }
     this.#walls.check()
   }
