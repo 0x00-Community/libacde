@@ -39,3 +39,13 @@ test('a panelplaced event for no panel of this desktop is consumed and changes n
   assert.equal(panels.placed({ type: 'window', window: 1108 }), false)
   assert.deepEqual(panels.rows().map((r) => [r.x, r.y, r.width, r.height]), [[0, 0, 100, 50]])
 })
+
+test('the shell\'s own rows of a placed panel take the placed rect and keep the asked one beside it', () => {
+  const { panels } = desktop()
+  panels.call('open', [[394, 0, 630, 226], anchor])
+  panels.placed({ type: 'panelplaced', code: 487, window: 1108, x: 394, y: 34, width: 630, height: 226 })
+  const native = [{ id: 1108, window: 1108, canvas: 0, mode: 'pinned', x: 394, y: 0, width: 630, height: 226, z: 3, focus: false }]
+  const [row] = panels.over(native)
+  assert.deepEqual([row!.x, row!.y, row!.z, row!.asked], [394, 34, 3, [394, 0, 630, 226]])
+  assert.deepEqual(panels.over([{ ...native[0]!, id: 5, window: 5 }])[0]!.asked, undefined)
+})
