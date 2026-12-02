@@ -174,8 +174,8 @@ pub(super) fn decoder(codec: Codec, config: &Config, waker: Waker) -> Result<Box
         if decode.find_property("thread-type").is_some() {
             decode.set_property_from_str("thread-type", "slice");
         }
-        if decode.find_property("compliance").is_some() {
-            decode.set_property_from_str("compliance", "normal");
+        if decode.find_property("max-display-delay").is_some() {
+            decode.set_property("max-display-delay", 0i32);
         }
     }
     let parser = parser(codec);
