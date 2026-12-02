@@ -244,6 +244,24 @@ describe('the preload module of an app\'s windows', () => {
   })
 })
 
+describe('host paths for an app (fs.paths)', () => {
+  const base = { id: 'editor', label: 'Editor', icon: 'text-editor', entry: '/app/editor/index.html' }
+  const errors = (app: Record<string, unknown>) =>
+    Manifest.check({ apiLevel: API_LEVEL, apps: [{ ...base, ...app }] } as unknown as PackageManifest, () => true, () => true).errors
+
+  test('only an app with a backend may declare it; roots stay optional beside it', () => {
+    const backend = { entry: '/app/editor/backend/server.js' }
+    assert.deepEqual(errors({ capabilities: { fs: { paths: true } }, backend }), [])
+    assert.deepEqual(errors({ capabilities: { fs: { paths: true, roots: ['documents'] } }, backend }), [])
+    assert.match(String(errors({ capabilities: { fs: { paths: true } } })), /only an app with a backend/)
+    assert.match(String(errors({ capabilities: { fs: { paths: 'yes' } }, backend })), /fs.paths is true or false/)
+    const parsed = Manifest.app({ ...base, capabilities: { fs: { paths: true } }, backend })
+    assert.equal(typeof parsed === 'object' && Manifest.paths(parsed), true)
+    const without = Manifest.app({ ...base, capabilities: { fs: { paths: true } } })
+    assert.equal(typeof without === 'object' && Manifest.paths(without), false)
+  })
+})
+
 describe('the id of an app', () => {
   const app = (id: string) => Manifest.app({ id, label: 'Notes', icon: 'text-editor', entry: '/index.html' })
 

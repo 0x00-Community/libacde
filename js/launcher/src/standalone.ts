@@ -1,4 +1,4 @@
-import { API_LEVEL } from '@acde/api/manifest'
+import { API_LEVEL, Manifest } from '@acde/api/manifest'
 import type { WebGrants } from '../../page/src/sys/natives'
 import { sys } from '../../page/src/sys/natives'
 import { readDirOr, readTextOr } from '../../page/src/sys/fs'
@@ -12,9 +12,9 @@ import type { Session } from './manager/manager'
 function filesFor(found: Found): WebGrants['fs'] {
   const fs = found.app.capabilities.fs
   if (!fs) return null
-  const declared = typeof fs === 'object' ? [...fs.roots] : []
+  const declared = typeof fs === 'object' ? [...(fs.roots ?? [])] : []
   const places = process.env['ACDE_PLACES'] ? declared : []
-  return { places, paths: false }
+  return { places, paths: Manifest.paths(found.app) }
 }
 
 function grantsFor(found: Found): WebGrants {

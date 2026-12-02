@@ -277,7 +277,32 @@ fn picked<T: Send + 'static>(choose: impl FnOnce() -> T + Send + 'static, lend: 
     Ok(Value::Later(Later::then(Runner::Thread("acde-picker"), move || Ok(choose()), lend)))
 }
 
+fn chosen_paths(chosen: Result<Option<Vec<String>>, String>) -> Result<Value, Error> {
+    match chosen {
+        Ok(Some(paths)) => Ok(Value::Object(vec![("paths", Value::Array(paths.into_iter().map(Value::from).collect()))])),
+        Ok(None) => Ok(Value::Null),
+        Err(message) => Err(Error::new(ErrorKind::Error, message)),
+    }
+}
+
 crate::host::binding::natives! { pub(crate) PICK:
+    "pickPaths" => fn pick_paths(args) {
+        let kind = args.text(0).unwrap_or_default();
+        let (title, multiple, filters) = (args.text(1).unwrap_or_default(), args.flag(2).unwrap_or(false), filters(args.given_json(3)));
+        let name = args.text(4).unwrap_or_default();
+        let platform = crate::host::sys::platform()?;
+        match kind.as_str() {
+            "open" | "folder" => {
+                let request = OpenRequest { title, multiple, directory: kind == "folder", filters };
+                picked(move || platform.open_files(request), chosen_paths)
+            }
+            "save" => {
+                let request = SaveRequest { title, name, filters };
+                picked(move || platform.save_file(request).map(|path| path.map(|path| vec![path])), chosen_paths)
+            }
+            other => Err(Error::new(ErrorKind::Type, format!("pickPaths: kind is open, save or folder, not {other:?}"))),
+        }
+    }
     "pickFolder" => fn pick_folder(args) {
         let owner = args.string(0);
         let title = args.string(1);

@@ -28,6 +28,7 @@ export interface ModuleSetup {
   readonly power: WatchFeed
   readonly roots: Notices
   unlend(root: string): Promise<void>
+  choose(options: object): Promise<unknown>
   lentFile(handle: unknown): string | null
 }
 
@@ -48,7 +49,8 @@ function fsModule(natives: NonNullable<ModuleNatives['fs']>, setup: ModuleSetup)
   const watching = natives as unknown as FsWatchNatives
   const warn = (error: unknown) => Log.write(Level.Warn, 'acde_host', `acde:fs watch: ${(error as Error)?.message ?? String(error)}`)
   const watch = (root: unknown, path: unknown, handler: unknown) => FsModule.watch(watching, root, path, handler, warn)
-  const module: Modules = { ...typed, roots: listed, on, revoke, watch }
+  const choose = (options: unknown) => setup.choose(options && typeof options === 'object' ? options : {})
+  const module: Modules = { ...typed, roots: listed, on, revoke, watch, choose }
   delete module['unwatch']
   return module
 }

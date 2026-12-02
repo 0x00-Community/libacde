@@ -9,6 +9,7 @@ type Answer = { readonly fds?: unknown }
 
 export interface LendingHost {
   readonly manager: ManagerLink | null
+  readonly local?: boolean
   app(): string | undefined
   post(message: object): void
 }
@@ -42,15 +43,31 @@ export class Lending {
 
   async revoke(name: string): Promise<void> {
     const refused = () => Object.assign(new TypeError(`${name} is not a folder lent to this app`), { status: 400, code: 'EINVAL' })
-    const manager = this.#host.manager
+    const manager = this.#manager
     if (!this.#host.app()) throw refused()
     if (manager) await manager.call('fs', 'unlend', [{ name }])
     if (!this.unlend(name) && !manager) throw refused()
   }
 
+  get #manager(): ManagerLink | null {
+    return this.#host.local ? null : this.#host.manager
+  }
+
+  async choose(
+    kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string,
+  ): Promise<{ readonly paths: readonly string[] } | null> {
+    const manager = this.#manager
+    if (!manager) {
+      const pick = sys().pickPaths
+      if (!pick) throw Object.assign(new Error('acde:fs choose: this session has no file chooser'), { status: 501, code: 'unsupported' })
+      return pick(kind, title, multiple, filters, name)
+    }
+    return (await manager.call('fs', 'choose', [{ kind, title, multiple, filters, name }])) as { paths: string[] } | null
+  }
+
   async folder(title: string, writable: boolean): Promise<{ readonly name: string; readonly label: string } | null> {
     const app = this.#host.app()
-    const manager = this.#host.manager
+    const manager = this.#manager
     if (!app) return null
     if (!manager) return (await sys().pickFolder?.(app, title, writable)) ?? null
     const lent = (await manager.call('fs', 'pick', [{ kind: 'folder', title, writable }])) as (Lent & Answer) | null
@@ -61,7 +78,7 @@ export class Lending {
 
   async openFiles(title: string, multiple: boolean, filters: readonly FileFilter[]): Promise<readonly LentFile[] | null> {
     const app = this.#host.app()
-    const manager = this.#host.manager
+    const manager = this.#manager
     if (!app) return null
     if (!manager) return (await sys().pickFiles?.(app, title, multiple, filters))?.files ?? null
     const picked = (await manager.call('fs', 'pick', [{ kind: 'open', title, multiple, filters }])) as ({ files?: unknown } & Answer) | null
@@ -71,7 +88,7 @@ export class Lending {
 
   async saveFile(title: string, name: string, filters: readonly FileFilter[]): Promise<LentFile | null> {
     const app = this.#host.app()
-    const manager = this.#host.manager
+    const manager = this.#manager
     if (!app) return null
     if (!manager) return (await sys().pickSave?.(app, title, name, filters)) ?? null
     const lent = (await manager.call('fs', 'pick', [{ kind: 'save', title, name, filters }])) as (Lent & Answer) | null

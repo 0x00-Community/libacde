@@ -2,6 +2,7 @@ import { installCore } from '@acde/dom/core'
 import type { WebInit, WebTier } from '../../page/src/contract'
 import type { FileFilter, Lent, WebGrants, WebThreadHandle } from '../../page/src/sys/natives'
 import { bindNatives, sys, type Natives } from '../../page/src/sys/natives'
+import { Manifest } from '@acde/api/manifest'
 import { Log } from '../../page/src/log'
 import { screenshotFile } from '../../page/src/sys/os'
 import { onceSignal, process } from '../../page/src/sys/process'
@@ -114,13 +115,23 @@ class Launcher {
     this.#menus = new AppMenus(this.#shell, () => this.#window, menuKeys)
     const report = process.env['ACDE_DEV'] ? (code: string, text: string) => this.#thread?.post({ rpc: 'violation', code, text }) : null
     this.#lent = new LentCallbacks({ send: (frame) => manager?.send?.(frame), report })
-    this.#lending = new Lending({ manager, app: () => this.session.found?.app.id, post: (message) => this.#thread?.post(message) })
+    this.#lending = new Lending({
+      manager, local: seat !== null, app: () => this.session.found?.app.id, post: (message) => this.#thread?.post(message),
+    })
     this.#pages = new PageCalls({
       label: session.label,
       title: () => this.#title,
       language: () => SessionLanguage.of(process.env, sys().languages()).language,
       openFiles: (title: string, multiple: boolean, filters: readonly FileFilter[]) => this.#lending.openFiles(title, multiple, filters),
       saveFile: (title: string, name: string, filters: readonly FileFilter[]) => this.#lending.saveFile(title, name, filters),
+      choose: (kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string) => {
+        const app = this.session.found?.app
+        if (!app || !Manifest.paths(app)) {
+          const why = 'acde:fs choose gives host paths: the app declares capabilities.fs.paths (only an app with a backend may)'
+          return Promise.reject(Object.assign(new Error(why), { status: 403, code: 'forbidden' }))
+        }
+        return this.#lending.choose(kind, title, multiple, filters, name)
+      },
       folder: (title: string, writable: boolean) => this.#lending.folder(title, writable),
       unlend: (name: string) => this.#lending.revoke(name),
       dropped: (uris: string) => this.#lending.dropped(uris),

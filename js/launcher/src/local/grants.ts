@@ -33,7 +33,7 @@ export class LocalGrants {
     const root = process.env['ACDE_STORAGE'] || join(xdgHome('data'), 'acde', 'storage')
     const sandbox = !!process.env['ACDE_PLACES']
     const places = app === null ? [...SHARED_PLACES] : Manifest.places(app.app.capabilities)
-    const fs = app === null || declares(app, 'fs') ? { places: sandbox ? places : [], paths: false } : null
+    const fs = app === null || declares(app, 'fs') ? { places: sandbox ? places : [], paths: app !== null && Manifest.paths(app.app) } : null
     return {
       app: app?.app.id ?? null, fs, network: has('network'), audio: has('audio'),
       processes: trusted && has('processes') ? { signal: app !== null && Manifest.signals(app.app.capabilities) } : null,
