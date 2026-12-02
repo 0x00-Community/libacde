@@ -117,7 +117,7 @@ export class Input {
   readonly text = new PointerSelection()
   readonly ranges = new RangeInput()
   readonly scrollbars = new ScrollbarDrag()
-  onKeyDefault: (target: Element, key: string, modifiers: Modifiers) => void = () => {}
+  onKeyDefault: (target: Element, key: string, code: string, modifiers: Modifiers) => void = () => {}
 
   elementAt(target: number | null | undefined, x: number, y: number, ignoreCapture = false): Element {
     const locked = pointerLockElement()
@@ -386,9 +386,15 @@ export class Input {
     }
     if (this.selects.keyDefault(target, key, options.modifiers ?? {})) return true
     if (!ctrl && !options.modifiers?.alt && this.ranges.key(target, key)) return true
-    if (key === 'Enter' && this.#keyboardButton(target)) this.#keyboardClick(target, options.modifiers)
-    if (key === ' ' && !options.repeat && this.#keyboardButton(target)) this.#spacePress = focus.revision
-    this.onKeyDefault(target, key, options.modifiers ?? {})
+    if (key === 'Enter' && this.#keyboardButton(target)) {
+      this.#keyboardClick(target, options.modifiers)
+      return true
+    }
+    if (key === ' ' && !options.repeat && this.#keyboardButton(target)) {
+      this.#spacePress = focus.revision
+      return true
+    }
+    this.onKeyDefault(target, key, code, options.modifiers ?? {})
     return true
   }
 

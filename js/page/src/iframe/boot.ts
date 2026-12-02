@@ -62,6 +62,7 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
   const rpc = new Rpc((message) => port.post(message))
   port.onMessage((message) => void rpc.receive(message))
   const web = new Host(page, dom, init.scale, new WindowList(rpc), FrameInput.of(page, natives.iframes))
+  web.mac = Host.onMac()
   web.setActive(false)
   const source = await documentOf(init, host, page)
   await page.loadPage(source.text, source.type)

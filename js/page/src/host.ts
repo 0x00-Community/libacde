@@ -3,10 +3,11 @@ import type { DomNative, Reporter, WebInternals } from '@acde/dom'
 import { DragDrop, DragSource } from './dnd'
 import type { HandOver } from './pagecalls'
 import type { FrameInput } from './iframe/input'
-import { ShellInput, chordMatches } from './keys'
+import { ShellInput, keycodeOf } from './keys'
 import { WINDOW_EVENTS, type Modifiers, type Native, type NativeSurface, type PanelEnd, type RawShellEvent, type ShellEvent, type WindowEvent } from './native'
 import type { WindowList } from './remote'
 import { screenshotFile } from './sys/os'
+import { hasSys, sys } from './sys/natives'
 import { TextEntry } from './text'
 import { StartupTimeline } from './timeline'
 import { Level, Log } from './log'
@@ -49,8 +50,8 @@ export class Host {
   onPanelMove: (id: number, extent: readonly [number, number, number, number]) => void = () => {}
   onPanelEnded: (id: number, why: PanelEnd) => void = () => {}
   onGrab: (event: WindowGrabEvent | WindowGrabLostEvent) => void = () => {}
-  menuKeys: readonly string[] = []
-  onMenuKey: (chord: string) => void = () => {}
+  onMenuKey: (keycode: number, modifiers: Modifiers) => boolean = () => false
+  mac = false
   onFrameButton: (key: string) => void = () => {}
   onState: (state: string, previous: string) => void = () => {}
   onBounds: (bounds: { x: number; y: number; width: number; height: number }) => void = () => {}
@@ -86,14 +87,27 @@ export class Host {
         return null
       }
     })
-    page.input.onKeyDefault = (target, key, modifiers) => {
-      const ctrl = !!(modifiers.ctrl || modifiers.meta)
-      const lower = key.toLowerCase()
-      if (ctrl && (lower === 'c' || lower === 'x' || lower === 'v')) {
-        return void this.#text.clipboard(target as unknown as Element, lower).catch((error) => Host.report(error))
-      }
-      page.editing.editKey(target as never, key, ctrl, !!modifiers.shift)
-    }
+    page.input.onKeyDefault = (target, key, code, modifiers) => this.#keyDefault(target as unknown as Element, key, code, modifiers)
+  }
+
+  #keyDefault(target: Element, key: string, code: string, modifiers: Modifiers): void {
+    const editing = this.#page.editing
+    const ctrl = !!(modifiers.ctrl || modifiers.meta)
+    const lower = key.toLowerCase()
+    const clip = ctrl && (lower === 'c' || lower === 'x' || lower === 'v') ? lower : null
+    const typesNothing = !this.mac && !!modifiers.alt && !ctrl
+    const copy = () => void this.#text.clipboard(target, clip!).catch((error) => Host.report(error))
+    const field = !!editing.textField(target as never) || editing.editable(target as never)
+    if (clip && (field || (clip !== 'v' && editing.selectedText(target as never) !== ''))) return copy()
+    if (!clip && !typesNothing && editing.editKey(target as never, key, ctrl, !!modifiers.shift)) return
+    const keycode = keycodeOf(code)
+    if (keycode !== null && this.onMenuKey(keycode, modifiers)) return
+    if (clip) return copy()
+    if (typesNothing) editing.editKey(target as never, key, ctrl, !!modifiers.shift)
+  }
+
+  static onMac(): boolean {
+    return hasSys() && sys().platform === 'darwin'
   }
 
   get zoom(): number {
@@ -221,7 +235,6 @@ export class Host {
         return
       case 'keydown':
       case 'keyup':
-        if (event.type === 'keydown' && this.#menuKey(event.keycode ?? 0, event.modifiers)) return
         input.key(event.type, event.key, event.code, { modifiers: event.modifiers, repeat: event.repeat })
         return
     }
@@ -247,13 +260,6 @@ export class Host {
       detail = { type: 'screenshot', path, error: (error as Error).message }
     }
     this.#windows.notices.emit('desktop:screenshot', detail)
-  }
-
-  #menuKey(keycode: number, modifiers: Modifiers | undefined): boolean {
-    const chord = this.menuKeys.find((c) => chordMatches(c, keycode, modifiers))
-    if (chord === undefined) return false
-    this.onMenuKey(chord)
-    return true
   }
 
   #frame(time: number): void {

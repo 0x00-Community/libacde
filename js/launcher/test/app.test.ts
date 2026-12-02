@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { askDialog, route, wallpaperOf } from '../src/app/calls.ts'
-import { AppMenus } from '../src/app/menus.ts'
 import { PageCalls } from '../src/app/page.ts'
 
 const alone = { window: 1, desktop: false, managed: false }
@@ -41,33 +40,6 @@ describe('the single-app launcher answers its window and page calls', () => {
     await askDialog({ kind: 'confirm', message: 'Go?', token: 7 }, manager(Promise.resolve({ accept: 'yes' })), answer)
     assert.deepEqual(answered, [[4, '{"accept":true,"text":"Ada"}'], [5, 'null'], [6, 'null'], [7, 'null']])
     await assert.rejects(askDialog({ kind: 'alert', message: 'Hi' }, null, answer), /no token/)
-  })
-
-  test('menus go to the host window, and their shortcuts are bound and found', () => {
-    const calls: unknown[][] = []
-    const shell = {
-      setMenus: (window: number, menus: string) => void calls.push(['setMenus', window, JSON.parse(menus).length]),
-      shortcut: (combo: string, scope: string, owner: number) => void calls.push(['shortcut', combo, scope, owner]),
-      unshortcut: (combo: string, scope: string, owner: number) => void calls.push(['unshortcut', combo, scope, owner]),
-    }
-    const menus = new AppMenus(shell, () => 1)
-    const item = (id: string, shortcut?: string) => ({ id, label: id, action: true, ...(shortcut && { shortcut }) })
-    menus.set([{ id: 'view', label: 'View', items: [item('notes', 'mod+1'), item('habits', 'mod+2'), { type: 'separator' as const }] }])
-    assert.deepEqual(menus.pressed('mod+2'), { menu: 'view', item: 'habits' })
-    menus.set([{ id: 'view', label: 'View', items: [item('notes', 'mod+1')] }])
-    assert.equal(menus.pressed('mod+2'), null)
-    assert.deepEqual(calls, [
-      ['setMenus', 1, 1], ['shortcut', 'mod+1', 'menu', 1], ['shortcut', 'mod+2', 'menu', 1],
-      ['setMenus', 1, 1], ['unshortcut', 'mod+2', 'menu', 1],
-    ])
-  })
-
-  test('with a session manager the menu chords go to the page instead of the shell', () => {
-    const sent: (readonly string[])[] = []
-    const menus = new AppMenus({ shortcut: () => assert.fail('no shell shortcut in a session') }, () => 1, (keys) => void sent.push(keys))
-    menus.remember([{ id: 'file', label: 'File', items: [{ id: 'new', label: 'New', action: true, shortcut: 'Alt+N' }] }])
-    assert.deepEqual(sent, [['Alt+N']])
-    assert.deepEqual(menus.pressed('Alt+N'), { menu: 'file', item: 'new' })
   })
 
   test('the file pickers hand the host the window title and sanitized filters, and pass back the lent files', async () => {

@@ -420,13 +420,18 @@ export interface AcdeDesktops {
   choose(id: string, remember?: boolean): Promise<void>
 }
 
+export interface AppMenuSelectEvent {
+  readonly shortcut: boolean
+}
+
 export interface AppMenuItem {
   readonly id: string
   readonly label: string
   readonly shortcut?: string
+  readonly registerShortcut?: boolean
   readonly checked?: boolean
   readonly disabled?: boolean
-  onSelect?(): void | Promise<void>
+  onSelect?(event: AppMenuSelectEvent): void | Promise<void>
 }
 
 export interface AppMenu {

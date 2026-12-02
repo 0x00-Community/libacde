@@ -612,7 +612,7 @@ test('typing in a textarea fires what Chrome fires: keydown, keypress, beforeinp
     t.focus()
   `)
   const input = web.internals.input
-  input.onKeyDefault = (target, key, modifiers) => web.internals.editing.editKey(target as never, key, !!(modifiers.ctrl || modifiers.meta), !!modifiers.shift)
+  input.onKeyDefault = (target, key, _code, modifiers) => void web.internals.editing.editKey(target as never, key, !!(modifiers.ctrl || modifiers.meta), !!modifiers.shift)
   const shift = { modifiers: { shift: true } }
   input.key('keydown', 'a', 'KeyA')
   input.key('keyup', 'a', 'KeyA')
@@ -654,7 +654,7 @@ test('a cancelled Enter keypress keeps the line break out, as in Chrome', async 
   using web = await page('<!doctype html><html><body><textarea id="t"></textarea></body></html>')
   web.run(`const t = document.getElementById('t'); t.addEventListener('keypress', (e) => e.preventDefault()); t.focus()`)
   const input = web.internals.input
-  input.onKeyDefault = (target, key, modifiers) => web.internals.editing.editKey(target as never, key, !!(modifiers.ctrl || modifiers.meta), !!modifiers.shift)
+  input.onKeyDefault = (target, key, _code, modifiers) => void web.internals.editing.editKey(target as never, key, !!(modifiers.ctrl || modifiers.meta), !!modifiers.shift)
   input.key('keydown', 'Enter', 'Enter')
   assert.equal(web.run('t.value'), '')
   web.run(`t.replaceWith(t.cloneNode()); document.getElementById('t').focus()`)

@@ -57,7 +57,7 @@ describe('the port a page gets at launch', () => {
     port.open((message) => void posted.push(message))
     assert.equal(port.take({ portline: '{"n":1}' }), true)
     port.take({ portline: '{"n":2}' })
-    assert.equal(port.take({ menukey: 'a' }), false)
+    assert.equal(port.take({ rpc: 'call', id: 1 }), false)
     give(made.value)
     await later()
     port.take({ portline: '{"n":3}' })

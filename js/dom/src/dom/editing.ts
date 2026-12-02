@@ -164,25 +164,31 @@ export function canRedo(target: Element): boolean {
   return !!field && history.canRedo(field)
 }
 
-export function editKey(target: Element, key: string, ctrl: boolean, shift = false): void {
+export function editKey(target: Element, key: string, ctrl: boolean, shift = false): boolean {
   const field = textField(target)
-  if (!field && !editable(target)) return
-  if (key.length === 1 && !ctrl) return void insertText(target, key)
-  if (key === 'Backspace' || key === 'Delete') return void deleteText(target, key === 'Delete')
-  if (key === 'a' && ctrl) return void selectAll(target)
-  if (!field) return
+  if (!field && !editable(target)) return false
   const lower = key.toLowerCase()
-  if (ctrl && lower === 'z') return void (shift ? redo(target) : undo(target))
-  if (ctrl && lower === 'y' && !shift) return void redo(target)
+  if (key.length === 1 && !ctrl) insertText(target, key)
+  else if (key === 'Backspace' || key === 'Delete') deleteText(target, key === 'Delete')
+  else if (key === 'a' && ctrl) selectAll(target)
+  else if (!field) return false
+  else if (ctrl && lower === 'z') void (shift ? redo(target) : undo(target))
+  else if (ctrl && lower === 'y' && !shift) redo(target)
+  else if (key === 'Enter' && field[LOCAL] === 'textarea') insertText(target, '\n', 'insertLineBreak')
+  else if (key === 'Enter') submitImplicitly(field)
+  else return moveCaret(field, key)
+  return true
+}
+
+function moveCaret(field: TextField, key: string): boolean {
   const { start, end } = fieldSelection(field)
   const length = field.value.length
-  const caret = (at: number) => setFieldSelection(field, at, at)
-  if (key === 'ArrowLeft') return caret(start !== end ? start : Math.max(0, start - 1))
-  if (key === 'ArrowRight') return caret(start !== end ? end : Math.min(length, end + 1))
-  if (key === 'Home') return caret(0)
-  if (key === 'End') return caret(length)
-  if (key === 'Enter') {
-    if (field[LOCAL] === 'textarea') return void insertText(target, '\n', 'insertLineBreak')
-    submitImplicitly(field)
-  }
+  const at = key === 'ArrowLeft' ? (start !== end ? start : Math.max(0, start - 1))
+    : key === 'ArrowRight' ? (start !== end ? end : Math.min(length, end + 1))
+    : key === 'Home' ? 0
+    : key === 'End' ? length
+    : null
+  if (at === null) return false
+  setFieldSelection(field, at, at)
+  return true
 }

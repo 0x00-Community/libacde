@@ -23,7 +23,7 @@ for (let i = 0; i < 10; i++) KEYS[59 + i] = [`F${i + 1}`, `F${i + 1}`]
 const ALIASES: Record<string, number> = {
   ctrl: 29, control: 29, shift: 42, alt: 56, option: 56, super: 125, meta: 125, win: 125, cmd: 125, command: 125, enter: 28, return: 28, esc: 1, escape: 1, tab: 15, space: 57,
   backspace: 14, delete: 111, del: 111, up: 103, down: 108, left: 105, right: 106, home: 102, end: 107, pageup: 104, pagedown: 109,
-  insert: 110, menu: 127, ' ': 57, '-': 12, '=': 13, '[': 26, ']': 27, ';': 39, "'": 40, '`': 41, '\\': 43, ',': 51, '.': 52, '/': 53,
+  insert: 110, menu: 127, grave: 41, apostrophe: 40, page_up: 104, page_down: 109, prior: 104, next: 109, ' ': 57, '-': 12, '=': 13, '[': 26, ']': 27, ';': 39, "'": 40, '`': 41, '\\': 43, ',': 51, '.': 52, '/': 53,
 }
 
 const SHIFTED: Record<string, string> = {
@@ -61,6 +61,12 @@ export function chordMatches(chord: string, keycode: number, modifiers: Modifier
   }
   if (main !== keycode) return false
   return (Object.keys(held) as (keyof Modifiers)[]).every((name) => held[name] === !!modifiers?.[name])
+}
+
+const CODES = new Map(Object.entries(KEYS).map(([code, [name]]) => [name, Number(code)]))
+
+export function keycodeOf(code: string): number | null {
+  return CODES.get(code) ?? null
 }
 
 export function keyCode(name: string): number | null {

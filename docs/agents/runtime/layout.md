@@ -189,8 +189,8 @@
   `throttled-password` throttled (429, `retryAfter` 3), 别的 auth. 有管家时 `lock` 命令报错, `lock.*` 照常交给管家.
   `window.ready`、`page.shown` 直接应答, `desktops.list` 回 `{desktops: [], current: ''}`, 其余 (含 `session.*`、
   `desktops.choose`、`lock.*`) 回 `unsupported` (501).
-  `window.setTitle` 记下标题 (语义树、`webs`、DevTools 目标用它); `window.setMenus` 交给宿主窗口 (`Shell.setMenus`, 菜单画在框上), 带 `shortcut`
-  的菜单项注册成 `menu` 范围的快捷键, 宿主推来的 `menuselect` 和按下的菜单快捷键转成页面的 `window.menu` (`app/menus.ts`); `page.open` / `page.save`
+  `window.setTitle` 记下标题 (语义树、`webs`、DevTools 目标用它); `window.setMenus` 交给宿主窗口 (`Shell.setMenus`, 菜单画在框上), 宿主推来的 `menuselect`
+  转成页面的 `window.menu`; 菜单项的快捷键不在这里登记, 见下文「菜单快捷键」; `page.open` / `page.save`
   (页面的打开、保存文件选择器) 用 `sys.pickFiles` / `sys.pickSave` (见 `docs/agents/web/fs.md`「打开和保存文件」), `page.notify` 用 `Shell.notify` (`app/page.ts`); `page.download` 仍回 501.
 - **密钥输入框**: `type=password` 的 `<input>`, 以及 `autocomplete` 里有 `current-password` / `new-password` /
   `one-time-code` 的 `<input>` / `<textarea>`, 算密钥输入框 (`TextEntry.secret`, `js/page/src/text.ts`): text-input-v3 照报, content purpose 是 `password` (`one-time-code` 是 `pin`),
@@ -379,9 +379,17 @@ acdev `dialog` 工具预先给的回答 (`dialogAnswer`), 没有就问 `env.dial
 列出带事件的服务, 由 `RemoteBridge.THEMES` 生成: `icons`、`sounds`).
 **声音主题变了**: 同法, 管家推 `{type: 'soundschanged', theme}` → `sounds:changed`; `acde:sounds` (类型在 `acde-api/src/types/sounds/`, 以模块扩充给 `AcdePage` 加 `sounds`, 为 page.d.ts 的行数门禁) 有 `theme()`、`lookup(names)` (返回声音文件的绝对路径, 页面经 `/acde-sounds/<路径>` 播放) 和 `on('changed')`.
 
-**会话里的菜单快捷键**: 宿主上菜单快捷键经 `shell.shortcut(combo, 'menu', window)` 在合成器登记; 会话里应用进程没有桌面协议, 登记不上.
-所以有管家时, 应用的 `window.setMenus` 照旧交给管家, 启动器另外记下菜单的快捷键表 (`AppMenus.remember`), 以 `{type: 'menukeys', keys}` 发给页面线程;
-页面的 Host 在 keydown 时先按 `chordMatches` 比对 (`mod` 在 macOS 是 Meta, 别处是 Ctrl), 命中就不再派发给页面, 改发 `{menukey}` 给启动器, 启动器调页面的 `window.menu(menu, item)`.
+**菜单快捷键** (宿主窗口和会话、有没有桌面都一样): 窗口菜单项的 `shortcut` 由页面线程自己处理, 启动器和合成器都不登记.
+一次按键的先后, 同 Electron (页面先拿到, 没处理的才给菜单) 和浏览器:
+1. 运行时和合成器的键: 会话级、桌面级、app 级快捷键 (`self.shortcut()`), 开发者工具键, PrintScreen; 命中的不给页面.
+2. 页面: `keydown` (和 `keypress`) 照常派发; 页面 `preventDefault` 了就到此为止.
+3. 落在目标上的默认动作 (`Host#keyDefault`, `js/page/src/host.ts`): 文本框和可编辑元素里打字、删除、全选、撤销重做、光标移动 (`editKey` 回报做没做),
+   文本框里或页面有选区时的复制 / 剪切, 文本框里的粘贴; 做了就到此为止. macOS 以外 Alt 加字母不打字 (同 Chromium), 这一步跳过它.
+4. 菜单: `WindowSelf.menuKey` 按 `chordMatches` 找第一个带 `shortcut`、有 `onSelect`、没禁用、`registerShortcut` 不是 false 的项 (`mod` 在 macOS 是 Meta, 别处是 Ctrl;
+   平台取 `sys().platform`, `Host.onMac`), 调 `onSelect({shortcut: true})`; 桌面的 `invokeMenu` 和窗框菜单的 `menuselect` 调 `onSelect({shortcut: false})`.
+5. 没有菜单项要的: 剩下的默认动作 (没有选区、不在文本框里时的复制、剪切、粘贴照样发剪贴板事件; macOS 以外 Alt 加字母在文本框里照旧打字).
+标准编辑键 (复制、粘贴、撤销、全选) 因此在文本框里总是编辑本身, 和 Windows / Linux 上的 Chromium 一样; macOS 上的 Electron 由菜单的 role 项做同一件事, 结果相同.
+iframe 里的键不经这条路 (焦点在 iframe 里时菜单快捷键不起作用, 缺口).
 
 **重载时交还快捷键**: 页面经 `windows.shortcut` 登记的会话级和桌面级快捷键都登记在启动器这个进程的 Shell 上, 页面重载 (`window.reload`、开发重载) 时进程和连接都不变,
 旧的登记会留着, 新页面再登记同一组合就被 acompositor 以 "another holds it" 拒掉. 启动器记下本页登记过的快捷键, 重起页面前逐个 `unshortcut` 交还.
