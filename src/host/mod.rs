@@ -9,6 +9,8 @@ mod bundle;
 mod capabilities;
 mod capture;
 mod child;
+#[cfg_attr(not(feature = "engine-v8"), allow(dead_code))]
+mod code_cache;
 pub(crate) mod codecs;
 mod compression;
 #[cfg(feature = "engine-v8")]
@@ -105,6 +107,7 @@ pub fn exit(code: i32) -> ! {
     child::stop_all();
     crate::terminal::close_all();
     crate::storage::flush_all();
+    code_cache::flush();
     crate::log::flush();
     leave(code)
 }

@@ -1,8 +1,12 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use super::Loader;
+use crate::host::bind;
+use crate::host::code_cache::{self, Key, Kind, Payload, Store};
 use crate::host::realm::{self, realm_local};
 
 #[derive(Default)]
@@ -12,7 +16,20 @@ struct Map {
     by_hash: HashMap<i32, Vec<(v8::Global<v8::Module>, String)>>,
     builtins: HashMap<String, v8::Global<v8::Object>>,
     refused: HashMap<String, String>,
-    inline_source: Option<v8::Global<v8::Function>>,
+    module_bytes: Option<v8::Global<v8::Function>>,
+    owed: Vec<Owed>,
+}
+
+enum Unbound {
+    Module(v8::Global<v8::UnboundModuleScript>),
+    Classic(v8::Global<v8::UnboundScript>),
+}
+
+struct Owed {
+    store: Arc<Store>,
+    key: Key,
+    url: String,
+    unbound: Unbound,
 }
 
 realm_local! {
@@ -35,7 +52,9 @@ const UNALIASED: [&str; 9] = ["http", "https", "ws", "wss", "file", "data", "blo
 /// URL of the page's origin `origin`. An alias for the same `from` replaces the earlier one.
 pub fn add_url_alias(from: &str, to: &str, origin: &str) -> Result<(), String> {
     let scheme = from.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
-    let Some(scheme) = scheme.filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) && s.starts_with(|c: char| c.is_ascii_alphabetic())) else {
+    let Some(scheme) = scheme
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) && s.starts_with(|c: char| c.is_ascii_alphabetic()))
+    else {
         return Err(format!("alias: {from} does not start with <scheme>://"));
     };
     if UNALIASED.contains(&scheme.as_str()) {
@@ -133,6 +152,8 @@ fn loader() -> Result<Rc<dyn Loader>, String> {
 
 pub const SCHEME: &str = "acde:";
 
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+
 pub fn define(scope: &mut v8::PinScope, url: &str, exports: v8::Local<v8::Object>) {
     let exports = v8::Global::new(scope, exports);
     MAP.with(|m| {
@@ -214,17 +235,129 @@ fn cached<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'
     MAP.with(|m| m.borrow().by_url.get(url).map(|g| v8::Local::new(scope, g)))
 }
 
-fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Option<v8::Local<'s, v8::Module>> {
+fn engine() -> &'static str {
+    static TAG: OnceLock<String> = OnceLock::new();
+    TAG.get_or_init(|| format!("v8 {} {:08x}", v8::V8::get_version(), v8::script_compiler::cached_data_version_tag()))
+}
+
+struct Lookup {
+    store: Arc<Store>,
+    key: Key,
+    payload: Option<Payload>,
+    ms: f64,
+}
+
+fn lookup(kind: Kind, url: &str, text: &[u8]) -> Option<Lookup> {
+    if text.len() < code_cache::MIN_SOURCE || url.starts_with("blob:") || url.starts_with("data:") {
+        return None;
+    }
+    let store = code_cache::current()?;
+    let started = Instant::now();
+    let key = Key::new(kind, url, engine(), text);
+    let payload = store.read(&key);
+    Some(Lookup { store, key, payload, ms: crate::log::since_ms(started) })
+}
+
+const CONSUME: v8::script_compiler::CompileOptions = v8::script_compiler::CompileOptions::ConsumeCodeCache;
+const NO_OPTIONS: v8::script_compiler::CompileOptions = v8::script_compiler::CompileOptions::NoCompileOptions;
+
+fn source_of(
+    text: v8::Local<v8::String>,
+    origin: &v8::ScriptOrigin,
+    lookup: Option<&Lookup>,
+) -> (v8::script_compiler::Source, v8::script_compiler::CompileOptions) {
+    match lookup.and_then(|lookup| lookup.payload.as_ref()) {
+        Some(payload) => {
+            let data = v8::script_compiler::CachedData::new(payload.bytes());
+            (v8::script_compiler::Source::new_with_cached_data(text, Some(origin), data), CONSUME)
+        }
+        None => (v8::script_compiler::Source::new(text, Some(origin)), NO_OPTIONS),
+    }
+}
+
+fn settled(
+    scope: &mut v8::PinScope,
+    lookup: Option<Lookup>,
+    source: &v8::script_compiler::Source,
+    url: &str,
+    unbound: impl FnOnce(&mut v8::PinScope) -> Unbound,
+) -> &'static str {
+    let Some(Lookup { store, key, payload, .. }) = lookup else { return "off" };
+    let rejected = source.get_cached_data().is_none_or(|data| data.rejected());
+    let state = match (payload.is_some(), rejected) {
+        (true, false) => return "hit",
+        (true, true) => {
+            store.reject(&key);
+            "rejected"
+        }
+        (false, _) => "miss",
+    };
+    let owed = Owed { store, key, url: url.to_owned(), unbound: unbound(scope) };
+    let first = MAP.with(|m| {
+        let mut m = m.borrow_mut();
+        m.owed.push(owed);
+        m.owed.len() == 1
+    });
+    if first {
+        crate::host::rt::current().delay(Duration::ZERO, |scope| produce_owed(scope));
+    }
+    state
+}
+
+pub fn produce_owed(scope: &mut v8::PinScope) {
+    let owed = MAP.with(|m| std::mem::take(&mut m.borrow_mut().owed));
+    for Owed { store, key, url, unbound } in owed {
+        let started = Instant::now();
+        let data = match unbound {
+            Unbound::Module(unbound) => v8::Local::new(scope, unbound).create_code_cache(),
+            Unbound::Classic(unbound) => v8::Local::new(scope, unbound).create_code_cache(),
+        };
+        let Some(data) = data else { continue };
+        let bytes = data.to_vec();
+        log::debug!(target: "perf::script", "{} cached {url} bytes={} ms={:.3}", crate::host::rt::web_name(), bytes.len(), crate::log::since_ms(started));
+        store.write(&key, bytes);
+    }
+}
+
+fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &[u8], cacheable: bool) -> Option<v8::Local<'s, v8::Module>> {
     if let Some(module) = cached(scope, url) {
         return Some(module);
     }
+    let started = Instant::now();
     let name = v8::String::new(scope, url)?;
-    let text = v8::String::new(scope, &crate::host::inspector::module_source(url, source))?;
+    let text = crate::host::inspector::module_text(url, source);
+    let lookup = if cacheable { lookup(Kind::Module, url, &text) } else { None };
+    let text = v8::String::new_from_utf8(scope, &text, v8::NewStringType::Normal)?;
     let origin = v8::ScriptOrigin::new(scope, name.into(), 0, 0, false, -1, None, false, false, true, None);
-    let mut source = v8::script_compiler::Source::new(text, Some(&origin));
-    let module = v8::script_compiler::compile_module(scope, &mut source)?;
+    let (mut source, options) = source_of(text, &origin, lookup.as_ref());
+    let module = v8::script_compiler::compile_module2(scope, &mut source, options, v8::script_compiler::NoCacheReason::NoReason)?;
+    let cache_ms = lookup.as_ref().map_or(0.0, |lookup| lookup.ms);
+    let cache = settled(scope, lookup, &source, url, |scope| Unbound::Module(v8::Global::new(scope, module.get_unbound_module_script(scope))));
+    let ms = crate::log::since_ms(started);
+    log::debug!(target: "perf::script", "{} module {url} bytes={} cache={cache} cache_ms={cache_ms:.3} ms={ms:.3}", crate::host::rt::web_name(), text.length());
     remember(scope, url, module);
     Some(module)
+}
+
+fn compile_given<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, given: v8::Local<'s, v8::Value>, cacheable: bool) -> Option<v8::Local<'s, v8::Module>> {
+    match bind::with_bytes(given, |bytes| compile(scope, url, bytes.strip_prefix(BOM).unwrap_or(bytes), cacheable)) {
+        Some(module) => module,
+        None => thrown(scope, Err(format!("libacde: module {url}: the module source is not UTF-8 bytes"))),
+    }
+}
+
+pub fn compile_classic<'s>(scope: &mut v8::PinScope<'s, '_>, source: &[u8], url: &str) -> Option<v8::Local<'s, v8::Script>> {
+    let started = Instant::now();
+    let source = source.strip_prefix(BOM).unwrap_or(source);
+    let lookup = lookup(Kind::Classic, url, source);
+    let name = bind::string(scope, url);
+    let text = v8::String::new_from_utf8(scope, source, v8::NewStringType::Normal)?;
+    let origin = v8::ScriptOrigin::new(scope, name.into(), 0, 0, false, -1, None, false, false, false, None);
+    let (mut compiled, options) = source_of(text, &origin, lookup.as_ref());
+    let script = v8::script_compiler::compile(scope, &mut compiled, options, v8::script_compiler::NoCacheReason::NoReason)?;
+    let cache = settled(scope, lookup, &compiled, url, |scope| Unbound::Classic(v8::Global::new(scope, script.get_unbound_script(scope))));
+    log::debug!(target: "perf::script", "{} script {url} bytes={} cache={cache} ms={:.3}", crate::host::rt::web_name(), text.length(), crate::log::since_ms(started));
+    Some(script)
 }
 
 fn compile_graph<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Module>> {
@@ -234,19 +367,21 @@ fn compile_graph<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::
     if let Some(exports) = builtin(scope, url) {
         return synthetic(scope, url, exports);
     }
-    let source = match url.starts_with("blob:") || url.starts_with("data:") {
-        true => inline_source(scope, url)?,
+    let module = match url.starts_with("blob:") || url.starts_with("data:") {
+        true => {
+            let given = inline_source(scope, url)?;
+            compile_given(scope, url, given, false)?
+        }
         false => match loader().and_then(|loader| loader.load(url)) {
-            Ok(source) => source,
+            Ok(source) => compile(scope, url, source.as_bytes(), true)?,
             // no local file: a page's own origin may have it from its app's backend, which the page's JS asks
             Err(error) if url.starts_with("http:") || url.starts_with("https:") => match served_source(scope, url)? {
-                Some(source) => source,
+                Some(given) => compile_given(scope, url, given, true)?,
                 None => return thrown(scope, Err(error)),
             },
             Err(error) => return thrown(scope, Err(error)),
         },
     };
-    let module = compile(scope, url, &source)?;
     imports(scope, module, url)?;
     Some(module)
 }
@@ -279,12 +414,12 @@ fn resolve_callback<'s>(
     })
 }
 
-pub fn set_inline_source(function: Option<v8::Global<v8::Function>>) {
-    MAP.with(|m| m.borrow_mut().inline_source = function);
+pub fn set_module_bytes(function: Option<v8::Global<v8::Function>>) {
+    MAP.with(|m| m.borrow_mut().module_bytes = function);
 }
 
-fn inline_source(scope: &mut v8::PinScope, url: &str) -> Option<String> {
-    let Some(function) = MAP.with(|m| m.borrow().inline_source.clone()) else {
+fn inline_source<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Value>> {
+    let Some(function) = MAP.with(|m| m.borrow().module_bytes.clone()) else {
         return thrown(scope, Err(format!("libacde: module {url}: this page reads no blob: or data: modules")));
     };
     let function = v8::Local::new(scope, function);
@@ -294,18 +429,18 @@ fn inline_source(scope: &mut v8::PinScope, url: &str) -> Option<String> {
     if source.is_null_or_undefined() {
         return thrown(scope, Err(format!("libacde: module {url}: no such blob: or data: URL")));
     }
-    Some(source.to_rust_string_lossy(scope))
+    Some(source)
 }
 
-/// The source the realm's module source function gives for `url`: `Some(None)` when it has none (or there is no such
+/// The UTF-8 bytes the realm's module bytes function gives for `url`: `Some(None)` when it has none (or there is no such
 /// function), `None` when it threw (the exception stays pending).
-fn served_source(scope: &mut v8::PinScope, url: &str) -> Option<Option<String>> {
-    let Some(function) = MAP.with(|m| m.borrow().inline_source.clone()) else { return Some(None) };
+fn served_source<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<Option<v8::Local<'s, v8::Value>>> {
+    let Some(function) = MAP.with(|m| m.borrow().module_bytes.clone()) else { return Some(None) };
     let function = v8::Local::new(scope, function);
     let receiver = v8::undefined(scope).into();
     let arg = v8::String::new(scope, url)?.into();
     let source = function.call(scope, receiver, &[arg])?;
-    Some((!source.is_null_or_undefined()).then(|| source.to_rust_string_lossy(scope)))
+    Some((!source.is_null_or_undefined()).then_some(source))
 }
 
 fn thrown<T>(scope: &mut v8::PinScope, result: Result<T, String>) -> Option<T> {
@@ -371,12 +506,12 @@ fn namespace_after<'s>(
 
 pub fn import<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Promise>> {
     let url = url_alias(url).unwrap_or_else(|| url.to_owned());
-    evaluate(scope, |tc| compile_graph(tc, &url))
+    evaluate(scope, &url, |tc| compile_graph(tc, &url))
 }
 
 pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Option<v8::Local<'s, v8::Promise>> {
-    evaluate(scope, |tc| {
-        let module = compile(tc, url, source)?;
+    evaluate(scope, url, |tc| {
+        let module = compile(tc, url, source.as_bytes(), false)?;
         imports(tc, module, url)?;
         Some(module)
     })
@@ -384,12 +519,15 @@ pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Opt
 
 fn evaluate<'s>(
     scope: &mut v8::PinScope<'s, '_>,
+    url: &str,
     compiled: impl for<'t> FnOnce(&mut v8::PinScope<'t, '_>) -> Option<v8::Local<'t, v8::Module>>,
 ) -> Option<v8::Local<'s, v8::Promise>> {
     let outcome = {
         v8::tc_scope!(let tc, scope);
         let done = compiled(tc).and_then(|module| {
+            let started = Instant::now();
             let evaluation = link(tc, module)?;
+            log::debug!(target: "perf::script", "{} evaluated {url} ms={:.3}", crate::host::rt::web_name(), crate::log::since_ms(started));
             Some((v8::Global::new(tc, module), v8::Global::new(tc, evaluation)))
         });
         match done {
@@ -456,7 +594,10 @@ mod tests {
         let origin = "http://acde.local";
         let page = "http://acde.local/__acde_electron/protocol/vscode-file/~";
         super::add_url_alias("vscode-file://", page, origin).unwrap();
-        assert_eq!(super::url_alias("vscode-file://vscode-app/out/a.js").as_deref(), Some("http://acde.local/__acde_electron/protocol/vscode-file/~vscode-app/out/a.js"));
+        assert_eq!(
+            super::url_alias("vscode-file://vscode-app/out/a.js").as_deref(),
+            Some("http://acde.local/__acde_electron/protocol/vscode-file/~vscode-app/out/a.js")
+        );
         assert_eq!(super::url_alias("VSCODE-FILE://vscode-app/x").as_deref(), Some("http://acde.local/__acde_electron/protocol/vscode-file/~vscode-app/x"));
         super::add_url_alias("vscode-file://vscode-app/special/", "http://acde.local/special/", origin).unwrap();
         assert_eq!(super::url_alias("vscode-file://vscode-app/special/b.js").as_deref(), Some("http://acde.local/special/b.js"), "the longest prefix wins");
@@ -465,5 +606,237 @@ mod tests {
             assert!(super::add_url_alias(from, page, origin).is_err(), "{from}");
         }
         assert!(super::add_url_alias("app://", "https://example.com/", origin).is_err(), "only to the page's own origin");
+    }
+}
+
+#[cfg(test)]
+mod code_cache_tests {
+    use std::path::PathBuf;
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use super::*;
+
+    pub(super) const URL: &str = "http://acde.local/app.js";
+    const SCRIPT_URL: &str = "http://acde.local/classic.js";
+
+    pub(super) struct Scratch(PathBuf);
+
+    impl Scratch {
+        pub(super) fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("acde-code-cache-v8-{name}-{}", std::process::id()));
+            _ = std::fs::remove_dir_all(&dir);
+            Self(dir)
+        }
+
+        pub(super) fn store(&self) -> Arc<Store> {
+            Store::open(self.0.clone(), code_cache::BOUND).expect("a private cache folder")
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    pub(super) struct Memory(pub(super) String);
+
+    impl Loader for Memory {
+        fn resolve(&self, specifier: &str, referrer: &str) -> Result<String, String> {
+            url::Url::parse(referrer).and_then(|base| base.join(specifier)).map(String::from).map_err(|e| e.to_string())
+        }
+
+        fn load(&self, url: &str) -> Result<String, String> {
+            if url == URL { Ok(self.0.clone()) } else { Err(format!("no {url}")) }
+        }
+    }
+
+    pub(super) fn source(answer: u32) -> String {
+        let padding: String = (0..80).map(|i| format!("export function f{i}(n) {{ return n * {i} }}\n")).collect();
+        format!("{padding}export const answer = (() => {{ let s = 0; for (const n of [1, 2, {answer}]) s += f1(n); return s }})();\n")
+    }
+
+    pub(super) fn engine_runs<T: Send + 'static>(work: impl FnOnce(&mut crate::host::rt::Runtime) -> T + Send + 'static) -> T {
+        std::thread::spawn(move || {
+            let mut runtime = crate::host::rt::Runtime::new(None, "code-cache", Arc::new(crate::host::platform::Headless));
+            let out = work(&mut runtime);
+            runtime.run_until(|| MAP.with(|m| m.borrow().owed.is_empty()));
+            code_cache::flush();
+            out
+        })
+        .join()
+        .expect("the engine thread")
+    }
+
+    fn imported(store: &Arc<Store>, text: String) -> f64 {
+        let store = store.clone();
+        engine_runs(move |runtime| {
+            code_cache::use_store(Some(store));
+            set_loader(Rc::new(Memory(text)));
+            runtime.task(|scope| {
+                let promise = import(scope, URL).expect("a promise");
+                scope.perform_microtask_checkpoint();
+                assert_eq!(promise.state(), v8::PromiseState::Fulfilled, "the module ran");
+                let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).expect("its namespace");
+                let key = bind::string(scope, "answer");
+                namespace.get(scope, key.into()).and_then(|v| v.number_value(scope)).expect("answer")
+            })
+        })
+    }
+
+    fn counts(store: &Store) -> [u64; 4] {
+        let stats = store.stats();
+        [&stats.hits, &stats.misses, &stats.rejected, &stats.written].map(|n| n.load(Ordering::Relaxed))
+    }
+
+    fn file(scratch: &Scratch, kind: Kind, url: &str, text: &str) -> PathBuf {
+        scratch.0.join(Key::new(kind, url, engine(), text.as_bytes()).file_name())
+    }
+
+    #[test]
+    fn the_second_load_of_a_module_compiles_from_the_cache() {
+        let scratch = Scratch::new("hit");
+        let store = scratch.store();
+        assert_eq!(imported(&store, source(3)), 6.0);
+        assert_eq!(counts(&store), [0, 1, 0, 1], "a miss, then its code is written");
+        assert!(file(&scratch, Kind::Module, URL, &source(3)).exists());
+        assert_eq!(imported(&store, source(3)), 6.0);
+        assert_eq!(counts(&store), [1, 1, 0, 1], "a hit, nothing written again");
+    }
+
+    #[test]
+    fn an_edited_source_misses_and_replaces_the_entry() {
+        let scratch = Scratch::new("edited");
+        let store = scratch.store();
+        assert_eq!(imported(&store, source(3)), 6.0);
+        assert_eq!(source(3).len(), source(4).len(), "V8 itself would take the old code for a source of the same length");
+        assert_eq!(imported(&store, source(4)), 7.0, "the edited source runs, not the cached old one");
+        assert_eq!(counts(&store), [0, 2, 0, 2]);
+        assert_eq!(imported(&store, source(4)), 7.0);
+        assert_eq!(counts(&store), [1, 2, 0, 2]);
+    }
+
+    #[test]
+    fn a_damaged_entry_is_dropped_and_the_page_still_runs() {
+        let scratch = Scratch::new("damaged");
+        let store = scratch.store();
+        imported(&store, source(3));
+        let path = file(&scratch, Kind::Module, URL, &source(3));
+        let mut bytes = std::fs::read(&path).unwrap();
+        let middle = bytes.len() - 64;
+        bytes[middle] ^= 0xff;
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(imported(&store, source(3)), 6.0);
+        assert_eq!(counts(&store), [0, 1, 1, 2], "rejected by its checksum, compiled from source and written anew");
+        std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        assert_eq!(imported(&store, source(3)), 6.0, "a partial file");
+        assert_eq!(counts(&store), [0, 1, 2, 3]);
+        assert_eq!(imported(&store, source(3)), 6.0);
+        assert_eq!(counts(&store), [1, 1, 2, 3]);
+    }
+
+    #[test]
+    fn code_the_engine_rejects_is_dropped_and_made_anew() {
+        let scratch = Scratch::new("rejected");
+        let store = scratch.store();
+        imported(&store, source(3));
+        let other = format!("{}\nexport const more = 1;\n", source(3));
+        let cached = store.read(&Key::new(Kind::Module, URL, engine(), source(3).as_bytes())).expect("the first entry");
+        store.write(&Key::new(Kind::Module, URL, engine(), other.as_bytes()), cached.bytes().to_vec());
+        code_cache::flush();
+        let before = counts(&store);
+        assert_eq!(imported(&store, other.clone()), 6.0);
+        let after = counts(&store);
+        assert_eq!(
+            [after[0] - before[0], after[2] - before[2], after[3] - before[3]],
+            [1, 1, 1],
+            "read past our checks, refused by V8 (another source's code): dropped and made anew"
+        );
+        assert_eq!(imported(&store, other), 6.0);
+        assert_eq!(counts(&store)[0] - after[0], 1, "then a hit");
+    }
+
+    fn ran_classic(store: &Arc<Store>, text: &'static str) -> f64 {
+        let store = store.clone();
+        engine_runs(move |runtime| {
+            code_cache::use_store(Some(store));
+            runtime.task(|scope| {
+                let script = compile_classic(scope, text.as_bytes(), SCRIPT_URL).expect("compiled");
+                script.run(scope).and_then(|v| v.number_value(scope)).expect("a number")
+            })
+        })
+    }
+
+    #[test]
+    fn a_classic_script_from_a_url_is_cached_too_and_inline_or_small_code_is_not() {
+        static CLASSIC: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| {
+            let padding: String = (0..80).map(|i| format!("function g{i}(n) {{ return n + {i} }}\n")).collect();
+            Box::leak(format!("\u{feff}{padding}g1(41)\n").into_boxed_str())
+        });
+        let scratch = Scratch::new("classic");
+        let store = scratch.store();
+        assert_eq!(ran_classic(&store, &CLASSIC), 42.0);
+        assert_eq!(ran_classic(&store, &CLASSIC), 42.0);
+        assert_eq!(counts(&store), [1, 1, 0, 1]);
+        assert!(file(&scratch, Kind::Classic, SCRIPT_URL, CLASSIC.trim_start_matches('\u{feff}')).exists(), "keyed by the text without its BOM");
+        assert_eq!(ran_classic(&store, "40 + 2"), 42.0);
+        let store_inline = store.clone();
+        let inline = engine_runs(move |runtime| {
+            code_cache::use_store(Some(store_inline));
+            runtime.task(|scope| {
+                let promise = run(scope, "http://acde.local/#inline-0", &source(3)).expect("a promise");
+                scope.perform_microtask_checkpoint();
+                promise.state() == v8::PromiseState::Fulfilled
+            })
+        });
+        assert!(inline);
+        assert_eq!(counts(&store), [1, 1, 0, 1], "a small script and an inline module leave the cache alone");
+    }
+}
+
+#[cfg(test)]
+mod live_edit_tests {
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use super::code_cache_tests::{Memory, Scratch, URL, engine_runs, source};
+    use super::*;
+
+    fn edited_f1(store: &Arc<Store>, text: String, edit: bool) -> f64 {
+        let store = store.clone();
+        engine_runs(move |runtime| {
+            code_cache::use_store(Some(store));
+            set_loader(Rc::new(Memory(text.clone())));
+            let value = runtime.task(|scope| {
+                crate::host::inspector::attach(scope, "live-edit");
+                let promise = import(scope, URL).expect("a promise");
+                scope.perform_microtask_checkpoint();
+                let namespace = v8::Local::<v8::Object>::try_from(promise.result(scope)).expect("its namespace");
+                if edit {
+                    produce_owed(scope);
+                    let changed = text.replace("f1(n) { return n * 1 }", "f1(n) { return n * 100 }");
+                    crate::host::inspector::live_edit(URL, &changed).expect("the edit applies");
+                }
+                let key = bind::string(scope, "f1");
+                let f1 = v8::Local::<v8::Function>::try_from(namespace.get(scope, key.into()).unwrap()).unwrap();
+                let two = v8::Number::new(scope, 2.0).into();
+                let receiver = v8::undefined(scope).into();
+                f1.call(scope, receiver, &[two]).and_then(|v| v.number_value(scope)).unwrap()
+            });
+            crate::host::inspector::stop();
+            value
+        })
+    }
+
+    #[test]
+    fn live_edit_finds_a_module_compiled_before_the_debugger_was_on_and_one_from_the_cache() {
+        let scratch = Scratch::new("live-edit");
+        let store = scratch.store();
+        assert_eq!(edited_f1(&store, source(3), true), 200.0, "compiled from source, edited");
+        assert_eq!(edited_f1(&store, source(3), false), 2.0, "the cache holds the code as it was before the edit");
+        assert_eq!(edited_f1(&store, source(3), true), 200.0, "deserialized from the cache, edited");
+        assert_eq!(store.stats().hits.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
 }

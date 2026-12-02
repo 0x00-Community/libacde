@@ -302,8 +302,10 @@ export interface HostNative {
   defineModule(url: string, exports: object): void
   refuseModule(url: string, reason: string): void
   setModuleSource?(source: ((url: string) => string | null) | null): void
+  setModuleBytes?(bytes: ((url: string) => Uint8Array | null) | null): void
   runModule(source: string, url: string): Promise<unknown>
   runScript(source: string, url: string): unknown
+  runScriptBytes?(source: Uint8Array, url: string): unknown
 
   readAsset(url: string): Uint8Array | null
   liveEdit?(url: string, source: string): string | undefined

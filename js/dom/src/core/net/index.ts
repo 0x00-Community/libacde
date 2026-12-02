@@ -94,17 +94,22 @@ const JAVASCRIPT_TYPES = new Set([
   'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript',
 ])
 
-/** The source of a module the runtime has no local file for: a blob: or data: URL, or a module of the page's origin its
+/** The UTF-8 bytes of a module the runtime has no local file for: a blob: or data: URL, or a module of the page's origin its
  * app's backend serves (fetched before this returns, as a synchronous request to the app's own backend). Null when
  * nothing has it, so the runtime reports its own error. */
-export function moduleSource(url: string): string | null {
+export function moduleBytes(url: string): Uint8Array | null {
   const found = url.startsWith('blob:') || url.startsWith('data:') ? inline(url) : servedModule(url)
   if (!found) return null
   const essence = found.type.split(';')[0]!.trim().toLowerCase()
   if (!JAVASCRIPT_TYPES.has(essence)) {
     throw new TypeError(`Failed to load module script: expected a JavaScript module script, but ${url} has the MIME type "${found.type}"`)
   }
-  return host.decode(found.bytes, 'utf-8', false, false)
+  return found.bytes
+}
+
+export function moduleSource(url: string): string | null {
+  const bytes = moduleBytes(url)
+  return bytes && host.decode(bytes, 'utf-8', false, false)
 }
 
 function servedModule(url: string): Loaded | null {
@@ -723,6 +728,7 @@ export function exchangeSync(first: Target, request: ExchangeRequest, kind: Requ
   while (owed.length) owed.shift()!()
   if (failure !== null) throw new Error(failure)
   if (!head || !ended) throw new Error('the response did not end')
+  if (chunks.length === 1) return { head, body: chunks[0]! }
   const body = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
   let at = 0
   for (const chunk of chunks) {
@@ -819,13 +825,17 @@ async function fetchBackend(request: Request, target: Target, signal: SignalLike
   })
 }
 
-export async function scriptSource(url: string): Promise<string> {
+export async function scriptBytes(url: string): Promise<Uint8Array> {
   const routed = route(url, 'GET')
   if (!routed) throw new Error(`<script src=${url}>: ${unreachable(url)}`)
-  if ('asset' in routed) return new TextDecoder().decode(routed.asset.bytes)
+  if ('asset' in routed) return routed.asset.bytes
   const response = await fetchBackend(new Request(url), routed.target, null, 'script')
   if (!response.ok) throw new Error(`<script src=${url}>: HTTP ${response.status}`)
-  return response.text()
+  return new Uint8Array(await response.arrayBuffer())
+}
+
+export async function scriptSource(url: string): Promise<string> {
+  return new TextDecoder().decode(await scriptBytes(url))
 }
 
 function fetchObject(request: Request, blob: Blob, signal: SignalLike | null): Promise<Response> {

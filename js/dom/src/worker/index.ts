@@ -7,7 +7,7 @@ import { globals, host, illegal, KEY, report, setReport, tag } from '../core/hos
 import { unserializable } from '../core/clone'
 import { ImageData } from '../core/imagedata'
 import { cloneFailure, MessagePort, transferList, transferring } from '../core/message'
-import { exchangeSync, fetch, moduleSource, net, Request, Response, route, unreachable } from '../core/net'
+import { exchangeSync, fetch, moduleBytes, moduleSource, net, Request, Response, route, unreachable } from '../core/net'
 import { EventSource } from '../core/net/eventsource'
 import { Headers } from '../core/net/headers'
 import { WebSocket } from '../core/net/websocket'
@@ -280,6 +280,7 @@ export function installWorkerScope(
   globals(global, { VideoFrame, VideoColorSpace })
   if (codecs) globals(global, installWebCodecs(codecs))
   hostNative.setModuleSource?.(moduleSource)
+  hostNative.setModuleBytes?.(moduleBytes)
 
   let reporting = false
   const nested: ErrorEvent[] = []

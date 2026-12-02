@@ -56,6 +56,8 @@ impl Grants {
         crate::host::backend::adopt(self.backend);
         add(scope, natives, "backend", crate::host::backend::BACKEND);
         if let Some(place) = self.storage {
+            let cache = place.dir.as_ref().and_then(|_| crate::host::code_cache::Store::for_partition(&place.key));
+            crate::host::code_cache::use_store(cache);
             let lease = crate::host::storage::adopt(place);
             let storage = add(scope, natives, "storage", crate::host::storage::STORAGE);
             add(scope, storage, "local", crate::host::storage::LOCAL);

@@ -20,13 +20,35 @@
   不该被重定向. Electron 应用的窗口靠这个直接开在主进程给的第一个地址上: 入口是后端渲染的 `/`, hub 等到 `BrowserWindow` 有了地址再重定向过去, 不再先载启动页再跳.
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
-  模块图也是先读本地资源; 页面同源的模块没有本地文件时 (`WebLoader.load` 报不是本地文件), `modules.rs` `served_source` 问这个 realm 的模块源函数
-  (`setModuleSource`, 即 `core/net` 的 `moduleSource`, 原来只答 blob: / data:): 它经后端阻塞地 GET (`exchangeSync`, 页面只能这样问自己应用的后端),
+  模块图也是先读本地资源; 页面同源的模块没有本地文件时 (`WebLoader.load` 报不是本地文件), `modules/v8.rs` `served_source` 问这个 realm 的模块源函数
+  (`setModuleBytes`, 即 `core/net` 的 `moduleBytes`, 原来只答 blob: / data:): 它经后端阻塞地 GET (`exchangeSync`, 页面只能这样问自己应用的后端),
   非 2xx 或不是 JavaScript 的 MIME 类型抛 TypeError, 别的主机答 null (照旧报运行时自己的错). Electron 应用自己的 scheme 下的模块 (VS Code 的 workbench.js 及其依赖) 靠这个.
+  源码一路是字节, 不在 JS 里解码: `requestSync` 把回应的各块在 Rust 里接成一块 (`one_body`), `exchangeSync` 只有一块时原样交回, `moduleBytes` 交回这个
+  `Uint8Array`, `modules/v8.rs` 就地读它 (去掉 UTF-8 BOM), 经 `String::new_from_utf8` (ASCII 只拷一次, 别的用 simdutf 转) 建成 V8 字符串; dev 模式的尾巴
+  (`inspector::module_text`) 也拼在字节上, 行数只给运行时自己的包数. `moduleSource` 是解码成文字的版本, 给只收文字的引擎 (`setModuleSource`).
   **地址别名** (`acde:window` `alias(from, to)`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
   之后以 `from` 开头的地址都从 `ORIGIN + to + 余下部分` 取: 模块 (`modules.rs` `mapped` 解析完再换, `import` 的入口也换; 表在线程里, 页面和它的隔离世界共用) 和
   `core/net` `route` (fetch、XHR、样式表、图片、字体都经它). 同一个 `from` 再设就换掉旧的; 最长前缀优先. 表按线程: 页面开 Worker 时把当时的别名随 `WorkerEnv.aliases` 交给它 (`urlAliases`), Worker 线程里照设一遍; 脚本地址本身是别名地址的也先换掉.
   Electron 预加载按主进程注册了 `protocol.handle` 的 scheme 设 `<scheme>://` → `/__acde_electron/protocol/<scheme>/~`.
+- **代码缓存** (src/host `code_cache.rs` 存取, 和引擎无关; `modules/v8.rs` 的 `lookup` / `settled` / `produce_owed` 是 V8 这边; j8 没有代码缓存, 不调这些, 照旧从源码编译), 同 Chromium 给 V8 的
+  `CachedData`: 页面从地址取来的模块 (本地文件或后端供的) 和 classic `<script src>` (`host.runScriptBytes`, 没有它的引擎照旧 `runScript` 文字),
+  源码至少 1 KiB 的, 第一次编译后把 V8 的代码缓存写到盘上, 下次同样的源码直接反序列化, 不再解析. 内联脚本、内联模块、`blob:` / `data:`、Worker 不缓存.
+  - 放哪: 每个应用一个目录 `<根>/<存储分区>` (分区同网页存储的 `app-<id>`; 只给有存储目录的分区, 内存分区如登录页不落盘), 根是 `$ACDE_CODE_CACHE_DIR`
+    (绝对路径), 否则 `$XDG_CACHE_HOME/acde/code`, 再否则 `~/.cache/acde/code`; `ACDE_CODE_CACHE=off` 整个关掉. 每个目录上限 128 MiB, 每写一条后
+    按修改时间删最旧的 (命中时改修改时间, 所以是 LRU), 比上限还大的不写.
+  - 只给本用户: 缓存的代码看得出应用的源码, 别人能写的话还能塞进代码. 根和应用目录建成 0700 (`private_dir`, 每次写前也查), 已有的放宽了的收紧到 0700, 应用目录里的条目 (32 位十六进制的文件名和它们的临时文件) 删掉 (可能是别人放的; 别的文件不动, 根目录里什么也不删; 清旧条目也只认这种名字),
+    不是本用户的普通目录 (别人的、符号链接) 就不用这个缓存 (`warn`); 文件以 0600 新建 (`create_new`).
+  - 键: 文件名是 (种类 module / classic、引擎标记、URL) 的 SHA-256 前 16 字节, 同一地址的新源码覆盖旧的; 引擎标记是 V8 版本加
+    `CachedDataVersionTag` (V8 版本和全部标志的哈希: dev 模式的 `--inspector-live-edit` 和正式运行各一份, 不互相覆盖).
+    文件头记种类、引擎标记、URL、源码的 SHA-256、载荷长度和 CRC32, 头补齐到 8 字节 (载荷对齐, V8 不再拷).
+  - 校验在 V8 之前: V8 自己只比版本、标志和源码长度 (同长度的改动它照收), 正式版也不校验载荷, 所以源码的哈希、长度和 CRC32 由我们先对上;
+    对不上的 (改过的源码) 算没命中, 写坏、写一半的文件删掉 (`warn`). V8 仍拒绝的 (`rejected`) 删掉重做. 都只是没命中, 页面照常从源码编译.
+  - 命中时载荷不另拷给 V8: `CachedData` 借用读进来的缓冲区, 编译完读过 `rejected` 才放掉.
+  - 写: 没命中的脚本跑完之后, 在下一个任务里 `CreateCodeCache` (这时顶层跑过时编译的函数也在里面, 下次少编译), 交给 `acde-code-cache` 线程写临时文件
+    再改名 (两个窗口同时写同一条也不会读到半个文件); 进程退出时 (`host::exit`) 等它写完. 热重载换源码 (`liveEdit`) 之前先把欠着的缓存做掉, 缓存里只有
+    和键里源码一致的代码.
+  - 看命中: `RUST_LOG=perf=debug,code_cache=debug`, `perf::script` 每次编译一行 `cache=hit|miss|rejected|off`、读缓存和编译的毫秒数, 写的一行 `cached`.
+  - 测试: `cargo test --lib host::code_cache host::modules` (第二次载入命中、改源码、写坏、半个文件、V8 拒绝、classic、内联不缓存、上限).
   内联脚本照浏览器以页面地址为名、位置按 HTML 算: 解析器记下每个 `<script>` 开始标签结束的那一行 (`render/parse.rs` 的 `set_current_line`,
   dom 原生方法 `scriptLine`; 不是解析器建的是 0), `dom/page.ts` 的 `inlineSource` 在源码前补这么多换行、首行再补到列 (内容跨行时用这行末尾的
   那段算, 单行时找 `>内容</`), 末尾加 `//# sourceURL=<页面地址>` (作者自己写了就不加). 两个引擎都不另给行列偏移的接口, 补位是共用的做法.
@@ -610,7 +632,7 @@
   当场拿回已经产出的字节 (空的不入队), 结束时 `finish` 取出剩下的并关掉; 数据损坏、被截断或结束后还有多余字节时 `push` / `finish` 报 `TypeError`,
   流随之出错, 原生一侧同时关掉; 流被取消 (transformer 的 `cancel`) 时 `close`. 表在两个引擎的 `host.compression` 上 (V8 的 `host::object`,
   j8 的 `natives::install_tables`), 页面和 worker 都有.
-- **还没有**: shadow root 里的 `<style>` 不隔离 (会作用到整个文档)、XML 文档里的样式表处理指令 (`<?xml-stylesheet?>`)、从文件读的页面 (`PageSource.html`) 只认 `.html` 入口 (`.xhtml` 文件不按 XML 解析)、页面按响应的字符编码解码 (现在总按 UTF-8)、`speechSynthesis`; `<select>` 的 `appearance: base-select` / `::picker(select)`、`<datalist>`、Storage Buckets、`SharedWorker` 和 Service Worker、`crypto.subtle` 除 `digest` 以外的方法 (`encrypt` / `sign` / `importKey` / `generateKey` / `deriveBits` … 都不在 `SubtleCrypto.prototype` 上, 也没有 `CryptoKey`)、全屏、`:target`、WebGL 版的 `OffscreenCanvas`; 从别的主机 `import` ES 模块 (`modules.rs`; `blob:` 和 `data:` 模块可以: `compile_graph` 经 `host.setModuleSource` 登记的 acde-dom `moduleSource` 同步取文字, 只认 JavaScript MIME 类型, 和 fetch 走同一个 `inline`).
+- **还没有**: shadow root 里的 `<style>` 不隔离 (会作用到整个文档)、XML 文档里的样式表处理指令 (`<?xml-stylesheet?>`)、从文件读的页面 (`PageSource.html`) 只认 `.html` 入口 (`.xhtml` 文件不按 XML 解析)、页面按响应的字符编码解码 (现在总按 UTF-8)、`speechSynthesis`; `<select>` 的 `appearance: base-select` / `::picker(select)`、`<datalist>`、Storage Buckets、`SharedWorker` 和 Service Worker、`crypto.subtle` 除 `digest` 以外的方法 (`encrypt` / `sign` / `importKey` / `generateKey` / `deriveBits` … 都不在 `SubtleCrypto.prototype` 上, 也没有 `CryptoKey`)、全屏、`:target`、WebGL 版的 `OffscreenCanvas`; 从别的主机 `import` ES 模块 (`modules.rs`; `blob:` 和 `data:` 模块可以: `compile_graph` 经 `host.setModuleBytes` 登记的 acde-dom `moduleBytes` 同步取字节 (j8 经 `setModuleSource` 登记的 `moduleSource` 取文字), 只认 JavaScript MIME 类型, 和 fetch 走同一个 `inline`).
 - **指针事件** (https://w3c.github.io/pointerevents/, acde-dom `dom/input.ts` / `dom/events.ts`): 一个指针, 鼠标或数位笔. 鼠标: `pointerId` 1, `pointerType`
   `'mouse'`, `isPrimary` true, `width` / `height` 1, `pressure` 按着按钮时 0.5、否则 0 (规范给鼠标的值), `tiltX` / `tiltY` / `twist` /
   `tangentialPressure` 0. 宿主给的事件带 `pen` (model `Event.pen`, 见下) 时是数位笔: `pointerId` 2, `pointerType` `'pen'`, `pressure` /

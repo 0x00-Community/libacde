@@ -3,7 +3,7 @@ import { installCore } from '../core'
 import { installBackendTransport, type BackendTransport } from '../core/backend'
 import { setReport } from '../core/host'
 import { globals } from '../core/host'
-import { fetch, moduleSource, net, Request, Response } from '../core/net'
+import { fetch, moduleBytes, moduleSource, net, Request, Response } from '../core/net'
 import { EventSource } from '../core/net/eventsource'
 import { Headers } from '../core/net/headers'
 import { WebSocket } from '../core/net/websocket'
@@ -54,6 +54,7 @@ export function installWorldScope(global: typeof globalThis, hostNative: HostNat
   net.base = options.url
   if (options.backend) installBackendTransport({ ...options.backend, port: options.backendPort })
   hostNative.setModuleSource?.(moduleSource)
+  hostNative.setModuleBytes?.(moduleBytes)
   setReport((error) => options.report(error))
   hostNative.setReporter?.((error) => options.report(error))
 }

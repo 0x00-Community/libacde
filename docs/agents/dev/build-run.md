@@ -58,7 +58,7 @@ Bun 的本代目录在默认 base 下, DACL 读回只有 SYSTEM 和当前用户,
 
 环境变量: `ACDE_PATH`、`ACDE_DESKTOP`、`ACDE_STORAGE` (网页存储的根目录, 默认 `$XDG_DATA_HOME/acde/storage`, 空: 只在
 内存, 见 `docs/agents/web/storage.md`「网页存储」)、`ACDE_AUTOSTART=1/0`、`ACDE_DEBUG_DIR`、`ACDE_BUS_NAMES=1/0`、`ACDE_COLOR_SCHEME=light/dark`、`ACDE_SIZE`、
-`ACDE_DEV`、`ACDE_HOST_DUMP`、`ACDE_HOST_FAULT`、`ACDE_HUD=1` (宿主窗口开着帧率面板起来, 见 acdev `docs/agents/hostwin.md`「帧率面板」)、`ACDE_GPU_ALLOW_CPU=1` (只为开发和测量: 没有硬件 GPU 时允许用 lavapipe 这类 CPU 设备, 见 `docs/agents/graphics/gpu.md`)、`ACDE_GPU_CACHE_DIR` (按用户共享的 GPU 管线缓存目录, 绝对路径, 由启动方给, 默认 `$XDG_CACHE_HOME/acde/gpu`; 见 `docs/agents/graphics/gpu.md`)、`ACDE_HEADLESS=1`、`ACDE_INSPECT_BACKEND=<端口>` (开发模式下后端带调试器起, 0 是空闲端口, 见 `docs/agents/web/backend.md`「后端的调试器」)、`ACDE_SCALE` (headless 的缩放)、`ACDE_AUDIO=null`; shell 的见 `docs/agents/graphics/shell.md`「shell」.
+`ACDE_DEV`、`ACDE_HOST_DUMP`、`ACDE_HOST_FAULT`、`ACDE_HUD=1` (宿主窗口开着帧率面板起来, 见 acdev `docs/agents/hostwin.md`「帧率面板」)、`ACDE_GPU_ALLOW_CPU=1` (只为开发和测量: 没有硬件 GPU 时允许用 lavapipe 这类 CPU 设备, 见 `docs/agents/graphics/gpu.md`)、`ACDE_GPU_CACHE_DIR` (按用户共享的 GPU 管线缓存目录, 绝对路径, 由启动方给, 默认 `$XDG_CACHE_HOME/acde/gpu`; 见 `docs/agents/graphics/gpu.md`)、`ACDE_CODE_CACHE_DIR` (页面脚本的 V8 代码缓存的根, 绝对路径, 默认 `$XDG_CACHE_HOME/acde/code`; `ACDE_CODE_CACHE=off` 关掉; 见 `docs/agents/web/web-apps.md`「代码缓存」)、`ACDE_HEADLESS=1`、`ACDE_INSPECT_BACKEND=<端口>` (开发模式下后端带调试器起, 0 是空闲端口, 见 `docs/agents/web/backend.md`「后端的调试器」)、`ACDE_SCALE` (headless 的缩放)、`ACDE_AUDIO=null`; shell 的见 `docs/agents/graphics/shell.md`「shell」.
 
 - **配色** (launcher `js/launcher/src/app/appearance.ts`): `ACDE_COLOR_SCHEME` (light / dark), 否则 portal 的 `org.freedesktop.appearance` `color-scheme` (原生 `Appearance`, 只有 Linux; 读不到时浅色),
   进页面的初始化参数 `dark`, 变了发 `colorscheme` 给页面 (`matchMedia` 发 change). 开发通道的 `emulate` 设了值时它优先, 设回 null 时回到系统的值.
@@ -108,6 +108,8 @@ Rust 一律 `log` 的宏, `src/log` (`acde-log`) 装 env_logger: `RUST_LOG` 追�
 | --- | --- | --- |
 | `perf::latency` | acdes 的 crates/window | 输入到上屏: `<kind> owner= ms=`, 分段 `queue` `js` `render` `raster` `present` |
 | `perf::task` | src/host | 事件循环里超过 8 ms 的任务: `task ms= hook=`, V8 自己的 `v8` |
+| `perf::script` | src/host `modules/v8.rs` (V8) | 每个编译的脚本: `<web> module|script <url> bytes= cache=hit|miss|rejected|off cache_ms= ms=` (字符数; 读代码缓存、建字符串加编译的时间); 一次载入的模块图链接加顶层求值 `evaluated <url> ms=` (同步的部分); 写代码缓存 `cached <url> bytes= ms=` |
+| `perf::sync` | src/host `backend.rs` | 页面和 worker 阻塞等后端的请求 (`requestSync`, 如后端供的模块): `<web> <路径> bytes= chunks= ms=` |
 | `perf::frame` | render | `<web> commit= resolve= paint= finish= ms=`, 面板的 `panel <id> commands= damage ms=` |
 | `perf::resolve` | render `engine.rs` | 页面的调用 (量尺寸、`getComputedStyle`、ResizeObserver 送之前的量) 逼着在页面线程上重算样式和排版, 且 ≥ 4 ms 的: `<web> forced ms=` |
 | `perf::webgl` | src/webgl | 新建的渲染管线: `pipeline program= cached= ms= key=` (着色器缓存冷时 Metal 在这里同步编译, 一条几十毫秒) |

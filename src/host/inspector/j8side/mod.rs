@@ -144,7 +144,7 @@ pub(crate) fn script(url: &str, source: &str) {
 fn parsed(s: &State, index: usize) -> Value {
     let script = &s.scripts[index];
     let lines = script.source.lines().count();
-    let map = super::ignore::map_url(&script.url, &script.source, lines).or_else(|| source_map(&script.source)).unwrap_or_default();
+    let map = super::ignore::map_url(&script.url, script.source.as_bytes(), || lines).or_else(|| source_map(&script.source)).unwrap_or_default();
     let end = script.source.rsplit('\n').next().map_or(0, |l| l.encode_utf16().count());
     json!({
         "scriptId": (index + 1).to_string(), "url": script.url, "startLine": 0, "startColumn": 0,

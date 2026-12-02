@@ -40,9 +40,8 @@ fn by_app(init: &serde_json::Value, sockets: bool) -> Option<String> {
 pub(crate) fn config_of(init: &serde_json::Value) -> Config {
     let sockets = init.get("sockets").and_then(serde_json::Value::as_str).map(PathBuf::from).filter(|dir| dir.is_absolute());
     let app = by_app(init, sockets.is_some());
-    let window = (init.get("kind").and_then(serde_json::Value::as_str) == Some("window"))
-        .then(|| init.get("window").and_then(serde_json::Value::as_u64))
-        .flatten();
+    let window =
+        (init.get("kind").and_then(serde_json::Value::as_str) == Some("window")).then(|| init.get("window").and_then(serde_json::Value::as_u64)).flatten();
     Config { sockets, app, window }
 }
 
@@ -161,6 +160,37 @@ fn open(on_event: Option<Callback>, websocket: bool, start: impl FnOnce(&FetchCl
     let connection = started.map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))?;
     STATE.with(|s| s.borrow_mut().open.insert(id, Open { connection, websocket }));
     Ok(id.into())
+}
+
+fn one_body(events: Vec<Event>) -> (Vec<Event>, usize, usize) {
+    let (chunks, bytes) = events.iter().fold((0, 0), |(n, len), e| match e {
+        Event::Chunk(data) => (n + 1, len + data.len()),
+        _ => (n, len),
+    });
+    if chunks < 2 {
+        return (events, chunks, bytes);
+    }
+    let mut joined: Option<Vec<u8>> = None;
+    let mut out = Vec::with_capacity(events.len() - chunks + 1);
+    for event in events {
+        match (event, &mut joined) {
+            (Event::Chunk(data), Some(body)) => body.extend_from_slice(&data),
+            (Event::Chunk(mut data), None) => {
+                data.reserve_exact(bytes - data.len());
+                joined = Some(data);
+            }
+            (other, _) => {
+                if let Some(body) = joined.take() {
+                    out.push(Event::Chunk(body));
+                }
+                out.push(other);
+            }
+        }
+    }
+    if let Some(body) = joined {
+        out.push(Event::Chunk(body));
+    }
+    (out, chunks, bytes)
 }
 
 /// the most a blocking request reads (head, chunks): more aborts it with an `Error`. It all lands in the worker's memory at once
@@ -296,7 +326,14 @@ crate::host::binding::natives! { pub(crate) BACKEND:
             None
         };
         let headers = stamped(&to, headers);
+        let started = std::time::Instant::now();
+        let shown = log::log_enabled!(target: "perf::sync", log::Level::Debug).then(|| path.clone());
         let events = idle_while(page, || blocking(to, method, path, headers, body, &stopping));
+        let (events, chunks, bytes) = one_body(events);
+        if let Some(path) = shown {
+            let ms = crate::log::since_ms(started);
+            log::debug!(target: "perf::sync", "{} {path} bytes={bytes} chunks={chunks} ms={ms:.3}", crate::host::rt::web_name());
+        }
         Ok(Value::Array(events.into_iter().map(event_value).collect()))
     }
     "websocket" => fn websocket(args) {
@@ -372,6 +409,19 @@ mod tests {
     fn get(socket: &str, stopping: &AtomicBool) -> Vec<Event> {
         let headers = vec![vec!["host".to_owned(), "localhost".to_owned()]];
         blocking(Dial::Socket(socket.to_owned()), "GET".into(), "/lib.js".into(), headers, None, stopping)
+    }
+
+    #[test]
+    fn a_blocking_response_hands_its_body_over_as_one_chunk() {
+        let head = || Event::Head { status: 200, status_text: "OK".into(), headers: Vec::new() };
+        let (events, chunks, bytes) =
+            one_body(vec![head(), Event::Chunk(b"ab".to_vec()), Event::Chunk(b"c".to_vec()), Event::Chunk(b"de".to_vec()), Event::End]);
+        assert_eq!((chunks, bytes), (3, 5));
+        assert!(matches!(events.as_slice(), [Event::Head { .. }, Event::Chunk(body), Event::End] if body == b"abcde"));
+        let (events, ..) = one_body(vec![head(), Event::Chunk(b"ab".to_vec()), Event::Chunk(b"c".to_vec()), Event::Error("reset".into())]);
+        assert!(matches!(events.as_slice(), [Event::Head { .. }, Event::Chunk(body), Event::Error(_)] if body == b"abc"), "what came before an error");
+        let (events, chunks, _) = one_body(vec![head(), Event::End]);
+        assert!(chunks == 0 && events.len() == 2);
     }
 
     #[test]
