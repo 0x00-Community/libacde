@@ -191,7 +191,9 @@ macro_rules! napi_wrap {
   ( $( # [ $attr:meta ] )* $vis:vis fn $name:ident $( < $( $x:lifetime ),* > )? ( $env:ident : & $( $lt:lifetime )? mut Env $( , $ident:ident : $ty:ty )* $(,)? ) -> napi_status $body:block ) => {
     #[cfg(target_os = "linux")]
     $( # [ $attr ] )*
-    core::arch::global_asm!(concat!(".hidden ", stringify!($name)));
+    mod $name {
+      core::arch::global_asm!(".hidden {symbol}", symbol = sym super::$name);
+    }
 
     $( # [ $attr ] )*
     #[unsafe(no_mangle)]
@@ -237,7 +239,9 @@ macro_rules! napi_wrap {
   ( $( # [ $attr:meta ] )* $vis:vis fn $name:ident $( < $( $x:lifetime ),* > )? ( $( $ident:ident : $ty:ty ),* $(,)? ) -> napi_status $body:block ) => {
     #[cfg(target_os = "linux")]
     $( # [ $attr ] )*
-    core::arch::global_asm!(concat!(".hidden ", stringify!($name)));
+    mod $name {
+      core::arch::global_asm!(".hidden {symbol}", symbol = sym super::$name);
+    }
 
     $( # [ $attr ] )*
     #[unsafe(no_mangle)]
