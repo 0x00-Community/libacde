@@ -713,16 +713,17 @@ export class LocalSession implements PeerSide {
       if (typeof kind !== 'string') throw refusal(400, 'untyped_request', `a request to ${target} needs a kind`)
       if (!app.app.requests.includes(kind)) throw refusal(409, 'not_accepted', `${target} does not accept ${kind} requests (its manifest's requests)`)
     }
-    return this.#start(app, request, newWindow, root?.dir ?? null, this.#placing(peer, options))
+    return this.#start(app, request, newWindow, root?.dir ?? null, this.#placing(peer, options, target))
   }
 
-  #placing(peer: Peer, options: Record<string, unknown> | undefined): Placing {
+  #placing(peer: Peer, options: Record<string, unknown> | undefined, target: string): Placing {
     const size = options?.['size']
     const sized =
       Array.isArray(size) && size.length === 2 && size.every((n) => Number.isInteger(n) && n > 0) ? ([size[0], size[1]] as const) : null
     if (size !== undefined && sized === null) throw badRequest('options.size is [width, height] in whole logical pixels')
     const hidden = options?.['hidden']
     if (hidden !== undefined && typeof hidden !== 'boolean') throw badRequest('options.hidden is true or false')
+    if (hidden === true && peer.kind !== 'desktop' && peer.app !== target) throw forbidden('only the desktop or the app itself opens a window hidden')
     const shown = hidden === undefined ? {} : { hidden }
     const parent = options?.['parent']
     if (parent === undefined || parent === null) return { size: sized, parent: null, modal: false, ...shown }

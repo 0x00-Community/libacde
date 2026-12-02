@@ -49,7 +49,7 @@ const DESK = pkg('desk', {
 const TREE = {
   '/work/desk/package.json': DESK,
   '/work/appa/package.json': pkg('appa', { apps: [app('appa', { requests: ['greet'], services: ['clock'], icon: '/img/a.svg', mimeTypes: ['text/markdown', 'image/*'], capabilities: { fs: { roots: ['documents'] } } })], assets: { '/img/': ['art'] } }),
-  '/work/appb/package.json': pkg('appb', { apps: [app('appb', { capabilities: { open: ['appa'], terminal: true, windows: true, fs: { roots: ['documents', 'nowhere'] } } }), app('appa')] }),
+  '/work/appb/package.json': pkg('appb', { apps: [app('appb', { capabilities: { open: ['appa', 'appb'], terminal: true, windows: true, fs: { roots: ['documents', 'nowhere'] } } }), app('appa')] }),
 }
 
 describe('the local registry of acdev dev', () => {
@@ -335,6 +335,9 @@ describe('the local session of acdev dev: a desktop and its apps in one host win
     const appa = launchers[2]!
     assert.deepEqual(appa.seat.grant!(), { mode: 'free', parent: appb.window, modal: true, hidden: true })
     await assert.rejects(desktop.link.call('apps', 'open', ['appa', null, { hidden: 'no' }]), { status: 400 } as never)
+    await assert.rejects(appb.link.call('apps', 'open', ['appa', null, { hidden: true }]), { status: 403 } as never)
+    await appb.link.call('apps', 'open', ['appa', null, { hidden: false }])
+    await appb.link.call('apps', 'open', ['appb', null, { hidden: true }])
     local.end(0)
   })
 
