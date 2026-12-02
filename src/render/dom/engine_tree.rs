@@ -283,7 +283,7 @@ impl Engine {
         Ok(())
     }
 
-    pub(in crate::render::dom) fn replace_children(&mut self, parent: NodeId, nodes: &[NodeId]) -> Result<()> {
+    pub(in crate::render::dom) fn replace_children(&mut self, parent: NodeId, nodes: &[NodeId]) -> Result<Vec<u32>> {
         for &node in nodes {
             self.check_insert(parent, node, None).or_else(|e| {
                 match self.kind(parent) == NodeType::Document && e.0.starts_with("HierarchyRequestError: a document has") {
@@ -317,9 +317,10 @@ impl Engine {
                 tree.m.append_children(parent, &new);
             }
         }
+        let pinned = old.iter().flat_map(|&c| self.subtree(c)).filter(|&n| self.ids.pinned(n)).filter_map(|n| self.ids.handle(n)).collect();
         self.collect(&old);
         self.lists_changed(parent, &new, left);
-        Ok(())
+        Ok(pinned)
     }
 
     pub(in crate::render::dom) fn set_data(&mut self, node: NodeId, data: &str) {

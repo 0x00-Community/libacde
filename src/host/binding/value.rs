@@ -135,9 +135,9 @@ impl From<crate::render::TextMetrics> for Value {
     }
 }
 
-impl From<(crate::render::NodeType, crate::render::Ns, bool, String)> for Value {
-    fn from((kind, ns, flag, name): (crate::render::NodeType, crate::render::Ns, bool, String)) -> Self {
-        Self::Array(vec![(kind as i32).into(), (ns as i32).into(), flag.into(), name.into()])
+impl From<(crate::render::NodeType, crate::render::Ns, bool, String, u32)> for Value {
+    fn from((kind, ns, flag, name, root): (crate::render::NodeType, crate::render::Ns, bool, String, u32)) -> Self {
+        Self::Array(vec![(kind as i32).into(), (ns as i32).into(), flag.into(), name.into(), Id(root).into()])
     }
 }
 

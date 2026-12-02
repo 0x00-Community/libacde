@@ -316,7 +316,7 @@ impl Dom {
         })
     }
 
-    pub fn replace_children(&self, parent: u32, ids: &[u32]) -> Result<()> {
+    pub fn replace_children(&self, parent: u32, ids: &[u32]) -> Result<Vec<u32>> {
         let targets: Vec<u32> = std::iter::once(parent).chain(ids.iter().copied()).collect();
         self.write_at(&targets, |e| {
             let parent = e.n(parent)?;
@@ -398,7 +398,7 @@ impl Dom {
         })
     }
 
-    pub fn set_text_content(&self, id: u32, text: &str) -> Result<()> {
+    pub fn set_text_content(&self, id: u32, text: &str) -> Result<Vec<u32>> {
         self.edit(id, |e, node| match e.kind(node) {
             NodeType::Element | NodeType::DocumentFragment => {
                 let text = (!text.is_empty()).then(|| e.tree().m.create_text_node(text));
@@ -407,9 +407,9 @@ impl Dom {
             }
             NodeType::Text | NodeType::CDataSection | NodeType::Comment | NodeType::ProcessingInstruction => {
                 e.set_data(node, text);
-                Ok(())
+                Ok(Vec::new())
             }
-            NodeType::Document | NodeType::DocumentType => Ok(()),
+            NodeType::Document | NodeType::DocumentType => Ok(Vec::new()),
         })
         .flatten()
     }

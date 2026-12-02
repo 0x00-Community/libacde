@@ -379,18 +379,57 @@ fn pins_are_flags() {
 }
 
 #[test]
-fn describe_is_type_namespace_connectedness_and_name() {
-    let (_doc, dom) = page("<!doctype html><html><body><p id=p>x</p><svg id=s><linearGradient/></svg></body></html>");
+fn describe_is_type_namespace_connectedness_name_and_tree_root() {
+    let (_doc, dom) = page("<!doctype html><html><body><p id=p>x</p><svg id=s><linearGradient/></svg><template id=t><b>in</b></template></body></html>");
+    let document = dom.document();
     let p = by_id(&dom, "p");
-    assert_eq!(dom.describe(p).unwrap(), (NodeType::Element, Ns::Html, true, "p".to_owned()));
+    assert_eq!(dom.describe(p).unwrap(), (NodeType::Element, Ns::Html, true, "p".to_owned(), document));
     let gradient = dom.first_child(by_id(&dom, "s")).unwrap();
-    assert_eq!(dom.describe(gradient).unwrap(), (NodeType::Element, Ns::Svg, true, "linearGradient".to_owned()));
+    assert_eq!(dom.describe(gradient).unwrap(), (NodeType::Element, Ns::Svg, true, "linearGradient".to_owned(), document));
     let text = dom.first_child(p).unwrap();
-    assert_eq!(dom.describe(text).unwrap(), (NodeType::Text, Ns::Html, true, String::new()));
+    assert_eq!(dom.describe(text).unwrap(), (NodeType::Text, Ns::Html, true, String::new(), document));
     let fragment = dom.create_fragment().unwrap();
-    assert_eq!(dom.describe(fragment).unwrap(), (NodeType::DocumentFragment, Ns::Html, false, String::new()));
+    assert_eq!(dom.describe(fragment).unwrap(), (NodeType::DocumentFragment, Ns::Html, false, String::new(), fragment));
+    let content = dom.template_content(by_id(&dom, "t")).unwrap();
+    let b = dom.first_child(content).unwrap();
+    assert_eq!(dom.describe(b).unwrap(), (NodeType::Element, Ns::Html, false, "b".to_owned(), document), "template contents share the template's tree");
     dom.commit();
     assert!(dom.node_type(fragment).is_ok());
+}
+
+#[test]
+fn replacing_children_reports_the_pinned_nodes_it_detached() {
+    let (_doc, dom) = page("<!doctype html><html><body><div id=d><p id=p><b id=b>x</b></p><i id=i>y</i></div></body></html>");
+    let (d, p, b, i) = (by_id(&dom, "d"), by_id(&dom, "p"), by_id(&dom, "b"), by_id(&dom, "i"));
+    for id in [p, b, i] {
+        dom.pin(id).unwrap();
+    }
+    assert_eq!(dom.replace_children(d, &[i]).unwrap(), vec![p, b], "i stays, p and its b leave");
+    assert_eq!(dom.set_text_content(p, "z").unwrap(), vec![b]);
+    assert_eq!(dom.set_text_content(d, "").unwrap(), vec![i]);
+    let text = dom.first_child(p).unwrap();
+    assert_eq!(dom.set_text_content(text, "w").unwrap(), Vec::<u32>::new());
+}
+
+#[test]
+fn tree_roots_follow_moves_and_cross_template_contents() {
+    let (_doc, dom) = page("<!doctype html><html><body><div id=d><span id=s>x</span></div></body></html>");
+    let document = dom.document();
+    let (d, s) = (by_id(&dom, "d"), by_id(&dom, "s"));
+    let text = dom.first_child(s).unwrap();
+    assert_eq!(dom.tree_roots(&[d, s, text]).unwrap(), vec![document, document, document]);
+    dom.pin(s).unwrap();
+    dom.remove(s).unwrap();
+    assert_eq!(dom.tree_roots(&[d, s, text]).unwrap(), vec![document, s, s]);
+    let holder = dom.create_element(Ns::Html, "section").unwrap();
+    let template = dom.create_element(Ns::Html, "template").unwrap();
+    dom.insert_before(holder, template, NONE).unwrap();
+    let content = dom.template_content(template).unwrap();
+    dom.insert_before(content, s, NONE).unwrap();
+    assert_eq!(dom.tree_roots(&[s, text, content, template]).unwrap(), vec![holder, holder, holder, holder]);
+    let lost = dom.create_element(Ns::Html, "p").unwrap();
+    dom.commit();
+    assert_eq!(dom.tree_roots(&[lost, holder]).unwrap(), vec![NONE, holder], "a freed node has no root");
 }
 
 #[test]
