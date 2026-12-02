@@ -6,6 +6,10 @@ pub(crate) fn pinned(dom: &Dom, id: u32) -> Result<Id, crate::render::Error> {
     Ok(Id(id))
 }
 
+pub(crate) fn dropped(ids: Vec<u32>) -> Option<Ids> {
+    (!ids.is_empty()).then_some(Ids(ids))
+}
+
 pub(crate) fn canvas_limits_floats() -> Floats {
     let (side, area) = crate::render::canvas_limits();
     Floats(vec![f64::from(side), area as f64])
@@ -97,7 +101,7 @@ dom_table! {
         let parent = args.id(0);
         let list: Vec<u32> = args.bytes(1).map(|bytes| bytes.as_chunks::<4>().0.iter().map(|c| u32::from_ne_bytes(*c)).collect())
             .unwrap_or_default();
-        dom.replace_children(parent, &list)
+        dom.replace_children(parent, &list).map(dropped)
     }
     "localName" => fn local_name(args, dom) { let id = args.id(0); dom.local_name(id) }
     "namespace" => fn namespace(args, dom) { let id = args.id(0); dom.namespace(id).map(|n| n as u8 as u32) }
@@ -128,7 +132,7 @@ dom_table! {
     "textContent" => fn text_content(args, dom) { let id = args.id(0); dom.text_content(id) }
     "setTextContent" => fn set_text_content(args, dom) {
         let id = args.id(0); let text = args.string(1);
-        dom.set_text_content(id, &text)
+        dom.set_text_content(id, &text).map(dropped)
     }
     "innerText" => fn inner_text(args, dom) { let id = args.id(0); dom.inner_text(id) }
     "innerHTML" => fn inner_html(args, dom) { let id = args.id(0); dom.inner_html(id) }
@@ -432,6 +436,11 @@ dom_table! {
     }
     "unpin" => fn unpin(args, dom) { let id = args.id(0); dom.unpin(id) }
     "pinnedIn" => fn pinned_in(args, dom) { let id = args.id(0); dom.pinned_in(id).map(Ids) }
+    "treeRoots" => fn tree_roots(args, dom) {
+        let list: Vec<u32> = args.bytes(0).map(|bytes| bytes.as_chunks::<4>().0.iter().map(|c| u32::from_ne_bytes(*c)).collect())
+            .unwrap_or_default();
+        dom.tree_roots(&list).map(Ids)
+    }
     "commit" => fn commit(args, dom) { dom.commit(); Ok(()) }
     "semantics" => fn semantics(args, dom) {
         let (id, limit, offscreen, invisible) = (args.id(0), args.f64(1), args.bool(2), args.bool(3));

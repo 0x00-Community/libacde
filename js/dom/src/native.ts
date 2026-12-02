@@ -53,7 +53,7 @@ export interface DomNative {
   childCount(id: number): number
   isConnected(id: number): boolean
   ancestors(id: number): Uint32Array
-  describe(id: number): [NodeType, Ns, boolean, string]
+  describe(id: number): [NodeType, Ns, boolean, string, number]
   resize?(width: number, height: number, scale: number): void
   setZoom?(zoom: number): void
   setDark?(on: boolean): void
@@ -84,7 +84,7 @@ export interface DomNative {
 
   insertBefore(parent: number, child: number, reference: number): void
   remove(child: number): void
-  replaceChildren(parent: number, ids: Uint32Array): void
+  replaceChildren(parent: number, ids: Uint32Array): Uint32Array | null
 
   localName(id: number): string
   namespace(id: number): Ns
@@ -106,7 +106,7 @@ export interface DomNative {
   setData(id: number, data: string): void
 
   textContent(id: number): string
-  setTextContent(id: number, text: string): void
+  setTextContent(id: number, text: string): Uint32Array | null
   innerText(id: number): string
   innerHTML(id: number): string
   outerHTML(id: number): string
@@ -215,6 +215,7 @@ export interface DomNative {
   highlight?(id: number): void
   unpin(id: number): void
   pinnedIn(root: number): Uint32Array
+  treeRoots(ids: Uint32Array): Uint32Array
 
   commit(): void
 

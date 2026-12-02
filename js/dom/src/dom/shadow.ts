@@ -7,7 +7,7 @@ import { SHADOW_ROOT } from './events'
 import { focusedElement } from './focus'
 import { pointerLockElement } from './pointerlock'
 import { DocumentFragment } from './node'
-import { CONNECTED, ID } from './realm'
+import { CONNECTED, GROUP, HOLDER, ID } from './realm'
 import { getSelection, type Selection } from './range'
 
 const HOST = Symbol('host')
@@ -17,6 +17,7 @@ const VALID_HOSTS = new Set(['article', 'aside', 'blockquote', 'body', 'div', 'f
 
 export class ShadowRoot extends DocumentFragment {
   declare [HOST]: Element
+  declare [HOLDER]: Element
   declare [MODE]: string
   declare [DELEGATES_FOCUS]: boolean
 
@@ -73,6 +74,13 @@ Object.defineProperty(ShadowRoot.prototype, CONNECTED, {
   set() {},
   configurable: true,
 })
+Object.defineProperty(ShadowRoot.prototype, GROUP, {
+  get(this: ShadowRoot) {
+    return this[HOST][GROUP]
+  },
+  set() {},
+  configurable: true,
+})
 tag(ShadowRoot)
 
 export function attachShadow(host: Element, init: { mode?: string; delegatesFocus?: boolean }): ShadowRoot {
@@ -83,6 +91,7 @@ export function attachShadow(host: Element, init: { mode?: string; delegatesFocu
   const root = Object.create(ShadowRoot.prototype) as ShadowRoot
   ;(root as unknown as { [ID]: number })[ID] = host[ID]
   root[HOST] = host
+  root[HOLDER] = host
   root[MODE] = init.mode
   root[DELEGATES_FOCUS] = !!init.delegatesFocus
   holder[SHADOW_ROOT] = root

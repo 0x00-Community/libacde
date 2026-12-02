@@ -4,7 +4,7 @@ import { constants, getters, tag } from '../core/host'
 import { NONE, NodeType, Ns } from '../native'
 import { legacy, type LegacyShape } from './legacy'
 import { characterDataObservers, childListObservers, observing, recordCharacterData, recordChildList, type Observers } from './mutation'
-import { adopt, attach, changed, CONNECTED, constructing, detach, documentId, dom, ID, nodeConstructing, treeChanged, treeVersion, version, wrap, type Wrapper, inner } from './realm'
+import { adopt, changed, connect, CONNECTED, constructing, disconnect, documentId, dom, emptiedInto, fragmentHolds, fragmentSpans, GROUP, type Group, SLOT, ID, joined, nodeConstructing, rehome, separated, treeChanged, treeVersion, version, wrap, type Wrapper, inner } from './realm'
 import type { Document } from './document'
 import type { Element } from './element'
 import { documents, locateNamespace, lookupPrefixOf, namespaceOf, nullable } from './namespaces'
@@ -32,6 +32,7 @@ const CACHE = Symbol('cache')
 const CACHE_VERSION = Symbol('cacheVersion')
 const TREE = Symbol('tree')
 const ITEMS = Symbol('items')
+const OWNER = Symbol('owner')
 
 const HANDLER = Symbol('handler')
 
@@ -41,7 +42,8 @@ class LiveList {
   [SOURCE]: (() => Uint32Array) | null = null;
   [CACHE]: Uint32Array | null = null;
   [CACHE_VERSION] = -1;
-  [TREE] = false
+  [TREE] = false;
+  [OWNER]: object | null = null
   declare [HANDLER]: ProxyHandler<LiveList>
 
   constructor() {
@@ -181,12 +183,13 @@ export function collectionShape<T extends HTMLCollection>(extra: LegacyShape<T> 
 }
 listShape(HTMLCollection, collectionShape())
 
-export function liveCollection<T extends LiveList>(source: () => Uint32Array, cls: new () => T = HTMLCollection as never, tree = false): T {
+export function liveCollection<T extends LiveList>(owner: object, source: () => Uint32Array, cls: new () => T = HTMLCollection as never, tree = false): T {
   listConstructing = true
   try {
     const list = new cls()
     list[SOURCE] = source
     list[TREE] = tree
+    list[OWNER] = owner
     return new Proxy(list, list[HANDLER] as ProxyHandler<T>)
   } finally {
     listConstructing = false
@@ -247,12 +250,19 @@ export function insert(parent: Node, node: Node, ref: Node | null): void {
   const previous = observers ? wrap<Node>(rid === NONE ? dom.lastChild(pid) : dom.previousSibling(rid)) : null
   const wasConnected = fragment ? false : node[CONNECTED]
   const connected = parent[CONNECTED]
-  const pinned = wasConnected !== connected ? dom.pinnedIn(nid) : null
+  const flips = wasConnected !== connected
+  let pinned: ArrayLike<number> | null = null
+  if (fragment) {
+    if (fragmentHolds(nid) && (connected || fragmentSpans(nid))) pinned = dom.pinnedIn(nid)
+  } else if (flips) pinned = node[GROUP] === null ? [nid] : dom.pinnedIn(nid)
   guard(() => dom.insertBefore(pid, nid, rid))
   treeChanged()
-  if (pinned) {
-    if (connected) attach(fragment ? pinned.filter((id) => id !== nid) : pinned)
-    else detach(pinned)
+  if (fragment) emptiedInto(parent, nid, pinned)
+  else joined(parent, node, pinned)
+  if (flips && pinned) {
+    if (!connected) disconnect(pinned)
+    else if (fragment) connect(Array.prototype.filter.call(pinned, (id: number) => id !== nid) as number[])
+    else connect(pinned)
   }
   if (shifts) {
     const count = children ? children.length : 1
@@ -275,7 +285,8 @@ export function remove(node: Node): void {
     const pinned = node[CONNECTED] ? dom.pinnedIn(nid) : null
     guard(() => dom.remove(nid))
     treeChanged()
-    if (pinned) detach(pinned)
+    separated(nid, pinned)
+    if (pinned) disconnect(pinned)
     return
   }
   const pid = dom.parent(nid)
@@ -286,36 +297,53 @@ export function remove(node: Node): void {
   const pinned = node[CONNECTED] ? dom.pinnedIn(nid) : null
   guard(() => dom.remove(nid))
   treeChanged()
-  if (pinned) detach(pinned)
+  separated(nid, pinned)
+  if (pinned) disconnect(pinned)
   if (observers) recordChildList(pid, observers, [], [node], prev, next)
 }
 
-export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () => void): void {
+export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () => Uint32Array | null): void {
   const pid = parent[ID]
   const observers = observing() ? childListObservers(pid) : null
   const removed: Node[] = []
   if (observers) for (const id of dom.childNodes(pid)) removed.push(wrap<Node>(id)!)
   if (rangeHooks.active() && rangeHooks.relevant(pid, parent)) rangeHooks.replacing(parent)
   const connected = parent[CONNECTED]
-  let before: Uint32Array | null = null
-  if (connected) before = dom.pinnedIn(pid)
-  else for (const node of incoming) if (node[CONNECTED]) detach(dom.pinnedIn(node[ID]))
+  const fragments: boolean[] = []
+  const arriving: (ArrayLike<number> | null)[] = []
+  const wasConnected: boolean[] = []
+  for (const node of incoming) {
+    const id = node[ID]
+    const fragment = node[KIND] === NodeType.DocumentFragment
+    fragments.push(fragment)
+    wasConnected.push(!fragment && node[CONNECTED])
+    arriving.push(fragment && fragmentHolds(id) && (connected || fragmentSpans(id)) ? dom.pinnedIn(id) : null)
+  }
   const added: Node[] = []
   if (observers) for (const node of incoming) {
     if (dom.nodeType(node[ID]) === NodeType.DocumentFragment) for (const id of dom.childNodes(node[ID])) added.push(wrap<Node>(id)!)
     else added.push(node)
   }
-  guard(mutate)
+  const dropped = guard(mutate)
   treeChanged()
-  if (connected) {
-    const after = dom.pinnedIn(pid)
-    const was = new Set(before!)
-    const now = new Set(after)
-    const gone: number[] = [], came: number[] = []
-    for (const id of before!) if (!now.has(id)) gone.push(id)
-    for (const id of after) if (!was.has(id)) came.push(id)
-    if (gone.length) detach(gone)
-    if (came.length) attach(came)
+  for (let i = 0; i < incoming.length; i++) {
+    const node = incoming[i]!
+    if (fragments[i]) emptiedInto(parent, node[ID], arriving[i]!)
+    else {
+      if (wasConnected[i] !== connected) arriving[i] = node[GROUP] === null ? [node[ID]] : dom.pinnedIn(node[ID])
+      joined(parent, node, arriving[i]!)
+    }
+  }
+  if (dropped) {
+    rehome(dropped)
+    if (connected) disconnect(dropped)
+  }
+  for (let i = 0; i < incoming.length; i++) {
+    const ids = arriving[i]
+    if (!ids || (!fragments[i] && wasConnected[i] === connected)) continue
+    if (!connected) disconnect(ids)
+    else if (fragments[i]) connect(Array.prototype.filter.call(ids, (id: number) => id !== incoming[i]![ID]) as number[])
+    else connect(ids)
   }
   if (observers) {
     if (added.length === 0 && incoming.length === 0) {
@@ -349,6 +377,8 @@ export class Node extends EventTarget implements Wrapper {
 
   declare [ID]: number
   declare [CONNECTED]: boolean
+  declare [GROUP]: Group | null
+  declare [SLOT]: number
   declare [KIND]: NodeType | undefined
   [CHILD_LIST]: NodeList | null = null
 
@@ -422,7 +452,7 @@ export class Node extends EventTarget implements Wrapper {
     let list = this[CHILD_LIST]
     if (!list) {
       const id = this[ID]
-      list = this[CHILD_LIST] = liveCollection(() => dom.childNodes(id), NodeList, true)
+      list = this[CHILD_LIST] = liveCollection(this, () => dom.childNodes(id), NodeList, true)
     }
     return list
   }
@@ -631,7 +661,7 @@ export class ParentNodeMixin {
     let list = self[CHILDREN]
     if (!list) {
       const id = self[ID]
-      list = self[CHILDREN] = liveCollection(() => dom.children(id), HTMLCollection, true)
+      list = self[CHILDREN] = liveCollection(self, () => dom.children(id), HTMLCollection, true)
     }
     return list
   }
@@ -675,17 +705,17 @@ export class ParentNodeMixin {
 
   getElementsByTagName(this: Node, name: string): HTMLCollection {
     const id = this[ID], n = String(name)
-    return liveCollection(() => dom.getElementsByTagName(id, n), HTMLCollection, true)
+    return liveCollection(this, () => dom.getElementsByTagName(id, n), HTMLCollection, true)
   }
 
   getElementsByTagNameNS(this: Node, namespace: string | null, name: string): HTMLCollection {
     const id = this[ID], ns = namespace === '*' ? '*' : (nullable(namespace) ?? ''), local = String(name)
-    return liveCollection(() => dom.getElementsByTagNameNS(id, ns, local), HTMLCollection, true)
+    return liveCollection(this, () => dom.getElementsByTagNameNS(id, ns, local), HTMLCollection, true)
   }
 
   getElementsByClassName(this: Node, names: string): HTMLCollection {
     const id = this[ID], n = String(names)
-    return liveCollection(() => dom.getElementsByClassName(id, n))
+    return liveCollection(this, () => dom.getElementsByClassName(id, n))
   }
 }
 

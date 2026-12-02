@@ -10,7 +10,7 @@ import { env, resolveUrl } from './env'
 import { documentState } from './document'
 import { documents } from './namespaces'
 import { HTMLScriptElement } from './html'
-import { detach, documentId, dom, ID, lifecycle, roots, strongIds, treeChanged, wrap, type Wrapper } from './realm'
+import { disconnect, documentId, dom, ID, lifecycle, rehome, roots, strongIds, treeChanged, wrap, type Wrapper } from './realm'
 
 const STARTED = Symbol('started')
 let parsing = false
@@ -151,7 +151,7 @@ async function runModule(script: Script): Promise<void> {
   }
 }
 
-function parsePage(source: string, contentType: string): Script[] {
+function parsePage(source: string, contentType: string, old: Uint32Array): Script[] {
   parsing = true
   try {
     noteMarkup(source)
@@ -162,6 +162,7 @@ function parsePage(source: string, contentType: string): Script[] {
       documents.xml = true
       dom.parseXmlDocument(source, type)
     }
+    rehome(old)
     documentState.kind = dom.documentInfo(documentId)
     treeChanged()
     roots()
@@ -183,12 +184,12 @@ function navigationTimes(): ReturnType<Performance[typeof PERFORMANCE_INTERNALS]
 }
 
 export async function loadPage(source: string, contentType = 'text/html'): Promise<void> {
-  const old = strongIds().filter((id) => id !== documentId)
-  if (old.length) detach(old)
+  const old = Uint32Array.from(strongIds().filter((id) => id !== documentId))
+  if (old.length) disconnect(old)
   const times = navigationTimes()
   if (times) times.responseEnd = clockNow()
   documentState.readyState = 'loading'
-  const scripts = parsePage(source, contentType)
+  const scripts = parsePage(source, contentType, old)
   for (const script of scripts) if (kind(script) === 'importmap') runImportMap(script)
   for (const script of scripts) {
     if (kind(script) !== 'classic') continue

@@ -14,6 +14,7 @@ export abstract class MockTree {
   #nodes = new Map<number, HNode>()
   readonly freed = new Set<number>()
   readonly pinned = new Set<number>()
+  #templates = new WeakMap<HNode, HNode>()
   #created = new Set<number>()
   focus = { id: NONE, visible: false }
   selection = [NONE, 0, NONE, 0]
@@ -83,15 +84,31 @@ export abstract class MockTree {
     return n
   }
 
+  _treeRoot(node: HNode): HNode {
+    let n = this._canon(node)
+    for (;;) {
+      while (n.parentNode) n = this._canon(n.parentNode)
+      const template = this.#templates.get(n)
+      if (!template) return n
+      n = template
+    }
+  }
+
+  _content(template: HNode): HNode {
+    const content = this._canon(template.content)
+    this.#templates.set(content, this._canon(template))
+    return content
+  }
+
   _subtree(node: HNode, out: HNode[] = []): HNode[] {
     out.push(node)
-    if (node.localName === 'template' && node.content) this._subtree(node.content, out)
+    if (node.localName === 'template' && node.content) this._subtree(this._content(node), out)
     for (const child of [...node.childNodes]) this._subtree(child, out)
     return out
   }
 
   _maybeFree(node: HNode): void {
-    const root = this._root(node)
+    const root = this._treeRoot(node)
     if (root === this.doc) return
     const all = this._subtree(root)
     if (all.some((n) => this.pinned.has(this.#ids.get(this._canon(n)) ?? NONE))) return
@@ -179,13 +196,17 @@ export abstract class MockTree {
     for (let n = this._node(id).parentNode; n; n = n.parentNode) out.push(n)
     return this._ids(out)
   }
-  describe(id: number): [number, number, boolean, string] {
+  describe(id: number): [number, number, boolean, string, number] {
     const node = this._node(id)
     this.pinned.add(id)
+    const root = this._id(this._treeRoot(node))
     const doc = this.#docs.get(id)
-    if (doc) return [9, 0, false, doc[0]!]
+    if (doc) return [9, 0, false, doc[0]!, root]
     const element = node.nodeType === 1
-    return [node.nodeType, element ? this.namespace(id) : 0, this._root(node) === this.doc, element ? node.localName : '']
+    return [node.nodeType, element ? this.namespace(id) : 0, this.isConnected(id), element ? node.localName : '', root]
+  }
+  treeRoots(ids: Uint32Array): Uint32Array {
+    return Uint32Array.from(ids, (id) => (this.freed.has(id) ? NONE : this._id(this._treeRoot(this._node(id)))))
   }
   compareDocumentPosition(a: number, b: number): number {
     return this._node(a).compareDocumentPosition(this._node(b))
@@ -214,9 +235,26 @@ export abstract class MockTree {
     return this._made(this._node(id).cloneNode(deep))
   }
 
+  _hostIncluding(ancestor: HNode, node: HNode): boolean {
+    let n: HNode | undefined = this._canon(node)
+    const a = this._canon(ancestor)
+    while (n) {
+      if (n === a) return true
+      n = n.parentNode ? this._canon(n.parentNode) : this.#templates.get(n)
+    }
+    return false
+  }
+
+  _checkHost(parent: HNode, nodes: HNode[]): void {
+    for (const node of nodes) {
+      if (this._hostIncluding(node, parent)) throw new Error('HierarchyRequestError: the new child is a host-including ancestor of the parent')
+    }
+  }
+
   insertBefore(parent: number, child: number, reference: number): void {
     const p = this._node(parent), c = this._node(child)
     const r = reference === NONE ? null : this._node(reference)
+    this._checkHost(p, [c])
     this._call(() => p.insertBefore(c, r))
   }
   remove(child: number): void {
@@ -225,12 +263,16 @@ export abstract class MockTree {
     node.parentNode.removeChild(node)
     this._maybeFree(node)
   }
-  replaceChildren(parent: number, ids: Uint32Array): void {
+  replaceChildren(parent: number, ids: Uint32Array): Uint32Array | null {
     const p = this._node(parent)
     const old = [...p.childNodes]
     const nodes = [...ids].map((id) => this._node(id))
+    this._checkHost(p, nodes)
     this._call(() => p.replaceChildren(...nodes))
-    for (const node of old) if (!node.parentNode) this._maybeFree(node)
+    const removed = old.filter((node) => !node.parentNode)
+    const pinned = this._pinnedUnder(removed)
+    for (const node of removed) this._maybeFree(node)
+    return pinned
   }
 
   localName(id: number): string {
@@ -361,12 +403,25 @@ export abstract class MockTree {
   textContent(id: number): string {
     return this._node(id).textContent ?? ''
   }
-  setTextContent(id: number, text: string): void {
+  _pinnedUnder(roots: HNode[]): Uint32Array | null {
+    const out: number[] = []
+    for (const root of roots) {
+      for (const node of this._subtree(root)) {
+        const id = this.#ids.get(this._canon(node))
+        if (id !== undefined && this.pinned.has(id)) out.push(id)
+      }
+    }
+    return out.length ? Uint32Array.from(out) : null
+  }
+
+  setTextContent(id: number, text: string): Uint32Array | null {
     const node = this._node(id)
-    const old = [...node.childNodes]
+    const old = node.nodeType === 1 || node.nodeType === 11 ? [...node.childNodes] : []
     node.textContent = text
     if (node.firstChild) this._id(node.firstChild)
+    const pinned = this._pinnedUnder(old)
     for (const child of old) this._maybeFree(child)
+    return pinned
   }
   innerText(id: number): string {
     return this._node(id).textContent ?? ''
@@ -388,7 +443,7 @@ export abstract class MockTree {
     return this._made(fragment)
   }
   templateContent(id: number): number {
-    return this._id(this._node(id).content)
+    return this._id(this._content(this._node(id)))
   }
   parseInert(html: string, _url: string): number {
     const parsed = new this.window.DOMParser().parseFromString(html, 'text/html')

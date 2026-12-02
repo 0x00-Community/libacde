@@ -559,7 +559,7 @@ impl Dom {
         });
     }
 
-    pub fn describe(&self, id: u32) -> Result<(NodeType, Ns, bool, String)> {
+    pub fn describe(&self, id: u32) -> Result<(NodeType, Ns, bool, String, u32)> {
         self.on(id, |e, node| {
             let node_type = e.kind(node);
             let (namespace, local_name) = match node_type {
@@ -574,8 +574,25 @@ impl Dom {
                 _ => (Ns::Html, String::new()),
             };
             let connected = e.connected(node);
+            let root = e.tree_root(node);
+            let root = e.ids.id_of(root);
             e.ids.pin(node, true);
-            (node_type, namespace, connected, local_name)
+            (node_type, namespace, connected, local_name, root)
+        })
+    }
+
+    pub fn tree_roots(&self, ids: &[u32]) -> Result<Vec<u32>> {
+        self.read(|e| {
+            Ok(ids
+                .iter()
+                .map(|&id| match e.n(id) {
+                    Ok(node) => {
+                        let root = e.tree_root(node);
+                        e.ids.id_of(root)
+                    }
+                    Err(_) => NONE,
+                })
+                .collect())
         })
     }
 

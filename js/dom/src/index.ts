@@ -98,7 +98,7 @@ import {
 } from './dom/navigation'
 import { handedOver, outgoingOf, pickedOf, type Mode, type OutgoingFile } from './dom/picker'
 import { AbstractRange, CaretPosition, getSelection, Range, Selection, StaticRange } from './dom/range'
-import { bindDom, changed, documentId, dom, existing, idOf, moved, rootElementId, version, wrap, wrapperStats, inner } from './dom/realm'
+import { bindDom, changed, documentId, dom, existing, idOf, moved, rootElementId, version, wrap, wrapperGroup, wrapperStats, inner } from './dom/realm'
 import { attachShadow, shadowRootOf, ShadowRoot } from './dom/shadow'
 import { CSS, CSSConditionRule, CSSCounterStyleRule, CSSGroupingRule, CSSMediaRule, CSSRule, CSSRuleList, CSSStyleDeclaration, CSSStyleRule, CSSStyleSheet, CSSSupportsRule, StyleSheetList } from './dom/style'
 import * as svg from './dom/svg'
@@ -208,7 +208,8 @@ export interface WebInternals {
   reportError(error: unknown, at?: ErrorPlace): void
   unhandledRejection(promise: Promise<unknown>, reason: unknown): boolean
   pointerLock(change: 'granted' | 'denied' | 'lost'): void
-  stats(): { strong: number; weak: number }
+  stats(): { strong: number; weak: number; orphans: number }
+  wrapperGroup(id: number): { readonly root: number } | null
 }
 
 export interface Handles {
@@ -462,6 +463,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       else pointerLockSettled(change === 'granted')
     },
     stats: wrapperStats,
+    wrapperGroup,
   }
   return installed
 }

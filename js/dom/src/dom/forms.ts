@@ -674,7 +674,7 @@ export class HTMLSelectElement extends HTMLElement {
     const holder = this as unknown as { [OPTIONS]?: HTMLOptionsCollection }
     if (!holder[OPTIONS]) {
       const id = this[ID]
-      const list = liveCollection(() => optionIds(id), HTMLOptionsCollection)
+      const list = liveCollection(this, () => optionIds(id), HTMLOptionsCollection)
       list[SELECT] = this
       holder[OPTIONS] = list
     }
@@ -716,7 +716,7 @@ export class HTMLSelectElement extends HTMLElement {
 
   get selectedOptions(): HTMLCollection {
     const id = this[ID]
-    return liveCollection(() => optionIds(id).filter((o) => dom.optionSelected(o)))
+    return liveCollection(this, () => optionIds(id).filter((o) => dom.optionSelected(o)))
   }
 
   add(element: Element, before?: Element | number | null): void {
@@ -895,7 +895,7 @@ export class HTMLFormControlsCollection extends HTMLCollection {
     let first = NONE
     for (let i = 0; i < ids.length; i++) {
       if (!namedBy(ids[i]!, key)) continue
-      if (first !== NONE) return liveCollection(() => liveIds(this).filter((id) => namedBy(id, key)), RadioNodeList) as unknown as Element
+      if (first !== NONE) return liveCollection(this, () => liveIds(this).filter((id) => namedBy(id, key)), RadioNodeList) as unknown as Element
       first = ids[i]!
     }
     return wrap<Element>(first)
@@ -962,7 +962,7 @@ function formLookup(form: HTMLFormElement, key: string): Named | null {
   const id = form[ID]
   const ids = candidates(id, key)
   if (ids.length === 0) return form[PAST]?.get(key) ?? null
-  if (ids.length > 1) return liveCollection(() => candidates(id, key), RadioNodeList)
+  if (ids.length > 1) return liveCollection(form, () => candidates(id, key), RadioNodeList)
   const element = wrap<Element>(ids[0]!)!
   ;(form[PAST] ??= new Map()).set(key, element)
   return element
@@ -976,7 +976,7 @@ function formNames(form: HTMLFormElement): string[] {
 
 function elementsOf(form: HTMLFormElement): HTMLFormControlsCollection {
   const id = form[ID]
-  return (form[ELEMENTS] ??= liveCollection(() => formControls(id), HTMLFormControlsCollection))
+  return (form[ELEMENTS] ??= liveCollection(form, () => formControls(id), HTMLFormControlsCollection))
 }
 
 const formShape = legacy<HTMLFormElement>({
@@ -1149,7 +1149,7 @@ export class HTMLFieldSetElement extends HTMLElement {
   get elements(): HTMLCollection {
     const id = this[ID]
     const holder = this as unknown as { [ELEMENTS]?: HTMLCollection }
-    return (holder[ELEMENTS] ??= liveCollection(() => dom.querySelectorAll(id, LISTED)))
+    return (holder[ELEMENTS] ??= liveCollection(this, () => dom.querySelectorAll(id, LISTED)))
   }
 }
 getters(HTMLFieldSetElement.prototype, { type: 'fieldset' })
