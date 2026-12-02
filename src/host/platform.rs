@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use crate::model::{Event, OpenRequest, SaveRequest, Waker};
+use crate::model::{Event, MessageBoxAnswer, MessageBoxRequest, OpenRequest, SaveRequest, Waker};
 use crate::render::{ClipboardEntry, DragImage, RenderHandle, SurfaceCommand, WindowFrame};
 use crate::runtime::Outgoing;
 
@@ -101,6 +101,11 @@ pub trait Platform: Send + Sync {
 
     fn save_file(&self, request: SaveRequest) -> Result<Option<String>, String> {
         Portal.save_file(request)
+    }
+
+    fn message_box(&self, request: MessageBoxRequest) -> Result<Option<MessageBoxAnswer>, String> {
+        let _ = request;
+        Ok(None)
     }
 
     fn input(&self) -> Option<Arc<dyn Input>> {

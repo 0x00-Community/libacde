@@ -36,6 +36,7 @@ macro_rules! wire {
     };
 }
 
+mod dialog;
 mod event;
 mod files;
 mod motion;
@@ -45,6 +46,7 @@ mod screen;
 mod shortcut;
 mod state;
 
+pub use dialog::{MessageBoxAnswer, MessageBoxRequest};
 pub use event::*;
 pub use files::{FileFilter, OpenRequest, SaveRequest};
 pub use motion::*;
