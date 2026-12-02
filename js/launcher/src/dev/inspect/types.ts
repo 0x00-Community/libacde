@@ -43,6 +43,7 @@ export interface InspectShell {
   menus?(window: number): string | null
   inject(event: InjectEvent): void
   play(events: readonly PlayEvent[]): Promise<unknown>
+  commit?(text: string): boolean
 }
 
 export interface PlayPen {

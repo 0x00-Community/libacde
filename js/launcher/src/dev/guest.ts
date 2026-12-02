@@ -133,6 +133,7 @@ export class GuestWindows {
       windows: () => (this.placed ? [...this.shellWindows(), ...this.#lift(panels?.() ?? [])] : base.shell.windows()),
       inject: (event) => (this.placed && inject ? inject(event) : base.shell.inject(event)),
       play: (events) => (this.placed && play ? play(events) : base.shell.play(events)),
+      commit: (text) => !(this.placed && play) && !!base.shell.commit?.(text),
     }
     const close = (id: number) => {
       if (!this.placed || own(id)) return base.close(to(id))

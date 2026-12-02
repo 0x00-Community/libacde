@@ -213,6 +213,11 @@ class Launcher {
         if (!shell.injectSequence) return Promise.reject(new Error('input: this runtime plays no input here (in a guest it goes through the manager)'))
         return shell.injectSequence(events)
       },
+      commit: (text) => {
+        if (!shell.commitText) return false
+        shell.commitText(text)
+        return true
+      },
     }
   }
 

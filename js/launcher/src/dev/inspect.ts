@@ -586,6 +586,7 @@ export class Inspect {
         continue
       }
       await flush()
+      if (this.#host.shell.commit?.(String(event.text ?? ''))) continue
       if (!rpc) throw new Error('input: text needs a page')
       await rpc.call('inspect', 'text', [String(event.text ?? '')])
     }

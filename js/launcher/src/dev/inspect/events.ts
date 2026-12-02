@@ -1,4 +1,4 @@
-import { keyCode } from '../../../../page/src/keys'
+import { chordCodes, keyCode } from '../../../../page/src/keys'
 import type { InspectInput, PlayEvent, PlayPen } from './types'
 
 export const INPUT_WAIT_MS = 10_000
@@ -17,7 +17,7 @@ export function playEvent(event: InspectInput, at: At): PlayEvent {
     case 'keydown':
     case 'keyup': {
       const key = String(event.key ?? '')
-      const code = keyCode(key)
+      const code = keyCode(key) ?? (key.length === 1 ? (chordCodes(key)?.at(-1) ?? null) : null)
       if (code === null) throw new Error(`input: unknown key ${JSON.stringify(event.key)}`)
       return { type: event.type, key, code }
     }
