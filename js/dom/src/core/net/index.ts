@@ -58,7 +58,7 @@ function warnOnce(method: string, url: string, what: string): void {
 export function backendFailed(method: string, url: string, message: string): void {
   let target: Target | null = null
   try {
-    target = backendTarget(new URL(url), new URL(net.base()))
+    target = backendTarget(new URL(url), ownPlace())
   } catch {
   }
   warnOnce(method, url, target && !isRemote(target) ? `the app's backend: ${message}` : message)
@@ -150,6 +150,13 @@ function inline(url: string): Loaded | null {
   return bytes ? { bytes, type: meta.replace(/;base64$/i, '') || 'text/plain;charset=US-ASCII' } : null
 }
 
+/** Where the page (or worker) is, for routing: its origin, so that a worker run from a blob: URL (whose own URL has
+ * no host) still reaches its app's backend at the origin that made it. */
+function ownPlace(): URL {
+  const base = new URL(net.base())
+  return base.origin === 'null' ? base : new URL(`${base.origin}/`)
+}
+
 export function route(given: string, method: string): Routed {
   // a URL of the app's own scheme the page serves from its origin (acde:window alias) loads from there
   const url = host.urlAlias?.(given) ?? given
@@ -164,7 +171,7 @@ export function route(given: string, method: string): Routed {
   } catch {
     return null
   }
-  const own = new URL(net.base())
+  const own = ownPlace()
   if (!connection && parsed.origin === own.origin && (method === 'GET' || method === 'HEAD')) {
     const bytes = host.readAsset(parsed.href)
     if (bytes) return { asset: { bytes, type: typeOfName(parsed.pathname) || 'application/octet-stream' } }
