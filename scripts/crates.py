@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""libacde and the crates it is built from, on crates.io.
+
+  crates.py plan              the crates, their versions and whether crates.io has them
+  crates.py stage DIR         writes the crates' sources into DIR (empty or missing): libacde at HEAD, the blitz fork
+                               at the vendor/blitz submodule's commit, acss and acde-scene at the commits the fork and
+                               the root Cargo.toml pin, with manifests rewritten for crates.io (below)
+  crates.py check DIR         cargo check of the staged libacde, then again without [patch.crates-io] (what a
+                               dependent builds unless it repeats the patch)
+  crates.py publish DIR       cargo publish of each staged crate crates.io does not have yet, in dependency order
+
+What stage rewrites (only in DIR; the repositories stay as they are):
+- a git dependency becomes a path dependency on its staged copy with an exact version; a crate pinned at a commit is
+  published as <version>-git.<commit> (<version>.git.<commit> when the version is already a prerelease), so a version
+  names one commit;
+- the blitz fork's crates are published as acde-blitz-* (blitz-* on crates.io is upstream's); dependents keep the
+  names blitz-* through `package =`, so the code does not change. acss_taffy and debug_timer keep their names;
+- taffy (upstream DioxusLabs/taffy at a commit) is not staged: it must already be on crates.io as acde-taffy at
+  <version>-git.<commit> (published by hand, its lib named taffy);
+- `publish = false` goes, the repository is this one, libacde gets a description;
+- [patch.crates-io] (vendor/wgpu-hal, vendor/fontique) stays in the staged root but is not part of what crates.io
+  serves: a dependent that wants the patched wgpu-hal and fontique writes the same patch in its own root.
+
+publish needs `cargo login` done beforehand (the token stays in cargo's credentials). Versions on crates.io cannot be
+replaced, only yanked: check before publish.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import tarfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY = "https://github.com/0x00-Community/libacde"
+DESCRIPTION = (
+    "The acde runtime library: web-compatible pages on V8 and a Blitz fork, with acde: system modules, WebGPU, WebGL"
+    " and a GPU compositor"
+)
+BLITZ_URL = "git@github.com:Akira-TL/blitz.git"
+BLITZ_CRATES = ["blitz-traits", "blitz-fonts", "blitz-dom", "blitz-paint"]
+TAFFY_URL = "https://github.com/DioxusLabs/taffy"
+
+
+def fail(message: str) -> None:
+    print(f"crates.py: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def run(*args: str, cwd: Path | None = None, capture: bool = False) -> str:
+    result = subprocess.run(args, cwd=cwd, check=True, text=True, stdout=subprocess.PIPE if capture else None)
+    return result.stdout if capture else ""
+
+
+def git_version(version: str, rev: str) -> str:
+    short = rev[:7]
+    if short.isdigit():  # a numeric prerelease identifier may not have a leading zero, and sorts as a number
+        short = "g" + short
+    return f"{version}{'.' if '-' in version else '-'}git.{short}"
+
+
+def sub(text: str, pattern: str, repl: str, count: int = 1, flags: int = re.M) -> str:
+    """re.sub that fails unless the pattern matched exactly count times."""
+    new, n = re.subn(pattern, repl, text, flags=flags)
+    if n != count:
+        fail(f"expected {count} match(es) of {pattern!r}, found {n}")
+    return new
+
+
+def field(text: str, name: str) -> str:
+    match = re.search(rf'^{name} = "([^"]+)"', text, re.M)
+    if not match:
+        fail(f"no {name} in a manifest")
+    return match[1]
+
+
+def git_dep(text: str, key: str) -> tuple[str, str]:
+    match = re.search(rf'^{re.escape(key)} = \{{ git = "([^"]+)", rev = "([0-9a-f]{{40}})"', text, re.M)
+    if not match:
+        fail(f"no git dependency {key} pinned at a full commit")
+    return match[1], match[2]
+
+
+def pins() -> dict:
+    """Every pinned commit and the version each crate gets, from libacde's and the blitz fork's manifests."""
+    root = (ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    tree = run("git", "ls-tree", "HEAD", "vendor/blitz", cwd=ROOT, capture=True).split()
+    if len(tree) < 3 or tree[1] != "commit":
+        fail("vendor/blitz is not a submodule at HEAD")
+    blitz_rev = tree[2]
+    blitz = show(BLITZ_URL, blitz_rev, "Cargo.toml")
+    scene_url, scene_rev = git_dep(root, "acde-scene")
+    if git_dep(blitz, "acde-scene") != (scene_url, scene_rev):
+        fail("libacde and the blitz fork pin different acde-scene commits (docs/agents/dev/release.md)")
+    acss_url, acss_rev = git_dep(blitz, "acss")
+    taffy_url, taffy_rev = git_dep(blitz, "taffy")
+    if taffy_url != TAFFY_URL:
+        fail(f"taffy comes from {taffy_url}, not {TAFFY_URL}")
+    taffy_version = field(show(TAFFY_URL, taffy_rev, "Cargo.toml"), "version")
+    blitz_version = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', blitz, re.M)
+    if not blitz_version:
+        fail("no [workspace.package] version in the blitz fork")
+    version = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', root, re.M)[1]
+    return {
+        "version": version,
+        "blitz": (BLITZ_URL, blitz_rev, git_version(blitz_version[1], blitz_rev)),
+        "acde-scene": (scene_url, scene_rev, git_version(field(show(scene_url, scene_rev, "Cargo.toml"), "version"), scene_rev)),
+        "acss": (acss_url, acss_rev, git_version(field(show(acss_url, acss_rev, "Cargo.toml"), "version"), acss_rev)),
+        "taffy": git_version(taffy_version, taffy_rev),
+        "debug_timer": field(show(BLITZ_URL, blitz_rev, "packages/debug_timer/Cargo.toml"), "version"),
+    }
+
+
+CACHE = ROOT / "target/crates-git"
+
+
+def fetch(url: str, rev: str) -> Path:
+    """A bare repository holding rev, under target/ (fetched once)."""
+    repo = CACHE / re.sub(r"[^A-Za-z0-9]+", "-", url).strip("-")
+    if not repo.exists():
+        run("git", "init", "-q", "--bare", str(repo))
+    if subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], cwd=repo, stderr=subprocess.DEVNULL).returncode:
+        run("git", "fetch", "-q", "--depth", "1", url, rev, cwd=repo)
+    return repo
+
+
+def show(url: str, rev: str, path: str) -> str:
+    return run("git", "show", f"{rev}:{path}", cwd=fetch(url, rev), capture=True)
+
+
+def archive(repo: Path, rev: str, into: Path) -> None:
+    into.mkdir(parents=True)
+    tar = into.parent / f".{into.name}.tar"
+    run("git", "archive", "--format=tar", "-o", str(tar), rev, cwd=repo)
+    with tarfile.open(tar) as stream:
+        stream.extractall(into)
+    tar.unlink()
+
+
+def path_dep(text: str, key: str, url: str, rev: str, version: str, path: str, package: str | None = None) -> str:
+    rename = f'package = "{package}", ' if package else ""
+    return sub(
+        text,
+        rf'^({re.escape(key)} = \{{ )git = "{re.escape(url)}", rev = "{rev}"',
+        rf'\g<1>{rename}version = "={version}", path = "{path}"',
+    )
+
+
+def drop_publish_false(text: str) -> str:
+    return sub(text, r"^publish = false\n", "")
+
+
+def stage(directory: Path) -> None:
+    if directory.exists() and any(directory.iterdir()):
+        fail(f"{directory} is not empty")
+    p = pins()
+    if not on_crates_io("acde-taffy", p["taffy"]):
+        fail(f"acde-taffy {p['taffy']} is not on crates.io: publish taffy at that commit by hand first")
+    if not on_crates_io("debug_timer", p["debug_timer"]):
+        fail(f"debug_timer {p['debug_timer']} is not on crates.io")
+    directory.mkdir(parents=True, exist_ok=True)
+
+    for name in ("acss", "acde-scene"):
+        url, rev, version = p[name]
+        archive(fetch(url, rev), rev, directory / name)
+        manifest = directory / name / "Cargo.toml"
+        text = manifest.read_text(encoding="utf-8")
+        text = sub(text, r'^version = "[^"]+"$', f'version = "{version}"')
+        text = sub(text, r'^repository = "[^"]+"$', f'repository = "{REPOSITORY}"')
+        manifest.write_text(drop_publish_false(text), encoding="utf-8")
+
+    url, rev, blitz_version = p["blitz"]
+    archive(fetch(url, rev), rev, directory / "blitz")
+    manifest = directory / "blitz/Cargo.toml"
+    text = manifest.read_text(encoding="utf-8")
+    text = sub(text, r'^(\[workspace\.package\]\nversion = )"[^"]+"', rf'\g<1>"{blitz_version}"')
+    text = sub(text, r'^repository = "[^"]+"$', f'repository = "{REPOSITORY}"')
+    for crate in BLITZ_CRATES + ["acss_taffy"]:
+        package = f'package = "acde-{crate}", ' if crate.startswith("blitz-") else ""
+        text = sub(
+            text,
+            rf'^({re.escape(crate)} = \{{ )version = "=[^"]+", path',
+            rf'\g<1>{package}version = "={blitz_version}", path',
+        )
+    acss_url, acss_rev, acss_version = p["acss"]
+    text = path_dep(text, "acss", acss_url, acss_rev, acss_version, "../acss")
+    scene_url, scene_rev, scene_version = p["acde-scene"]
+    text = path_dep(text, "acde-scene", scene_url, scene_rev, scene_version, "../acde-scene")
+    text = sub(
+        text,
+        rf'^(taffy = \{{ )git = "{re.escape(TAFFY_URL)}", rev = "[0-9a-f]{{40}}"',
+        rf'\g<1>package = "acde-taffy", version = "={p["taffy"]}"',
+    )
+    manifest.write_text(text, encoding="utf-8")
+    for crate in BLITZ_CRATES:
+        member = directory / "blitz/packages" / crate / "Cargo.toml"
+        member.write_text(
+            sub(member.read_text(encoding="utf-8"), rf'^name = "{crate}"$', f'name = "acde-{crate}"'), encoding="utf-8"
+        )
+
+    archive(ROOT, "HEAD", directory / "libacde")
+    lib = directory / "libacde"
+    manifest = lib / "Cargo.toml"
+    text = manifest.read_text(encoding="utf-8")
+    text = path_dep(text, "acde-scene", scene_url, scene_rev, scene_version, "../acde-scene")
+    for crate in ("acde-dirs", "acde-wire"):
+        text = sub(text, rf'^({crate} = \{{ )path', rf'\g<1>version = "={p["version"]}", path')
+    for crate in ("blitz-dom", "blitz-paint", "blitz-traits"):
+        text = sub(
+            text,
+            rf'^({crate} = \{{ )path = "vendor/blitz/packages/{crate}"',
+            rf'\g<1>package = "acde-{crate}", version = "={blitz_version}", path = "../blitz/packages/{crate}"',
+        )
+    text = sub(text, r'^(name = "libacde"\n)', rf'\g<1>description = "{DESCRIPTION}"\n')
+    manifest.write_text(drop_publish_false(text), encoding="utf-8")
+    for crate in ("dirs", "wire"):
+        member = lib / crate / "Cargo.toml"
+        member.write_text(drop_publish_false(member.read_text(encoding="utf-8")), encoding="utf-8")
+    print(f"crates.py: staged in {directory}")
+    plan(p)
+
+
+def order(p: dict) -> list[tuple[str, str, str]]:
+    """(crate, version, the staged workspace it is published from), dependencies first."""
+    blitz = p["blitz"][2]
+    return [
+        ("acss", p["acss"][2], "acss"),
+        ("acde-scene", p["acde-scene"][2], "acde-scene"),
+        ("debug_timer", p["debug_timer"], "blitz"),
+        ("acde-blitz-traits", blitz, "blitz"),
+        ("acde-blitz-fonts", blitz, "blitz"),
+        ("acss_taffy", blitz, "blitz"),
+        ("acde-blitz-dom", blitz, "blitz"),
+        ("acde-blitz-paint", blitz, "blitz"),
+        ("acde-dirs", p["version"], "libacde"),
+        ("acde-wire", p["version"], "libacde"),
+        ("libacde", p["version"], "libacde"),
+    ]
+
+
+def on_crates_io(crate: str, version: str) -> bool:
+    request = urllib.request.Request(
+        f"https://crates.io/api/v1/crates/{crate}/{version}", headers={"User-Agent": "libacde scripts/crates.py"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.load(response)["version"]["num"] == version
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        raise
+
+
+def plan(p: dict | None = None) -> None:
+    p = p or pins()
+    print(f"acde-taffy {p['taffy']} (reused: {'on' if on_crates_io('acde-taffy', p['taffy']) else 'NOT on'} crates.io)")
+    for crate, version, _ in order(p):
+        print(f"{crate} {version} ({'on crates.io' if on_crates_io(crate, version) else 'to publish'})")
+
+
+def check(directory: Path) -> None:
+    lib = directory / "libacde"
+    target = ["--target-dir", str(directory / "target")]
+    run("cargo", "check", "--all-targets", *target, cwd=lib)
+    print("crates.py: the staged libacde builds")
+    manifest = lib / "Cargo.toml"
+    text = manifest.read_text(encoding="utf-8")
+    try:
+        manifest.write_text(sub(text, r"^\[patch\.crates-io\]\n(?:.+\n)*", ""), encoding="utf-8")
+        run("cargo", "check", *target, cwd=lib)
+        print("crates.py: and without [patch.crates-io]")
+    finally:
+        manifest.write_text(text, encoding="utf-8")
+
+
+def publish(directory: Path) -> None:
+    p = pins()
+    for crate, version, workspace in order(p):
+        if on_crates_io(crate, version):
+            print(f"crates.py: {crate} {version} is on crates.io")
+            continue
+        run("cargo", "publish", "--allow-dirty", "-p", crate, "--target-dir", str(directory / "target"),
+            cwd=directory / workspace)
+        print(f"crates.py: published {crate} {version}")
+
+
+def main(args: list[str]) -> None:
+    if args in ([], ["-h"], ["--help"]):
+        print(__doc__.strip())
+    elif args == ["plan"]:
+        plan()
+    elif len(args) == 2 and args[0] in ("stage", "check", "publish"):
+        {"stage": stage, "check": check, "publish": publish}[args[0]](Path(args[1]).resolve())
+    else:
+        print(__doc__.strip(), file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
