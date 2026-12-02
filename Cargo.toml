@@ -6,7 +6,7 @@ members = ["scene", "wire"]
 exclude = ["vendor"]
 
 [workspace.package]
-version = "1.1.1"
+version = "1.1.2"
 license = "AGPL-3.0-only"
 edition = "2024"
 repository = "https://github.com/0x00-Community/libacde"
@@ -35,7 +35,8 @@ links = "acde"
 # manifest/, and the contract level src/host reads from acde-api/api-level
 include = [
   "/src/**", "/build.rs", "/cbindgen.toml", "/include/**", "/protocol/**", "/js/tsconfig.json", "/js/bundle.ts", "/js/dom/src/**",
-  "/js/page/src/**", "/js/launcher/src/**", "/manifest/**", "/acde-api/api-level", "/LICENSE",
+  "/js/page/src/**", "/js/launcher/src/**", "/manifest/**", "/acde-api/api-level", "/acde-api/min-api-level",
+  "/acde-api/legacy-icons.json", "/acde-api/vendor/plugin-api/src/**", "/LICENSE",
 ]
 
 [lib]

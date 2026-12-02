@@ -15,6 +15,7 @@ What stage rewrites (only in DIR; the repositories stay as they are):
   scene uses its source tree hash, which also versions the Blitz manifests that depend on it;
 - the blitz fork's crates are published as acde-blitz-* (blitz-* on crates.io is upstream's); dependents keep the
   names blitz-* through `package =`, so the code does not change. acss_taffy and debug_timer keep their names;
+- an acss release whose crate records the exact pin is reused from crates.io;
 - taffy (upstream DioxusLabs/taffy at a commit) is not staged: it must already be on crates.io as acde-taffy at
   <version>-git.<commit> (published by hand, its lib named taffy);
 - `publish = false` goes, the repository is this one, libacde gets a description;
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -45,6 +47,7 @@ DESCRIPTION = (
 BLITZ_URL = "git@github.com:Akira-TL/blitz.git"
 BLITZ_CRATES = ["blitz-traits", "blitz-fonts", "blitz-dom", "blitz-paint"]
 TAFFY_URL = "https://github.com/DioxusLabs/taffy"
+ACSS_REGISTRY_RELEASES = {"f260e145846cad07930614b7099dd45d1fe3658e": "0.0.24"}
 
 
 def fail(message: str) -> None:
@@ -100,6 +103,8 @@ def pins() -> dict:
     if not re.search(r'^acde-scene = \{ path = "\.\./\.\./scene" \}$', blitz, re.M):
         fail("the blitz fork must use the enclosing libacde checkout's scene crate")
     acss_url, acss_rev = git_dep(blitz, "acss")
+    published_acss = ACSS_REGISTRY_RELEASES.get(acss_rev)
+    acss_version = published_acss or git_version(field(show(acss_url, acss_rev, "Cargo.toml"), "version"), acss_rev)
     taffy_url, taffy_rev = git_dep(blitz, "taffy")
     if taffy_url != TAFFY_URL:
         fail(f"taffy comes from {taffy_url}, not {TAFFY_URL}")
@@ -112,7 +117,8 @@ def pins() -> dict:
         "version": version,
         "blitz": (BLITZ_URL, blitz_rev, f"{git_version(blitz_version[1], blitz_rev)}.scene.s{scene_tree[:7]}"),
         "acde-scene": scene_version,
-        "acss": (acss_url, acss_rev, git_version(field(show(acss_url, acss_rev, "Cargo.toml"), "version"), acss_rev)),
+        "acss": (acss_url, acss_rev, acss_version),
+        "reuse_acss": published_acss is not None,
         "taffy": git_version(taffy_version, taffy_rev),
         "debug_timer": field(show(BLITZ_URL, blitz_rev, "packages/debug_timer/Cargo.toml"), "version"),
     }
@@ -148,12 +154,13 @@ def archive(repo: Path, rev: str, into: Path) -> None:
     tar.unlink()
 
 
-def path_dep(text: str, key: str, url: str, rev: str, version: str, path: str, package: str | None = None) -> str:
+def path_dep(text: str, key: str, url: str, rev: str, version: str, path: str | None, package: str | None = None) -> str:
     rename = f'package = "{package}", ' if package else ""
+    path_field = f', path = "{path}"' if path is not None else ""
     return sub(
         text,
         rf'^({re.escape(key)} = \{{ )git = "{re.escape(url)}", rev = "{rev}"',
-        rf'\g<1>{rename}version = "={version}", path = "{path}"',
+        rf'\g<1>{rename}version = "={version}"{path_field}',
     )
 
 
@@ -172,12 +179,15 @@ def stage(directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
 
     acss_url, acss_rev, acss_version = p["acss"]
-    archive(fetch(acss_url, acss_rev), acss_rev, directory / "acss")
-    manifest = directory / "acss/Cargo.toml"
-    text = manifest.read_text(encoding="utf-8")
-    text = sub(text, r'^version = "[^"]+"$', f'version = "{acss_version}"')
-    text = sub(text, r'^repository = "[^"]+"$', f'repository = "{REPOSITORY}"')
-    manifest.write_text(drop_publish_false(text), encoding="utf-8")
+    if p["reuse_acss"]:
+        if not on_crates_io("acss", acss_version):
+            fail(f"acss {acss_version} must be available on crates.io")
+    else:
+        archive(fetch(acss_url, acss_rev), acss_rev, directory / "acss")
+        manifest = directory / "acss/Cargo.toml"
+        text = manifest.read_text(encoding="utf-8")
+        text = sub(text, r'^version = "[^"]+"$', f'version = "{acss_version}"')
+        manifest.write_text(drop_publish_false(text), encoding="utf-8")
 
     url, rev, blitz_version = p["blitz"]
     archive(fetch(url, rev), rev, directory / "blitz")
@@ -192,7 +202,7 @@ def stage(directory: Path) -> None:
             rf'^({re.escape(crate)} = \{{ )version = "=[^"]+", path',
             rf'\g<1>{package}version = "={blitz_version}", path',
         )
-    text = path_dep(text, "acss", acss_url, acss_rev, acss_version, "../acss")
+    text = path_dep(text, "acss", acss_url, acss_rev, acss_version, None if p["reuse_acss"] else "../acss")
     scene_version = p["acde-scene"]
     text = sub(
         text, r'^acde-scene = \{ path = "\.\./\.\./scene" \}$',
@@ -209,6 +219,10 @@ def stage(directory: Path) -> None:
         member.write_text(
             sub(member.read_text(encoding="utf-8"), rf'^name = "{crate}"$', f'name = "acde-{crate}"'), encoding="utf-8"
         )
+
+    for crate in BLITZ_CRATES + ["acss_taffy"]:
+        for license_file in ("LICENSE-MIT", "LICENSE-APACHE"):
+            shutil.copyfile(directory / "blitz" / license_file, directory / "blitz/packages" / crate / license_file)
 
     archive(ROOT, "HEAD", directory / "libacde")
     lib = directory / "libacde"
@@ -234,6 +248,18 @@ def stage(directory: Path) -> None:
     for crate in ("dirs", "wire"):
         member = lib / crate / "Cargo.toml"
         member.write_text(drop_publish_false(member.read_text(encoding="utf-8")), encoding="utf-8")
+    for crate in ("scene", "dirs", "wire"):
+        shutil.copyfile(lib / "LICENSE", lib / crate / "LICENSE")
+    wire = lib / "wire"
+    (wire / "acde-api").mkdir()
+    for file in ("api-level", "min-api-level"):
+        shutil.copyfile(lib / "acde-api" / file, wire / "acde-api" / file)
+    shutil.copytree(lib / "protocol/acompositor", wire / "protocol/acompositor")
+    channel = wire / "src/channel.rs"
+    channel.write_text(sub(channel.read_text(encoding="utf-8"), r'\.\./\.\./acde-api/', '../acde-api/', count=2), encoding="utf-8")
+    compositor = wire / "src/acompositor.rs"
+    compositor.write_text(sub(compositor.read_text(encoding="utf-8"), r'\.\./protocol/acompositor/', 'protocol/acompositor/', count=6), encoding="utf-8")
+    (directory / "source-commit").write_text(run("git", "rev-parse", "HEAD", cwd=ROOT, capture=True), encoding="utf-8")
     print(f"crates.py: staged in {directory}")
     plan(p)
 
@@ -262,7 +288,10 @@ def on_crates_io(crate: str, version: str) -> bool:
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return json.load(response)["version"]["num"] == version
+            record = json.load(response)["version"]
+            if record.get("yanked"):
+                fail(f"{crate} {version} is yanked and cannot be reused")
+            return record["num"] == version
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return False
@@ -292,11 +321,16 @@ def check(directory: Path) -> None:
 
 
 def publish(directory: Path) -> None:
+    head = run("git", "rev-parse", "HEAD", cwd=ROOT, capture=True)
+    marker = directory / "source-commit"
+    if not marker.is_file() or marker.read_text(encoding="utf-8") != head:
+        fail("staged sources do not match HEAD; stage the release again")
     p = pins()
     for crate, version, workspace in order(p):
         if on_crates_io(crate, version):
             print(f"crates.py: {crate} {version} is on crates.io")
             continue
+        print(f"crates.py: publishing {crate} {version}", flush=True)
         run("cargo", "publish", "--allow-dirty", "-p", crate, "--target-dir", str(directory / "target"),
             cwd=directory / workspace)
         print(f"crates.py: published {crate} {version}")

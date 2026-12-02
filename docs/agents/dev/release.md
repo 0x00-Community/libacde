@@ -10,7 +10,8 @@ libacde 和编进它的几个 crate 也发在 crates.io. 仓库里的 crate 仍�
 
 - `python3 scripts/crates.py plan`: 要发的 crate、各自的版本、crates.io 上有没有.
 - `python3 scripts/crates.py stage DIR`: 把 libacde (HEAD, 含 `scene/`)、blitz fork (子模块指的提交)、acss (钉的提交) 放进 DIR,
-  改写清单: git 依赖换成指向放好的那份的 path 依赖加精确版本, 去掉 `publish = false`, repository 写本仓库, libacde 加 description.
+  改写清单: git 依赖换成精确 registry 版本或带精确版本的 staging path 依赖, 去掉 `publish = false`, 为各包带上许可证.
+  已发布且提交一致的 acss 直接复用 registry 版本.
 - `python3 scripts/crates.py check DIR`: cargo check 放好的 libacde, 再去掉 `[patch.crates-io]` 查一次.
 - 先 `cargo login` (一次, token 只在 cargo 自己的 credentials 里), 再 `python3 scripts/crates.py publish DIR`: 按依赖顺序发
   crates.io 上还没有的版本.
