@@ -1,18 +1,18 @@
 use base64::Engine;
 
-pub(super) fn map_for(url: &str, source: &str, lines: usize) -> Option<String> {
+pub(super) fn map_for(url: &str, source: &[u8], lines: impl FnOnce() -> usize) -> Option<String> {
     map_url(url, source, lines).map(|map| format!("\n//# sourceMappingURL={map}"))
 }
 
-pub(super) fn map_url(url: &str, source: &str, lines: usize) -> Option<String> {
+fn map_url(url: &str, source: &[u8], lines: impl FnOnce() -> usize) -> Option<String> {
     if !crate::host::bundle::is_bundle(url) {
         return None;
     }
-    let last = source.trim_end().rsplit('\n').next().unwrap_or_default();
-    if last.starts_with("//# sourceMappingURL=") {
+    let last = source.trim_ascii_end().rsplit(|b| *b == b'\n').next().unwrap_or_default();
+    if last.starts_with(b"//# sourceMappingURL=") {
         return None;
     }
-    Some(inline(lines))
+    Some(inline(lines()))
 }
 
 fn inline(lines: usize) -> String {
@@ -49,8 +49,11 @@ mod tests {
     #[test]
     fn only_runtime_bundles_without_their_own_map_get_one() {
         let bundle = crate::host::bundle::PAGE_URL;
-        assert!(map_for(bundle, "a()\nb()", 3).is_some());
-        assert!(map_for(bundle, "a()\n//# sourceMappingURL=page.js.map\n", 3).is_none(), "a dev build's own map wins");
-        assert!(map_for("file:///elsewhere/app.js", "a()", 1).is_none(), "page scripts are left alone");
+        assert!(map_for(bundle, b"a()\nb()", || 3).is_some());
+        assert!(map_for(bundle, b"a()\n//# sourceMappingURL=page.js.map\n", || 3).is_none(), "a dev build's own map wins");
+        assert!(
+            map_for("file:///elsewhere/app.js", b"a()", || unreachable!("lines are counted only for a runtime bundle")).is_none(),
+            "page scripts are left alone"
+        );
     }
 }

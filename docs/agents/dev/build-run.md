@@ -108,6 +108,8 @@ Rust 一律 `log` 的宏, `src/log` (`acde-log`) 装 env_logger: `RUST_LOG` 追�
 | --- | --- | --- |
 | `perf::latency` | acdes 的 crates/window | 输入到上屏: `<kind> owner= ms=`, 分段 `queue` `js` `render` `raster` `present` |
 | `perf::task` | src/host | 事件循环里超过 8 ms 的任务: `task ms= hook=`, V8 自己的 `v8` |
+| `perf::script` | src/host `modules.rs` | 每个编译的模块: `<web> module <url> bytes= ms=` (字符数和建字符串加编译的时间) |
+| `perf::sync` | src/host `backend.rs` | 页面和 worker 阻塞等后端的请求 (`requestSync`, 如后端供的模块): `<web> <路径> bytes= chunks= ms=` |
 | `perf::frame` | render | `<web> commit= resolve= paint= finish= ms=`, 面板的 `panel <id> commands= damage ms=` |
 | `perf::resolve` | render `engine.rs` | 页面的调用 (量尺寸、`getComputedStyle`、ResizeObserver 送之前的量) 逼着在页面线程上重算样式和排版, 且 ≥ 4 ms 的: `<web> forced ms=` |
 | `perf::webgl` | src/webgl | 新建的渲染管线: `pipeline program= cached= ms= key=` (着色器缓存冷时 Metal 在这里同步编译, 一条几十毫秒) |

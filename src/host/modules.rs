@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Instant;
 
+use crate::host::bind;
 use crate::host::realm::{self, realm_local};
 
 pub trait Loader {
@@ -16,7 +18,7 @@ struct Map {
     by_hash: HashMap<i32, Vec<(v8::Global<v8::Module>, String)>>,
     builtins: HashMap<String, v8::Global<v8::Object>>,
     refused: HashMap<String, String>,
-    inline_source: Option<v8::Global<v8::Function>>,
+    module_bytes: Option<v8::Global<v8::Function>>,
 }
 
 realm_local! {
@@ -39,7 +41,9 @@ const UNALIASED: [&str; 9] = ["http", "https", "ws", "wss", "file", "data", "blo
 /// URL of the page's origin `origin`. An alias for the same `from` replaces the earlier one.
 pub fn add_url_alias(from: &str, to: &str, origin: &str) -> Result<(), String> {
     let scheme = from.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
-    let Some(scheme) = scheme.filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) && s.starts_with(|c: char| c.is_ascii_alphabetic())) else {
+    let Some(scheme) = scheme
+        .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)) && s.starts_with(|c: char| c.is_ascii_alphabetic()))
+    else {
         return Err(format!("alias: {from} does not start with <scheme>://"));
     };
     if UNALIASED.contains(&scheme.as_str()) {
@@ -137,6 +141,8 @@ fn loader() -> Result<Rc<dyn Loader>, String> {
 
 pub const SCHEME: &str = "acde:";
 
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+
 pub fn define(scope: &mut v8::PinScope, url: &str, exports: v8::Local<v8::Object>) {
     let exports = v8::Global::new(scope, exports);
     MAP.with(|m| {
@@ -218,17 +224,27 @@ fn cached<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'
     MAP.with(|m| m.borrow().by_url.get(url).map(|g| v8::Local::new(scope, g)))
 }
 
-fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Option<v8::Local<'s, v8::Module>> {
+fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &[u8]) -> Option<v8::Local<'s, v8::Module>> {
     if let Some(module) = cached(scope, url) {
         return Some(module);
     }
+    let started = Instant::now();
     let name = v8::String::new(scope, url)?;
-    let text = v8::String::new(scope, &crate::host::inspector::module_source(url, source))?;
+    let text = crate::host::inspector::module_text(url, source);
+    let text = v8::String::new_from_utf8(scope, &text, v8::NewStringType::Normal)?;
     let origin = v8::ScriptOrigin::new(scope, name.into(), 0, 0, false, -1, None, false, false, true, None);
     let mut source = v8::script_compiler::Source::new(text, Some(&origin));
     let module = v8::script_compiler::compile_module(scope, &mut source)?;
+    log::debug!(target: "perf::script", "{} module {url} bytes={} ms={:.3}", crate::host::rt::web_name(), text.length(), crate::log::since_ms(started));
     remember(scope, url, module);
     Some(module)
+}
+
+fn compile_given<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, given: v8::Local<'s, v8::Value>) -> Option<v8::Local<'s, v8::Module>> {
+    match bind::with_bytes(given, |bytes| compile(scope, url, bytes.strip_prefix(BOM).unwrap_or(bytes))) {
+        Some(module) => module,
+        None => thrown(scope, Err(format!("libacde: module {url}: the module source is not UTF-8 bytes"))),
+    }
 }
 
 fn compile_graph<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Module>> {
@@ -238,19 +254,21 @@ fn compile_graph<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::
     if let Some(exports) = builtin(scope, url) {
         return synthetic(scope, url, exports);
     }
-    let source = match url.starts_with("blob:") || url.starts_with("data:") {
-        true => inline_source(scope, url)?,
+    let module = match url.starts_with("blob:") || url.starts_with("data:") {
+        true => {
+            let given = inline_source(scope, url)?;
+            compile_given(scope, url, given)?
+        }
         false => match loader().and_then(|loader| loader.load(url)) {
-            Ok(source) => source,
+            Ok(source) => compile(scope, url, source.as_bytes())?,
             // no local file: a page's own origin may have it from its app's backend, which the page's JS asks
             Err(error) if url.starts_with("http:") || url.starts_with("https:") => match served_source(scope, url)? {
-                Some(source) => source,
+                Some(given) => compile_given(scope, url, given)?,
                 None => return thrown(scope, Err(error)),
             },
             Err(error) => return thrown(scope, Err(error)),
         },
     };
-    let module = compile(scope, url, &source)?;
     imports(scope, module, url)?;
     Some(module)
 }
@@ -283,12 +301,12 @@ fn resolve_callback<'s>(
     })
 }
 
-pub fn set_inline_source(function: Option<v8::Global<v8::Function>>) {
-    MAP.with(|m| m.borrow_mut().inline_source = function);
+pub fn set_module_bytes(function: Option<v8::Global<v8::Function>>) {
+    MAP.with(|m| m.borrow_mut().module_bytes = function);
 }
 
-fn inline_source(scope: &mut v8::PinScope, url: &str) -> Option<String> {
-    let Some(function) = MAP.with(|m| m.borrow().inline_source.clone()) else {
+fn inline_source<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Value>> {
+    let Some(function) = MAP.with(|m| m.borrow().module_bytes.clone()) else {
         return thrown(scope, Err(format!("libacde: module {url}: this page reads no blob: or data: modules")));
     };
     let function = v8::Local::new(scope, function);
@@ -298,18 +316,18 @@ fn inline_source(scope: &mut v8::PinScope, url: &str) -> Option<String> {
     if source.is_null_or_undefined() {
         return thrown(scope, Err(format!("libacde: module {url}: no such blob: or data: URL")));
     }
-    Some(source.to_rust_string_lossy(scope))
+    Some(source)
 }
 
-/// The source the realm's module source function gives for `url`: `Some(None)` when it has none (or there is no such
+/// The UTF-8 bytes the realm's module bytes function gives for `url`: `Some(None)` when it has none (or there is no such
 /// function), `None` when it threw (the exception stays pending).
-fn served_source(scope: &mut v8::PinScope, url: &str) -> Option<Option<String>> {
-    let Some(function) = MAP.with(|m| m.borrow().inline_source.clone()) else { return Some(None) };
+fn served_source<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<Option<v8::Local<'s, v8::Value>>> {
+    let Some(function) = MAP.with(|m| m.borrow().module_bytes.clone()) else { return Some(None) };
     let function = v8::Local::new(scope, function);
     let receiver = v8::undefined(scope).into();
     let arg = v8::String::new(scope, url)?.into();
     let source = function.call(scope, receiver, &[arg])?;
-    Some((!source.is_null_or_undefined()).then(|| source.to_rust_string_lossy(scope)))
+    Some((!source.is_null_or_undefined()).then_some(source))
 }
 
 fn thrown<T>(scope: &mut v8::PinScope, result: Result<T, String>) -> Option<T> {
@@ -380,7 +398,7 @@ pub fn import<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Loc
 
 pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Option<v8::Local<'s, v8::Promise>> {
     evaluate(scope, |tc| {
-        let module = compile(tc, url, source)?;
+        let module = compile(tc, url, source.as_bytes())?;
         imports(tc, module, url)?;
         Some(module)
     })
@@ -460,7 +478,10 @@ mod tests {
         let origin = "http://acde.local";
         let page = "http://acde.local/__acde_electron/protocol/vscode-file/~";
         super::add_url_alias("vscode-file://", page, origin).unwrap();
-        assert_eq!(super::url_alias("vscode-file://vscode-app/out/a.js").as_deref(), Some("http://acde.local/__acde_electron/protocol/vscode-file/~vscode-app/out/a.js"));
+        assert_eq!(
+            super::url_alias("vscode-file://vscode-app/out/a.js").as_deref(),
+            Some("http://acde.local/__acde_electron/protocol/vscode-file/~vscode-app/out/a.js")
+        );
         assert_eq!(super::url_alias("VSCODE-FILE://vscode-app/x").as_deref(), Some("http://acde.local/__acde_electron/protocol/vscode-file/~vscode-app/x"));
         super::add_url_alias("vscode-file://vscode-app/special/", "http://acde.local/special/", origin).unwrap();
         assert_eq!(super::url_alias("vscode-file://vscode-app/special/b.js").as_deref(), Some("http://acde.local/special/b.js"), "the longest prefix wins");

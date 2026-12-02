@@ -82,6 +82,7 @@ export class MockHost implements HostNative {
     throw new Error(`modules are not supported in tests: ${url}`)
   }
   moduleSource: ((url: string) => string | null) | null = null
+  moduleBytes: ((url: string) => Uint8Array | null) | null = null
   readonly aliases: [string, string][] = []
 
   addUrlAlias(from: string, to: string): void {
@@ -99,6 +100,10 @@ export class MockHost implements HostNative {
 
   setModuleSource(source: ((url: string) => string | null) | null): void {
     this.moduleSource = source
+  }
+
+  setModuleBytes(bytes: ((url: string) => Uint8Array | null) | null): void {
+    this.moduleBytes = bytes
   }
 
   refuseModule(url: string): void {

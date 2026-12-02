@@ -628,6 +628,7 @@ test('moduleSource: a module of the page\'s origin with no local file comes from
       '/served/mod.js': [200, 'text/javascript; charset=utf-8', 'export default 3'],
       '/served/data.json': [200, 'application/json', '{}'],
       '/served/gone.js': [404, 'text/plain', 'nope'],
+      '/served/split.js': [200, 'text/javascript', ['export ', 'default ', '5']],
     }
     globalThis.asked = []
     __acdeDom.installBackendTransport({
@@ -636,7 +637,9 @@ test('moduleSource: a module of the page\'s origin with no local file comes from
       requestSync(to, method, path) {
         asked.push(method + ' ' + path)
         const [status, type, body] = answers[path] ?? [404, 'text/plain', '']
-        return [{ type: 'head', status, statusText: 'X', headers: [['content-type', type]] }, { type: 'chunk', data: enc.encode(body) }, { type: 'end' }]
+        const chunks = (Array.isArray(body) ? body : [body]).map((part) => ({ type: 'chunk', data: enc.encode(part) }))
+        globalThis.lastChunks = chunks.map((c) => c.data)
+        return [{ type: 'head', status, statusText: 'X', headers: [['content-type', type]] }, ...chunks, { type: 'end' }]
       },
       abort() {}, websocket() { return 0 }, send() {}, close() {},
     })
@@ -648,6 +651,12 @@ test('moduleSource: a module of the page\'s origin with no local file comes from
   assert.throws(() => moduleSource('http://acde.local/served/gone.js'), /HTTP 404/)
   assert.equal(moduleSource('https://example.com/x.js'), null, 'another host is not the app\'s backend')
   assert.deepEqual(web.json('asked'), ['GET /served/mod.js', 'GET /served/data.json', 'GET /served/gone.js'])
+  const moduleBytes = web.host.moduleBytes!
+  const bytes = moduleBytes('http://acde.local/served/mod.js')!
+  assert.equal(new TextDecoder().decode(bytes), 'export default 3')
+  assert.ok(web.run('lastChunks[0]') === bytes, 'one chunk is handed on as it came, not copied')
+  assert.equal(new TextDecoder().decode(moduleBytes('http://acde.local/served/split.js')!), 'export default 5', 'several chunks are joined')
+  assert.equal(moduleSource('http://acde.local/served/split.js'), 'export default 5')
 })
 
 test('a URL of the app\'s own scheme the page aliases loads from the page\'s origin (modules resolve through the same table, modules.rs)', async () => {

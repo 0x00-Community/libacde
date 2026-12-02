@@ -152,13 +152,16 @@ fn dev() -> bool {
 
 const TAIL: &str = "\n;";
 
-pub fn module_source<'a>(url: &str, source: &'a str) -> std::borrow::Cow<'a, str> {
+pub fn module_text<'a>(url: &str, source: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
     if !dev() {
         return source.into();
     }
-    let mut text = format!("{source}{TAIL}");
-    if let Some(map) = ignore::map_for(url, source, text.lines().count()) {
-        text.push_str(&map);
+    let map = ignore::map_for(url, source, || source.iter().filter(|b| **b == b'\n').count() + TAIL.matches('\n').count() + 1);
+    let mut text = Vec::with_capacity(source.len() + TAIL.len() + map.as_ref().map_or(0, String::len));
+    text.extend_from_slice(source);
+    text.extend_from_slice(TAIL.as_bytes());
+    if let Some(map) = map {
+        text.extend_from_slice(map.as_bytes());
     }
     text.into()
 }
