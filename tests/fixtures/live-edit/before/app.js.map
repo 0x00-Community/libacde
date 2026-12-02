@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["source.ts"],
+  "sourcesContent": ["type Sample = { count: number };\nexport function entry(sample: Sample): number {\n  const output: number = sample.count + 1;\n  return output;\n}\nObject.assign(globalThis, { liveEntry: entry });\n"],
+  "mappings": "AACO,SAAS,MAAM,OAAwB,CAC5C,MAAM,OAAiB,OAAO,MAAQ,EACtC,OAAO,MACT,CACA,OAAO,OAAO,WAAY,CAAE,UAAW,KAAM,CAAC",
+  "names": []
+}

@@ -54,6 +54,7 @@ oxc_ast_visit = "=0.158.0"
 oxc_parser = "=0.158.0"
 oxc_span = "=0.158.0"
 oxc_syntax = "=0.158.0"
+sourcemap = "=9.3.2"
 log = { version = "=0.4.35", features = ["std"] }
 # log: env_logger behind the log module (written on its own thread)
 env_logger = { version = "=0.11.12", default-features = false }

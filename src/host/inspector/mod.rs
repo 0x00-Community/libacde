@@ -15,6 +15,7 @@ use crate::host::rt;
 mod devtools;
 mod ignore;
 mod live_edit;
+mod live_map;
 mod page;
 mod remote;
 
@@ -61,6 +62,28 @@ struct Inbox {
     reply: RefCell<Option<String>>,
     scripts: RefCell<HashMap<String, String>>,
     script_urls: RefCell<HashMap<String, String>>,
+    script_hashes: RefCell<HashMap<String, String>>,
+}
+
+impl Inbox {
+    fn remember(&self, text: &str) {
+        if !text.contains("\"Debugger.scriptParsed\"") {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else { return };
+        let params = &value["params"];
+        if let (Some(url), Some(id)) = (params["url"].as_str(), params["scriptId"].as_str())
+            && !url.is_empty()
+        {
+            self.script_urls.borrow_mut().insert(id.to_owned(), url.to_owned());
+            if let Some(hash) = params["hash"].as_str() {
+                self.script_hashes.borrow_mut().insert(id.to_owned(), hash.to_owned());
+            }
+            if params["isModule"].as_bool() == Some(true) {
+                self.scripts.borrow_mut().insert(url.to_owned(), id.to_owned());
+            }
+        }
+    }
 }
 
 struct Replies(Rc<Inbox>);
@@ -71,19 +94,8 @@ impl ChannelImpl for Replies {
     }
 
     fn send_notification(&self, mut message: UniquePtr<StringBuffer>) {
-        let Some(text) = message.as_mut().map(|m| m.string().to_string()) else { return };
-        if !text.contains("\"Debugger.scriptParsed\"") {
-            return;
-        }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { return };
-        let params = &value["params"];
-        if let (Some(url), Some(id)) = (params["url"].as_str(), params["scriptId"].as_str())
-            && !url.is_empty()
-        {
-            self.0.script_urls.borrow_mut().insert(id.to_owned(), url.to_owned());
-            if params["isModule"].as_bool() == Some(true) {
-                self.0.scripts.borrow_mut().insert(url.to_owned(), id.to_owned());
-            }
+        if let Some(text) = message.as_mut().map(|message| message.string().to_string()) {
+            self.0.remember(&text);
         }
     }
 
@@ -99,7 +111,7 @@ struct Breakpoints {
 
 type BreakpointReplies = Rc<Breakpoints>;
 
-struct Forward(Sink, page::Resolving, BreakpointReplies);
+struct Forward(Sink, page::Resolving, BreakpointReplies, Rc<Inbox>);
 
 impl ChannelImpl for Forward {
     fn send_response(&self, id: i32, mut message: UniquePtr<StringBuffer>) {
@@ -115,6 +127,7 @@ impl ChannelImpl for Forward {
 
     fn send_notification(&self, mut message: UniquePtr<StringBuffer>) {
         if let Some(text) = message.as_mut().map(|m| m.string().to_string()) {
+            self.3.remember(&text);
             (self.0)(text);
         }
     }
@@ -231,7 +244,7 @@ pub fn dispatch_posted(scope: &mut v8::PinScope) {
                 let Some(s) = s.as_ref() else { return };
                 s.page.connected(id, sink.clone());
                 let breakpoints = BreakpointReplies::default();
-                let channel = Channel::new(Box::new(Forward(sink, s.page.resolving(id), breakpoints.clone())));
+                let channel = Channel::new(Box::new(Forward(sink, s.page.resolving(id), breakpoints.clone(), s.main.inbox.clone())));
                 let session = s.inspector.connect(GROUP, channel, StringView::empty(), V8InspectorClientTrustLevel::FullyTrusted);
                 if s.extra.borrow_mut().insert(id, Rc::new(ExtraSession { session, breakpoints })).is_none() {
                     rt::current().keep_alive(true);
@@ -387,7 +400,6 @@ fn debugging() {
 }
 
 fn script_url(script_id: &str) -> Option<String> {
-    debugging();
     STATE.with(|state| {
         let state = state.borrow();
         let scripts = state.as_ref()?.main.inbox.scripts.borrow();
@@ -409,30 +421,35 @@ fn breakpoint_message(pending: &BreakpointReplies, message: &str) -> Option<Stri
     let params = &request["params"];
     let location = &params["location"];
     let script_id = location["scriptId"].as_str()?;
-    let url = script_url(script_id)?;
-    if !live_edit::is_editable(&url) {
-        return None;
-    }
-    let mut pattern = String::from("^");
-    for letter in url.chars() {
-        if ".^$*+?()[]{}|\\".contains(letter) {
-            pattern.push('\\');
+    let address = if let Some(url) = script_url(script_id) {
+        if location.get("columnNumber").is_some() || !live_edit::is_editable(&url) {
+            return None;
         }
-        pattern.push(letter);
-    }
-    pattern.push_str("$(?:)");
+        let mut pattern = String::from("^");
+        for letter in url.chars() {
+            if ".^$*+?()[]{}|\\".contains(letter) {
+                pattern.push('\\');
+            }
+            pattern.push(letter);
+        }
+        pattern.push_str("$(?:)");
+        ("urlRegex", pattern)
+    } else {
+        let hash = STATE.with(|state| {
+            let state = state.borrow();
+            let inbox = &state.as_ref()?.main.inbox;
+            let editable = inbox.script_urls.borrow().get(script_id).is_some_and(|url| live_edit::is_editable(url));
+            editable.then(|| inbox.script_hashes.borrow().get(script_id).cloned()).flatten()
+        })?;
+        ("scriptHash", hash)
+    };
     let line = location["lineNumber"].as_u64()?;
     let column = location["columnNumber"].as_u64().unwrap_or(0);
     let condition = params["condition"].as_str().unwrap_or_default();
     pending.pending.borrow_mut().insert(id, script_id.into());
-    Some(
-        json!({
-            "id": id,
-            "method": "Debugger.setBreakpointByUrl",
-            "params": {"urlRegex": pattern, "lineNumber": line, "columnNumber": column, "condition": condition }
-        })
-        .to_string(),
-    )
+    let mut params = json!({ "lineNumber": line, "columnNumber": column, "condition": condition });
+    params[address.0] = Value::String(address.1);
+    Some(json!({ "id": id, "method": "Debugger.setBreakpointByUrl", "params": params }).to_string())
 }
 
 fn breakpoint_reply(pending: &BreakpointReplies, text: &str, script_id: &str) -> Option<String> {
@@ -478,7 +495,7 @@ fn has_active_generator(url: &str, lookup: &str, changed: &[usize]) -> Result<bo
     }
 
     let call = format!("{lookup}Body={lookup}({},", serde_json::to_string(url).unwrap());
-    let delegate = format!("function* {lookup}Generator");
+    let delegate = format!("* {lookup}Generator");
     debugging();
     let active = (|| {
         for expression in ["Object.getPrototypeOf((function*(){}).prototype)", "Object.getPrototypeOf((async function*(){}).prototype)"] {

@@ -158,6 +158,10 @@ pub const SCHEME: &str = "acde:";
 
 const BOM: &[u8] = b"\xEF\xBB\xBF";
 
+pub fn load_source_map(url: &str) -> Option<String> {
+    loader().ok()?.load(url).ok()
+}
+
 pub fn define(scope: &mut v8::PinScope, url: &str, exports: v8::Local<v8::Object>) {
     let exports = v8::Global::new(scope, exports);
     MAP.with(|m| {
@@ -1155,5 +1159,177 @@ mod cdp_compat {
             assert_eq!(actual["update"]["result"]["status"], status, "{actual}");
             assert_eq!(actual["result"], expected, "{actual}");
         }
+    }
+
+    #[test]
+    fn adding_an_inner_function_does_not_rebind_existing_callbacks() {
+        let source = "export function entry(n) { return n + 1; }\nexport function keep(n) { return n + 9; }\nObject.assign(globalThis, { entry, keep });\n";
+        let edit = source.replace("return n + 1;", "const twice = x => x * 2; return twice(n) + 1;");
+        let actual = probe(source, "globalThis.before = keep", &edit, "[entry(2), keep(2), Number(before === keep)].join(',')", false, false);
+        assert_eq!(actual["update"]["result"]["status"], "Ok", "{actual}");
+        assert_eq!(actual["result"], "5,11,1", "{actual}");
+    }
+
+    #[test]
+    fn edited_generator_methods_keep_their_super_receiver() {
+        let source = "const base = { get value(){return this.stored}, set value(n){this.stored=n}, mult(n){return this.stored*n} };\n\
+                      const target = { __proto__: base, stored:2, *run(n){ super.value=super.value+1; yield super.mult(n); } };\n\
+                      export const entry=target.run; globalThis.entry=target.run.bind(target);\n";
+        let edit = source.replace("yield super.mult(n);", "yield super.mult(n) + 100;");
+        let actual = probe(source, "", &edit, "[...entry(2)].join(',')", false, false);
+        assert_eq!(actual["update"]["result"]["status"], "Ok", "{actual}");
+        assert_eq!(actual["result"], "106", "{actual}");
+    }
+
+    #[test]
+    fn mapped_typescript_breakpoints_pause_and_remove_in_original_and_edited_code() {
+        use std::cell::Cell;
+        use std::sync::Mutex;
+
+        use base64::Engine;
+        use serde_json::{Value, json};
+
+        const BEFORE: &str = include_str!("../../tests/fixtures/live-edit/before/app.js");
+        const AFTER: &str = include_str!("../../tests/fixtures/live-edit/after/app.js");
+        const BEFORE_MAP: &str = include_str!("../../tests/fixtures/live-edit/before/app.js.map");
+        const AFTER_MAP: &str = include_str!("../../tests/fixtures/live-edit/after/app.js.map");
+
+        struct Bundle {
+            edited: Rc<Cell<bool>>,
+        }
+
+        impl Loader for Bundle {
+            fn resolve(&self, specifier: &str, referrer: &str) -> Result<String, String> {
+                Memory(String::new()).resolve(specifier, referrer)
+            }
+
+            fn load(&self, url: &str) -> Result<String, String> {
+                match (url, self.edited.get()) {
+                    (URL, true) => Ok(AFTER.into()),
+                    (URL, false) => Ok(BEFORE.into()),
+                    ("http://acde.local/app.js.map", true) => Ok(AFTER_MAP.into()),
+                    ("http://acde.local/app.js.map", false) => Ok(BEFORE_MAP.into()),
+                    _ => Err(format!("no {url}")),
+                }
+            }
+        }
+
+        engine_runs(|runtime| {
+            use crate::host::inspector::{attach, dispatch_posted, remote, stop};
+
+            let edited = Rc::new(Cell::new(false));
+            set_loader(Rc::new(Bundle { edited: edited.clone() }));
+            runtime.task(|scope| {
+                attach(scope, "mapped-live-edit");
+                let promise = import(scope, URL).unwrap();
+                scope.perform_microtask_checkpoint();
+                assert_eq!(promise.state(), v8::PromiseState::Fulfilled);
+            });
+            let remote = remote().unwrap();
+            let scripts = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let parsed = scripts.clone();
+            let (tx, rx) = channel::<Value>();
+            let rx = Arc::new(Mutex::new(rx));
+            let session = remote.connect(Arc::new(move |text| {
+                let event: Value = serde_json::from_str(&text).unwrap();
+                if event["method"] == "Debugger.scriptParsed" && event["params"]["url"] == URL {
+                    parsed.lock().unwrap().push(event["params"].clone());
+                }
+                _ = tx.send(event);
+            }));
+            let id = Cell::new(0);
+            let send = |runtime: &mut crate::host::rt::Runtime, method, params| {
+                let request = id.get() + 1;
+                id.set(request);
+                remote.send(session, json!({"id":request,"method":method,"params":params}).to_string());
+                runtime.task(dispatch_posted);
+                next(&rx.lock().unwrap(), Duration::from_secs(4), |event| event["id"] == request).unwrap()
+            };
+            let run = |runtime: &mut crate::host::rt::Runtime| {
+                runtime.task(|scope| bind::run_script(scope, "liveEntry({count: 2})", "assert.js").unwrap().number_value(scope).unwrap())
+            };
+            send(runtime, "Debugger.enable", json!({}));
+
+            let original = scripts.lock().unwrap().last().unwrap().clone();
+            for (which, expected) in [(0, 3.0), (1, 102.0)] {
+                if which == 1 {
+                    edited.set(true);
+                    let edit = send(runtime, "Debugger.setScriptSource", json!({"scriptId":original["scriptId"],"scriptSource":AFTER}));
+                    assert_eq!(edit["result"]["status"], "Ok", "{edit}");
+                    assert_eq!(run(runtime), expected, "run the replacement and compile its eval script in the same module session");
+                }
+
+                let parsed = scripts.lock().unwrap().last().unwrap().clone();
+                let script_id = parsed["scriptId"].as_str().unwrap();
+                let advertised = parsed["sourceMapURL"].as_str().expect("V8 reported a source map");
+                let map = if let Some(encoded) = advertised.strip_prefix("data:application/json;base64,") {
+                    sourcemap::SourceMap::from_slice(&base64::engine::general_purpose::STANDARD.decode(encoded).unwrap()).unwrap()
+                } else {
+                    assert_eq!(advertised, "app.js.map");
+                    sourcemap::SourceMap::from_slice((if which == 0 { BEFORE_MAP } else { AFTER_MAP }).as_bytes()).unwrap()
+                };
+                let locations = send(runtime, "Debugger.getPossibleBreakpoints", json!({"start":{"scriptId":script_id,"lineNumber":0,"columnNumber":0}}));
+                let authored = |location: &Value| {
+                    map.lookup_token(location["lineNumber"].as_u64()? as u32, location["columnNumber"].as_u64()? as u32)
+                        .filter(|token| token.get_source().is_some_and(|url| url.ends_with("source.ts")))
+                };
+                let location = locations["result"]["locations"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|location| location.get("type").is_none() && authored(location).is_some_and(|token| token.get_src_line() == 2))
+                    .unwrap_or_else(|| {
+                        let tokens =
+                            map.tokens().map(|t| (t.get_dst_line(), t.get_dst_col(), t.get_src_line(), t.get_src_col(), t.get_source())).collect::<Vec<_>>();
+                        panic!("the authored TypeScript calculation is breakable: {locations} {tokens:?}");
+                    });
+                let token = authored(location).unwrap();
+                let contents = token.get_source_view().unwrap().source();
+                assert!(contents.contains(if which == 0 { "count + 1;" } else { "count + 100;" }), "{contents}");
+                let breakpoint = send(
+                    runtime,
+                    "Debugger.setBreakpoint",
+                    json!({"location":{
+                        "scriptId":script_id,"lineNumber":location["lineNumber"],"columnNumber":location["columnNumber"]
+                    }}),
+                );
+                let breakpoint_id = breakpoint["result"]["breakpointId"].as_str().expect("a raw breakpoint for the mapped TS location").to_owned();
+
+                let driving = remote.clone();
+                let events = rx.clone();
+                let driver = std::thread::spawn(move || {
+                    let pause = next(&events.lock().unwrap(), Duration::from_secs(3), |event| event["method"] == "Debugger.paused");
+                    if pause.is_some() {
+                        driving.send(session, r#"{"id":100,"method":"Debugger.resume","params":{}}"#.to_owned());
+                    } else {
+                        driving.disconnect(session);
+                    }
+                    pause
+                });
+                assert_eq!(run(runtime), expected);
+                let pause =
+                    driver.join().unwrap().unwrap_or_else(|| panic!("the mapped breakpoint actually paused execution for revision {which}: {breakpoint}"));
+                let location = &pause["params"]["callFrames"][0]["location"];
+                let actual = scripts.lock().unwrap().iter().find(|script| script["scriptId"] == location["scriptId"]).cloned().unwrap();
+                assert_eq!(actual["sourceMapURL"], advertised);
+                assert_eq!(authored(location).unwrap().get_src_line(), 2);
+                send(runtime, "Debugger.removeBreakpoint", json!({"breakpointId":breakpoint_id}));
+
+                let driving = remote.clone();
+                let events = rx.clone();
+                let driver = std::thread::spawn(move || {
+                    let pause = next(&events.lock().unwrap(), Duration::from_millis(150), |event| event["method"] == "Debugger.paused");
+                    if pause.is_some() {
+                        driving.disconnect(session);
+                    }
+                    pause
+                });
+                assert_eq!(run(runtime), expected);
+                assert!(driver.join().unwrap().is_none(), "the removed mapped breakpoint no longer pauses");
+            }
+            remote.disconnect(session);
+            runtime.task(dispatch_posted);
+            stop();
+        });
     }
 }
