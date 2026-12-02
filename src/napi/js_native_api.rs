@@ -712,6 +712,34 @@ pub(crate) fn napi_create_string_utf8(env_ptr: *mut Env, string: *const c_char, 
 }
 
 #[napi_sym]
+pub(crate) fn napi_create_string_utf16(env_ptr: *mut Env, string: *const u16, length: usize, result: *mut napi_value) -> napi_status {
+    let env = check_env!(env_ptr);
+    check_arg!(env, result);
+    if length > 0 {
+        check_arg!(env, string);
+    }
+
+    let length = if length == NAPI_AUTO_LENGTH {
+        let mut end = 0;
+        while end <= c_int::MAX as usize && unsafe { string.add(end).read() } != 0 {
+            end += 1;
+        }
+        end
+    } else {
+        length
+    };
+    crate::return_status_if_false!(env, length <= c_int::MAX as usize, napi_invalid_arg);
+
+    let buffer = if length == 0 { &[] } else { unsafe { std::slice::from_raw_parts(string, length) } };
+    v8::callback_scope!(unsafe scope, env.context());
+    let Some(value) = v8::String::new_from_two_byte(scope, buffer, v8::NewStringType::Normal) else {
+        return napi_set_last_error(env_ptr, napi_generic_failure);
+    };
+    put!(result, value.into());
+    napi_clear_last_error(env_ptr)
+}
+
+#[napi_sym]
 fn napi_create_bigint_words<'s>(env: &'s mut Env, sign_bit: bool, word_count: usize, words: *const u64, result: *mut napi_value<'s>) -> napi_status {
     check_arg!(env, words);
     check_arg!(env, result);
