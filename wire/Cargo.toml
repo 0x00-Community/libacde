@@ -11,9 +11,15 @@ publish = false
 acompositor = ["dep:wayland-client", "dep:wayland-backend", "dep:wayland-scanner", "dep:bitflags"]
 
 [dependencies]
-rustix = { version = "=1.1.6", features = ["net", "fs"] }
 serde_json = "=1.0.154"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["net", "fs"] }
 wayland-client = { version = "=0.31.15", optional = true }
 wayland-backend = { version = "=0.3.17", optional = true }
 wayland-scanner = { version = "=0.31.11", optional = true }
 bitflags = { version = "=2.13.2", optional = true }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rustix = { version = "=1.1.6", features = ["event"] }
+tempfile = "=3.27.0"
