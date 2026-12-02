@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "acde-dirs"
-version = "1.1.7"
+version = "1.1.8"
 
 [[package]]
 name = "acde-scene"
@@ -17,7 +17,7 @@ dependencies = [
 
 [[package]]
 name = "acde-wire"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "bitflags",
  "rustix 1.1.6",
@@ -2727,7 +2727,7 @@ checksum = "744a4c881f502e98c2241d2e5f50040ac73b30194d64452bb6260393b53f0dc9"
 
 [[package]]
 name = "libacde"
-version = "1.1.7"
+version = "1.1.8"
 dependencies = [
  "acde-dirs",
  "acde-scene",
