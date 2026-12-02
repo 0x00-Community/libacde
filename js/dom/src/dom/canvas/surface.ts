@@ -21,6 +21,9 @@ export const canvasSources = {
   resolve(image: unknown): unknown {
     return image
   },
+  snapshot(image: unknown): unknown {
+    return image
+  },
 }
 
 export interface CanvasNative {

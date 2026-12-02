@@ -421,3 +421,37 @@ test('every wrapper is grouped by its native tree through random mutations', asy
     for (const [root, seen] of byRoot) assert.equal(seen.size, 1, `step ${i}: tree ${root} has one group, not ${seen.size}`)
   }
 })
+
+test('a pattern keeps a copy of its canvas: later drawing does not change it and the canvas may be collected', { skip: typeof globalThis.gc !== 'function' && 'needs --expose-gc' }, async () => {
+  using web = await page('<!doctype html><html><body><canvas id="c" width="8" height="8"></canvas></body></html>')
+  const main = web.internals.idOf(web.run('document.getElementById("c")'))
+  const tile = web.internals.idOf(web.run(`globalThis.ctx = document.getElementById('c').getContext('2d')
+    ;(() => {
+      const tile = document.createElement('canvas')
+      tile.width = tile.height = 2
+      const t = tile.getContext('2d')
+      t.fillStyle = '#f00'
+      t.fillRect(0, 0, 1, 1)
+      globalThis.pattern = ctx.createPattern(tile, 'repeat')
+      t.fillStyle = '#000'
+      t.fillRect(0, 0, 2, 2)
+      return tile
+    })()`))
+  web.run('ctx.fillStyle = pattern; ctx.fillRect(0, 0, 8, 8)')
+  web.endTask()
+  await collect(web)
+  const sent = (id: number) => (web.dom.canvasCommands.get(id) ?? []).flatMap((b: Uint8Array) => Array.from(b))
+  const fill = sent(main)
+  const at = fill.findIndex((v: number, i: number) => v === 4 && fill[i + 1] === 3 && fill[i + 2] === 1)
+  assert.ok(at >= 0, 'a pattern fill style was sent')
+  const source = new DataView(Uint8Array.from(fill.slice(at + 3, at + 7)).buffer).getUint32(0, true)
+  assert.notEqual(source, tile, 'the pattern names a copy, not the canvas drawn on after createPattern')
+  const copy = sent(source)
+  const draw = copy.findIndex((v: number, i: number) => v === 45 && copy[i + 1] === 1)
+  assert.ok(draw >= 0, 'the copy draws the canvas')
+  assert.equal(new DataView(Uint8Array.from(copy.slice(draw + 2, draw + 6)).buffer).getUint32(0, true), tile)
+  assert.equal(web.dom.freed.has(source), false, 'the copy lives as long as the pattern')
+  web.run('pattern = null; ctx.fillStyle = "#fff"')
+  web.endTask()
+  await collect(web)
+})

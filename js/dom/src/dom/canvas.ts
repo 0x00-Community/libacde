@@ -6,7 +6,7 @@ import { parseFilter } from './canvas/filter'
 import { COMMANDS, Path2D } from './canvas/path'
 import { CommandWriter } from './canvas/writer'
 import { DOMMatrix } from './geometry'
-import { canvasRealm, canvasVersions, drawable, SURFACE, type CanvasElement, type Drawable } from './canvas/surface'
+import { canvasRealm, canvasSources, canvasVersions, drawable, SURFACE, type CanvasElement, type Drawable } from './canvas/surface'
 
 export { Path2D }
 
@@ -85,13 +85,14 @@ interface PatternPaint {
   readonly source: Drawable
   readonly repetition: number
   m: Matrix
+  readonly held: unknown
 }
 
 export class CanvasPattern {
   readonly [PAINT]: PatternPaint
 
-  constructor(source: Drawable, repetition: number) {
-    this[PAINT] = { version: 0, source, repetition, m: [1, 0, 0, 1, 0, 0] }
+  constructor(source: Drawable, repetition: number, held: unknown = null) {
+    this[PAINT] = { version: 0, source, repetition, m: [1, 0, 0, 1, 0, 0], held }
   }
 
   setTransform(t: { a?: number; b?: number; c?: number; d?: number; e?: number; f?: number } = {}): void {
@@ -561,7 +562,8 @@ class Context2d {
     if (rep < 0) throw new DOMException(`createPattern repetition ${repetition}`, 'SyntaxError')
     if (source.kind === 1 && (!source.width || !source.height)) throw new DOMException('createPattern of an empty canvas', 'InvalidStateError')
     if (source.kind === 0 && !(image as { complete: boolean }).complete) return null
-    return new CanvasPattern(source, rep)
+    const kept = canvasSources.snapshot(image)
+    return new CanvasPattern(kept === image ? source : (drawable(kept) ?? source), rep, kept)
   }
   getImageData(sx: number, sy: number, sw: number, sh: number): ImageData {
     if (![sx, sy, sw, sh].every(Number.isFinite)) throw new TypeError('getImageData: non-finite argument')
