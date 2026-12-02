@@ -88,6 +88,7 @@ export interface AppBackend {
   readonly entry: string
   readonly port?: number
   readonly lifetime?: BackendLifetime
+  readonly runtime?: 'bun' | 'node' | null
 }
 
 export interface Capabilities {

@@ -33,6 +33,7 @@ export interface BackendConfig {
   readonly entry?: string
   readonly port?: number
   readonly lifetime?: import('./manifest').BackendLifetime
+  readonly runtime?: 'bun' | 'node'
   readonly files?: readonly string[]
 }
 

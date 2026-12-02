@@ -283,6 +283,19 @@ describe('an app whose windows open hidden', () => {
   })
 })
 
+describe('the runtime an app backend prefers', () => {
+  const base = { id: 'code', label: 'Code', icon: 'text-editor', entry: '/app/code/index.html' }
+  const read = (runtime: unknown) => {
+    const parsed = Manifest.app({ ...base, backend: { entry: '/app/code/backend/server.js', ...(runtime !== undefined && { runtime }) } })
+    return typeof parsed === 'string' ? parsed : parsed.backend?.runtime
+  }
+
+  test('bun or node when given, null when left out, anything else refused', () => {
+    assert.deepEqual([read(undefined), read('bun'), read('node')], [null, 'bun', 'node'])
+    assert.match(String(read('deno')), /backend.runtime is 'bun' or 'node'/)
+  })
+})
+
 describe('the id of an app', () => {
   const app = (id: string) => Manifest.app({ id, label: 'Notes', icon: 'text-editor', entry: '/index.html' })
 
