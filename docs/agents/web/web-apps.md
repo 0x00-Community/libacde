@@ -40,7 +40,7 @@
   回答要允许这个源 (CORS, 同对网络), `Origin` 是发请求的文档的源 (WebSocket 也是, `originHeader`), 不带 cookie; cookie 罐只是 `http://acde.local` 的
   (scheme 的文档 `document.cookie` 是空的, 写入不存; 发往 scheme 的请求不带也不存). 应用包里的文件 (`http://acde.local` 的资源) 对 scheme 的文档也是
   别的源的: `route` 给它们标 `crossOrigin`, CORS 模式的读 (`fetch`、XHR、字体、带 `crossorigin` 的样式表、模块脚本经 `moduleSource`) 失败, no-cors 的
-  (`<img>`、样式表、经典脚本、`fetch` 的 `no-cors`) 照取, 结果不透明; 重定向到它上面的也一样 (no-cors 的答复是不透明的, 没有状态、头、地址和内容). 移植层要读包里的文件时由应用自己的后端供 (Electron 的 hub 在每个源上答
+  (`<img>`、样式表、经典脚本、`fetch` 的 `no-cors`) 照取, 结果不透明 (渲染器对这样的文档不再直接读盘: `LocalNet.foreign`, 文档地址一变由 `Engine::document_at` 设, 包里的文件改经页面的 `loadResource`, 样式表因此是不透明的, 字体要 CORS 而失败); 重定向到它上面的也一样 (no-cors 的答复是不透明的, 没有状态、头、地址和内容). 移植层要读包里的文件时由应用自己的后端供 (Electron 的 hub 在每个源上答
   `/__acde_electron/app/…`). 别的站点的文档 (`<iframe>` 里的远程页面) 碰不到应用的 scheme. 还没有: 网页存储 (`localStorage`、IndexedDB、
   Cache) 仍按应用分区, 不按源, 同一应用的几个源共用一份; `import` 包里的模块 (`modules.rs` 直接读盘的那条路) 不查源, 预加载模块靠它载入.
   **地址别名** (`acde:window` `alias(from, to)`, 已过时, 改用 `serveScheme`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
