@@ -22,6 +22,7 @@ mod report;
 
 const FRAME: f64 = 1.0 / 60.0;
 const UNWANTED_EVENTS: usize = 4096;
+const FORCED_RESOLVE_LOG_MS: f64 = 4.0;
 
 const UA_EXTRA: &str = "@namespace url(http://www.w3.org/1999/xhtml); \
     button, select, input:is([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], \
@@ -611,6 +612,9 @@ impl Engine {
             self.cursor = crate::render::cursor::of(&self.doc);
             self.note_drag_regions();
             self.stats.resolve_ms = crate::log::since_ms(start);
+            if self.in_task.is_some() && self.stats.resolve_ms >= FORCED_RESOLVE_LOG_MS {
+                log::debug!(target: "perf::resolve", "{} forced ms={:.3}", self.name, self.stats.resolve_ms);
+            }
             self.stats.resolve.add(self.stats.resolve_ms);
             self.stats.resolves += 1;
             self.stale = false;
