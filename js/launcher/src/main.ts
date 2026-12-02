@@ -78,6 +78,7 @@ class Launcher {
   #closing = false
   #reloading = false
   #frame: FrameChoice | null = null
+  #keptHidden: boolean | null = null
   readonly #shortcuts = new Map<string, [string, string]>()
   readonly #panels = new Map<number, { rect: [number, number, number, number]; hidden: boolean }>()
   #services: Readonly<Record<string, ServiceShape>> = {}
@@ -305,7 +306,10 @@ class Launcher {
 
   #grant(): Grant {
     if (this.#desktop) return this.#shell.grant({ desktop: true })
-    if (this.#seat?.grant) return this.#shell.grant({ ...this.#seat.grant(), ...(this.#window !== 0 && { window: this.#window }) })
+    if (this.#seat?.grant) {
+      const kept = this.#keptHidden === null ? {} : { hidden: this.#keptHidden }
+      return this.#shell.grant({ ...this.#seat.grant(), ...(this.#window !== 0 && { window: this.#window }), ...kept })
+    }
     return this.#shell.grant({ window: 1, mode: 'fullscreen', host: true, ...windowGrant(this.manager?.welcome, this.session.found!.app.size) })
   }
 
@@ -465,6 +469,7 @@ class Launcher {
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
     if (!this.#backend?.keepsOnReload) void this.#backend?.restart()
+    this.#keepShown()
     this.#thread?.terminate()
     return true
   }
@@ -487,6 +492,7 @@ class Launcher {
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
     if (!backendSame || !this.#backend?.running) void this.#backend?.restart(fresh?.found)
+    this.#keepShown()
     this.#thread?.terminate()
   }
 
@@ -511,11 +517,20 @@ class Launcher {
     this.#lent.releaseAll()
     this.#reloading = false
     const grant = this.#grant()
-    this.#spawn({ ...this.#init!, token: grant.token, ...this.#look, ...this.#shown(grant.window), ...(this.#frame && { frame: this.#frame }) })
+    const shown = this.#shown(grant.window)
+    this.#keptHidden = null
+    this.#spawn({ ...this.#init!, token: grant.token, ...this.#look, ...shown, ...(this.#frame && { frame: this.#frame }) })
+  }
+
+  #keepShown(): void {
+    if (this.#desktop || !this.#seat) return
+    const row = this.#shell.windows().find((r) => (r.window ?? r.id) === this.#window)
+    this.#keptHidden = row ? row.hidden === true : null
   }
 
   #shown(window: number): { hidden: boolean } {
     if (this.#desktop) return { hidden: false }
+    if (this.#keptHidden !== null) return { hidden: this.#keptHidden }
     const row = this.#shell.windows().find((r) => (r.window ?? r.id) === window)
     return { hidden: row ? row.hidden === true : this.#seat?.grant?.().hidden === true }
   }
