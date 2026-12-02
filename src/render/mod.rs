@@ -31,7 +31,8 @@ pub use capture::Capture;
 pub use commands::Commands;
 pub(crate) use damage::draw_bounds;
 pub use decoration::{
-    Bar, ButtonSide, Decoration, Dot, FrameButton, FrameColors, FrameMetrics, FrameStyle, FrameTheme, MenuList, MenuPlace, MenuRow, Rgba, TitleAlign,
+    Bar, ButtonSide, ControlsShown, Decoration, Dot, FrameButton, FrameColors, FrameMetrics, FrameStyle, FrameTheme, MenuList, MenuPlace, MenuRow, Rgba,
+    TitleAlign, WindowControls,
 };
 pub use dom::{AnimationEvent, AnimationEvents, Dom, FrameTake, NONE, NodeType, Ns, Quad, Viewport};
 pub use error::{Error, Result};
