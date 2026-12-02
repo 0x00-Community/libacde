@@ -641,6 +641,10 @@ export function exchange(
         if (!routed) return fail(`redirected to ${next}, which cannot be reached`)
         if (routed.crossOrigin && request.mode !== 'no-cors') return blocked(`No 'Access-Control-Allow-Origin' header is present on ${next}.`)
         finished = true
+        if (routed.crossOrigin || tainting === 'opaque') {
+          on.head({ status: 0, statusText: '', headers: [], url: '', redirected: false, type: 'opaque' })
+          return on.end()
+        }
         on.head({ status: 200, statusText: 'OK', headers: assetHead(routed.asset), url: next, redirected: true, type: 'basic' })
         if (nextMethod !== 'HEAD') on.chunk(routed.asset.bytes)
         on.end()

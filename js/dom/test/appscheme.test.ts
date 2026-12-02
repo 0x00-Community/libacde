@@ -58,3 +58,27 @@ test('the home origin\'s document still reads its packaged files', async () => {
   await web.wait(5)
   assert.deepEqual(web.json('out'), { own: 1 })
 })
+
+test('a no-cors request redirected onto another origin\'s packaged file is opaque: no status, headers, URL or bytes', async () => {
+  const transport = {
+    port: 39517,
+    request: (_to: unknown, _method: string, _path: string, _headers: unknown, _body: unknown, onEvent: (event: object) => void) => {
+      setTimeout(() => {
+        onEvent({ type: 'head', status: 302, statusText: 'Found', headers: [['location', 'http://acde.local/pkg.json']] })
+        onEvent({ type: 'end' })
+      }, 0)
+      return 1
+    },
+    abort: () => {},
+  }
+  using web = await page('<!doctype html><html><body></body></html>', { url: 'app://obsidian.md/index.html', schemes: [['app', true]] })
+  web.host.assets.set('/pkg.json', '{"secret":1}')
+  web.run(`globalThis.__transport = ${'null'}`)
+  web.context['__t'] = transport
+  web.run(`__acdeDom.installBackendTransport(__t)`)
+  web.run(`globalThis.out = {}
+    fetch('app://obsidian.md/go', { mode: 'no-cors' }).then(async (r) => out.noCors = [r.type, r.status, r.url, [...r.headers].length, (await r.text()).length], (e) => out.noCors = e.name)
+    fetch('app://obsidian.md/go').then((r) => r.text()).then((t) => out.cors = t, (e) => out.cors = e.name)`)
+  await web.wait(20)
+  assert.deepEqual(web.json('out'), { noCors: ['opaque', 0, '', 0, 0], cors: 'TypeError' })
+})
