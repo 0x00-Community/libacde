@@ -1,10 +1,11 @@
 import type {
-  AppFrame, AppMenu, BackdropEffect, CurrentMaterial, MaterialName, MaterialOptions, NativeWindow, WindowApp, WindowEdge, WindowEventName, WindowMaterial, WindowMode,
+  AppFrame, AppMenu, AppMenuItem, BackdropEffect, CurrentMaterial, MaterialName, MaterialOptions, NativeWindow, WindowApp, WindowEdge, WindowEventName, WindowMaterial, WindowMode,
   WallTone, WindowBounds, WindowControlsOptions, WindowOutput, WindowRect, WindowSizeLimits, WindowState,
 } from '@acde/api'
 import type { AppOrigin, ServiceShape, WebInit, WireMenu } from './contract'
 import { Level, Log } from './log'
-import { WINDOWS_EVENT_NAMES, windowsEventName, type NativeSurface, type WindowEvent } from './native'
+import { WINDOWS_EVENT_NAMES, windowsEventName, type Modifiers, type NativeSurface, type WindowEvent } from './native'
+import { chordMatches } from './keys'
 import { Notices } from './notices'
 import { Rpc } from './rpc'
 import { CapabilityCheck, type CapabilitySnapshot } from './broker/access/capabilities'
@@ -402,6 +403,24 @@ export class WindowSelf {
     return this.#surface.window
   }
 
+  menuKey(keycode: number, modifiers: Modifiers, mac: boolean): boolean {
+    for (const menu of this.#menus) {
+      for (const item of menu.items) {
+        if ('type' in item || !item.shortcut || !item.onSelect || item.disabled || item.registerShortcut === false) continue
+        if (!chordMatches(item.shortcut, keycode, modifiers, mac)) continue
+        const failed = (error: unknown) =>
+          Log.write(Level.Error, 'acde_host', `menu ${menu.id} › ${item.id}: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`)
+        try {
+          void Promise.resolve(item.onSelect({ shortcut: true })).catch(failed)
+        } catch (error) {
+          failed(error)
+        }
+        return true
+      }
+    }
+    return false
+  }
+
   readonly api = {
     host: this.host,
     mount: (app: WindowApp) => this.#mount(app),
@@ -486,8 +505,8 @@ export class WindowSelf {
         return this.#surface.requestState('minimized')
       case 'menu': {
         const [menu, item] = args as [string, string]
-        const it = this.#menus.find((m) => m.id === menu)?.items.find((x) => 'id' in x && x.id === item) as { onSelect?(): unknown } | undefined
-        return it?.onSelect?.()
+        const it = this.#menus.find((m) => m.id === menu)?.items.find((x) => 'id' in x && x.id === item) as AppMenuItem | undefined
+        return it?.onSelect?.({ shortcut: false })
       }
     }
     throw new Error(`a window web has no ${method}`)

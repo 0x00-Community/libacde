@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PageSource } from '../src/page.ts'
+import { bindNatives } from '../src/sys/natives.ts'
 
 const assets = new Set(['http://acde.local/boot/page.html'])
 const isAsset = (url: string) => assets.has(url)
@@ -24,4 +25,19 @@ test('the backend\'s document counts only when it is a successful HTML answer', 
   assert.equal(await PageSource.backendPage(answer(true, null), 'http://acde.local/a'), null)
   const failing = { fetch: async () => Promise.reject(new Error('refused')) }
   assert.equal(await PageSource.backendPage(failing as never, 'http://acde.local/a'), null)
+})
+
+test('a page rooted at its app keeps the app\'s own dot folders under its root, and nothing else moves', () => {
+  bindNatives({ host: { logEnabled: () => false }, sys: { platform: 'linux', argv: [], pid: 1 } } as never)
+  const resources = [
+    { prefix: '/app/notes/', dirs: ['/pkg/web'] },
+    { prefix: '/app/notes/.webpack/', dirs: ['/pkg/web/.webpack'] },
+    { prefix: '/app/notes/backend/', dirs: ['/pkg/backend'] },
+    { prefix: '/app/other/.webpack/', dirs: ['/other/.webpack'] },
+  ]
+  assert.deepEqual(PageSource.rooted('/app/notes/__acde_electron/boot.html', resources), [
+    { prefix: '/', dirs: ['/pkg/web'] },
+    { prefix: '/.webpack/', dirs: ['/pkg/web/.webpack'] },
+    ...resources,
+  ])
 })

@@ -365,7 +365,7 @@ export class LocalSession implements PeerSide {
         return (owner ?? this.#desktop?.view)?.push(event)
       case 'shortcut': {
         const scope = event['title']
-        if ((scope === 'app' || scope === 'menu') && owner && owner !== this.#desktop?.view) return owner.push(event)
+        if (scope === 'app' && owner && owner !== this.#desktop?.view) return owner.push(event)
         return this.#desktop?.view.push(event)
       }
     }

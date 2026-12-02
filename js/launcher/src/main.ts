@@ -11,7 +11,6 @@ import { SessionLanguage } from '../../page/src/language'
 import { PageSource } from '../../page/src/page'
 import { appIconFile, desktopInit, hostNavigator, webInit, type Place } from './app/app'
 import { FakeLock } from './app/lock'
-import { AppMenus } from './app/menus'
 import { PageCalls } from './app/page'
 import { Lending } from './app/lending'
 import type { WireMenu } from '../../page/src/contract'
@@ -85,7 +84,6 @@ class Launcher {
   readonly #dev: DevChannel
   readonly #lock = new FakeLock()
   #title: string
-  readonly #menus: AppMenus
   readonly #pages: PageCalls
   readonly #lending: Lending
   readonly #lent: LentCallbacks
@@ -114,8 +112,6 @@ class Launcher {
     manager?.onEvents(() => this.#notified())
     this.#services = session.services
     this.#title = session.label
-    const menuKeys = manager ? (keys: readonly string[]) => this.#thread?.post({ type: 'menukeys', keys }) : null
-    this.#menus = new AppMenus(this.#shell, () => this.#window, menuKeys)
     const report = process.env['ACDE_DEV'] ? (code: string, text: string) => this.#thread?.post({ rpc: 'violation', code, text }) : null
     this.#lent = new LentCallbacks({ send: (frame) => manager?.send?.(frame), report })
     this.#lending = new Lending({
@@ -395,8 +391,6 @@ class Launcher {
   #fromPage(message: unknown, rpc: Rpc): void {
     if (this.#dev.take(message)) return
     if (this.#port?.take(message)) return
-    const chord = (message as { menukey?: unknown } | null)?.menukey
-    if (typeof chord === 'string') return void this.#menuKey(chord)
     const call = message as { rpc?: string; id?: number; service?: string; method?: string; args?: unknown[] } | null
     if (!this.manager || call?.rpc !== 'call' || !call.service || !Object.hasOwn(this.#services, call.service)) return void rpc.receive(message)
     const { service, method = '' } = call
@@ -418,7 +412,7 @@ class Launcher {
         this.#title = String(args[0] ?? '') || this.#title
         return undefined
       case 'menus':
-        return this.#menus.set((Array.isArray(args[0]) ? args[0] : []) as WireMenu[])
+        return this.#shell.setMenus?.(this.#window, JSON.stringify((Array.isArray(args[0]) ? args[0] : []) as WireMenu[]))
       case 'page':
         return this.#pages.call(method, args)
       case 'actions':
@@ -448,7 +442,6 @@ class Launcher {
       case 'windows':
         return this.#windowsCall(method, args)
       case 'manager':
-        if (service === 'window' && method === 'setMenus') this.#menus.remember((Array.isArray(args[0]) ? args[0] : []) as WireMenu[])
         if (service === 'window' && method === 'setTitle') this.#title = String(args[0] ?? '') || this.#title
         return this.manager!.call(service, method, args)
       case 'session':
@@ -729,15 +722,9 @@ class Launcher {
     for (const event of [...replayed, ...this.#held.splice(0)]) thread.post(event)
   }
 
-  #menuKey(chord: string): void {
-    const hit = this.#menus.pressed(chord)
-    if (hit) void this.#rpc?.call('window', 'menu', [hit.menu, hit.item]).catch(() => undefined)
-  }
-
   #appKey(event: ShellEvent): void {
     const title = event['title']
     if (event.type === 'menuselect') return void this.#rpc?.call('window', 'menu', [event['key'], title]).catch(() => undefined)
-    if (title === 'menu') return void this.#menuKey(String(event['key'] ?? ''))
     if (title === 'app') this.#thread?.post(event)
   }
 

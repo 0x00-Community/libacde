@@ -108,7 +108,8 @@
   (桌面和会话自己的进程不杀), 给「未响应」时用. 未响应看 `list()` 每行的 `unresponsive` (合成器 ping 5 秒没回), 变化时发 `hang` / `responsive` 事件.
 - **父窗口和模态**: 快照的 `parent`; 模态对话框总在父窗口之上, 激活父窗口时焦点落在对话框上. 桌面给父子窗口编组 (任务栏只列顶层) 时看它.
 - **应用菜单**: 有桌面时运行时不在窗框上画应用菜单, 应用 `setMenus` 的菜单经 `on('menus')` 交给桌面, 桌面要显示就自己画 (菜单栏、窗口菜单都行),
-  选中时调 `invokeMenu(id, menu, item)`. 不画也合法, 只是应用菜单没有入口. 菜单项的快捷键也由桌面决定要不要绑.
+  选中时调 `invokeMenu(id, menu, item)`. 不画也合法, 只是应用菜单没有入口. 菜单项的快捷键不归桌面: 运行时在应用页面里处理, 页面没处理的键才选中菜单项
+  (`docs/agents/runtime/layout.md`「菜单快捷键」); 桌面只显示它们 (`registerShortcut: false` 的也显示).
 - **页面的对话框** (`alert` / `confirm` / `prompt`, 只有桌面页收得到): 应用页调这三个时, 页面的脚本停住等回答 (HTML 规范要求的阻塞),
   管家把请求推给桌面 `on('dialog')` (`WindowDialogEvent {window, id, kind, message, value?}`, `type` 是 `windowdialog`). `message`、`value` 是
   纯文本, 只能当文字显示, 不能当标记解析. 桌面画一个只对那个窗口模态的对话框 (应用名、图标、标题从自己的窗口表取), 用

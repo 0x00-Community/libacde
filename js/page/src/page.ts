@@ -90,7 +90,12 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     const match = PageSource.#longest(dir, resources)
     if (!match || match.prefix === '/') return [...resources]
     const root = resources.find((r) => r.prefix === '/')
-    return [{ prefix: '/', dirs: [...match.dirs, ...(root?.dirs ?? [])] }, ...resources.filter((r) => r.prefix !== '/')]
+    // a dot folder of the app with a prefix of its own (Electron Forge's /app/<id>/.webpack/) is under the page's root
+    // too: the root serves no dot segment, so this takes nothing the root would have served
+    const dotted = resources
+      .filter((r) => r.prefix !== match.prefix && r.prefix.startsWith(match.prefix) && /^\.[^/]+\/$/.test(r.prefix.slice(match.prefix.length)))
+      .map((r) => ({ prefix: `/${r.prefix.slice(match.prefix.length)}`, dirs: r.dirs }))
+    return [{ prefix: '/', dirs: [...match.dirs, ...(root?.dirs ?? [])] }, ...dotted, ...resources.filter((r) => r.prefix !== '/')]
   }
 
   static pageUrl(entry: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {

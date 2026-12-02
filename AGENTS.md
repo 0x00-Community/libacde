@@ -67,7 +67,7 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
 ## 代码约定
 
 - 许可证: 自己的代码是 AGPL-3.0-only (`LICENSE`), package.json 写 `"license": "AGPL-3.0-only"`, Cargo.toml 经 `license.workspace = true` 继承.
-  crate 不发到 cargo 源 (`publish = false`, 见 `docs/agents/dev/release.md`). `vendor/`、`src/napi` 和 `src/webgl/glsl` 保留上游的许可证文件和版权行.
+  仓库里的 crate 都是 `publish = false`; 发到 crates.io 由 `scripts/crates.py` 在仓库外改写清单再发 (见 `docs/agents/dev/release.md`). `vendor/`、`src/napi` 和 `src/webgl/glsl` 保留上游的许可证文件和版权行.
 - Rust 和 TypeScript 代码不写注释, 要说明的写进 `docs/agents/` 里对应的文件. 例外: 版权和许可证行 (`src/napi` 的 Deno 版权)、工具指令
   (`/// <reference>`, `@ts-expect-error`)、`vendor/` 改动处的 `acrender:` (blitz fork 里) / `acde:` 标记、SDK 声明文件 (`acde-api/` 的 `.d.ts`) 里过时接口上方单行的
   `/** @deprecated 改用 … */` (见 `docs/agents/acde-api.md`「版本与兼容」). derive 要读的文字写成属性.

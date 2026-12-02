@@ -37,11 +37,12 @@ A new window is centred and cascaded by the number of windows open; a window wit
 `setMenus(menus)` gives the window its application menus (items with labels, shortcuts, checked / disabled states and `onSelect`).
 
 - **With a desktop**, the runtime does not draw menus: they go to the desktop, which may show them in a menu bar or a window menu and calls back when an item is chosen. A desktop that shows no menus is allowed; the menus then have no entry point.
-- **Without a desktop** (a single app in a host window), the menus are drawn in the title bar, and items with a `shortcut` get it registered as a menu-scope shortcut: pressing it selects the item, once, even if the page registered the same combination with `shortcut()`. In a Dopame OS session the same menu shortcuts work through the page itself.
+- **Without a desktop** (a single app in a host window), the menus are drawn in the title bar.
+- **Shortcuts**, with or without a desktop, work as in Electron and in a browser: the key goes to the page first. Only a keydown the page leaves alone (not `preventDefault`-ed, and not taken by the page's own editing, such as typing or copying in a text field) selects the item with that `shortcut`, and `onSelect` then gets `{shortcut: true}` (a pick in a menu gives `{shortcut: false}`). Disabled items and items with `registerShortcut: false` show their shortcut but do not take the key. `mod` means ⌘ on macOS and Ctrl elsewhere.
 
 ## Keyboard shortcuts
 
-`self.shortcut(combo)` registers an app-scope shortcut such as `ctrl+shift+p` (`mod` means ⌘ on macOS and Ctrl elsewhere); `on('shortcut')` reports it, and `unshortcut(combo)` gives it back. Session-wide and desktop shortcuts are checked first, then the focused window's menu shortcuts, then its app shortcuts. In a Dopame OS session app-scope shortcuts are not available yet (they answer 501); in a host window they work.
+`self.shortcut(combo)` registers an app-scope shortcut such as `ctrl+shift+p` (`mod` means ⌘ on macOS and Ctrl elsewhere); `on('shortcut')` reports it, and `unshortcut(combo)` gives it back. Session-wide and desktop shortcuts are checked first, then the focused window's app shortcuts, all before the page sees the key; menu shortcuts come after the page. In a Dopame OS session app-scope shortcuts are not available yet (they answer 501); in a host window they work.
 
 ## Background material, accent colour and wallpaper tone
 

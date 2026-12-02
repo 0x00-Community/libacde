@@ -204,6 +204,7 @@ async function boot(natives: WebNatives): Promise<void> {
   if (actions) bridge.value['actions'] = actions.api
   if (natives.backend) installBackendTransport({ ...natives.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
   const web = new Host(page, dom, init.scale, windows, FrameInput.of(page, natives.iframes, zoom), zoom)
+  web.mac = Host.onMac()
   const debug = !!natives.env['ACDE_DEBUG_DIR'] || !!natives.env['ACDE_DEV']
   const inspect = new PageInspect(page, dom, web, () => contentOffset)
   const rendering = new PageRenderReport(dom, () => contentOffset, surface.hosted === true)
@@ -266,9 +267,6 @@ async function boot(natives: WebNatives): Promise<void> {
     }
     if (launched?.take(m)) return
     switch (m.type) {
-      case 'menukeys':
-        web.menuKeys = Array.isArray((m as { keys?: unknown }).keys) ? ((m as { keys: unknown[] }).keys.map(String)) : []
-        return
       case 'devroutes':
         return routes?.set(m.routes ?? [])
       case 'devdialog': {
@@ -332,7 +330,7 @@ async function boot(natives: WebNatives): Promise<void> {
   if (self) self.handOver = calls
   web.onActivation = (active) => self?.emit(active ? 'activate' : 'deactivate')
   web.onGrab = (event) => self?.emit(event.kind === 'lost' ? 'grablost' : 'grab', event)
-  web.onMenuKey = (chord) => port.post({ menukey: chord })
+  web.onMenuKey = (keycode, modifiers) => self?.menuKey(keycode, modifiers, web.mac) ?? false
   web.onState = (state, previous) => self?.changed(state, previous)
   web.onBounds = (bounds) => self?.placed(bounds)
   web.onHostControls = (on) => self?.hostControlsChanged(on)
