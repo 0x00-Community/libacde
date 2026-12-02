@@ -1,19 +1,22 @@
 import { frameOf, type IframesNative, type WebInternals } from '@acde/dom'
 import type { RawShellEvent } from '../native'
+import { PageZoom } from '../zoom'
 
 export class FrameInput {
   readonly #page: WebInternals
   readonly #native: IframesNative
   #over: number | null = null
   #captured: number | null = null
+  readonly #zoom: PageZoom
 
-  constructor(page: WebInternals, native: IframesNative) {
+  constructor(page: WebInternals, native: IframesNative, zoom = new PageZoom()) {
     this.#page = page
     this.#native = native
+    this.#zoom = zoom
   }
 
-  static of(page: WebInternals, native: IframesNative | undefined): FrameInput | null {
-    return native ? new FrameInput(page, native) : null
+  static of(page: WebInternals, native: IframesNative | undefined, zoom?: PageZoom): FrameInput | null {
+    return native ? new FrameInput(page, native, zoom) : null
   }
 
   take(raw: RawShellEvent): boolean {
@@ -22,7 +25,7 @@ export class FrameInput {
       case 'pointerdown':
       case 'pointerup':
       case 'wheel':
-        return this.#pointer(raw)
+        return this.#pointer(this.#css(raw))
       case 'pointerleave':
         this.#enter(null)
         return false
@@ -46,6 +49,13 @@ export class FrameInput {
     if (raw.type === 'pointerup') this.#captured = null
     this.#native.input(frame, raw)
     return true
+  }
+
+  #css(raw: RawShellEvent): RawShellEvent {
+    if (this.#zoom.factor === 1) return raw
+    const scaled: Record<string, number> = {}
+    for (const key of ['x', 'y', 'deltaX', 'deltaY'] as const) if (raw[key] !== undefined) scaled[key] = this.#zoom.in(raw[key])
+    return { ...raw, ...scaled }
   }
 
   #enter(frame: number | null): void {

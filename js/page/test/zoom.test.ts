@@ -62,3 +62,16 @@ test('rectangles the page hands the host go out in window pixels', () => {
     ['title', 't'],
   ])
 })
+
+test('pointer events for an iframe are hit-tested in the parent page\'s CSS pixels when the page is zoomed', async () => {
+  const { FrameInput } = await import('../src/iframe/input.ts')
+  const seen: [number, number][] = []
+  const page = { input: { elementAt: (_t: unknown, x: number, y: number) => (seen.push([x, y]), null), leave: () => {} }, document: { activeElement: null } }
+  const zoom = new PageZoom()
+  zoom.factor = 2
+  const input = FrameInput.of(page as never, { input: () => {} } as never, zoom)!
+  input.take({ type: 'pointermove', x: 40, y: 20 })
+  zoom.factor = 1
+  input.take({ type: 'pointermove', x: 40, y: 20 })
+  assert.deepEqual(seen, [[20, 10], [40, 20]])
+})

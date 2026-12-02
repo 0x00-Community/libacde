@@ -115,7 +115,7 @@
   `zoom` 个窗口逻辑像素, 所以 `innerWidth` 是窗口宽 / `zoom`, `devicePixelRatio` 是屏幕倍数 × `zoom` (同 Chrome), 页面重排并收到 `resize`, 媒体查询重算.
   范围 0.25 到 5 (Chromium 的页面缩放范围), 超出的夹到边上, 不是正数抛 `RangeError`. 实现: DOM 的 `setZoom` 设 blitz 视口的 `zoom`, 排版、绘制、命中都按
   `hidpi_scale × zoom` (渲染线程收的是物理像素, 本来就除以这个总倍数); 页面胶水在两处换算: 进来的宿主事件 (指针、滚轮、拖放、标题栏区域、面板挪动) 在 `keys.ts`
-  的 `ShellInput` 里除以 `zoom`, 出去的矩形 (输入法位置、可拖区域、背景材质、面板) 由 `zoom.ts` 的 `zoomedSurface` 和 `Pinned` 乘上 `zoom`; `acde:inspect` 的
+  的 `ShellInput` 里除以 `zoom` (落在 iframe 上的指针事件在 `iframe/input.ts` 的 `FrameInput` 里先除, 命中和交给子页面都用 CSS 像素; 子页面的倍数里已含父页面的缩放), 出去的矩形 (输入法位置、可拖区域、背景材质、面板) 由 `zoom.ts` 的 `zoomedSurface` 和 `Pinned` 乘上 `zoom`; `acde:inspect` 的
   树和点 (`act` 点的位置、`input` 的页面坐标) 也按它换. 缩放只属于这个文档, 换页从 1 开始 (Electron 壳在新文档的欢迎消息里把 webContents 的缩放带过去).
   拖动时的图标不跟着缩放.
 - `AcdeWindow.accent()` / `on('accent', handler)` (类型同在 `types/window-look/`): 系统强调色的原值 `#rrggbb`, 系统没设 (门户的 `accent-color` 是 -1 或越界) 或没有门户 (宿主会话) 时是 `null`;
