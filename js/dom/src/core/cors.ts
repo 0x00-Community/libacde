@@ -29,6 +29,10 @@ export class Cors {
         return /^[0-9A-Za-z *,\-.;=]*$/.test(value)
       case 'content-type':
         return !UNSAFE_BYTE.test(value) && SIMPLE_TYPES.has(value.split(';')[0]!.trim().toLowerCase())
+      case 'range': {
+        const range = /^bytes=(\d+)-(\d*)$/.exec(value)
+        return !!range && (range[2] === '' || Number(range[1]) <= Number(range[2]))
+      }
       default:
         return false
     }

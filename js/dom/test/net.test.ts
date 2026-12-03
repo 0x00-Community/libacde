@@ -340,6 +340,23 @@ test('network: other hosts are reached with CORS: preflight, credentials, expose
   })
 })
 
+test('a simple Range header is CORS-safelisted (Fetch): no preflight; another range value needs one (refused here)', async () => {
+  using web = await webWithBackend()
+  const result = await web.run<Promise<string>>(`(async () => {
+    const methods = () => backend.calls.filter((c) => c.url).map((c) => c.method)
+    const ranged = await (await fetch('https://api.example.com/open', { headers: { Range: 'bytes=5-' } })).json()
+    const bounded = await (await fetch('https://api.example.com/open', { headers: { Range: 'bytes=5-9' } })).json()
+    const simple = methods()
+    for (const range of ['bytes=9-5', 'bytes=1-2,4-5', 'bytes=-5']) await fetch('https://api.example.com/preflight', { headers: { Range: range } }).catch(() => null)
+    return JSON.stringify({ sent: [ranged.headers.range, bounded.headers.range], simple, after: methods().slice(simple.length) })
+  })()`)
+  assert.deepEqual(JSON.parse(result), {
+    sent: ['bytes=5-', 'bytes=5-9'],
+    simple: ['GET', 'GET'],
+    after: ['OPTIONS', 'OPTIONS', 'OPTIONS'],
+  })
+})
+
 test('a classic script from another host runs without CORS, while fetch of it is blocked', async () => {
   using web = await webWithBackend()
   const result = await web.run<Promise<string>>(`(async () => {
