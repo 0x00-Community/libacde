@@ -29,7 +29,7 @@ export function focusable(id: number): boolean {
     else if (local === 'input') candidate = dom.getAttribute(id, 'type')?.toLowerCase() !== 'hidden'
     else if (local === 'a' || local === 'area') candidate = dom.hasAttribute(id, 'href')
     else if ((local === 'audio' || local === 'video') && dom.hasAttribute(id, 'controls')) candidate = true
-    else candidate = editable(id)
+    else candidate = editingHostOf(id) === id
   }
   if (!candidate) return false
   if ((local === 'button' || local === 'input' || local === 'select' || local === 'textarea') && (dom.hasAttribute(id, 'disabled') || dom.closest(id, 'fieldset[disabled] *') !== NONE)) return false
@@ -40,6 +40,20 @@ export function focusable(id: number): boolean {
 function editable(id: number): boolean {
   const value = dom.getAttribute(id, 'contenteditable')
   return value !== null && (value === '' || value.toLowerCase() === 'true' || value.toLowerCase() === 'plaintext-only')
+}
+
+function editingHostOf(node: number): number {
+  let host = NONE
+  let at = dom.nodeType(node) === NodeType.Element ? node : dom.parent(node)
+  while (at !== NONE && dom.nodeType(at) === NodeType.Element) {
+    const found = dom.closest(at, '[contenteditable]')
+    if (found === NONE) break
+    const value = dom.getAttribute(found, 'contenteditable')!.toLowerCase()
+    if (value === 'false') break
+    if (value === '' || value === 'true' || value === 'plaintext-only') host = found
+    at = dom.parent(found)
+  }
+  return host
 }
 
 function isTextField(id: number): boolean {

@@ -300,8 +300,12 @@ export class Input {
     const count = button === 0 && now - last.at < DOUBLE_CLICK_MS && Math.hypot(x - last.x, y - last.y) < CLICK_SLOP ? last.count + 1 : 1
     if (button === 0) this.#lastDown = { at: now, x, y, count }
     if (this.#pointer(target, 'down', init, count)) {
-      const candidate = inner(target, 'closest').call(target, FOCUSABLE)
-      if (candidate && focusable(candidate[ID])) setFocus(candidate)
+      let candidate: Element | null = inner(target, 'closest').call(target, FOCUSABLE)
+      while (candidate && !focusable(candidate[ID])) {
+        const parent: Element | null = inner(candidate, 'parentElement')
+        candidate = parent && inner(parent, 'closest').call(parent, FOCUSABLE)
+      }
+      if (candidate) setFocus(candidate)
       else if (focusedElement()) setFocus(null)
       if (button === 0) {
         this.selects.pressed(target, x, y, options.modifiers ?? {})
