@@ -420,9 +420,12 @@ mod tests {
         assert_eq!(open("cancel", true, &[]), None);
         let save = options([("current_name", Variant::from("out.json"))], &[]);
         assert_eq!(chooser.request("SaveFile", "Save", save).unwrap(), Some(vec!["/tmp/picked/out.json".to_string()]));
-        assert_eq!(chooser.ask_open("Pick", true, false, &images).unwrap(), Some(vec!["/tmp/picked/a b.txt".to_string(), "/tmp/picked/你.png".to_string()]));
-        assert_eq!(chooser.ask_save("Save", "notes.txt", &images).unwrap(), Some("/tmp/picked/notes.txt".to_string()));
-        assert_eq!(chooser.ask_save("cancel", "notes.txt", &[]).unwrap(), None);
+        assert_eq!(
+            chooser.ask_open("Pick", true, false, &images, None).unwrap(),
+            Some(vec!["/tmp/picked/a b.txt".to_string(), "/tmp/picked/你.png".to_string()])
+        );
+        assert_eq!(chooser.ask_save("Save", "notes.txt", &images, None).unwrap(), Some("/tmp/picked/notes.txt".to_string()));
+        assert_eq!(chooser.ask_save("cancel", "notes.txt", &[], None).unwrap(), None);
         assert_eq!(chooser.folder("Folder").unwrap(), Some("/tmp/picked/a b.txt".to_string()));
         assert_eq!(chooser.folder("cancel").unwrap(), None);
         let calls = calls.lock().unwrap();
