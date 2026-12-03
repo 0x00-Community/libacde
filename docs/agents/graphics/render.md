@@ -142,7 +142,8 @@
   以前没有这个标记, 跨源 `<img>` 画进画布后 `getImageData` 能读出像素.
   - `<img crossorigin>` 照 HTML / Fetch 按 CORS 取: 没有属性是 no-cors (跨源的回答不透明, 图不干净); 空值、`anonymous` 和别的值是 cors、
     凭据 same-origin; `use-credentials` 是 cors、凭据 include. CORS 检查看最终的回答 (重定向的每一跳都查), 没过就是失败: 触发 `error`, 没有图,
-    不是一张不干净的图 (失败的一次让 `<img>` 没有图, 之前那次取来的也不留; 只有最新一次的回答落到它身上, 被换掉的那次晚到的回答只进缓存). 图片缓存的键带上模式 (blitz `net::image_key`: 空模式就是地址, 否则 `"<模式> <地址>"`), 同一个地址 no-cors 取来的不透明的图
+    不是一张不干净的图 (失败的一次让 `<img>` 没有图, 之前那次取来的也不留; 只有最新一次的回答落到它身上, 被换掉的那次晚到的回答只进缓存; 照 Chrome, `src` 设成空串立刻是 `error`,
+    删掉 `src` 丢掉在取的那次和手上的图, 不触发事件). 图片缓存的键带上模式 (blitz `net::image_key`: 空模式就是地址, 否则 `"<模式> <地址>"`), 同一个地址 no-cors 取来的不透明的图
     不会顶替 CORS 的那份, 反过来也一样. 改、加、删 `crossorigin` 和改 `src` 一样重取 (blitz `mutator.rs`), 这次的结果照样触发 `load` / `error`
     (JS 的 `ATTRIBUTE_CHANGED` 带上属性真变了没有, 和原生同一条规则; 设成原来的值什么也不做); `new Image()` 设 `.crossOrigin` 同样.
     以后按 `srcset` / `<picture>` 选候选时也要经 `load_image`, 用 `<img>` 的 `crossorigin` 取 (`<source>` 没有这个属性). CSS 图片 (背景、`list-style-image` 等) 一直是 no-cors. `createImageBitmap(blob)` 干净,
