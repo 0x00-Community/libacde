@@ -91,11 +91,7 @@ fn an_img_crossorigin_is_fetched_with_cors_cached_apart_and_fetched_again_when_t
         ],
         "one URL is fetched once per CORS mode"
     );
-    let take_mode = |url: &str, cors: &str| {
-        let mut loads = loads.lock().unwrap();
-        let i = loads.iter().position(|l| l.url == url && l.cors == cors).unwrap_or_else(|| panic!("{url} {cors:?} was not asked for"));
-        loads.remove(i)
-    };
+    let take_mode = |url: &str, cors: &str| take_mode(&loads, url, cors);
     take_mode("https://img.example.com/a.png", "").finish_opaque(png());
     assert!(!dom.image_origin_clean(plain).unwrap());
     assert_eq!(dom.image_state(anon).unwrap()[2], 0.0, "the no-cors answer does not stand in for the CORS fetch");
@@ -112,6 +108,60 @@ fn an_img_crossorigin_is_fetched_with_cors_cached_apart_and_fetched_again_when_t
     assert!(loads.lock().unwrap().iter().all(|l| l.served), "from the cache, nothing fetched again");
     dom.remove_attribute(anon, "crossorigin").unwrap();
     assert!(!dom.image_origin_clean(anon).unwrap(), "without crossorigin again it takes the cached no-cors copy");
+}
+
+fn take_mode(loads: &Loads, url: &str, cors: &str) -> Load {
+    let mut loads = loads.lock().unwrap();
+    let i = loads.iter().position(|l| l.url == url && l.cors == cors).unwrap_or_else(|| panic!("{url} {cors:?} was not asked for"));
+    loads.remove(i)
+}
+
+#[test]
+fn a_crossorigin_change_whose_cors_fetch_fails_leaves_an_error_not_the_old_picture() {
+    let (_doc, dom, loads) = page("<body><img id=i src='https://img.example.com/a.png'></body>");
+    let i = by_id(&dom, "i");
+    take_mode(&loads, "https://img.example.com/a.png", "").finish_opaque(png());
+    dom.take_loaded();
+    assert_eq!(dom.image_state(i).unwrap(), [2.0, 3.0, 1.0]);
+    dom.set_attribute(i, "crossorigin", "anonymous").unwrap();
+    drop(take_mode(&loads, "https://img.example.com/a.png", "anonymous"));
+    assert_eq!(dom.take_loaded(), vec![i], "the failed attempt is reported (error)");
+    assert_eq!(dom.image_state(i).unwrap(), [0.0, 0.0, 2.0], "failed, without the opaque picture it held before");
+    assert!(!dom.image_origin_clean(i).unwrap());
+    assert!(dom.take_loaded().is_empty(), "once");
+}
+
+#[test]
+fn only_the_latest_attempt_of_an_img_lands_on_it() {
+    let (_doc, dom, loads) = page("<body><img id=i src='https://img.example.com/a.png'><img id=j src='https://img.example.com/b.png'></body>");
+    let (i, j) = (by_id(&dom, "i"), by_id(&dom, "j"));
+    dom.take_loaded();
+
+    // a CORS attempt answered first, then the superseded no-cors one late: the late answer is cached, not shown
+    dom.set_attribute(i, "crossorigin", "").unwrap();
+    take_mode(&loads, "https://img.example.com/a.png", "anonymous").finish(Some(png()));
+    take_mode(&loads, "https://img.example.com/a.png", "").finish_opaque(png());
+    dom.take_loaded();
+    assert!(dom.image_origin_clean(i).unwrap(), "the late opaque answer of the superseded attempt does not land");
+    let other = dom.create_element(Ns::Html, "img").unwrap();
+    dom.set_attribute(other, "src", "https://img.example.com/a.png").unwrap();
+    assert!(!dom.image_origin_clean(other).unwrap(), "but it is cached under its own mode");
+    assert!(loads.lock().unwrap().iter().all(|l| l.served || !l.url.ends_with("/a.png")), "so nothing is fetched for it");
+
+    // a CORS attempt that fails, then the superseded no-cors one answered late: still an error, no picture
+    dom.set_attribute(j, "crossorigin", "").unwrap();
+    drop(take_mode(&loads, "https://img.example.com/b.png", "anonymous"));
+    take_mode(&loads, "https://img.example.com/b.png", "").finish_opaque(png());
+    dom.take_loaded();
+    assert_eq!(dom.image_state(j).unwrap(), [0.0, 0.0, 2.0], "the late answer does not undo the failure");
+
+    // the same for src: the answer for an old src that comes after the new one's does not replace it
+    dom.set_attribute(j, "src", "https://img.example.com/old.png").unwrap();
+    dom.set_attribute(j, "src", "https://img.example.com/new.png").unwrap();
+    take_mode(&loads, "https://img.example.com/new.png", "anonymous").finish(Some(png()));
+    take_mode(&loads, "https://img.example.com/old.png", "anonymous").finish_opaque(png());
+    dom.take_loaded();
+    assert!(dom.image_origin_clean(j).unwrap(), "the picture is the new src's");
 }
 
 #[test]
