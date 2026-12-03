@@ -3,7 +3,7 @@ import { NONE, NodeType } from '../native'
 import { FocusEvent } from './events'
 import type { Element } from './element'
 import { metricsOf } from './layout'
-import { getSelection } from './range'
+import { getSelection, selectionHooks } from './range'
 import { CONNECTED, dom, ID, inner, lifecycle, wrap, type Wrapper } from './realm'
 
 export const focus = {
@@ -54,6 +54,12 @@ function editingHostOf(node: number): number {
     at = dom.parent(found)
   }
   return host
+}
+
+selectionHooks.placed = (node) => {
+  const host = editingHostOf(node[ID])
+  if (host === NONE || host === focus.id || !focusable(host)) return
+  setFocus(wrap<Element>(host))
 }
 
 function isTextField(id: number): boolean {

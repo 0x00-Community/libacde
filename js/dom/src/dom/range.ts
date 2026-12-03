@@ -557,6 +557,10 @@ function isCharacterData(node: Node): boolean {
 
 let changeQueued = false
 
+export const selectionHooks = {
+  placed: (_focus: Node) => {},
+}
+
 export class Selection {
   #range: Range | null = null
   #backward = false
@@ -592,6 +596,7 @@ export class Selection {
     selectionRange = range
     this.#backward = backward && !!range && !range.collapsed
     this.#changed()
+    if (range) selectionHooks.placed(this.focusNode!)
   }
 
   get anchorNode(): Node | null {

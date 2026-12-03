@@ -63,8 +63,8 @@ test('live ranges move with the tree; ranges in text cost unrelated mutations no
     return { afterInsert, afterRemove, removedAround, replaced, taken: [taken.startOffset, sel.anchorNode === t, sel.anchorOffset] }
   })()`)
   assert.deepEqual(result, { afterInsert: [3, 4], afterRemove: [1, 2], removedAround: [true, 1, true], replaced: [true, 0, 0], taken: [2, true, 2] })
+  web.run(`getSelection().collapse(document.getElementById('t').firstChild, 1)`)
   const calls = callsOf(web, `
-    getSelection().collapse(document.getElementById('t').firstChild, 1)
     globalThis.fresh = document.createRange()
     const host = document.body.appendChild(document.createElement('section'))
     for (let i = 0; i < 100; i++) host.appendChild(document.createElement('span'))

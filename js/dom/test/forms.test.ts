@@ -227,6 +227,48 @@ test('editing: focusing or pressing in an editing host puts the caret in it, so 
   assert.equal(web.run(`document.getElementById('ed').textContent`), 'ktyped', 'a press with no text under it puts the caret at the start of the host')
 })
 
+test('editing: a script selection placed in an editing host focuses that host, as when an editor swaps the focused block', async () => {
+  using web = createWeb()
+  await web.internals.loadPage(`<!doctype html><html><body>
+    <div id="doc"><p><span id="old" contenteditable="true"># title</span></p></div><p id="plain">plain</p>
+    <div id="outer" contenteditable><p id="nested" contenteditable="true">n</p><span id="island" contenteditable="false">i<span id="inner" contenteditable>in</span></span></div>
+  </body></html>`)
+  const active = () => web.run<string>(`document.activeElement.id || document.activeElement.localName`)
+  const caret = (id: string, offset: number) => web.run(`getSelection().collapse(document.getElementById('${id}').firstChild, ${offset})`)
+  web.run(`document.getElementById('old').focus()
+    globalThis.__keys = []
+    document.addEventListener('keydown', (e) => __keys.push([e.key, e.target.id]))`)
+  web.run(`const h = document.createElement('h1'), s = document.createElement('span')
+    s.id = 'new'; s.contentEditable = 'true'; s.textContent = 'title'; h.append(s)
+    document.getElementById('old').parentNode.replaceWith(h)`)
+  assert.equal(active(), 'body', 'removing the focused host leaves the body focused')
+  caret('new', 5)
+  assert.equal(active(), 'new', 'collapse into the new host focuses it')
+  web.internals.input.key('keydown', 'Enter', 'Enter')
+  web.internals.input.key('keyup', 'Enter', 'Enter')
+  assert.deepEqual(web.json('__keys'), [['Enter', 'new']], 'keys go to the host the caret is in')
+  assert.deepEqual(web.json(`[getSelection().anchorNode.data, getSelection().anchorOffset]`), ['title', 5], 'focusing keeps the caret where script put it')
+
+  caret('plain', 2)
+  assert.equal(active(), 'new', 'a selection outside any editing host leaves focus alone')
+  caret('nested', 1)
+  assert.equal(active(), 'outer', 'an editable child of an editable element is not a host: its outer host is')
+  web.run(`document.getElementById('plain').tabIndex = 0; document.getElementById('plain').focus()`)
+  caret('island', 1)
+  assert.equal(active(), 'plain', 'contenteditable=false content is in no host')
+  caret('inner', 1)
+  assert.equal(active(), 'inner', 'an editable island in non-editable content is a host of its own')
+  web.run(`document.getElementById('plain').focus()`)
+  web.run(`const r = document.createRange(); r.setStart(document.getElementById('new').firstChild, 1); getSelection().removeAllRanges(); getSelection().addRange(r)`)
+  assert.equal(active(), 'new', 'addRange does it too')
+  web.run(`document.getElementById('plain').focus(); getSelection().setBaseAndExtent(document.getElementById('plain').firstChild, 0, document.getElementById('new').firstChild, 2)`)
+  assert.equal(active(), 'new', 'setBaseAndExtent follows the focus end')
+  web.run(`document.getElementById('plain').focus(); getSelection().collapse(document.getElementById('plain').firstChild, 0); getSelection().extend(document.getElementById('inner').firstChild, 1)`)
+  assert.equal(active(), 'inner', 'extend follows the focus end')
+  web.run(`document.getElementById('plain').focus(); getSelection().selectAllChildren(document.getElementById('nested'))`)
+  assert.equal(active(), 'outer', 'selectAllChildren too')
+})
+
 test('editing: an editable element inside an editing host is not focusable; pressing in it focuses the host, which survives the block being swapped', async () => {
   using web = createWeb()
   await web.internals.loadPage(`<!doctype html><html><body>
