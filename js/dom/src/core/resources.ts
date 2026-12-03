@@ -18,9 +18,13 @@ function failed(url: string, message: string): void {
   observer?.console?.('error', text)
 }
 
+/** The types a stylesheet may come with, as Chromium checks them: text/css, or none said (an app's protocol handler answering
+ * with a Blob of no type, as Zettlr's safe-file: does), or the type a server gives what it cannot tell. */
+const STYLE_TYPES = new Set(['', 'text/css', 'application/x-unknown-content-type'])
+
 function problem(destination: string, status: number, type: string): string | null {
   if (status < 200 || status > 299) return `the server responded with a status of ${status}`
-  if (destination === 'style' && type.split(';')[0]!.trim().toLowerCase() !== 'text/css') return `its MIME type ('${type}') is not 'text/css'`
+  if (destination === 'style' && !STYLE_TYPES.has(type.split(';')[0]!.trim().toLowerCase())) return `its MIME type ('${type}') is not 'text/css'`
   return null
 }
 
