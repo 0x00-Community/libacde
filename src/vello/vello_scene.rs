@@ -10,7 +10,10 @@ use peniko::{BlendMode, BrushRef, Color, Fill, FontData, StyleRef};
 
 static BUILDS: AtomicU64 = AtomicU64::new(1);
 
-struct VelloScene<'s>(&'s mut vello::Scene);
+struct VelloScene<'s> {
+    scene: &'s mut vello::Scene,
+    clips: super::clips::Clips,
+}
 
 struct Full {
     renderer: vello::Renderer,
@@ -217,7 +220,7 @@ impl Vello {
             if let Some(clip) = clip {
                 self.scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
             }
-            VelloScene(&mut self.scene).append_scene(scene, place);
+            VelloScene { scene: &mut self.scene, clips: super::clips::Clips::new(view) }.append_scene(scene, place);
             if clip.is_some() {
                 self.scene.pop_layer();
             }
@@ -276,7 +279,8 @@ fn pad_atlas(scene: &mut vello::Scene) {
 
 impl PaintScene for VelloScene<'_> {
     fn reset(&mut self) {
-        self.0.reset();
+        self.scene.reset();
+        self.clips = super::clips::Clips::new(self.clips.root());
     }
 
     fn push_layer(
@@ -289,23 +293,29 @@ impl PaintScene for VelloScene<'_> {
         _filter: Option<Arc<Filter>>,
         _backdrop_filter: Option<Arc<Filter>>,
     ) {
-        self.0.push_layer(fill, blend, alpha, transform, clip);
+        if self.clips.push(clip, transform, true) {
+            self.scene.push_layer(fill, blend, alpha, transform, clip);
+        }
     }
 
     fn push_clip_layer(&mut self, fill: Fill, transform: Affine, clip: &impl Shape) {
-        self.0.push_clip_layer(fill, transform, clip);
+        if self.clips.push(clip, transform, false) {
+            self.scene.push_clip_layer(fill, transform, clip);
+        }
     }
 
     fn pop_layer(&mut self) {
-        self.0.pop_layer();
+        if self.clips.pop() {
+            self.scene.pop_layer();
+        }
     }
 
     fn stroke<'a>(&mut self, style: &Stroke, transform: Affine, paint: impl Into<PaintRef<'a>>, paint_transform: Option<Affine>, shape: &impl Shape) {
-        self.0.stroke(style, transform, BrushRef::from(paint.into()), paint_transform, shape);
+        self.scene.stroke(style, transform, BrushRef::from(paint.into()), paint_transform, shape);
     }
 
     fn fill<'a>(&mut self, fill: Fill, transform: Affine, paint: impl Into<PaintRef<'a>>, paint_transform: Option<Affine>, shape: &impl Shape) {
-        self.0.fill(fill, transform, BrushRef::from(paint.into()), paint_transform, shape);
+        self.scene.fill(fill, transform, BrushRef::from(paint.into()), paint_transform, shape);
     }
 
     fn draw_glyphs<'a, 's: 'a>(
@@ -324,7 +334,7 @@ impl PaintScene for VelloScene<'_> {
     ) {
         let outlined = super::fonts::outlined(font);
         let font = outlined.as_ref().unwrap_or(font);
-        self.0
+        self.scene
             .draw_glyphs(font)
             .font_size(font_size)
             .hint(hint)
@@ -338,7 +348,7 @@ impl PaintScene for VelloScene<'_> {
     }
 
     fn draw_box_shadow(&mut self, transform: Affine, rect: Rect, color: Color, radius: f64, std_dev: f64) {
-        self.0.draw_blurred_rounded_rect(transform, rect, color, radius, std_dev);
+        self.scene.draw_blurred_rounded_rect(transform, rect, color, radius, std_dev);
     }
 }
 
