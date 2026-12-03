@@ -1,7 +1,7 @@
 # 测试
 
 Rust 工作区使用 `cargo nextest run --workspace --locked --all-features`，文档测试另用 `cargo test --doc --workspace --locked --all-features`。
-发版前也跑适用的 `cargo check --locked`。
+发版前也跑适用的 `cargo check --locked`。 CI 在同一任务里复用 Nextest 与 doctest 的产物，并从主线缓存恢复 Cargo 依赖及目标目录。
 
 三层, 都以「和浏览器一致」为准 (第一原则).
 
