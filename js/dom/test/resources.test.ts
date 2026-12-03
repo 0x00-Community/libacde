@@ -25,6 +25,7 @@ const FAKE = `(() => {
       else if (p === '/missing.png') answer(on, 404, [['content-type', 'image/png']], 'PNG404')
       else if (p === '/site.css') answer(on, 200, [['content-type', 'text/css; charset=utf-8']], 'body{color:red}')
       else if (p === '/plain.css') answer(on, 200, [['content-type', 'text/plain']], 'body{}')
+      else if (p === '/untyped.css') answer(on, 200, [], 'body{color:gray}')
       else if (p === '/open.css') answer(on, 200, [any, ['content-type', 'text/css']], 'body{color:blue}')
       else if (p === '/moved.css' || p === '/api/moved.css') answer(on, 302, [['location', 'https://cdn.example.com/site.css']], '')
       else if (p === '/api/own.css') answer(on, 200, [['content-type', 'text/css']], 'body{color:green}')
@@ -61,6 +62,7 @@ test('remote images, stylesheets and fonts load through the page network stack w
   assert.equal(await load(web, 'https://fonts.example.com/open.woff2', 'font'), 'wOF2')
   assert.equal(await load(web, 'http://acde.local/api/pic.png', 'image'), 'PNG')
   assert.equal(await load(web, 'https://down.example.com/x.png', 'image'), null)
+  assert.equal(await load(web, 'https://cdn.example.com/untyped.css', 'style'), 'body{color:gray}', 'a stylesheet of no type is taken, as in Chromium')
   const seen = web.json<{ calls: [string, string, Record<string, string>][]; console: [string, string][]; requests: string[][] }>('seen')
   const image = seen.calls[0]![2]
   const accept = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
@@ -71,7 +73,7 @@ test('remote images, stylesheets and fonts load through the page network stack w
   assert.equal(font['origin'], 'http://acde.local')
   assert.deepEqual(seen.calls.find(([, url]) => url.startsWith('backend:'))!.slice(0, 2), ['GET', 'backend:3000/api/pic.png'])
   assert.deepEqual(seen.requests.filter(([kind]) => kind !== 'error').map(([kind]) => kind), [
-    'image', 'image', 'stylesheet', 'stylesheet', 'stylesheet', 'font', 'font', 'image', 'image',
+    'image', 'image', 'stylesheet', 'stylesheet', 'stylesheet', 'font', 'font', 'image', 'image', 'stylesheet',
   ])
   assert.deepEqual(seen.console.map(([level, text]) => [level, text.split(': ').slice(0, 2).join(': ')]), [
     ['error', 'Failed to load resource: https://img.example.com/missing.png'],
