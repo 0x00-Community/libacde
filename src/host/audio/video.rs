@@ -223,11 +223,11 @@ mod tests {
             picture.show(&frame);
         }
         let before = resident_mb();
-        for _ in 0..300 {
+        for _ in 0..600 {
             picture.show(&frame);
         }
         let grown = resident_mb().saturating_sub(before);
-        assert!(grown < 200, "300 frames of 3.6 MB left {grown} MB behind");
+        assert!(grown < 400, "600 frames of 3.6 MB (2.1 GB) left {grown} MB behind");
     }
 
     #[test]
