@@ -108,7 +108,7 @@ describe('the single-app launcher', () => {
     const place = {
       width: 800, height: 600, scale: 1, languages: { language: 'en-US' }, navigator: hostNavigator('linux'),
       host: { platform: 'linux', mode: 'session' as const },
-      dark: false, accent: null, wallTone: 'light' as const, glass: { level: 1, reducedTransparency: false }, titlebar: 32,
+      dark: false, accent: null, wallTone: 'light' as const, glass: { level: 1, reducedTransparency: false }, reducedMotion: false, titlebar: 32,
     }
     const found = lookup(files).find('/w', [], '/')
     const init = webInit(found, 1n, place)
