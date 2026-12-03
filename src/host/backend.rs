@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures_channel::oneshot;
 
@@ -15,6 +15,14 @@ const NAME: &str = "acde.backend";
 struct Open {
     connection: u32,
     websocket: bool,
+    media: Option<Arc<MediaLink>>,
+}
+
+struct MediaLink {
+    remote: crate::media::remote::Remote,
+    request: u64,
+    head: Mutex<Option<(u16, Vec<(String, String)>)>>,
+    accepted: AtomicBool,
 }
 
 #[derive(Default)]
@@ -167,14 +175,48 @@ fn open(on_event: Option<Callback>, websocket: bool, start: impl FnOnce(&FetchCl
     };
     let id = STATE.with(|s| s.borrow_mut().open.next_id());
     let deliver: Deliver = Arc::new(move |event, taken| on_event.call_with(move || arrived(id, event), move || _ = taken.send(())));
+    started(id, websocket, None, start, deliver)
+}
+
+fn started(
+    id: u32,
+    websocket: bool,
+    media: Option<Arc<MediaLink>>,
+    start: impl FnOnce(&FetchClient, Deliver) -> Result<u32, String>,
+    deliver: Deliver,
+) -> Result<Value, Error> {
     let started = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let client = s.client.get_or_insert_with(FetchClient::default);
         start(client, deliver)
     });
     let connection = started.map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))?;
-    STATE.with(|s| s.borrow_mut().open.insert(id, Open { connection, websocket }));
+    STATE.with(|s| s.borrow_mut().open.insert(id, Open { connection, websocket, media }));
     Ok(id.into())
+}
+
+fn open_media(on_event: Option<Callback>, link: Arc<MediaLink>, start: impl FnOnce(&FetchClient, Deliver) -> Result<u32, String>) -> Result<Value, Error> {
+    let Some(on_event) = on_event else {
+        return Err(Error::new(ErrorKind::Type, format!("{NAME}: onEvent is not a function")));
+    };
+    let id = STATE.with(|s| s.borrow_mut().open.next_id());
+    let to_page = move |event: Event, taken: oneshot::Sender<()>| on_event.call_with(move || arrived(id, event), move || _ = taken.send(()));
+    let sink = link.clone();
+    let deliver: Deliver = Arc::new(move |event, taken| match event {
+        Event::Head { status, status_text, headers } => {
+            *sink.head.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((status, headers.clone()));
+            to_page(Event::Head { status, status_text, headers }, taken)
+        }
+        Event::Chunk(data) => sink.accepted.load(Ordering::Acquire) && sink.remote.chunk(sink.request, &data, Box::new(move || _ = taken.send(()))),
+        Event::End => {
+            if sink.accepted.load(Ordering::Acquire) {
+                sink.remote.end(sink.request);
+            }
+            to_page(Event::End, taken)
+        }
+        other => to_page(other, taken),
+    });
+    started(id, false, Some(link), start, deliver)
 }
 
 fn one_body(events: Vec<Event>) -> (Vec<Event>, usize, usize) {
@@ -305,6 +347,46 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         let headers = stamped(&to, headers);
         let on_event = args.callback(5);
         open(on_event, false, |client, deliver| client.request(to, method, path, headers, body, deliver))
+    }
+    "mediaRequest" => fn media_request(args) {
+        let media = args.u32(0);
+        let request = args.f64(1) as u64;
+        let to = dial(args, 2)?;
+        let method = args.string(3);
+        let path = args.string(4);
+        let headers = headers(args, 5)?;
+        let Some(remote) = crate::host::audio::remote(media) else {
+            return Err(Error::new(ErrorKind::Type, format!("{NAME}: no media source {media}")));
+        };
+        let (path, headers) = scheme_request(&to, path, headers)?;
+        let headers = stamped(&to, headers);
+        let link = Arc::new(MediaLink { remote, request, head: Mutex::new(None), accepted: AtomicBool::new(false) });
+        let on_event = args.callback(6);
+        open_media(on_event, link, |client, deliver| client.request(to, method, path, headers, None, deliver))
+    }
+    "mediaAccept" => fn media_accept(args) {
+        let id = args.f64(0) as u32;
+        let Some((connection, link)) = STATE.with(|s| s.borrow().open.get(&id).and_then(|o| Some((o.connection, o.media.clone()?)))) else {
+            return Ok("the request has ended".into());
+        };
+        let head = link.head.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let Some((status, headers)) = head else { return Ok("the request has no answer yet".into()) };
+        match link.remote.answer(link.request, status, &headers) {
+            Ok(()) => {
+                link.accepted.store(true, Ordering::Release);
+                Ok(Value::Null)
+            }
+            Err(problem) => {
+                STATE.with(|s| {
+                    let mut s = s.borrow_mut();
+                    s.open.remove(&id);
+                    if let Some(client) = s.client.as_ref() {
+                        client.abort(connection);
+                    }
+                });
+                Ok(problem.into())
+            }
+        }
     }
     "requestSync" => fn request_sync(args) {
         let to = dial(args, 0)?;

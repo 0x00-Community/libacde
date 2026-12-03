@@ -25,6 +25,7 @@ use std::time::Duration;
 use crate::host::bind;
 use crate::host::binding::{Args, Buffer, Callback, Error, ErrorKind, Executor, Input, Later, Runner, Store, Value, Values, View};
 use crate::host::{offload, rt};
+use crate::media::remote::{Opener, Remote};
 use budget::{Budget, MAX_SAMPLES, Ticket};
 use convolver::Convolver;
 use delay::Delay;
@@ -54,6 +55,7 @@ struct State {
     buffers: HashMap<u32, Arc<AudioData>>,
     media: HashMap<u32, Arc<AtomicU64>>,
     videos: HashMap<u32, Video>,
+    remotes: HashMap<u32, Remote>,
     writers: HashMap<u32, crate::media::capture::Writer>,
     offline: Mixer,
     offline_contexts: HashMap<u32, Offline>,
@@ -126,6 +128,9 @@ fn render_offline(mut graph: Graph, offline: Offline, clock: Arc<Clock>, cancell
 
 impl Drop for State {
     fn drop(&mut self) {
+        for remote in self.remotes.values() {
+            remote.close();
+        }
         self.budget.cancelled.store(true, Ordering::Relaxed);
         if self.web != 0 {
             output::send(Ctl::Close(self.web));
@@ -373,23 +378,43 @@ crate::host::binding::natives! { pub(crate) AUDIO:
             },
             None => return Err(Error::new(ErrorKind::Type, "audio.openVideo: neither bytes nor a URL")),
         };
-        let Some(web) = web() else { return Err(no_output()) };
-        let time = Arc::new(AtomicU64::new(0f64.to_bits()));
-        with_state(|s| s.media.insert(media, time.clone()));
-        let work = move || -> Result<Open, Error> {
-            let failed = |message: String| Error::new(ErrorKind::Error, message);
-            let player = Arc::new(crate::media::Player::open(source).map_err(failed)?);
-            let video = player.info().video;
-            let epoch = player.epoch();
-            let first = if video { player.first_frame(Duration::from_secs(10)) } else { None };
-            if let Some(e) = player.error() {
-                return Err(failed(e));
-            }
-            let gpu = if video { crate::gpu::Gpu::shared() } else { None };
-            output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(VideoSound::new(player.clone())), time }));
-            Ok(Open { media, node, player, gpu, first, epoch })
-        };
-        Ok(Value::Later(Later::then(Runner::Thread("acde-video"), work, |open| Ok(opened(open)))))
+        open_player(media, node, source)
+    }
+    "openRemote" => fn open_remote(args) {
+        let (media, node) = (args.u32(0), args.u32(1));
+        let Some(requests) = args.callback(2) else { return Err(Error::new(ErrorKind::Type, "audio.openRemote: onRequest is not a function")) };
+        if web().is_none() {
+            return Err(no_output());
+        }
+        let remote = Remote::new(PageOpener(requests));
+        with_state(|s| s.remotes.insert(media, remote.clone()));
+        remote.start();
+        open_player(media, node, remote.into())
+    }
+    "remoteFailed" => fn remote_failed(args) {
+        let (media, request, message) = (args.u32(0), args.f64(1) as u64, args.string(2));
+        if let Some(remote) = remote(media) {
+            remote.failed(request, &message);
+        }
+        Ok(Value::Undefined)
+    }
+    "mediaStatus" => fn media_status(args) {
+        let media = args.u32(0);
+        let Some(remote) = remote(media) else { return Ok(Value::Null) };
+        let starved = with_state(|s| match s.videos.get(&media).map(|v| &v.feed) {
+            Some(Feed::File { player, .. }) => player.starved(),
+            _ => true,
+        });
+        let progress = remote.progress();
+        let spans: Vec<f64> = progress.spans.iter().flat_map(|(start, end)| [*start as f64, *end as f64]).collect();
+        Ok(Value::Object(vec![
+            ("received", (progress.received as f64).into()),
+            ("length", progress.length.map_or(-1.0, |n| n as f64).into()),
+            ("fetching", progress.fetching.into()),
+            ("waiting", (progress.waiting && starved).into()),
+            ("error", progress.failure.map_or(Value::Null, Value::from)),
+            ("spans", Value::Buffer(Buffer::elements(spans))),
+        ]))
     }
     "onEvent" => fn on_event(args) {
         let Some(callback) = args.callback(0) else { return Err(Error::new(ErrorKind::Type, "audio.onEvent: not a function")) };
@@ -600,10 +625,14 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     }
     "closeMedia" => fn close_media(args) {
         let media = args.u32(0);
-        with_state(|state| {
+        let remote = with_state(|state| {
             state.media.remove(&media);
             state.videos.remove(&media);
+            state.remotes.remove(&media)
         });
+        if let Some(remote) = remote {
+            remote.close();
+        }
         sent(Cmd::CloseMedia { media })
     }
     "present" => fn present(args) {
@@ -738,6 +767,42 @@ fn response(c: &biquad::Coefficients, rate: f64, frequencies: &[f32]) -> Vec<f32
         out[n + i] = response.im.atan2(response.re) as f32;
     }
     out
+}
+
+struct PageOpener(Callback);
+
+impl Opener for PageOpener {
+    fn open(&self, request: u64, from: u64) {
+        self.0.call(vec![Value::from(0), Value::from(request as f64), Value::from(from as f64)]);
+    }
+
+    fn cancel(&self, request: u64) {
+        self.0.call(vec![Value::from(1), Value::from(request as f64), Value::from(0)]);
+    }
+}
+
+pub(crate) fn remote(media: u32) -> Option<Remote> {
+    with_state(|s| s.remotes.get(&media).cloned())
+}
+
+fn open_player(media: u32, node: u32, source: crate::media::Source) -> Result<Value, Error> {
+    let Some(web) = web() else { return Err(no_output()) };
+    let time = Arc::new(AtomicU64::new(0f64.to_bits()));
+    with_state(|s| s.media.insert(media, time.clone()));
+    let work = move || -> Result<Open, Error> {
+        let failed = |message: String| Error::new(ErrorKind::Error, message);
+        let player = Arc::new(crate::media::Player::open(source).map_err(failed)?);
+        let video = player.info().video;
+        let epoch = player.epoch();
+        let first = if video { player.first_frame(Duration::from_secs(10)) } else { None };
+        if let Some(e) = player.error() {
+            return Err(failed(e));
+        }
+        let gpu = if video { crate::gpu::Gpu::shared() } else { None };
+        output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(VideoSound::new(player.clone())), time }));
+        Ok(Open { media, node, player, gpu, first, epoch })
+    };
+    Ok(Value::Later(Later::then(Runner::Thread("acde-video"), work, |open| Ok(opened(open)))))
 }
 
 fn opened(open: Open) -> Value {

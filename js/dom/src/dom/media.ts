@@ -4,7 +4,8 @@ import { constants, getters, host, tag } from '../core/host'
 import { fetch } from '../core/net'
 import { mocked } from '../core/observe'
 import { audioNative, mediaEvents } from '../audio/index'
-import { NodeType, type AudioNative } from '../native'
+import { NodeType, type AudioNative, type MediaStatus } from '../native'
+import { RemoteLoad, remoteTarget } from '../media/remote'
 import { MediaStream, trackFeeds, trackSource, watchTrack, type MediaStreamTrack } from '../media/stream'
 import { ATTRIBUTE_CHANGED, parsedHooks, setAttribute, type Element } from './element'
 import { clonedHooks, type Node } from './node'
@@ -159,10 +160,35 @@ const RESET = Symbol('reset')
 const CREATED = Symbol('created')
 const OPENED = Symbol('opened')
 const SHOWS = Symbol('shows')
+const STREAMS = Symbol('streams')
+const PROGRESS_MS = 350
+const STALLED_MS = 3000
+const WATCH_MS = 250
 
 type Opened = { duration: number; width?: number; height?: number }
 
-const timeRanges = (end: number) => ({ length: end > 0 ? 1 : 0, start: () => 0, end: () => end })
+function rangesOf(list: readonly (readonly [number, number])[]): { length: number; start(index: number): number; end(index: number): number } {
+  const at = (index: number, side: 0 | 1): number => {
+    const range = list[Number(index) >>> 0]
+    if (!range) throw new DOMException(`The index provided (${index}) is greater than or equal to the maximum bound (${list.length}).`, 'IndexSizeError')
+    return range[side]
+  }
+  return { length: list.length, start: (index) => at(index, 0), end: (index) => at(index, 1) }
+}
+
+const timeRanges = (end: number) => rangesOf(end > 0 ? [[0, end]] : [])
+
+function bufferedTimes(status: MediaStatus, duration: number): [number, number][] {
+  const out: [number, number][] = []
+  for (let i = 0; i + 1 < status.spans.length; i += 2) {
+    const start = (status.spans[i]! / status.length) * duration
+    const end = Math.min(duration, (status.spans[i + 1]! / status.length) * duration)
+    const last = out[out.length - 1]
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end)
+    else if (end > start) out.push([start, end])
+  }
+  return out
+}
 
 export class HTMLMediaElement extends HTMLElement {
   declare loop: boolean
@@ -190,6 +216,8 @@ export class HTMLMediaElement extends HTMLElement {
   #rate = 1
   #pending: { resolve: () => void; reject: (e: unknown) => void }[] = []
   #timer = 0
+  #remote: RemoteLoad | null = null
+  #watch = 0
 
   #emit(type: string): void {
     host.setTimer(0, () => fire(this, new Event(type)))
@@ -210,6 +238,10 @@ export class HTMLMediaElement extends HTMLElement {
   [OPENED](_media: number, _info: Opened, _fresh: boolean): void {}
 
   [SHOWS](): boolean {
+    return false
+  }
+
+  [STREAMS](_native: AudioNative): boolean {
     return false
   }
 
@@ -262,6 +294,7 @@ export class HTMLMediaElement extends HTMLElement {
     }
     if (this.#opening) native?.closeMedia(this.#opening)
     this.#opening = 0
+    this.#stopRemote()
     this[RESET]()
     if (this.#network !== 0) this.#emit('emptied')
     this.#ready = 0
@@ -297,6 +330,8 @@ export class HTMLMediaElement extends HTMLElement {
     this.#loading = true
     const fail = (code: number, message: string) => {
       if (generation !== this.#generation) return
+      if (this.#remote) native?.closeMedia(media)
+      this.#stopRemote()
       this.#opening = 0
       this.#loading = false
       this.#network = 3
@@ -313,7 +348,7 @@ export class HTMLMediaElement extends HTMLElement {
       this.#media = media
       closedMedia.register(this, media, this)
       this.#loading = false
-      this.#network = 1
+      this.#network = this.#remote ? 2 : 1
       this.#ready = 4
       this.#duration = info.duration
       this[OPENED](media, info, true)
@@ -339,9 +374,28 @@ export class HTMLMediaElement extends HTMLElement {
       host.setTimer(0, () => opened(info))
       return
     }
-    const file = mocked('fetch', 'GET', url) ? null : this[OPEN_FILE](native, media, url)
+    const mock = mocked('fetch', 'GET', url)
+    const file = mock ? null : this[OPEN_FILE](native, media, url)
     if (file) {
       file.then(opened, (error: unknown) => fail(4, String((error as Error)?.message ?? error)))
+      return
+    }
+    const target = !mock && this[STREAMS](native) ? remoteTarget(url) : null
+    if (target && native.openRemote) {
+      const credentials = dom.getAttribute(this[ID], 'crossorigin')?.trim().toLowerCase() === 'use-credentials' ? 'include' : 'same-origin'
+      const load = new RemoteLoad(native, media, url, target, credentials)
+      this.#remote = load
+      let started: Promise<Opened>
+      try {
+        started = native.openRemote(media, this[ID], load.onRequest)
+      } catch (error) {
+        return fail(4, String((error as Error)?.message ?? error))
+      }
+      this.#watchNetwork(generation, media)
+      started.then(opened, (error: unknown) => {
+        const network = native.mediaStatus?.(media)?.error
+        fail(network ? 2 : 4, network ?? String((error as Error)?.message ?? error))
+      })
       return
     }
     fetch(url)
@@ -353,6 +407,75 @@ export class HTMLMediaElement extends HTMLElement {
         },
         (error: unknown) => fail(2, String((error as Error)?.message ?? error)),
       )
+  }
+
+  #stopRemote(): void {
+    this.#remote?.close()
+    this.#remote = null
+    if (this.#watch) host.clearTimer(this.#watch)
+    this.#watch = 0
+  }
+
+  #watchNetwork(generation: number, media: number): void {
+    const native = audioNative()
+    let reported = 0
+    let progressAt = -Infinity
+    let changedAt = host.now()
+    let seen = 0
+    let stalled = false
+    const tick = (): void => {
+      this.#watch = 0
+      if (generation !== this.#generation || !this.#remote || !native?.mediaStatus) return
+      const status = native.mediaStatus(media)
+      if (!status) return
+      const now = host.now()
+      if (status.received > seen) {
+        seen = status.received
+        changedAt = now
+        stalled = false
+      }
+      const progress = (): void => {
+        if (seen <= reported) return
+        reported = seen
+        progressAt = now
+        this.#emit('progress')
+      }
+      if (status.error && this.#media) return this.#networkError(status.error)
+      if (now - progressAt >= PROGRESS_MS) progress()
+      if (this.#network === 2 && !status.fetching && this.#media) {
+        progress()
+        this.#network = 1
+        this.#emit('suspend')
+      } else if (this.#network === 1 && status.fetching) {
+        this.#network = 2
+      }
+      if (this.#network === 2 && !stalled && now - changedAt >= STALLED_MS) {
+        stalled = true
+        this.#emit('stalled')
+      }
+      if (this.#media && status.waiting && this.#ready > 2) {
+        this.#ready = 2
+        this.#emit('waiting')
+      } else if (this.#media && !status.waiting && this.#ready === 2) {
+        this.#ready = 4
+        for (const type of ['canplay', 'canplaythrough']) this.#emit(type)
+        if (!this.#paused) this.#emit('playing')
+      }
+      const idle = this.#media && this.#paused && this.#network === 1 && this.#ready === 4
+      if (!idle) this.#watch = host.setTimer(WATCH_MS, tick)
+    }
+    this.#watch = host.setTimer(WATCH_MS, tick)
+  }
+
+  #rewatch(): void {
+    if (this.#remote && this.#media && !this.#watch) this.#watchNetwork(this.#generation, this.#media)
+  }
+
+  #networkError(message: string): void {
+    this.#stopRemote()
+    this.#network = 1
+    this.#error = new MediaError(2, message)
+    this.#emit('error')
   }
 
   #openStream(native: AudioNative, media: number, stream: MediaStream): Opened {
@@ -482,6 +605,7 @@ export class HTMLMediaElement extends HTMLElement {
     this.#ended = false
     if (this.#media) {
       audioNative()?.media(this.#media, 2, this.#position)
+      this.#rewatch()
       this[SEEKED](this.#media)
       for (const type of ['seeking', 'timeupdate', 'seeked']) this.#emit(type)
     }
@@ -528,13 +652,16 @@ export class HTMLMediaElement extends HTMLElement {
     this.#emit('ratechange')
   }
 
-  get buffered(): { length: number; start(): number; end(): number } {
+  get buffered(): ReturnType<typeof rangesOf> {
+    const known = this.#media && Number.isFinite(this.#duration) ? this.#duration : 0
+    const status = this.#remote && known > 0 ? audioNative()?.mediaStatus?.(this.#media) : null
+    if (!status || !(status.length > 0)) return timeRanges(known)
+    return rangesOf(bufferedTimes(status, known))
+  }
+  get seekable(): ReturnType<typeof rangesOf> {
     return timeRanges(this.#media && Number.isFinite(this.#duration) ? this.#duration : 0)
   }
-  get seekable(): { length: number; start(): number; end(): number } {
-    return this.buffered
-  }
-  get played(): { length: number; start(): number; end(): number } {
+  get played(): ReturnType<typeof rangesOf> {
     return timeRanges(0)
   }
 
@@ -553,6 +680,7 @@ export class HTMLMediaElement extends HTMLElement {
     if (this.#paused) {
       this.#paused = false
       this.#emit('play')
+      this.#rewatch()
       if (this.#media) this.#start()
     } else if (this.#media) {
       this.#settle(null)
@@ -667,6 +795,10 @@ export class HTMLVideoElement extends HTMLMediaElement {
 
   override [OPEN_FILE](native: AudioNative, media: number, url: string): Promise<Opened> | null {
     return native.openVideo(media, this[ID], url)
+  }
+
+  override [STREAMS](native: AudioNative): boolean {
+    return typeof native.openRemote === 'function'
   }
 
   override [OPENED](media: number, info: Opened, fresh: boolean): void {

@@ -9,6 +9,7 @@ const TYPES: Record<RequestKind, string> = {
   image: 'Image',
   stylesheet: 'Stylesheet',
   font: 'Font',
+  media: 'Media',
 }
 const TEXT = /^(text\/|application\/(json|javascript|ecmascript|xml|xhtml\+xml|x-www-form-urlencoded)|image\/svg\+xml)|\+json$|\+xml$/i
 

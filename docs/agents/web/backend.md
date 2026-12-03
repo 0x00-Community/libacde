@@ -139,6 +139,8 @@
     页面的同步请求不发到网络 (`src/host/backend.rs` 拒绝 `Dial::Url`, 抛 `NetworkError`). 用途: Electron 应用的 `ipcRenderer.sendSync`.
   - body (acde-dom `core/net/index.ts` `Body`): 读 body (`text()` 等) 用流的 reader 读完且不放锁 (规范的 fully read), 之后 `body.locked` 是 true;
     null body 读了不算 `bodyUsed`. `Response.clone()` 保留 `error` / `opaque` 的 status 0 和 type. URL 带用户名或密码的 `Request` 抛 TypeError.
+  - `<video>` 的网络来源 (`backend.mediaRequest` / `mediaAccept`, 见 `web-apps.md`「从后端和网络读」) 走同一个 `exchange` 和同一个 `FetchClient`
+    (同样的 `dial`、`stamped`、应用 scheme 的改写), 只是回答的体交给媒体来源、不交页面; 页面只收到头、结束和错误.
   - `Range: bytes=N-` / `bytes=N-M` (N 不大于 M) 照 Fetch 的「simple range header value」是 CORS 安全名单里的头 (`core/cors.ts`), 跨源的范围请求
     不先发 `OPTIONS`; 别的写法 (多段、`bytes=-N`、前大后小) 要预检.
   - 经典 `<script src>` 从别的主机取时不查 CORS (和浏览器一样, 不带 `crossorigin` 的脚本照样执行): `page.ts` 经 `core/net/` 的内部 `scriptSource`, 不是页面能用的接口.

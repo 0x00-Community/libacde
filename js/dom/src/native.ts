@@ -625,6 +625,15 @@ export interface CodecsNative {
   close(id: number): void
 }
 
+export interface MediaStatus {
+  readonly received: number
+  readonly length: number
+  readonly fetching: boolean
+  readonly waiting: boolean
+  readonly error: string | null
+  readonly spans: Float64Array
+}
+
 export interface AudioNative {
   readonly sampleRate: number
   onEvent(callback: (kind: number, id: number) => void): void
@@ -668,6 +677,9 @@ export interface AudioNative {
   closeMedia(media: number): void
   openVideo(media: number, node: number, bytes: Uint8Array): Promise<OpenedVideo>
   openVideo(media: number, node: number, url: string): Promise<OpenedVideo> | null
+  openRemote?(media: number, node: number, onRequest: (kind: number, request: number, from: number) => void): Promise<OpenedVideo>
+  remoteFailed?(media: number, request: number, message: string): void
+  mediaStatus?(media: number): MediaStatus | null
   present(media: number): number
   videoSize(media: number): [number, number]
   clearVideo(node: number): void

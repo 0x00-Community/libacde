@@ -1,6 +1,6 @@
 export type ConsoleLevel = 'log' | 'info' | 'warn' | 'error' | 'debug'
 export type PageErrorKind = 'error' | 'rejection'
-export type RequestKind = 'fetch' | 'xhr' | 'websocket' | 'eventsource' | 'image' | 'stylesheet' | 'font'
+export type RequestKind = 'fetch' | 'xhr' | 'websocket' | 'eventsource' | 'image' | 'stylesheet' | 'font' | 'media'
 
 export type RequestEvent =
   | {

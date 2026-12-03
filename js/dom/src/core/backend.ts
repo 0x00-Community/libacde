@@ -21,6 +21,8 @@ export interface BackendTransport {
    * only to its app's own backend (to the network it throws); a worker or page that is stopping gets an `error` at once */
   requestSync?(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | null): HttpEvent[]
   abort(id: number): unknown
+  mediaRequest?(media: number, request: number, to: number | string, method: string, path: string, headers: Header[], onEvent: (event: HttpEvent) => void): number
+  mediaAccept?(id: number): string | null
   websocket(to: number | string, path: string, headers: Header[], protocols: string[], onEvent: (event: WsEvent) => void): number
   send(id: number, data: string | Uint8Array): unknown
   close(id: number, code?: number, reason?: string): unknown

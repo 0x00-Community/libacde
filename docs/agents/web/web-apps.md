@@ -322,25 +322,41 @@
     (平台能开的容器). 换源 / 去掉 `src` 清掉画面 (`clearVideo`); 播放器释放 (`Player` 的 drop) 在单独线程里停解码器, 不卡混音器和 JS.
   - 视频从哪读 : 同源的本地资源 (包内文件、借出的目录, 如壁纸页的 `/media/`) 按文件开: JS 把地址交给 `openVideo(media, node, url)`,
     src/host `dom.rs` `open_asset` 用和 `fetch` 同一个 `Assets::file` 找文件 (解开符号链接后核对仍在目录里), 打开后交 `Source::File`,
-    播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 找不到 (别的源、`blob:` / `data:`、后端路径) 时 `openVideo` 同步回 `null`,
-    退回 `fetch`: 整份取来再交字节. 开发工具 `route` 拦了这个地址时也走 `fetch`, 让假的回应生效. 按文件开的不经 `fetch`,
-    所以不出现在网络记录里. `file:` 地址的视频还没有 (`fetch` 不给 `file:`). `<audio>` 仍整份取 (symphonia 从内存解).
-  - 从后端和网络读 (libacde #22; src/media `remote.rs` `Remote`, `Source::Remote`): 来源只管按字节范围读、缓存和回执, 请求由给它的 `Opener` 发
-    (`open(请求号, 起点)` / `cancel(请求号)`), 回答经 `answer` / `chunk` / `end` / `failed` 交回; `start` 发第一个请求 (从 0 起).
+    播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 找不到时 `openVideo` 同步回 `null`: 地址 `fetch` 会发到应用后端或网络的
+    (`route` 给出 target: 后端路径、`localhost:<port>`、别的主机) 按下一条边下边读; `blob:` / `data:` 和开发工具 `route` 拦了的地址 (让假的回应生效)
+    仍经 `fetch` 整份取来再交字节. 按文件开的不经 `fetch`, 所以不出现在网络记录里. `file:` 地址的视频还没有 (`fetch` 不给 `file:`).
+    `<audio>` 仍整份取: symphonia 在混音器线程上从内存解, 要边下边读得先把解码挪到自己的线程.
+  - 从后端和网络读 (libacde #22; src/media `remote.rs` `Remote`, src/host `audio/mod.rs` `openRemote` / `remoteFailed` / `mediaStatus`、`backend.rs`
+    `mediaRequest` / `mediaAccept`, acde-dom `media/remote.ts` `RemoteLoad`): 后端放的几 GB 的片子 (Jellyfin 的直接播放) 不再整份进内存.
+    `Source::Remote` 只管按字节范围读、缓存和回执, 请求由给它的 `Opener` 发 (`open(请求号, 起点)` / `cancel(请求号)`), 回答经 `answer` / `chunk` /
+    `end` / `failed` 交回; `start` 发第一个请求 (从 0 起).
     - `Remote` 是一个按字节读的来源: 解码线程 `read_at(offset)` 要哪段, 它就看缓存里有没有; 没有就等正在下的那个请求 (要的位置在它已到的位置之后
       `near` (2 MiB) 以内), 否则发新请求 `Range: bytes=<offset>-`. 缓存是一块块 (最大 256 KiB) 按位置放的字节, 合计超过 `kept` (64 MiB) 时按最久没读的
       扔, 每个请求还没被读到的那段 (读的位置到已到的位置) 不扔. 每个请求最多领先读的位置 `ahead` (24 MiB): 到了就不回执那一块
       (`FetchClient` 的事件要回执才往下读, 所以 socket 那边也停了, 内存里另外最多是 `FetchClient` 的一批 1 MiB), 读的人追到差 `resume` (20 MiB) 时
       再回执. 同时最多两个请求 (AVFoundation 两个轨各读各的位置, 交错差得远的文件两边都不来回重开); 再要第三个时取消最久没用的, 0.5 秒没人读的请求
-      在开新请求时取消. 取消就是丢掉扣着的回执、此后的块都不收, 再经 `Opener::cancel` 告诉发请求的一方.
+      在开新请求时取消. 取消就是丢掉扣着的回执、此后的块都不收, 再经 `Opener::cancel` 告诉页面停掉那次 `exchange`.
     - 第一个回答定长度和能不能按范围读: 206 看 `Content-Range` (起点不能在要的位置之后, 总长不能变, 变了就是错误「the media changed」); 200 看
       `Content-Length`, 有 `Accept-Ranges: bytes` 时先当能按范围读, 后来的范围请求又回 200 就当不能. 不能按范围读的服务器: 往后的读等那一个回答流过去,
       往前的 (已经扔了的) 从 0 重新要. 带 `Content-Encoding` 的回答拒绝 (压缩过就没有字节范围). 没有长度的 (分块传输、没有 `Content-Length`) 整份留着,
       回答完时的位置就是长度 (AVFoundation 要先知道长度, 这时等到下完; 和以前整份取一样, 是退路).
     - 出错: 第一个回答前的错误、回答被拒 (状态不是 200 / 206、`Content-Range` 不对、长度变了) 是整个来源的错误; 之后的连接断开或回答提前结束 (短于
-      长度) 只结束这个请求, 读的人再要时从断的地方重发; 连着 3 次一个字节都没带来才算错误. 来源的错误让等着的读失败, 播放器报错.
+      长度) 只结束这个请求, 读的人再要时从断的地方重发; 连着 3 次一个字节都没带来才算错误. 来源的错误让等着的读失败, 播放器报错, 元素是 `MEDIA_ERR_NETWORK`.
       `interrupt` 让正在等的读失败一次 (macOS seek 用), `close` 永久关掉 (取消全部请求, 扔掉缓存), `read_at` 的 `stop` 闭包 (GStreamer 的取消、
       AVFoundation 请求的取消) 每 25 ms 看一次.
+    - 每个请求都走页面 `fetch` 的那条路, 来源本身不能发请求: `Remote` 要字节时经 `openRemote` 给的回调 (`onRequest(0, 请求号, 起点)`) 告诉页面,
+      `RemoteLoad` 用 core/net 的 `exchange` (和 `fetch` 同一个: 路由、cookie、`acde-window` 等运行时写的头、应用 scheme、跟重定向、CORS、网络记录
+      (类型 `Media`)) 发 `GET` 带 `Range`, 只是传输换成 `backend.mediaRequest`: 原生层把回答的头交页面, 体不交页面, 页面 (`exchange` 过了 CORS、不是重定向)
+      在 head 回调里调 `mediaAccept(id)`, 原生层这时才把原始的头 (含 CORS 不让页面看的 `Content-Range`) 交给 `Remote`, 之后的块直接进缓存, 结束和
+      错误再给页面. 所以重定向的回答和 CORS 不过的回答都进不了解码器, 字节也到不了页面. 模式和以前 `fetch(url)` 一样是 `cors` (`crossorigin="use-credentials"`
+      时带凭据): canvas 还没有污染标记, 不带 CORS 的跨源视频若照浏览器按 no-cors 放, `drawImage(video)` 就能读出别的源的像素, 所以跨源视频仍要服务器
+      给 CORS. `Range` 是 CORS 安全名单里的头 (见 `backend.md`「路由」), 跨源的范围请求不先发 `OPTIONS`.
+    - 元素 (`dom/media.ts`): 开着网络来源时每 250 ms 问一次 `mediaStatus` (收到的字节、长度、在不在下、读的人是不是在等网络且播放器没东西可放、
+      错误、缓存里的字节段): 有新字节就发 `progress` (第一次立刻, 之后至少隔 350 ms); 下载停了 (领先够了或下完) `networkState` 从 LOADING 变 IDLE 并发
+      `suspend`, 又开始下回到 LOADING; 在下却 3 秒没有新字节发一次 `stalled`; 播放器等网络时 `readyState` 降到 `HAVE_CURRENT_DATA` 发 `waiting`,
+      数据到了回 `HAVE_ENOUGH_DATA` 发 `canplay`、`canplaythrough` (在播时再发 `playing`); 来源出错时 `error` 是 `MEDIA_ERR_NETWORK`. 暂停且不下也不等时
+      不再问, `play()` 和设 `currentTime` 时接着问. `buffered` 是缓存里的字节段按长度线性换成时间 (近似: 码率不均匀时和真正的时间范围有出入;
+      没有长度或时长时照旧给 `[0, duration]`), `seekable` 是 `[0, duration]` (不能按范围读的服务器也能 seek, 只是从头再下).
     - 量过 (Mac M3 Pro, 本机 unix socket 后端, `tests/media_stream.rs` 的 `big`, debug 构建, 1280x720 30 Mbps H.264 + AAC, 只量原生的
       `Remote` + `Player`, 不含页面): 907 MB 的文件整份取 (以前的做法) 首帧 3344 ms、峰值 RSS 1.88 GB; 边下边读首帧 253 ms、峰值 194 MB.
       4.5 GB 的 (20 分钟, moov 在前或在后都一样) 边下边读首帧 252 / 272 ms、峰值 199-203 MB, seek 到 19:00 出帧 69 ms, 到出帧为止传了 15-20 MB
