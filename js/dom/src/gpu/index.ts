@@ -423,7 +423,7 @@ class GPUQueue extends Base {
   }
 
   copyExternalImageToTexture(source: Dict, destination: Dict, copySize: unknown): void {
-    if (!sourceClean(source.source)) throw new DOMException('copyExternalImageToTexture: the source is not origin-clean', 'SecurityError')
+    if (!sourceClean(source.source)) throw new DOMException("Failed to execute 'copyExternalImageToTexture' on 'GPUQueue': The source is not origin-clean.", 'SecurityError')
     const pixels = externalPixels(source.source)
     if (!pixels) throw new DOMException('copyExternalImageToTexture: the source has no pixels', 'OperationError')
     const size = extent(copySize)

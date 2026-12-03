@@ -10,6 +10,8 @@ pub(crate) struct Ids {
     live: u32,
     pub(crate) canvases: HashMap<u32, crate::render::canvas::Canvas>,
     pub(crate) gpu_canvases: HashSet<u32>,
+    pub(crate) placeholders_clean: HashSet<u32>,
+    pub(crate) placeholders_tainted: HashSet<u32>,
     pub(crate) images: HashMap<u32, (String, u8, u32)>,
     pub(crate) templates: HashMap<NodeId, NodeId>,
     pub(crate) doctypes: HashMap<NodeId, Doctype>,
@@ -220,6 +222,11 @@ impl Tree<'_> {
         use crate::gpu::PaintScene;
         let node = self.canvas_node(frame.placeholder)?;
         self.ids.canvases.remove(&frame.placeholder);
+        if frame.clean {
+            self.ids.placeholders_clean.insert(frame.placeholder);
+        } else {
+            self.ids.placeholders_tainted.insert(frame.placeholder);
+        }
         let (width, height) = crate::render::canvas::Canvas::size_of(self.m.doc, node);
         let (w, h) = frame.size;
         let mut picture = crate::gpu::Scene::new();

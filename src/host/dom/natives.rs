@@ -400,6 +400,8 @@ dom_table! {
     }
     "takeScrolled" => fn take_scrolled(args, dom) { Ok(Ids(dom.take_scrolled())) }
     "imageState" => fn image_state(args, dom) { let id = args.id(0); dom.image_state(id).map(|s| Floats(s.to_vec())) }
+    "imageOriginClean" => fn image_origin_clean(args, dom) { let id = args.id(0); dom.image_origin_clean(id) }
+    "placeholderClean" => fn placeholder_clean(args, dom) { let id = args.id(0); dom.placeholder_clean(id) }
     "takeLoaded" => fn take_loaded(args, dom) { Ok(Ids(dom.take_loaded())) }
     "takeAnimationEvents" => fn take_animation_events(args, dom) { Ok(dom.take_animation_events()) }
     "takeFrame" => fn take_frame(args, dom) { let wanted = args.bool(0); Ok(dom.take_frame(wanted)) }

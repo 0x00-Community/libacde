@@ -43,31 +43,71 @@ function canvas(web: Web): void {
   web.run(`globalThis.c = document.createElement('canvas'); document.body.append(c); globalThis.ctx = c.getContext('2d')`)
 }
 
-test('a canvas that draws a cross-origin image is tainted: its pixels cannot be read back', async () => {
+function decoded(web: Web, name: string, clean: boolean): void {
+  const id = web.internals.idOf(web.run(name))
+  if (clean) web.dom.cleanImages.add(id)
+  else web.dom.cleanImages.delete(id)
+}
+
+test('a canvas that draws an image whose decoded answer was not CORS-same-origin is tainted', async () => {
   using web = await page()
   canvas(web)
   web.run(`globalThis.own = new Image(); own.src = '/media/own.png'; globalThis.data = new Image(); data.src = 'data:image/png;base64,AAAA'`)
+  decoded(web, 'own', true)
+  decoded(web, 'data', true)
   web.run(`ctx.drawImage(own, 0, 0); ctx.drawImage(data, 0, 0)`)
-  assert.deepEqual(web.json(READS), CLEAN, 'same-origin and data: images keep the canvas clean')
-  web.run(`globalThis.far = new Image(); far.src = 'https://img.example.com/a.png'; ctx.drawImage(far, 0, 0)`)
+  assert.deepEqual(web.json(READS), CLEAN, 'clean decoded images keep the canvas clean')
+  web.run(`globalThis.far = new Image(); far.src = 'https://img.example.com/a.png'`)
+  decoded(web, 'far', false)
+  web.run(`ctx.drawImage(far, 0, 0)`)
   assert.deepEqual(web.json(READS), TAINTED)
-  web.run(`globalThis.set = new Image(); set.srcset = '/media/a.png 1x, https://img.example.com/b.png 2x'`)
-  canvas(web)
-  web.run(`ctx.drawImage(set, 0, 0)`)
-  assert.deepEqual(web.json(READS), TAINTED, 'a srcset with a cross-origin candidate taints too')
 })
 
-test('an image of the page origin that was redirected to another origin taints', async () => {
+test('pointing src at a same-origin URL after a cross-origin load does not clean the pixels (swap after load)', async () => {
+  using web = await page()
+  canvas(web)
+  web.run(`globalThis.swap = new Image(); swap.src = 'https://img.example.com/a.png'`)
+  decoded(web, 'swap', false)
+  web.run(`swap.src = '/media/own.png'; swap.srcset = '/media/own.png 1x'; ctx.drawImage(swap, 0, 0)`)
+  assert.deepEqual(web.json(READS), TAINTED, 'the decoded pixels decide, not the attributes')
+  canvas(web)
+  web.run(`globalThis.set = new Image(); set.srcset = '/media/a.png 1x, https://img.example.com/b.png 2x'`)
+  decoded(web, 'set', false)
+  web.run(`ctx.drawImage(set, 0, 0)`)
+  assert.deepEqual(web.json(READS), TAINTED, 'a srcset whose chosen candidate was cross-origin')
+  canvas(web)
+  web.run(`globalThis.none = new Image(); none.src = '/media/own.png'; ctx.drawImage(none, 0, 0)`)
+  assert.deepEqual(web.json(READS), TAINTED, 'pixels with no recorded state count as not clean')
+})
+
+test('an image of the page origin redirected to another origin loads as an opaque answer', async () => {
   using web = await page()
   web.run(FAKE)
   web.dom.loader!(1, 'http://acde.local/away.png', 'image', '')
   web.dom.loader!(2, 'http://acde.local/here.png', 'image', '')
   for (let i = 0; i < 50 && web.dom.loads.size < 2; i++) await web.wait(2)
+  assert.deepEqual([web.dom.opaqueLoads.has(1), web.dom.opaqueLoads.has(2)], [true, false], 'the render records the first as not origin-clean')
+})
+
+test('a placeholder canvas is not clean until its OffscreenCanvas side says so', async () => {
+  using web = await page()
+  web.run(`globalThis.p = document.createElement('canvas'); document.body.append(p); globalThis.off = p.transferControlToOffscreen()`)
+  const names = web.json<string[]>(`(() => {
+    const out = []
+    for (const read of [() => p.toDataURL(), () => p.toBlob(() => {}), () => p.captureStream()]) {
+      try { read(); out.push('ok') } catch (e) { out.push(e.name) }
+    }
+    return out
+  })()`)
+  assert.deepEqual(names, ['SecurityError', 'SecurityError', 'SecurityError'], 'Chrome exports a placeholder; here only once it is known clean')
   canvas(web)
-  web.run(`globalThis.here = new Image(); here.src = '/here.png'; ctx.drawImage(here, 0, 0)`)
-  assert.deepEqual(web.json(READS), CLEAN)
-  web.run(`globalThis.away = new Image(); away.src = '/away.png'; ctx.drawImage(away, 0, 0)`)
-  assert.deepEqual(web.json(READS), TAINTED)
+  web.run(`ctx.drawImage(p, 0, 0)`)
+  assert.deepEqual(web.json(READS), TAINTED, 'drawing a placeholder nobody confirmed clean taints')
+  web.dom.cleanPlaceholders.add(web.internals.idOf(web.run('p')))
+  canvas(web)
+  web.run(`ctx.drawImage(p, 0, 0)`)
+  assert.deepEqual(web.json(READS), CLEAN, 'once its frames came clean it draws clean')
+  assert.equal(web.json(`(() => { try { p.toDataURL(); return 'ok' } catch (e) { return e.name } })()`), 'ok')
 })
 
 test('taint travels: patterns, other canvases, ImageBitmaps, VideoFrames, OffscreenCanvas, cloning', async () => {
@@ -95,4 +135,30 @@ test('taint travels: patterns, other canvases, ImageBitmaps, VideoFrames, Offscr
   canvas(web)
   web.run(`globalThis.clean = document.createElement('canvas'); clean.getContext('2d').fillRect(0, 0, 1, 1); ctx.drawImage(clean, 0, 0)`)
   assert.deepEqual(web.json(READS), CLEAN, 'a clean canvas stays clean')
+})
+
+test("the errors are Chrome's", async () => {
+  using web = await page()
+  canvas(web)
+  web.run(`globalThis.far = new Image(); far.src = 'https://img.example.com/a.png'; ctx.drawImage(far, 0, 0)`)
+  const messages = await web.run<Promise<string>>(`(async () => {
+    const out = {}
+    const t = { getImageData: () => ctx.getImageData(0, 0, 1, 1), toDataURL: () => c.toDataURL(), toBlob: () => c.toBlob(() => {}), captureStream: () => c.captureStream() }
+    for (const [k, f] of Object.entries(t)) { try { f(); out[k] = 'ok' } catch (e) { out[k] = e.name + ': ' + e.message } }
+    const o = new OffscreenCanvas(2, 2); o.getContext('2d').drawImage(c, 0, 0)
+    try { await o.convertToBlob(); out.convertToBlob = 'ok' } catch (e) { out.convertToBlob = e.name + ': ' + e.message }
+    const b = await createImageBitmap(c)
+    try { structuredClone(b); out.clone = 'ok' } catch (e) { out.clone = e.name + ': ' + e.message }
+    try { new VideoFrame(c, { timestamp: 0 }); out.frame = 'ok' } catch (e) { out.frame = e.name + ': ' + e.message }
+    return JSON.stringify(out)
+  })()`)
+  assert.deepEqual(JSON.parse(messages), {
+    getImageData: "SecurityError: Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.",
+    toDataURL: "SecurityError: Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported.",
+    toBlob: "SecurityError: Failed to execute 'toBlob' on 'HTMLCanvasElement': Tainted canvases may not be exported.",
+    captureStream: "SecurityError: Failed to execute 'captureStream' on 'HTMLCanvasElement': Canvas is not origin-clean.",
+    convertToBlob: "SecurityError: Failed to execute 'convertToBlob' on 'OffscreenCanvas': A tainted OffscreenCanvas may not be exported.",
+    clone: 'DataCloneError: Non-origin-clean ImageBitmap cannot be cloned.',
+    frame: "SecurityError: Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources.",
+  })
 })

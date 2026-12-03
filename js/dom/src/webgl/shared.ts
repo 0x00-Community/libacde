@@ -63,7 +63,7 @@ export function webglTyped<T extends Float32Array | Int32Array | Uint32Array>(
 }
 
 export function webglSource(source: unknown): [number, number, number, Uint8Array | null] | null {
-  if (!(source instanceof ImageData) && !sourceClean(source)) throw new DOMException('The image element contains cross-origin data, and may not be loaded.', 'SecurityError')
+  if (!(source instanceof ImageData) && !sourceClean(source)) throw new DOMException("Failed to execute 'texImage2D' on 'WebGLRenderingContext': The image element contains cross-origin data, and may not be loaded.", 'SecurityError')
   canvases.flush()
   if (source instanceof ImageBitmap) {
     const canvas = bitmaps.canvas(source)

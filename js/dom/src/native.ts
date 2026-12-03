@@ -193,6 +193,8 @@ export interface DomNative {
   takeScrolled(): Uint32Array
 
   imageState(id: number): Float64Array
+  imageOriginClean(id: number): boolean
+  placeholderClean(id: number): boolean
   takeLoaded(): Uint32Array
   wantAnimationEvents(): void
   takeAnimationEvents(): AnimationEvents

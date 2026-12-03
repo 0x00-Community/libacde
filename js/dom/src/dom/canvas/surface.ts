@@ -1,4 +1,3 @@
-import { resolveUrl } from '../env'
 import { dom, ID } from '../realm'
 import { origins } from './origin'
 
@@ -56,26 +55,23 @@ export interface Drawable {
   readonly clean: boolean
 }
 
-function imageUrls(id: number): string[] {
-  const src = dom.getAttribute(id, 'src')
-  const set = (dom.getAttribute(id, 'srcset') ?? '').split(',').map((c) => c.trim().split(/\s+/)[0]!).filter(Boolean)
-  return [src, ...set].filter((u): u is string => !!u).map(resolveUrl)
-}
 
 export function drawable(source: unknown): Drawable | null {
   const image = canvasSources.resolve(source) as { localName?: string, [ID]?: number, naturalWidth?: number, naturalHeight?: number } | null
   if (image && typeof image === 'object' && SURFACE in image) {
     const canvas = image as unknown as CanvasElement
     canvasSources.present(canvas)
-    return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height, clean: origins.canvasClean(canvas) }
+    const placeholder = origins.placeholderOf(canvas)
+    const clean = placeholder === undefined ? origins.canvasClean(canvas) : dom.placeholderClean(placeholder)
+    return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height, clean }
   }
   if (image?.localName === 'video') {
     const video = image as { videoWidth?: number; videoHeight?: number; readyState?: number; [ID]?: number }
     if (!video.videoWidth || !video.videoHeight || (video.readyState ?? 0) < 2) return null
-    return { kind: 1, id: video[ID]!, width: video.videoWidth, height: video.videoHeight, clean: true }
+    return { kind: 1, id: video[ID]!, width: video.videoWidth, height: video.videoHeight, clean: origins.mediaClean(image) }
   }
   if (image?.localName !== 'img') return null
-  return { kind: 0, id: image[ID]!, width: image.naturalWidth || NaN, height: image.naturalHeight || NaN, clean: origins.imageClean(imageUrls(image[ID]!)) }
+  return { kind: 0, id: image[ID]!, width: image.naturalWidth || NaN, height: image.naturalHeight || NaN, clean: dom.imageOriginClean(image[ID]!) }
 }
 
 export function sourceClean(source: unknown): boolean {

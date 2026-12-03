@@ -254,7 +254,7 @@ export class VideoFrame {
       this.#s = VideoFrame.#fromBuffer(bytesOf(source), init)
       return
     }
-    if (!sourceClean(source)) throw new DOMException("Failed to construct 'VideoFrame': The image is not origin-clean.", 'SecurityError')
+    if (!sourceClean(source)) throw new DOMException("Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources.", 'SecurityError')
     const [width, height, time] = sourceSize(source)
     if (!width || !height) throw new DOMException("Failed to construct 'VideoFrame': The source has no pixels.", 'InvalidStateError')
     const timestamp = init.timestamp ?? time

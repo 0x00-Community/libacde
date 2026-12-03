@@ -37,6 +37,7 @@ export const placeholders = {} as {
 export interface OffscreenNative extends CanvasNative {
   resize(id: number, width: number, height: number): void
   release(id: number): void
+  taint(id: number): void
   attach(id: number, placeholder: number): void
   present(): void
   parseColor(text: string): ArrayLike<number> | null
@@ -44,6 +45,10 @@ export interface OffscreenNative extends CanvasNative {
 }
 
 export function useOffscreenNative(native: OffscreenNative): void {
+  origins.onTaint((canvas) => {
+    const surface = (canvas as { [SURFACE]?: Surface })[SURFACE]
+    if (surface?.native === native) native.taint(surface.id)
+  })
   canvasRealm.parseColor = (text) => native.parseColor(text)
   canvasRealm.limits = () => native.canvasLimits()
   let next = 0
@@ -134,7 +139,7 @@ export class OffscreenCanvas extends EventTarget {
   async convertToBlob(options: { type?: string; quality?: number } = {}): Promise<Blob> {
     this.#live()
     if (!this.#width || !this.#height) throw new DOMException('The OffscreenCanvas has no pixels', 'IndexSizeError')
-    origins.check(this, 'convertToBlob')
+    origins.check(this, "Failed to execute 'convertToBlob' on 'OffscreenCanvas': A tainted OffscreenCanvas may not be exported.")
     const webgl = webglContexts.png(this)
     if (webgl !== undefined) {
       if (!webgl) throw new DOMException('The OffscreenCanvas could not be encoded', 'EncodingError')
@@ -223,7 +228,7 @@ export class ImageBitmap {
       return b.#canvas
     }
     const write = (b: ImageBitmap): unknown[] => {
-      if (!origins.canvasClean(open(b))) throw new DOMException('An ImageBitmap that is not origin-clean could not be cloned.', 'DataCloneError')
+      if (!origins.canvasClean(open(b))) throw new DOMException('Non-origin-clean ImageBitmap cannot be cloned.', 'DataCloneError')
       const { width, height } = open(b)
       return [width, height, canvases.pixels(open(b), 0, 0, width, height), b.#premultiplied]
     }

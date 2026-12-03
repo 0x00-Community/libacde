@@ -52,6 +52,28 @@ fn remote_images_load_through_the_loader() {
 }
 
 #[test]
+fn an_image_is_origin_clean_only_as_its_answer_was_and_keeps_that_through_src_changes() {
+    let html = format!(
+        "<body><img id=a src='https://img.example.com/a.png'><img id=b src='https://img.example.com/b.png'><img id=d src='data:image/png;base64,{PNG}'></body>"
+    );
+    let (_doc, dom, loads) = page(&html);
+    let (a, b, d) = (by_id(&dom, "a"), by_id(&dom, "b"), by_id(&dom, "d"));
+    take(&loads, "https://img.example.com/a.png").finish_opaque(png());
+    take(&loads, "https://img.example.com/b.png").finish(Some(png()));
+    dom.take_loaded();
+    assert!(!dom.image_origin_clean(a).unwrap(), "an opaque answer's pixels are not origin-clean");
+    assert!(dom.image_origin_clean(b).unwrap(), "a CORS-same-origin answer's are");
+    assert!(dom.image_origin_clean(d).unwrap(), "a data: image's are");
+    dom.set_attribute(a, "src", "https://img.example.com/c.png").unwrap();
+    assert!(!dom.image_origin_clean(a).unwrap(), "pointing src elsewhere does not clean the pixels it holds");
+    let e = dom.create_element(Ns::Html, "img").unwrap();
+    dom.set_attribute(e, "src", "https://img.example.com/a.png").unwrap();
+    assert!(!dom.image_origin_clean(e).unwrap(), "the cached opaque image stays opaque for another <img>");
+    let none = dom.create_element(Ns::Html, "img").unwrap();
+    assert!(!dom.image_origin_clean(none).unwrap(), "no decoded image counts as not clean");
+}
+
+#[test]
 fn remote_stylesheets_apply_when_they_arrive_and_ask_for_their_fonts() {
     let (_doc, dom, loads) = page("<head><link rel=stylesheet href='https://cdn.example.com/css/site.css'></head><body><p id=p>x</p></body>");
     let p = by_id(&dom, "p");

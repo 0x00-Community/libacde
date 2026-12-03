@@ -62,7 +62,10 @@ function setup(answer: (asked: Asked) => HttpEvent[] | null) {
     videoTypes: ['video/mp4'],
     openMedia: (_media: number, bytes: Uint8Array | string) => (typeof bytes === 'string' ? null : Promise.reject(new Error('not here'))),
     openVideo(_media: number, _node: number, bytes: Uint8Array | string) {
-      if (typeof bytes === 'string') return void files.push(bytes) ?? null
+      if (typeof bytes === 'string') {
+        files.push(bytes)
+        return null
+      }
       whole.push(bytes.length)
       return Promise.resolve({ duration: 1, width: 64, height: 48, audio: 1 })
     },

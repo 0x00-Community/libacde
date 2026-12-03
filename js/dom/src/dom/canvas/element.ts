@@ -69,14 +69,14 @@ export class HTMLCanvasElement extends HTMLElement {
   }
 
   toDataURL(type = 'image/png', _quality?: number): string {
-    origins.check(this, 'toDataURL')
+    this.#exportable('toDataURL')
     const webgl = webglContexts.png(this)
     if (webgl !== undefined) return webgl ? `data:image/png;base64,${base64(webgl)}` : 'data:,'
     return gpuContexts.dataURL(this) ?? canvases.toDataURL(this as unknown as CanvasElement, String(type))
   }
 
   toBlob(callback: (blob: Blob | null) => void, type = 'image/png', quality?: number): void {
-    origins.check(this, 'toBlob')
+    this.#exportable('toBlob')
     const webgl = webglContexts.png(this)
     if (webgl !== undefined) {
       host.setTimer(0, () => callback(webgl ? new Blob([webgl], { type: 'image/png' }) : null))
@@ -104,7 +104,17 @@ export class HTMLCanvasElement extends HTMLElement {
       throw new DOMException('The canvas has a rendering context', 'InvalidStateError')
     }
     transferred.add(this)
+    origins.transferred(this, this[ID])
     return placeholders.canvas(this.width, this.height, this[ID])
+  }
+
+  #clean(): boolean {
+    const placeholder = origins.placeholderOf(this)
+    return placeholder === undefined ? origins.canvasClean(this) : dom.placeholderClean(placeholder)
+  }
+
+  #exportable(what: string): void {
+    if (!this.#clean()) throw new DOMException(`Failed to execute '${what}' on 'HTMLCanvasElement': Tainted canvases may not be exported.`, 'SecurityError')
   }
 
   #controlled(): void {
@@ -112,7 +122,7 @@ export class HTMLCanvasElement extends HTMLElement {
   }
 
   captureStream(frameRate?: number): unknown {
-    origins.check(this, 'captureStream')
+    if (!this.#clean()) throw new DOMException("Failed to execute 'captureStream' on 'HTMLCanvasElement': Canvas is not origin-clean.", 'SecurityError')
     return canvasCapture.stream(this, frameRate)
   }
 }

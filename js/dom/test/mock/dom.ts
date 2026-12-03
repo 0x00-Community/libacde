@@ -281,6 +281,14 @@ export class MockDom extends MockTree implements DomNative {
     this.images.set(id, state)
     this.#loaded.push(id)
   }
+  readonly cleanImages = new Set<number>()
+  readonly cleanPlaceholders = new Set<number>()
+  placeholderClean(id: number): boolean {
+    return this.cleanPlaceholders.has(id)
+  }
+  imageOriginClean(id: number): boolean {
+    return this.cleanImages.has(id)
+  }
   imageState(id: number): Float64Array {
     const node = this._node(id)
     if (!node.getAttribute('src')) return Float64Array.of(0, 0, 3)

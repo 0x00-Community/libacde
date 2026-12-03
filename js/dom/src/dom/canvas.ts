@@ -579,7 +579,7 @@ class Context2d {
     if (!sw || !sh) throw new DOMException('getImageData: zero width or height', 'IndexSizeError')
     const width = Math.abs(Math.trunc(sw)), height = Math.abs(Math.trunc(sh))
     if (width * height > canvasLimits()[1]) throw new RangeError(`getImageData: ${width}x${height} is more pixels than any canvas has`)
-    origins.check(this.canvas, 'getImageData')
+    origins.check(this.canvas, "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.")
     const bytes = canvases.pixels(this.canvas, sx, sy, sw, sh)
     const data = bytes && bytes.length === width * height * 4 ? new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.length) : new Uint8ClampedArray(width * height * 4)
     return new ImageData(data, width, height)
@@ -783,14 +783,14 @@ class CanvasContexts {
   }
 
   pixels(canvas: CanvasElement, sx: number, sy: number, sw: number, sh: number): Uint8Array | null {
-    origins.check(canvas, 'getImageData')
+    origins.check(canvas, "Failed to execute 'getImageData' on 'CanvasRenderingContext2D': The canvas has been tainted by cross-origin data.")
     this.flush()
     const { id, native } = canvas[SURFACE]
     return native.getImageData(id, sx, sy, sw, sh)
   }
 
   toDataURL(canvas: CanvasElement, type: string): string {
-    origins.check(canvas, 'toDataURL')
+    origins.check(canvas, "Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported.")
     this.flush()
     const { id, native } = canvas[SURFACE]
     return native.toDataURL(id, type)

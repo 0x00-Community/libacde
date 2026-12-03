@@ -358,6 +358,22 @@ impl Dom {
         })
     }
 
+    pub fn placeholder_clean(&self, id: u32) -> Result<bool> {
+        self.read(|e| Ok(e.ids.placeholders_clean.contains(&id) && !e.ids.placeholders_tainted.contains(&id)))
+    }
+
+    pub fn image_origin_clean(&self, id: u32) -> Result<bool> {
+        self.on(id, |e, node| {
+            e.doc.handle_messages();
+            let element = e.doc.get_node(node).and_then(|n| n.element_data());
+            match element.and_then(|el| el.image_data()) {
+                Some(blitz_dom::node::ImageData::Raster(raster)) => raster.origin_clean,
+                Some(blitz_dom::node::ImageData::Svg(svg)) => svg.origin_clean,
+                _ => false,
+            }
+        })
+    }
+
     pub fn take_loaded(&self) -> Vec<u32> {
         self.read(|e| Ok(e.take_loaded())).unwrap_or_default()
     }

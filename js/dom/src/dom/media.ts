@@ -7,6 +7,7 @@ import { mocked } from '../core/observe'
 import { audioNative, mediaEvents } from '../audio/index'
 import { NodeType, type AudioNative, type MediaStatus } from '../native'
 import { RemoteLoad, remoteTarget } from '../media/remote'
+import { origins } from './canvas/origin'
 import { MediaStream, trackFeeds, trackSource, watchTrack, type MediaStreamTrack } from '../media/stream'
 import { ATTRIBUTE_CHANGED, parsedHooks, setAttribute, type Element } from './element'
 import { clonedHooks, type Node } from './node'
@@ -307,6 +308,7 @@ export class HTMLMediaElement extends HTMLElement {
     if (this.#opening) native?.closeMedia(this.#opening)
     this.#opening = 0
     this.#stopRemote()
+    origins.mediaOpened(this, false)
     this[RESET]()
     if (this.#network !== 0) this.#emit('emptied')
     this.#ready = 0
@@ -360,6 +362,7 @@ export class HTMLMediaElement extends HTMLElement {
       if (generation !== this.#generation) return native.closeMedia(media)
       this.#opening = 0
       this.#media = media
+      origins.mediaOpened(this, true)
       closedMedia.register(this, media, this)
       this.#loading = false
       this.#network = this.#remote ? 2 : 1
