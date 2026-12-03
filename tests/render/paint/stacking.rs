@@ -79,3 +79,26 @@ fn a_negative_z_index_child_paints_under_its_stacking_roots_own_text() {
     assert_eq!(over, alone, "the bar's text paints above its negative z-index child");
     assert!(red > W * 40 / 2, "{red} red px: the band shows around the text");
 }
+
+#[test]
+fn a_fixed_submenu_of_a_scrolling_fixed_menu_is_not_clipped_by_the_menu() {
+    let doc = Doc::new(W, H, 1.0, &Options::default()).unwrap();
+    doc.add_stylesheet(
+        "html, body { margin: 0; height: 100%; background: #fff; }
+         .menu { position: fixed; z-index: 50; top: 0; left: 0; width: 40px; height: 30px; overflow-y: auto; background: #ccc; }
+         .item { position: relative; height: 10px; }
+         .sub { position: fixed; z-index: 50; top: 40px; left: 60px; width: 40px; height: 30px; background: #00f; }",
+    )
+    .unwrap();
+    let body = doc.create_element("body").unwrap();
+    doc.append_child(0, body).unwrap();
+    let mut parent = body;
+    for class in ["menu", "item", "sub"] {
+        let el = doc.create_element("div").unwrap();
+        doc.set_attribute(el, "class", class).unwrap();
+        doc.append_child(parent, el).unwrap();
+        parent = el;
+    }
+    let blue = count(&doc, |p| p[0] < 80 && p[1] < 80 && p[2] > 200);
+    assert!(blue >= 40 * 30 * 9 / 10, "{blue} blue px: the submenu (containing block: the viewport) shows outside the menu's scrollport");
+}
