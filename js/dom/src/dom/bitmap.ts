@@ -330,10 +330,14 @@ export async function createImageBitmap(source: unknown, ...args: unknown[]): Pr
 const resolveBefore = canvasSources.resolve
 canvasSources.resolve = (image) => (image instanceof ImageBitmap ? (bitmaps.canvas(image) as unknown) : resolveBefore(image))
 
+// a pattern holds the source's pixels as they are now (HTML): a canvas or an <img> is copied (the <img> could take
+// another src later; its copy is tainted, or not, by the drawImage that makes it)
 canvasSources.snapshot = (image) => {
   const local = (image as { localName?: string } | null)?.localName
-  if (local !== 'canvas' && !(image instanceof OffscreenCanvas)) return image
-  const { width, height } = image as Sized
+  if (local !== 'canvas' && local !== 'img' && !(image instanceof OffscreenCanvas)) return image
+  const natural = image as { naturalWidth: number; naturalHeight: number }
+  const { width, height } = local === 'img' ? { width: natural.naturalWidth, height: natural.naturalHeight } : (image as Sized)
+  if (!width || !height) return image
   const copy = new OffscreenCanvas(width, height)
   const context = copy.getContext('2d')
   if (!context) return image

@@ -269,7 +269,8 @@ export class MockDom extends MockTree implements DomNative {
   }
 
   _loadImage(id: number, src: string): void {
-    this.images.set(id, [0, 0, 0])
+    // as the native side: an image it holds stays (and counts as loaded) until the new answer replaces it
+    if (this.images.get(id)?.[2] !== 1) this.images.set(id, [0, 0, 0])
     if (/held/.test(src)) return
     setTimeout(() => {
       if (this.freed.has(id)) return

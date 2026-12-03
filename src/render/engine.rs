@@ -186,6 +186,9 @@ impl Engine {
     pub(crate) fn image_pixels(&self, id: u32, node: NodeId) -> Option<crate::render::Pixels> {
         let element = self.doc.get_node(node)?.element_data()?;
         match &*element.name.local {
+            // only the origin-clean pixels of an image: the one caller (a WebGL upload) refuses any other, and the
+            // image may have changed since the page checked it
+            "img" if !image_origin_clean(element) => None,
             "img" => {
                 if let Some(blitz_dom::node::ImageData::Svg(svg)) = element.image_data() {
                     let size = svg.tree.size();
@@ -783,5 +786,15 @@ impl Clock {
     fn tick(&mut self, now_ms: f64) {
         self.base = (now_ms / 1e3).max(self.now());
         self.anchor = Instant::now();
+    }
+}
+
+/// Whether an `<img>`'s current image is origin-clean (as its answer was: see blitz `RasterImageData::origin_clean`);
+/// no image is not
+pub(crate) fn image_origin_clean(element: &blitz_dom::node::ElementData) -> bool {
+    match element.image_data() {
+        Some(blitz_dom::node::ImageData::Raster(raster)) => raster.origin_clean,
+        Some(blitz_dom::node::ImageData::Svg(svg)) => svg.origin_clean,
+        _ => false,
     }
 }

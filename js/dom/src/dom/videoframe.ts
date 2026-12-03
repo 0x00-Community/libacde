@@ -9,7 +9,7 @@ import { tag } from '../core/host'
 import { bitmaps, ImageBitmap, OffscreenCanvas } from './bitmap'
 import { ImageData } from '../core/imagedata'
 import { canvasSources } from './canvas'
-import { sourceClean } from './canvas/surface'
+import { drawable, sourceClean } from './canvas/surface'
 import { DOMRectReadOnly } from './geometry'
 
 const TOKEN = Symbol('token')
@@ -254,7 +254,10 @@ export class VideoFrame {
       this.#s = VideoFrame.#fromBuffer(bytesOf(source), init)
       return
     }
-    if (!sourceClean(source)) throw new DOMException("Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources.", 'SecurityError')
+    // as Chrome: an <img> with nothing decoded yet is an invalid state, a broken one counts as tainted
+    const image = drawable(source)
+    if (image?.usable === 'pending') throw new DOMException("Failed to construct 'VideoFrame': Invalid source state", 'InvalidStateError')
+    if (image?.usable === 'broken' || !sourceClean(source)) throw new DOMException("Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources.", 'SecurityError')
     const [width, height, time] = sourceSize(source)
     if (!width || !height) throw new DOMException("Failed to construct 'VideoFrame': The source has no pixels.", 'InvalidStateError')
     const timestamp = init.timestamp ?? time

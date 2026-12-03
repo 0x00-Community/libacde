@@ -365,12 +365,7 @@ impl Dom {
     pub fn image_origin_clean(&self, id: u32) -> Result<bool> {
         self.on(id, |e, node| {
             e.doc.handle_messages();
-            let element = e.doc.get_node(node).and_then(|n| n.element_data());
-            match element.and_then(|el| el.image_data()) {
-                Some(blitz_dom::node::ImageData::Raster(raster)) => raster.origin_clean,
-                Some(blitz_dom::node::ImageData::Svg(svg)) => svg.origin_clean,
-                _ => false,
-            }
+            e.doc.get_node(node).and_then(|n| n.element_data()).is_some_and(crate::render::engine::image_origin_clean)
         })
     }
 

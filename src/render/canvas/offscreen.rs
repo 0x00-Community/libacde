@@ -105,7 +105,7 @@ impl Shaper for Lookup<'_> {
 }
 
 impl Env for Lookup<'_> {
-    fn source(&self, kind: u8, id: u32) -> Option<Source> {
+    fn source(&self, kind: u8, id: u32, _clean: bool) -> Option<Source> {
         (kind == 1).then(|| self.canvases.get(&id).map(Canvas::source)).flatten()
     }
 

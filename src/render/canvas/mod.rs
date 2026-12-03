@@ -84,10 +84,16 @@ impl Shaper for blitz_dom::CanvasTextShaper {
 }
 
 pub(crate) trait Env: Shaper {
-    fn source(&self, kind: u8, id: u32) -> Option<Source>;
+    /// The pixels of a drawn source: kind 0 an `<img>` node, 1 a canvas (or a node that paints a picture). `clean`: the
+    /// page checked the source as origin-clean when it recorded the draw (and so did not taint the canvas): an `<img>`
+    /// whose image is not origin-clean now (its `src` changed and the new answer arrived since) gives nothing, so
+    /// pixels the page never checked cannot reach a canvas it still reads. Canvases and media are tracked by the page.
+    fn source(&self, kind: u8, id: u32, clean: bool) -> Option<Source>;
 
+    /// A pattern's pixels: the page snapshots an `<img>` into a canvas for its patterns, so an `<img>` here is only
+    /// ever taken when origin-clean
     fn pattern(&self, kind: u8, id: u32) -> Option<peniko::ImageBrush> {
-        self.source(kind, id)?.raster()
+        self.source(kind, id, true)?.raster()
     }
 }
 
@@ -952,7 +958,7 @@ mod tests {
     }
 
     impl super::Env for NoEnv {
-        fn source(&self, _: u8, _: u32) -> Option<Source> {
+        fn source(&self, _: u8, _: u32, _: bool) -> Option<Source> {
             None
         }
     }
@@ -1060,7 +1066,7 @@ mod tests {
     }
 
     impl super::Env for OneCanvas<'_> {
-        fn source(&self, kind: u8, id: u32) -> Option<Source> {
+        fn source(&self, kind: u8, id: u32, _: bool) -> Option<Source> {
             (kind == 1 && id == 7).then(|| self.0.map(Canvas::source)).flatten()
         }
 

@@ -46,6 +46,7 @@ function canvas(web: Web): void {
 
 function decoded(web: Web, name: string, clean: boolean): void {
   const id = web.internals.idOf(web.run(name))
+  web.dom.images.set(id, [2, 3, 1])
   if (clean) web.dom.cleanImages.add(id)
   else web.dom.cleanImages.delete(id)
 }
@@ -72,13 +73,55 @@ test('pointing src at a same-origin URL after a cross-origin load does not clean
   web.run(`swap.src = '/media/own.png'; swap.srcset = '/media/own.png 1x'; ctx.drawImage(swap, 0, 0)`)
   assert.deepEqual(web.json(READS), TAINTED, 'the decoded pixels decide, not the attributes')
   canvas(web)
-  web.run(`globalThis.set = new Image(); set.srcset = '/media/a.png 1x, https://img.example.com/b.png 2x'`)
-  decoded(web, 'set', false)
-  web.run(`ctx.drawImage(set, 0, 0)`)
-  assert.deepEqual(web.json(READS), TAINTED, 'the flag of what was decoded decides, not the srcset text (blitz does not pick srcset candidates yet: this stands for a cross-origin pick)')
+  web.run(`globalThis.set = new Image(); set.srcset = '/media/a.png 1x, https://img.example.com/b.png 2x'; ctx.drawImage(set, 0, 0)`)
+  assert.deepEqual(web.json(READS), CLEAN, 'blitz does not pick srcset candidates yet: an image with only a srcset has nothing decoded, so nothing is drawn')
   canvas(web)
   web.run(`globalThis.none = new Image(); none.src = '/media/own.png'; ctx.drawImage(none, 0, 0)`)
-  assert.deepEqual(web.json(READS), TAINTED, 'pixels with no recorded state count as not clean')
+  assert.deepEqual(web.json(READS), CLEAN, 'an image still loading draws nothing, so it taints nothing (as in Chrome)')
+})
+
+test('an image with nothing decoded draws nothing; a broken one throws, as in Chrome', async () => {
+  using web = await page()
+  canvas(web)
+  web.run(`globalThis.held = new Image(); held.src = 'https://img.example.com/held.png'; globalThis.empty = new Image()`)
+  const id = web.internals.idOf(web.run('held'))
+  const ops = `((img) => {
+    const out = {}
+    const t = (name, f) => { try { const v = f(); out[name] = v === undefined ? 'ok' : v === null ? 'null' : v.constructor.name } catch (e) { out[name] = e.name + ': ' + e.message } }
+    t('drawImage', () => ctx.drawImage(img, 0, 0))
+    t('createPattern', () => ctx.createPattern(img, 'repeat'))
+    t('VideoFrame', () => new VideoFrame(img, { timestamp: 0 }))
+    return out
+  })`
+  const pending = { drawImage: 'ok', createPattern: 'null', VideoFrame: "InvalidStateError: Failed to construct 'VideoFrame': Invalid source state" }
+  assert.deepEqual(web.json(`${ops}(held)`), pending, 'still loading')
+  assert.deepEqual(web.json(`${ops}(empty)`), pending, 'no src')
+  assert.deepEqual(web.json(READS), CLEAN)
+  web.dom._imageDone(id, [0, 0, 2])
+  web.frame()
+  assert.deepEqual(web.json(`${ops}(held)`), {
+    drawImage: "InvalidStateError: Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The HTMLImageElement provided is in the 'broken' state.",
+    createPattern: "InvalidStateError: Failed to execute 'createPattern' on 'CanvasRenderingContext2D': Source image is in the 'broken' state.",
+    VideoFrame: "SecurityError: Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources.",
+  }, 'broken (Chrome counts a broken image as tainted for VideoFrame)')
+  assert.deepEqual(web.json(READS), CLEAN)
+  const sourceClean = web.run<string>(`(() => { const gl = document.createElement('canvas').getContext('webgl'); if (!gl) return 'no webgl'
+    try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, held); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, empty); return 'ok' } catch (e) { return e.name } })()`)
+  assert.ok(sourceClean === 'ok' || sourceClean === 'no webgl', `texImage2D of an image with no pixels is no SecurityError: ${sourceClean}`)
+})
+
+test('a pattern of an <img> holds the pixels it had when made, tainted as they were', async () => {
+  using web = await page()
+  canvas(web)
+  web.run(`globalThis.pic = new Image(); pic.src = '/media/own.png'`)
+  decoded(web, 'pic', true)
+  web.run(`globalThis.pattern = ctx.createPattern(pic, 'repeat')`)
+  decoded(web, 'pic', false)
+  web.run(`ctx.fillStyle = pattern; ctx.fillRect(0, 0, 1, 1)`)
+  assert.deepEqual(web.json(READS), CLEAN, 'the image turned opaque after the pattern was made: the pattern still holds the clean copy')
+  canvas(web)
+  web.run(`ctx.fillStyle = ctx.createPattern(pic, 'repeat')`)
+  assert.deepEqual(web.json(READS), TAINTED, 'a pattern made from the opaque image taints')
 })
 
 test('an image of the page origin redirected to another origin loads as an opaque answer', async () => {
@@ -113,10 +156,9 @@ test('a placeholder canvas is not clean until its OffscreenCanvas side says so',
 
 test('taint travels: patterns, other canvases, ImageBitmaps, VideoFrames, OffscreenCanvas, cloning', async () => {
   using web = await page()
-  web.run(`
-    globalThis.far = new Image(); far.src = 'https://img.example.com/a.png'
-    globalThis.dirty = document.createElement('canvas'); dirty.getContext('2d').drawImage(far, 0, 0)
-  `)
+  web.run(`globalThis.far = new Image(); far.src = 'https://img.example.com/a.png'`)
+  decoded(web, 'far', false)
+  web.run(`globalThis.dirty = document.createElement('canvas'); dirty.getContext('2d').drawImage(far, 0, 0)`)
   canvas(web)
   web.run(`ctx.fillStyle = ctx.createPattern(dirty, 'repeat')`)
   assert.deepEqual(web.json(READS), TAINTED, 'a pattern of a tainted canvas taints when it becomes a style')
@@ -141,7 +183,9 @@ test('taint travels: patterns, other canvases, ImageBitmaps, VideoFrames, Offscr
 test("the errors are Chrome's", async () => {
   using web = await page()
   canvas(web)
-  web.run(`globalThis.far = new Image(); far.src = 'https://img.example.com/a.png'; ctx.drawImage(far, 0, 0)`)
+  web.run(`globalThis.far = new Image(); far.src = 'https://img.example.com/a.png'`)
+  decoded(web, 'far', false)
+  web.run(`ctx.drawImage(far, 0, 0)`)
   const messages = await web.run<Promise<string>>(`(async () => {
     const out = {}
     const t = { getImageData: () => ctx.getImageData(0, 0, 1, 1), toDataURL: () => c.toDataURL(), toBlob: () => c.toBlob(() => {}), captureStream: () => c.captureStream() }

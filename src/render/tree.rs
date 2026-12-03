@@ -290,12 +290,15 @@ impl crate::render::canvas::Shaper for CanvasEnv<'_> {
 }
 
 impl crate::render::canvas::Env for CanvasEnv<'_> {
-    fn source(&self, kind: u8, source: u32) -> Option<crate::render::canvas::Source> {
+    fn source(&self, kind: u8, source: u32, clean: bool) -> Option<crate::render::canvas::Source> {
         use crate::render::canvas::{Canvas, Source};
         let (doc, ids) = (&*self.doc, self.ids);
         match kind {
             0 => {
                 let element = doc.get_node(ids.node(source).ok()?)?.element_data()?;
+                if clean && !crate::render::engine::image_origin_clean(element) {
+                    return None;
+                }
                 if let Some(blitz_dom::node::ImageData::Svg(svg)) = element.image_data() {
                     let size = svg.tree.size();
                     let picture = blitz_paint::svg_picture(svg, size.width(), size.height());
@@ -328,7 +331,8 @@ impl crate::render::canvas::Env for CanvasEnv<'_> {
     fn pattern(&self, kind: u8, source: u32) -> Option<peniko::ImageBrush> {
         match self.ids.canvases.get(&source).filter(|_| kind != 0) {
             Some(canvas) => canvas.pattern(),
-            None => self.source(kind, source)?.raster(),
+            // an <img> only origin-clean (the page snapshots its <img> patterns into canvases: see `Env::pattern`)
+            None => self.source(kind, source, true)?.raster(),
         }
     }
 }

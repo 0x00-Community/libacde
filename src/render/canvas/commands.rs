@@ -245,9 +245,9 @@ impl Canvas {
                     self.text(env, text, Point::new(x, y), max, kind == 1);
                 }
                 45 => {
-                    let (kind, id) = (r.u8()?, r.u32()?);
+                    let (kind, id, clean) = (r.u8()?, r.u32()?, r.u8()? == 1);
                     let [sx, sy, sw, sh, dx, dy, dw, dh] = r.fs::<8>()?;
-                    if let Some(src) = env.source(kind, id) {
+                    if let Some(src) = env.source(kind, id, clean) {
                         self.draw_image(&src, Rect::new(sx, sy, sw, sh), Rect::new(dx, dy, dw, dh));
                     }
                 }

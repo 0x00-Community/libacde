@@ -53,6 +53,17 @@ export interface Drawable {
   readonly width: number
   readonly height: number
   readonly clean: boolean
+  /**
+   * Whether it has pixels to give (HTML's image usability): an `<img>` with no `src` or still loading has none yet
+   * ('pending': drawing it draws nothing, silently), one whose fetch or decoding failed is 'broken'. A canvas, video or
+   * bitmap that resolved here always has.
+   */
+  readonly usable: 'yes' | 'pending' | 'broken'
+}
+
+const enum ImageState {
+  Loading = 0,
+  Loaded = 1,
 }
 
 
@@ -63,17 +74,23 @@ export function drawable(source: unknown): Drawable | null {
     canvasSources.present(canvas)
     const placeholder = origins.placeholderOf(canvas)
     const clean = placeholder === undefined ? origins.canvasClean(canvas) : dom.placeholderClean(placeholder)
-    return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height, clean }
+    return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height, clean, usable: 'yes' }
   }
   if (image?.localName === 'video') {
     const video = image as { videoWidth?: number; videoHeight?: number; readyState?: number; [ID]?: number }
     if (!video.videoWidth || !video.videoHeight || (video.readyState ?? 0) < 2) return null
-    return { kind: 1, id: video[ID]!, width: video.videoWidth, height: video.videoHeight, clean: origins.mediaClean(image) }
+    return { kind: 1, id: video[ID]!, width: video.videoWidth, height: video.videoHeight, clean: origins.mediaClean(image), usable: 'yes' }
   }
   if (image?.localName !== 'img') return null
-  return { kind: 0, id: image[ID]!, width: image.naturalWidth || NaN, height: image.naturalHeight || NaN, clean: dom.imageOriginClean(image[ID]!) }
+  const id = image[ID]!
+  // the native state and the origin-clean flag are read together from the image the node holds now; the native side
+  // draws an <img> recorded as clean only while its image still is (see the render's `Env::source`)
+  const state = dom.getAttribute(id, 'src') ? dom.imageState(id)[2] : ImageState.Loading
+  const usable = state === ImageState.Loaded ? 'yes' : state === ImageState.Loading ? 'pending' : 'broken'
+  return { kind: 0, id, width: image.naturalWidth || NaN, height: image.naturalHeight || NaN, clean: usable !== 'yes' || dom.imageOriginClean(id), usable }
 }
 
+/** Whether no pixel that is not origin-clean can come from `source` (one with no pixels gives none) */
 export function sourceClean(source: unknown): boolean {
   const image = drawable(source)
   return !image || image.clean

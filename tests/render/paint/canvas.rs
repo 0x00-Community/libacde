@@ -43,6 +43,8 @@ impl Ops {
 }
 
 const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
+/// a 2x2 opaque red PNG
+const RED_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+WdZbrcAAAAASUVORK5CYII=";
 
 struct Page {
     doc: Doc,
@@ -176,6 +178,7 @@ trait Draw {
 impl Draw for Ops {
     fn apply_draw(mut self, doc: &Doc, canvas: u32, source: u32) {
         self.0.extend(source.to_le_bytes());
+        self.0.push(1); // recorded as origin-clean
         self.op_args(&[0.0, 0.0, f32::NAN, f32::NAN, 60.0, 10.0, 30.0, 30.0]).apply(doc, canvas);
     }
 }
@@ -344,6 +347,7 @@ fn draw_image_sees_the_source_as_of_that_point_in_the_batch() {
     doc.set_attribute(a, "height", "10").unwrap();
     let mut draw = Ops::default().op(45, &[]).u8(1);
     draw.0.extend(a.to_le_bytes());
+    draw.0.push(1); // recorded as origin-clean
     let draw = draw.op_args(&[0.0, 0.0, f32::NAN, f32::NAN, 0.0, 0.0, 10.0, 10.0]);
     Ops::default().op(43, &[]).u8(2).op_args(&[0.0, 0.0, 100.0, 50.0]).apply(doc, b);
     Ops::default().fill_style(RED).fill_rect(0.0, 0.0, 10.0, 10.0).apply(doc, a);
@@ -428,6 +432,7 @@ fn draw_image_of_an_svg_image() {
     page.doc.sync();
     let mut ops = Ops::default().op(45, &[]).u8(0);
     ops.0.extend(img.to_le_bytes());
+    ops.0.push(1); // recorded as origin-clean
     ops.op_args(&[0.0, 0.0, f32::NAN, f32::NAN, 20.0, 10.0, 30.0, 30.0]).apply(&page.doc, page.canvas);
     let px = page.pixels();
     assert!(Page::red(&px, 35, 25), "the SVG drawn scaled into 20,10 30x30");
@@ -444,6 +449,7 @@ fn a_put_image_is_the_source_until_something_is_drawn_over_it() {
     let data: Vec<u8> = (0..16u8).flat_map(|i| [i * 16, 255 - i * 16, 40, 255]).collect();
     let mut draw = Ops::default().op(45, &[]).u8(1);
     draw.0.extend(a.to_le_bytes());
+    draw.0.push(1); // recorded as origin-clean
     let draw = draw.op_args(&[0.0, 0.0, f32::NAN, f32::NAN, 0.0, 0.0, 4.0, 4.0]);
     Ops::default().put((0.0, 0.0), (4, 4), &data).apply(doc, a);
     Ops::default().op(43, &[]).u8(2).op_args(&[0.0, 0.0, 100.0, 50.0]).apply(doc, b);
@@ -568,6 +574,7 @@ fn image_smoothing_off_scales_an_image_up_in_blocks() {
     let near_the_seam = |smoothing: u8| {
         let mut ops = Ops::default().op(16, &[]).u8(smoothing).op(45, &[]).u8(1);
         ops.0.extend(source.to_le_bytes());
+        ops.0.push(1); // recorded as origin-clean
         ops.op_args(&[0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 40.0, 20.0]).apply(doc, page.canvas);
         Page::at(&page.pixels(), 18, 10)
     };
@@ -586,6 +593,7 @@ fn sized_canvas(doc: &Doc, (w, h): (u32, u32)) -> u32 {
 fn draw_canvas(doc: &Doc, canvas: u32, source: u32, to: [f32; 4]) {
     let mut ops = Ops::default().op(45, &[]).u8(1);
     ops.0.extend(source.to_le_bytes());
+    ops.0.push(1); // recorded as origin-clean
     ops.op_args(&[0.0, 0.0, f32::NAN, f32::NAN]).op_args(&to).apply(doc, canvas);
 }
 
@@ -636,4 +644,46 @@ fn a_canvas_past_the_limits_has_no_bitmap() {
     assert_eq!(pixel(doc, c, 5.0, 5.0), [0, 0, 0, 0]);
     assert_eq!(doc.to_data_url(c, "image/png").unwrap(), "data:,");
     assert!(doc.get_image_data(c, 0.0, 0.0, 16385.0, 16385.0).is_err());
+}
+
+#[test]
+fn an_img_drawn_as_origin_clean_is_not_drawn_once_its_image_no_longer_is() {
+    use std::sync::{Arc, Mutex};
+    let loads: Arc<Mutex<Vec<acde::render::Load>>> = Arc::default();
+    let sink = loads.clone();
+    let options = Options { loader: Some(acde::render::Loader::new(move |load| sink.lock().unwrap().push(load))), ..Options::default() };
+    let doc = Doc::new(W, H, 1.0, &options).unwrap();
+    let canvas = doc.create_element("canvas").unwrap();
+    doc.set_attribute(canvas, "width", "10").unwrap();
+    doc.set_attribute(canvas, "height", "10").unwrap();
+    let img = doc.create_element("img").unwrap();
+    let answer = |url: &str, opaque: bool| {
+        let load = {
+            let mut loads = loads.lock().unwrap();
+            let i = loads.iter().position(|l| l.url == url).unwrap();
+            loads.remove(i)
+        };
+        let red = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, RED_PNG).unwrap();
+        if opaque {
+            load.finish_opaque(red)
+        } else {
+            load.finish(Some(red))
+        }
+        doc.image_state(img).unwrap();
+    };
+    let draw = |clean: u8| {
+        let mut ops = Ops::default().op(45, &[]).u8(0);
+        ops.0.extend(img.to_le_bytes());
+        ops.0.push(clean);
+        ops.op_args(&[0.0, 0.0, f32::NAN, f32::NAN, 0.0, 0.0, 10.0, 10.0]).apply(&doc, canvas);
+        doc.get_image_data(canvas, 0.0, 0.0, 1.0, 1.0).unwrap()
+    };
+    doc.set_attribute(img, "src", "https://img.example.com/a.png").unwrap();
+    answer("https://img.example.com/a.png", false);
+    assert_eq!(draw(1), [255, 0, 0, 255], "a CORS-same-origin image recorded as clean is drawn");
+    Ops::default().op(43, &[]).u8(2).op_args(&[0.0, 0.0, 10.0, 10.0]).apply(&doc, canvas);
+    doc.set_attribute(img, "src", "https://img.example.com/b.png").unwrap();
+    answer("https://img.example.com/b.png", true);
+    assert_eq!(draw(1), [0, 0, 0, 0], "the page checked the old image: the opaque one that replaced it is not drawn");
+    assert_eq!(draw(0), [255, 0, 0, 255], "recorded as not clean (the page tainted the canvas), it is");
 }

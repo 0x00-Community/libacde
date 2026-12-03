@@ -545,14 +545,15 @@ class Context2d {
   drawImage(source: unknown, ...a: number[]): void {
     this.#check()
     const image = drawable(source)
-    if (!image) return
+    if (!image || image.usable === 'pending') return
+    if (image.usable === 'broken') throw new DOMException("Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The HTMLImageElement provided is in the 'broken' state.", 'InvalidStateError')
     const { width: iw, height: ih } = image
     const [sx, sy, sw, sh, dx, dy, dw, dh] =
       a.length >= 8 ? a : a.length >= 4 ? [0, 0, iw, ih, a[0]!, a[1]!, a[2]!, a[3]!] : [0, 0, iw, ih, a[0]!, a[1]!, iw, ih]
     if (![sx, sy, dx, dy].every(Number.isFinite)) return
     if (!image.clean) origins.taint(this.canvas)
     this.#sync(NEEDS_IMAGE)
-    this.#cmd().u8(Sub.DrawImage).u8(image.kind).u32(image.id).f32(sx!, sy!, sw!, sh!, dx!, dy!, dw!, dh!)
+    this.#cmd().u8(Sub.DrawImage).u8(image.kind).u32(image.id).u8(image.clean ? 1 : 0).f32(sx!, sy!, sw!, sh!, dx!, dy!, dw!, dh!)
   }
 
   createLinearGradient(x0: number, y0: number, x1: number, y1: number): CanvasGradient {
@@ -570,7 +571,8 @@ class Context2d {
     const rep = repetition === null || repetition === '' ? 0 : REPEATS.indexOf(String(repetition))
     if (rep < 0) throw new DOMException(`createPattern repetition ${repetition}`, 'SyntaxError')
     if (source.kind === 1 && (!source.width || !source.height)) throw new DOMException('createPattern of an empty canvas', 'InvalidStateError')
-    if (source.kind === 0 && !(image as { complete: boolean }).complete) return null
+    if (source.usable === 'pending') return null
+    if (source.usable === 'broken') throw new DOMException("Failed to execute 'createPattern' on 'CanvasRenderingContext2D': Source image is in the 'broken' state.", 'InvalidStateError')
     const kept = canvasSources.snapshot(image)
     return new CanvasPattern(kept === image ? source : (drawable(kept) ?? source), rep, kept)
   }
