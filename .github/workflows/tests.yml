@@ -21,16 +21,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '[{"name":"macOS ARM64","labels":["self-hosted","macOS","ARM64","dopame-mac-arm64"]},{"name":"Linux x64","labels":["self-hosted","Linux","X64","dopame-linux-x64"]}]' || '[{"name":"macOS hosted","labels":["macos-15"]}]') }}
+        platform:
+          - name: macOS ARM64
+            labels: [self-hosted, macOS, ARM64, dopame-mac-arm64]
+          - name: Linux x64
+            labels: [self-hosted, Linux, X64, dopame-linux-x64]
     runs-on: ${{ matrix.platform.labels }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Use the runner's persistent build directories
-        if: runner.environment == 'self-hosted'
+      - name: Configure build directories
         run: |
-          cache="$RUNNER_WORKSPACE/.ci-cache"
+          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            cache="$RUNNER_WORKSPACE/.ci-cache"
+          else
+            cache="$(mktemp -d "$RUNNER_TEMP/libacde-pr.XXXXXX")"
+          fi
           mkdir -p "$cache/cargo" "$cache/target" "$cache/bun"
           {
             echo "CARGO_HOME=$cache/cargo"
@@ -46,16 +53,6 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: rustup update --no-self-update stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: runner.environment == 'github-hosted'
-        with:
-          cache-workspace-crates: "true"
-          save-if: "false"
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        if: runner.environment == 'github-hosted'
-        with:
-          path: js/node_modules
-          key: bun-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_VERSION }}-${{ hashFiles('js/bun.lock', 'js/package.json', 'js/bunfig.toml') }}
       - run: bun install --frozen-lockfile
         working-directory: js
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12

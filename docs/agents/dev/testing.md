@@ -1,10 +1,11 @@
 # 测试
 
 Rust 工作区使用 `cargo nextest run --workspace --locked --all-features`，文档测试另用 `cargo test --doc --workspace --locked --all-features`。
-发版前也跑适用的 `cargo check --locked`。主线在专用 macOS ARM64 和 Linux x64 runner 执行测试。
-依赖、Cargo 目标目录（含 V8 静态库和生成的 JS）及 Bun 下载缓存保存在各 runner 的仓库工作目录外，Nextest 与 doctest 共用。
-Bun 仍按冻结锁文件安装。Linux runner 依赖 pkg-config、Clang、PipeWire、GLib 和 GStreamer 的开发包。
-拉取请求在 GitHub 托管的 macOS 上执行，只读已有 GitHub 缓存。
+发版前也跑适用的 `cargo check --locked`。主线和拉取请求在专用 macOS ARM64 和 Linux x64 runner 执行测试。
+外部 fork 的工作流需要维护者查看待运行的提交和工作流后审批。
+主线的 Cargo 和 Bun 缓存保存在各 runner 的仓库工作目录外，含 V8 静态库和生成的 JS。
+拉取请求使用本次运行的临时目录。Nextest 与 doctest 共用目标目录，Bun 仍按冻结锁安装。
+Linux runner 依赖 pkg-config、Clang、PipeWire、GLib 和 GStreamer 的开发包。
 拉取请求会取消该请求的旧测试，主线让当前任务完成，只保留最新的排队任务。
 
 三层, 都以「和浏览器一致」为准 (第一原则).
