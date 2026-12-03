@@ -4,7 +4,8 @@
 
 ```sh
 cargo check -p libacde
-cargo test -p libacde
+cargo nextest run --locked -p libacde
+cargo test --doc --locked -p libacde
 ```
 
 V8 钉 crates.io 的 `158.0.0`。该版本移除了引擎自己的 `Debugger.setScriptSource` 实现，libacde 在开发模式接管模块函数体热编辑，见 [dev-ipc.md](dev-ipc.md)。
@@ -22,7 +23,7 @@ D3D12 调试层 (要装「图形工具」可选功能). 没有: 通知、WebGPU�
 关窗口后以 0 退出且后端和它的子进程都结束; 找不到的应用、没有 `apiLevel` 和级别过高的包以 2 退出. 无窗口模式, 经开发通道 (`ACDE_DEV`, 见
 `docs/agents/dev/dev-ipc.md`) 观察和操作, 测试包和日志写到 `logs/standalone.*`.
 
-应用后端的宿主接口和二进制协议用 `cargo test --locked -p libacde --lib native_application_backend` 验证。
+应用后端的宿主接口和二进制协议用 `cargo nextest run --locked -p libacde --lib -E 'test(native_application_backend)'` 验证。
 此烟测编译最小本机 worker，覆盖无外部 JS 运行时的后端启动、请求、包图、工作目录及应用隔离。
 
 有图形会话的 Windows 上用 `bash scripts/thread-audit/check.sh` 复查双窗口的 JavaScript 与出帧进展. 脚本会调整并关闭自己的宿主窗口,

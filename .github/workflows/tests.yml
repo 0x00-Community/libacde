@@ -21,6 +21,11 @@ jobs:
       - run: rustup update --no-self-update stable
       - run: bun install --frozen-lockfile
         working-directory: js
-      - run: cargo +stable test --workspace --locked --all-features
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
+      - run: cargo +stable nextest run --workspace --locked --all-features
+      - run: cargo +stable test --doc --workspace --locked --all-features
       - run: bun test
         working-directory: js

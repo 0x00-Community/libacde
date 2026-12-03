@@ -18,7 +18,7 @@
 - `spawnWorker(new URL('./workers/…', import.meta.url), args, events)` 只执行已打包在后端 `workers/` 的本机程序。
   stdout、stderr 是独立二进制流，按序等待 `write` 后可用 `closeStdin` 发 EOF；`exited` 在输出派发后给退出码和信号。
   `terminate` 和后端回收负责清理这一进程组或 Windows 作业对象。原生代码以宿主用户权限运行。
-- 后端宿主烟测 `cargo test --locked -p libacde --lib native_application_backend` 检查同源二进制 RPC、包图、持久路径和真实原生 worker。
+- 后端宿主烟测 `cargo nextest run --locked -p libacde --lib -E 'test(native_application_backend)'` 检查同源二进制 RPC、包图、持久路径和真实原生 worker。
 
 - **路由**: 页面的 `fetch` / `XMLHttpRequest` / `WebSocket` / `EventSource` 都由这个 web 自己的线程发 (src/host `backend.rs` 的 `natives.backend`,
   每个 web 都有 → runtime `fetch/` `FetchClient`: ntex 的 HTTP / WebSocket 客户端, I/O 在 `acde-rt` 线程; acde-dom `core/net/index.ts` 的 `route`). 去哪:
