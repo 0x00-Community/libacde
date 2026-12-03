@@ -327,7 +327,8 @@
     (平台能开的容器). 换源 / 去掉 `src` 清掉画面 (`clearVideo`); 播放器释放 (`Player` 的 drop) 在单独线程里停解码器, 不卡混音器和 JS.
   - 视频从哪读 : 同源的本地资源 (包内文件、借出的目录, 如壁纸页的 `/media/`) 按文件开: JS 把地址交给 `openVideo(media, node, url)`,
     src/host `dom.rs` `open_asset` 用和 `fetch` 同一个 `Assets::file` 找文件 (解开符号链接后核对仍在目录里), 打开后交 `Source::File`,
-    播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 找不到时 `openVideo` 同步回 `null`: 地址 `fetch` 会发到应用后端或网络的
+    播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 只对页面同源的地址这样开 (应用 scheme 的页面看主源的包里文件是跨源的, 走下面的 CORS 那条路,
+    不过就打不开, 所以画进画布的视频帧总是干净的, 见 `docs/agents/graphics/render.md`「origin-clean」). 找不到时 `openVideo` 同步回 `null`: 地址 `fetch` 会发到应用后端或网络的
     (`route` 给出 target: 后端路径、`localhost:<port>`、别的主机) 按下一条边下边读; `blob:` / `data:` 和开发工具 `route` 拦了的地址 (让假的回应生效)
     仍经 `fetch` 整份取来再交字节. 按文件开的不经 `fetch`, 所以不出现在网络记录里. `file:` 地址的视频还没有 (`fetch` 不给 `file:`).
     `<audio>` 走同样三条路 (包里的文件 `openMedia(media, url)` → `Source::File`, 后端和网络 `openRemote(…, sound = true)`, 别的整份取来的字节),

@@ -1,7 +1,8 @@
 import { DOMException } from '../core/exception'
 import { Event, fire } from '../core/event'
 import { constants, getters, host, tag } from '../core/host'
-import { fetch } from '../core/net'
+import { fetch, net } from '../core/net'
+import { URL } from '../core/url'
 import { mocked } from '../core/observe'
 import { audioNative, mediaEvents } from '../audio/index'
 import { NodeType, type AudioNative, type MediaStatus } from '../native'
@@ -178,6 +179,14 @@ function rangesOf(list: readonly (readonly [number, number])[]): { length: numbe
 }
 
 const timeRanges = (end: number) => rangesOf(end > 0 ? [[0, end]] : [])
+
+function ownOrigin(url: string): boolean {
+  try {
+    return new URL(url).origin === new URL(net.base()).origin
+  } catch {
+    return false
+  }
+}
 
 function bufferedTimes(status: MediaStatus, duration: number): [number, number][] {
   const out: [number, number][] = []
@@ -380,7 +389,7 @@ export class HTMLMediaElement extends HTMLElement {
       return
     }
     const mock = mocked('fetch', 'GET', url)
-    const file = mock ? null : this[OPEN_FILE](native, media, url)
+    const file = mock || !ownOrigin(url) ? null : this[OPEN_FILE](native, media, url)
     if (file) {
       file.then(opened, (error: unknown) => fail(4, String((error as Error)?.message ?? error)))
       return

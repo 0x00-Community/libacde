@@ -34,6 +34,7 @@ function setup(answer: (asked: Asked) => HttpEvent[] | null) {
   const closed: number[] = []
   const whole: number[] = []
   const sounds: boolean[] = []
+  const files: string[] = []
   const status = new Map<number, Status>()
   let next = 1
   let onRequest: ((kind: number, request: number, from: number) => void) | null = null
@@ -61,7 +62,7 @@ function setup(answer: (asked: Asked) => HttpEvent[] | null) {
     videoTypes: ['video/mp4'],
     openMedia: (_media: number, bytes: Uint8Array | string) => (typeof bytes === 'string' ? null : Promise.reject(new Error('not here'))),
     openVideo(_media: number, _node: number, bytes: Uint8Array | string) {
-      if (typeof bytes === 'string') return null
+      if (typeof bytes === 'string') return void files.push(bytes) ?? null
       whole.push(bytes.length)
       return Promise.resolve({ duration: 1, width: 64, height: 48, audio: 1 })
     },
@@ -93,6 +94,7 @@ function setup(answer: (asked: Asked) => HttpEvent[] | null) {
     closed,
     whole,
     sounds,
+    files,
     status,
     request: (kind: number, request: number, from: number) => onRequest!(kind, request, from),
     open: () => settle!.resolve({ duration: 100, width: 64, height: 48, audio: 1 }),
@@ -254,4 +256,38 @@ test('an <audio> from the backend streams the same way, decoded off the mixer', 
   await v.w.wait(10)
   assert.deepEqual(v.sounds, [false])
   v.w.close()
+})
+
+test('a cross-origin video without CORS never opens, even through a same-origin redirect, so drawImage has nothing to draw', async () => {
+  for (const src of ['https://closed.example/a.mp4', '/hop.mp4']) {
+    const s = setup((asked) =>
+      asked.path === '/hop.mp4'
+        ? [{ type: 'head', status: 302, statusText: 'Found', headers: [['location', 'https://closed.example/a.mp4']] }]
+        : [{ type: 'head', status: 206, statusText: '', headers: [['content-range', `bytes 0-9/${LENGTH}`]] }],
+    )
+    video(s.w, src)
+    await s.w.wait(20)
+    assert.deepEqual(s.accepted, [], `${src}: no answer reaches the source`)
+    assert.match(s.failed[0]?.[1] ?? '', /^CORS:/, src)
+    const media = [...s.status.keys()][0]!
+    s.status.get(media)!.error = s.failed[0]![1]
+    s.refuse(s.failed[0]![1])
+    await s.w.wait(5)
+    s.w.run(`globalThis.c = document.createElement('canvas'); document.body.append(c); c.getContext('2d').drawImage(v, 0, 0)`)
+    const canvas = s.w.internals.idOf(s.w.run('c'))
+    s.w.endTask()
+    const drawn = (s.w.dom.canvasCommands.get(canvas) ?? []).flatMap((c) => [...c]).includes(45)
+    assert.deepEqual([s.w.json('v.error.code'), s.w.json('v.readyState'), drawn], [2, 0, false], src)
+    s.w.close()
+  }
+})
+
+test('only a URL of the page origin is opened as a package file; another origin goes through CORS', async () => {
+  const s = setup(() => null)
+  video(s.w, '/films/own.mp4')
+  await s.w.wait(5)
+  video(s.w, 'http://other.example/films/far.mp4')
+  await s.w.wait(5)
+  assert.deepEqual(s.files, ['http://acde.local/films/own.mp4'])
+  s.w.close()
 })
