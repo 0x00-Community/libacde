@@ -309,8 +309,11 @@ impl crate::render::canvas::Env for CanvasEnv<'_> {
             _ => ids.canvases.get(&source).map(Canvas::source).or_else(|| {
                 let node = ids.node(source).ok()?;
                 let picture = doc.canvas_picture(node)?.clone();
-                let (w, h) = Canvas::size_of(doc, node);
-                Some(Source::Picture(picture, (w, h)))
+                let size = match doc.video_size(node) {
+                    Some((w, h)) => (f64::from(w), f64::from(h)),
+                    None => Canvas::size_of(doc, node),
+                };
+                Some(Source::Picture(picture, size))
             }),
         }
     }

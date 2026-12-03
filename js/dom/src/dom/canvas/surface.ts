@@ -60,6 +60,11 @@ export function drawable(source: unknown): Drawable | null {
     canvasSources.present(canvas)
     return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height }
   }
+  if (image?.localName === 'video') {
+    const video = image as { videoWidth?: number; videoHeight?: number; readyState?: number; [ID]?: number }
+    if (!video.videoWidth || !video.videoHeight || (video.readyState ?? 0) < 2) return null
+    return { kind: 1, id: video[ID]!, width: video.videoWidth, height: video.videoHeight }
+  }
   if (image?.localName !== 'img') return null
   return { kind: 0, id: image[ID]!, width: image.naturalWidth || NaN, height: image.naturalHeight || NaN }
 }

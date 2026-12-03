@@ -491,6 +491,32 @@ test('a parsed <video src> loads by itself, and knows its size by loadedmetadata
   w.close()
 })
 
+test('drawImage of a <video> draws its current frame once it has one, and nothing before', async () => {
+  const { web: w } = web()
+  w.run(`
+    globalThis.v = document.createElement('video')
+    globalThis.c = document.createElement('canvas')
+    document.body.append(v, c)
+    globalThis.ctx = c.getContext('2d')
+    ctx.drawImage(v, 0, 0)
+  `)
+  const canvas = w.internals.idOf(w.run('c'))
+  const video = w.internals.idOf(w.run('v'))
+  const drawn = () => {
+    w.endTask()
+    const all = (w.dom.canvasCommands.get(canvas) ?? []).flatMap((c) => [...c])
+    const id = [video & 255, (video >> 8) & 255, (video >> 16) & 255, video >>> 24]
+    return all.some((b, i) => b === 45 && all[i + 1] === 1 && id.every((x, k) => all[i + 2 + k] === x))
+  }
+  assert.equal(drawn(), false, 'a video with no frame draws nothing')
+  w.run(`v.src = '${WAV}'`)
+  await w.wait(20)
+  assert.equal(w.json('v.readyState'), 4)
+  w.run('ctx.drawImage(v, 0, 0, 32, 24)')
+  assert.equal(drawn(), true, 'a video with a frame is drawn from its picture (kind 1, its node)')
+  w.close()
+})
+
 test('a playing video shows a frame each animation frame; a new frame size fires resize', async () => {
   const { web: w, audio } = web()
   w.run(`document.body.innerHTML = '<video id="v" src="${WAV}"></video>'; ${LISTEN('v')}; globalThis.v = document.getElementById('v')`)

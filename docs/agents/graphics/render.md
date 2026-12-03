@@ -118,6 +118,8 @@
   `OffscreenCanvas`, 支持裁剪矩形、`resizeWidth` / `resizeHeight`、`imageOrientation: 'flipY'`、`premultiplyAlpha` (WebGL 上传时按它, 不看
   `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源报 `NotSupportedError`. 2D `drawImage` 和 WebGPU 外部拷贝收它.
   `ImageBitmap` 可以克隆 (按像素), 也可以经 `postMessage` / `structuredClone` 转移 (照样按像素复制, 源对象随后关闭).
+  2D `drawImage(video)` 画视频当前的帧: 有帧 (`readyState` 至少 `HAVE_CURRENT_DATA`) 时按种类 1、视频节点的编号交给原生, `CanvasEnv::source` 取节点的
+  画面 (`video_image` 放的那张图), 尺寸是 `videoWidth` / `videoHeight` (`video_size`); 还没有帧时什么也不画, 照标准不报错.
   `drawImage` 和 `createImageBitmap` 经同一个钩子 `canvasSources.resolve` 把图片源换成画布; `ImageBitmap` 和 `VideoFrame` (`dom/videoframe.ts`)
   各自往上接一层, 都是接在已有钩子的后面, 不是替换: 模块有环 (bitmap → webgl → videoframe → bitmap), 谁先跑说不准, 替换会把先接上的那个丢掉.
 - `OffscreenCanvas` (`dom/bitmap.ts`, 有 2D 和 WebGL 1 / 2; `webgpu`、`bitmaprenderer` 还没有, `getContext` 给 `null`): 页面和 Worker 用同一份
