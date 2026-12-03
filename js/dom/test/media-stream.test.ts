@@ -33,6 +33,7 @@ function setup(answer: (asked: Asked) => HttpEvent[] | null) {
   const failed: [number, string][] = []
   const closed: number[] = []
   const whole: number[] = []
+  const sounds: boolean[] = []
   const status = new Map<number, Status>()
   let next = 1
   let onRequest: ((kind: number, request: number, from: number) => void) | null = null
@@ -58,13 +59,15 @@ function setup(answer: (asked: Asked) => HttpEvent[] | null) {
     sampleRate: 48000,
     onEvent() {},
     videoTypes: ['video/mp4'],
+    openMedia: (_media: number, bytes: Uint8Array | string) => (typeof bytes === 'string' ? null : Promise.reject(new Error('not here'))),
     openVideo(_media: number, _node: number, bytes: Uint8Array | string) {
       if (typeof bytes === 'string') return null
       whole.push(bytes.length)
       return Promise.resolve({ duration: 1, width: 64, height: 48, audio: 1 })
     },
-    openRemote(media: number, _node: number, requests: (kind: number, request: number, from: number) => void) {
+    openRemote(media: number, _node: number, requests: (kind: number, request: number, from: number) => void, sound: boolean) {
       onRequest = requests
+      sounds.push(sound)
       status.set(media, { received: 0, length: LENGTH, fetching: true, waiting: false, error: null, spans: new Float64Array() })
       setTimeout(() => requests(0, 0, 0), 1)
       return new Promise((resolve, reject) => (settle = { resolve, reject }))
@@ -89,6 +92,7 @@ function setup(answer: (asked: Asked) => HttpEvent[] | null) {
     failed,
     closed,
     whole,
+    sounds,
     status,
     request: (kind: number, request: number, from: number) => onRequest!(kind, request, from),
     open: () => settle!.resolve({ duration: 100, width: 64, height: 48, audio: 1 }),
@@ -233,4 +237,21 @@ test('a route the devtools mock still loads the whole answer, as before', async 
   assert.deepEqual([s.asked.length, s.whole], [0, [2]])
   assert.equal(s.w.json('v.readyState'), 4)
   s.w.close()
+})
+
+test('an <audio> from the backend streams the same way, decoded off the mixer', async () => {
+  const s = setup((asked) => partial(Number(/bytes=(\d+)-/.exec(asked.headers['range'] ?? '')?.[1] ?? 0)))
+  s.w.run(`globalThis.a = new Audio('/books/long.mp3')`)
+  await s.w.wait(10)
+  assert.deepEqual(s.sounds, [true], 'the source is opened for sound only')
+  assert.deepEqual([s.asked[0]!.path, s.asked[0]!.headers['range']], ['/books/long.mp3', 'bytes=0-'])
+  s.open()
+  await s.w.wait(5)
+  assert.deepEqual(s.w.json('[a.readyState, a.networkState, a.duration]'), [4, 2, 100])
+  s.w.close()
+  const v = setup((asked) => partial(0))
+  video(v.w, '/films/long.mp4')
+  await v.w.wait(10)
+  assert.deepEqual(v.sounds, [false])
+  v.w.close()
 })

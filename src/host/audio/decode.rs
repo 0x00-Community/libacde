@@ -1,19 +1,20 @@
 #![allow(clippy::needless_range_loop)]
 
 use std::collections::VecDeque;
-use std::io::Cursor;
-use std::sync::Arc;
+use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::sync::{Arc, Mutex};
 
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, Track};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
-use super::graph::{AudioData, Bus, QUANTUM, hermite};
+use super::graph::{AudioData, hermite};
+use crate::media::{Backend, Frame, Info, Pcm, Player, Pull, RATE as PLAYER_RATE, Source};
 
 struct Opened {
     format: Box<dyn FormatReader>,
@@ -25,7 +26,11 @@ struct Opened {
 }
 
 fn open<B: AsRef<[u8]> + Send + Sync + 'static>(bytes: B) -> Result<Opened, String> {
-    let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
+    open_source(Box::new(Cursor::new(bytes)))
+}
+
+fn open_source(source: Box<dyn MediaSource>) -> Result<Opened, String> {
+    let source = MediaSourceStream::new(source, Default::default());
     let format = symphonia::default::get_probe()
         .probe(&Hint::new(), source, FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| format!("unsupported audio: {e}"))?;
@@ -118,146 +123,200 @@ fn resample(samples: &[f32], from: f64, to: f64) -> Vec<f32> {
         .collect()
 }
 
-pub struct MediaStream {
-    bytes: Arc<[u8]>,
-    o: Opened,
-    pub rate: f64,
-    pub channels: usize,
-    pub duration: f64,
-    queue: VecDeque<[f32; 2]>,
-    frac: f64,
-    base: f64,
-    played: u64,
-    skip: u64,
-    eof: bool,
-    pad: usize,
-    packet: Vec<f32>,
+struct Reader {
+    source: Arc<Source>,
+    at: u64,
+    len: Option<u64>,
 }
 
-impl MediaStream {
-    pub fn open(bytes: Arc<[u8]>) -> Result<MediaStream, String> {
-        let o = open(bytes.clone())?;
-        let duration = match o.duration {
-            Some(d) => d,
-            None => scan_duration(bytes.clone()).unwrap_or(f64::NAN),
+impl Read for Reader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.source.read_at(self.at, buf)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for Reader {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::Current(d) => self.at.checked_add_signed(d),
+            SeekFrom::End(d) => self.len.and_then(|len| len.checked_add_signed(d)),
         };
-        let (rate, channels) = (o.rate, o.channels);
-        let mut stream = MediaStream {
-            bytes,
-            o,
-            rate,
-            channels,
-            duration,
-            queue: VecDeque::new(),
-            frac: 0.0,
-            base: 0.0,
-            played: 0,
-            skip: 0,
-            eof: false,
-            pad: 0,
-            packet: Vec::new(),
-        };
-        stream.reset_queue();
-        Ok(stream)
+        self.at = at.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "seeking outside the media"))?;
+        Ok(self.at)
+    }
+}
+
+impl MediaSource for Reader {
+    fn is_seekable(&self) -> bool {
+        self.len.is_some()
     }
 
-    fn reset_queue(&mut self) {
-        self.queue.clear();
-        self.queue.push_back([0.0; 2]);
-        self.frac = 0.0;
-        self.played = 0;
-        self.eof = false;
-        self.pad = 0;
+    fn byte_len(&self) -> Option<u64> {
+        self.len
+    }
+}
+
+fn reader(source: &Arc<Source>) -> Box<dyn MediaSource> {
+    let len = source.len_until(&|| false).ok();
+    Box::new(Reader { source: source.clone(), at: 0, len })
+}
+
+struct Resampler {
+    step: f64,
+    at: f64,
+    history: VecDeque<[f32; 2]>,
+}
+
+impl Resampler {
+    fn new(from: f64) -> Self {
+        Resampler { step: from / f64::from(PLAYER_RATE), at: 0.0, history: VecDeque::new() }
     }
 
-    pub fn time(&self) -> f64 {
-        self.base + ((self.played + self.skip) as f64 + self.frac) / self.rate
+    fn push(&mut self, frame: [f32; 2], out: &mut Vec<f32>) {
+        if self.step == 1.0 {
+            out.extend_from_slice(&frame);
+            return;
+        }
+        if self.history.is_empty() {
+            self.history.push_back(frame);
+        }
+        self.history.push_back(frame);
+        if self.history.len() < 4 {
+            return;
+        }
+        let h = [self.history[0], self.history[1], self.history[2], self.history[3]];
+        while self.at < 1.0 {
+            let t = self.at as f32;
+            out.extend((0..2).map(|c| hermite(h[0][c], h[1][c], h[2][c], h[3][c], t)));
+            self.at += self.step;
+        }
+        self.at -= 1.0;
+        self.history.pop_front();
     }
 
-    pub fn seek(&mut self, seconds: f64) {
+    fn finish(&mut self, out: &mut Vec<f32>) {
+        if let Some(&last) = self.history.back() {
+            self.push(last, out);
+            self.push(last, out);
+        }
+        self.history.clear();
+    }
+}
+
+const COARSE_MARGIN: f64 = 1.0;
+
+struct Decoding {
+    o: Opened,
+    source: Arc<Source>,
+    duration: f64,
+    time: f64,
+    skip: u64,
+    resampler: Resampler,
+    packet: Vec<f32>,
+    ended: bool,
+}
+
+pub(crate) struct Sound(Mutex<Decoding>);
+
+pub(crate) fn player(source: Source) -> Result<Player, String> {
+    let remote = source.remote().cloned();
+    let failed = |e: String| remote.as_ref().and_then(crate::media::remote::Remote::failure).unwrap_or(e);
+    let source = Arc::new(source);
+    let o = open_source(reader(&source)).map_err(failed)?;
+    let scanned = || match &*source {
+        Source::Bytes(bytes) => scan_duration(bytes.clone()),
+        _ => None,
+    };
+    let duration = o.duration.or_else(scanned).unwrap_or(f64::NAN);
+    let resampler = Resampler::new(o.rate);
+    let decoding = Decoding { o, source, duration, time: 0.0, skip: 0, resampler, packet: Vec::new(), ended: false };
+    let info = Info { duration, width: 0, height: 0, audio: true, video: false };
+    Player::with_backend(Box::new(Sound(Mutex::new(decoding))), info, remote)
+}
+
+impl Decoding {
+    fn seek(&mut self, seconds: f64) -> Result<(), String> {
         let seconds = if self.duration.is_finite() { seconds.clamp(0.0, self.duration) } else { seconds.max(0.0) };
-        self.reset_queue();
-        self.skip = 0;
-        let time = Time::try_from_secs_f64(seconds).unwrap_or_default();
-        let to = SeekTo::Time { time, track_id: Some(self.o.track) };
-        match self.o.format.seek(SeekMode::Accurate, to) {
+        self.resampler = Resampler::new(self.o.rate);
+        self.ended = false;
+        let base = track_of(&*self.o.format, self.o.track).and_then(|t| t.time_base);
+        let track = Some(self.o.track);
+        let at = |seconds: f64| SeekTo::Time { time: Time::try_from_secs_f64(seconds.max(0.0)).unwrap_or_default(), track_id: track };
+        let early =
+            self.o.format.seek(SeekMode::Coarse, at(seconds - COARSE_MARGIN)).ok().filter(|s| to_seconds(base, s.actual_ts.get(), self.o.rate) <= seconds);
+        let seeked = match early {
+            Some(seeked) => Ok(seeked),
+            None => self.o.format.seek(SeekMode::Accurate, at(seconds)),
+        };
+        match seeked {
             Ok(seeked) => {
                 self.o.decoder.reset();
-                let base = track_of(&*self.o.format, self.o.track).and_then(|t| t.time_base);
-                let secs = |ts: Timestamp| to_seconds(base, ts.get(), self.rate);
-                let (actual, required) = (secs(seeked.actual_ts), secs(seeked.required_ts));
-                self.skip = ((required - actual).max(0.0) * self.rate).round() as u64;
-                self.base = actual;
+                let actual = to_seconds(base, seeked.actual_ts.get(), self.o.rate);
+                self.skip = ((seconds - actual).max(0.0) * self.o.rate).round() as u64;
+                self.time = actual + self.skip as f64 / self.o.rate;
             }
             Err(_) => {
-                if let Ok(o) = open(self.bytes.clone()) {
-                    self.o = o;
-                }
-                self.base = 0.0;
-                self.skip = (seconds * self.rate).round() as u64;
+                self.o = open_source(reader(&self.source))?;
+                self.skip = (seconds * self.o.rate).round() as u64;
+                self.time = seconds;
             }
         }
+        Ok(())
     }
 
-    fn fill(&mut self) -> bool {
-        while self.queue.len() < 4 {
-            if self.eof {
-                self.queue.push_back([0.0; 2]);
-                self.pad += 1;
-                continue;
-            }
-            let mut channels = self.channels.max(1);
-            let mut packet = std::mem::take(&mut self.packet);
-            match next(&mut self.o, &mut packet, &mut channels) {
-                Ok(true) => {
-                    self.channels = channels;
-                    for frame in packet.chunks_exact(channels) {
-                        if self.skip > 0 {
-                            self.skip -= 1;
-                            self.played += 1;
-                            continue;
-                        }
-                        let right = if channels > 1 { frame[1] } else { frame[0] };
-                        self.queue.push_back([frame[0], right]);
-                    }
-                }
-                Ok(false) | Err(_) => self.eof = true,
-            }
-            self.packet = packet;
+    fn next(&mut self) -> Pull<Pcm> {
+        if self.ended {
+            return Pull::End;
         }
-        self.queue.len() > self.pad + 1
+        let mut samples = Vec::new();
+        let mut channels = self.o.channels.max(1);
+        let mut packet = std::mem::take(&mut self.packet);
+        let decoded = next(&mut self.o, &mut packet, &mut channels);
+        match decoded {
+            Ok(true) => {
+                self.o.channels = channels;
+                for frame in packet.chunks_exact(channels) {
+                    if self.skip > 0 {
+                        self.skip -= 1;
+                        continue;
+                    }
+                    let right = if channels > 1 { frame[1] } else { frame[0] };
+                    self.resampler.push([frame[0], right], &mut samples);
+                }
+            }
+            Ok(false) => {
+                self.ended = true;
+                self.resampler.finish(&mut samples);
+            }
+            Err(e) => return Pull::Failed(e),
+        }
+        self.packet = packet;
+        if samples.is_empty() {
+            return if self.ended { Pull::End } else { Pull::Wait };
+        }
+        let time = self.time;
+        self.time += (samples.len() / 2) as f64 / f64::from(PLAYER_RATE);
+        Pull::Item(Pcm { time, samples })
+    }
+}
+
+impl Backend for Sound {
+    fn restart(&self, from: f64) -> Result<(), String> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).seek(from)
     }
 
-    pub fn play(&mut self, out: &mut Bus, out_rate: f64, speed: f64, gain: f32, looping: bool) -> bool {
-        let step = speed.max(0.0) * self.rate / out_rate;
-        for i in 0..QUANTUM {
-            if !self.fill() {
-                if looping {
-                    self.seek(0.0);
-                    if !self.fill() {
-                        return true;
-                    }
-                } else {
-                    return true;
-                }
-            }
-            let t = self.frac as f32;
-            let (a, b, c, d) = (self.queue[0], self.queue[1], self.queue[2], self.queue[3]);
-            for ch in 0..2 {
-                out[ch][i] += gain * hermite(a[ch], b[ch], c[ch], d[ch], t);
-            }
-            self.frac += step;
-            while self.frac >= 1.0 && self.queue.len() > 2 {
-                self.queue.pop_front();
-                self.frac -= 1.0;
-                self.played += 1;
-                if self.queue.len() < 4 && !self.fill() {
-                    break;
-                }
-            }
-        }
-        false
+    fn next_video(&self) -> Pull<Frame> {
+        Pull::End
     }
+
+    fn next_audio(&self) -> Pull<Pcm> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).next()
+    }
+
+    fn stop(&self) {}
 }
 
 fn scan_duration(bytes: Arc<[u8]>) -> Option<f64> {
@@ -282,20 +341,6 @@ fn to_seconds(base: Option<TimeBase>, ts: i64, rate: f64) -> f64 {
     match base.and_then(|b| b.calc_time(Timestamp::new(ts))) {
         Some(t) => t.as_secs_f64(),
         None => ts as f64 / rate,
-    }
-}
-
-impl super::mixer::MediaSource for MediaStream {
-    fn time(&self) -> f64 {
-        MediaStream::time(self)
-    }
-
-    fn seek(&mut self, seconds: f64) {
-        MediaStream::seek(self, seconds);
-    }
-
-    fn render(&mut self, out: &mut Bus, out_rate: f64, speed: f64, gain: f32, looping: bool) -> bool {
-        self.play(out, out_rate, speed, gain, looping)
     }
 }
 
@@ -349,30 +394,56 @@ pub(crate) mod tests {
     #[test]
     fn rejects_what_is_not_audio() {
         assert!(decode_all(Arc::from(&b"<html>not audio</html>"[..]), 48000.0).is_err());
-        assert!(MediaStream::open(Arc::from(&b""[..])).is_err());
+        assert!(player(Source::Bytes(Arc::from(&b""[..]))).is_err());
+    }
+
+    fn drain(player: &Player) -> Vec<f32> {
+        let mut all = Vec::new();
+        let mut chunk = vec![0f32; 4096];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !player.audio_drained() && std::time::Instant::now() < deadline {
+            let n = player.take_audio(&mut chunk);
+            all.extend_from_slice(&chunk[..n]);
+            if n == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        all
+    }
+
+    fn left(samples: &[f32]) -> Vec<f32> {
+        samples.chunks_exact(2).map(|f| f[0]).collect()
     }
 
     #[test]
-    fn streams_seeks_and_ends() {
+    fn plays_resampled_off_the_mixer_seeks_and_ends() {
         let bytes: Arc<[u8]> = wav(22050, 1, 220.0, 1.0).into();
-        let mut s = MediaStream::open(bytes).unwrap();
-        assert!((s.duration - 1.0).abs() < 1e-6, "{}", s.duration);
-        let mut samples = Vec::new();
-        let mut ended = false;
-        while !ended && samples.len() < 60000 {
-            let mut out = [[0.0; QUANTUM]; 2];
-            ended = s.play(&mut out, 48000.0, 1.0, 1.0, false);
-            samples.extend_from_slice(&out[0]);
-        }
-        assert!(ended);
-        assert!((samples.len() as f64 - 48000.0).abs() <= 2.0 * QUANTUM as f64, "{}", samples.len());
+        let player = player(Source::Bytes(bytes.clone())).unwrap();
+        assert!((player.info().duration - 1.0).abs() < 1e-6, "{}", player.info().duration);
+        assert!(player.info().audio && !player.info().video);
+        let samples = left(&drain(&player));
+        assert!((samples.len() as f64 - 48000.0).abs() <= 8.0, "{}", samples.len());
         let f = crossings(&samples[..47000]) * 48000.0;
         assert!((f - 220.0).abs() < 0.5, "{f}");
+        let peak = samples.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        assert!((peak - 0.5).abs() < 0.01, "{peak}");
 
-        s.seek(0.5);
-        assert!((s.time() - 0.5).abs() < 0.01, "{}", s.time());
-        let mut out = [[0.0; QUANTUM]; 2];
-        assert!(!s.play(&mut out, 48000.0, 2.0, 1.0, false));
-        assert!((s.time() - (0.5 + 2.0 * QUANTUM as f64 / 48000.0)).abs() < 0.01, "{}", s.time());
+        let player = super::player(Source::Bytes(bytes)).unwrap();
+        player.seek(0.5);
+        let rest = left(&drain(&player));
+        assert!((rest.len() as f64 - 24000.0).abs() <= 8.0, "{}", rest.len());
+        assert!(player.seeked());
+    }
+
+    #[test]
+    fn reads_a_file_by_range_like_a_remote_source() {
+        let path = format!("{}/tests/fixtures/media/tone2.mp3", env!("CARGO_MANIFEST_DIR"));
+        let file = std::fs::File::open(&path).unwrap();
+        let player = player(Source::File(file)).unwrap();
+        let duration = player.info().duration;
+        assert!((duration - 0.33).abs() < 0.05, "{duration}");
+        let samples = drain(&player);
+        assert!(((samples.len() / 2) as f64 / 48000.0 - duration).abs() < 0.05, "{} samples", samples.len());
+        assert!(samples.iter().any(|v| v.abs() > 0.05));
     }
 }

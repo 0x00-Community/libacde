@@ -671,13 +671,14 @@ export interface AudioNative {
   createBuffer(buffer: number, sampleRate: number, channels: Float32Array[]): void
   channelData(buffer: number): Float32Array[]
   releaseBuffer(buffer: number): void
-  openMedia(media: number, bytes: Uint8Array): Promise<{ duration: number; sampleRate: number; numberOfChannels: number }>
+  openMedia(media: number, bytes: Uint8Array): Promise<OpenedVideo>
+  openMedia(media: number, url: string): Promise<OpenedVideo> | null
   media(media: number, op: number, value: number): void
   mediaTime(media: number): number
   closeMedia(media: number): void
   openVideo(media: number, node: number, bytes: Uint8Array): Promise<OpenedVideo>
   openVideo(media: number, node: number, url: string): Promise<OpenedVideo> | null
-  openRemote?(media: number, node: number, onRequest: (kind: number, request: number, from: number) => void): Promise<OpenedVideo>
+  openRemote?(media: number, node: number, onRequest: (kind: number, request: number, from: number) => void, sound: boolean): Promise<OpenedVideo>
   remoteFailed?(media: number, request: number, message: string): void
   mediaStatus?(media: number): MediaStatus | null
   present(media: number): number

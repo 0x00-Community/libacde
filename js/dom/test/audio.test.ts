@@ -71,7 +71,8 @@ function fakeAudio() {
     },
     channelData: () => [new Float32Array(4800).fill(0.5), new Float32Array(4800)],
     releaseBuffer: record('releaseBuffer'),
-    openMedia(id: number, bytes: Uint8Array) {
+    openMedia(id: number, bytes: Uint8Array | string) {
+      if (typeof bytes === 'string') return null
       calls.push({ name: 'openMedia', args: [id, bytes.length] })
       if (bytes[0] !== 0x52) return Promise.reject(new Error('unsupported audio'))
       media.set(id, 0)

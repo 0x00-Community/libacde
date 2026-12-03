@@ -64,7 +64,6 @@ impl Source {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Source {
     pub(crate) fn len(&self) -> u64 {
         self.len_until(&|| false).unwrap_or(0)
@@ -90,11 +89,15 @@ impl Source {
                 buf[..n].copy_from_slice(&rest[..n]);
                 Ok(n)
             }
+            #[cfg(unix)]
             Source::File(file) => std::os::unix::fs::FileExt::read_at(file, buf, offset),
+            #[cfg(windows)]
+            Source::File(file) => std::os::windows::fs::FileExt::seek_read(file, buf, offset),
             Source::Remote(remote) => remote.read_at(offset, buf, stop),
         }
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) fn fill_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
         let mut filled = 0;
         while filled < buf.len() {
@@ -108,6 +111,7 @@ impl Source {
         Ok(filled)
     }
 
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn head(&self) -> Vec<u8> {
         let mut head = vec![0; 12];
         let n = self.fill_at(0, &mut head).unwrap_or(0);
@@ -191,6 +195,10 @@ impl Player {
         let source = source.into();
         let remote = source.remote().cloned();
         let (backend, info) = open_backend(source).map_err(|e| remote.as_ref().and_then(remote::Remote::failure).unwrap_or(e))?;
+        Player::with_backend(backend, info, remote)
+    }
+
+    pub(crate) fn with_backend(backend: Box<dyn Backend>, info: Info, remote: Option<remote::Remote>) -> Result<Player, String> {
         let readers = usize::from(info.video) + usize::from(info.audio);
         let state = State { video_done: !info.video, audio_done: !info.audio, ..State::default() };
         let shared = Arc::new(Shared { state: Mutex::new(state), wake: Condvar::new(), backend, readers });
@@ -303,6 +311,31 @@ impl Player {
 
     pub fn error(&self) -> Option<String> {
         lock(&self.shared.state).error.clone()
+    }
+
+    pub fn seeked(&self) -> bool {
+        Self::settled(&lock(&self.shared.state), &self.info)
+    }
+
+    fn settled(state: &State, info: &Info) -> bool {
+        let video = !info.video || !state.frames.is_empty() || state.video_done;
+        let audio = !info.audio || !state.audio.is_empty() || state.audio_done;
+        state.seek.is_none() && (state.error.is_some() || (video && audio))
+    }
+
+    pub fn ready(&self, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut state = lock(&self.shared.state);
+        loop {
+            if Self::settled(&state, &self.info) {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            state = self.shared.wake.wait_timeout(state, left).map_or_else(|e| e.into_inner().0, |(s, _)| s);
+        }
     }
 
     pub fn starved(&self) -> bool {

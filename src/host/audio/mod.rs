@@ -349,24 +349,15 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     }
     "openMedia" => fn open_media(args) {
         let media = args.u32(0);
-        let Some(bytes) = args.bytes(1) else { return Err(Error::new(ErrorKind::Type, "audio.openMedia: not bytes")) };
-        let Some(web) = web() else { return Err(no_output()) };
-        let time = Arc::new(AtomicU64::new(0f64.to_bits()));
-        with_state(|s| s.media.insert(media, time.clone()));
-        let bytes: Arc<[u8]> = bytes.into();
-        let work = move || {
-            let stream = decode::MediaStream::open(bytes).map_err(|message| Error::new(ErrorKind::Error, message))?;
-            let fields: Fields = [("duration", stream.duration), ("sampleRate", stream.rate), ("numberOfChannels", stream.channels as f64)];
-            output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(stream), time }));
-            Ok(fields)
+        let source: crate::media::Source = match args.bytes(1) {
+            Some(bytes) => Arc::<[u8]>::from(bytes).into(),
+            None if args.is_string(1) => match crate::host::dom::open_asset(&args.string(1)) {
+                Some(file) => file.into(),
+                None => return Ok(Value::Null),
+            },
+            None => return Err(Error::new(ErrorKind::Type, "audio.openMedia: neither bytes nor a URL")),
         };
-        let finish = move |fields: Fields| {
-            if !with_state(|s| s.media.contains_key(&media)) {
-                send(Cmd::CloseMedia { media });
-            }
-            Ok(numbers(fields))
-        };
-        Ok(Value::Later(Later::then(Runner::Thread("acde-decode"), work, finish)))
+        open_player(media, 0, source, Decoder::Sound)
     }
     "openVideo" => fn open_video(args) {
         let (media, node) = (args.u32(0), args.u32(1));
@@ -378,7 +369,7 @@ crate::host::binding::natives! { pub(crate) AUDIO:
             },
             None => return Err(Error::new(ErrorKind::Type, "audio.openVideo: neither bytes nor a URL")),
         };
-        open_player(media, node, source)
+        open_player(media, node, source, Decoder::Platform)
     }
     "openRemote" => fn open_remote(args) {
         let (media, node) = (args.u32(0), args.u32(1));
@@ -386,10 +377,11 @@ crate::host::binding::natives! { pub(crate) AUDIO:
         if web().is_none() {
             return Err(no_output());
         }
+        let decoder = if args.bool(3) { Decoder::Sound } else { Decoder::Platform };
         let remote = Remote::new(PageOpener(requests));
         with_state(|s| s.remotes.insert(media, remote.clone()));
         remote.start();
-        open_player(media, node, remote.into())
+        open_player(media, node, remote.into(), decoder)
     }
     "remoteFailed" => fn remote_failed(args) {
         let (media, request, message) = (args.u32(0), args.f64(1) as u64, args.string(2));
@@ -785,16 +777,29 @@ pub(crate) fn remote(media: u32) -> Option<Remote> {
     with_state(|s| s.remotes.get(&media).cloned())
 }
 
-fn open_player(media: u32, node: u32, source: crate::media::Source) -> Result<Value, Error> {
+#[derive(Clone, Copy)]
+enum Decoder {
+    Platform,
+    Sound,
+}
+
+fn open_player(media: u32, node: u32, source: crate::media::Source, decoder: Decoder) -> Result<Value, Error> {
     let Some(web) = web() else { return Err(no_output()) };
     let time = Arc::new(AtomicU64::new(0f64.to_bits()));
     with_state(|s| s.media.insert(media, time.clone()));
     let work = move || -> Result<Open, Error> {
         let failed = |message: String| Error::new(ErrorKind::Error, message);
-        let player = Arc::new(crate::media::Player::open(source).map_err(failed)?);
+        let player = match decoder {
+            Decoder::Platform => crate::media::Player::open(source),
+            Decoder::Sound => decode::player(source),
+        };
+        let player = Arc::new(player.map_err(failed)?);
         let video = player.info().video;
         let epoch = player.epoch();
         let first = if video { player.first_frame(Duration::from_secs(10)) } else { None };
+        if !video {
+            player.ready(Duration::from_secs(10));
+        }
         if let Some(e) = player.error() {
             return Err(failed(e));
         }

@@ -306,9 +306,9 @@ impl Mixer {
 mod tests {
     use super::*;
     use crate::host::audio::budget::Budget;
-    use crate::host::audio::decode::MediaStream;
     use crate::host::audio::decode::tests::wav;
     use crate::host::audio::graph::ParamOp;
+    use crate::host::audio::video::VideoSound;
     use crate::host::audio::wave::{PeriodicWave, Wave};
 
     fn mixer_with_beep() -> (Mixer, Arc<Clock>) {
@@ -362,19 +362,59 @@ mod tests {
     #[test]
     fn plays_media_with_volume_and_ends() {
         let mut m = Mixer::default();
-        let stream = MediaStream::open(wav(48000, 1, 1000.0, 0.05).into()).unwrap();
+        let player = Arc::new(crate::host::audio::decode::player(crate::media::Source::Bytes(wav(48000, 1, 1000.0, 0.05).into())).unwrap());
+        assert!(player.ready(std::time::Duration::from_secs(5)));
+        let stream = VideoSound::new(player);
         let time = Arc::new(AtomicU64::new(0));
         m.apply(Cmd::AddMedia { media: 9, stream: Box::new(stream), time: time.clone() });
         m.apply(Cmd::Media { media: 9, op: MediaOp::Volume(0.5) });
         assert!(!m.active());
         m.apply(Cmd::Media { media: 9, op: MediaOp::Play });
         assert!(m.active());
-        let mut out = vec![0.0; 2 * 4800];
-        m.render(&mut out);
-        let peak = out.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+        let (mut peak, mut notes) = (0.0f32, Vec::new());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while notes.is_empty() && std::time::Instant::now() < deadline {
+            let mut out = vec![0.0; 2 * QUANTUM];
+            m.render(&mut out);
+            peak = out.iter().fold(peak, |a, v| a.max(v.abs()));
+            notes = m.take_notes();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         assert!((peak - 0.25).abs() < 0.01, "{peak}");
-        assert_eq!(m.take_notes(), vec![Note::MediaEnded(9)]);
+        assert_eq!(notes, vec![Note::MediaEnded(9)]);
         assert!(!m.active());
         assert!((f64::from_bits(time.load(Ordering::Relaxed)) - 0.05).abs() < 0.005);
+    }
+
+    #[test]
+    fn a_sound_that_waits_for_its_source_does_not_hold_up_the_others() {
+        struct Never;
+        impl crate::media::remote::Opener for Never {
+            fn open(&self, _: u64, _: u64) {}
+            fn cancel(&self, _: u64) {}
+        }
+        let stalled = crate::media::remote::Remote::new(Never);
+        stalled.start();
+        let waiting = stalled.clone();
+        let opening = std::thread::spawn(move || crate::host::audio::decode::player(crate::media::Source::Remote(waiting)).is_ok());
+        let mut m = Mixer::default();
+        let player = Arc::new(crate::host::audio::decode::player(crate::media::Source::Bytes(wav(48000, 1, 1000.0, 1.0).into())).unwrap());
+        assert!(player.ready(std::time::Duration::from_secs(5)));
+        m.apply(Cmd::AddMedia { media: 1, stream: Box::new(VideoSound::new(player)), time: Arc::new(AtomicU64::new(0)) });
+        m.apply(Cmd::Media { media: 1, op: MediaOp::Play });
+        let mut slowest = std::time::Duration::ZERO;
+        let mut peak = 0.0f32;
+        for _ in 0..100 {
+            let mut out = vec![0.0; 2 * QUANTUM];
+            let started = std::time::Instant::now();
+            m.render(&mut out);
+            slowest = slowest.max(started.elapsed());
+            peak = out.iter().fold(peak, |a, v| a.max(v.abs()));
+        }
+        assert!(slowest < std::time::Duration::from_millis(20), "a quantum took {slowest:?}");
+        assert!(peak > 0.4, "the other sound plays: {peak}");
+        assert!(!opening.is_finished(), "the stalled source is still waiting for the network");
+        stalled.close();
+        assert!(!opening.join().unwrap(), "closing ends the wait with an error");
     }
 }

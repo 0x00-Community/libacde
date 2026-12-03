@@ -330,7 +330,15 @@
     播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 找不到时 `openVideo` 同步回 `null`: 地址 `fetch` 会发到应用后端或网络的
     (`route` 给出 target: 后端路径、`localhost:<port>`、别的主机) 按下一条边下边读; `blob:` / `data:` 和开发工具 `route` 拦了的地址 (让假的回应生效)
     仍经 `fetch` 整份取来再交字节. 按文件开的不经 `fetch`, 所以不出现在网络记录里. `file:` 地址的视频还没有 (`fetch` 不给 `file:`).
-    `<audio>` 仍整份取: symphonia 在混音器线程上从内存解, 要边下边读得先把解码挪到自己的线程.
+    `<audio>` 走同样三条路 (包里的文件 `openMedia(media, url)` → `Source::File`, 后端和网络 `openRemote(…, sound = true)`, 别的整份取来的字节),
+    解码见下一条.
+  - `<audio>` 的解码 (src/host `audio/decode.rs` `player` / `Sound`): 和视频同一个 `Player` (读线程、有界队列、seek), 后端是 symphonia:
+    `Source` 套一层 `Read + Seek` (`Reader`, 按位置 `read_at`, 有长度才算能 seek) 交给 symphonia, 读线程解码、转成立体声、Hermite 重采样到
+    48 kHz (`Resampler`, 跨包接着算) 后进队列, 混音器 (`VideoSound`) 只从队列拿, 拿不到就等 (时间不走), 所以等网络或磁盘的读永远不在
+    `acde-audio` 线程上, 一个卡住的来源不耽误别的声音 (单元测试: 一个永远不回答的来源开着时, 另一个声音的每个 quantum 都在 20 ms 内渲染完).
+    以前 (`MediaStream`) 整份字节在内存里、在混音器线程上解. seek 先按字节位置粗跳到目标前 1 秒 (`SeekMode::Coarse`; symphonia 的 MP3 精确 seek
+    是从当前位置往后一帧帧读, 跳到一小时后要读完中间的字节), 落点在目标之后时才改用精确 seek, 再丢掉到目标为止的样本. 时长: 容器给的帧数,
+    没有时只对内存里的字节扫一遍 (流着读的不扫, 是 NaN).
   - 从后端和网络读 (libacde #22; src/media `remote.rs` `Remote`, src/host `audio/mod.rs` `openRemote` / `remoteFailed` / `mediaStatus`、`backend.rs`
     `mediaRequest` / `mediaAccept`, acde-dom `media/remote.ts` `RemoteLoad`): 后端放的几 GB 的片子 (Jellyfin 的直接播放) 不再整份进内存.
     `Source::Remote` 只管按字节范围读、缓存和回执, 请求由给它的 `Opener` 发 (`open(请求号, 起点)` / `cancel(请求号)`), 回答经 `answer` / `chunk` /

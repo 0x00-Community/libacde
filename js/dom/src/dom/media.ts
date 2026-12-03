@@ -231,8 +231,8 @@ export class HTMLMediaElement extends HTMLElement {
     return native.openMedia(media, bytes)
   }
 
-  [OPEN_FILE](_native: AudioNative, _media: number, _url: string): Promise<Opened> | null {
-    return null
+  [OPEN_FILE](native: AudioNative, media: number, url: string): Promise<Opened> | null {
+    return native.openMedia(media, url)
   }
 
   [OPENED](_media: number, _info: Opened, _fresh: boolean): void {}
@@ -241,8 +241,8 @@ export class HTMLMediaElement extends HTMLElement {
     return false
   }
 
-  [STREAMS](_native: AudioNative): boolean {
-    return false
+  [STREAMS](native: AudioNative): boolean {
+    return typeof native.openRemote === 'function'
   }
 
   get srcObject(): MediaStream | null {
@@ -387,7 +387,7 @@ export class HTMLMediaElement extends HTMLElement {
       this.#remote = load
       let started: Promise<Opened>
       try {
-        started = native.openRemote(media, this[ID], load.onRequest)
+        started = native.openRemote(media, this[ID], load.onRequest, !this[SHOWS]())
       } catch (error) {
         return fail(4, String((error as Error)?.message ?? error))
       }
@@ -795,10 +795,6 @@ export class HTMLVideoElement extends HTMLMediaElement {
 
   override [OPEN_FILE](native: AudioNative, media: number, url: string): Promise<Opened> | null {
     return native.openVideo(media, this[ID], url)
-  }
-
-  override [STREAMS](native: AudioNative): boolean {
-    return typeof native.openRemote === 'function'
   }
 
   override [OPENED](media: number, info: Opened, fresh: boolean): void {
