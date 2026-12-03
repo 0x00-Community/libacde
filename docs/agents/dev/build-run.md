@@ -23,10 +23,12 @@ D3D12 调试层 (要装「图形工具」可选功能). 没有: 通知、WebGPU�
 `ACDEV_RUNTIME=<acdev-win> ACDE_MEDIA_FILE=<一个大的 MP4> bash scripts/media-stream/check.sh` 验收后端放的视频边下边读 (libacde #22, 见 `docs/agents/web/web-apps.md`
 「从后端和网络读」): 无窗口跑一个带后端的应用, 后端 (`node:http`, 按 `Range` 回 206, 数着发出的字节) 放这个文件, 页面经开发通道建 `<video>`,
 运行时照 `scripts/standalone` 以 `serve --app … --headless --dev …` 起. 量到 `loadeddata` 的时间、进程的 RSS (每 50 ms 采一次的峰值和各阶段的值)、播几秒、
-seek 到倒数 `ACDE_MEDIA_SEEK_BACK` (60) 秒到新位置交出一帧 (`totalVideoFrames` 加了且 `currentTime` 到了) 要多久、这期间后端发了多少字节 (帧对不对不在这里看:
-无窗口时 `drawImage(video)` 画出全黑、`shot` 的画面停在第一帧, 帧的内容由 `tests/media_stream.rs` 的 `big` 对 ffmpeg 核对),
+seek 到倒数 `ACDE_MEDIA_SEEK_BACK` (60) 秒到新位置交出一帧 (`totalVideoFrames` 加了且 `currentTime` 到了) 要多久、这期间后端发了多少字节,
 以及 `buffered` / `seekable` / 事件顺序, 结果写到 `logs/media-stream.*/report.json`. `ACDE_MEDIA_RANGES=0` 时后端不认 `Range` (总回 200 和整个长度),
-`ACDE_MEDIA_SOURCE=asset` 时视频作为应用包里的文件放 (对照组: 硬链接进包目录, 所以文件要和产物目录在同一个卷上), `ACDE_MEDIA_PLAY=<秒>` 播多久 (每秒记一次 RSS), `ACDE_MEDIA_LENGTH=0` 时回答不带长度 (分块传输; 和 `ACDE_MEDIA_RANGES=0` 一起才真没有长度).
+`ACDE_MEDIA_SOURCE=asset` 时视频作为应用包里的文件放 (对照组: 硬链接进包目录, 所以文件要和产物目录在同一个卷上), `ACDE_MEDIA_PLAY=<秒>` 播多久 (每秒记一次 RSS), `ACDE_MEDIA_LENGTH=0` 时回答不带长度 (分块传输; 和 `ACDE_MEDIA_RANGES=0` 一起才真没有长度). `ACDE_MEDIA_KIND=audio` 用 `<audio>` 放 (只量时间、内存和 `seeked`),
+`ACDE_MEDIA_WINDOW=1` 开真窗口 (不带 `--headless`), `ACDE_MEDIA_RSS_LIMIT=<MB>` (默认 4096) 播放时 RSS 超过就暂停、记下第几秒停的 (免得把机器拖垮).
+seek 之后还对出现在屏幕上的画面: 每次取 `shot`, 视频中心 32x32 的平均色和 ffmpeg 在目标时间解出的差 24 以内算到了 (`pictureMs`), 最后再记
+`drawImage(video)`、`shot` 和 ffmpeg 在当前时间的中心色 (`picture`).
 
 Windows 上用 `bash scripts/backends/check.sh` 验收应用后端 (见 `docs/agents/web/backend.md`「Windows 后端契约」). 测试包 (`scripts/backends/`) 有 Node、Bun 两个带后端的应用和一个旧预加载的;
 预加载从并排检出的 acdev (`../acde/src/listen.ts`, 或设 `ACDE_SRC` / 直接给成品 `ACDE_LISTEN`) 现场打包. 每个后端: 页面跑 GET、带体 POST、分块、8 个并发、

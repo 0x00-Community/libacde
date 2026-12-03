@@ -379,8 +379,10 @@
       4.5 GB 的 (20 分钟, moov 在前或在后都一样) 边下边读首帧 252 / 272 ms、峰值 199-203 MB, seek 到 19:00 出帧 69 ms, 到出帧为止传了 15-20 MB
       (之后半秒内领先的部分补到 60 MB 左右); 整份取要两倍文件大小的内存, 没量. 整个运行时 (`scripts/media-stream`, debug 的 `acdev-win serve`, 机器上还有别的
       任务): 907 MB 的以前到 `loadeddata` 5433 ms、峰值 RSS 3203 MB, 现在 314-414 ms、出第一帧时 RSS 262-268 MB, seek 到 3:00 交出新位置的帧 67-73 ms;
-      4.5 GB 的 307-311 ms、270-278 MB, seek 到 19:00 65-111 ms (到那时后端发了 10-11 MB). 播放时 RSS 每秒涨约 107 MB (720p30 每帧 3.6 MB) 不回落,
-      应用包里的文件在 main 上也一样 (20 秒涨到 1.4 GB), 和来源无关, 是出帧那边的问题.
+      4.5 GB 的 307-311 ms、270-278 MB, seek 到 19:00 65-111 ms (到那时后端发了 10-11 MB). 连播 3 分钟 (12-04, 修了出帧的上传和损坏区之后):
+      907 MB 的 RSS 249-369 MB、4.5 GB 的 323-361 MB、应用包里的 4.5 GB 213-283 MB, 一直平; 修之前同样 3 分钟在 0.3 和 1.2 / 3.0 / 2.4 GB 之间来回,
+      画面停在第一帧. 2 小时 128 kbps 的 MP3 (115 MB) 用 `<audio>` 流着放: 206 ms 开始、峰值 217 MB, seek 到 1:59:00 46 ms、传了 1 MB; 以前整份取: 390 ms、
+      峰值 632 MB、之后一直 384 MB.
   - 解析出来的 (`loadPage`、`innerHTML` / `outerHTML` / `insertAdjacentHTML`) 和克隆出来的 (`cloneNode` / `importNode`) `<video>` /
     `<audio>` 有 `src` 或 `<source>` 就自己开始加载 (标准: 设了 `src` 就跑加载算法), `preload="none"` 且没有 `autoplay` 时发 `loadstart` 和
     `suspend` 后停在 `NETWORK_IDLE`, 等 `play()` 再取. 还没有: 海报图 (`poster`)、文字轨、MSE.

@@ -14,6 +14,9 @@ const ranges = process.env['ACDE_MEDIA_RANGES'] !== '0'
 const seekBack = Number(process.env['ACDE_MEDIA_SEEK_BACK'] ?? 60)
 const asset = process.env['ACDE_MEDIA_SOURCE'] === 'asset'
 const playSeconds = Number(process.env['ACDE_MEDIA_PLAY'] ?? 2)
+const rssLimitMb = Number(process.env['ACDE_MEDIA_RSS_LIMIT'] ?? 4096)
+const windowed = process.env['ACDE_MEDIA_WINDOW'] === '1'
+const sound = process.env['ACDE_MEDIA_KIND'] === 'audio'
 const lengthless = process.env['ACDE_MEDIA_LENGTH'] === '0'
 const run = resolve(artifacts)
 const pkg = join(run, 'package')
@@ -127,6 +130,12 @@ class DevLink {
   }
 }
 
+function centre(file: string, crop: string, seconds?: number): number[] | null {
+  const ran = Bun.spawnSync(['ffmpeg', '-hide_banner', '-loglevel', 'error', ...(seconds === undefined ? [] : ['-ss', String(seconds)]), '-i', file, '-frames:v', '1',
+    '-vf', `${crop},scale=1:1:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])
+  return ran.success && ran.stdout.length === 3 ? [...ran.stdout] : null
+}
+
 function rssKb(pid: number): number {
   const out = Bun.spawnSync(['ps', '-o', 'rss=', '-p', String(pid)]).stdout.toString().trim()
   return Number(out) || 0
@@ -137,7 +146,7 @@ const env = { ...process.env }
 for (const name of ['ACDE_BACKEND', 'ACDE_DEV', 'ACDE_MANAGER_FD', 'ACDE_PLACES']) delete env[name]
 const child = Bun.spawn([
   runtime, 'serve', '--app', 'media-check', '--package-dir', pkg,
-  '--headless', '--size', '1280x720', '--scale', '1', '--memory-storage', '--dev', dev,
+  ...(windowed ? [] : ['--headless']), '--size', '1280x720', '--scale', '1', '--memory-storage', '--dev', dev,
 ], {
   env: {
     ...env,
@@ -175,7 +184,7 @@ try {
   })
   const page = <T>(code: string) => link!.request<{ value: T }>('eval', { web, code }).then((answer) => answer.value)
   await page(`(() => {
-    const v = globalThis.v = document.createElement('video')
+    const v = globalThis.v = document.createElement(${JSON.stringify(sound ? 'audio' : 'video')})
     v.muted = true
     v.style.cssText = 'width:640px;height:360px'
     const log = globalThis.log = []
@@ -197,21 +206,61 @@ try {
   const opened = await page<{ duration: number; width: number; height: number; ready: number; network: number }>('({ duration: v.duration, width: v.videoWidth, height: v.videoHeight, ready: v.readyState, network: v.networkState })')
   await page('v.play()')
   const timeline: [number, number][] = []
+  let stoppedAt: number | null = null
   for (let second = 0; second < playSeconds; second++) {
+    if (rssKb(child.pid) / 1024 > rssLimitMb) {
+      stoppedAt = second
+      await page('v.pause()')
+      break
+    }
     await Bun.sleep(1000)
     timeline.push([Math.round(await page<number>('v.currentTime')), Math.round(rssKb(child.pid) / 1024)])
   }
-  const played = await page<{ time: number; frames: number }>('({ time: v.currentTime, frames: v.getVideoPlaybackQuality().totalVideoFrames })')
+  const frames = sound ? '0' : 'v.getVideoPlaybackQuality().totalVideoFrames'
+  const played = await page<{ time: number; frames: number }>(`({ time: v.currentTime, frames: ${frames} })`)
   rss['played2s'] = Math.round(rssKb(child.pid) / 1024)
   rss['peakSoFar'] = Math.round(peak / 1024)
   const before = await page<{ sent: number }>(asset ? '({ sent: 0 })' : "fetch('/stats').then((r) => r.json())")
   const target = Math.max(0, opened.duration - seekBack)
   const seekStart = Date.now()
-  await page(`(() => { globalThis.framesBefore = v.getVideoPlaybackQuality().totalVideoFrames; v.currentTime = ${target} })()`)
-  const seekMs = await until('a frame presented after the seek', async () => {
-    const shown = await page<boolean>(`v.getVideoPlaybackQuality().totalVideoFrames > framesBefore && v.currentTime >= ${target}`)
+  await page(`(() => { globalThis.framesBefore = ${frames}; globalThis.seekedAt = null; v.addEventListener('seeked', () => (seekedAt ??= performance.now()), { once: true }); globalThis.seekFrom = performance.now(); v.currentTime = ${target} })()`)
+  const seekMs = await until('the seek to settle', async () => {
+    const shown = await page<boolean>(sound ? `seekedAt !== null && v.currentTime >= ${target}` : `${frames} > framesBefore && v.currentTime >= ${target}`)
     return shown ? Date.now() - seekStart : undefined
   }, 120_000)
+  const seekedMs = await until('seeked', async () => (await page<number | null>('seekedAt === null ? null : Math.round(seekedAt - seekFrom)')) ?? undefined, 120_000)
+  let pictureMs: number | null = null
+  let onScreen: number[] | null = null
+  let expected: number[] | null = null
+  let picture: object | null = null
+  if (!sound) {
+    expected = centre(media!, 'crop=64:64:(iw-64)/2:(ih-64)/2', target)
+    pictureMs = await until(`the picture of ${target} s on screen (ffmpeg ${JSON.stringify(expected)})`, async () => {
+      const { png } = await link!.request<{ png: string }>('shot', { web })
+      await Bun.write(join(run, 'seek.png'), Buffer.from(png, 'base64'))
+      onScreen = centre(join(run, 'seek.png'), 'crop=32:32:304:196')
+      const close = !expected || (onScreen?.length === 3 && expected.every((value, c) => Math.abs(value - onScreen![c]!) <= 24))
+      return close ? Date.now() - seekStart : undefined
+    }, 20_000).catch(() => null)
+    const drawn = await page<number[]>(`(() => {
+      const c = document.createElement('canvas')
+      c.width = c.height = 64
+      const ctx = c.getContext('2d')
+      ctx.drawImage(v, v.videoWidth / 2 - 32, v.videoHeight / 2 - 32, 64, 64, 0, 0, 64, 64)
+      const d = ctx.getImageData(0, 0, 64, 64).data
+      const rgb = [0, 0, 0]
+      for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) rgb[c] += d[i + c]
+      return rgb.map((n) => Math.round(n / 4096))
+    })()`)
+    const shot = await link!.request<{ png: string }>('shot', { web }).catch(() => ({ png: '' }))
+    await Bun.write(join(run, 'shot.png'), Buffer.from(shot.png, 'base64'))
+    picture = {
+      time: await page<number>('v.currentTime'),
+      drawImage: drawn,
+      shot: centre(join(run, 'shot.png'), 'crop=32:32:304:196'),
+      ffmpeg: centre(media!, 'crop=64:64:(iw-64)/2:(ih-64)/2', await page<number>('v.currentTime')),
+    }
+  }
   const after = await page<{ sent: number; requests: (string | null)[] }>(asset ? '({ sent: 0, requests: [] })' : "fetch('/stats').then((r) => r.json())")
   rss['seeked'] = Math.round(rssKb(child.pid) / 1024)
   await Bun.sleep(1500)
@@ -233,10 +282,12 @@ try {
     firstFrameMs: loaded,
     rss,
     playing: timeline,
+    stoppedOverRssLimitAt: stoppedAt,
+    picture,
     rssAtFirstFrameMb: Math.round(rssFirst / 1024),
     opened,
     played,
-    seek: { target, ms: seekMs, bytesUntilFrame: after.sent - before.sent, requests: after.requests.length, lastRanges: after.requests.slice(-4) },
+    seek: { target, ms: seekMs, seekedMs, pictureMs, onScreen, ffmpeg: expected, bytesUntilFrame: after.sent - before.sent, requests: after.requests.length, lastRanges: after.requests.slice(-4) },
     later,
     progressEvents: progress,
     peakRssMb: Math.round(Math.max(peak, rssKb(child.pid)) / 1024),
