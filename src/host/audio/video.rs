@@ -139,7 +139,7 @@ impl Picture {
                         GpuImage::new(texture, &gpu.images)
                     }
                 };
-                gpu.write(&image, &frame.rgba, size, [0, 0], [0, 0, size.0, size.1]);
+                gpu.upload(&image, &frame.rgba, size);
                 image.painted();
                 self.image = Some(image.clone());
                 image.image()
@@ -203,6 +203,28 @@ mod tests {
 
     fn seconds(time: &AtomicU64) -> f64 {
         f64::from_bits(time.load(Ordering::Acquire))
+    }
+
+    fn resident_mb() -> u64 {
+        let out = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().parse::<u64>().unwrap_or(0) / 1024
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn frames_shown_while_nothing_renders_leave_no_uploads_behind() {
+        let Some(gpu) = crate::gpu::Gpu::shared() else { return };
+        let mut picture = Picture::new(0, Some(gpu));
+        let frame = Frame { time: 0.0, width: 1280, height: 720, rgba: vec![0x80; 1280 * 720 * 4] };
+        for _ in 0..30 {
+            picture.show(&frame);
+        }
+        let before = resident_mb();
+        for _ in 0..300 {
+            picture.show(&frame);
+        }
+        let grown = resident_mb().saturating_sub(before);
+        assert!(grown < 200, "300 frames of 3.6 MB left {grown} MB behind");
     }
 
     #[test]

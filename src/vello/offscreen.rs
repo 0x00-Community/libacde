@@ -118,6 +118,12 @@ impl Shared {
         );
     }
 
+    pub fn upload(&self, image: &GpuImage, data: &[u8], size: (u32, u32)) {
+        self.write(image, data, size, [0, 0], [0, 0, size.0, size.1]);
+        self.submit(std::iter::empty::<wgpu::CommandBuffer>());
+        _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
     pub fn blank(self: &Arc<Self>, size: (u32, u32)) -> Option<Arc<GpuImage>> {
         if size.0 == 0 || size.1 == 0 {
             return None;
