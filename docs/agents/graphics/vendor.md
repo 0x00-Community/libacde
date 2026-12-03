@@ -93,6 +93,7 @@ blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ev
 | `layout/construct.rs` `flush_inline_pseudos_recursive` | 按子元素自己的 display 决定是否往下走 |
 | `resolve.rs` `needs_layout` / `resolve_layout_children`, `layout/damage.rs` | 没有布局损伤不跑 taffy; 只走有构造损伤的子树; hover 有变化才刷新 |
 | `layout/inline/layout.rs` | min / max-content 宽度缓存; shrink-to-fit 断行宽度放宽 0.01 |
+| `layout/inline/layout.rs` `compute_inline_layout`, `node/text.rs` `TextLayout::performed` / `PerformedLines`, `layout/inline/build.rs` | 测量 (`RunMode::ComputeSize`) 不留下自己断的行: taffy 的缓存命中时不重跑 `PerformLayout`, 上游下一次画的是最后一次测量的行 (按 min-content 测过的行内根在一行高的盒子里画成两行); 断行的测量在上次排版的行上做完再换回, 行内盒和浮动只在 `PerformLayout` 里放. 测试 `layout::inline::tests::a_relayout_*`、`tests/render/text/relayout.rs` |
 | `layout/inline/layout.rs` 首末基线, `layout/inline/boxes.rs` (新, 从 `layout.rs` 拆出行内盒的定尺寸) | 首末基线只取有内容的行 (CSS2 §9.4.2 空行框视为不存在): parley 0.12 在行首放不下的行内盒后立即断行, 它是最后的内容时后面多出一条空行, 上游拿那条空行的基线, 只装一个更宽行内块的行内块被顶到文字上方 |
 | `stylo.rs` `resolve_stylist` | 被取消的动画 / 过渡, 元素再遍历一次 |
 | `stylo.rs`, `layout/construct.rs`, `node/text.rs` | placeholder 排版, `::placeholder` 按需计算 |
