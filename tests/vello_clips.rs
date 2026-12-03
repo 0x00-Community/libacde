@@ -70,3 +70,28 @@ fn the_same_clip_nested_deeply_still_draws() {
     assert_eq!(got[1], [200, 0, 0, 255], "also in an edge tile");
     assert_eq!(got[2], BASE, "outside the clips the base colour shows");
 }
+
+#[test]
+fn distinct_clips_nested_deeper_than_one_pass_holds_still_draw() {
+    let mut bench = Bench::new();
+    let depth = 40;
+    let scene = clipped((0..depth).map(|i| inset(0.5 + f64::from(i))), 200);
+    let view = bench.target.create_view(&wgpu::TextureViewDescriptor::default());
+    bench
+        .vello
+        .render([(Scene::new(), Affine::IDENTITY)], &mut bench.overrides, &view, (W, H), Color::from_rgba8(1, 2, 3, 255), Some(bench.gpu.shared.as_ref()))
+        .expect("clear");
+    let [r, g, b, a] = BASE;
+    bench
+        .vello
+        .render([(scene, Affine::IDENTITY)], &mut bench.overrides, &view, (W, H), Color::from_rgba8(r, g, b, a), Some(bench.gpu.shared.as_ref()))
+        .expect("render");
+    let _ = bench.gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    let pixels = bench.gpu.read(&bench.target, [0, 0, W, H]).expect("read back");
+    let at = |x: u32, y: u32| -> [u8; 4] { pixels[((y * W + x) * 4) as usize..][..4].try_into().expect("a pixel") };
+    let inner = depth + 1;
+    let wrong = (inner..H - inner).flat_map(|y| (inner..W - inner).map(move |x| (x, y))).filter(|&(x, y)| at(x, y) != [200, 0, 0, 255]).count();
+    assert_eq!(wrong, 0, "every pixel inside the innermost clip is the fill, also across the parts' seams");
+    assert_eq!(at(0, H / 2), BASE, "outside the outermost clip the base colour shows");
+    assert_eq!(at(W - 1, 0), BASE);
+}

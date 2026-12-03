@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+use super::clips::{Clips, SPILL_ROOM, Spill};
 use super::{Overrides, Shared};
 use crate::gpu::{Filter, Glyph, NormalizedCoord, PaintRef, PaintScene, Scene};
 use kurbo::{Affine, Rect, Shape, Stroke, Vec2};
@@ -12,7 +13,7 @@ static BUILDS: AtomicU64 = AtomicU64::new(1);
 
 struct VelloScene<'s> {
     scene: &'s mut vello::Scene,
-    clips: super::clips::Clips,
+    clips: Clips,
 }
 
 struct Full {
@@ -41,6 +42,7 @@ pub struct Vello {
     build: u64,
     rendered: bool,
     fit: super::fit::Fit,
+    parts: Option<wgpu::Texture>,
 }
 
 impl Vello {
@@ -91,6 +93,7 @@ impl Vello {
             build: BUILDS.fetch_add(1, Ordering::Relaxed),
             rendered: false,
             fit: Default::default(),
+            parts: None,
         }
     }
 
@@ -209,18 +212,93 @@ impl Vello {
         self.take_full(Duration::ZERO);
         overrides.follow(self.build);
         overrides.forget(&mut self.renderer);
+        let bounds = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+        let items: Vec<(Scene, Affine, Option<Rect>)> = scenes.into_iter().collect();
+        let parts = Self::parts(&items, (width, height), bounds);
+        if parts.len() <= 1 {
+            return self.draw(items, overrides, target, (width, height), base, lock);
+        }
+        let texture = target.texture();
+        if !texture.usage().contains(wgpu::TextureUsages::COPY_DST) {
+            return Err(format!("vello: a {width}x{height} target too deep in clips for one pass is drawn in parts and needs COPY_DST"));
+        }
+        log::debug!(target: "perf::raster", "vello: {width}x{height} too deep in clips for one pass, drawn in {} parts", parts.len());
+        let scratch = self.part_texture(parts.iter().fold((1, 1), |(w, h), p| (w.max(p[2]), h.max(p[3]))));
+        let view = scratch.create_view(&wgpu::TextureViewDescriptor::default());
+        for [x, y, w, h] in parts {
+            let shift = Affine::translate((-f64::from(x), -f64::from(y)));
+            let region = Rect::new(f64::from(x), f64::from(y), f64::from(x + w), f64::from(y + h));
+            let seen = |clip: &Option<Rect>| {
+                let view = clip.map_or(bounds, |c| c.intersect(bounds)).intersect(region);
+                view.width() > 0.0 && view.height() > 0.0
+            };
+            let part = items
+                .iter()
+                .filter(|(_, _, clip)| seen(clip))
+                .map(|(scene, place, clip)| (scene.clone(), shift * *place, clip.map(|c| shift.transform_rect_bbox(c))));
+            self.draw(part, overrides, &view, (w, h), base, lock)?;
+            let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("acde vello part") });
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo { texture: &scratch, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyTextureInfo { texture, mip_level: 0, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            match lock {
+                Some(shared) => _ = shared.submit([encoder.finish()]),
+                None => _ = self.queue.submit([encoder.finish()]),
+            }
+        }
+        Ok(())
+    }
+
+    fn parts(items: &[(Scene, Affine, Option<Rect>)], size: (u32, u32), bounds: Rect) -> Vec<[u32; 4]> {
+        let whole = vec![[0, 0, size.0, size.1]];
+        let view = |clip: &Option<Rect>| clip.map_or(bounds, |c| c.intersect(bounds));
+        if !items.iter().any(|(scene, place, clip)| Spill::deep(scene, *place, view(clip), clip.is_some())) {
+            return whole;
+        }
+        let mut spill = Spill::new(size);
+        for (scene, place, clip) in items {
+            spill.add(scene, *place, view(clip), *clip);
+        }
+        match spill.total() <= SPILL_ROOM {
+            true => whole,
+            false => spill.parts(size, SPILL_ROOM),
+        }
+    }
+
+    fn part_texture(&mut self, (width, height): (u32, u32)) -> wgpu::Texture {
+        if let Some(texture) = self.parts.as_ref().filter(|t| t.width() >= width && t.height() >= height) {
+            return texture.clone();
+        }
+        let size = self.parts.as_ref().map_or((width, height), |t| (t.width().max(width), t.height().max(height)));
+        let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
+        let texture = super::texture(&self.device, size, usage, "acde vello part");
+        self.parts = Some(texture.clone());
+        texture
+    }
+
+    fn draw(
+        &mut self,
+        items: impl IntoIterator<Item = (Scene, Affine, Option<Rect>)>,
+        overrides: &mut Overrides,
+        target: &wgpu::TextureView,
+        (width, height): (u32, u32),
+        base: Color,
+        lock: Option<&Shared>,
+    ) -> Result<(), String> {
         self.scene.reset();
         let images = overrides.images().clone();
         let bounds = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
         let mut crops = None;
-        for (scene, place, clip) in scenes {
+        for (scene, place, clip) in items {
             let view = clip.map_or(bounds, |c| c.intersect(bounds));
             let scene = self.fit.scene(&self.device, scene, place, view, &images, &mut crops);
             overrides.apply(&mut self.renderer, &scene);
             if let Some(clip) = clip {
                 self.scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);
             }
-            VelloScene { scene: &mut self.scene, clips: super::clips::Clips::new(view) }.append_scene(scene, place);
+            VelloScene { scene: &mut self.scene, clips: Clips::new(view) }.append_scene(scene, place);
             if clip.is_some() {
                 self.scene.pop_layer();
             }
@@ -280,7 +358,7 @@ fn pad_atlas(scene: &mut vello::Scene) {
 impl PaintScene for VelloScene<'_> {
     fn reset(&mut self) {
         self.scene.reset();
-        self.clips = super::clips::Clips::new(self.clips.root());
+        self.clips = Clips::new(self.clips.root());
     }
 
     fn push_layer(

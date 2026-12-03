@@ -133,7 +133,14 @@
   非 16 对齐的边上每块十几层, 合计超过 4096), 整页重画就画不出来, 窗口只剩底色. 所以场景交给 vello 时 (`VelloScene`) 用 `Clips` 记着
   当前看得见的范围 (目标或格子的矩形, 每进一层与这层的外框求交): 轴对齐的矩形裁剪 (`Rect`, 或四条横竖边围成的路径; 变换只有缩放和平移)
   盖住这个范围时什么也裁不掉, 不交给 vello, 配对的 `pop_layer` 也不交. `push_layer` 照交 (它把内容当一组合成, 里面可能有非 SrcOver 的混合).
-  省掉的裁剪与外层的分数边重合时, 边上的像素只乘一次覆盖率. `tests/vello_clips.rs` 在 2722×1670 上套 48 层同样的裁剪.
+  省掉的裁剪与外层的分数边重合时, 边上的像素只乘一次覆盖率.
+  各不相同的裁剪照样可能套得太深, 所以 `Vello::render_clipped` 画之前先估: 有哪一项 (省掉之后) 超过 4 层时, `Spill` 按 vello 的规则在
+  16×16 的格子上逐层累计每块的层数 (矩形裁剪只算四条边经过的块 (各外扩 1 像素), 别的裁剪算轮廓各段的外框经过的块, `push_layer` 算外框里
+  所有的块; 都限在外层看得见的范围里), 合计 (每块超出 4 的层数之和, 全场景所有项一起算) 不超过 4096 的 7/8 时照常一次画; 超过就按块行把目标
+  切成几段 (一行就超的再按块列切), 每段各自交一次 vello (场景平移, 只带碰到这段的项) 画进一张留着的临时纹理 (`parts`, 随 `trim` 放掉),
+  再拷进目标的对应位置, 都按提交顺序排在同一队列上, 不等 GPU. 所以目标纹理要有 `COPY_DST`, 没有时这一次画回错误. 记一行 debug
+  (`perf::raster`, `drawn in N parts`). 估计只会多算: 13 层错开 1 像素的嵌套 vello 实际要 4022, 估计不少于它; 14 层 (4566) 的 vello 画不出来.
+  `tests/vello_clips.rs`: 2722×1670 上 48 层同样的裁剪 (靠省掉), 40 层各不相同的裁剪 (靠分段, 每个像素和接缝都对).
 - 帧预算: 120 fps 下每帧 8 ms. 盯 acde-dom `test/cost.test.ts` / `test/caches.test.ts`、dom 原生的 `stats`; 提交里写测到的数.
 - WebGPU (`navigator.gpu`, Linux 和 macOS; Windows 上还关着 (没编过也没跑过)): src/host `webgpu/`, 跑在光栅化线程的设备上; 页面的 `mapAsync` / `onSubmittedWorkDone` 回调由 `acde-gpu-poll` 线程办: 设备能导出 sync file 时 (会话里 `VK_KHR_external_semaphore_fd`, src/gpu `Gpu::wait_fence`) 它在提交锁里挂一个 `vello::Signals` 信号量、空提交一次、取出 sync file, `poll` 等它可读后非阻塞 `poll` 一次设备, 不用定时器; 没有时 (宿主窗口、没开这个扩展的设备) 才每 2 ms 非阻塞轮询. canvas 的帧数在途不经它 (见 `docs/agents/graphics/webgl.md`) (每帧路径上不用
   `poll(Wait)`, 它拿着 snatch 读锁会卡住别的线程的提交). WebGL 也只经 wgpu, 见 `docs/agents/graphics/webgl.md`.
