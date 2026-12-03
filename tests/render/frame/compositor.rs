@@ -169,16 +169,16 @@ fn transition_after_idle_has_intermediate_frames() {
     page.doc.set_attribute(b, "class", "box moved").unwrap();
     handle.commit();
     assert!(handle.wait_frame().animating, "the frame after the class change must be animating");
+    let resumed = now();
     let mut xs = Vec::new();
-    loop {
-        std::thread::sleep(Duration::from_millis(16));
-        handle.tick(now());
+    for tick in 1..=200 {
+        handle.tick(resumed + f64::from(tick) * 16.0);
         let frame = handle.wait_frame();
         xs.push(page.doc.rect(b).unwrap().x);
         if !frame.animating {
             break;
         }
-        assert!(xs.len() < 200);
+        assert!(tick < 200, "the transition failed to finish");
     }
     assert!(xs.len() >= 25, "only {} frames: {xs:?}", xs.len());
     assert!(xs.windows(2).all(|w| w[1] >= w[0]), "{xs:?}");
