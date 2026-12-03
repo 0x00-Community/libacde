@@ -74,6 +74,70 @@ fn an_image_is_origin_clean_only_as_its_answer_was_and_keeps_that_through_src_ch
 }
 
 #[test]
+fn an_img_crossorigin_is_fetched_with_cors_cached_apart_and_fetched_again_when_the_attribute_changes() {
+    let html = "<body><img id=plain src='https://img.example.com/a.png'><img id=anon crossorigin src='https://img.example.com/a.png'>\
+        <img id=creds crossorigin=use-credentials src='https://img.example.com/c.png'><img id=bad crossorigin=anonymous src='https://img.example.com/d.png'></body>";
+    let (_doc, dom, loads) = page(html);
+    let (plain, anon, creds, bad) = (by_id(&dom, "plain"), by_id(&dom, "anon"), by_id(&dom, "creds"), by_id(&dom, "bad"));
+    let mut asked: Vec<(String, &str)> = loads.lock().unwrap().iter().map(|l| (l.url.clone(), l.cors)).collect();
+    asked.sort();
+    assert_eq!(
+        asked,
+        vec![
+            ("https://img.example.com/a.png".to_owned(), ""),
+            ("https://img.example.com/a.png".to_owned(), "anonymous"),
+            ("https://img.example.com/c.png".to_owned(), "use-credentials"),
+            ("https://img.example.com/d.png".to_owned(), "anonymous"),
+        ],
+        "one URL is fetched once per CORS mode"
+    );
+    let take_mode = |url: &str, cors: &str| {
+        let mut loads = loads.lock().unwrap();
+        let i = loads.iter().position(|l| l.url == url && l.cors == cors).unwrap_or_else(|| panic!("{url} {cors:?} was not asked for"));
+        loads.remove(i)
+    };
+    take_mode("https://img.example.com/a.png", "").finish_opaque(png());
+    assert!(!dom.image_origin_clean(plain).unwrap());
+    assert_eq!(dom.image_state(anon).unwrap()[2], 0.0, "the no-cors answer does not stand in for the CORS fetch");
+    take_mode("https://img.example.com/a.png", "anonymous").finish(Some(png()));
+    take_mode("https://img.example.com/c.png", "use-credentials").finish(Some(png()));
+    drop(take_mode("https://img.example.com/d.png", "anonymous"));
+    dom.take_loaded();
+    assert!(dom.image_origin_clean(anon).unwrap() && dom.image_origin_clean(creds).unwrap(), "CORS-approved images are origin-clean");
+    assert_eq!(dom.image_state(bad).unwrap(), [0.0, 0.0, 2.0], "a failed CORS check is a failed image, not a tainted one");
+    assert!(!dom.image_origin_clean(plain).unwrap(), "the no-cors <img> still holds its opaque copy");
+
+    dom.set_attribute(plain, "crossorigin", "").unwrap();
+    assert!(dom.image_origin_clean(plain).unwrap(), "with crossorigin it takes the cached CORS copy");
+    assert!(loads.lock().unwrap().iter().all(|l| l.served), "from the cache, nothing fetched again");
+    dom.remove_attribute(anon, "crossorigin").unwrap();
+    assert!(!dom.image_origin_clean(anon).unwrap(), "without crossorigin again it takes the cached no-cors copy");
+}
+
+#[test]
+fn the_app_s_own_files_and_backend_images_are_its_own_origin() {
+    let dir = std::env::temp_dir().join(format!("acde-own-images-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("own.png"), png()).unwrap();
+    let loads = Loads::default();
+    let sink = loads.clone();
+    let options = Options {
+        resources: Some(vec![acde::render::Resource { prefix: "/".into(), dirs: vec![dir.to_string_lossy().into_owned()] }]),
+        loader: Some(Loader::new(move |load| sink.lock().unwrap().push(load))),
+        ..Options::default()
+    };
+    let doc = Document::new(800, 600, 1.0, &options).unwrap();
+    let dom = doc.dom();
+    dom.parse_document("<body><img id=own src='/own.png'><img id=cors crossorigin src='/own.png'><img id=api src='/api/pic.png'></body>").unwrap();
+    take(&loads, "http://acde.local/api/pic.png").finish(Some(png()));
+    dom.take_loaded();
+    for id in ["own", "cors", "api"] {
+        assert!(dom.image_origin_clean(by_id(&dom, id)).unwrap(), "{id}: the app's file or its backend's answer is its own origin");
+    }
+    _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn remote_stylesheets_apply_when_they_arrive_and_ask_for_their_fonts() {
     let (_doc, dom, loads) = page("<head><link rel=stylesheet href='https://cdn.example.com/css/site.css'></head><body><p id=p>x</p></body>");
     let p = by_id(&dom, "p");

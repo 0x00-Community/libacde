@@ -9,7 +9,8 @@ const FAKE = `__acdeDom.installBackendTransport({
     setTimeout(() => {
       if (p === '/away.png') on({ type: 'head', status: 302, statusText: 'Found', headers: [['location', 'https://img.example.com/a.png']] })
       else {
-        on({ type: 'head', status: 200, statusText: 'OK', headers: [['content-type', 'image/png']] })
+        const cors = p === '/open.png' ? [['access-control-allow-origin', '*']] : p === '/creds.png' ? [['access-control-allow-origin', 'http://acde.local'], ['access-control-allow-credentials', 'true']] : []
+        on({ type: 'head', status: 200, statusText: 'OK', headers: [['content-type', 'image/png'], ...cors] })
         on({ type: 'chunk', data: new TextEncoder().encode('PNG') })
         on({ type: 'end' })
       }
@@ -161,4 +162,28 @@ test("the errors are Chrome's", async () => {
     clone: 'DataCloneError: Non-origin-clean ImageBitmap cannot be cloned.',
     frame: "SecurityError: Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources.",
   })
+})
+
+test('an image fetched with crossorigin is CORS-checked on its final answer: clean when allowed, failed when not', async () => {
+  using web = await page()
+  web.run(FAKE)
+  const cases: [number, string, string][] = [
+    [1, 'https://img.example.com/open.png', 'anonymous'],
+    [2, 'https://img.example.com/creds.png', 'use-credentials'],
+    [3, 'https://img.example.com/closed.png', 'anonymous'],
+    [4, 'https://img.example.com/closed.png', ''],
+    [5, 'http://acde.local/away.png', 'anonymous'],
+    [6, 'https://img.example.com/open.png', 'use-credentials'],
+  ]
+  for (const [id, url, cors] of cases) web.dom.loader!(id, url, 'image', cors)
+  for (let i = 0; i < 50 && web.dom.loads.size < cases.length; i++) await web.wait(2)
+  const outcome = (id: number) => [web.dom.loads.get(id) ? 'bytes' : 'failed', web.dom.opaqueLoads.has(id)]
+  assert.deepEqual(cases.map(([id]) => outcome(id)), [
+    ['bytes', false],
+    ['bytes', false],
+    ['failed', false],
+    ['bytes', true],
+    ['failed', false],
+    ['failed', false],
+  ], 'CORS-approved: clean; no ACAO: failed (Chrome fires error); no-cors: opaque; a redirect off-origin without ACAO: failed; credentials with ACAO *: failed (all as in Chrome)')
 })
