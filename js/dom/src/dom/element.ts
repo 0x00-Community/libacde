@@ -79,8 +79,9 @@ export function setAttribute(element: Element, name: string, value: string | nul
     if (value === null && old === null) return
   }
   const custom = customAttributes.before?.(element, key)
-  if (value === null ? dom.removeAttribute(id, key) : guard(() => dom.setAttribute(id, key, value))) attributesChanged(element)
-  element[ATTRIBUTE_CHANGED](key, value)
+  const changed = value === null ? dom.removeAttribute(id, key) : guard(() => dom.setAttribute(id, key, value))
+  if (changed) attributesChanged(element)
+  element[ATTRIBUTE_CHANGED](key, value, changed === true)
   if (interest) recordAttribute(element, interest, key, old)
   if (custom !== undefined) customAttributes.after!(element, key, custom, value)
 }
@@ -107,7 +108,7 @@ function setAttributeExact(element: Element, local: string, prefix: string | nul
   const custom = customAttributes.before?.(element, local)
   const done = value === null ? dom.removeAttributeNS(id, '', local) : guard(() => dom.setAttributeNS(id, '', prefix ?? '', local, value))
   if (done) attributesChanged(element)
-  element[ATTRIBUTE_CHANGED](local, value)
+  element[ATTRIBUTE_CHANGED](local, value, done === true)
   if (interest) recordAttribute(element, interest, local, old)
   if (custom !== undefined) customAttributes.after!(element, local, custom, value)
 }
@@ -153,7 +154,8 @@ export class Element extends Node {
     return this[PREFIX]
   }
 
-  [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
+  /** `changed`: the attribute's value or presence really changed (setting the value it has is no change) */
+  [ATTRIBUTE_CHANGED](name: string, value: string | null, _changed = true): void {
     if (name.length > 2 && name.charCodeAt(0) === 111 && name.charCodeAt(1) === 110) {
       const type = name.slice(2)
       if (reflectsWindow(this, type)) {

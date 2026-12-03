@@ -75,7 +75,7 @@ test('pointing src at a same-origin URL after a cross-origin load does not clean
   web.run(`globalThis.set = new Image(); set.srcset = '/media/a.png 1x, https://img.example.com/b.png 2x'`)
   decoded(web, 'set', false)
   web.run(`ctx.drawImage(set, 0, 0)`)
-  assert.deepEqual(web.json(READS), TAINTED, 'a srcset whose chosen candidate was cross-origin')
+  assert.deepEqual(web.json(READS), TAINTED, 'the flag of what was decoded decides, not the srcset text (blitz does not pick srcset candidates yet: this stands for a cross-origin pick)')
   canvas(web)
   web.run(`globalThis.none = new Image(); none.src = '/media/own.png'; ctx.drawImage(none, 0, 0)`)
   assert.deepEqual(web.json(READS), TAINTED, 'pixels with no recorded state count as not clean')
@@ -186,4 +186,35 @@ test('an image fetched with crossorigin is CORS-checked on its final answer: cle
     ['failed', false],
     ['failed', false],
   ], 'CORS-approved: clean; no ACAO: failed (Chrome fires error); no-cors: opaque; a redirect off-origin without ACAO: failed; credentials with ACAO *: failed (all as in Chrome)')
+})
+
+test('changing crossorigin on an image with a src fetches it again and fires that attempt\'s load or error; the same value does not', async () => {
+  using web = await page('<!doctype html><html><body><img id=i src="https://img.example.com/held.png"></body></html>')
+  web.run(`globalThis.i = document.getElementById('i'); globalThis.log = []
+    for (const type of ['load', 'error']) i.addEventListener(type, () => log.push(type + ' ' + i.naturalWidth))`)
+  const id = web.internals.idOf(web.run('i'))
+  web.dom._imageDone(id, [16, 8, 1])
+  web.frame()
+  assert.deepEqual(web.json('log'), ['load 16'])
+  web.run(`i.crossOrigin = 'anonymous'`)
+  web.dom._imageDone(id, [0, 0, 2])
+  web.frame()
+  assert.deepEqual(web.json('log'), ['load 16', 'error 0'], 'the CORS attempt failed: error, and no image left')
+  web.run(`i.crossOrigin = 'anonymous'; i.setAttribute('crossorigin', 'anonymous')`)
+  const requests = web.host.frameRequests
+  web.frame()
+  assert.equal(web.host.frameRequests, requests, 'setting the value it has fetches nothing, so nothing waits for a load')
+  web.run(`i.removeAttribute('crossorigin')`)
+  web.dom._imageDone(id, [16, 8, 1])
+  web.frame()
+  assert.deepEqual(web.json('log'), ['load 16', 'error 0', 'load 16'], 'removing it fetches no-cors again')
+})
+
+test('a blob: image (createImageBitmap of a Blob decodes through one) is the page\'s own, clean in either CORS mode', async () => {
+  using web = await page()
+  const url = web.run<string>(`URL.createObjectURL(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }))`)
+  web.dom.loader!(1, url, 'image', '')
+  web.dom.loader!(2, url, 'image', 'anonymous')
+  for (let i = 0; i < 50 && web.dom.loads.size < 2; i++) await web.wait(2)
+  assert.deepEqual([1, 2].map((id) => [[...(web.dom.loads.get(id) ?? [])], web.dom.opaqueLoads.has(id)]), [[[1, 2, 3], false], [[1, 2, 3], false]])
 })

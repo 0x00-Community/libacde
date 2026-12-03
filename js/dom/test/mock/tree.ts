@@ -377,13 +377,18 @@ export abstract class MockTree {
     const node = this._node(id)
     const same = node.getAttribute(name) === value
     this._call(() => node.setAttribute(name, value))
-    if (node.localName === 'img' && (name === 'src' || name === 'srcset')) this._loadImage(id, value)
-    return !same || name === 'value' || name === 'style' || (node.localName === 'canvas' && (name === 'width' || name === 'height'))
+    // as the native side: an <img>'s src / srcset loads again even when set to the value it has, a crossorigin change
+    // loads its src again
+    const img = node.localName === 'img'
+    if (img && (name === 'src' || name === 'srcset')) this._loadImage(id, value)
+    if (img && name === 'crossorigin' && !same && node.getAttribute('src')) this._loadImage(id, node.getAttribute('src')!)
+    return !same || name === 'value' || name === 'style' || (node.localName === 'canvas' && (name === 'width' || name === 'height')) || (img && (name === 'src' || name === 'srcset'))
   }
   removeAttribute(id: number, name: string): boolean {
     const node = this._node(id)
     const had = node.hasAttribute(name)
     node.removeAttribute(name)
+    if (had && node.localName === 'img' && name === 'crossorigin' && node.getAttribute('src')) this._loadImage(id, node.getAttribute('src')!)
     return had
   }
   hasAttribute(id: number, name: string): boolean {

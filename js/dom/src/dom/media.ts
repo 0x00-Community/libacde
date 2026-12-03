@@ -88,9 +88,12 @@ export class HTMLImageElement extends HTMLElement {
     })
   }
 
-  override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
-    super[ATTRIBUTE_CHANGED](name, value)
-    if ((name === 'src' || name === 'srcset') && value) {
+  override [ATTRIBUTE_CHANGED](name: string, value: string | null, changed = true): void {
+    super[ATTRIBUTE_CHANGED](name, value, changed)
+    // setting src fetches the image again (even to the value it has), and so does changing crossorigin (set to another
+    // value, or removed) while there is a src: the native side does exactly the same (blitz `set_attribute_inner`)
+    const fetches = name === 'crossorigin' ? changed && !!dom.getAttribute(this[ID], 'src') : (name === 'src' || name === 'srcset') && !!value
+    if (fetches) {
       loading.set(this[ID], this)
       frames.request()
     }
