@@ -363,7 +363,10 @@
     - 量过 (Mac M3 Pro, 本机 unix socket 后端, `tests/media_stream.rs` 的 `big`, debug 构建, 1280x720 30 Mbps H.264 + AAC, 只量原生的
       `Remote` + `Player`, 不含页面): 907 MB 的文件整份取 (以前的做法) 首帧 3344 ms、峰值 RSS 1.88 GB; 边下边读首帧 253 ms、峰值 194 MB.
       4.5 GB 的 (20 分钟, moov 在前或在后都一样) 边下边读首帧 252 / 272 ms、峰值 199-203 MB, seek 到 19:00 出帧 69 ms, 到出帧为止传了 15-20 MB
-      (之后半秒内领先的部分补到 60 MB 左右); 整份取要两倍文件大小的内存, 没量.
+      (之后半秒内领先的部分补到 60 MB 左右); 整份取要两倍文件大小的内存, 没量. 整个运行时 (`scripts/media-stream`, debug 的 `acdev-win serve`, 机器上还有别的
+      任务): 907 MB 的以前到 `loadeddata` 5433 ms、峰值 RSS 3203 MB, 现在 314-414 ms、出第一帧时 RSS 262-268 MB, seek 到 3:00 交出新位置的帧 67-73 ms;
+      4.5 GB 的 307-311 ms、270-278 MB, seek 到 19:00 65-111 ms (到那时后端发了 10-11 MB). 播放时 RSS 每秒涨约 107 MB (720p30 每帧 3.6 MB) 不回落,
+      应用包里的文件在 main 上也一样 (20 秒涨到 1.4 GB), 和来源无关, 是出帧那边的问题.
   - 解析出来的 (`loadPage`、`innerHTML` / `outerHTML` / `insertAdjacentHTML`) 和克隆出来的 (`cloneNode` / `importNode`) `<video>` /
     `<audio>` 有 `src` 或 `<source>` 就自己开始加载 (标准: 设了 `src` 就跑加载算法), `preload="none"` 且没有 `autoplay` 时发 `loadstart` 和
     `suspend` 后停在 `NETWORK_IDLE`, 等 `play()` 再取. 还没有: 海报图 (`poster`)、`seeked` 等到新位置的帧画出来再发、文字轨、MSE.
