@@ -51,20 +51,20 @@ $homeDir = Join-Path $Run 'home'
 $sample = Join-Path $Run 'sample'
 $saved = Join-Path $Run 'saved'
 $savedFile = Join-Path $saved 'saved-from-chooser.txt'
-$runtime = Join-Path $repo 'target\release\acdev.exe'
+$runtime = Join-Path $repo 'target\release\acdev-win.exe'
 
 $envBefore = @{}
 $envSet = @{
-    ACDE_DEV = "\\.\pipe\$pipeName"; ACDE_PATH = $pkg
     ACDE_APP = $(if ($env:ACDE_APP) { $env:ACDE_APP } else { Join-Path $repo 'web\packages\acde-host\dist' })
     HOME = $homeDir; USERPROFILE = $homeDir; XDG_CONFIG_HOME = $homeDir; XDG_DATA_HOME = $homeDir; XDG_STATE_HOME = (Join-Path $Run 'state')
 }
-$envRemove = @('ACDE_HEADLESS', 'ACDE_STORAGE', 'ACDE_BACKEND')
+$envRemove = @('ACDE_HEADLESS', 'ACDE_STORAGE', 'ACDE_BACKEND', 'ACDE_DEV')
 foreach ($key in @($envSet.Keys + $envRemove)) { $envBefore[$key] = [Environment]::GetEnvironmentVariable($key) }
 foreach ($kv in $envSet.GetEnumerator()) { [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value) }
 foreach ($key in $envRemove) { [Environment]::SetEnvironmentVariable($key, $null) }
-Write-Log "starting $runtime app manual-file-chooser (headful, dev pipe $pipeName)"
-$proc = Start-Process -FilePath $runtime -ArgumentList 'app', 'manual-file-chooser' -PassThru -RedirectStandardError (Join-Path $Run 'runtime.stderr.log')
+Write-Log "starting $runtime serve --app manual-file-chooser (headful, dev pipe $pipeName)"
+$runtimeArgs = @('serve', '--app', 'manual-file-chooser', '--dev', "\\.\pipe\$pipeName", '--package-dir', "`"$pkg`"")
+$proc = Start-Process -FilePath $runtime -ArgumentList $runtimeArgs -PassThru -RedirectStandardError (Join-Path $Run 'runtime.stderr.log')
 foreach ($kv in $envBefore.GetEnumerator()) { [Environment]::SetEnvironmentVariable($kv.Key, $kv.Value) }
 
 $pipe = $null

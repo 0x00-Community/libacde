@@ -9,8 +9,7 @@ assert.ok(artifacts, 'Run this check through scripts/backends/check.sh')
 const run = resolve(artifacts)
 const pkg = join(run, 'fixture')
 const fixture = import.meta.dir
-const runtime = process.env['ACDEV_RUNTIME'] ?? resolve('target', 'release', 'acdev.exe')
-const host = process.env['ACDE_APP'] ?? resolve('web', 'packages', 'acde-host', 'dist')
+const runtime = process.env['ACDEV_RUNTIME'] ?? resolve('target', 'release', 'acdev-win.exe')
 const base = join(process.env['XDG_RUNTIME_DIR'] || process.env['TMP'] || process.env['TEMP'] || '', 'acde', 'b')
 const report: Record<string, unknown> = { runtime, base }
 
@@ -136,10 +135,12 @@ async function session(name: string, prefer: string, body: (s: Session) => Promi
   const env: Record<string, string | undefined> = { ...process.env }
   delete env['ACDE_BACKEND']
   delete env['ACDE_DEV']
-  const host = Bun.spawn([runtime, 'app', app], {
+  const host = Bun.spawn([
+    runtime, 'serve', '--app', app, '--package-dir', pkg, '--headless', '--size', '800x600', '--scale', '1', '--memory-storage',
+    '--backend-runtime', prefer, '--debug-dir', debug,
+  ], {
     env: {
-      ...env, ACDE_RUNTIME: prefer, ACDE_APP: host, ACDE_PATH: pkg, ACDE_HEADLESS: '1', ACDE_SIZE: '800x600', ACDE_SCALE: '1', ACDE_STORAGE: '',
-      ACDE_DEBUG_DIR: debug, HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, XDG_STATE_HOME: home, XDG_CACHE_HOME: home,
+      ...env, HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, XDG_STATE_HOME: home, XDG_CACHE_HOME: home,
       ...Object.fromEntries(['DESKTOP', 'DOCUMENTS', 'DOWNLOAD', 'MUSIC', 'PICTURES', 'VIDEOS'].map((n) => [`XDG_${n}_DIR`, join(home, 'places', n)])),
     },
     stdout: Bun.file(join(dir, 'runtime.stdout.log')),

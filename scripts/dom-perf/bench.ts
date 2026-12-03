@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 const artifacts = process.argv[2]
 assert.ok(artifacts, 'Run this through scripts/dom-perf/bench.sh')
 const run = resolve(artifacts)
-const binary = process.platform === 'win32' ? 'acdev.exe' : 'acdev'
+const binary = process.platform === 'win32' ? 'acdev-win.exe' : 'acdev-win'
 const defaultRuntime = resolve('target', 'release', binary)
 const defaultApp = resolve('web', 'packages', 'acde-host', 'dist')
 const sides = [
@@ -70,13 +70,10 @@ async function session(side: (typeof sides)[number], index: number): Promise<Res
   await Promise.all([debug, home, state].map((path) => mkdir(path, { recursive: true })))
   const env = { ...process.env }
   for (const name of ['ACDE_STORAGE', 'ACDE_BACKEND', 'ACDE_DEV', 'ACDEV_RUNTIME']) delete env[name]
-  const child = Bun.spawn([side.runtime, 'app', 'dom-perf', '--seconds', '180'], {
+  const child = Bun.spawn([side.runtime, 'serve', '--app', 'dom-perf', '--seconds', '180', '--package-dir', pkgRoot, '--debug-dir', debug, '--headless'], {
     env: {
       ...env,
       ACDE_APP: side.app,
-      ACDE_PATH: pkgRoot,
-      ACDE_DEBUG_DIR: debug,
-      ACDE_HEADLESS: '1',
       HOME: home,
       USERPROFILE: home,
       XDG_CONFIG_HOME: home,

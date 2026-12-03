@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $runtime = Get-Process -Id $ProcessId
-if ($runtime.ProcessName -ne 'acdev') { throw 'Expected an acdev process' }
+if ($runtime.ProcessName -ne 'acdev-win') { throw 'Expected an acdev-win process' }
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;

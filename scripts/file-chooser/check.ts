@@ -33,11 +33,11 @@ const env = { ...process.env }
 delete env['ACDE_STORAGE']
 delete env['ACDE_BACKEND']
 delete env['ACDE_DEV']
-const binary = process.platform === 'win32' ? 'acdev.exe' : 'acdev'
+const binary = process.platform === 'win32' ? 'acdev-win.exe' : 'acdev-win'
 const runtime = env['ACDEV_RUNTIME'] ?? resolve('target', 'release', binary)
 const host = env['ACDE_APP'] ?? resolve('web/packages/acde-host/dist')
-const child = Bun.spawn([runtime, 'app', 'picker-probe', '--seconds', '60'], {
-  env: { ...env, ACDE_APP: host, ACDE_PATH: pkg, ACDE_DEBUG_DIR: debug, ACDE_HEADLESS: '1',
+const child = Bun.spawn([runtime, 'serve', '--app', 'picker-probe', '--seconds', '60', '--package-dir', pkg, '--debug-dir', debug, '--headless'], {
+  env: { ...env, ACDE_APP: host,
     HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, XDG_STATE_HOME: state,
     ...Object.fromEntries(['DESKTOP', 'DOCUMENTS', 'DOWNLOAD', 'MUSIC', 'PICTURES', 'VIDEOS'].map((n) => [`XDG_${n}_DIR`, join(home, 'places', n)])), },
   stdout: Bun.file(join(run, 'runtime.stdout.log')),

@@ -7,7 +7,7 @@ assert.ok(artifacts, 'Run this through scripts/release-perf/bench.sh')
 const run = resolve(artifacts)
 const hosts = (process.env['BENCH_HOSTS'] ?? 'dist,dist-release').split(',').map((name) => name.trim())
 const rounds = Number(process.env['BENCH_ROUNDS'] ?? 5)
-const binary = process.platform === 'win32' ? 'acdev.exe' : 'acdev'
+const binary = process.platform === 'win32' ? 'acdev-win.exe' : 'acdev-win'
 const runtime = process.env['ACDEV_RUNTIME'] ?? resolve('target', 'release', binary)
 const pkgRoot = join(run, 'package')
 await mkdir(pkgRoot, { recursive: true })
@@ -61,8 +61,8 @@ async function once(host: string, index: number) {
   delete env['ACDE_STORAGE']
   delete env['ACDE_BACKEND']
   delete env['ACDE_DEV']
-  const child = Bun.spawn([runtime, 'app', 'perf-probe', '--seconds', '60'], {
-    env: { ...env, ACDE_APP: resolve('web', 'packages', 'acde-host', host), ACDE_PATH: pkgRoot, ACDE_DEBUG_DIR: debug, ACDE_HEADLESS: '1',
+  const child = Bun.spawn([runtime, 'serve', '--app', 'perf-probe', '--seconds', '60', '--package-dir', pkgRoot, '--debug-dir', debug, '--headless'], {
+    env: { ...env, ACDE_APP: resolve('web', 'packages', 'acde-host', host),
       HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, XDG_STATE_HOME: state,
       ...Object.fromEntries(['DESKTOP', 'DOCUMENTS', 'DOWNLOAD', 'MUSIC', 'PICTURES', 'VIDEOS'].map((n) => [`XDG_${n}_DIR`, join(home, 'places', n)])), },
     stdout: Bun.file(join(dir, 'runtime.stdout.log')),

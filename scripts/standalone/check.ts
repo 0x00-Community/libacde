@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 const artifacts = process.argv[2]
 assert.ok(artifacts, 'Run this check through scripts/standalone/check.sh')
 const runtime = process.env['ACDEV_RUNTIME']
-assert.ok(runtime, 'ACDEV_RUNTIME is the acdev runtime binary to check (acdev-next builds it with this library)')
+assert.ok(runtime, 'ACDEV_RUNTIME is the acdev-win runtime binary to check (acdev builds it with this library)')
 const run = resolve(artifacts)
 const pkg = join(run, 'fixture')
 const leveled = join(run, 'fixture-level2')
@@ -158,15 +158,14 @@ function devAddress(id: string): string {
 function start(id: string, dev: string | null = null) {
   const env = { ...process.env }
   for (const name of ['ACDE_BACKEND', 'ACDE_DEV', 'ACDE_MANAGER_FD', 'ACDE_PLACES']) delete env[name]
-  return Bun.spawn([runtime!, 'app', id], {
+  return Bun.spawn([
+    runtime!, 'serve', '--app', id,
+    ...[pkg, leveled, unversioned].flatMap((dir) => ['--package-dir', dir]),
+    '--headless', '--size', '800x600', '--scale', '1', '--memory-storage',
+    ...(dev ? ['--dev', dev] : []),
+  ], {
     env: {
       ...env,
-      ...(dev && { ACDE_DEV: dev }),
-      ACDE_PATH: [pkg, leveled, unversioned].join(windows ? ';' : ':'),
-      ACDE_HEADLESS: '1',
-      ACDE_SIZE: '800x600',
-      ACDE_SCALE: '1',
-      ACDE_STORAGE: '',
       HOME: home,
       USERPROFILE: home,
       XDG_CONFIG_HOME: home,
@@ -281,7 +280,7 @@ async function refused(app: string, message: RegExp): Promise<void> {
 
 try {
   await smoke()
-  await refused('missing-app', /acdev: no app missing-app in ACDE_PATH/)
+  await refused('missing-app', /acdev: no app missing-app in the package folders/)
   await refused('old-app', /acdev: old-app: no acde\.apiLevel: .*rebuild it with the current acde \(level 1\)/)
   await refused('level2-app', /acdev: level2-app: needs level 2, runtime is level 1/)
   if (windows) await refused('terminal-app', /Terminal App needs "terminal" \(unsupported on this platform\)/)

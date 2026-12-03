@@ -74,8 +74,8 @@ document.getElementById('save').onclick = async () => {
 </script>
 </body>
 `)
-const binary = resolve('target', 'release', process.platform === 'win32' ? 'acdev.exe' : 'acdev')
-const env = { ...process.env, ACDE_PATH: pkg, ACDE_APP: resolve('web/packages/acde-host/dist'), HOME: home, USERPROFILE: home,
+const binary = resolve('target', 'release', process.platform === 'win32' ? 'acdev-win.exe' : 'acdev-win')
+const env: Record<string, string | undefined> = { ...process.env, ACDE_APP: resolve('web/packages/acde-host/dist'), HOME: home, USERPROFILE: home,
   XDG_CONFIG_HOME: home, XDG_DATA_HOME: home, XDG_STATE_HOME: state,
   ...Object.fromEntries(['DESKTOP', 'DOCUMENTS', 'DOWNLOAD', 'MUSIC', 'PICTURES', 'VIDEOS'].map((n) => [`XDG_${n}_DIR`, join(home, 'places', n)])), }
 delete env['ACDE_HEADLESS']
@@ -88,5 +88,5 @@ if (flags.has('--prepare-only')) {
   process.exit(0)
 }
 console.log('Close the window when done. Each button ends with a result line in the window.')
-const child = Bun.spawn([binary, 'app', 'manual-file-chooser'], { env, stdout: 'inherit', stderr: 'inherit' })
+const child = Bun.spawn([binary, 'serve', '--app', 'manual-file-chooser', '--package-dir', pkg], { env, stdout: 'inherit', stderr: 'inherit' })
 process.exitCode = await child.exited
