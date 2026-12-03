@@ -56,7 +56,7 @@ impl FileLoader {
         Err(format!("libacde: cannot find package {name} from {}", from.display()))
     }
 
-    fn package_entry(root: &Path, name: &str, subpath: &str) -> Result<PathBuf, String> {
+    pub(super) fn package_entry(root: &Path, name: &str, subpath: &str) -> Result<PathBuf, String> {
         let manifest = &root.join("package.json");
         let text = std::fs::read_to_string(manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
         let json: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", manifest.display()))?;
@@ -181,8 +181,9 @@ pub(crate) fn tables() -> Vec<&'static binding::Table> {
     #[cfg(unix)]
     tables.push(UNIX);
     tables.push(crate::host::child::CHILD);
+    tables.push(crate::host::app_backend::LAUNCHER);
     #[cfg(windows)]
-    tables.extend([crate::host::backends::BACKENDS, WINDOWS]);
+    tables.push(WINDOWS);
     tables
 }
 

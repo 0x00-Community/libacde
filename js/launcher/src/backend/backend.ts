@@ -1,27 +1,17 @@
 import { Manifest, type AppManifest } from '@acde/api/manifest'
 import { Level, Log } from '../../../page/src/log'
-import { PageSource } from '../../../page/src/page'
-import { mkdirSync, readDirOr, rmSync, stat } from '../../../page/src/sys/fs'
+import { readDirOr, rmSync, stat } from '../../../page/src/sys/fs'
 import { sys } from '../../../page/src/sys/natives'
 import { ownRuntimeDir, xdgHome } from '../../../page/src/sys/os'
-import { dirname, join, pathList } from '../../../page/src/sys/path'
-import { endGroup, process } from '../../../page/src/sys/process'
+import { join, pathList } from '../../../page/src/sys/path'
+import { process } from '../../../page/src/sys/process'
 import type { Found } from '../app/app'
 
-type Mode = 'channel' | 'sockets'
-type Exit = (code: number | null, signal: number | null) => void
+export type BackendInit = { readonly backendRoute?: string }
 
-export type BackendInit = { readonly channel: true } | { readonly sockets: string } | Record<string, never>
+let nextRoute = 0
 
 export const BackendPlace = {
-  ENV: ['HOME', 'USER', 'PATH', 'LANG', 'LANGUAGE', 'TZ', 'TMPDIR', 'XDG_RUNTIME_DIR'] as readonly string[],
-  PLACES: ['ACDE_PLACES', 'XDG_DESKTOP_DIR', 'XDG_DOCUMENTS_DIR', 'XDG_DOWNLOAD_DIR', 'XDG_MUSIC_DIR', 'XDG_PICTURES_DIR', 'XDG_VIDEOS_DIR'] as readonly string[],
-  SUN_PATH: { darwin: 104, freebsd: 104, linux: 108 } as Readonly<Record<string, number>>,
-
-  windows(): boolean {
-    return sys().spawnBackend !== undefined
-  },
-
   socketDir(id: string, pid = process.pid, root = ownRuntimeDir()): string {
     return join(root, String(pid), id)
   },
@@ -41,30 +31,11 @@ export const BackendPlace = {
     }
   },
 
-  tooLong(socket: string, platform = process.platform): string | null {
-    const max = BackendPlace.SUN_PATH[platform] ?? 104
-    const bytes = new globalThis.TextEncoder().encode(socket).length
-    return bytes < max ? null : `the socket path ${socket} is ${bytes} bytes, the system allows ${max - 1}: use a shorter app id or TMPDIR`
-  },
-
-  session(get?: (key: string) => string | undefined): Record<string, string> {
-    const env: Record<string, string> = {}
-    for (const key of [...BackendPlace.ENV, ...BackendPlace.PLACES]) {
-      const value = get ? get(key) : BackendPlace.env(key)
-      if (value) env[key] = value
-    }
-    return env
-  },
-
   env(key: string): string | undefined {
     const env = process.env
     if (env[key] !== undefined || process.platform !== 'win32') return env[key]
     const name = Object.keys(env).find((candidate) => candidate.toUpperCase() === key.toUpperCase())
     return name === undefined ? undefined : env[name]
-  },
-
-  mode(argv: readonly string[]): Mode {
-    return /(^|[\\/])node(\.exe)?$/i.test(argv[0] ?? '') ? 'channel' : 'sockets'
   },
 
   /** the first `name` (`name.exe` on Windows) in the folders of `path` */
@@ -77,36 +48,7 @@ export const BackendPlace = {
     return null
   },
 
-  argv(path: string | undefined, preload: string, server: string, prefer?: string): string[] | null {
-    const windows = process.platform === 'win32'
-    const find = (name: string) => BackendPlace.which(path, name)
-    const href = windows ? `file:///${encodeURI(preload.replaceAll('\\', '/'))}` : new globalThis.URL(`file://${preload}`).href
-    for (const name of prefer === 'node' ? ['node', 'bun'] : ['bun', 'node']) {
-      const exe = find(name)
-      if (exe) return name === 'bun' ? [exe, '--preload', preload, server] : [exe, '--import', href, server]
-    }
-    return null
-  },
 
-  inspector(env: Readonly<Record<string, string | undefined>> = process.env): number | string | null {
-    const given = env['ACDE_INSPECT_BACKEND']
-    if (!env['ACDE_DEV'] || given === undefined) return null
-    return /^\d{1,5}$/.test(given) && Number(given) <= 65535 ? Number(given) : `ACDE_INSPECT_BACKEND=${given} is not a port (0 to 65535); no debugger`
-  },
-
-  inspected(argv: readonly string[], port: number | null): string[] {
-    const [exe, ...rest] = argv
-    return port === null || exe === undefined ? [...argv] : [exe, `--inspect=127.0.0.1:${port}`, ...rest]
-  },
-
-  init(app: AppManifest): BackendInit {
-    if (!app.backend) return {}
-    if (!BackendPlace.windows()) return { sockets: BackendPlace.socketDir(app.id) }
-    const argv = BackendPlace.argv(BackendPlace.env('PATH'), 'acde-listen.js', 'server.js', app.backend.runtime ?? process.env['ACDE_RUNTIME'])
-    if (argv && BackendPlace.mode(argv) === 'channel') return { channel: true }
-    const base = BackendPlace.env('XDG_RUNTIME_DIR') || BackendPlace.env('TMP') || BackendPlace.env('TEMP') || ''
-    return { sockets: join(base, 'acde', 'b') }
-  },
 }
 
 export type CallError = Error & { status?: number; code?: string }
@@ -120,8 +62,6 @@ export interface BackendHost {
 export type ExitPolicy = (code: number | null, signal: number | null) => 'restart' | 'end'
 
 export const BackendCalls = {
-  ENV: 'ACDE_APP_CALLS',
-
   take(line: string, host: BackendHost | null, answer: (text: string, waiting: boolean) => void, report: (line: string) => void): void {
     let given: { id?: unknown; call?: unknown; args?: unknown; wait?: unknown }
     try {
@@ -167,7 +107,8 @@ export class AppBackend implements BackendHandle {
   static readonly STOP_MS = 3000
 
   #found: Found
-  #pid: number | null = null
+  readonly #route = `app-backend:${++nextRoute}`
+  #running = false
   #ended: Promise<void> = Promise.resolve()
   #end: () => void = () => undefined
   #generation = 0
@@ -196,18 +137,16 @@ export class AppBackend implements BackendHandle {
   }
 
   init(): BackendInit {
-    return BackendPlace.init(this.#app)
+    return this.#app.backend ? { backendRoute: this.#route } : {}
   }
 
   get running(): boolean {
-    return this.#pid !== null
+    return this.#running
   }
 
   start(): void {
-    if (!this.#app.backend || this.#pid !== null) return
+    if (!this.#app.backend || this.#running) return
     this.#crashes = []
-    const sockets = BackendPlace.windows() ? null : BackendPlace.socketDir(this.#app.id)
-    if (!this.#prepare(sockets)) return
     this.#spawn(++this.#generation)
   }
 
@@ -219,119 +158,44 @@ export class AppBackend implements BackendHandle {
 
   async stop(): Promise<void> {
     this.#generation++
-    const pid = this.#pid
-    if (pid === null) return
-    const stopBackend = sys().stopBackend
-    if (stopBackend) stopBackend(pid, AppBackend.STOP_MS)
-    await Promise.all([this.#ended, stopBackend ? null : endGroup(pid, AppBackend.STOP_MS)])
-    if (!BackendPlace.windows()) rmSync(BackendPlace.socketDir(this.#app.id), { recursive: true, force: true })
-    this.#report('stopped')
+    if (!this.#running) return
+    sys().stopAppBackend?.(this.#route)
+    await this.#ended
   }
 
-  async close(): Promise<void> {
-    await this.stop()
-    if (BackendPlace.windows()) return
-    const own = join(ownRuntimeDir(), String(process.pid))
-    if (readDirOr(own).length === 0) rmSync(own, { recursive: true, force: true })
-  }
-
-  #prepare(sockets: string | null): boolean {
-    const tooLong = sockets && BackendPlace.tooLong(join(sockets, `${this.#app.backend!.port}.sock`))
-    if (tooLong) return this.#refuse(tooLong)
-    try {
-      if (sockets) {
-        BackendPlace.sweep()
-        mkdirSync(ownRuntimeDir(), { recursive: true, mode: 0o700 })
-        mkdirSync(sockets, { recursive: true, mode: 0o700 })
-        for (const name of readDirOr(sockets)) if (name.endsWith('.sock')) rmSync(join(sockets, name), { force: true })
-      }
-      mkdirSync(BackendPlace.dataDir(this.#app.id), { recursive: true })
-    } catch (error) {
-      return this.#refuse((error as Error).message)
-    }
-    return true
-  }
-
-  #refuse(why: string): false {
-    this.#report(`not started: ${why}`, Level.Warn)
-    return false
-  }
-
-  #command(): { argv: string[]; preload: string } | string {
-    const entry = this.#app.backend!.entry
-    const server = PageSource.file(entry, this.#found.resources)
-    if (!server) return `no file for ${entry}`
-    const preload = join(dirname(server), 'acde-listen.js')
-    if (!stat(preload)?.isFile) return `no acde-listen.js beside ${server} (built by an older acdev: acdev build it again)`
-    const { spawn, spawnBackend } = sys()
-    if (!spawn && !spawnBackend) return 'this runtime cannot start processes'
-    const argv = BackendPlace.argv(BackendPlace.env('PATH'), preload, server, this.#app.backend!.runtime ?? process.env['ACDE_RUNTIME'])
-    if (!argv) return 'neither bun nor node is on PATH'
-    const inspector = BackendPlace.inspector()
-    if (typeof inspector === 'string') this.#report(inspector, Level.Warn)
-    return { argv: BackendPlace.inspected(argv, typeof inspector === 'number' ? inspector : null), preload }
-  }
-
-  #env(): Record<string, string> {
-    const env = BackendPlace.session()
-    const { id, backend } = this.#app
-    const data = BackendPlace.dataDir(id)
-    for (const [name, value] of Object.entries(backend!.env ?? {})) {
-      // a manifest checked by an older validator may still name one
-      if (Manifest.reservedBackendEnv(name)) this.#report(`backend.env: ${name} is not an app's to set; left out`, Level.Warn)
-      else env[name] = value.replaceAll('${ACDE_APP_DATA}', data)
-    }
-    Object.assign(env, sys().proxyEnv(), { ACDE_APP_ID: id, ACDE_APP_DATA: data, PORT: String(backend!.port), NODE_ENV: 'production' })
-    if (!BackendPlace.windows()) env['ACDE_APP_SOCKETS'] = BackendPlace.socketDir(id)
-    if (this.#calls) env[BackendCalls.ENV] = 'fd'
-    return env
-  }
-
-  get #calls(): boolean {
-    return !BackendPlace.windows() && sys().answer !== undefined
+  close(): Promise<void> {
+    return this.stop()
   }
 
   #spawn(generation: number): void {
-    const command = this.#command()
-    if (typeof command === 'string') return void this.#refuse(command)
-    this.#ended = new Promise((done) => {
-      this.#end = done
-    })
+    const { backend, id } = this.#app
+    const start = sys().startAppBackend
+    if (!backend || !start) return
+    const dirs = this.#found.resources.find(({ prefix }) => prefix === `/app/${id}/backend/`)?.dirs
+    if (!dirs?.length) return this.#report('not started: backend assets are missing', Level.Warn)
+    const data = BackendPlace.dataDir(id)
+    const env = Object.fromEntries(Object.entries(backend.env ?? {})
+      .filter(([name]) => !Manifest.reservedBackendEnv(name))
+      .map(([name, value]) => [name, value.replaceAll('${ACDE_APP_DATA}', data)]))
+    this.#ended = new Promise((done) => { this.#end = done })
     try {
-      this.#pid = this.#launch(command.argv, command.preload, (code, signal) => this.#exited(generation, code, signal))
+      start({ route: this.#route, app: id, root: this.#found.dir, entry: backend.entry, dirs, port: backend.port ?? 3000, data, env },
+        (code, signal) => this.#exited(generation, code, signal),
+        (line) => BackendCalls.take(line, this.#host, (text) => sys().answerAppBackend?.(this.#route, text), (why) => this.#report(why, Level.Warn)))
+      this.#running = true
     } catch (error) {
       this.#end()
-      return void this.#refuse((error as Error).message)
+      this.#report(`not started: ${(error as Error).message}`, Level.Warn)
     }
-    const inspector = command.argv.find((arg) => arg.startsWith('--inspect='))?.slice('--inspect='.length)
-    const debug = inspector === undefined ? '' : `, its debugger on ${inspector.endsWith(':0') ? 'a free port of 127.0.0.1' : inspector}`
-    this.#report(`started (pid ${this.#pid}, port ${this.#app.backend!.port}${debug})`)
-  }
-
-  #launch(argv: string[], preload: string, onExit: Exit): number {
-    const options = { cwd: BackendPlace.dataDir(this.#app.id), env: this.#env(), prefix: `[${this.#name}] ` }
-    const { spawn, spawnBackend } = sys()
-    if (spawnBackend) return spawnBackend(argv, { ...options, app: this.#app.id, mode: BackendPlace.mode(argv), preload }, onExit)
-    if (!this.#calls) return spawn!(argv, options, onExit)
-    let pid = 0
-    const answer = (text: string, waiting: boolean) => void sys().answer?.(pid, text, waiting)
-    const called = (line: string) => BackendCalls.take(line, this.#host, answer, (why) => this.#report(why, Level.Warn))
-    pid = spawn!(argv, { ...options, calls: true }, onExit, undefined, called)
-    return pid
   }
 
   #exited(generation: number, code: number | null, signal: number | null): void {
-    const pid = this.#pid
-    this.#pid = null
+    this.#running = false
     this.#end()
     if (generation !== this.#generation) return
-    const leftovers = pid === null || sys().stopBackend ? Promise.resolve() : endGroup(pid, AppBackend.STOP_MS)
     const why = signal === null ? `exit ${code}` : `signal ${signal}`
     if (this.#policy(code, signal) === 'end') {
       this.#generation++
-      void leftovers.then(() => {
-        if (!BackendPlace.windows()) rmSync(BackendPlace.socketDir(this.#app.id), { recursive: true, force: true })
-      })
       this.#report(`ended (${why})`)
       return this.#over()
     }
@@ -343,9 +207,7 @@ export class AppBackend implements BackendHandle {
     }
     this.#report(`stopped (${why}); starting it again`, Level.Warn)
     setTimeout(() => {
-      void leftovers.then(() => {
-        if (generation === this.#generation && this.#pid === null) this.#spawn(generation)
-      })
+      if (generation === this.#generation && !this.#running) this.#spawn(generation)
     }, AppBackend.RESTART_MS)
   }
 }

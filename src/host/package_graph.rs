@@ -49,6 +49,25 @@ fn resolve(generation: &Path, importer: Option<&str>, name: &str) -> Result<Path
     Ok(generation.join(id))
 }
 
+pub(super) fn scoped_package(base: &Path, from: &Path, name: &str) -> Result<PathBuf, String> {
+    let graphs = base.join(".acde-pm/graphs");
+    let source = from.strip_prefix(&graphs).ok();
+    let (key, importer) = if let Some(source) = source {
+        let mut parts = source.iter();
+        let key = parts.next().and_then(|part| part.to_str()).ok_or("missing package graph generation")?;
+        let id = parts.next().and_then(|part| part.to_str()).ok_or("missing package locator")?;
+        (key.to_owned(), Some(id))
+    } else {
+        let current = super::app_backend::under(base, &base.join(".acde-pm/current"))?;
+        (std::fs::read_to_string(current).map_err(|e| e.to_string())?, None)
+    };
+    if !valid_key(&key) { return Err("invalid backend package graph generation".into()); }
+    let generation = super::app_backend::under(base, &graphs.join(key))?;
+    super::app_backend::under(&generation, &generation.join("graph.json"))?;
+    let package = resolve(&generation, importer, name)?;
+    super::app_backend::under(&generation, &package)
+}
+
 pub(super) fn package(name: &str, from: &Path) -> Result<Option<PathBuf>, String> {
     for graph_dir in from.ancestors().filter(|p| p.ends_with(".acde-pm/graphs")) {
         let mut parts = from.strip_prefix(graph_dir).unwrap().iter();

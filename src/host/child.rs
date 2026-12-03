@@ -32,7 +32,7 @@ thread_local! {
 
 type Fork = (Command, SyncSender<std::io::Result<Child>>);
 
-fn fork(command: Command) -> std::io::Result<Child> {
+pub(crate) fn fork(command: Command) -> std::io::Result<Child> {
     static FORKER: OnceLock<Sender<Fork>> = OnceLock::new();
     let forker = FORKER.get_or_init(|| {
         let (tx, rx) = channel::<Fork>();
@@ -316,12 +316,12 @@ crate::host::binding::natives! { pub(crate) CHILD:
 
 static GROUPS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-fn forget(pid: u32) {
+pub(crate) fn forget(pid: u32) {
     GROUPS.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != pid);
 }
 
 #[cfg(target_os = "linux")]
-fn detach(command: &mut Command) {
+pub(crate) fn detach(command: &mut Command) {
     let parent = process::getpid();
     unsafe {
         command.pre_exec(move || {
@@ -336,7 +336,7 @@ fn detach(command: &mut Command) {
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-fn detach(command: &mut Command) {
+pub(crate) fn detach(command: &mut Command) {
     unsafe {
         command.pre_exec(|| {
             process::setsid()?;
@@ -346,19 +346,19 @@ fn detach(command: &mut Command) {
 }
 
 #[cfg(windows)]
-fn detach(command: &mut Command) {
+pub(crate) fn detach(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
     command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
 }
 
 #[cfg(unix)]
-fn adopt(child: &Child) {
+pub(crate) fn adopt(child: &Child) {
     GROUPS.lock().unwrap_or_else(|e| e.into_inner()).push(child.id());
 }
 
 #[cfg(windows)]
-fn adopt(child: &Child) {
+pub(crate) fn adopt(child: &Child) {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -385,8 +385,7 @@ fn adopt(child: &Child) {
 }
 
 pub fn stop_all() {
-    #[cfg(windows)]
-    crate::host::backends::stop_all();
+    crate::host::app_backend::stop_all();
     #[cfg(unix)]
     for pid in std::mem::take(&mut *GROUPS.lock().unwrap_or_else(|e| e.into_inner())) {
         if let Some(group) = process::Pid::from_raw(pid as i32) {

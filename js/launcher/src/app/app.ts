@@ -3,6 +3,7 @@ import type { DesktopManifest, WallTone } from '@acde/api'
 import type { PageHost, WebInit, WebTier } from '../../../page/src/contract'
 import type { Languages } from '../../../page/src/language'
 import { PageSource } from '../../../page/src/page'
+import { sys } from '../../../page/src/sys/natives'
 import { isAbsolute, join, resolve } from '../../../page/src/sys/path'
 
 export interface Found {
@@ -155,20 +156,39 @@ function common(token: bigint | string, window: number, place: Place, services: 
   }
 }
 
+function pageAssets(found: Found): Found['resources'] {
+  const backend = (prefix: string) => /^\/app\/[\w-]+\/backend\/$/.test(prefix)
+  const canonical = (path: string): string => {
+    try { return sys().realpath(path).replaceAll('\\', '/').replace(/\/$/, '') }
+    catch { return path.replaceAll('\\', '/').replace(/\/$/, '') }
+  }
+  const inside = (directory: string, root: string) => directory === root || directory.startsWith(`${root}/`)
+  const privateDirs = found.resources.filter((asset) => backend(asset.prefix)).flatMap((asset) => asset.dirs.map(canonical))
+  if (!privateDirs.length) return found.resources
+  return found.resources.filter((asset) => !backend(asset.prefix)).map(({ prefix, dirs }) => ({
+    prefix,
+    dirs: dirs.filter((dir) => {
+      const actual = canonical(dir)
+      return !privateDirs.some((privateDir) => inside(actual, privateDir) || inside(privateDir, actual))
+    }),
+  }))
+}
+
 export function webInit(found: Found, token: bigint | string, place: Place, given: Given = {}, window = 1): WebInit {
   const { app } = found
+  const assets = pageAssets(found)
   return {
     kind: 'window',
     name: `${app.id}#${window}`,
     ...common(token, window, place, given.services),
-    resources: PageSource.isHtml(app.entry) ? PageSource.rooted(app.entry, found.resources) : found.resources,
+    resources: PageSource.isHtml(app.entry) ? PageSource.rooted(app.entry, assets) : assets,
     app,
     theme: '',
     request: given.request ?? null,
     url: PageSource.isServer(app.entry)
       ? PageSource.ownPage(given.path)
       : PageSource.isHtml(app.entry)
-        ? (PageSource.ownPage(given.path) ?? PageSource.pageUrl(app.entry, found.resources))
+        ? (PageSource.ownPage(given.path) ?? PageSource.pageUrl(app.entry, assets))
         : null,
     tier: given.tier ?? { level: API_LEVEL, shell: [], refused: {} },
   }

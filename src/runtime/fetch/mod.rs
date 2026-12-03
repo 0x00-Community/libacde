@@ -106,6 +106,9 @@ async fn connect(socket: &str) -> std::result::Result<Io, String> {
 }
 
 async fn open_app(app: &str, port: u16) -> std::result::Result<Io, String> {
+    if crate::host::app_backend::is_route(app) {
+        return Err("application backend fetch handlers do not accept WebSocket upgrades".into());
+    }
     let until = Instant::now() + READY;
     loop {
         let error = match crate::runtime::channel::lookup(app) {
@@ -261,6 +264,33 @@ impl Exchange {
     }
 
     async fn exchange(self, events: &impl Events, proxies: &proxy::Shared) -> std::result::Result<(), Stop> {
+        if let Dial::App { app, port } = &self.to
+            && crate::host::app_backend::is_route(app)
+        {
+            let mut headers = self.headers;
+            headers.push(("host".into(), self.host));
+            if let Some(body) = &self.body {
+                headers.push(("content-length".into(), body.len().to_string()));
+            }
+            use crate::host::app_backend::Event as BackendEvent;
+            let reply = crate::host::app_backend::request(app, *port, self.method, self.path, headers, self.body.map(|body| body.to_vec()))
+                .await.map_err(Stop::Failed)?;
+            let BackendEvent::Head { status, headers } = reply.next().await.map_err(Stop::Failed)? else {
+                return Err(Stop::Failed("the application backend sent no response headers".into()));
+            };
+            let status_text = ntex::http::StatusCode::from_u16(status).ok().and_then(|status| status.canonical_reason()).unwrap_or_default();
+            if !events.emit(Event::Head { status, status_text: status_text.into(), headers }).await {
+                return Err(Stop::Gone);
+            }
+            loop {
+                let event = match reply.next().await.map_err(Stop::Failed)? {
+                    BackendEvent::Chunk(bytes) => Event::Chunk(bytes),
+                    BackendEvent::End => return if events.emit(Event::End).await { Ok(()) } else { Err(Stop::Gone) },
+                    BackendEvent::Head { .. } => return Err(Stop::Failed("the application backend sent a second response header".into())),
+                };
+                if !events.emit(event).await { return Err(Stop::Gone); }
+            }
+        }
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let method = Method::from_bytes(self.method.as_bytes()).map_err(Stop::caused)?;
         let dial = |io: IoBoxed, path: &str, host: &str| {

@@ -113,6 +113,7 @@ export interface WebInit {
   readonly schemes?: readonly (readonly [string, boolean])[]
   readonly sockets?: string
   readonly channel?: boolean
+  readonly backendRoute?: string
   readonly devState?: unknown
   readonly devRoutes?: readonly DevRoute[]
   readonly devInit?: readonly string[]

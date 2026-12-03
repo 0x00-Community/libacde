@@ -1,0 +1,443 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+use cap_std::fs::Dir;
+use serde::Deserialize;
+
+use crate::host::{bind, binding::{Callback, Error, ErrorKind, Hold, Input, Later, Value}, bundle, modules, rt};
+
+const PREFIX: &str = "app-backend:";
+const SCHEME: &str = "acde-app-backend";
+const MAX_BODY: usize = 272 * 1024 * 1024;
+
+pub(crate) fn is_route(route: &str) -> bool {
+    route.strip_prefix(PREFIX).is_some_and(|id| id.parse::<u32>().is_ok())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn error(message: impl ToString) -> Error {
+    Error::new(ErrorKind::Error, message.to_string())
+}
+
+fn relative(path: &Path) -> bool {
+    !path.as_os_str().is_empty() && path.components().all(|part| matches!(part, Component::Normal(_)))
+}
+
+#[derive(Deserialize)]
+struct Options {
+    route: String,
+    app: String,
+    root: PathBuf,
+    entry: String,
+    dirs: Vec<PathBuf>,
+    data: PathBuf,
+    port: u16,
+    env: HashMap<String, String>,
+}
+
+pub(super) fn under(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let actual = path.canonicalize().map_err(|err| format!("{}: {err}", path.display()))?;
+    if !actual.starts_with(root) {
+        return Err(format!("{} is outside the application package", path.display()));
+    }
+    Ok(actual)
+}
+
+struct Loader {
+    prefix: String,
+    dirs: Vec<(PathBuf, Dir)>,
+}
+
+impl Loader {
+    fn module(&self, url: &url::Url) -> Result<PathBuf, String> {
+        if url.scheme() != SCHEME || url.has_authority() || url.query().is_some() || url.fragment().is_some() {
+            return Err(format!("{url}: only modules in the backend assets may be loaded"));
+        }
+        let relative_url = url.path().strip_prefix(&self.prefix).ok_or_else(|| format!("{url}: outside the backend assets"))?;
+        let decoded = percent_encoding::percent_decode_str(relative_url).decode_utf8().map_err(|_| format!("{url}: invalid module path"))?;
+        if decoded.contains('\\') || decoded.contains('\0') || decoded.split('/').any(|part| part.is_empty() || matches!(part, "." | "..")) {
+            return Err(format!("{url}: invalid module path"));
+        }
+        let file = PathBuf::from(&*decoded);
+        if !relative(&file) || !matches!(file.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) {
+            return Err(format!("{url}: a backend module must be packaged as JavaScript"));
+        }
+        Ok(file)
+    }
+}
+
+impl modules::Loader for Loader {
+    fn resolve(&self, specifier: &str, referrer: &str) -> Result<String, String> {
+        if !modules::url_like(specifier) {
+            let base = url::Url::parse(referrer).map_err(|err| err.to_string())?;
+            let from = self.module(&base)?;
+            let parts = specifier.splitn(if specifier.starts_with('@') { 3 } else { 2 }, '/').collect::<Vec<_>>();
+            let (name, subpath) = if specifier.starts_with('@') && parts.len() >= 2 {
+                (format!("{}/{}", parts[0], parts[1]), parts.get(2).copied().unwrap_or(""))
+            } else {
+                (parts[0].to_owned(), parts.get(1).copied().unwrap_or(""))
+            };
+            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"@/-_.".contains(&b))
+                || !subpath.is_empty() && !relative(Path::new(subpath)) {
+                return Err(format!("invalid backend package specifier {specifier}"));
+            }
+            let (dir, _) = self.dirs.iter().find(|(_, dir)| dir.is_file(&from)).ok_or_else(|| format!("unknown backend module {referrer}"))?;
+            let pkg = crate::host::package_graph::scoped_package(dir, &dir.join(from), &name)?;
+            under(&pkg, &pkg.join("package.json"))?;
+            let file = crate::host::sys::FileLoader::package_entry(&pkg, &name, subpath)?;
+            let file = under(&pkg, &file)?;
+            let relative = file.strip_prefix(dir).map_err(|err| err.to_string())?;
+            let resource = relative.iter().map(|part| percent_encoding::utf8_percent_encode(&part.to_string_lossy(), percent_encoding::NON_ALPHANUMERIC).to_string())
+                .collect::<Vec<_>>().join("/");
+            return Ok(format!("{SCHEME}:{}{resource}", self.prefix));
+        }
+        let base = url::Url::parse(referrer).map_err(|err| err.to_string())?;
+        let target = base.join(specifier).map_err(|err| err.to_string())?;
+        self.module(&target)?;
+        Ok(target.into())
+    }
+
+    fn load(&self, specifier: &str) -> Result<String, String> {
+        if specifier == bundle::WORKER_URL {
+            return bundle::source(specifier).map(|source| source.into_owned()).ok_or_else(|| "backend bootstrap unavailable".into());
+        }
+        let url = url::Url::parse(specifier).map_err(|err| err.to_string())?;
+        let file = self.module(&url)?;
+        for (_, dir) in &self.dirs {
+            match dir.read_to_string(&file) {
+                Ok(source) => return Ok(source),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => return Err(format!("{url}: {err}")),
+            }
+        }
+        Err(format!("{url}: module not found"))
+    }
+}
+
+pub(crate) enum Event {
+    Head { status: u16, headers: Vec<(String, String)> },
+    Chunk(Vec<u8>),
+    End,
+}
+
+pub(crate) struct Incoming {
+    events: async_channel::Receiver<Event>,
+    _request: Option<RequestGuard>,
+}
+
+impl Incoming {
+    pub async fn next(&self) -> Result<Event, String> {
+        self.events.recv().await.map_err(|_| "the application backend closed the response".to_owned())
+    }
+
+    fn refused(status: u16) -> Self {
+        let (send, events) = async_channel::bounded(2);
+        _ = send.try_send(Event::Head { status, headers: Vec::new() });
+        _ = send.try_send(Event::End);
+        Self { events, _request: None }
+    }
+}
+
+struct Endpoint {
+    port: u16,
+    tx: Sender<rt::Msg>,
+    stopping: AtomicBool,
+    isolate: Mutex<Option<v8::IsolateHandle>>,
+    handler: Mutex<Option<Callback>>,
+    shutdown: Mutex<Option<Callback>>,
+    on_call: Callback,
+    on_answer: Mutex<Option<Callback>>,
+    next: AtomicU32,
+    pending: Mutex<HashMap<u32, async_channel::Sender<Event>>>,
+}
+
+static RUNNING: LazyLock<Mutex<HashMap<String, Arc<Endpoint>>>> = LazyLock::new(Mutex::default);
+
+thread_local! {
+    static INSIDE: RefCell<Option<(Arc<Endpoint>, Details)>> = const { RefCell::new(None) };
+}
+
+struct Details {
+    dirs: Vec<PathBuf>,
+    data: PathBuf,
+    prefix: String,
+}
+
+impl Endpoint {
+    fn stop(self: &Arc<Self>) {
+        if self.stopping.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        lock(&self.pending).clear();
+        if lock(&self.shutdown).as_ref().is_some_and(|shutdown| shutdown.call(vec![])) {
+            let endpoint = Arc::downgrade(self);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(3));
+                if let Some(endpoint) = endpoint.upgrade() {
+                    endpoint.terminate();
+                }
+            });
+        } else {
+            self.terminate();
+        }
+    }
+
+    fn terminate(&self) {
+        if let Some(isolate) = lock(&self.isolate).as_ref() {
+            isolate.terminate_execution();
+        }
+        _ = self.tx.send(rt::Msg::Task(Box::new(|_| rt::current().exit(0))));
+    }
+}
+
+struct RequestGuard(Arc<Endpoint>, u32);
+
+impl Drop for RequestGuard {
+    fn drop(&mut self) {
+        lock(&self.0.pending).remove(&self.1);
+    }
+}
+
+pub(crate) async fn request(
+    route: &str, port: u16, method: String, path: String, headers: Vec<(String, String)>, bytes: Option<Vec<u8>>,
+) -> Result<Incoming, String> {
+    if bytes.as_ref().is_some_and(|body| body.len() > MAX_BODY) {
+        return Ok(Incoming::refused(413));
+    }
+    let until = Instant::now() + Duration::from_secs(10);
+    let (endpoint, handler) = loop {
+        let current = lock(&RUNNING).get(route).cloned();
+        if let Some(endpoint) = current {
+            if port != endpoint.port {
+                return Err(format!("the application backend does not serve port {port}"));
+            }
+            if endpoint.stopping.load(Ordering::Acquire) {
+                return Err("the application backend is stopping".into());
+            }
+            let callback = lock(&endpoint.handler).clone();
+            if let Some(handler) = callback {
+                break (endpoint, handler);
+            }
+        }
+        if Instant::now() >= until {
+            return Err("the application backend did not become ready".into());
+        }
+        ntex::time::sleep(Duration::from_millis(25)).await;
+    };
+    let id = endpoint.next.fetch_add(1, Ordering::Relaxed);
+    let (send, events) = async_channel::bounded(1);
+    {
+        let mut pending = lock(&endpoint.pending);
+        if endpoint.stopping.load(Ordering::Acquire) {
+            return Err("the application backend is stopping".into());
+        }
+        if pending.len() >= 32 {
+            return Ok(Incoming::refused(503));
+        }
+        pending.insert(id, send);
+    }
+    let guard = RequestGuard(endpoint, id);
+    let headers = headers.into_iter().map(|(key, value)| Value::from(vec![key, value])).collect();
+    if !handler.call(vec![id.into(), method.into(), path.into(), Value::Array(headers), bytes.map(Value::from).unwrap_or(Value::Null)]) {
+        return Err("the application backend left".into());
+    }
+    Ok(Incoming { events, _request: Some(guard) })
+}
+
+fn run(
+    options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoint>,
+    rx: std::sync::mpsc::Receiver<rt::Msg>, on_exit: Callback, hold: Hold,
+) {
+    let mut runtime = rt::Runtime::with_channel(Some(384), &format!("{}#backend", options.app), Arc::new(crate::host::Headless), (endpoint.tx.clone(), rx), false);
+    let handle = runtime.isolate.thread_safe_handle();
+    *lock(&endpoint.isolate) = Some(handle.clone());
+    let terminated = Arc::new(AtomicBool::new(false));
+    let _heap = crate::host::web::HeapGuard::install(&mut runtime, handle, Arc::default(), terminated.clone());
+    let mut code = 0;
+    if !endpoint.stopping.load(Ordering::Acquire) {
+        INSIDE.with(|slot| *slot.borrow_mut() = Some((endpoint.clone(), details)));
+        modules::set_loader(Rc::new(loader));
+        runtime.task(|scope| {
+            let natives = v8::Object::new(scope);
+            let host = crate::host::host::object(scope);
+            let backend = v8::Object::new(scope);
+            crate::host::binding::v8::install(scope, backend, REALM);
+            crate::host::binding::v8::install(scope, backend, worker::WORKER);
+            crate::host::binding::v8::install(scope, backend, files::FILES);
+            let info = serde_json::json!({
+                "id": options.app, "entry": format!("{SCHEME}:{}", options.entry), "port": options.port,
+                "packageRoot": options.root, "dataDir": options.data, "env": options.env,
+                "os": if cfg!(target_os = "macos") { "darwin" } else if cfg!(windows) { "win32" } else { std::env::consts::OS },
+                "arch": match std::env::consts::ARCH { "aarch64" => "arm64", "x86_64" => "x64", other => other },
+                "pid": std::process::id(),
+            });
+            let info = crate::host::binding::v8::to_v8(scope, Value::Json(info));
+            bind::set(scope, backend, "info", info);
+            bind::set(scope, natives, "host", host.into());
+            bind::set(scope, natives, "applicationBackend", backend.into());
+            crate::host::sys::boot_module(scope, bundle::WORKER_URL, natives.into());
+        });
+        runtime.lp.keep_alive(true);
+        code = runtime.run_until(|| terminated.load(Ordering::Acquire));
+        worker::stop_all();
+        INSIDE.with(|slot| slot.borrow_mut().take());
+    }
+    lock(&endpoint.isolate).take();
+    endpoint.stopping.store(true, Ordering::Release);
+    lock(&endpoint.pending).clear();
+    lock(&RUNNING).remove(&options.route);
+    on_exit.call_then(vec![code.into(), Value::Null], move || drop(hold));
+}
+
+fn inside<T>(f: impl FnOnce(&Arc<Endpoint>, &Details) -> Result<T, Error>) -> Result<T, Error> {
+    INSIDE.with(|slot| {
+        let slot = slot.borrow();
+        let (endpoint, details) = slot.as_ref().ok_or_else(|| error("not in an application backend"))?;
+        f(endpoint, details)
+    })
+}
+
+fn parsed_pairs(input: Input) -> Result<Vec<(String, String)>, Error> {
+    let Input::Array(pairs) = input else { return Err(error("expected headers")) };
+    pairs.into_iter().map(|pair| match pair.items() {
+        [Input::String(name), Input::String(value)] => Ok((name.clone(), value.clone())),
+        _ => Err(error("invalid header")),
+    }).collect()
+}
+
+fn send_response(id: u32, event: Event, last: bool) -> Result<Value, Error> {
+    inside(|endpoint, _| {
+        let mut pending = lock(&endpoint.pending);
+        let sender = if last { pending.remove(&id) } else { pending.get(&id).cloned() };
+        Ok(Value::Later(Later::new("acde-backend-response", move || {
+            Ok(sender.is_some_and(|sender| sender.send_blocking(event).is_ok()).into())
+        })))
+    })
+}
+
+crate::host::binding::natives! { REALM:
+    "ready" => fn ready(args) {
+        let handler = args.callback(0).ok_or_else(|| error("missing fetch handler"))?;
+        let shutdown = args.callback(1).ok_or_else(|| error("missing shutdown handler"))?;
+        inside(|endpoint, _| {
+            *lock(&endpoint.handler) = Some(handler);
+            *lock(&endpoint.shutdown) = Some(shutdown);
+            Ok(Value::Undefined)
+        })
+    }
+    "answerWith" => fn answer_with(args) {
+        let answer = args.callback(0).ok_or_else(|| error("missing call handler"))?;
+        inside(|endpoint, _| { *lock(&endpoint.on_answer) = Some(answer); Ok(Value::Undefined) })
+    }
+    "replyHead" => fn reply_head(args) {
+        let id = args.u32(0);
+        let status = u16::try_from(args.u32(1)).map_err(error)?;
+        let headers = parsed_pairs(args.input(2))?;
+        inside(|endpoint, _| {
+            let queued = lock(&endpoint.pending).get(&id).is_some_and(|send| send.try_send(Event::Head { status, headers }).is_ok());
+            Ok(queued.into())
+        })
+    }
+    "replyChunk" => fn reply_chunk(args) {
+        let id = args.u32(0);
+        let bytes = args.bytes(1).ok_or_else(|| error("response chunks must be bytes"))?;
+        send_response(id, Event::Chunk(bytes), false)
+    }
+    "replyEnd" => fn reply_end(args) {
+        send_response(args.u32(0), Event::End, true)
+    }
+    "replyFailed" => fn failed(args) {
+        inside(|endpoint, _| { lock(&endpoint.pending).remove(&args.u32(0)); Ok(Value::Undefined) })
+    }
+    "call" => fn call(args) {
+        let line = args.string(0);
+        inside(|endpoint, _| Ok(endpoint.on_call.call(vec![line.into()]).into()))
+    }
+    "exit" => fn exit(args) {
+        let code = args.u32(0) as i32;
+        rt::current().exit(code);
+        Ok(Value::Undefined)
+    }
+}
+
+crate::host::binding::natives! { pub(crate) LAUNCHER:
+    "startAppBackend" => fn start(args) {
+        let mut options: Options = serde_json::from_value(args.json(0).ok_or_else(|| error("missing backend options"))?).map_err(error)?;
+        let on_exit = args.callback(1).ok_or_else(|| error("missing backend exit callback"))?;
+        let on_call = args.callback(2).ok_or_else(|| error("missing backend call callback"))?;
+        let hold = args.hold();
+        if !is_route(&options.route) || options.app.is_empty() || !options.app.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return Err(error("invalid application backend identity"));
+        }
+        options.root = options.root.canonicalize().map_err(error)?;
+        let prefix = format!("/app/{}/backend/", options.app);
+        let physical = options.dirs.iter().map(|path| under(&options.root, path).map_err(error)).collect::<Result<Vec<_>, _>>()?;
+        let dirs = physical.iter().map(|path| Dir::open_ambient_dir(path, cap_std::ambient_authority()).map(|dir| (path.clone(), dir)).map_err(error)).collect::<Result<Vec<_>, _>>()?;
+        let loader = Loader { prefix: prefix.clone(), dirs };
+        modules::Loader::load(&loader, &format!("{SCHEME}:{}", options.entry)).map_err(error)?;
+        if options.data.file_name().and_then(|name| name.to_str()) != Some(options.app.as_str()) || !options.data.is_absolute() {
+            return Err(error("invalid application data directory"));
+        }
+        std::fs::create_dir_all(&options.data).map_err(error)?;
+        if std::fs::symlink_metadata(&options.data).map_err(error)?.file_type().is_symlink() {
+            return Err(error("the application data directory cannot be a symbolic link"));
+        }
+        let data_parent = options.data.parent().ok_or_else(|| error("missing application data root"))?.canonicalize().map_err(error)?;
+        options.data = options.data.canonicalize().map_err(error)?;
+        if options.data.parent() != Some(data_parent.as_path()) {
+            return Err(error("the application data directory is outside the application data root"));
+        }
+        let details = Details { dirs: physical, data: options.data.clone(), prefix };
+        let (tx, rx) = channel();
+        let endpoint = Arc::new(Endpoint {
+            port: options.port, tx, isolate: Mutex::new(None), stopping: AtomicBool::new(false),
+            handler: Mutex::new(None), shutdown: Mutex::new(None), on_call, on_answer: Mutex::new(None),
+            pending: Mutex::default(), next: AtomicU32::new(1),
+        });
+        let route = options.route.clone();
+        {
+            let mut running = lock(&RUNNING);
+            if running.contains_key(&route) { return Err(error("the application backend is already running")); }
+            running.insert(route.clone(), endpoint.clone());
+        }
+        if let Err(err) = std::thread::Builder::new().name(format!("{}-backend", options.app))
+            .spawn(move || run(options, loader, details, endpoint, rx, on_exit, hold)) {
+            lock(&RUNNING).remove(&route);
+            return Err(error(err));
+        }
+        Ok(Value::Undefined)
+    }
+    "stopAppBackend" => fn stop(args) {
+        if let Some(endpoint) = lock(&RUNNING).get(&args.string(0)).cloned() { endpoint.stop(); }
+        Ok(Value::Undefined)
+    }
+    "answerAppBackend" => fn answer(args) {
+        if let Some(endpoint) = lock(&RUNNING).get(&args.string(0)).cloned()
+            && let Some(answer) = lock(&endpoint.on_answer).as_ref() {
+            answer.call(vec![args.string(1).into()]);
+        }
+        Ok(Value::Undefined)
+    }
+}
+
+pub(crate) fn stop_all() {
+    let running: Vec<_> = lock(&RUNNING).values().cloned().collect();
+    for endpoint in running { endpoint.terminate(); }
+}
+
+#[cfg(windows)]
+mod windows;
+mod worker;
+mod files;
+
+#[cfg(test)]
+mod tests;

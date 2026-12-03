@@ -1,32 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { AppBackend, BackendCalls, BackendPlace, SharedBackend } from '../src/backend/backend.ts'
+import { AppBackend, BackendCalls, SharedBackend } from '../src/backend/backend.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
 import { endGroup, process } from '../../page/src/sys/process.ts'
 
 bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, env: () => ({}), stderr: () => undefined } } as never)
-
-describe('the debugger of an app backend', () => {
-  test('only a dev session that names a port asks for one: 0 is any free port, anything else is refused', () => {
-    assert.equal(BackendPlace.inspector({}), null)
-    assert.equal(BackendPlace.inspector({ ACDE_INSPECT_BACKEND: '9229' }), null)
-    assert.equal(BackendPlace.inspector({ ACDE_DEV: '/tmp/dev.sock' }), null)
-    assert.equal(BackendPlace.inspector({ ACDE_DEV: '/tmp/dev.sock', ACDE_INSPECT_BACKEND: '9229' }), 9229)
-    assert.equal(BackendPlace.inspector({ ACDE_DEV: '/tmp/dev.sock', ACDE_INSPECT_BACKEND: '0' }), 0)
-    for (const bad of ['', '70000', '-1', '127.0.0.1:9229', 'yes']) {
-      assert.match(String(BackendPlace.inspector({ ACDE_DEV: '1', ACDE_INSPECT_BACKEND: bad })), /is not a port \(0 to 65535\); no debugger$/)
-    }
-  })
-
-  test('the inspector flag goes right after bun or node, on the loopback address only', () => {
-    const bun = ['/usr/bin/bun', '--preload', '/a/acde-listen.js', '/a/server.js']
-    assert.deepEqual(BackendPlace.inspected(bun, null), bun)
-    assert.deepEqual(BackendPlace.inspected(bun, 0), ['/usr/bin/bun', '--inspect=127.0.0.1:0', '--preload', '/a/acde-listen.js', '/a/server.js'])
-    const node = ['/usr/bin/node', '--import', 'file:///a/acde-listen.js', '/a/server.js']
-    assert.deepEqual(BackendPlace.inspected(node, 9229), ['/usr/bin/node', '--inspect=127.0.0.1:9229', '--import', 'file:///a/acde-listen.js', '/a/server.js'])
-    assert.equal(BackendPlace.mode(BackendPlace.inspected(node, 9229)), 'channel')
-  })
-})
 
 function group(survivesTerm: boolean): { signals: string[] } {
   const seen = { signals: [] as string[] }
@@ -51,17 +29,6 @@ test('ending a backend group: SIGTERM, then SIGKILL for whatever in it outlives 
   const polite = group(false)
   await endGroup(42, 100)
   assert.deepEqual(polite.signals, ['SIGTERM'])
-})
-
-test("an app backend gets the session's temp folder and places, so its own paths are the ones the runtime gives pages", () => {
-  const session: Record<string, string> = {
-    HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/Users/me/Dopame', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
-    XDG_DOWNLOAD_DIR: '/Users/me/Dopame/Downloads', ACDE_DEV: '1', SECRET_TOKEN: 'no', XDG_CONFIG_HOME: '/Users/me/.config',
-  }
-  assert.deepEqual(BackendPlace.session((key) => session[key]), {
-    HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/Users/me/Dopame', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
-    XDG_DOWNLOAD_DIR: '/Users/me/Dopame/Downloads',
-  })
 })
 
 describe('the lifetime of an app backend', () => {
@@ -133,10 +100,9 @@ describe('the call link of an app backend (ACDE_APP_CALLS=fd)', () => {
 })
 
 describe('an app whose backend lives by itself (lifetime: self)', () => {
-  type Spawned = { argv: readonly string[]; options: { env: Record<string, string>; calls?: boolean }; exit: (code: number | null, signal: number | null) => void; call?: (line: string) => void }
+  type Spawned = { options: { env: Record<string, string>; route: string }; exit: (code: number | null, signal: number | null) => void; call?: (line: string) => void }
   const spawned: Spawned[] = []
-  const said: [number, string, boolean][] = []
-  let pid = 100
+  const said: [string, string][] = []
   const logged: string[] = []
   const natives = (answer = true) => bindNatives({
     host: { log: (_level: number, _target: string, text: string) => void logged.push(text), logEnabled: () => true },
@@ -145,14 +111,14 @@ describe('an app whose backend lives by itself (lifetime: self)', () => {
       stderr: () => undefined, remove: () => undefined, mkdir: () => undefined, chmod: () => undefined, readDir: () => [], exists: () => false,
       stat: (path: string) => (path === '/bin/node' || path.endsWith('.js') ? { isFile: true, isDirectory: false } : null),
       proxyEnv: () => ({}), kill: () => false, homedir: () => '/home/me', tmpdir: () => '/tmp',
-      spawn: (argv: readonly string[], options: Spawned['options'], exit: Spawned['exit'], _out: unknown, call?: Spawned['call']) => {
-        spawned.push({ argv, options, exit, ...(call && { call }) })
-        return ++pid
+      startAppBackend: (options: Spawned['options'], exit: Spawned['exit'], call: Spawned['call']) => {
+        spawned.push({ options, exit, call })
       },
-      ...(answer && { answer: (to: number, text: string, waiting: boolean) => said.push([to, text, waiting]) > 0 }),
+      stopAppBackend: () => undefined,
+      ...(answer && { answerAppBackend: (route: string, text: string) => said.push([route, text]) }),
     },
   } as never) ?? Object.assign(process.env, { PATH: '/bin', XDG_RUNTIME_DIR: '/run/test', XDG_DATA_HOME: '/data' })
-  const found = { dir: '/pkg', resources: [{ prefix: '/app/notes/', dirs: ['/pkg/web'] }], app: { id: 'notes', backend: { entry: '/app/notes/server.js', port: 3000, runtime: 'node', lifetime: 'self' } } } as never
+  const found = { dir: '/pkg', resources: [{ prefix: '/app/notes/backend/', dirs: ['/pkg/backend'] }], app: { id: 'notes', backend: { entry: '/app/notes/backend/server.mjs', port: 3000, lifetime: 'self' } } } as never
   const events: string[] = []
   const host = { call: (name: string) => name, started: () => void events.push('started'), ended: () => void events.push('ended') }
 
@@ -164,12 +130,11 @@ describe('an app whose backend lives by itself (lifetime: self)', () => {
     window.start()
     assert.deepEqual(logged.filter((line) => line.includes('not started')), [])
     assert.equal(spawned.length, 1)
-    assert.equal(spawned[0]!.options.calls, true)
-    assert.equal(spawned[0]!.options.env['ACDE_APP_CALLS'], 'fd')
+    assert.equal(window.init().backendRoute, spawned[0]!.options.route)
     assert.deepEqual(events, ['started'])
     spawned[0]!.call!(JSON.stringify({ id: 7, call: 'ping', wait: true }))
     await new Promise((resolve) => setTimeout(resolve, 0))
-    assert.deepEqual(said.at(-1), [pid, '{"id":7,"ok":true,"value":"ping"}\n', true])
+    assert.deepEqual(said.at(-1), [spawned[0]!.options.route, '{"id":7,"ok":true,"value":"ping"}\n'])
     await window.close()
     assert.equal(SharedBackend.alone('notes'), true)
     assert.deepEqual(events, ['started'])
@@ -225,8 +190,7 @@ describe('an app whose backend lives by itself (lifetime: self)', () => {
     spawned.length = 0
     const window = AppBackend.of(found, host)
     window.start()
-    assert.equal(spawned[0]!.options.calls, undefined)
-    assert.equal(spawned[0]!.options.env['ACDE_APP_CALLS'], undefined)
+    assert.equal(window.running, true)
     const stopping = window.close()
     spawned[0]!.exit(0, null)
     await stopping

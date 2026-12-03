@@ -1,3 +1,4 @@
+/// <reference path="./modules/backend.d.ts" />
 /// <reference path="./modules/modules.d.ts" />
 export type * from './types/manifest'
 export type * from './types/page'

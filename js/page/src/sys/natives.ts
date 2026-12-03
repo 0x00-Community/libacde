@@ -67,12 +67,13 @@ export interface SysNative {
     readonly checkboxLabel: string
     readonly checkboxChecked: boolean
   }): Promise<{ readonly response: number; readonly checkboxChecked: boolean } | null>
-  spawnBackend?(
-    argv: readonly string[],
-    options: { cwd?: string; env: Record<string, string>; prefix: string; app: string; mode: 'channel' | 'sockets'; preload: string },
+  startAppBackend?(
+    options: { route: string; app: string; root: string; entry: string; dirs: readonly string[]; data: string; port: number; env: Record<string, string> },
     onExit: (code: number | null, signal: number | null) => void,
-  ): number
-  stopBackend?(pid: number, ms: number): boolean
+    onCall: (line: string) => void,
+  ): void
+  stopAppBackend?(route: string): void
+  answerAppBackend?(route: string, line: string): void
   write?(pid: number, text: string): boolean
   endInput?(pid: number): void
   adoptLent?(app: string, lent: readonly Lent[], fds: readonly string[]): { readonly folders: string[]; readonly files: string[] }

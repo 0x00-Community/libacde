@@ -20,9 +20,6 @@ use windows_sys::Win32::System::Threading::{
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
-const FOPEN: u8 = 0x01;
-const FPIPE: u8 = 0x08;
-
 pub struct Owned(HANDLE);
 
 unsafe impl Send for Owned {}
@@ -144,16 +141,6 @@ pub fn environment(env: &[(String, String)]) -> Vec<u16> {
     block
 }
 
-fn crt_fds(fds: &[(u8, HANDLE)]) -> Vec<u8> {
-    let mut block = Vec::with_capacity(size_of::<u32>() + fds.len() * (1 + size_of::<HANDLE>()));
-    block.extend_from_slice(&(fds.len() as u32).to_ne_bytes());
-    block.extend(fds.iter().map(|(flags, _)| *flags));
-    for (_, handle) in fds {
-        block.extend_from_slice(&(*handle as usize).to_ne_bytes());
-    }
-    block
-}
-
 struct Attributes {
     list: Vec<usize>,
     handles: Box<[HANDLE]>,
@@ -216,21 +203,13 @@ pub fn start(spec: &Spec) -> io::Result<Started> {
     private(&log)?;
     let job = job()?;
 
-    let mut fds = crt_fds(&[
-        (0, null_mut()),
-        (FOPEN | FPIPE, child_logs.0),
-        (FOPEN | FPIPE, child_logs.0),
-        (FOPEN | FPIPE, child_reads.0),
-        (FOPEN | FPIPE, child_writes.0),
-    ]);
     let mut attributes = Attributes::handles(&[child_reads.0, child_writes.0, child_logs.0])?;
     let mut startup: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdOutput = child_logs.0;
+    startup.StartupInfo.hStdInput = child_reads.0;
+    startup.StartupInfo.hStdOutput = child_writes.0;
     startup.StartupInfo.hStdError = child_logs.0;
-    startup.StartupInfo.cbReserved2 = fds.len() as u16;
-    startup.StartupInfo.lpReserved2 = fds.as_mut_ptr();
     startup.lpAttributeList = attributes.ptr();
 
     let command = std::iter::once(spec.program).chain(spec.args.iter().map(String::as_str)).map(quote).collect::<Vec<_>>().join(" ");

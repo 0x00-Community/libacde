@@ -31,6 +31,9 @@ thread_local! {
 }
 
 fn by_app(init: &serde_json::Value, sockets: bool) -> Option<String> {
+    if let Some(route) = init.get("backendRoute").and_then(serde_json::Value::as_str).filter(|route| crate::host::app_backend::is_route(route)) {
+        return Some(route.to_owned());
+    }
     let channel = init.get("channel").and_then(serde_json::Value::as_bool) == Some(true);
     if !cfg!(windows) || !(channel || sockets) {
         return None;
@@ -86,6 +89,10 @@ pub fn install_config(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, 
     let backend = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, backend, BACKEND);
     bind::set(scope, natives, "backend", backend.into());
+}
+
+pub(crate) fn in_native_app() -> bool {
+    STATE.with(|state| state.borrow().app.as_deref().is_some_and(crate::host::app_backend::is_route))
 }
 
 pub(crate) fn adopt(Config { sockets, app, window }: Config) {

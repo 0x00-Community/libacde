@@ -265,7 +265,7 @@ export class Manifest {
     if (!id || !label || !icon || !entry || !/^[\w-]+$/.test(id) || !entry.startsWith('/')) return incomplete
     const long = Manifest.idTooLong(id)
     if (long) return `app ${id}: ${long}`
-    const backend = Manifest.#backend(field('backend'))
+    const backend = Manifest.#backend(field('backend'), id)
     if (typeof backend === 'string') return `app ${id}: ${backend}`
     if (entry.endsWith('/') && !backend)
       return `app ${id}: an entry ending in / is a page the backend renders: it needs a backend`
@@ -548,20 +548,22 @@ export class Manifest {
       : undefined
   }
 
-  static #backend(raw: unknown): Required<AppBackend> | null | string {
+  static #backend(raw: unknown, id: string): Required<AppBackend> | null | string {
     if (raw === undefined || raw === null) return null
-    if (typeof raw !== 'object' || Array.isArray(raw)) return 'backend must be an object {entry, port?, lifetime?, runtime?, env?}'
-    const { entry, port = 3000, lifetime = 'window', runtime = null, env = {} } = raw as {
+    if (typeof raw !== 'object' || Array.isArray(raw)) return 'backend must be an object {entry, port?, lifetime?, env?}'
+    const unknown = Object.keys(raw).find((key) => !['entry', 'port', 'lifetime', 'env'].includes(key))
+    if (unknown !== undefined) return `backend: unknown field ${JSON.stringify(unknown)}`
+    const { entry, port = 3000, lifetime = 'window', env = {} } = raw as {
       entry?: unknown
       port?: unknown
       lifetime?: unknown
-      runtime?: unknown
       env?: unknown
     }
     if (
       typeof entry !== 'string' ||
-      !entry.startsWith('/') ||
-      entry.startsWith('//') ||
+      !entry.startsWith(`/app/${id}/backend/`) ||
+      entry.split('/').some((part) => part === '.' || part === '..') ||
+      /[%\\]/.test(entry) ||
       /[\s\0?#]/.test(entry) ||
       !/\.m?js$/.test(entry)
     )
@@ -569,10 +571,9 @@ export class Manifest {
     if (typeof port !== 'number' || !Number.isInteger(port) || port < 0 || port > 65535)
       return 'backend.port must be a port number (0 to 65535)'
     if (lifetime !== 'window' && lifetime !== 'app' && lifetime !== 'self') return "backend.lifetime is 'window' (the default), 'app' or 'self'"
-    if (runtime !== null && runtime !== 'bun' && runtime !== 'node') return "backend.runtime is 'bun' or 'node', the one to start the backend with when both are there"
     const variables = Manifest.#backendEnv(env)
     if (typeof variables === 'string') return variables
-    return { entry, port, lifetime, runtime, env: variables }
+    return { entry, port, lifetime, env: variables }
   }
 
   /** Variables the app's backend starts with, on top of the launcher's own (which they cannot replace). A value may

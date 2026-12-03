@@ -95,6 +95,9 @@ impl Loader for WebLoader {
             return Ok(source.into_owned());
         }
         if url.starts_with("file:") {
+            if crate::host::backend::in_native_app() {
+                return Err(format!("libacde: local file URLs are not application modules: {url}"));
+            }
             return crate::host::sys::FileLoader.load(url);
         }
         let file = asset_file(url).ok_or_else(|| format!("libacde: module {url} is not a local file"))?;
