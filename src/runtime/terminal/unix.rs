@@ -55,7 +55,7 @@ fn login_shell() -> String {
 }
 
 pub(super) fn spawn(home: &str, cols: u32, rows: u32) -> Result<Spawned, String> {
-    let file = login_shell();
+    let file = if cfg!(test) { "/bin/sh".into() } else { login_shell() };
     let mut command = std::process::Command::new(&file);
     command.arg("-l").envs([("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]).current_dir(home);
     let (master, child) = crate::runtime::pty::spawn(&mut command, cols, rows).inspect_err(|reason| log::warn!("could not start {file} -l: {reason}"))?;

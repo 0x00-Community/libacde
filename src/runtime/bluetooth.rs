@@ -165,6 +165,8 @@ impl Login {
 #[derive(Clone)]
 struct Bluez {
     connection: Connection,
+    blocked: fn() -> Option<&'static str>,
+    unblock: fn() -> Result<(), String>,
 }
 
 impl Bluez {
@@ -205,7 +207,7 @@ impl Bluez {
     }
 
     fn state(&self, login: &Login) -> Value {
-        let blocked = rfkill();
+        let blocked = (self.blocked)();
         let on_login = login.mode();
         let Ok(objects) = self.objects() else {
             return json!({
@@ -273,9 +275,9 @@ impl Bluez {
     }
 
     fn power(&self, on: bool) -> Result<(), String> {
-        match rfkill() {
+        match (self.blocked)() {
             Some("hard") if on => return Err("Bluetooth is switched off by a hardware switch".to_owned()),
-            Some("soft") if on => unblock()?,
+            Some("soft") if on => (self.unblock)()?,
             _ => {}
         }
         let mut last = String::new();
@@ -511,7 +513,7 @@ impl Bluetooths {
     fn on(connection: Connection, login: PathBuf) -> std::result::Result<Self, String> {
         let this = Self::default();
         this.hub.locked().login = Some(login);
-        this.start(Bluez { connection })?;
+        this.start(Bluez { connection, blocked: || None, unblock: || Ok(()) })?;
         Ok(this)
     }
 
@@ -545,7 +547,7 @@ impl Bluetooths {
             return Ok(bluez);
         }
         let connection = block_on(Connection::system()).map_err(|e| format!("no system bus: {e}"))?;
-        let bluez = Bluez { connection };
+        let bluez = Bluez { connection, blocked: rfkill, unblock };
         self.start(bluez.clone())?;
         Ok(bluez)
     }

@@ -121,6 +121,11 @@ impl DesktopBus {
                     failure("no_session", &message.unwrap_or_else(|| "no acde session on this bus".into()))
                 }
                 zbus::Error::MethodError(_, Some(message), _) => failure("open_failed", &message),
+                zbus::Error::FDO(error) => match *error {
+                    zbus::fdo::Error::ServiceUnknown(message) | zbus::fdo::Error::NameHasNoOwner(message) => failure("no_session", &message),
+                    zbus::fdo::Error::Failed(message) => failure("open_failed", &message),
+                    other => failure("open_failed", &other.to_string()),
+                },
                 other => failure("open_failed", &other.to_string()),
             })
         })
@@ -174,7 +179,10 @@ mod tests {
         files.call::<_, _, ()>("ShowFolders", &(vec!["file:///home/u"], "token")).unwrap();
         DesktopBus::send_on(&caller, &["/home/u/c.md".into()], "editor").unwrap();
         let refused = DesktopBus::send_on(&caller, &["file:///refused".into()], "");
-        assert!(matches!(refused, Err(zbus::Error::MethodError(_, Some(ref m), _)) if m == "not inside any workspace"), "{refused:?}");
+        assert!(
+            matches!(&refused, Err(zbus::Error::FDO(error)) if matches!(&**error, zbus::fdo::Error::Failed(m) if m == "not inside any workspace")),
+            "{refused:?}"
+        );
         let empty = files.call::<_, _, ()>("ShowFolders", &(Vec::<String>::new(), ""));
         assert!(empty.is_err());
         let seen = seen.lock().unwrap();
