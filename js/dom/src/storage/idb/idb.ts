@@ -1,7 +1,7 @@
 import { forStorage } from '../../core/clone'
 import { BUILD_PATH, defineHandlers, Event, EventTarget, fireFromTask as fire, hooks, listenerThrows, type EventInit } from '../../core/event'
 import { DOMException } from '../../core/exception'
-import { host, illegal, KEY, queueTask, tag } from '../../core/host'
+import { globalMembers, globals, host, illegal, KEY, queueTask, tag } from '../../core/host'
 import { cloneFailure } from '../../core/message'
 import type { IdbError, IdbEvent, IdbNative, IdbRecord, IdbSchema } from '../../native'
 import * as keys from './keys'
@@ -1522,11 +1522,11 @@ export function idbTaskEnded(): void {
   for (const txn of list) txn.taskEnded()
 }
 
-export function installIndexedDB(idb: IdbNative | undefined): Record<string, unknown> {
-  const classes = { IDBFactory, IDBDatabase, IDBTransaction, IDBObjectStore, IDBIndex, IDBCursor, IDBCursorWithValue, IDBKeyRange, IDBRequest, IDBOpenDBRequest, IDBVersionChangeEvent, IDBRecord, DOMStringList }
-  if (!idb) return classes
+export function installIndexedDB(global: object, idb: IdbNative | undefined): void {
+  globals(global, { IDBFactory, IDBDatabase, IDBTransaction, IDBObjectStore, IDBIndex, IDBCursor, IDBCursorWithValue, IDBKeyRange, IDBRequest, IDBOpenDBRequest, IDBVersionChangeEvent, IDBRecord, DOMStringList })
+  if (!idb) return
   native = idb
   idb.onEvent(onEvent)
   hooks.checkpoint = deactivateCreated
-  return { ...classes, indexedDB: new IDBFactory(KEY) }
+  globalMembers(global, { indexedDB: new IDBFactory(KEY) })
 }

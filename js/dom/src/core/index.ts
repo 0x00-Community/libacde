@@ -7,7 +7,7 @@ import { Crypto, SubtleCrypto } from './crypto'
 import { atob, btoa, TextDecoder, TextEncoder } from './encoding'
 import { CloseEvent, CustomEvent, ErrorEvent, Event, EventTarget, MessageEvent, ProgressEvent, PromiseRejectionEvent } from './event'
 import { DOMException, QuotaExceededError } from './exception'
-import { bindHost, globals, report } from './host'
+import { bindHost, globalMembers, globals, report } from './host'
 import { BroadcastChannel, MessageChannel, MessagePort, structuredClone } from './message'
 import {
   Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceNavigation, PerformanceNavigationTiming, PerformanceObserver,
@@ -24,12 +24,15 @@ export interface CoreOptions {
 export function installCore(global: typeof globalThis, native: HostNative, options: CoreOptions = {}): void {
   bindHost(global, native)
   installClone()
-  globals(global, {
-    console: createConsole(), performance: new Performance(!!options.window), crypto: new Crypto(),
+  globalMembers(global, {
+    performance: new Performance(!!options.window), crypto: new Crypto(),
     ...timerGlobals(!!options.nodeTimers),
     structuredClone,
     reportError: (error: unknown) => report(error),
     atob, btoa,
+  })
+  globals(global, {
+    console: createConsole(),
     URL, URLSearchParams, TextEncoder, TextDecoder,
     Crypto, SubtleCrypto, Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList,
     ...(options.window ? { PerformancePaintTiming, PerformanceNavigationTiming, PerformanceTiming, PerformanceNavigation } : {}),

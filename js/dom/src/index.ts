@@ -1,7 +1,7 @@
 import { installCore, type CoreOptions } from './core/index'
 import { describe, inspectHooks } from './core/console'
 import { CustomEvent, ErrorEvent, Event, fire, PromiseRejectionEvent, type EventTarget, uncaughtError } from './core/event'
-import { globals, host, KEY, report, setReport } from './core/host'
+import { globalMembers, globals, host, KEY, report, setReport } from './core/host'
 import { observer, type PageErrorKind } from './core/observe'
 import { EventSource } from './core/net/eventsource'
 import { Headers } from './core/net/headers'
@@ -297,10 +297,10 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   startSession(options.session)
   globals(global, interfaces())
   globals(global, legacyFactories())
-  globals(global, { fetch })
-  globals(global, installIndexedDB(options.storage?.idb))
+  globalMembers(global, { fetch })
+  installIndexedDB(global, options.storage?.idb)
   globals(global, { StorageManager })
-  globals(global, installCaches(options.storage?.caches))
+  installCaches(global, options.storage?.caches)
   if (options.gpu) globals(global, installGpu(global, options.gpu, externalPixels))
   if (options.webgl) globals(global, installWebgl(options.webgl, () => frames.request()))
   if (options.audio) globals(global, installAudio(options.audio))

@@ -61,6 +61,10 @@ export function globals(global: object, values: Record<string, unknown>): void {
   }
 }
 
+export function globalMembers(global: object, values: Record<string, unknown>): void {
+  for (const name of Object.keys(values)) Object.defineProperty(global, name, { value: values[name], writable: true, configurable: true, enumerable: true })
+}
+
 export function queueTask(fn: () => void): void {
   host.setTimer(0, () => guarded(fn), true)
 }

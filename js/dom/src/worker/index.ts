@@ -3,7 +3,7 @@ import { installCore } from '../core'
 import { installBackendTransport, type BackendTransport } from '../core/backend'
 import { defineHandlers, type ErrorEvent, EventTarget, fire, MessageEvent, PromiseRejectionEvent, uncaughtError } from '../core/event'
 import { DOMException } from '../core/exception'
-import { globals, host, illegal, KEY, report, setReport, tag } from '../core/host'
+import { globalMembers, globals, host, illegal, KEY, report, setReport, tag } from '../core/host'
 import { unserializable } from '../core/clone'
 import { ImageData } from '../core/imagedata'
 import { cloneFailure, MessagePort, transferList, transferring } from '../core/message'
@@ -217,12 +217,16 @@ export function installWorkerScope(
   }
   globals(global, {
     WorkerGlobalScope, DedicatedWorkerGlobalScope, WorkerLocation, WorkerNavigator,
-    fetch, Headers, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, WebSocket, EventSource,
+    Headers, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, WebSocket, EventSource,
     ReadableStream, ReadableStreamDefaultReader, ReadableStreamDefaultController, WritableStream, WritableStreamDefaultWriter,
     WritableStreamDefaultController, TransformStream, TransformStreamDefaultController, TextDecoderStream, TextEncoderStream,
     CompressionStream, DecompressionStream, ImageData,
-    OffscreenCanvas, OffscreenCanvasRenderingContext2D: OffscreenContext2d, ImageBitmap, createImageBitmap, CanvasGradient, CanvasPattern, Path2D, TextMetrics,
+    OffscreenCanvas, OffscreenCanvasRenderingContext2D: OffscreenContext2d, ImageBitmap, CanvasGradient, CanvasPattern, Path2D, TextMetrics,
     DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, DOMQuad, DOMRect, DOMRectReadOnly,
+  })
+  globalMembers(global, {
+    fetch,
+    createImageBitmap,
     requestAnimationFrame: (callback: unknown) => frames.request(callback),
     cancelAnimationFrame: (id: number) => frames.cancel(id),
     postMessage(message: unknown, options?: unknown): void {

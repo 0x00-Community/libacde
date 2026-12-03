@@ -2,7 +2,7 @@ import type { HostNative } from '../native'
 import { installCore } from '../core'
 import { installBackendTransport, type BackendTransport } from '../core/backend'
 import { setReport } from '../core/host'
-import { globals } from '../core/host'
+import { globalMembers, globals } from '../core/host'
 import { fetch, moduleBytes, moduleSource, net, Request, Response } from '../core/net'
 import { EventSource } from '../core/net/eventsource'
 import { Headers } from '../core/net/headers'
@@ -44,8 +44,9 @@ export const WORLD_OWN = [
 
 export function installWorldScope(global: typeof globalThis, hostNative: HostNative, options: WorldScopeOptions): void {
   installCore(global, hostNative)
+  globalMembers(global, { fetch })
   globals(global, {
-    fetch, Headers, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, WebSocket, EventSource,
+    Headers, Request, Response, XMLHttpRequest, XMLHttpRequestEventTarget, XMLHttpRequestUpload, WebSocket, EventSource,
     ReadableStream, ReadableStreamDefaultReader, ReadableStreamDefaultController, WritableStream, WritableStreamDefaultWriter,
     WritableStreamDefaultController, TransformStream, TransformStreamDefaultController, TextDecoderStream, TextEncoderStream,
     CompressionStream, DecompressionStream,

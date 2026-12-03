@@ -60,6 +60,15 @@ test('Web IDL members have the descriptors Chrome gives them', async () => {
     ['URL', 'createObjectURL', 'ECWf'],
     ['AbortSignal', 'timeout', 'ECWf'],
     ['location', 'valueOf', '---f'],
+    ['globalThis', 'fetch', 'ECWf'],
+    ['globalThis', 'setTimeout', 'ECWf'],
+    ['globalThis', 'atob', 'ECWf'],
+    ['globalThis', 'getComputedStyle', 'ECWf'],
+    ['globalThis', 'alert', 'ECWf'],
+    ['globalThis', 'MutationObserver', '-CWf'],
+    ['globalThis', 'Notification', '-CWf'],
+    ['globalThis', 'console', '-CWv'],
+    ['globalThis', 'IDBFactory', '-CWf'],
   ]
   const actual = expected.map(([where, key]) => [where, key, web.run<string | null>(`__shape(${where}, ${JSON.stringify(key)})`)] as const)
   assert.deepEqual(actual, expected)

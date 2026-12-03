@@ -1,5 +1,5 @@
 import { DOMException } from '../core/exception'
-import { illegal, KEY, tag } from '../core/host'
+import { globalMembers, globals, illegal, KEY, tag } from '../core/host'
 import { fetch, Request, Response } from '../core/net'
 import type { CacheEntryNative, CacheNative, CacheQueryNative } from '../native'
 
@@ -240,6 +240,7 @@ export class CacheStorage {
 }
 tag(CacheStorage)
 
-export function installCaches(native: CacheNative | undefined): Record<string, unknown> {
-  return native ? { Cache, CacheStorage, caches: new CacheStorage(KEY, native) } : { Cache, CacheStorage }
+export function installCaches(global: object, native: CacheNative | undefined): void {
+  globals(global, { Cache, CacheStorage })
+  if (native) globalMembers(global, { caches: new CacheStorage(KEY, native) })
 }

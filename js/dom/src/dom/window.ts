@@ -4,7 +4,7 @@ import { defineHandlers, Event, EventTarget, fire, LISTENERS, windowEvent } from
 import { userActivation } from './activation'
 import { DOMException } from '../core/exception'
 import { dialogAnswer, type DialogAnswer, type DialogType } from '../core/observe'
-import { G, getters, globals, host, illegal, KEY, tag } from '../core/host'
+import { G, getters, globalMembers, globals, host, illegal, KEY, tag } from '../core/host'
 import { capturePermission, MediaDevices, Permissions } from '../media/stream'
 import { idlePermission } from '../device/idle'
 import { posting, transferList } from '../core/message'
@@ -660,7 +660,8 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
   Object.defineProperty(global, 'status', { get: () => status, set: (v: string) => void (status = String(v)), enumerable: true, configurable: true })
   const bar = { visible: true }
   for (const key of ['menubar', 'toolbar', 'statusbar', 'locationbar', 'personalbar', 'scrollbars']) Object.defineProperty(global, key, { value: bar, enumerable: true, configurable: true })
-  globals(global, {
+  globals(global, { Notification, FileSystemHandle, FileSystemFileHandle, FileSystemDirectoryHandle, FileSystemWritableFileStream })
+  globalMembers(global, {
     getComputedStyle: (element: Element, pseudo?: string | null): CSSStyleDeclaration => {
       if (!element || (element as unknown as { nodeType?: number }).nodeType !== NodeType.Element) throw new TypeError("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.")
       const p = pseudo ? String(pseudo) : ''
@@ -670,14 +671,9 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     requestAnimationFrame,
     cancelAnimationFrame,
     getSelection: parts.getSelection,
-    Notification,
     showOpenFilePicker,
     showSaveFilePicker,
     showDirectoryPicker,
-    FileSystemHandle,
-    FileSystemFileHandle,
-    FileSystemDirectoryHandle,
-    FileSystemWritableFileStream,
     scroll: scrollWindow,
     scrollTo: scrollWindow,
     scrollBy: (x?: number | ScrollToOptions, y?: number) => {

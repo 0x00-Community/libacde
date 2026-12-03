@@ -201,9 +201,13 @@
   - 内部辅助不许用字符串键: 写 `#私有`、模块里的 symbol 键 (`[OUTPUT]`、`[ACCEPT]`), 或模块函数 (要碰 `#私有` 的在 `static {}` 块里给模块变量赋值, 如 `setTitlebarArea`).
     字符串键的辅助会跟着变成可枚举, 页面的 `for…in` 里看得见.
   - `globals()` 之后才加到原型上的成员 (`installDevice` 的 `getBattery`) 自己写 `enumerable: true`.
+  - 全局对象上: 接口对象和命名空间 (`console`) 经 `globals()` 装, 不可枚举; `Window` / `WorkerGlobalScope` 自己的操作和属性 (`fetch`、`setTimeout`、
+    `atob`、`alert`、`performance`、`indexedDB`、`caches` …) 经 `globalMembers()` 装, 可枚举, 同 Chrome; `installIndexedDB` / `installCaches` 自己分开装这两类.
   - 测试 `test/webidl.test.ts`: 一组成员的描述符对 Chrome; 装上全部可选的原生接口后, 每个接口链上没有不可枚举的字符串成员、没有 `_` 开头的成员,
     ES 内建对象的属性和新 realm 里一样; 用 zone.js 0.15 的页面里 `MutationObserver` 照常观察, `FileReader` 照常读.
-  - 代价: 页面装一次改约 6500 个成员, V8 (node 26) 里约 2–4 ms; 改法是只给 `enumerable` 的部分描述符, 已可枚举的 (常量) 先用 `propertyIsEnumerable` 跳过.
+  - 代价: 装上全部可选接口时改约 6500 个成员, V8 (node 26) 里 3–4 ms, 是测试夹具里装 acde-dom (求值加 `install`, 约 25 ms) 的 15% 左右.
+    改法是只给 `enumerable` 的部分描述符, 已可枚举的 (常量) 先用 `propertyIsEnumerable` 跳过; 先取整份描述符再 `defineProperties` 慢几倍,
+    攒成一张表一次 `defineProperties` 不比逐个快. 再省要在原生一侧做.
 - **按名字和序号取成员** (WebIDL 的 legacy platform object, acde-dom `dom/legacy.ts` 的 `legacy(shape)` 出 Proxy 的 handler, 照规范的
   [[GetOwnProperty]] / [[DefineOwnProperty]] / [[Delete]] / [[OwnPropertyKeys]]): 序号是可枚举的自有属性, 名字是不可枚举的
   (`Object.keys` 只有序号, `in` 和 `getOwnPropertyNames` 有名字), 没有 setter 的写入失败 (严格模式抛 TypeError), `preventExtensions` 失败.
