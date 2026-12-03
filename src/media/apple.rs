@@ -48,7 +48,7 @@ fn serve(remote: &Remote, kind: &str, loading: &Loading) {
     };
     unsafe {
         if let Some(info) = request.contentInformationRequest() {
-            match remote.len(&cancelled) {
+            match remote.measure(&cancelled) {
                 Ok(length) => {
                     info.setContentType(Some(&NSString::from_str(kind)));
                     info.setContentLength(length as i64);
@@ -60,7 +60,7 @@ fn serve(remote: &Remote, kind: &str, loading: &Loading) {
         if let Some(data) = request.dataRequest() {
             let start = data.requestedOffset().max(0) as u64;
             let wanted = if data.requestsAllDataToEndOfResource() {
-                match remote.len(&cancelled) {
+                match remote.measure(&cancelled) {
                     Ok(length) => length.saturating_sub(start),
                     Err(e) => return failed(e),
                 }

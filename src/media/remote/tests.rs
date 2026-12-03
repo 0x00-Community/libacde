@@ -13,8 +13,12 @@ fn small() -> Limits {
     Limits { ahead: MIB, resume: 3 * MIB / 4, kept: 3 * MIB, near: MIB / 4 }
 }
 
+fn byte(i: u64) -> u8 {
+    (i as u32).wrapping_mul(2_654_435_761).rotate_right(13) as u8
+}
+
 fn bytes(n: usize) -> Arc<Vec<u8>> {
-    Arc::new((0..n).map(|i| (i as u32).wrapping_mul(2_654_435_761).rotate_right(13) as u8).collect())
+    Arc::new((0..n as u64).map(byte).collect())
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -22,6 +26,7 @@ enum Server {
     Ranges,
     NoRanges,
     NoLength,
+    Endless,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -125,7 +130,7 @@ fn answer(remote: &Remote, data: &[u8], server: Server, fault: Option<Fault>, re
         (_, Some(Fault::Status(status))) => (status, vec![], 0),
         (Server::Ranges, _) => (206, vec![("Content-Range".to_owned(), format!("bytes {from}-{}/{total}", len - 1))], from),
         (Server::NoRanges, _) => (200, vec![("Content-Length".to_owned(), total.to_string())], 0),
-        (Server::NoLength, _) => (200, vec![], 0),
+        (Server::NoLength | Server::Endless, _) => (200, vec![], 0),
     };
     headers.push(("Content-Type".to_owned(), "video/mp4".to_owned()));
     if remote.answer(request, status, &headers).is_err() {
@@ -133,15 +138,20 @@ fn answer(remote: &Remote, data: &[u8], server: Server, fault: Option<Fault>, re
     }
     let mut at = start;
     let mut brought = 0;
-    while at < len {
+    while at < len || server == Server::Endless {
         match fault {
             Some(Fault::EndAfter(n)) if brought >= n => break,
             Some(Fault::FailAfter(n)) if brought >= n => return remote.failed(request, "connection reset"),
             _ => {}
         }
-        let n = CHUNK.min((len - at) as usize);
+        let (n, piece) = if server == Server::Endless {
+            (CHUNK, (0..CHUNK as u64).map(|i| byte(at + i)).collect::<Vec<u8>>())
+        } else {
+            let n = CHUNK.min((len - at) as usize);
+            (n, data[at as usize..at as usize + n].to_vec())
+        };
         let (taken, wait) = sync_channel(1);
-        if !remote.chunk(request, &data[at as usize..at as usize + n], Box::new(move || _ = taken.send(()))) {
+        if !remote.chunk(request, &piece, Box::new(move || _ = taken.send(()))) {
             log.dropped.lock().unwrap().insert(request);
             return;
         }
@@ -203,11 +213,36 @@ fn a_server_without_ranges_streams_on_and_starts_again_for_a_backward_read() {
 }
 
 #[test]
-fn an_answer_without_a_length_is_kept_whole_and_its_end_is_the_length() {
-    let data = bytes(3 * MIB as usize + 7);
+fn an_answer_without_a_length_is_measured_to_its_end_when_it_fits() {
+    let data = bytes(2 * MIB as usize + 7);
     let fake = Fake::start(data.clone(), Server::NoLength, vec![], small());
-    assert_eq!(fake.remote.len(&|| false).unwrap(), data.len() as u64);
+    let error = fake.remote.len(&|| false).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "len does not wait for the end: {error}");
+    assert_eq!(fake.remote.measure(&|| false).unwrap(), data.len() as u64);
     assert_eq!(fake.read(0, data.len() + 10).unwrap(), *data);
+    assert_eq!(fake.opened(), vec![(0, 0)]);
+}
+
+#[test]
+fn an_endless_answer_without_a_length_keeps_no_more_than_the_cap() {
+    let limits = small();
+    let idle = Fake::start(bytes(0), Server::Endless, vec![], limits);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(idle.remote.peak() <= limits.ahead + CHUNK as u64, "nobody reads, yet it kept {}", idle.remote.peak());
+    assert!(idle.sent() <= limits.ahead + 2 * CHUNK as u64, "nobody reads, yet it sent {}", idle.sent());
+    let reading = Fake::start(bytes(0), Server::Endless, vec![], limits);
+    let mut at = 0;
+    while at < 3 * limits.kept {
+        let got = reading.read(at, 100_000).unwrap();
+        assert!(got.iter().enumerate().all(|(i, b)| *b == byte(at + i as u64)));
+        at += got.len() as u64;
+    }
+    assert!(reading.remote.peak() <= limits.kept + CHUNK as u64, "reading on, it kept {}", reading.remote.peak());
+    let measured = Fake::start(bytes(0), Server::Endless, vec![], limits);
+    let error = measured.remote.measure(&|| false).unwrap_err().to_string();
+    assert!(error.contains("no length"), "{error}");
+    assert!(measured.remote.peak() <= limits.kept + CHUNK as u64, "measuring, it kept {}", measured.remote.peak());
+    assert!(measured.read(0, 10).is_err(), "a source that cannot be measured has failed");
 }
 
 #[test]

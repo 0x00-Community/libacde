@@ -97,10 +97,12 @@ struct State {
     limits: Limits,
     length: Option<u64>,
     answered: bool,
-    whole: bool,
+    sizeless: bool,
+    measuring: usize,
     ranges: Option<bool>,
     pieces: BTreeMap<u64, Piece>,
     kept: u64,
+    peak: u64,
     tick: u64,
     next: u64,
     connections: HashMap<u64, Connection>,
@@ -242,7 +244,7 @@ impl State {
     }
 
     fn evict(&mut self) {
-        if self.whole || self.kept <= self.limits.kept {
+        if self.kept <= self.limits.kept {
             return;
         }
         let ahead: Vec<(u64, u64)> = self.connections.values().map(|c| (c.read.max(c.from).min(c.at), c.at)).collect();
@@ -373,7 +375,7 @@ impl Remote {
         }
         if !s.answered {
             s.answered = true;
-            s.whole = s.length.is_none();
+            s.sizeless = s.length.is_none();
         }
         s.ranges = ranges;
         if let Some(connection) = s.connections.get_mut(&request) {
@@ -403,9 +405,14 @@ impl Remote {
                 }
                 s.place(at, data);
                 s.evict();
-                let (whole, ahead) = (s.whole, s.limits.ahead);
-                if let Some(connection) = s.connections.get_mut(&request) {
-                    if !whole && connection.ahead() >= ahead {
+                s.peak = s.peak.max(s.kept);
+                let measuring = s.measuring > 0 && s.length.is_none();
+                let (over, limits) = (s.kept > s.limits.kept, s.limits);
+                if measuring && at + data.len() as u64 > limits.kept {
+                    let message = format!("the server gives no length, and the media is more than the {} MiB a stream may keep", limits.kept >> 20);
+                    s.fail(message, &mut acts);
+                } else if let Some(connection) = s.connections.get_mut(&request) {
+                    if over || (!measuring && connection.ahead() >= limits.ahead) {
                         connection.held = Some(ack);
                     } else {
                         acts.push(Act::Ack(ack));
@@ -422,7 +429,7 @@ impl Remote {
     pub fn end(&self, request: u64) {
         let mut s = lock(&self.0.state);
         let Some(connection) = s.connections.remove(&request) else { return };
-        if s.whole && s.length.is_none() {
+        if s.sizeless && s.length.is_none() {
             s.length = Some(connection.at);
         } else if s.length.is_some_and(|length| connection.at < length) && !connection.delivered() {
             s.failures += 1;
@@ -444,7 +451,7 @@ impl Remote {
             if let Some(ack) = connection.held {
                 acts.push(Act::Drop(ack));
             }
-            if !s.answered || s.failures > RETRIES || s.whole {
+            if !s.answered || s.failures > RETRIES {
                 s.fail(message.to_owned(), &mut acts);
             }
             self.0.wake.notify_all();
@@ -496,6 +503,17 @@ impl Remote {
     }
 
     pub fn len(&self, stop: &dyn Fn() -> bool) -> io::Result<u64> {
+        self.wait_len(stop, false)
+    }
+
+    pub fn measure(&self, stop: &dyn Fn() -> bool) -> io::Result<u64> {
+        lock(&self.0.state).measuring += 1;
+        let measured = self.wait_len(stop, true);
+        lock(&self.0.state).measuring -= 1;
+        measured
+    }
+
+    fn wait_len(&self, stop: &dyn Fn() -> bool, to_the_end: bool) -> io::Result<u64> {
         let mut s = lock(&self.0.state);
         loop {
             if s.closed {
@@ -509,13 +527,24 @@ impl Remote {
             {
                 return Ok(length);
             }
+            if s.answered && !to_the_end {
+                return Err(io::Error::new(io::ErrorKind::Unsupported, "the server gives no length"));
+            }
             if stop() {
                 return Err(stopped());
             }
+            let mut acts = Vec::new();
             if s.answered && s.connections.is_empty() {
-                let mut acts = Vec::new();
-                let at = s.pieces.last_key_value().map_or(0, |(start, piece)| start + piece.data.len() as u64);
-                s.want(at, &mut acts);
+                s.want(0, &mut acts);
+            }
+            if s.answered && s.kept <= s.limits.kept {
+                for connection in s.connections.values_mut() {
+                    if let Some(ack) = connection.held.take() {
+                        acts.push(Act::Ack(ack));
+                    }
+                }
+            }
+            if !acts.is_empty() {
                 drop(s);
                 self.run(acts);
                 s = lock(&self.0.state);
@@ -559,6 +588,10 @@ impl Remote {
 
     pub fn kept(&self) -> u64 {
         lock(&self.0.state).kept
+    }
+
+    pub fn peak(&self) -> u64 {
+        lock(&self.0.state).peak
     }
 
     pub fn progress(&self) -> Progress {

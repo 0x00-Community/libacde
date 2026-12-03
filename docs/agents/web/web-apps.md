@@ -338,8 +338,11 @@
       在开新请求时取消. 取消就是丢掉扣着的回执、此后的块都不收, 再经 `Opener::cancel` 告诉页面停掉那次 `exchange`.
     - 第一个回答定长度和能不能按范围读: 206 看 `Content-Range` (起点不能在要的位置之后, 总长不能变, 变了就是错误「the media changed」); 200 看
       `Content-Length`, 有 `Accept-Ranges: bytes` 时先当能按范围读, 后来的范围请求又回 200 就当不能. 不能按范围读的服务器: 往后的读等那一个回答流过去,
-      往前的 (已经扔了的) 从 0 重新要. 带 `Content-Encoding` 的回答拒绝 (压缩过就没有字节范围). 没有长度的 (分块传输、没有 `Content-Length`) 整份留着,
-      回答完时的位置就是长度 (AVFoundation 要先知道长度, 这时等到下完; 和以前整份取一样, 是退路).
+      往前的 (已经扔了的) 从 0 重新要. 带 `Content-Encoding` 的回答拒绝 (压缩过就没有字节范围). 没有长度的 (分块传输、没有 `Content-Length`) 照常边读边扔,
+      回答完时的位置就是长度. `len` 不等: 第一个回答没有长度就回 `Unsupported`, Linux 的 `giostreamsrc` 于是当大小未知, 照流着读 (和 Chrome 放没有
+      长度的回答一样). AVFoundation 要先知道长度, 用 `measure`: 这时那个回答不按领先量停, 一直读到完, 从 0 起超过 `kept` 还没完就是来源的错误
+      (「the server gives no length, and the media is more than the 64 MiB a stream may keep」, Safari 对不能按范围读的视频服务器也是不放). 缓存在哪种情况下
+      都不超过 `kept` (多一块): 扔不动 (剩下的全是还没被读到的) 时也不回执, 下载停住, 等读的人往前走.
     - 出错: 第一个回答前的错误、回答被拒 (状态不是 200 / 206、`Content-Range` 不对、长度变了) 是整个来源的错误; 之后的连接断开或回答提前结束 (短于
       长度) 只结束这个请求, 读的人再要时从断的地方重发; 连着 3 次一个字节都没带来才算错误. 来源的错误让等着的读失败, 播放器报错, 元素是 `MEDIA_ERR_NETWORK`.
       `interrupt` 让正在等的读失败一次 (macOS seek 用), `close` 永久关掉 (取消全部请求, 扔掉缓存), `read_at` 的 `stop` 闭包 (GStreamer 的取消、
