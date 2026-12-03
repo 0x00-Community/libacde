@@ -284,21 +284,27 @@
       尾巴没完的节点不回收、算作还活着.
     - 对 Chrome: 同一段脚本 (`OfflineAudioContext`, 每种节点) 在 Chrome 和 acdev 里各跑一遍, 结果对比见 libacde 提交信息.
 - **视频** (src/media `acde-media`): 用系统的框架解码, 不随包带编解码器 (不链接 ffmpeg).
-  - `Player::open(source)` (`Source::Bytes` 内存里的字节, 或 `Source::File` 打开的文件, 按字节范围读, 不整份读进内存) 探出 `Info {duration, width, height, audio, video}`, 每个轨一条读线程 (`acde-video` / `acde-video-audio`) 各自往
+  - `Player::open(source)` (`Source::Bytes` 内存里的字节, `Source::File` 打开的文件, 或 `Source::Remote` 边下边读的网络来源 (见下「从后端和网络读」);
+    后两种按字节范围读, 不整份读进内存) 探出 `Info {duration, width, height, audio, video}`, 每个轨一条读线程 (`acde-video` / `acde-video-audio`) 各自往
     有界队列里解: 视频 RGBA 帧 (领先 4 帧), 音频 48 kHz 立体声 f32 交错 (领先半秒). 两个轨分开读, 不会一个轨满了卡住解封装器让另一个轨饿死.
     `seek(t)`: 清队列, 两条线程都停下后由最后一条重启解码器. 消费方拉: `take_audio` (混音器线程)、`frame_at(t)` (取到时间的最后一帧,
     更早的丢掉)、`first_frame` (等第一帧, 给海报帧和尺寸).
   - Linux `gst.rs`: 先按开头的字节认容器 (MP4 / QuickTime 的 `ftyp`、Matroska / WebM 的 EBML、Ogg), 自己放解封装器
     (`qtdemux` / `matroskademux` / `oggdemux`), 不让 GStreamer 自己挑: 自动挑会把 HLS / DASH 播放列表之类交给会去取别的 URL (含 `file://`)
     的元素. 再保险一层: 管道里加进任何 Source 类或读 URI 的元素 (`deep-element-added`) 就整个拒绝. `giostreamsrc` 读来源
-    (`gio_stream.rs` `SourceStream`: 自己的 GInputStream + GSeekable, 按位置读 `Source::read_at`, 文件是 `pread`, 只读解封装器要的那段) → 解封装器 → 一个 `multiqueue` (一个轨空了它会给另一个轨多存, 两个轨交错远也不卡死) → 每个轨一个
+    (`gio_stream.rs` `SourceStream`: 自己的 GInputStream + GSeekable, 按位置读 `Source::read_at_until`, 文件是 `pread`, 只读解封装器要的那段;
+    读和 seek 都看 `giostreamsrc` 给的 `GCancellable`: FLUSH seek 和停到 Null 时它取消, 等网络的读当场以 `Cancelled` 返回, 不卡住 seek 和停止.
+    所以用的是 `giostreamsrc` 的随机读 (pull 模式), 不是 `appsrc`) → 解封装器 → 一个 `multiqueue` (一个轨空了它会给另一个轨多存, 两个轨交错远也不卡死) → 每个轨一个
     `decodebin3` (只剩解析和解码) → 视频 `videoconvert ! videoflip video-direction=auto ! videoconvert` 成 RGBA (旋转标签在这里转正), 音频
     `audioconvert ! audioresample` 成 F32LE 48 kHz 立体声, 各进一个 `appsink` (不按时钟, 最多 2 个缓冲). 解封装器发 `no-more-pads`、
     预滚完、要的轨都接上才报 Info. seek 是 FLUSH | ACCURATE, 目标前的帧和样本丢掉. 运行时要 gst-plugins-base / gst-plugins-good (MP4、WebM 解封装, Opus, VP8 / VP9) 和
     gst-plugin-va (硬解); H.264 / AAC 的软解是 gst-libav (经 Arch 的 GPL ffmpeg), Arch 包里是可选依赖.
   - macOS `apple.rs`: `AVURLAsset` 带 `AVURLAssetReferenceRestrictionsKey = ForbidAll` 开 (文件里引用别的文件或 URL 一律不跟), 不许走
     网络; 数据由 `AVAssetResourceLoader` 代理 (`AcdeMediaLoader`) 按字节范围从来源读 (`Source::fill_at`; 一次最多给 4 MiB,
-    要到文件尾的请求也只给这么多, AVFoundation 再按剩下的范围要), `AVAssetReader` 解出
+    要到文件尾的请求也只给这么多, AVFoundation 再按剩下的范围要; 读失败以 `finishLoadingWithError` 结束, 不当成到了文件尾). 网络来源的请求不在代理的
+    队列上读: 每个请求一条线程 (`acde-media-load`), 到了多少交多少 (每次 256 KiB 的 `respondWithData`), 请求被取消 (`isCancelled`、
+    `didCancelLoadingRequest`) 时读当场停下. seek 和播放器释放前先打断来源上正在等网络的读 (`Backend::unblock` → `Remote::interrupt`, 释放时
+    `Remote::close`): `copyNextSampleBuffer` 拿着轨道的锁等数据, 不打断的话 seek 和停止要等到那段数据到了才拿得到锁. `AVAssetReader` 解出
     BGRA 帧 (拷出时换成 RGBA, 按轨道的 `preferredTransform` 转 90 / 180 / 270 度) 和 LPCM; seek 是取消旧的
     reader 按时间范围新建. AVFoundation 只认 MP4 / QuickTime: WebM 在 macOS 上打不开 (Safari 自己解析 WebM, 这里没有).
     - 每个轨一个 `AVAssetReader`, 只挂这个轨的输出, 两者放在这个轨的一把锁里, `copyNextSampleBuffer` 全程拿着这把锁.
@@ -319,6 +325,26 @@
     播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 找不到 (别的源、`blob:` / `data:`、后端路径) 时 `openVideo` 同步回 `null`,
     退回 `fetch`: 整份取来再交字节. 开发工具 `route` 拦了这个地址时也走 `fetch`, 让假的回应生效. 按文件开的不经 `fetch`,
     所以不出现在网络记录里. `file:` 地址的视频还没有 (`fetch` 不给 `file:`). `<audio>` 仍整份取 (symphonia 从内存解).
+  - 从后端和网络读 (libacde #22; src/media `remote.rs` `Remote`, `Source::Remote`): 来源只管按字节范围读、缓存和回执, 请求由给它的 `Opener` 发
+    (`open(请求号, 起点)` / `cancel(请求号)`), 回答经 `answer` / `chunk` / `end` / `failed` 交回; `start` 发第一个请求 (从 0 起).
+    - `Remote` 是一个按字节读的来源: 解码线程 `read_at(offset)` 要哪段, 它就看缓存里有没有; 没有就等正在下的那个请求 (要的位置在它已到的位置之后
+      `near` (2 MiB) 以内), 否则发新请求 `Range: bytes=<offset>-`. 缓存是一块块 (最大 256 KiB) 按位置放的字节, 合计超过 `kept` (64 MiB) 时按最久没读的
+      扔, 每个请求还没被读到的那段 (读的位置到已到的位置) 不扔. 每个请求最多领先读的位置 `ahead` (24 MiB): 到了就不回执那一块
+      (`FetchClient` 的事件要回执才往下读, 所以 socket 那边也停了, 内存里另外最多是 `FetchClient` 的一批 1 MiB), 读的人追到差 `resume` (20 MiB) 时
+      再回执. 同时最多两个请求 (AVFoundation 两个轨各读各的位置, 交错差得远的文件两边都不来回重开); 再要第三个时取消最久没用的, 0.5 秒没人读的请求
+      在开新请求时取消. 取消就是丢掉扣着的回执、此后的块都不收, 再经 `Opener::cancel` 告诉发请求的一方.
+    - 第一个回答定长度和能不能按范围读: 206 看 `Content-Range` (起点不能在要的位置之后, 总长不能变, 变了就是错误「the media changed」); 200 看
+      `Content-Length`, 有 `Accept-Ranges: bytes` 时先当能按范围读, 后来的范围请求又回 200 就当不能. 不能按范围读的服务器: 往后的读等那一个回答流过去,
+      往前的 (已经扔了的) 从 0 重新要. 带 `Content-Encoding` 的回答拒绝 (压缩过就没有字节范围). 没有长度的 (分块传输、没有 `Content-Length`) 整份留着,
+      回答完时的位置就是长度 (AVFoundation 要先知道长度, 这时等到下完; 和以前整份取一样, 是退路).
+    - 出错: 第一个回答前的错误、回答被拒 (状态不是 200 / 206、`Content-Range` 不对、长度变了) 是整个来源的错误; 之后的连接断开或回答提前结束 (短于
+      长度) 只结束这个请求, 读的人再要时从断的地方重发; 连着 3 次一个字节都没带来才算错误. 来源的错误让等着的读失败, 播放器报错.
+      `interrupt` 让正在等的读失败一次 (macOS seek 用), `close` 永久关掉 (取消全部请求, 扔掉缓存), `read_at` 的 `stop` 闭包 (GStreamer 的取消、
+      AVFoundation 请求的取消) 每 25 ms 看一次.
+    - 量过 (Mac M3 Pro, 本机 unix socket 后端, `tests/media_stream.rs` 的 `big`, debug 构建, 1280x720 30 Mbps H.264 + AAC, 只量原生的
+      `Remote` + `Player`, 不含页面): 907 MB 的文件整份取 (以前的做法) 首帧 3344 ms、峰值 RSS 1.88 GB; 边下边读首帧 253 ms、峰值 194 MB.
+      4.5 GB 的 (20 分钟, moov 在前或在后都一样) 边下边读首帧 252 / 272 ms、峰值 199-203 MB, seek 到 19:00 出帧 69 ms, 到出帧为止传了 15-20 MB
+      (之后半秒内领先的部分补到 60 MB 左右); 整份取要两倍文件大小的内存, 没量.
   - 解析出来的 (`loadPage`、`innerHTML` / `outerHTML` / `insertAdjacentHTML`) 和克隆出来的 (`cloneNode` / `importNode`) `<video>` /
     `<audio>` 有 `src` 或 `<source>` 就自己开始加载 (标准: 设了 `src` 就跑加载算法), `preload="none"` 且没有 `autoplay` 时发 `loadstart` 和
     `suspend` 后停在 `NETWORK_IDLE`, 等 `play()` 再取. 还没有: 海报图 (`poster`)、`seeked` 等到新位置的帧画出来再发、文字轨、MSE.

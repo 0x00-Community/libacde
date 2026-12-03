@@ -2,6 +2,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gio::glib;
+use gio::prelude::CancellableExt;
 use gio::subclass::prelude::*;
 
 use crate::media::Source;
@@ -26,10 +27,11 @@ mod imp {
     impl ObjectImpl for SourceStream {}
 
     impl InputStreamImpl for SourceStream {
-        fn read(&self, buffer: &mut [u8], _: Option<&gio::Cancellable>) -> Result<usize, glib::Error> {
+        fn read(&self, buffer: &mut [u8], cancellable: Option<&gio::Cancellable>) -> Result<usize, glib::Error> {
             let source = self.source.get().ok_or_else(|| failure(gio::IOErrorEnum::Closed, "the media source is closed"))?;
             let position = self.position.load(Ordering::Acquire);
-            let n = source.read_at(position, buffer).map_err(|e| failure(gio::IOErrorEnum::Failed, &e.to_string()))?;
+            let stop = || cancellable.is_some_and(CancellableExt::is_cancelled);
+            let n = source.read_at_until(position, buffer, &stop).map_err(|e| read_failure(&e, stop()))?;
             self.position.store(position + n as u64, Ordering::Release);
             Ok(n)
         }
@@ -44,11 +46,15 @@ mod imp {
             true
         }
 
-        fn seek(&self, offset: i64, kind: glib::SeekType, _: Option<&gio::Cancellable>) -> Result<(), glib::Error> {
+        fn seek(&self, offset: i64, kind: glib::SeekType, cancellable: Option<&gio::Cancellable>) -> Result<(), glib::Error> {
+            let stop = || cancellable.is_some_and(CancellableExt::is_cancelled);
             let base = match kind {
                 glib::SeekType::Set => 0,
                 glib::SeekType::Cur => self.position.load(Ordering::Acquire),
-                glib::SeekType::End => self.source.get().map_or(0, Source::len),
+                glib::SeekType::End => match self.source.get() {
+                    Some(source) => source.len_until(&stop).map_err(|e| read_failure(&e, stop()))?,
+                    None => 0,
+                },
                 _ => return Err(failure(gio::IOErrorEnum::InvalidArgument, "unknown seek type")),
             };
             let target = base.checked_add_signed(offset).ok_or_else(|| failure(gio::IOErrorEnum::InvalidArgument, "seeking outside the media"))?;
@@ -67,6 +73,13 @@ mod imp {
 
     fn failure(kind: gio::IOErrorEnum, message: &str) -> glib::Error {
         glib::Error::new(kind, message)
+    }
+
+    fn read_failure(error: &std::io::Error, cancelled: bool) -> glib::Error {
+        if cancelled {
+            return failure(gio::IOErrorEnum::Cancelled, "the read was cancelled");
+        }
+        failure(gio::IOErrorEnum::Failed, &error.to_string())
     }
 }
 

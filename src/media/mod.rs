@@ -6,6 +6,7 @@ pub mod codec;
 mod gio_stream;
 #[cfg(target_os = "linux")]
 mod gst;
+pub mod remote;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -51,18 +52,37 @@ pub struct Pcm {
 pub enum Source {
     Bytes(Arc<[u8]>),
     File(std::fs::File),
+    Remote(remote::Remote),
+}
+
+impl Source {
+    pub fn remote(&self) -> Option<&remote::Remote> {
+        match self {
+            Source::Remote(remote) => Some(remote),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Source {
     pub(crate) fn len(&self) -> u64 {
+        self.len_until(&|| false).unwrap_or(0)
+    }
+
+    pub(crate) fn len_until(&self, stop: &dyn Fn() -> bool) -> std::io::Result<u64> {
         match self {
-            Source::Bytes(bytes) => bytes.len() as u64,
-            Source::File(file) => file.metadata().map_or(0, |m| m.len()),
+            Source::Bytes(bytes) => Ok(bytes.len() as u64),
+            Source::File(file) => file.metadata().map(|m| m.len()),
+            Source::Remote(remote) => remote.len(stop),
         }
     }
 
     pub(crate) fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.read_at_until(offset, buf, &|| false)
+    }
+
+    pub(crate) fn read_at_until(&self, offset: u64, buf: &mut [u8], stop: &dyn Fn() -> bool) -> std::io::Result<usize> {
         match self {
             Source::Bytes(bytes) => {
                 let rest = bytes.get(usize::try_from(offset).unwrap_or(usize::MAX)..).unwrap_or_default();
@@ -71,6 +91,7 @@ impl Source {
                 Ok(n)
             }
             Source::File(file) => std::os::unix::fs::FileExt::read_at(file, buf, offset),
+            Source::Remote(remote) => remote.read_at(offset, buf, stop),
         }
     }
 
@@ -107,6 +128,12 @@ impl From<std::fs::File> for Source {
     }
 }
 
+impl From<remote::Remote> for Source {
+    fn from(remote: remote::Remote) -> Self {
+        Source::Remote(remote)
+    }
+}
+
 pub enum Pull<T> {
     Item(T),
     Wait,
@@ -119,6 +146,7 @@ pub(crate) trait Backend: Send + Sync {
     fn next_video(&self) -> Pull<Frame>;
     fn next_audio(&self) -> Pull<Pcm>;
     fn stop(&self);
+    fn unblock(&self) {}
 }
 
 #[derive(Default)]
@@ -150,6 +178,7 @@ pub struct Player {
     shared: Arc<Shared>,
     info: Info,
     threads: Vec<std::thread::JoinHandle<()>>,
+    remote: Option<remote::Remote>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -160,7 +189,9 @@ enum Track {
 
 impl Player {
     pub fn open(source: impl Into<Source>) -> Result<Player, String> {
-        let (backend, info) = open_backend(source.into())?;
+        let source = source.into();
+        let remote = source.remote().cloned();
+        let (backend, info) = open_backend(source).map_err(|e| remote.as_ref().and_then(remote::Remote::failure).unwrap_or(e))?;
         let readers = usize::from(info.video) + usize::from(info.audio);
         let state = State { video_done: !info.video, audio_done: !info.audio, ..State::default() };
         let shared = Arc::new(Shared { state: Mutex::new(state), wake: Condvar::new(), backend, readers });
@@ -174,12 +205,12 @@ impl Player {
             match std::thread::Builder::new().name(name.into()).spawn(move || read(&reader, track)) {
                 Ok(thread) => threads.push(thread),
                 Err(e) => {
-                    drop(Player { shared, info, threads });
+                    drop(Player { shared, info, threads, remote });
                     return Err(format!("no decoding thread: {e}"));
                 }
             }
         }
-        Ok(Player { shared, info, threads })
+        Ok(Player { shared, info, threads, remote })
     }
 
     pub fn info(&self) -> &Info {
@@ -200,6 +231,8 @@ impl Player {
             state.parked = 0;
         }
         self.shared.wake.notify_all();
+        drop(state);
+        self.shared.backend.unblock();
     }
 
     pub fn epoch(&self) -> u64 {
@@ -281,10 +314,17 @@ impl Player {
         let audio = self.info.audio && state.audio.is_empty() && !state.audio_done;
         state.error.is_none() && (video || audio)
     }
+
+    pub fn remote(&self) -> Option<&remote::Remote> {
+        self.remote.as_ref()
+    }
 }
 
 impl Drop for Player {
     fn drop(&mut self) {
+        if let Some(remote) = &self.remote {
+            remote.close();
+        }
         {
             let mut state = lock(&self.shared.state);
             state.stop = true;

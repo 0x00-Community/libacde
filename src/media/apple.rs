@@ -6,7 +6,7 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-use objc2::{AllocAnyThread, DefinedClass, define_class, msg_send};
+use objc2::{AllocAnyThread, DefinedClass, Message, define_class, msg_send};
 use objc2_av_foundation::{
     AVAssetReader, AVAssetReaderStatus, AVAssetReaderTrackOutput, AVAssetReferenceRestrictions, AVAssetResourceLoader, AVAssetResourceLoaderDelegate,
     AVAssetResourceLoadingRequest, AVAssetTrack, AVAsynchronousKeyValueLoading, AVMediaTypeAudio, AVMediaTypeVideo, AVURLAsset,
@@ -18,13 +18,75 @@ use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
     CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
-use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSNumber, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSLocalizedDescriptionKey, NSNumber, NSString, NSURL};
 
+use crate::media::remote::Remote;
 use crate::media::{Backend, Frame, Info, Pcm, Pull, RATE, Source};
 
 pub(crate) const BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 pub(crate) const LINEAR_PCM: u32 = u32::from_be_bytes(*b"lpcm");
 const CHUNK: u64 = 4 << 20;
+const PIECE: usize = 256 << 10;
+
+struct Loading(Retained<AVAssetResourceLoadingRequest>);
+
+unsafe impl Send for Loading {}
+
+fn load_error(message: &str) -> Retained<NSError> {
+    let text: Retained<AnyObject> = Retained::into_super(Retained::into_super(NSString::from_str(message)));
+    let info = NSDictionary::from_retained_objects(&[unsafe { NSLocalizedDescriptionKey }], &[text]);
+    unsafe { NSError::errorWithDomain_code_userInfo(&NSString::from_str("acde.media"), -1, Some(&info)) }
+}
+
+fn serve(remote: &Remote, kind: &str, loading: &Loading) {
+    let request = &*loading.0;
+    let cancelled = || unsafe { request.isCancelled() };
+    let failed = |e: std::io::Error| {
+        if !cancelled() {
+            unsafe { request.finishLoadingWithError(Some(&load_error(&e.to_string()))) };
+        }
+    };
+    unsafe {
+        if let Some(info) = request.contentInformationRequest() {
+            match remote.len(&cancelled) {
+                Ok(length) => {
+                    info.setContentType(Some(&NSString::from_str(kind)));
+                    info.setContentLength(length as i64);
+                    info.setByteRangeAccessSupported(true);
+                }
+                Err(e) => return failed(e),
+            }
+        }
+        if let Some(data) = request.dataRequest() {
+            let start = data.requestedOffset().max(0) as u64;
+            let wanted = if data.requestsAllDataToEndOfResource() {
+                match remote.len(&cancelled) {
+                    Ok(length) => length.saturating_sub(start),
+                    Err(e) => return failed(e),
+                }
+            } else {
+                data.requestedLength().max(0) as u64
+            };
+            let wanted = wanted.min(CHUNK);
+            let mut piece = vec![0; (wanted as usize).min(PIECE)];
+            let mut done = 0;
+            while done < wanted {
+                let want = usize::try_from(wanted - done).unwrap_or(usize::MAX).min(piece.len());
+                match remote.read_at(start + done, &mut piece[..want], &cancelled) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        data.respondWithData(&NSData::with_bytes(&piece[..n]));
+                        done += n as u64;
+                    }
+                    Err(e) => return failed(e),
+                }
+            }
+        }
+        if !cancelled() {
+            request.finishLoading();
+        }
+    }
+}
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -38,28 +100,53 @@ define_class!(
         #[unsafe(method(resourceLoader:shouldWaitForLoadingOfRequestedResource:))]
         fn should_wait(&self, _loader: &AVAssetResourceLoader, request: &AVAssetResourceLoadingRequest) -> bool {
             let (source, kind) = self.ivars();
-            let length = source.len();
-            unsafe {
-                if let Some(info) = request.contentInformationRequest() {
-                    info.setContentType(Some(kind));
-                    info.setContentLength(length as i64);
-                    info.setByteRangeAccessSupported(true);
-                }
-                if let Some(data) = request.dataRequest() {
-                    let start = data.requestedOffset().max(0) as u64;
-                    let wanted = if data.requestsAllDataToEndOfResource() { length.saturating_sub(start) } else { data.requestedLength().max(0) as u64 };
-                    let mut chunk = vec![0; wanted.min(CHUNK) as usize];
-                    match source.fill_at(start, &mut chunk) {
-                        Ok(n) => data.respondWithData(&NSData::with_bytes(&chunk[..n])),
-                        Err(e) => log::warn!("media: reading the source failed: {e}"),
-                    }
-                }
-                request.finishLoading();
+            match source.remote() {
+                Some(remote) => serve_later(remote, kind, request),
+                None => serve_now(source, kind, request),
             }
             true
         }
+
+        #[unsafe(method(resourceLoader:didCancelLoadingRequest:))]
+        fn did_cancel(&self, _loader: &AVAssetResourceLoader, _request: &AVAssetResourceLoadingRequest) {
+            if let Some(remote) = self.ivars().0.remote() {
+                remote.wake();
+            }
+        }
     }
 );
+
+fn serve_later(remote: &Remote, kind: &NSString, request: &AVAssetResourceLoadingRequest) {
+    let (remote, kind, loading) = (remote.clone(), kind.to_string(), Loading(request.retain()));
+    let serving = std::thread::Builder::new().name("acde-media-load".into()).spawn(move || serve(&remote, &kind, &loading));
+    if let Err(e) = serving {
+        unsafe { request.finishLoadingWithError(Some(&load_error(&format!("no thread to read the media: {e}")))) };
+    }
+}
+
+fn serve_now(source: &Source, kind: &NSString, request: &AVAssetResourceLoadingRequest) {
+    let length = source.len();
+    unsafe {
+        if let Some(info) = request.contentInformationRequest() {
+            info.setContentType(Some(kind));
+            info.setContentLength(length as i64);
+            info.setByteRangeAccessSupported(true);
+        }
+        if let Some(data) = request.dataRequest() {
+            let start = data.requestedOffset().max(0) as u64;
+            let wanted = if data.requestsAllDataToEndOfResource() { length.saturating_sub(start) } else { data.requestedLength().max(0) as u64 };
+            let mut chunk = vec![0; wanted.min(CHUNK) as usize];
+            match source.fill_at(start, &mut chunk) {
+                Ok(n) => data.respondWithData(&NSData::with_bytes(&chunk[..n])),
+                Err(e) => {
+                    log::warn!("media: reading the source failed: {e}");
+                    return request.finishLoadingWithError(Some(&load_error(&e.to_string())));
+                }
+            }
+        }
+        request.finishLoading();
+    }
+}
 
 impl Loader {
     fn new(source: Source, kind: Retained<NSString>) -> Retained<Self> {
@@ -113,6 +200,7 @@ pub(crate) struct Apple {
     _loader: Retained<Loader>,
     _queue: DispatchRetained<DispatchQueue>,
     turn: Turn,
+    remote: Option<Remote>,
 }
 
 unsafe impl Send for Apple {}
@@ -159,6 +247,7 @@ fn seconds(time: CMTime) -> f64 {
 
 pub(crate) fn open(source: Source) -> Result<(Box<dyn Backend>, Info), String> {
     let kind = container(&source.head())?;
+    let remote = source.remote().cloned();
     let loader = Loader::new(source, NSString::from_str(kind));
     let queue = DispatchQueue::new("acde.media.loader", None);
     let url = NSURL::URLWithString(&NSString::from_str("acde-media://media/source")).ok_or("no media URL")?;
@@ -217,6 +306,7 @@ pub(crate) fn open(source: Source) -> Result<(Box<dyn Backend>, Info), String> {
         _loader: loader,
         _queue: queue,
         turn,
+        remote,
     };
     backend.restart(0.0)?;
     Ok((Box::new(backend), info))
@@ -348,6 +438,12 @@ impl Backend for Apple {
         for lane in self.lanes() {
             let mut reading = lock(&lane.reading);
             *reading = None;
+        }
+    }
+
+    fn unblock(&self) {
+        if let Some(remote) = &self.remote {
+            remote.interrupt();
         }
     }
 }
