@@ -103,7 +103,8 @@
   `blob:` 地址 render 的 `Loader` 发到页面线程, 经页面的网络栈取 (acde-dom `core/resources.ts` `loadResource`: 和 `fetch` 同一套路由、代理、
   证书、重定向, `acdev network` 里是 `image` / `stylesheet` / `font`). 规则按 destination 照浏览器: 图片和样式表 no-cors (不带 `Origin`, body 照用),
   字体 cors; 样式表要 2xx 的 `text/css`, 图片不看状态码; 失败在 console 报 `Failed to load resource: <url>: <原因>`. `<link crossorigin>` 是 CORS
-  请求 (空值和别的值不带凭据, `use-credentials` 带), 没过 CORS 检查算失败; 改 `crossorigin` 和改 `href` / `rel` 一样重取.
+  请求 (空值和别的值不带凭据, `use-credentials` 带), 没过 CORS 检查算失败; 改 `crossorigin` 和改 `href` / `rel` 一样重取. `<img crossorigin>`
+  同样 (失败触发 `error`, 改属性和改 `src` 一样重取, 缓存按模式分开, 见 `graphics/render.md` 的 origin-clean); CSS 图片一直 no-cors.
   `document.fonts` 列的是各表的 `@font-face` (acde-dom `fontFaceTexts`, 内部读 render 的规则, 跨源 (opaque) 的表也算, 像浏览器), 页面读这种表的 `cssRules` 仍是 `SecurityError`.
   `document.fonts` 里页面自己 `add` 的 `FontFace` (CSS Font Loading): 构造时给字节的当场解析 (render `fontFaceValid`, 不是字体是 `error`, `loaded` 以 `SyntaxError` 拒绝), 给 `url()` 的在 `load()` 时按顺序取到第一个是字体的; 在集合里且已加载的面交给 render (`fontFaceAdd`, 按 `family` 和 weight / style / stretch 描述符注册进文档的字体, 文字和 canvas 文字都用), `delete` / `clear` 时注销 (`fontFaceRemove`). `document.fonts.check(font, text)` / `load(font, text)` 照规范找匹配的面: `font` 按 `font` 简写解析 (render 的 `styleSet` / `styleGet`, 不是字体时抛 / 拒绝 `SyntaxError`), 族名 (不分大小写) 相同且 `unicodeRange` 盖住 `text` 里某个字 (默认一个空格) 的面; `check` 在这些面都已加载 (一个没有也算) 时为真, `load` 加载它们. 不按 weight / style 挑面; `display` 不起作用. SVG `<text>` 的字体库也有这些面 (按字体文件自己的族名, 同 `@font-face` 的面).
   - `<link>` 的 `load` / `error`: blitz fork 给每个 link 记它当前这一次取 (`SheetLoad`, 连同表里 `@import` 的表, 都答了才算完), render 的
@@ -130,7 +131,7 @@
   - `@counter-style` 规则是 `CSSCounterStyleRule` (`dom/counter-style.ts`): `name` 和十个描述符读规则文字 (acss 已经查过、规范化了); 设 `name` 要是
     合法而且能重定义的名字, 设 `system` 不能换算法, `alphabetic` / `numeric` 的 `symbols` 至少两个, acss 丢掉的值不改规则.
   - 没做: `window` 的 `load` 不等样式表和图片; 备用样式表 (`title`)、`CSSImportRule.styleSheet`、`MediaList` 的成员 (只有
-    `mediaText` / `length`); `<img crossorigin>` 仍按 no-cors 取.
+    `mediaText` / `length`).
 - **本地资源的类型** (acde-dom `core/net/index.ts` `TYPES`): 应用包里的文件经 `fetch` / XHR 读到时按扩展名给 `Content-Type`, 只列页面加载要的类型
   (HTML、脚本、样式、JSON、wasm、字体、图片、音视频), 固定、和系统无关; 别的 (文稿、表格、压缩包、`.md` …) 是 `application/octet-stream`.
   用户文件的类型不走这张表, 走宿主系统 (`env.fileType`).
@@ -366,8 +367,8 @@
       (类型 `Media`)) 发 `GET` 带 `Range`, 只是传输换成 `backend.mediaRequest`: 原生层把回答的头交页面, 体不交页面, 页面 (`exchange` 过了 CORS、不是重定向)
       在 head 回调里调 `mediaAccept(id)`, 原生层这时才把原始的头 (含 CORS 不让页面看的 `Content-Range`) 交给 `Remote`, 之后的块直接进缓存, 结束和
       错误再给页面. 所以重定向的回答和 CORS 不过的回答都进不了解码器, 字节也到不了页面. 模式和以前 `fetch(url)` 一样是 `cors` (`crossorigin="use-credentials"`
-      时带凭据): canvas 还没有污染标记, 不带 CORS 的跨源视频若照浏览器按 no-cors 放, `drawImage(video)` 就能读出别的源的像素, 所以跨源视频仍要服务器
-      给 CORS. `Range` 是 CORS 安全名单里的头 (见 `backend.md`「路由」), 跨源的范围请求不先发 `OPTIONS`.
+      时带凭据, 整份取的那条路也一样): 所以每一帧都过了 CORS, 画布可以读; 不照浏览器按 no-cors 放跨源视频, 跨源视频要服务器给 CORS
+      (画布的污染见 `graphics/render.md`). `Range` 是 CORS 安全名单里的头 (见 `backend.md`「路由」), 跨源的范围请求不先发 `OPTIONS`.
     - 元素 (`dom/media.ts`): 开着网络来源时每 250 ms 问一次 `mediaStatus` (收到的字节、长度、在不在下、读的人是不是在等网络且播放器没东西可放、
       错误、缓存里的字节段): 有新字节就发 `progress` (第一次立刻, 之后至少隔 350 ms); 下载停了 (领先够了或下完) `networkState` 从 LOADING 变 IDLE 并发
       `suspend`, 又开始下回到 LOADING; 在下却 3 秒没有新字节发一次 `stalled`; 播放器等网络时 `readyState` 降到 `HAVE_CURRENT_DATA` 发 `waiting`,

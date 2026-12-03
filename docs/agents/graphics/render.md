@@ -121,7 +121,8 @@
 - 画布的 origin-clean (acde-dom `dom/canvas/origin.ts`, 照 HTML 规范): 每个能画的来源 (`drawable`) 带 `clean`, 都按真正拿来画的那份像素记, 不看现在的属性:
   - `<img>`: 解码出来的图自己带 (blitz fork 的 `RasterImageData::origin_clean` / `SvgImageData::origin_clean`, 由取它的那次回答定: `NetHandler::opaque`,
     即 `loadResource` 按回答的最终地址判的不透明; 应用包里直接读盘的、`data:` 的是干净的), 页面经 `dom.imageOriginClean(节点)` 读节点现在手上那张图的;
-    还没有解出来的图算不干净. 所以先载跨源的图再把 `src` / `srcset` 换成同源地址, 手上的还是跨源那份, 照样不干净; `srcset` 看实际选中、取回的那个候选;
+    还没有解出来的图算不干净. 所以先载跨源的图再把 `src` / `srcset` 换成同源地址, 手上的还是跨源那份, 照样不干净 (blitz 还不按 `srcset` /
+    `<picture>` 选候选, 只取 `src`; 只有 `srcset` 的图什么也没取, 算不干净);
     同一个地址的缓存把这个标记一起带给别的 `<img>`.
   - `<video>` / `<audio>`: 打开成功时记下 (`origins.mediaOpened`), 换源时清掉, 没打开的算不干净. 能打开的只有这几条路, 都是干净的: 网络和后端按 CORS 取
     (没过 CORS 就打不开, 重定向的每一跳都查), 包里的文件只给页面同源的地址, `blob:` / `data:` 经 `fetch`, `srcObject` 的流来自摄像头或干净画布的
@@ -134,7 +135,16 @@
   `getImageData` / `toDataURL` / `toBlob` / `convertToBlob` / `captureStream` 抛 `SecurityError` (`canvases.pixels` / `toDataURL` 里也查一遍), 它的
   `ImageBitmap` 克隆或转移是 `DataCloneError`; 不干净的来源交给 WebGL `texImage2D` / `texSubImage2D` (`webglSource`)、WebGPU
   `copyExternalImageToTexture` 或 `new VideoFrame` 抛 `SecurityError`, 所以 WebGL / WebGPU 的画布本身不会被污染. 错误的类型和文字照 Chrome (逐条对过).
-  以前没有这个标记, 跨源 `<img>` 画进画布后 `getImageData` 能读出像素. 还没有: `<img crossorigin>` 按 CORS 取 (现在照样 no-cors, 跨源的图都算不干净, 比 Chrome 严).
+  以前没有这个标记, 跨源 `<img>` 画进画布后 `getImageData` 能读出像素.
+  - `<img crossorigin>` 照 HTML / Fetch 按 CORS 取: 没有属性是 no-cors (跨源的回答不透明, 图不干净); 空值、`anonymous` 和别的值是 cors、
+    凭据 same-origin; `use-credentials` 是 cors、凭据 include. CORS 检查看最终的回答 (重定向的每一跳都查), 没过就是失败: 触发 `error`, 没有图,
+    不是一张不干净的图 (失败的一次让 `<img>` 没有图, 之前那次取来的也不留; 只有最新一次的回答落到它身上, 被换掉的那次晚到的回答只进缓存). 图片缓存的键带上模式 (blitz `net::image_key`: 空模式就是地址, 否则 `"<模式> <地址>"`), 同一个地址 no-cors 取来的不透明的图
+    不会顶替 CORS 的那份, 反过来也一样. 改、加、删 `crossorigin` 和改 `src` 一样重取 (blitz `mutator.rs`), 这次的结果照样触发 `load` / `error`
+    (JS 的 `ATTRIBUTE_CHANGED` 带上属性真变了没有, 和原生同一条规则; 设成原来的值什么也不做); `new Image()` 设 `.crossOrigin` 同样.
+    以后按 `srcset` / `<picture>` 选候选时也要经 `load_image`, 用 `<img>` 的 `crossorigin` 取 (`<source>` 没有这个属性). CSS 图片 (背景、`list-style-image` 等) 一直是 no-cors. `createImageBitmap(blob)` 干净,
+    `createImageBitmap(img)` 跟着那张图. 应用包里的文件、`data:` 和同源后端的回答是页面自己的源, 不管有没有属性都干净.
+  - `<video crossorigin>`: 媒体一直按 CORS 取 (见 `web-apps.md`「媒体」), 属性只定凭据 (`use-credentials` 带, 其余不带), 所以从不放出 no-cors 的帧;
+    不带 CORS 头的跨源视频打不开, 比 Chrome (no-cors 照放、画布被污染) 严.
   2D `drawImage(video)` 画视频当前的帧: 有帧 (`readyState` 至少 `HAVE_CURRENT_DATA`) 时按种类 1、视频节点的编号交给原生, `CanvasEnv::source` 取节点的
   画面 (`video_image` 放的那张图), 尺寸是 `videoWidth` / `videoHeight` (`video_size`); 还没有帧时什么也不画, 照标准不报错.
   `drawImage` 和 `createImageBitmap` 经同一个钩子 `canvasSources.resolve` 把图片源换成画布; `ImageBitmap` 和 `VideoFrame` (`dom/videoframe.ts`)
