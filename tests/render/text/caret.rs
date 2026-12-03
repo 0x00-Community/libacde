@@ -170,3 +170,22 @@ fn text_rects_one_per_line() {
     let empty = page.doc.text_rects(t, 2, 2).unwrap();
     assert!(empty.len() == 1 && near(empty[0].x, page.caret(t, 2).x));
 }
+
+#[test]
+fn caret_from_point_in_generated_content_lands_on_its_element() {
+    let page = Page::new(1.0);
+    page.doc.add_stylesheet(".hint:empty::after { content: attr(data-hint); color: gray }").unwrap();
+    let hint = page.el("span", page.body, "display: block; margin: 0 30px");
+    page.doc.set_attribute(hint, "class", "hint").unwrap();
+    page.doc.set_attribute(hint, "data-hint", "Type / to insert...").unwrap();
+    let r = page.doc.rect(hint).unwrap();
+    assert!(r.height > 15.0, "the hint lays out a line: {r:?}");
+    for x in [r.x + 5.0, r.x + 60.0, r.x + 300.0] {
+        let got = page.at(x, r.y + r.height / 2.0).unwrap();
+        assert_eq!((got.node, got.offset), (hint, 0), "at x {x}");
+    }
+    let t = page.text(hint, "abc");
+    let c = page.caret(t, 1);
+    let got = page.at(c.x + 1.0, c.y + c.height / 2.0).unwrap();
+    assert_eq!((got.node, got.offset), (t, 1));
+}

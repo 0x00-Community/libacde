@@ -96,7 +96,21 @@ impl<'a> Caret<'a> {
         let (lx, ly) = (x - inline.origin.x, y - inline.origin.y);
         let (s, layout) = (inline.scale, inline.layout);
         let byte = Selection::from_point(layout, (lx * s) as f32, (ly * s) as f32).focus().index();
-        inline.position_of(byte)
+        inline.position_of(byte).map(|(node, offset)| self.in_dom(node, offset))
+    }
+
+    fn in_dom(&self, node: NodeId, offset: u32) -> (NodeId, u32) {
+        let mut found = (node, offset);
+        let mut at = node;
+        while let Some(parent) = self.doc.get_node(at).and_then(|n| n.parent).and_then(|p| self.doc.get_node(p)) {
+            if parent.before() == Some(at) {
+                found = (parent.id, 0);
+            } else if parent.after() == Some(at) {
+                found = (parent.id, parent.children.len() as u32);
+            }
+            at = parent.id;
+        }
+        found
     }
 
     pub(crate) fn text_rects(&self, node: NodeId, start: u32, end: u32) -> Result<Vec<Rect>> {
