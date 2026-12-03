@@ -200,7 +200,6 @@ pub(crate) struct Apple {
     _loader: Retained<Loader>,
     _queue: DispatchRetained<DispatchQueue>,
     turn: Turn,
-    remote: Option<Remote>,
 }
 
 unsafe impl Send for Apple {}
@@ -247,7 +246,6 @@ fn seconds(time: CMTime) -> f64 {
 
 pub(crate) fn open(source: Source) -> Result<(Box<dyn Backend>, Info), String> {
     let kind = container(&source.head())?;
-    let remote = source.remote().cloned();
     let loader = Loader::new(source, NSString::from_str(kind));
     let queue = DispatchQueue::new("acde.media.loader", None);
     let url = NSURL::URLWithString(&NSString::from_str("acde-media://media/source")).ok_or("no media URL")?;
@@ -306,7 +304,6 @@ pub(crate) fn open(source: Source) -> Result<(Box<dyn Backend>, Info), String> {
         _loader: loader,
         _queue: queue,
         turn,
-        remote,
     };
     backend.restart(0.0)?;
     Ok((Box::new(backend), info))
