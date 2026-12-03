@@ -2,9 +2,8 @@
 
 网页存储见 `docs/agents/web/storage.md`, 应用后端和请求路由见 `docs/agents/web/backend.md`.
 
-工程、构建和 `acdev dev` 是 acdev 仓库的事 (`acdev new / check / build / install / dev`, 框架识别、模板、listen preload). 本仓库对外只发 SDK
-`@acde/api`. 运行时只认构建出来的包: 清单 `package.json`、`web/`、`backend/server.js` 和 `backend/acde-listen.js` (把每个
-`listen(P)` 换成 `<sockets>/P.sock`).
+工程、构建和 `acdev dev` 是 acdev 仓库的事 (`acdev new / check / build / install / dev`，包括 TS 编译、模板和打包)。
+本仓库维护 SDK `@acde/api`。运行时读取构建包的 `package.json`、页面资源和独立的 ACDE 后端资源。
 
 **校验只有一份**: acde-api `src/validate.ts` 的 `Manifest`: `Manifest.app` 是 Broker 用的, `Manifest.check` 另加工具才查的 (资源目录、entry 和图片
 落不落在 assets 下、id 重复、不认识的 capability 和 icon).

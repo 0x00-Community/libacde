@@ -1,11 +1,13 @@
-use std::path::{Path, PathBuf};
-use cap_std::fs::Dir;
-use crate::host::binding::{Error, Later, Value};
 use super::{error, inside, relative};
+use crate::host::binding::{Error, Later, Value};
+use cap_std::fs::Dir;
+use std::path::{Path, PathBuf};
 
 fn target(path: String, operation: impl FnOnce(Dir, PathBuf) -> Result<Value, Error> + Send + 'static) -> Result<Value, Error> {
     let path = PathBuf::from(path);
-    if !relative(&path) { return Err(error("data paths must be relative to the application directory")); }
+    if !relative(&path) {
+        return Err(error("data paths must be relative to the application directory"));
+    }
     let dir = inside(|_, details| Ok(details.data.clone()))?;
     Ok(Value::Later(Later::new("acde-backend-data", move || {
         let dir = Dir::open_ambient_dir(dir, cap_std::ambient_authority()).map_err(error)?;

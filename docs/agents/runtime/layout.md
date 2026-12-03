@@ -303,10 +303,8 @@
   连接来的按行切开以 `{type: 'portline', line}` 推给页面 (超长的行丢掉, 页面那端收到 `messageerror`). 页面关端口发 `{portclosed: true}`,
   启动器关连接; 连接断了或被拒 (503 `service_not_running`、403、没有 `connectBackend` 时 501 `unsupported`, 都记一行日志) 推
   `{type: 'portclosed'}`, 页面那端收到 `close`. 重载、退出时关掉旧连接. 页面一侧的约定见 `docs/agents/web/web-apps.md`「启动时交给页面的端口」.
-- **应用后端** (`js/launcher/src/backend/backend.ts` 的 `AppBackend`; 由启动器起, 宿主和客户机同一份): 应用清单有 `backend`
-  时随应用起, 地址 (`sockets` / `channel`) 每次开页面都并进 `WebInit`; `acdev dev` 的 `devreload` (非热替换) 和页面的 `window.reload` 都先停后端
-  再起 (`devreload` 用重新找到的清单), 页面的请求在后端就绪前重试 10 秒; 启动器退出前停掉它并删本进程的 socket 目录. 起停、崩溃重起和日志见
-  `docs/agents/web/backend.md`.
+- **应用后端** (`js/launcher/src/backend/backend.ts` 的 `AppBackend`): 应用清单声明后端时，启动器为其创建 ACDE isolate 并把私有路由并入 `WebInit`。
+  起停、崩溃重起和权限见 `docs/agents/web/backend.md`。
 - 没有的: `desktops` / `sessions` / `applications` / `open`.
   测试在 `js/launcher/test`.
 

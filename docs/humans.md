@@ -24,7 +24,7 @@ What the runtime offers apps and desktops, what each feature does, its defaults,
 - [humans/features/web/web-platform.md](humans/features/web/web-platform.md): loading pages, scripts and import maps, style sheets and subresources, forms, secret fields, XML, pointer events, cursors, pointer lock, clipboard, notifications, messages, workers, `crypto.subtle`, known gaps.
 - [humans/features/web/media-and-devices.md](humans/features/web/media-and-devices.md): Web Audio, video, camera and microphone, battery, wake lock, idle detection, voice input.
 - [humans/features/web/storage.md](humans/features/web/storage.md): storage partitions, `localStorage`, `sessionStorage`, IndexedDB, cookies, the Cache API, `navigator.storage` and the private file system.
-- [humans/features/web/network.md](humans/features/web/network.md): app backends (Bun or Node, sockets instead of ports, restarts, proxies, Windows), where requests go, proxies for pages, CORS and other browser rules.
+- [humans/features/web/network.md](humans/features/web/network.md): app backends (ACDE, native workers, restarts), where requests go, proxies for pages, CORS and other browser rules.
 
 ### Desktops
 

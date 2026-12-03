@@ -26,6 +26,7 @@ export interface ApplicationBackendNative {
   ready(
     fetch: (id: number, method: string, path: string, headers: Header[], body: Uint8Array | null) => void,
     stop: () => void,
+    cancel: (id: number) => void,
   ): void
   answerWith(answer: (line: string) => void): void
   replyHead(id: number, status: number, headers: Header[]): boolean
@@ -115,10 +116,12 @@ export async function installApplicationBackend(host: HostNative, native: Applic
     mkdir: async (path: string) => native.makeDataDirectory(path),
     list: async (path = '.') => native.listData(path),
   })
+  const active = new Map<number, AbortController>()
   let service: AppModule['default']
   const shutdown = (code = 0): void => {
     if (closing.signal.aborted) return
     closing.abort()
+    for (const request of active.values()) request.abort()
     void Promise.resolve().then(() => service?.shutdown?.()).catch(console.error).finally(() => native.exit(code))
   }
   native.answerWith(answer)
@@ -128,9 +131,11 @@ export async function installApplicationBackend(host: HostNative, native: Applic
     if (typeof service?.fetch !== 'function') throw new TypeError('application backend must default-export { fetch(request) }')
     const fetch = service.fetch.bind(service)
     native.ready((id, method, path, headers, body) => {
+      const controller = new AbortController()
+      active.set(id, controller)
       let headed = false
       void Promise.resolve().then(async () => {
-        const request = new Request(`http://localhost:${info.port}${path}`, { method, headers, body: body ?? undefined, signal: closing.signal })
+        const request = new Request(`http://localhost:${info.port}${path}`, { method, headers, body: body ?? undefined, signal: controller.signal })
         const response = await fetch(request)
         if (!(response instanceof Response)) throw new TypeError('application backend fetch must return a Response')
         headed = native.replyHead(id, response.status, [...response.headers])
@@ -155,8 +160,8 @@ export async function installApplicationBackend(host: HostNative, native: Applic
         console.error(error)
         if (!headed && native.replyHead(id, 500, [])) await native.replyEnd(id)
         else native.replyFailed(id)
-      })
-    }, () => shutdown(0))
+      }).finally(() => { active.delete(id) })
+    }, () => shutdown(0), (id) => active.get(id)?.abort())
   } catch (error) {
     console.error(error)
     native.exit(1)

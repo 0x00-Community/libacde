@@ -3,7 +3,6 @@ use crate::runtime::{Dial, FetchClient, FetchEvent};
 use std::fs;
 
 #[test]
-#[cfg(unix)]
 fn native_application_backend_serves_binary_rpc_and_resolves_its_package_graph() {
     let scratch = std::env::temp_dir().join(format!("acde-app-backend-{}", uuid::Uuid::new_v4()));
     let outer = scratch.join("package");
@@ -11,22 +10,30 @@ fn native_application_backend_serves_binary_rpc_and_resolves_its_package_graph()
     let data = scratch.join("data/smoke");
     let graph_key = "a".repeat(64);
     let graph = backend.join(".acde-pm/graphs").join(&graph_key);
-    let worker = backend.join("workers/echo");
+    let worker = backend.join(if cfg!(windows) { "workers/echo.exe" } else { "workers/echo" });
     fs::create_dir_all(worker.parent().unwrap()).unwrap();
-    let worker_source = scratch.join("echo.c");
-    fs::write(&worker_source, r#"
-#include <stdio.h>
-int main(void) {
-    unsigned char bytes[65536];
-    size_t n;
-    fputs("worker-stderr", stderr);
-    while ((n = fread(bytes, 1, sizeof bytes, stdin)) != 0) {
-        if (fwrite(bytes, 1, n, stdout) != n || fflush(stdout) != 0) return 1;
+    let worker_source = scratch.join("echo.rs");
+    fs::write(
+        &worker_source,
+        r#"
+use std::io::{Read, Write};
+fn main() -> std::io::Result<()> {
+    let mut input = std::io::stdin().lock();
+    let mut output = std::io::stdout().lock();
+    eprint!("worker-stderr");
+    let mut bytes = [0; 65536];
+    loop {
+        let count = input.read(&mut bytes)?;
+        if count == 0 { return Ok(()); }
+        output.write_all(&bytes[..count])?;
+        output.flush()?;
     }
-    return ferror(stdin) ? 2 : 0;
 }
-"#).unwrap();
-    let compile = std::process::Command::new("cc").arg(&worker_source).arg("-o").arg(&worker).output().unwrap();
+"#,
+    )
+    .unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let compile = std::process::Command::new(rustc).arg("--edition=2024").arg(&worker_source).arg("-o").arg(&worker).output().unwrap();
     assert!(compile.status.success(), "{}", String::from_utf8_lossy(&compile.stderr));
     fs::create_dir_all(graph.join("p0")).unwrap();
     fs::write(backend.join(".acde-pm/current"), graph_key).unwrap();
@@ -39,6 +46,7 @@ import label from 'hello'
 import expected from './helper.mjs'
 import { data, info, signal, spawnWorker } from 'acde:backend'
 export default {
+  async shutdown() { await data.writeFile('shutdown', new TextEncoder().encode(String(signal.aborted))) },
   async fetch(request) {
     if (new URL(request.url).pathname === '/health') {
       return Response.json({ id: info.id, text: new TextDecoder().decode(new TextEncoder().encode(label)) })
@@ -49,7 +57,7 @@ export default {
     if (new DataView(input.buffer).getUint8(0) !== expected) throw new Error('wrong input')
     const parts = []
     const diagnostics = []
-    const worker = spawnWorker(new URL('./workers/echo', import.meta.url), [], { stdout: (bytes) => parts.push(bytes), stderr: (bytes) => diagnostics.push(new TextDecoder().decode(bytes)) })
+    const worker = spawnWorker(new URL(info.os === 'win32' ? './workers/echo.exe' : './workers/echo', import.meta.url), [], { stdout: (bytes) => parts.push(bytes), stderr: (bytes) => diagnostics.push(new TextDecoder().decode(bytes)) })
     if (!worker.pid) throw new Error('no worker pid')
     await worker.write(input)
     await worker.closeStdin()
@@ -83,18 +91,29 @@ export default {
     let exchange = |method: &str, path: &str, body: Option<Vec<u8>>| {
         let (send, receive) = std::sync::mpsc::channel();
         let client = FetchClient::default();
-        client.request(Dial::App { app: "app-backend:991".into(), port: 7311 }, method.into(), path.into(), vec![], body.map(Into::into),
-            Arc::new(move |event, done| {
-                let sent = send.send(event).is_ok();
-                _ = done.send(());
-                sent
-            })).unwrap();
+        client
+            .request(
+                Dial::App { app: "app-backend:991".into(), port: 7311 },
+                method.into(),
+                path.into(),
+                vec![],
+                body.map(Into::into),
+                Arc::new(move |event, done| {
+                    let sent = send.send(event).is_ok();
+                    _ = done.send(());
+                    sent
+                }),
+            )
+            .unwrap();
         let mut status = None;
         let mut headers = vec![];
         let mut bytes = vec![];
         loop {
             match receive.recv_timeout(Duration::from_secs(15)).unwrap() {
-                FetchEvent::Head { status: got, headers: given, .. } => { status = Some(got); headers = given; }
+                FetchEvent::Head { status: got, headers: given, .. } => {
+                    status = Some(got);
+                    headers = given;
+                }
                 FetchEvent::Chunk(chunk) => bytes.extend_from_slice(&chunk),
                 FetchEvent::End => return (status.unwrap(), headers, bytes),
                 FetchEvent::Error(err) => panic!("{err}"),
@@ -105,17 +124,21 @@ export default {
     let (status, _, health) = exchange("GET", "/health", None);
     assert_eq!(status, 200);
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&health).unwrap(), serde_json::json!({"id":"smoke","text":"héllo"}));
-    let payload = (0..3 * 1024 * 1024).map(|index| (index + 17) as u8).collect::<Vec<_>>();
+    let size = if std::env::var_os("ACDE_BACKEND_LARGE_TEST").is_some() { 256 } else { 3 };
+    let payload = (0..size * 1024 * 1024).map(|index| (index + 17) as u8).collect::<Vec<_>>();
     let (status, headers, response) = exchange("POST", "/rpc", Some(payload.clone()));
     assert_eq!(status, 202, "{}", String::from_utf8_lossy(&response[..response.len().min(2048)]));
     assert!(headers.contains(&("x-echo".into(), "ok".into())));
     assert_eq!(response, payload);
     assert_eq!(fs::read_to_string(data.join("state")).unwrap(), "persisted");
-    if let Some(endpoint) = lock(&RUNNING).get("app-backend:991").cloned() { endpoint.stop(); }
+    if let Some(endpoint) = lock(&RUNNING).get("app-backend:991").cloned() {
+        endpoint.stop();
+    }
     let until = Instant::now() + Duration::from_secs(5);
     while lock(&RUNNING).contains_key("app-backend:991") {
         assert!(Instant::now() < until, "backend did not stop");
         std::thread::sleep(Duration::from_millis(20));
     }
+    assert_eq!(fs::read_to_string(data.join("shutdown")).unwrap(), "true");
     fs::remove_dir_all(scratch).unwrap();
 }

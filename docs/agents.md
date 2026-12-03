@@ -18,7 +18,7 @@
 | 改 DOM 包装对象的缓存与生命期 (`realm.ts` 的分组, 插入、移除节点时怎么跟着改), 或查监听器、expando 在 GC 后丢失 | [agents/web/wrappers.md](agents/web/wrappers.md) |
 | 改应用入口和脚本加载, 或某个浏览器接口 (表单控件、XML、通知、声音、视频、设备、摄像头和麦克风) | [agents/web/web-apps.md](agents/web/web-apps.md) |
 | 改网页存储 (localStorage、IndexedDB、cookie、Cache API、`navigator.storage`) | [agents/web/storage.md](agents/web/storage.md) |
-| 改应用后端的起停、代理变量、Windows 后端契约, 或 fetch / XHR / WebSocket 的路由 | [agents/web/backend.md](agents/web/backend.md) |
+| 改应用后端的起停、原生 worker，或 fetch / XHR / WebSocket 的路由 | [agents/web/backend.md](agents/web/backend.md) |
 | 改 `acde:fs`、应用的根、拖放和打开请求的句柄、文件夹和文件选择器 | [agents/web/fs.md](agents/web/fs.md) |
 | 改默认应用、文件类型判断、打开方式或 Windows 的文件关联 | [agents/web/default-apps.md](agents/web/default-apps.md) |
 | 改 `acde:inspect` 的语义树、ref 和操作, 或原生窗口的 AT-SPI | [agents/web/inspect.md](agents/web/inspect.md) |

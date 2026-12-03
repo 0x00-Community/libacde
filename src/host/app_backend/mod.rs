@@ -2,15 +2,19 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use cap_std::fs::Dir;
 use serde::Deserialize;
 
-use crate::host::{bind, binding::{Callback, Error, ErrorKind, Hold, Input, Later, Value}, bundle, modules, rt};
+use crate::host::{
+    bind,
+    binding::{Callback, Error, ErrorKind, Hold, Input, Later, Value},
+    bundle, modules, rt,
+};
 
 const PREFIX: &str = "app-backend:";
 const SCHEME: &str = "acde-app-backend";
@@ -86,8 +90,10 @@ impl modules::Loader for Loader {
             } else {
                 (parts[0].to_owned(), parts.get(1).copied().unwrap_or(""))
             };
-            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"@/-_.".contains(&b))
-                || !subpath.is_empty() && !relative(Path::new(subpath)) {
+            if name.is_empty()
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"@/-_.".contains(&b))
+                || !subpath.is_empty() && !relative(Path::new(subpath))
+            {
                 return Err(format!("invalid backend package specifier {specifier}"));
             }
             let (dir, _) = self.dirs.iter().find(|(_, dir)| dir.is_file(&from)).ok_or_else(|| format!("unknown backend module {referrer}"))?;
@@ -96,8 +102,11 @@ impl modules::Loader for Loader {
             let file = crate::host::sys::FileLoader::package_entry(&pkg, &name, subpath)?;
             let file = under(&pkg, &file)?;
             let relative = file.strip_prefix(dir).map_err(|err| err.to_string())?;
-            let resource = relative.iter().map(|part| percent_encoding::utf8_percent_encode(&part.to_string_lossy(), percent_encoding::NON_ALPHANUMERIC).to_string())
-                .collect::<Vec<_>>().join("/");
+            let resource = relative
+                .iter()
+                .map(|part| percent_encoding::utf8_percent_encode(&part.to_string_lossy(), percent_encoding::NON_ALPHANUMERIC).to_string())
+                .collect::<Vec<_>>()
+                .join("/");
             return Ok(format!("{SCHEME}:{}{resource}", self.prefix));
         }
         let base = url::Url::parse(referrer).map_err(|err| err.to_string())?;
@@ -154,6 +163,7 @@ struct Endpoint {
     isolate: Mutex<Option<v8::IsolateHandle>>,
     handler: Mutex<Option<Callback>>,
     shutdown: Mutex<Option<Callback>>,
+    cancel: Mutex<Option<Callback>>,
     on_call: Callback,
     on_answer: Mutex<Option<Callback>>,
     next: AtomicU32,
@@ -203,12 +213,21 @@ struct RequestGuard(Arc<Endpoint>, u32);
 
 impl Drop for RequestGuard {
     fn drop(&mut self) {
-        lock(&self.0.pending).remove(&self.1);
+        if lock(&self.0.pending).remove(&self.1).is_some()
+            && let Some(cancel) = lock(&self.0.cancel).as_ref()
+        {
+            cancel.call(vec![self.1.into()]);
+        }
     }
 }
 
 pub(crate) async fn request(
-    route: &str, port: u16, method: String, path: String, headers: Vec<(String, String)>, bytes: Option<Vec<u8>>,
+    route: &str,
+    port: u16,
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    bytes: Option<Vec<u8>>,
 ) -> Result<Incoming, String> {
     if bytes.as_ref().is_some_and(|body| body.len() > MAX_BODY) {
         return Ok(Incoming::refused(413));
@@ -253,11 +272,9 @@ pub(crate) async fn request(
     Ok(Incoming { events, _request: Some(guard) })
 }
 
-fn run(
-    options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoint>,
-    rx: std::sync::mpsc::Receiver<rt::Msg>, on_exit: Callback, hold: Hold,
-) {
-    let mut runtime = rt::Runtime::with_channel(Some(384), &format!("{}#backend", options.app), Arc::new(crate::host::Headless), (endpoint.tx.clone(), rx), false);
+fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoint>, rx: std::sync::mpsc::Receiver<rt::Msg>, on_exit: Callback, hold: Hold) {
+    let mut runtime =
+        rt::Runtime::with_channel(Some(384), &format!("{}#backend", options.app), Arc::new(crate::host::Headless), (endpoint.tx.clone(), rx), false);
     let handle = runtime.isolate.thread_safe_handle();
     *lock(&endpoint.isolate) = Some(handle.clone());
     let terminated = Arc::new(AtomicBool::new(false));
@@ -308,19 +325,20 @@ fn inside<T>(f: impl FnOnce(&Arc<Endpoint>, &Details) -> Result<T, Error>) -> Re
 
 fn parsed_pairs(input: Input) -> Result<Vec<(String, String)>, Error> {
     let Input::Array(pairs) = input else { return Err(error("expected headers")) };
-    pairs.into_iter().map(|pair| match pair.items() {
-        [Input::String(name), Input::String(value)] => Ok((name.clone(), value.clone())),
-        _ => Err(error("invalid header")),
-    }).collect()
+    pairs
+        .into_iter()
+        .map(|pair| match pair.items() {
+            [Input::String(name), Input::String(value)] => Ok((name.clone(), value.clone())),
+            _ => Err(error("invalid header")),
+        })
+        .collect()
 }
 
 fn send_response(id: u32, event: Event, last: bool) -> Result<Value, Error> {
     inside(|endpoint, _| {
         let mut pending = lock(&endpoint.pending);
         let sender = if last { pending.remove(&id) } else { pending.get(&id).cloned() };
-        Ok(Value::Later(Later::new("acde-backend-response", move || {
-            Ok(sender.is_some_and(|sender| sender.send_blocking(event).is_ok()).into())
-        })))
+        Ok(Value::Later(Later::new("acde-backend-response", move || Ok(sender.is_some_and(|sender| sender.send_blocking(event).is_ok()).into()))))
     })
 }
 
@@ -328,9 +346,11 @@ crate::host::binding::natives! { REALM:
     "ready" => fn ready(args) {
         let handler = args.callback(0).ok_or_else(|| error("missing fetch handler"))?;
         let shutdown = args.callback(1).ok_or_else(|| error("missing shutdown handler"))?;
+        let cancel = args.callback(2).ok_or_else(|| error("missing request cancellation handler"))?;
         inside(|endpoint, _| {
             *lock(&endpoint.handler) = Some(handler);
             *lock(&endpoint.shutdown) = Some(shutdown);
+            *lock(&endpoint.cancel) = Some(cancel);
             Ok(Value::Undefined)
         })
     }
@@ -400,7 +420,7 @@ crate::host::binding::natives! { pub(crate) LAUNCHER:
         let (tx, rx) = channel();
         let endpoint = Arc::new(Endpoint {
             port: options.port, tx, isolate: Mutex::new(None), stopping: AtomicBool::new(false),
-            handler: Mutex::new(None), shutdown: Mutex::new(None), on_call, on_answer: Mutex::new(None),
+            handler: Mutex::new(None), shutdown: Mutex::new(None), cancel: Mutex::new(None), on_call, on_answer: Mutex::new(None),
             pending: Mutex::default(), next: AtomicU32::new(1),
         });
         let route = options.route.clone();
@@ -431,13 +451,15 @@ crate::host::binding::natives! { pub(crate) LAUNCHER:
 
 pub(crate) fn stop_all() {
     let running: Vec<_> = lock(&RUNNING).values().cloned().collect();
-    for endpoint in running { endpoint.terminate(); }
+    for endpoint in running {
+        endpoint.terminate();
+    }
 }
 
+mod files;
 #[cfg(windows)]
 mod windows;
 mod worker;
-mod files;
 
 #[cfg(test)]
 mod tests;

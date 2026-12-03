@@ -99,6 +99,28 @@ describe('the single-app launcher', () => {
     assert.equal(init('about').url, 'http://acde.local/about.html')
   })
 
+  test('a page receives only frontend assets and the broker rejects unknown backend fields', () => {
+    const declaration = { ...app('ed', '/app/ed/index.html'), backend: { entry: '/app/ed/backend/server.mjs' } }
+    const assets = {
+      '/app/ed/': ['web'], '/app/ed/backend/': ['backend'], '/renamed/': ['backend/workers'], '/': ['.'],
+    }
+    const files = { '/w/package.json': pkg([declaration], { assets }) }
+    const place = {
+      width: 800, height: 600, scale: 1, languages: { language: 'en-US' }, navigator: hostNavigator('linux'),
+      host: { platform: 'linux', mode: 'session' as const },
+      dark: false, accent: null, wallTone: 'light' as const, glass: { level: 1, reducedTransparency: false }, titlebar: 32,
+    }
+    const found = lookup(files).find('/w', [], '/')
+    const init = webInit(found, 1n, place)
+    assert.equal(init.url, 'http://acde.local/')
+    assert.ok(init.resources.flatMap((value) => value.dirs).every((dir) => dir === '/w/web/'))
+    assert.ok(!init.resources.some((value) => value.prefix === '/app/ed/backend/'))
+    for (const key of ['runtime', 'runtmie']) {
+      const bad = { ...declaration, backend: { ...declaration.backend, [key]: 'any' } }
+      assert.throws(() => lookup({ '/w/package.json': pkg([bad], { assets }) }).find('/w', [], '/'), /unknown field/)
+    }
+  })
+
   test('the host shows an app\'s icon when it is an image among the assets; an icon name has no file', () => {
     const files = (icon: string) => ({ '/w/package.json': pkg([{ ...app('hello'), icon }], { assets: { '/img/': ['art'] } }) })
     assert.equal(appIconFile(lookup(files('/img/hello.svg')).find('/w', [], '/')), '/w/art/hello.svg')

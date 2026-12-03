@@ -15,8 +15,10 @@ const unversioned = join(run, 'fixture-unversioned')
 const home = join(run, 'home')
 const runtimeDir = await mkdtemp(join(tmpdir(), 'acde-check-'))
 const windows = process.platform === 'win32'
+const backend = join(pkg, 'backend')
+const web = join(pkg, 'web')
 
-await Promise.all([pkg, leveled, unversioned, home].map((path) => mkdir(path, { recursive: true })))
+await Promise.all([web, join(backend, 'workers'), leveled, unversioned, home].map((path) => mkdir(path, { recursive: true })))
 await Promise.all([
   Bun.write(join(pkg, 'package.json'), JSON.stringify({
     name: 'standalone-smoke',
@@ -25,14 +27,14 @@ await Promise.all([
       apps: [
         {
           id: 'smoke-app', label: 'Smoke App', icon: 'editor',
-          entry: '/smoke/app.html', backend: { entry: '/smoke/server.js' },
+          entry: '/smoke/app.html', backend: { entry: '/app/smoke-app/backend/server.mjs' },
         },
         {
           id: 'terminal-app', label: 'Terminal App', icon: 'term',
           entry: '/smoke/app.html', capabilities: { terminal: true },
         },
       ],
-      assets: { '/smoke/': ['.'] },
+      assets: { '/smoke/': ['web'], '/app/smoke-app/backend/': ['backend'] },
     },
   })),
   Bun.write(join(leveled, 'package.json'), JSON.stringify({
@@ -49,23 +51,29 @@ await Promise.all([
     acde: { apps: [{ id: 'old-app', label: 'Old App', icon: 'app', entry: '/old/app.html' }], assets: { '/old/': ['.'] } },
   })),
   Bun.write(join(unversioned, 'app.html'), '<!doctype html><title>Old</title>'),
-  Bun.write(join(pkg, 'app.html'), `<!doctype html><title>Starting</title>
+  Bun.write(join(web, 'app.html'), `<!doctype html><title>Starting</title>
 <script type="module">
 const answer = await fetch('/title')
 document.title = await answer.text()
 </script>`),
-  Bun.write(join(pkg, 'server.js'), `const child = Bun.spawn([process.execPath, '-e', 'await Bun.stdin.text()'], { stdin: 'pipe' })
-console.log('smoke child ' + child.pid)
-process.on('SIGTERM', () => {
-  console.log('smoke backend closed')
-  process.exit(0)
-})
-Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response('Smoke App') })
+  Bun.write(join(backend, 'server.mjs'), `import { info, spawnWorker } from 'acde:backend'
+const name = info.os === 'win32' ? 'wait.exe' : 'wait'
+const child = spawnWorker(new URL('./workers/' + name, import.meta.url), [], { stdout: () => {} })
+console.log('[smoke-app#backend] smoke child ' + child.pid)
+export default {
+  fetch: () => new Response('Smoke App'),
+  async shutdown() {
+    await child.closeStdin()
+    await child.exited
+    console.log('[smoke-app#backend] smoke backend closed')
+  }
+}
 `),
-  Bun.write(join(pkg, 'acde-listen.js'), `const serve = Bun.serve
-Bun.serve = ({ port, hostname: _, ...options }) => serve.call(Bun, { ...options, unix: process.env.ACDE_APP_SOCKETS + '/' + port + '.sock' })
-`),
+  Bun.write(join(run, 'worker.rs'), 'fn main() { std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).unwrap(); }'),
 ])
+const worker = Bun.spawnSync([process.env['RUSTC'] || 'rustc', join(run, 'worker.rs'), '-o', join(backend, 'workers', windows ? 'wait.exe' : 'wait')])
+assert.equal(worker.exitCode, 0, worker.stderr.toString())
+
 
 interface Web {
   readonly name: string
@@ -239,7 +247,7 @@ async function smoke(): Promise<void> {
     assert.ok(alive(first!), 'the backend child runs while the app is open')
     console.log(`smoke-app runs in window ${page.window} at 800x600; its backend answered and its child ${first} runs`)
 
-    await Bun.write(join(pkg, 'app.html'), '<!doctype html><title>Reloaded App</title>')
+    await Bun.write(join(web, 'app.html'), '<!doctype html><title>Reloaded App</title>')
     await link.request('reload', { web: page.name })
     const again = await until('the reloaded page', async () => {
       const { webs } = await link!.request<{ webs: Web[] }>('webs')

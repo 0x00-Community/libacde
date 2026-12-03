@@ -58,8 +58,7 @@ fn start(program: &Path, args: &[String], data: &Path) -> io::Result<Pipes> {
     use crate::host::child;
     use std::process::{Command, Stdio};
     let mut command = Command::new(program);
-    command.args(args).current_dir(data).env_clear()
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.args(args).current_dir(data).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     child::detach(&mut command);
     let mut child = child::fork(command)?;
     child::adopt(&child);
@@ -73,11 +72,11 @@ fn start(program: &Path, args: &[String], data: &Path) -> io::Result<Pipes> {
 #[cfg(windows)]
 fn start(program: &Path, args: &[String], data: &Path) -> io::Result<Pipes> {
     use super::windows as process;
-    let env = ["SystemRoot", "SystemDrive", "windir", "TEMP", "TMP"].into_iter()
-        .filter_map(|name| std::env::var(name).ok().map(|value| (name.to_string(), value))).collect::<Vec<_>>();
-    let started = process::start(&process::Spec {
-        program: program.to_str().ok_or(io::ErrorKind::InvalidInput)?, args, cwd: data.to_str(), env: &env,
-    })?;
+    let env = ["SystemRoot", "SystemDrive", "windir", "TEMP", "TMP"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok().map(|value| (name.to_string(), value)))
+        .collect::<Vec<_>>();
+    let started = process::start(&process::Spec { program: program.to_str().ok_or(io::ErrorKind::InvalidInput)?, args, cwd: data.to_str(), env: &env })?;
     Ok((Arc::new(started.process), Box::new(started.to_backend), Box::new(started.from_backend), Box::new(started.log)))
 }
 
@@ -86,7 +85,8 @@ fn packaged(url: &str, prefix: &str, dirs: &[PathBuf]) -> Result<PathBuf, Error>
     if url.scheme() != SCHEME || url.has_authority() || url.query().is_some() || url.fragment().is_some() {
         return Err(error("spawnWorker requires a URL relative to the backend module"));
     }
-    let path = url.path().strip_prefix(prefix).and_then(|path| path.strip_prefix("workers/")).ok_or_else(|| error("worker is outside the backend workers folder"))?;
+    let path =
+        url.path().strip_prefix(prefix).and_then(|path| path.strip_prefix("workers/")).ok_or_else(|| error("worker is outside the backend workers folder"))?;
     let path = percent_encoding::percent_decode_str(path).decode_utf8().map_err(error)?;
     let path = Path::new(&*path);
     if !relative(path) || path.to_string_lossy().contains('\\') {
@@ -94,7 +94,9 @@ fn packaged(url: &str, prefix: &str, dirs: &[PathBuf]) -> Result<PathBuf, Error>
     }
     for dir in dirs {
         let file = dir.join("workers").join(path);
-        if !file.is_file() { continue; }
+        if !file.is_file() {
+            continue;
+        }
         let file = under(dir, &file).map_err(error)?;
         let mut first = [0; 4];
         std::fs::File::open(&file).and_then(|mut file| file.read_exact(&mut first)).map_err(error)?;
@@ -105,7 +107,9 @@ fn packaged(url: &str, prefix: &str, dirs: &[PathBuf]) -> Result<PathBuf, Error>
         } else {
             first == *b"\x7fELF"
         };
-        if !native { return Err(error("a packaged worker must be a native executable")); }
+        if !native {
+            return Err(error("a packaged worker must be a native executable"));
+        }
         return Ok(file);
     }
     Err(error("worker executable is missing from the package"))
@@ -123,11 +127,16 @@ fn read(stream: &'static str, mut pipe: PipeRead, events: Callback) -> io::Resul
                         return;
                     }
                     while wait.recv_timeout(Duration::from_millis(100)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
-                        if !events.alive() { return; }
+                        if !events.alive() {
+                            return;
+                        }
                     }
                 }
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-                Err(err) => { events.call(vec!["error".into(), err.to_string().into()]); return; }
+                Err(err) => {
+                    events.call(vec!["error".into(), err.to_string().into()]);
+                    return;
+                }
             }
         }
     })
@@ -159,16 +168,22 @@ fn spawn(program: &Path, args: &[String], data: &Path, events: Callback) -> Resu
             crate::host::child::forget(pid);
             _ = stdout.join();
             _ = stderr.join();
-            events.call_with(move || {
-                WORKERS.with(|workers| workers.borrow_mut().remove(&pid));
-                Some(vec!["exit".into(), code.into(), signal.into()])
-            }, || {});
+            events.call_with(
+                move || {
+                    WORKERS.with(|workers| workers.borrow_mut().remove(&pid));
+                    Some(vec!["exit".into(), code.into(), signal.into()])
+                },
+                || {},
+            );
         })?;
         Ok::<_, io::Error>(input)
     })();
     let input = match started {
         Ok(input) => input,
-        Err(err) => { process.terminate(); return Err(error(err)); }
+        Err(err) => {
+            process.terminate();
+            return Err(error(err));
+        }
     };
     WORKERS.with(|workers| workers.borrow_mut().insert(pid, Worker { input: Some(input), process }));
     Ok(pid)
@@ -213,6 +228,8 @@ crate::host::binding::natives! { pub(super) WORKER:
 
 pub(super) fn stop_all() {
     WORKERS.with(|workers| {
-        for (_, worker) in workers.borrow_mut().drain() { worker.process.terminate(); }
+        for (_, worker) in workers.borrow_mut().drain() {
+            worker.process.terminate();
+        }
     });
 }
