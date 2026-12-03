@@ -96,6 +96,10 @@ dom_table! {
         let (parent, child, reference) = (args.id(0), args.id(1), args.id(2));
         dom.insert_before(parent, child, reference)
     }
+    "setShadowChild" => fn set_shadow_child(args, dom) {
+        let (id, on) = (args.id(0), args.bool(1));
+        dom.set_shadow_child(id, on)
+    }
     "remove" => fn remove(args, dom) { let id = args.id(0); dom.remove(id) }
     "replaceChildren" => fn replace_children(args, dom) {
         let parent = args.id(0);

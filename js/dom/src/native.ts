@@ -83,6 +83,7 @@ export interface DomNative {
   clone(id: number, deep: boolean): number
 
   insertBefore(parent: number, child: number, reference: number): void
+  setShadowChild(id: number, on: boolean): void
   remove(child: number): void
   replaceChildren(parent: number, ids: Uint32Array): Uint32Array | null
 
