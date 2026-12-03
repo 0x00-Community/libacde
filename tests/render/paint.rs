@@ -1,6 +1,7 @@
 mod backgrounds;
 mod canvas;
 mod capture;
+mod clipping;
 mod decoration;
 mod elements;
 mod geometry;
