@@ -319,6 +319,7 @@
   重做, 先发可取消的 `beforeinput`, 再发 `input` (inputType `historyUndo` / `historyRedo`, data 为 null), 恢复值和那一步的选区; execCommand('undo' / 'redo')
   不发 beforeinput, queryCommandEnabled 看有没有可撤销 / 重做的一步. 脚本把值改成别的 (value、defaultValue、setRangeText、表单 reset) 丢掉这份历史,
   赋同样的值不丢 (React 受控组件). 还没有: contenteditable 的撤销, 拖放文字进文本框.
+  能拿焦点的可编辑元素只有编辑宿主 (`dom/focus.ts` `focusable`; 宿主是往上连成一片的可编辑元素里最外层那个, `contenteditable=false` 的内容不在任何宿主里, 里面再开的可编辑元素自成宿主): 宿主里面的可编辑元素 `focus()` 不动焦点, 不是 Tab 停靠点; 指针按下从命中处往上找第一个能拿焦点的元素 (`input.ts`), 所以按在 里层可编辑元素上聚焦的是宿主, 和 Chrome 一样. MarkText 整个编辑区 `.mu-editor` 是宿主, 每块的 `.mu-content` 也写了 `contenteditable`: 以前按下聚焦的是那一块, 编辑器把它换掉 (段落变标题) 焦点就落到 body, 之后的按键都进不了编辑器.
   测试在 happy-dom 的 MockDom 上跑. 布局类的读 (rect、metrics、计算样式) 缓存到下一次写入、下一个指针事件 / 帧 / 滚动, 或这个任务结束 (CSS 过渡和动画在 render 线程上跑, JS 不知道, 下一个任务要重新读). Web Animations
   (`dom/animation.ts`): 关键帧变成 `@keyframes acde-animation-<n>` 规则加元素内联的 `animation-*`, 由 render 跑; 时间、事件、`finished` 在 JS
   里按 host 的时钟; 效果的 `composite` 写成内联的 `animation-composition`, 关键帧上不是 `auto` 的 `composite` 写成那一帧里的 `animation-composition`

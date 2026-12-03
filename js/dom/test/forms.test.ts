@@ -227,6 +227,33 @@ test('editing: focusing or pressing in an editing host puts the caret in it, so 
   assert.equal(web.run(`document.getElementById('ed').textContent`), 'ktyped', 'a press with no text under it puts the caret at the start of the host')
 })
 
+test('editing: an editable element inside an editing host is not focusable; pressing in it focuses the host, which survives the block being swapped', async () => {
+  using web = createWeb()
+  await web.internals.loadPage(`<!doctype html><html><body>
+    <div id="editor" contenteditable="true"><p id="block"><span id="content" contenteditable="true">title</span></p></div><input id="i">
+  </body></html>`)
+  const id = (name: string) => web.internals.idOf(web.run<never>(`document.getElementById('${name}')`))
+  const active = () => web.run<string>(`document.activeElement.id || document.activeElement.localName`)
+  web.dom.boxes.set(id('editor'), { x: 0, y: 0, width: 200, height: 40 })
+  web.dom.boxes.set(id('content'), { x: 0, y: 0, width: 100, height: 20 })
+  web.run(`globalThis.__focus = []
+    for (const name of ['editor', 'content']) document.getElementById(name).addEventListener('focus', () => __focus.push(name))`)
+  web.run(`document.getElementById('content').focus()`)
+  assert.equal(active(), 'body', 'focus() on an editable that is not a host does nothing')
+  web.run(`document.getElementById('i').focus()`)
+  web.internals.input.pointer('pointerdown', 10, 10)
+  web.internals.input.pointer('pointerup', 10, 10)
+  assert.equal(active(), 'editor', 'a press in the inner editable focuses the host')
+  assert.deepEqual(web.json('__focus'), ['editor'], 'the inner editable never takes focus')
+  web.run(`const h = document.createElement('h1'), s = document.createElement('span')
+    s.contentEditable = 'true'; s.textContent = 'title'; h.append(s)
+    document.getElementById('block').replaceWith(h)`)
+  assert.equal(active(), 'editor', 'swapping the block under the caret keeps the host focused')
+  web.run(`document.getElementById('i').focus()`)
+  web.internals.input.key('keydown', 'Tab', 'Tab', { modifiers: { shift: true } })
+  assert.equal(active(), 'editor', 'only the host is a tab stop')
+})
+
 test('editing history: typing runs, deletes and pastes undo and redo with their selection; script values and cancelled beforeinput', async () => {
   using web = createWeb()
   await web.internals.loadPage(`<!doctype html><html><body>
