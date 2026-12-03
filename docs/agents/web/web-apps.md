@@ -192,6 +192,18 @@
   `innerHTML` 解析的也是) 带 `IN_XML_DOCUMENT`, 属性名、`tagName`、选择器的类型名都区分大小写, `innerHTML` 用 XML 片段解析; `<style>` 里的
   CDATA 段就是样式文字, 照常渲染 (WPT `css/` 两千多个 reftest 的参考页 `ref-filled-green-100px-square.xht` 靠它画出绿方块). 不良构时页面只有
   一个 `parsererror` 元素. 按 HTML 再解析时页面回到 HTML 文档.
+- **接口成员可枚举** (Web IDL 的 interface object / interface prototype object, acde-dom `core/host.ts` 的 `globals`): 接口是 `class`,
+  class 的方法和取值器生来不可枚举, Web IDL 的常规操作、属性、常量和静态操作却是可枚举的 (zone.js 的 `patchClass` 靠 `for…in` 抄成员, #24).
+  `globals()` 装一个接口时, 沿它的原型链和构造函数链 (停在 ES 内建对象前, 如 `DOMException` 停在 `Error.prototype` 前) 把每个字符串键、
+  可配置、还不可枚举的成员改成可枚举 (`Reflect.defineProperty` 只给 `enumerable`); 中间不暴露的基类 (`Body`、`CodecBase`、`WebGLContextBase` …) 一样改,
+  Chrome 里这些成员就在暴露的接口上. `constructor`、`length` / `name` / `prototype`、symbol 键 (`Symbol.toStringTag`、`Symbol.iterator`) 和不可配置的
+  (`Location` 的 `valueOf`, 规范里不可枚举也不可配置) 不动.
+  - 内部辅助不许用字符串键: 写 `#私有`、模块里的 symbol 键 (`[OUTPUT]`、`[ACCEPT]`), 或模块函数 (要碰 `#私有` 的在 `static {}` 块里给模块变量赋值, 如 `setTitlebarArea`).
+    字符串键的辅助会跟着变成可枚举, 页面的 `for…in` 里看得见.
+  - `globals()` 之后才加到原型上的成员 (`installDevice` 的 `getBattery`) 自己写 `enumerable: true`.
+  - 测试 `test/webidl.test.ts`: 一组成员的描述符对 Chrome; 装上全部可选的原生接口后, 每个接口链上没有不可枚举的字符串成员、没有 `_` 开头的成员,
+    ES 内建对象的属性和新 realm 里一样; 用 zone.js 0.15 的页面里 `MutationObserver` 照常观察, `FileReader` 照常读.
+  - 代价: 页面装一次改约 6500 个成员, V8 (node 26) 里约 2–4 ms; 改法是只给 `enumerable` 的部分描述符, 已可枚举的 (常量) 先用 `propertyIsEnumerable` 跳过.
 - **按名字和序号取成员** (WebIDL 的 legacy platform object, acde-dom `dom/legacy.ts` 的 `legacy(shape)` 出 Proxy 的 handler, 照规范的
   [[GetOwnProperty]] / [[DefineOwnProperty]] / [[Delete]] / [[OwnPropertyKeys]]): 序号是可枚举的自有属性, 名字是不可枚举的
   (`Object.keys` 只有序号, `in` 和 `getOwnPropertyNames` 有名字), 没有 setter 的写入失败 (严格模式抛 TypeError), `preventExtensions` 失败.

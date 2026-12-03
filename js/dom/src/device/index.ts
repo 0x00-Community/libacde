@@ -15,6 +15,7 @@ export function installDevice(global: object, native: DeviceNative | undefined):
       return battery.get()
     },
     writable: true,
+    enumerable: true,
     configurable: true,
   })
   globals(global, { BatteryManager })

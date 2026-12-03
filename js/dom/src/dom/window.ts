@@ -95,10 +95,8 @@ export class Location {
   toString(): string {
     return env.url
   }
-  valueOf(): this {
-    return this
-  }
 }
+Object.defineProperty(Location.prototype, 'valueOf', { value: Object.prototype.valueOf })
 urlParts(Location.prototype, ['origin', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash'], here, (_, u) => navigate(u.href, false))
 Object.defineProperty(Location.prototype, 'hash', {
   ...Object.getOwnPropertyDescriptor(Location.prototype, 'hash'),
