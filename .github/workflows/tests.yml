@@ -48,7 +48,7 @@ jobs:
       - name: Check Linux system dependencies
         if: runner.os == 'Linux'
         run: |
-          pkg-config --print-errors --exists libpipewire-0.3 libspa-0.2 gio-2.0 gstreamer-{app,audio,video}-1.0
+          pkg-config --print-errors --exists fontconfig libpipewire-0.3 libspa-0.2 gio-2.0 gstreamer-{app,audio,video}-1.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
@@ -59,7 +59,7 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
           fallback: none
-      - run: rustup run stable cargo nextest run --workspace --locked --all-features
+      - run: rustup run stable cargo nextest run --workspace --locked --all-features --no-fail-fast
       - run: rustup run stable cargo test --doc --workspace --locked --all-features
       - run: bun test
         working-directory: js

@@ -389,11 +389,12 @@ mod tests {
     }
 
     #[test]
-    fn a_dma_buf_that_cannot_be_imported_is_an_error() {
+    fn egl_rejects_a_dma_buf_with_an_invalid_fourcc() {
         let (device, _queue) = gles();
         let egl = Egl::new(&device).expect("EGL dma-buf import");
-        let file = rustix::fs::memfd_create("not a dma-buf", rustix::fs::MemfdFlags::CLOEXEC).expect("a memfd");
+        let file = rustix::fs::memfd_create("invalid dma-buf format", rustix::fs::MemfdFlags::CLOEXEC).expect("a memfd");
         let dmabuf = Dmabuf { fd: std::os::fd::AsFd::as_fd(&file), offset: 0, stride: SIZE.0 * 4, modifier: Dmabuf::LINEAR };
-        assert!(egl.import(dmabuf, DRM_FORMAT_ABGR8888, SIZE, wgpu::TextureUsages::TEXTURE_BINDING).is_err());
+        let error = egl.import(dmabuf, 0, SIZE, wgpu::TextureUsages::TEXTURE_BINDING).expect_err("EGL must reject DRM_FORMAT_INVALID");
+        assert!(error.starts_with("eglCreateImageKHR refused"), "{error}");
     }
 }
