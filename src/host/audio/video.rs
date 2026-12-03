@@ -57,6 +57,9 @@ impl MediaSource for VideoSound {
 
     fn render(&mut self, out: &mut Bus, out_rate: f64, speed: f64, gain: f32, looping: bool) -> bool {
         if let Some(clock) = self.clock {
+            if self.player.starved() {
+                return false;
+            }
             let next = clock + QUANTUM as f64 * speed.max(0.0) / out_rate;
             if self.finished(next) {
                 if looping {

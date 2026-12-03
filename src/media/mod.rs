@@ -274,6 +274,13 @@ impl Player {
     pub fn error(&self) -> Option<String> {
         lock(&self.shared.state).error.clone()
     }
+
+    pub fn starved(&self) -> bool {
+        let state = lock(&self.shared.state);
+        let video = self.info.video && state.frames.is_empty() && !state.video_done;
+        let audio = self.info.audio && state.audio.is_empty() && !state.audio_done;
+        state.error.is_none() && (video || audio)
+    }
 }
 
 impl Drop for Player {
