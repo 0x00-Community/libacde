@@ -259,9 +259,10 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
 
         // acrender: the outline is drawn last (below), over the background and content
         let outline_transform = cx.transform;
-        cx.draw_outset_box_shadow(scene);
 
         // clip-path clip ayer
+        // acrender: the outer box-shadow and the outline are drawn inside it, as in browsers
+        // (`clip-path` clips all of the element's painting; `overflow` does not clip them)
         layers::maybe_with_layer(
             scene,
             clip_path_for_layer.as_ref(),
@@ -270,6 +271,8 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
             None,
             None,
             |scene| {
+                cx.draw_outset_box_shadow(scene);
+
                 // If the element has a CSS `mask`, then push an isolation layer for the
                 // masked content. The mask is applied when the layer is popped below.
                 let mask_layer_pushed = cx.maybe_push_css_mask_layer(scene);
@@ -388,11 +391,11 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
                 // Apply the CSS `mask` (if any) to the content drawn above
                 cx.transform = unscrolled_transform;
                 cx.maybe_pop_css_mask_layer(scene, mask_layer_pushed);
+
+                cx.transform = outline_transform;
+                cx.draw_outline(scene);
             },
         );
-
-        cx.transform = outline_transform;
-        cx.draw_outline(scene);
 
         if css_clip_rect.is_some() {
             scene.pop_layer();
