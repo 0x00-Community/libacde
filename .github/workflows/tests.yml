@@ -49,6 +49,9 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           pkg-config --print-errors --exists fontconfig libpipewire-0.3 libspa-0.2 gio-2.0 gstreamer-{app,audio,video}-1.0
+          for plugin in qtdemux h264parse h265parse avdec_h264 avdec_aac; do
+            gst-inspect-1.0 "$plugin" >/dev/null
+          done
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}

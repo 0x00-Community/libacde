@@ -312,7 +312,7 @@ mod tests {
         assert_eq!(failed(t.resize(id.clone(), 100.0, 1.0)), invalid("rows must be an integer in [2, 1000]"));
         t.input(id.clone(), "stty size\n".into()).unwrap();
         s.until("stty size", WAIT, |log| log.0.contains("30 100"));
-        t.input(id.clone(), "printf '\\xe4\\xb8'; sleep 0.3; printf '\\xad|\\n'\n".into()).unwrap();
+        t.input(id.clone(), "printf '\\344\\270'; sleep 0.3; printf '\\255|\\n'\n".into()).unwrap();
         s.until("split UTF-8 joined", WAIT, |log| log.0.contains("中|"));
         assert!(!s.text().contains('\u{fffd}'));
         assert_eq!(failed(t.input(id.clone(), "x".repeat(65537))), invalid("data must be a string of at most 65536 characters"));
