@@ -29,6 +29,11 @@ fn open<B: AsRef<[u8]> + Send + Sync + 'static>(bytes: B) -> Result<Opened, Stri
     open_source(Box::new(Cursor::new(bytes)))
 }
 
+const MIN_RATE: u32 = 3000;
+const MAX_RATE: u32 = 768_000;
+const MAX_CHANNELS: usize = 32;
+const CHUNK_FRAMES: usize = 4096;
+
 fn open_source(source: Box<dyn MediaSource>) -> Result<Opened, String> {
     let source = MediaSourceStream::new(source, Default::default());
     let format = symphonia::default::get_probe()
@@ -42,11 +47,18 @@ fn open_source(source: Box<dyn MediaSource>) -> Result<Opened, String> {
             _ => None,
         })
         .ok_or("no audio track")?;
+    let rate = params.sample_rate.ok_or("no sample rate")?;
+    if !(MIN_RATE..=MAX_RATE).contains(&rate) {
+        return Err(format!("unsupported audio: a sample rate of {rate} Hz (decoders take {MIN_RATE} to {MAX_RATE})"));
+    }
+    let channels = params.channels.as_ref().map_or(0, |c| c.count());
+    if channels > MAX_CHANNELS {
+        return Err(format!("unsupported audio: {channels} channels (at most {MAX_CHANNELS})"));
+    }
     let decoder = symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(true))
         .map_err(|e| format!("unsupported codec: {e}"))?;
-    let rate = params.sample_rate.ok_or("no sample rate")? as f64;
-    let channels = params.channels.as_ref().map_or(0, |c| c.count());
+    let rate = f64::from(rate);
     let duration = track.num_frames.map(|n| to_seconds(track.time_base, n as i64, rate));
     let track = track.id;
     Ok(Opened { format, decoder, track, rate, channels, duration })
@@ -70,6 +82,9 @@ fn next(o: &mut Opened, out: &mut Vec<f32>, channels: &mut usize) -> Result<bool
         match o.decoder.decode(&packet) {
             Ok(decoded) => {
                 *channels = decoded.spec().channels().count();
+                if *channels == 0 || *channels > MAX_CHANNELS {
+                    return Err(format!("unsupported audio: a packet of {channels} channels"));
+                }
                 decoded.copy_to_vec_interleaved(out);
                 return Ok(true);
             }
@@ -216,6 +231,7 @@ struct Decoding {
     skip: u64,
     resampler: Resampler,
     packet: Vec<f32>,
+    taken: usize,
     ended: bool,
 }
 
@@ -232,7 +248,7 @@ pub(crate) fn player(source: Source) -> Result<Player, String> {
     };
     let duration = o.duration.or_else(scanned).unwrap_or(f64::NAN);
     let resampler = Resampler::new(o.rate);
-    let decoding = Decoding { o, source, duration, time: 0.0, skip: 0, resampler, packet: Vec::new(), ended: false };
+    let decoding = Decoding { o, source, duration, time: 0.0, skip: 0, resampler, packet: Vec::new(), taken: 0, ended: false };
     let info = Info { duration, width: 0, height: 0, audio: true, video: false };
     Player::with_backend(Box::new(Sound(Mutex::new(decoding))), info, remote)
 }
@@ -242,6 +258,8 @@ impl Decoding {
         let seconds = if self.duration.is_finite() { seconds.clamp(0.0, self.duration) } else { seconds.max(0.0) };
         self.resampler = Resampler::new(self.o.rate);
         self.ended = false;
+        self.packet.clear();
+        self.taken = 0;
         let base = track_of(&*self.o.format, self.o.track).and_then(|t| t.time_base);
         let track = Some(self.o.track);
         let at = |seconds: f64| SeekTo::Time { time: Time::try_from_secs_f64(seconds.max(0.0)).unwrap_or_default(), track_id: track };
@@ -271,29 +289,37 @@ impl Decoding {
         if self.ended {
             return Pull::End;
         }
+        let channels = self.o.channels.max(1);
         let mut samples = Vec::new();
-        let mut channels = self.o.channels.max(1);
-        let mut packet = std::mem::take(&mut self.packet);
-        let decoded = next(&mut self.o, &mut packet, &mut channels);
-        match decoded {
-            Ok(true) => {
-                self.o.channels = channels;
-                for frame in packet.chunks_exact(channels) {
-                    if self.skip > 0 {
-                        self.skip -= 1;
-                        continue;
-                    }
-                    let right = if channels > 1 { frame[1] } else { frame[0] };
-                    self.resampler.push([frame[0], right], &mut samples);
+        if self.taken * channels >= self.packet.len() {
+            let mut decoded = self.o.channels.max(1);
+            let mut packet = std::mem::take(&mut self.packet);
+            packet.clear();
+            self.taken = 0;
+            match next(&mut self.o, &mut packet, &mut decoded) {
+                Ok(true) => self.o.channels = decoded,
+                Ok(false) => {
+                    self.ended = true;
+                    self.resampler.finish(&mut samples);
                 }
+                Err(e) => return Pull::Failed(e),
             }
-            Ok(false) => {
-                self.ended = true;
-                self.resampler.finish(&mut samples);
-            }
-            Err(e) => return Pull::Failed(e),
+            self.packet = packet;
         }
-        self.packet = packet;
+        let channels = self.o.channels.max(1);
+        let frames = &self.packet[(self.taken * channels).min(self.packet.len())..];
+        let chunk = frames.chunks_exact(channels).take(CHUNK_FRAMES);
+        let mut used = 0;
+        for frame in chunk {
+            used += 1;
+            if self.skip > 0 {
+                self.skip -= 1;
+                continue;
+            }
+            let right = if channels > 1 { frame[1] } else { frame[0] };
+            self.resampler.push([frame[0], right], &mut samples);
+        }
+        self.taken += used;
         if samples.is_empty() {
             return if self.ended { Pull::End } else { Pull::Wait };
         }
@@ -389,6 +415,54 @@ pub(crate) mod tests {
         assert!((f - 441.0).abs() < 0.5, "{f}");
         let peak = data.channels[1].iter().fold(0.0f32, |m, v| m.max(v.abs()));
         assert!((peak - 0.5).abs() < 0.01, "{peak}");
+    }
+
+    #[test]
+    fn a_file_that_declares_an_impossible_rate_or_channel_count_is_refused_at_once() {
+        for (rate, channels) in [(1, 1), (0, 1), (2999, 2), (800_000, 2), (48000, 10_000)] {
+            let bytes: Arc<[u8]> = wav(rate, channels, 1.0, 0.0).into();
+            let started = std::time::Instant::now();
+            assert!(player(Source::Bytes(bytes.clone())).is_err(), "{rate} Hz, {channels} channels");
+            assert!(decode_all(bytes, 48000.0).is_err(), "{rate} Hz, {channels} channels");
+            assert!(started.elapsed() < std::time::Duration::from_secs(1), "{rate} Hz took {:?}", started.elapsed());
+        }
+    }
+
+    #[test]
+    fn one_pull_hands_out_a_bounded_amount() {
+        let bytes: Arc<[u8]> = wav(3000, 1, 100.0, 2.0).into();
+        let player = player(Source::Bytes(bytes)).unwrap();
+        let mut total = 0;
+        let mut chunk = vec![0f32; 1 << 20];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !player.audio_drained() && std::time::Instant::now() < deadline {
+            let n = player.take_audio(&mut chunk);
+            total += n;
+            if n == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        assert!((total as f64 / 2.0 / 48000.0 - 2.0).abs() < 0.01, "{total}");
+        let mut d = Decoding {
+            o: open(wav(3000, 1, 100.0, 2.0)).unwrap(),
+            source: Arc::new(Source::Bytes(Arc::from(&b""[..]))),
+            duration: 2.0,
+            time: 0.0,
+            skip: 0,
+            resampler: Resampler::new(3000.0),
+            packet: Vec::new(),
+            taken: 0,
+            ended: false,
+        };
+        let mut largest = 0;
+        loop {
+            match d.next() {
+                Pull::Item(pcm) => largest = largest.max(pcm.samples.len()),
+                Pull::Wait => {}
+                Pull::End | Pull::Failed(_) => break,
+            }
+        }
+        assert!(largest > 0 && largest <= CHUNK_FRAMES * 16 * 2 + 8, "one pull handed out {largest} samples");
     }
 
     #[test]
