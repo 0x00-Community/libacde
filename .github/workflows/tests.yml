@@ -17,71 +17,52 @@ env:
 
 jobs:
   tests:
-    runs-on: macos-15
+    name: Tests (${{ matrix.platform.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '[{"name":"macOS ARM64","labels":["self-hosted","macOS","ARM64","dopame-mac-arm64"]},{"name":"Linux x64","labels":["self-hosted","Linux","X64","dopame-linux-x64"]}]' || '[{"name":"macOS hosted","labels":["macos-15"]}]') }}
+    runs-on: ${{ matrix.platform.labels }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Use the runner's persistent build directories
+        if: runner.environment == 'self-hosted'
+        run: |
+          cache="$RUNNER_WORKSPACE/.ci-cache"
+          mkdir -p "$cache/cargo" "$cache/target" "$cache/bun"
+          {
+            echo "CARGO_HOME=$cache/cargo"
+            echo "CARGO_TARGET_DIR=$cache/target"
+            echo "BUN_INSTALL_CACHE_DIR=$cache/bun"
+          } >> "$GITHUB_ENV"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Check Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          pkg-config --print-errors --exists libpipewire-0.3 libspa-0.2 gio-2.0 gstreamer-{app,audio,video}-1.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: rustup update --no-self-update stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: runner.environment == 'github-hosted'
         with:
           cache-workspace-crates: "true"
-          cache-on-failure: "true"
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: "false"
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        id: bun-cache
+        if: runner.environment == 'github-hosted'
         with:
           path: js/node_modules
           key: bun-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_VERSION }}-${{ hashFiles('js/bun.lock', 'js/package.json', 'js/bunfig.toml') }}
       - run: bun install --frozen-lockfile
-        id: bun-install
         working-directory: js
-      - name: Read the locked V8 version
-        id: v8
-        run: |
-          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
-          import tomllib
-          with open("Cargo.lock", "rb") as lock:
-              v8, = (package for package in tomllib.load(lock)["package"] if package["name"] == "v8")
-          print("version=" + v8["version"])
-          PYTHON
-      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        id: v8-cache
-        with:
-          path: |
-            target/debug/gn_out/obj
-            target/debug/build/gn_out/obj
-          key: rusty-v8-static-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.v8.outputs.version }}-all-features
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-nextest@0.9.152
           fallback: none
-      - run: cargo +stable nextest run --workspace --locked --all-features
-      - run: cargo +stable test --doc --workspace --locked --all-features
+      - run: rustup run stable cargo nextest run --workspace --locked --all-features
+      - run: rustup run stable cargo test --doc --workspace --locked --all-features
       - run: bun test
         working-directory: js
-      - name: Find a complete V8 archive
-        if: always() && github.ref == 'refs/heads/main' && steps.v8-cache.outputs.cache-hit != 'true'
-        id: v8-archive
-        run: |
-          for directory in target/debug/gn_out/obj target/debug/build/gn_out/obj; do
-            if [[ -s "$directory/librusty_v8.a" && -s "$directory/librusty_v8.sum" ]]; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        if: always() && steps.v8-archive.outputs.ready == 'true'
-        with:
-          path: |
-            target/debug/gn_out/obj
-            target/debug/build/gn_out/obj
-          key: ${{ steps.v8-cache.outputs.cache-primary-key }}
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        if: always() && github.ref == 'refs/heads/main' && steps.bun-install.outcome == 'success' && steps.bun-cache.outputs.cache-hit != 'true'
-        with:
-          path: js/node_modules
-          key: ${{ steps.bun-cache.outputs.cache-primary-key }}
