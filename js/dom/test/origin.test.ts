@@ -266,3 +266,17 @@ test('a blob: image (createImageBitmap of a Blob decodes through one) is the pag
   for (let i = 0; i < 50 && web.dom.loads.size < 2; i++) await web.wait(2)
   assert.deepEqual([1, 2].map((id) => [[...(web.dom.loads.get(id) ?? [])], web.dom.opaqueLoads.has(id)]), [[[1, 2, 3], false], [[1, 2, 3], false]])
 })
+
+test('an empty src ends the load in an error and removing src drops it, so nothing is left waiting (as in Chrome)', async () => {
+  using web = await page()
+  web.run(`globalThis.log = []
+    globalThis.track = (name) => { const img = globalThis[name] = new Image(); for (const t of ['load', 'error']) img.addEventListener(t, () => log.push(name + ' ' + t)); return img }
+    track('emptied').src = 'https://img.example.com/held.png'; emptied.src = ''
+    track('removed').src = 'https://img.example.com/held.png'; removed.removeAttribute('src')`)
+  web.endTask()
+  for (let i = 0; i < 3; i++) web.frame()
+  assert.deepEqual(web.json('log'), ['emptied error'])
+  const requests = web.host.frameRequests
+  web.frame()
+  assert.equal(web.host.frameRequests, requests, 'no image is waited for any more, so no frame is asked for')
+})

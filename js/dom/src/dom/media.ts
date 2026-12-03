@@ -92,7 +92,10 @@ export class HTMLImageElement extends HTMLElement {
     super[ATTRIBUTE_CHANGED](name, value, changed)
     // setting src fetches the image again (even to the value it has), and so does changing crossorigin (set to another
     // value, or removed) while there is a src: the native side does exactly the same (blitz `set_attribute_inner`)
-    const fetches = name === 'crossorigin' ? changed && !!dom.getAttribute(this[ID], 'src') : (name === 'src' || name === 'srcset') && !!value
+    // an empty src ends at once in an error (it waits for that report too); removing src drops the attempt in flight
+    // with no event, so nothing is waited for any more
+    if (name === 'src' && value === null) loading.delete(this[ID])
+    const fetches = name === 'crossorigin' ? changed && !!dom.getAttribute(this[ID], 'src') : name === 'src' ? value !== null : name === 'srcset' && !!value
     if (fetches) {
       loading.set(this[ID], this)
       frames.request()

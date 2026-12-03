@@ -389,6 +389,7 @@ export abstract class MockTree {
     const had = node.hasAttribute(name)
     node.removeAttribute(name)
     if (had && node.localName === 'img' && name === 'crossorigin' && node.getAttribute('src')) this._loadImage(id, node.getAttribute('src')!)
+    if (had && node.localName === 'img' && name === 'src') this._dropImage(id)
     return had
   }
   hasAttribute(id: number, name: string): boolean {
@@ -613,4 +614,5 @@ export abstract class MockTree {
   }
 
   abstract _loadImage(id: number, src: string): void
+  abstract _dropImage(id: number): void
 }

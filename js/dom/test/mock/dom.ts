@@ -269,6 +269,12 @@ export class MockDom extends MockTree implements DomNative {
   }
 
   _loadImage(id: number, src: string): void {
+    if (src === '') {
+      // as the native side: an empty src is an error at once, without an image
+      this.images.set(id, [0, 0, 2])
+      this.#loaded.push(id)
+      return
+    }
     // as the native side: an image it holds stays (and counts as loaded) until the new answer replaces it
     if (this.images.get(id)?.[2] !== 1) this.images.set(id, [0, 0, 0])
     if (/held/.test(src)) return
@@ -277,6 +283,9 @@ export class MockDom extends MockTree implements DomNative {
       this.images.set(id, /missing/.test(src) ? [0, 0, 2] : [16, 8, 1])
       this.#loaded.push(id)
     }, 1)
+  }
+  _dropImage(id: number): void {
+    this.images.delete(id)
   }
   _imageDone(id: number, state: number[]): void {
     this.images.set(id, state)
@@ -292,7 +301,7 @@ export class MockDom extends MockTree implements DomNative {
   }
   imageState(id: number): Float64Array {
     const node = this._node(id)
-    if (!node.getAttribute('src')) return Float64Array.of(0, 0, 3)
+    if (node.getAttribute('src') === null) return Float64Array.of(0, 0, 3)
     return Float64Array.from(this.images.get(id) ?? [0, 0, 0])
   }
   readonly openStates = new Map<number, { modal: boolean; open: boolean }>()
