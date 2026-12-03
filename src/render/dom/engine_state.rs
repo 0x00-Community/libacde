@@ -431,7 +431,8 @@ impl Engine {
             let Some(last) = self.ids.images.get_mut(&id) else { continue };
             // every ended attempt is reported once (it fires load or error), and a newly pending image too, so the page keeps
             // asking until its answer comes from the loader
-            let ended = loads != last.2 && matches!(state, LOADED | FAILED);
+            // (an empty src ends its attempt at once, with no image and so no src to show: NO_SRC)
+            let ended = loads != last.2 && state != LOADING;
             let report = ended || (state == LOADING && (last.1 != state || last.0 != src));
             last.2 = loads;
             if last.0 != src {

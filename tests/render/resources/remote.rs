@@ -165,6 +165,28 @@ fn only_the_latest_attempt_of_an_img_lands_on_it() {
 }
 
 #[test]
+fn an_empty_src_is_an_error_at_once_and_a_removed_one_ends_with_no_event() {
+    let (_doc, dom, loads) = page("<body><img id=e src='https://img.example.com/e.png'><img id=r src='https://img.example.com/r.png'></body>");
+    let (e, r) = (by_id(&dom, "e"), by_id(&dom, "r"));
+    dom.take_loaded();
+    take(&loads, "https://img.example.com/r.png").finish(Some(png()));
+    dom.take_loaded();
+    dom.set_attribute(r, "src", "https://img.example.com/r2.png").unwrap();
+    dom.take_loaded();
+
+    dom.set_attribute(e, "src", "").unwrap();
+    dom.remove_attribute(r, "src").unwrap();
+    assert_eq!(dom.take_loaded(), vec![e], "the empty src ends in an error; removing src reports nothing");
+    assert_eq!(dom.image_state(e).unwrap(), [0.0, 0.0, 2.0]);
+    assert_eq!(dom.image_state(r).unwrap(), [0.0, 0.0, 2.0], "the picture it had is gone");
+    take(&loads, "https://img.example.com/e.png").finish(Some(png()));
+    take(&loads, "https://img.example.com/r2.png").finish(Some(png()));
+    assert!(dom.take_loaded().is_empty(), "the answers of the dropped attempts land on nothing");
+    assert_eq!(dom.image_state(e).unwrap(), [0.0, 0.0, 2.0]);
+    assert_eq!(dom.image_state(r).unwrap(), [0.0, 0.0, 2.0]);
+}
+
+#[test]
 fn the_app_s_own_files_and_backend_images_are_its_own_origin() {
     let dir = std::env::temp_dir().join(format!("acde-own-images-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
