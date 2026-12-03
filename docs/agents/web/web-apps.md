@@ -317,9 +317,11 @@
     `<audio>` 共用 `HTMLMediaElement` 和混音器. `openVideo` 在线程 `acde-video` 里开 `Player`、等第一帧, 再把 `VideoSound` 交给这个 web 的
     混音器 (`Cmd::AddMedia`, 混音器的 `MediaSource`): 有声音时媒体时间跟着放出去的声音走 (解码跟不上就停在那里等), 没声音或声音轨先完了
     按混音器的时间走 (解码跟不上时不走: `Player::starved`, 有的轨队列空了又还没解完, 含 seek 后还没出帧; 所以等网络或解码时不跳过那一段), 到 `duration` 就结束 (`ended`). 帧在页面的动画帧里交 (`presentVideos`, 在播或刚 seek 的视频才要帧): `present`
-    取到媒体时间为止的最后一帧 (seek 后先交新位置的第一帧, 看 `Player::epoch`), 写进每个视频一张的 `GpuImage`
-    (`Gpu::upload`: 写进纹理后立刻空提交一次再 `poll`, 所以上传的暂存缓冲交给 GPU、用完就收回, 不靠别人提交; 以前每帧 3.6 MB (720p)
-    的暂存在没人出帧的窗口 (无窗口模式) 里一直攒着, 有窗口时也要等出帧才成批放掉, RSS 在 0.3 GB 和 1.3 GB 之间来回), 交给 render `Dom::video_image`: 节点的画面 (帧像素坐标, blitz 按 `object-fit` / `object-position` 放进内容框,
+    取到媒体时间为止的最后一帧 (seek 后先交新位置的第一帧, 看 `Player::epoch`), 写进每个视频两张轮流用的 `GpuImage` 里的一张
+    (`Picture`, `Gpu::upload`: 写进纹理后立刻空提交一次再 `poll`, 所以上传的暂存缓冲交给 GPU、用完就收回, 不靠别人提交; 以前每帧 3.6 MB (720p)
+    的暂存在没人出帧的窗口 (无窗口模式) 里一直攒着, 有窗口时也要等出帧才成批放掉, RSS 在 0.3 GB 和 1.3 GB 之间来回). 轮流用两张是为了让每帧的
+    画面是另一张图: 损坏区按绘制命令比较, 同一张图的新内容在命令上一模一样, 以前除了第一帧都不重画, 屏幕 (和 `shot`) 一直停在第一帧. 交给 render
+    `Dom::video_image`: 节点的画面 (帧像素坐标, blitz 按 `object-fit` / `object-position` 放进内容框,
     UA 样式 `object-fit: contain`) 加固有尺寸 (`set_video_size`, 变了重排; 没有帧时是 300×150). `videoWidth` / `videoHeight` 在
     `loadedmetadata` 时就有; 之后帧尺寸变了发 `resize` (`readyState` 是 `HAVE_NOTHING` 时不发, 照标准). `canPlayType` 按 `acde_media::TYPES`
     (平台能开的容器). 换源 / 去掉 `src` 清掉画面 (`clearVideo`); 播放器释放 (`Player` 的 drop) 在单独线程里停解码器, 不卡混音器和 JS.

@@ -107,13 +107,14 @@ impl MediaSource for VideoSound {
 pub struct Picture {
     node: u32,
     gpu: Option<Arc<Gpu>>,
-    image: Option<Arc<GpuImage>>,
+    images: [Option<Arc<GpuImage>>; 2],
+    shown: usize,
     pub size: Option<(u32, u32)>,
 }
 
 impl Picture {
     pub fn new(node: u32, gpu: Option<Arc<Gpu>>) -> Picture {
-        Picture { node, gpu, image: None, size: None }
+        Picture { node, gpu, images: [None, None], shown: 0, size: None }
     }
 
     pub fn black(&mut self) -> bool {
@@ -132,7 +133,8 @@ impl Picture {
         }
         let data = match &self.gpu {
             Some(gpu) => {
-                let image = match &self.image {
+                let next = 1 - self.shown;
+                let image = match &self.images[next] {
                     Some(image) if (image.texture.width(), image.texture.height()) == size => image.clone(),
                     _ => {
                         let texture = crate::gpu::texture(&gpu.device, size, wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC, "acde video");
@@ -141,7 +143,8 @@ impl Picture {
                 };
                 gpu.upload(&image, &frame.rgba, size);
                 image.painted();
-                self.image = Some(image.clone());
+                self.images[next] = Some(image.clone());
+                self.shown = next;
                 image.image()
             }
             None => peniko::ImageData {
@@ -161,7 +164,7 @@ impl Picture {
     }
 
     pub fn clear(&mut self) {
-        self.image = None;
+        self.images = [None, None];
         self.size = None;
         if let Some(Err(e)) = crate::host::dom::with_dom(|dom| dom.video_image(self.node, None)) {
             log::debug!("video: node {}: {e}", self.node);
