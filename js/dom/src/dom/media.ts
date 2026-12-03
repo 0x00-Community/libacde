@@ -397,9 +397,11 @@ export class HTMLMediaElement extends HTMLElement {
       file.then(opened, (error: unknown) => fail(4, String((error as Error)?.message ?? error)))
       return
     }
+    // Media is always fetched in CORS mode, so every frame is CORS-approved and the canvas may read it; the
+    // attribute only picks the credentials (`use-credentials` sends them, absent / "" / anything else does not).
+    const credentials = dom.getAttribute(this[ID], 'crossorigin')?.trim().toLowerCase() === 'use-credentials' ? 'include' : 'same-origin'
     const target = !mock && this[STREAMS](native) ? remoteTarget(url) : null
     if (target && native.openRemote) {
-      const credentials = dom.getAttribute(this[ID], 'crossorigin')?.trim().toLowerCase() === 'use-credentials' ? 'include' : 'same-origin'
       const load = new RemoteLoad(native, media, url, target, credentials)
       this.#remote = load
       let started: Promise<Opened>
@@ -415,7 +417,7 @@ export class HTMLMediaElement extends HTMLElement {
       })
       return
     }
-    fetch(url)
+    fetch(url, { credentials })
       .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(`HTTP ${response.status}`))))
       .then(
         (bytes) => {
