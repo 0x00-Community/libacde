@@ -96,6 +96,9 @@ test('an image with nothing decoded draws nothing; a broken one throws, as in Ch
   const pending = { drawImage: 'ok', createPattern: 'null', VideoFrame: "InvalidStateError: Failed to construct 'VideoFrame': Invalid source state" }
   assert.deepEqual(web.json(`${ops}(held)`), pending, 'still loading')
   assert.deepEqual(web.json(`${ops}(empty)`), pending, 'no src')
+  const bitmap = (name: string) => web.run<Promise<string>>(`createImageBitmap(${name}).then(() => 'ok', (e) => e.name + ': ' + e.message)`)
+  const unusable = "InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The image source is not usable."
+  assert.deepEqual([await bitmap('held'), await bitmap('empty')], [unusable, unusable], 'not waited for, as in Chrome')
   assert.deepEqual(web.json(READS), CLEAN)
   web.dom._imageDone(id, [0, 0, 2])
   web.frame()
@@ -104,6 +107,7 @@ test('an image with nothing decoded draws nothing; a broken one throws, as in Ch
     createPattern: "InvalidStateError: Failed to execute 'createPattern' on 'CanvasRenderingContext2D': Source image is in the 'broken' state.",
     VideoFrame: "SecurityError: Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources.",
   }, 'broken (Chrome counts a broken image as tainted for VideoFrame)')
+  assert.equal(await bitmap('held'), "InvalidStateError: Failed to execute 'createImageBitmap' on 'Window': The HTMLImageElement provided is in the 'broken' state.")
   assert.deepEqual(web.json(READS), CLEAN)
   const sourceClean = web.run<string>(`(() => { const gl = document.createElement('canvas').getContext('webgl'); if (!gl) return 'no webgl'
     try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, held); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, empty); return 'ok' } catch (e) { return e.name } })()`)

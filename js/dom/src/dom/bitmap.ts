@@ -8,7 +8,7 @@ import { ImageData } from '../core/imagedata'
 import { inTransfer, transferable } from '../core/message'
 import { canvases, canvasSources, OffscreenContext2d, SURFACE, type CanvasNative, type Surface } from './canvas'
 import { origins } from './canvas/origin'
-import { canvasRealm } from './canvas/surface'
+import { canvasRealm, drawable as canvasDrawable } from './canvas/surface'
 import { webglContexts, type WebGLContextBase } from '../webgl/index'
 
 const TOKEN = Symbol('token')
@@ -296,9 +296,11 @@ async function drawable(source: unknown): Promise<[unknown, number, number]> {
   if (source instanceof Blob) return offscreen.decode(source)
   const local = (source as { localName?: string } | null)?.localName
   if (local === 'img') {
-    const img = source as { complete: boolean; decode(): Promise<void>; naturalWidth: number; naturalHeight: number }
-    if (!img.complete) await img.decode().catch(() => {})
-    if (!img.naturalWidth || !img.naturalHeight) throw new DOMException('The source image is not decoded', 'InvalidStateError')
+    // as Chrome: an image not loaded yet (or without a src) is not usable, it is not waited for
+    const usable = canvasDrawable(source)?.usable
+    if (usable === 'broken') throw new DOMException("Failed to execute 'createImageBitmap' on 'Window': The HTMLImageElement provided is in the 'broken' state.", 'InvalidStateError')
+    const img = source as { naturalWidth: number; naturalHeight: number }
+    if (usable !== 'yes' || !img.naturalWidth || !img.naturalHeight) throw new DOMException("Failed to execute 'createImageBitmap' on 'Window': The image source is not usable.", 'InvalidStateError')
     return [source, img.naturalWidth, img.naturalHeight]
   }
   if (local === 'canvas' || source instanceof OffscreenCanvas) {
