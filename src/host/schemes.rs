@@ -4,6 +4,9 @@ use crate::host::binding::{Error, ErrorKind, Value};
 
 /// the header that names the app scheme a request to the app's own backend is for; the runtime writes it, a page cannot
 pub const SCHEME_HEADER: &str = "acde-scheme";
+/// the header with the URL the page asked for (without its fragment), as it was: a handler sees exactly that URL, also when
+/// it has no host (`safe-file:///Users/a.css`), which the Host header cannot say; the runtime writes it, a page cannot
+pub const SCHEME_URL_HEADER: &str = "acde-scheme-url";
 
 const RESERVED: [&str; 17] = [
     "http",
@@ -90,18 +93,20 @@ pub fn origin_of(url: &url::Url) -> Option<String> {
 /// request target and the headers the backend gets: the runtime's `acde-scheme` (and the URL's host) for a scheme URL, and no
 /// `acde-scheme` a page wrote.
 pub fn backend_request(target: &str, mut headers: Vec<Vec<String>>) -> Result<(String, Vec<Vec<String>>), String> {
-    headers.retain(|pair| !pair.first().is_some_and(|name| name.eq_ignore_ascii_case(SCHEME_HEADER)));
+    headers.retain(|pair| !pair.first().is_some_and(|name| name.eq_ignore_ascii_case(SCHEME_HEADER) || name.eq_ignore_ascii_case(SCHEME_URL_HEADER)));
     if target.starts_with('/') || target.is_empty() {
         return Ok((target.to_owned(), headers));
     }
-    let url = url::Url::parse(target).map_err(|e| format!("{target}: {e}"))?;
+    let mut url = url::Url::parse(target).map_err(|e| format!("{target}: {e}"))?;
     let Some(scheme) = find(url.scheme()) else {
         return Err(format!("{target}: not a URL of the app's own"));
     };
-    let host = match (url.host_str(), url.port()) {
+    url.set_fragment(None);
+    // a URL without a host (safe-file:///path) still makes an HTTP request, which needs a Host: the handler gets the URL itself
+    let host = match (url.host_str().filter(|h| !h.is_empty()), url.port()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         (Some(host), None) => host.to_owned(),
-        (None, _) => String::new(),
+        (None, _) => "localhost".to_owned(),
     };
     let path = match url.query() {
         Some(query) => format!("{}?{query}", url.path()),
@@ -111,6 +116,7 @@ pub fn backend_request(target: &str, mut headers: Vec<Vec<String>>) -> Result<(S
     headers.retain(|pair| !pair.first().is_some_and(|name| name.eq_ignore_ascii_case("host")));
     headers.push(vec!["host".to_owned(), host]);
     headers.push(vec![SCHEME_HEADER.to_owned(), scheme.name]);
+    headers.push(vec![SCHEME_URL_HEADER.to_owned(), url.to_string()]);
     Ok((path, headers))
 }
 
@@ -145,8 +151,12 @@ mod tests {
         assert!(is_app_url("app://obsidian.md/"));
         assert!(!is_app_url("other://x/"));
 
-        let page =
-            vec![vec!["acde-scheme".to_owned(), "forged".to_owned()], vec!["Host".to_owned(), "evil".to_owned()], vec!["accept".to_owned(), "*/*".to_owned()]];
+        let page = vec![
+            vec!["acde-scheme".to_owned(), "forged".to_owned()],
+            vec!["Acde-Scheme-Url".to_owned(), "app://evil/".to_owned()],
+            vec!["Host".to_owned(), "evil".to_owned()],
+            vec!["accept".to_owned(), "*/*".to_owned()],
+        ];
         let (path, headers) = backend_request("app://obsidian.md/i18n/en.json?v=1#x", page.clone()).unwrap();
         assert_eq!(path, "/i18n/en.json?v=1");
         assert_eq!(
@@ -154,12 +164,18 @@ mod tests {
             vec![
                 vec!["accept".to_owned(), "*/*".to_owned()],
                 vec!["host".to_owned(), "obsidian.md".to_owned()],
-                vec!["acde-scheme".to_owned(), "app".to_owned()]
+                vec!["acde-scheme".to_owned(), "app".to_owned()],
+                vec!["acde-scheme-url".to_owned(), "app://obsidian.md/i18n/en.json?v=1".to_owned()]
             ]
         );
+        // a URL without a host (Zettlr's safe-file:///path): a valid Host, and the handler gets the URL as it was
+        let (path, headers) = backend_request("plain:///Users/a%20b/custom.css", page.clone()).unwrap();
+        assert_eq!(path, "/Users/a%20b/custom.css");
+        assert!(headers.contains(&vec!["host".to_owned(), "localhost".to_owned()]), "{headers:?}");
+        assert!(headers.contains(&vec!["acde-scheme-url".to_owned(), "plain:///Users/a%20b/custom.css".to_owned()]), "{headers:?}");
         let (path, headers) = backend_request("/__acde_electron/rpc", page.clone()).unwrap();
         assert_eq!(path, "/__acde_electron/rpc");
-        assert!(!headers.iter().any(|h| h[0] == "acde-scheme"), "a page cannot name the scheme");
+        assert!(!headers.iter().any(|h| h[0].eq_ignore_ascii_case("acde-scheme") || h[0].eq_ignore_ascii_case("acde-scheme-url")), "a page cannot name the scheme or its URL");
         assert!(backend_request("other://x/y", page.clone()).is_err(), "only the app's schemes reach its backend");
         assert!(backend_request("https://example.com/", page).is_err());
         clear();
