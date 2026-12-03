@@ -8,6 +8,7 @@ import { webglContexts, type WebGLContextBase } from '../../webgl/index'
 import { ATTRIBUTE_CHANGED, setAttribute } from '../element'
 import { createHtml, HTMLElement, register } from '../html'
 import { dom, ID } from '../realm'
+import { origins } from './origin'
 import { offscreen, placeholders, type OffscreenCanvas } from '../bitmap'
 import { CanvasContext2d, canvases, SURFACE, type CanvasElement, type Surface } from '../canvas'
 
@@ -68,12 +69,14 @@ export class HTMLCanvasElement extends HTMLElement {
   }
 
   toDataURL(type = 'image/png', _quality?: number): string {
+    origins.check(this, 'toDataURL')
     const webgl = webglContexts.png(this)
     if (webgl !== undefined) return webgl ? `data:image/png;base64,${base64(webgl)}` : 'data:,'
     return gpuContexts.dataURL(this) ?? canvases.toDataURL(this as unknown as CanvasElement, String(type))
   }
 
   toBlob(callback: (blob: Blob | null) => void, type = 'image/png', quality?: number): void {
+    origins.check(this, 'toBlob')
     const webgl = webglContexts.png(this)
     if (webgl !== undefined) {
       host.setTimer(0, () => callback(webgl ? new Blob([webgl], { type: 'image/png' }) : null))
@@ -109,6 +112,7 @@ export class HTMLCanvasElement extends HTMLElement {
   }
 
   captureStream(frameRate?: number): unknown {
+    origins.check(this, 'captureStream')
     return canvasCapture.stream(this, frameRate)
   }
 }

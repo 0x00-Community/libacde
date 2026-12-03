@@ -9,6 +9,7 @@ import { tag } from '../core/host'
 import { bitmaps, ImageBitmap, OffscreenCanvas } from './bitmap'
 import { ImageData } from '../core/imagedata'
 import { canvasSources } from './canvas'
+import { sourceClean } from './canvas/surface'
 import { DOMRectReadOnly } from './geometry'
 
 const TOKEN = Symbol('token')
@@ -253,6 +254,7 @@ export class VideoFrame {
       this.#s = VideoFrame.#fromBuffer(bytesOf(source), init)
       return
     }
+    if (!sourceClean(source)) throw new DOMException("Failed to construct 'VideoFrame': The image is not origin-clean.", 'SecurityError')
     const [width, height, time] = sourceSize(source)
     if (!width || !height) throw new DOMException("Failed to construct 'VideoFrame': The source has no pixels.", 'InvalidStateError')
     const timestamp = init.timestamp ?? time

@@ -3,6 +3,7 @@ import { tag } from '../core/host'
 import { ImageData } from '../core/imagedata'
 import { parseColor, type Rgba } from './canvas/color'
 import { parseFilter } from './canvas/filter'
+import { origins } from './canvas/origin'
 import { COMMANDS, Path2D } from './canvas/path'
 import { CommandWriter } from './canvas/writer'
 import { DOMMatrix } from './geometry'
@@ -225,6 +226,10 @@ class Context2d {
       this.#changed(SHADOW)
     }
   }
+  #pattern(v: unknown): void {
+    if (v instanceof CanvasPattern && !v[PAINT].source.clean) origins.taint(this.canvas)
+  }
+
   #set<K extends keyof State>(key: K, v: State[K], bits: number, valid: () => unknown): void {
     if (v !== this.#state[key] && valid()) {
       this.#state[key] = v
@@ -277,12 +282,14 @@ class Context2d {
     return this.#state.fill
   }
   set fillStyle(v: Style) {
+    this.#pattern(v)
     this.#set('fill', v, FILL, () => (typeof v === 'string' ? parseColor(v) : v instanceof CanvasGradient || v instanceof CanvasPattern))
   }
   get strokeStyle(): Style {
     return this.#state.stroke
   }
   set strokeStyle(v: Style) {
+    this.#pattern(v)
     this.#set('stroke', v, STROKE, () => (typeof v === 'string' ? parseColor(v) : v instanceof CanvasGradient || v instanceof CanvasPattern))
   }
   get lineWidth(): number {
@@ -543,6 +550,7 @@ class Context2d {
     const [sx, sy, sw, sh, dx, dy, dw, dh] =
       a.length >= 8 ? a : a.length >= 4 ? [0, 0, iw, ih, a[0]!, a[1]!, a[2]!, a[3]!] : [0, 0, iw, ih, a[0]!, a[1]!, iw, ih]
     if (![sx, sy, dx, dy].every(Number.isFinite)) return
+    if (!image.clean) origins.taint(this.canvas)
     this.#sync(NEEDS_IMAGE)
     this.#cmd().u8(Sub.DrawImage).u8(image.kind).u32(image.id).f32(sx!, sy!, sw!, sh!, dx!, dy!, dw!, dh!)
   }
@@ -571,6 +579,7 @@ class Context2d {
     if (!sw || !sh) throw new DOMException('getImageData: zero width or height', 'IndexSizeError')
     const width = Math.abs(Math.trunc(sw)), height = Math.abs(Math.trunc(sh))
     if (width * height > canvasLimits()[1]) throw new RangeError(`getImageData: ${width}x${height} is more pixels than any canvas has`)
+    origins.check(this.canvas, 'getImageData')
     const bytes = canvases.pixels(this.canvas, sx, sy, sw, sh)
     const data = bytes && bytes.length === width * height * 4 ? new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.length) : new Uint8ClampedArray(width * height * 4)
     return new ImageData(data, width, height)
@@ -774,12 +783,14 @@ class CanvasContexts {
   }
 
   pixels(canvas: CanvasElement, sx: number, sy: number, sw: number, sh: number): Uint8Array | null {
+    origins.check(canvas, 'getImageData')
     this.flush()
     const { id, native } = canvas[SURFACE]
     return native.getImageData(id, sx, sy, sw, sh)
   }
 
   toDataURL(canvas: CanvasElement, type: string): string {
+    origins.check(canvas, 'toDataURL')
     this.flush()
     const { id, native } = canvas[SURFACE]
     return native.toDataURL(id, type)

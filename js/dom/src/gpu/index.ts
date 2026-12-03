@@ -1,5 +1,5 @@
 import { defineHandlers, Event, EventTarget, fire } from '../core/event'
-import { canvasVersions } from '../dom/canvas/surface'
+import { canvasVersions, sourceClean } from '../dom/canvas/surface'
 import { gpuFrames } from './frames'
 import { DOMException, guard, nativeException } from '../core/exception'
 import { base64 } from '../core/encoding'
@@ -423,6 +423,7 @@ class GPUQueue extends Base {
   }
 
   copyExternalImageToTexture(source: Dict, destination: Dict, copySize: unknown): void {
+    if (!sourceClean(source.source)) throw new DOMException('copyExternalImageToTexture: the source is not origin-clean', 'SecurityError')
     const pixels = externalPixels(source.source)
     if (!pixels) throw new DOMException('copyExternalImageToTexture: the source has no pixels', 'OperationError')
     const size = extent(copySize)

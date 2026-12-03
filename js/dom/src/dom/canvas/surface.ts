@@ -1,4 +1,6 @@
+import { resolveUrl } from '../env'
 import { dom, ID } from '../realm'
+import { origins } from './origin'
 
 export const canvasRealm = {
   parseColor: (text: string): ArrayLike<number> | null => dom.parseColor(text),
@@ -51,6 +53,13 @@ export interface Drawable {
   readonly id: number
   readonly width: number
   readonly height: number
+  readonly clean: boolean
+}
+
+function imageUrls(id: number): string[] {
+  const src = dom.getAttribute(id, 'src')
+  const set = (dom.getAttribute(id, 'srcset') ?? '').split(',').map((c) => c.trim().split(/\s+/)[0]!).filter(Boolean)
+  return [src, ...set].filter((u): u is string => !!u).map(resolveUrl)
 }
 
 export function drawable(source: unknown): Drawable | null {
@@ -58,13 +67,18 @@ export function drawable(source: unknown): Drawable | null {
   if (image && typeof image === 'object' && SURFACE in image) {
     const canvas = image as unknown as CanvasElement
     canvasSources.present(canvas)
-    return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height }
+    return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height, clean: origins.canvasClean(canvas) }
   }
   if (image?.localName === 'video') {
     const video = image as { videoWidth?: number; videoHeight?: number; readyState?: number; [ID]?: number }
     if (!video.videoWidth || !video.videoHeight || (video.readyState ?? 0) < 2) return null
-    return { kind: 1, id: video[ID]!, width: video.videoWidth, height: video.videoHeight }
+    return { kind: 1, id: video[ID]!, width: video.videoWidth, height: video.videoHeight, clean: true }
   }
   if (image?.localName !== 'img') return null
-  return { kind: 0, id: image[ID]!, width: image.naturalWidth || NaN, height: image.naturalHeight || NaN }
+  return { kind: 0, id: image[ID]!, width: image.naturalWidth || NaN, height: image.naturalHeight || NaN, clean: origins.imageClean(imageUrls(image[ID]!)) }
+}
+
+export function sourceClean(source: unknown): boolean {
+  const image = drawable(source)
+  return !image || image.clean
 }

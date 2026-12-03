@@ -3,6 +3,7 @@ import { bitmaps, ImageBitmap } from '../dom/bitmap'
 import { VideoFrame, videoFrames } from '../dom/videoframe'
 import { ImageData } from '../core/imagedata'
 import { canvases, SURFACE, type Surface } from '../dom/canvas'
+import { sourceClean } from '../dom/canvas/surface'
 import { ID } from '../dom/realm'
 import { WEBGL1, WEBGL2 } from './constants'
 import type { WebGLContextBase } from './context'
@@ -62,6 +63,7 @@ export function webglTyped<T extends Float32Array | Int32Array | Uint32Array>(
 }
 
 export function webglSource(source: unknown): [number, number, number, Uint8Array | null] | null {
+  if (!(source instanceof ImageData) && !sourceClean(source)) throw new DOMException('The image element contains cross-origin data, and may not be loaded.', 'SecurityError')
   canvases.flush()
   if (source instanceof ImageBitmap) {
     const canvas = bitmaps.canvas(source)

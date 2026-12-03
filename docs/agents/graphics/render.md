@@ -118,6 +118,15 @@
   `OffscreenCanvas`, 支持裁剪矩形、`resizeWidth` / `resizeHeight`、`imageOrientation: 'flipY'`、`premultiplyAlpha` (WebGL 上传时按它, 不看
   `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源报 `NotSupportedError`. 2D `drawImage` 和 WebGPU 外部拷贝收它.
   `ImageBitmap` 可以克隆 (按像素), 也可以经 `postMessage` / `structuredClone` 转移 (照样按像素复制, 源对象随后关闭).
+- 画布的 origin-clean (acde-dom `dom/canvas/origin.ts`, 照 HTML 规范): 每个能画的来源 (`drawable`) 带 `clean`: 画布和 `OffscreenCanvas` 看自己有没有被污染;
+  `ImageBitmap` / `VideoFrame` 落到它们内部的画布 (建的时候是把来源画进去的, 污染跟着过去); `<img>` 只在它的地址 (`src` 和 `srcset` 的每个候选) 都是页面同源、
+  `data:` 或本源的 `blob:`, 且没有被重定向到别的源 (`loadResource` 按回答的最终地址记下不透明的图, `imageOrigins`) 时干净; `<video>` 总是干净的, 因为它能有帧
+  只有这几条路: 网络和后端按 CORS 取 (没过 CORS 就打不开, 重定向的每一跳都查), 包里的文件只给页面同源的地址, `blob:` / `data:` 经 `fetch`, `srcObject` 的流来自
+  摄像头或干净画布的 `captureStream` (被污染的画布 `captureStream` 抛 `SecurityError`). 画了不干净的来源 (`drawImage`、把它的图案设成 `fillStyle` /
+  `strokeStyle`) 就把画布标成被污染 (`origins.taint`, 不能恢复); 被污染的画布 `getImageData` / `toDataURL` / `toBlob` / `convertToBlob` / `captureStream` 抛
+  `SecurityError` (`canvases.pixels` / `toDataURL` 里也查一遍), 它的 `ImageBitmap` 克隆或转移是 `DataCloneError`; 不干净的来源交给 WebGL
+  `texImage2D` / `texSubImage2D` (`webglSource`)、WebGPU `copyExternalImageToTexture` 或 `new VideoFrame` 抛 `SecurityError`, 所以 WebGL / WebGPU 的画布本身不会被污染.
+  以前没有这个标记, 跨源 `<img>` 画进画布后 `getImageData` 能读出像素. 还没有: `<img crossorigin>` 按 CORS 取 (现在照样 no-cors, 跨源的图都算不干净, 比 Chrome 严).
   2D `drawImage(video)` 画视频当前的帧: 有帧 (`readyState` 至少 `HAVE_CURRENT_DATA`) 时按种类 1、视频节点的编号交给原生, `CanvasEnv::source` 取节点的
   画面 (`video_image` 放的那张图), 尺寸是 `videoWidth` / `videoHeight` (`video_size`); 还没有帧时什么也不画, 照标准不报错.
   `drawImage` 和 `createImageBitmap` 经同一个钩子 `canvasSources.resolve` 把图片源换成画布; `ImageBitmap` 和 `VideoFrame` (`dom/videoframe.ts`)

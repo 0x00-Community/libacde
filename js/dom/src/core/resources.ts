@@ -52,6 +52,22 @@ export function reportServed(url: string, destination: string, cached = false): 
   tracked?.end(0)
 }
 
+const opaqueImages = new Set<string>()
+
+function normal(url: string): string {
+  try {
+    return new URL(url).href
+  } catch {
+    return url
+  }
+}
+
+export const imageOrigins = {
+  opaque(url: string): boolean {
+    return opaqueImages.has(normal(url))
+  },
+}
+
 export function loadResource(given: string, destination: string, cors: string, done: (bytes: Uint8Array | null, opaque: boolean) => void): void {
   const url = aliasedUrl(given)
   const kind = KINDS[destination] ?? 'fetch'
@@ -81,6 +97,7 @@ export function loadResource(given: string, destination: string, cors: string, d
       return done(null, false)
     }
     served(kind, url, routed.asset)
+    if (routed.crossOrigin && destination === 'image') for (const at of [given, url]) opaqueImages.add(normal(at))
     return done(routed.asset.bytes, routed.crossOrigin === true)
   }
   const accept = ACCEPT[destination]
@@ -95,6 +112,7 @@ export function loadResource(given: string, destination: string, cors: string, d
     head(head) {
       wrong = problem(destination, head.status, headerOf(head.headers, 'content-type') ?? '')
       opaque = request.mode !== 'cors' && (new URL(url).origin !== own || new URL(head.url).origin !== own)
+      if (opaque && destination === 'image') for (const at of [given, url]) opaqueImages.add(normal(at))
     },
     chunk(data) {
       chunks.push(data)
