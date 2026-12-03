@@ -3,6 +3,7 @@ export type MainOp = 'get' | 'set' | 'has' | 'keys' | 'descriptor' | 'define' | 
 export interface MainSide {
   readonly helper: (op: MainOp, key?: PropertyKey, value?: unknown) => unknown
   readonly bridge: (fn: (...args: unknown[]) => unknown) => (...args: unknown[]) => unknown
+  readonly enter: <T>(run: () => T) => T
 }
 
 export type WorldMode = 'isolated' | 'shared'
@@ -283,7 +284,7 @@ export class Membrane {
     const intrinsics = this.#main_
     if (intrinsics.ports && typeof globalThis.MessagePort === 'function' && object instanceof globalThis.MessagePort) return this.#portToMain(object, intrinsics.ports)
     if (object instanceof Promise) {
-      return new intrinsics.Promise((resolve, reject) => {
+      const settle = (resolve: AnyFunction, reject: AnyFunction) => {
         object.then(
           (v) => {
             let converted: unknown
@@ -296,7 +297,8 @@ export class Membrane {
           },
           (e) => reject(this.thrownToMain(e)),
         )
-      })
+      }
+      return new intrinsics.Promise(this.#main.bridge(settle as AnyFunction) as ConstructorParameters<PromiseConstructor>[0])
     }
     if (isView(object)) {
       const view = object as ArrayBufferView
@@ -346,6 +348,10 @@ export class Membrane {
       }
       return out
     }
+  }
+
+  inMain<T>(run: () => T): T {
+    return this.#main.enter(run)
   }
 
   thrownToMain(error: unknown): unknown {
@@ -476,14 +482,17 @@ export class Membrane {
       },
       apply(_shadow, thisArg, args) {
         try {
-          return membrane.fromMain(apply(target as AnyFunction, membrane.toMain(thisArg), args.map((arg) => membrane.toMain(arg))))
+          const receiver = membrane.toMain(thisArg)
+          const given = args.map((arg) => membrane.toMain(arg))
+          return membrane.fromMain(main.enter(() => apply(target as AnyFunction, receiver, given)))
         } catch (error) {
           throw membrane.fromMain(error)
         }
       },
       construct(_shadow, args) {
         try {
-          return membrane.fromMain(construct(target as new (...a: unknown[]) => object, args.map((arg) => membrane.toMain(arg)))) as object
+          const given = args.map((arg) => membrane.toMain(arg))
+          return membrane.fromMain(main.enter(() => construct(target as new (...a: unknown[]) => object, given))) as object
         } catch (error) {
           throw membrane.fromMain(error)
         }

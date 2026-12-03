@@ -15,6 +15,7 @@ export interface WorldNatives {
   readonly backend?: Omit<BackendTransport, 'port'>
   readonly main: MainSide['helper']
   readonly bridge: MainSide['bridge']
+  readonly enter: MainSide['enter']
   readonly mainFunction: (source: string) => (...args: unknown[]) => unknown
   readonly options: WorldOptions
 }
@@ -50,7 +51,7 @@ function mainKeys(main: MainSide['helper']): Set<PropertyKey> {
 
 export default function boot(natives: WorldNatives): WorldControl {
   const { host, options } = natives
-  const membrane = new Membrane({ helper: natives.main, bridge: natives.bridge }, options.mode)
+  const membrane = new Membrane({ helper: natives.main, bridge: natives.bridge, enter: natives.enter }, options.mode)
   const window = membrane.window as { location?: { href?: string } }
   const global = globalThis as unknown as Record<PropertyKey, unknown>
   installWorldScope(globalThis, host, {
@@ -69,9 +70,10 @@ export default function boot(natives: WorldNatives): WorldControl {
     executeInMainWorld: ({ func, args = [] }: { func: (...args: unknown[]) => unknown; args?: unknown[] }): unknown => {
       if (typeof func !== 'function') throw new TypeError('executeInMainWorld: func is a function')
       const made = natives.mainFunction(Function.prototype.toString.call(func))
-      return membrane.fromMain(Reflect.apply(made, undefined, args.map((arg) => membrane.toMain(arg))))
+      const given = args.map((arg) => membrane.toMain(arg))
+      return membrane.fromMain(membrane.inMain(() => Reflect.apply(made, undefined, given)))
     },
-    importInMainWorld: (url: string): Promise<unknown> => Promise.resolve(membrane.fromMain(options.importInMain(String(url)))).then(() => undefined),
+    importInMainWorld: (url: string): Promise<unknown> => Promise.resolve(membrane.fromMain(membrane.inMain(() => options.importInMain(String(url))))).then(() => undefined),
   }
   host.defineModule('acde:world', { world, default: world })
   return {
