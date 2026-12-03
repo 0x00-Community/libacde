@@ -438,6 +438,8 @@ export class WindowControlsOverlayGeometryChangeEvent extends Event {
 }
 tag(WindowControlsOverlayGeometryChangeEvent)
 
+export let setTitlebarArea: (overlay: WindowControlsOverlay, area: TitlebarArea | null) => void
+
 export class WindowControlsOverlay extends EventTarget {
   #area: TitlebarArea | null = null
 
@@ -454,17 +456,15 @@ export class WindowControlsOverlay extends EventTarget {
     return new DOMRect(...(this.#area ?? [0, 0, 0, 0]))
   }
 
-  static set(overlay: WindowControlsOverlay, area: TitlebarArea | null): void {
-    const same = area === null ? overlay.#area === null : overlay.#area?.every((n, i) => n === area[i])
-    if (same) return
-    overlay.#area = area === null ? null : [...area]
-    for (const [i, name] of TITLEBAR_ENVIRONMENT.entries()) dom.setEnvironment(name, area === null ? null : `${area[i]}px`)
-    const init = { titlebarAreaRect: overlay.getTitlebarAreaRect(), visible: overlay.visible }
-    fire(overlay, new WindowControlsOverlayGeometryChangeEvent('geometrychange', init))
-  }
-
-  static create(): WindowControlsOverlay {
-    return new WindowControlsOverlay(KEY)
+  static {
+    setTitlebarArea = (overlay, area) => {
+      const same = area === null ? overlay.#area === null : overlay.#area?.every((n, i) => n === area[i])
+      if (same) return
+      overlay.#area = area === null ? null : [...area]
+      for (const [i, name] of TITLEBAR_ENVIRONMENT.entries()) dom.setEnvironment(name, area === null ? null : `${area[i]}px`)
+      const init = { titlebarAreaRect: overlay.getTitlebarAreaRect(), visible: overlay.visible }
+      fire(overlay, new WindowControlsOverlayGeometryChangeEvent('geometrychange', init))
+    }
   }
 }
 tag(WindowControlsOverlay)
@@ -475,7 +475,7 @@ export class Navigator {
   readonly #clipboard = new Clipboard()
   readonly #media = new MediaDevices()
   readonly #permissions = new Permissions(KEY, (name) => permissionState(name))
-  readonly #overlay = WindowControlsOverlay.create()
+  readonly #overlay = new WindowControlsOverlay(KEY)
 
   constructor(options: NavigatorOptions) {
     this.#options = options

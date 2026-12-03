@@ -11,7 +11,7 @@ import {
 import {
   type Base, type CanvasLike, contextHooks, isWebglSampler as isSampler, type View, webglBytes as bytesOf, webglContextId as CONTEXT, webglEnums as C,
   webglGeneration as GENERATION, webglHooks, webglNative as native, webglObjectId as OBJECT, webglOwner as OWNER, webglSource as sourceOf,
-  webglToken as TOKEN,
+  webglToken as TOKEN, webglUniform,
 } from './shared'
 
 export class WebGLContextBase {
@@ -623,7 +623,7 @@ export class WebGLContextBase {
     const scalar = [C.FLOAT, C.INT, C.UNSIGNED_INT, C.BOOL].includes(r.type) || r.type >= C.SAMPLER_2D && r.type <= C.SAMPLER_CUBE || isSampler(r.type)
     return scalar ? (v as ArrayLike<number>)[0] : v
   }
-  _uniform(location: WebGLUniformLocation | null, kind: number, n: number, m: number, transpose: boolean, data: Float32Array | Int32Array | Uint32Array): void {
+  [webglUniform](location: WebGLUniformLocation | null, kind: number, n: number, m: number, transpose: boolean, data: Float32Array | Int32Array | Uint32Array): void {
     if (location == null || this.#lost) return
     if (!(location instanceof WebGLUniformLocation)) throw new TypeError('expected WebGLUniformLocation')
     if (location.program[OWNER] !== this) return void native.error(this.#c, C.INVALID_OPERATION)

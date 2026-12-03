@@ -25,6 +25,8 @@ export const NodeFilter = {
 
 type Filter = ((node: Node) => number) | { acceptNode(node: Node): number } | null
 
+const ACCEPT = Symbol('accept')
+
 class Traversal {
   readonly #root: Node
   readonly #show: number
@@ -47,7 +49,7 @@ class Traversal {
     return this.#filter
   }
 
-  protected accept(id: number): number {
+  protected [ACCEPT](id: number): number {
     const bit = 1 << (dom.nodeType(id) - 1)
     if (!(this.#show & bit)) return NodeFilter.FILTER_SKIP
     const filter = this.#filter
@@ -92,7 +94,7 @@ export class TreeWalker extends Traversal {
     let node = this.#current
     while (node !== NONE && node !== this.#rootId()) {
       node = dom.parent(node)
-      if (node !== NONE && this.accept(node) === NodeFilter.FILTER_ACCEPT) return this.#move(node)
+      if (node !== NONE && this[ACCEPT](node) === NodeFilter.FILTER_ACCEPT) return this.#move(node)
     }
     return null
   }
@@ -100,7 +102,7 @@ export class TreeWalker extends Traversal {
   #children(first: boolean): Node | null {
     let node = first ? dom.firstChild(this.#current) : dom.lastChild(this.#current)
     while (node !== NONE) {
-      const result = this.accept(node)
+      const result = this[ACCEPT](node)
       if (result === NodeFilter.FILTER_ACCEPT) return this.#move(node)
       if (result === NodeFilter.FILTER_SKIP) {
         const child = first ? dom.firstChild(node) : dom.lastChild(node)
@@ -138,14 +140,14 @@ export class TreeWalker extends Traversal {
       let sibling = next ? dom.nextSibling(node) : dom.previousSibling(node)
       while (sibling !== NONE) {
         node = sibling
-        const result = this.accept(node)
+        const result = this[ACCEPT](node)
         if (result === NodeFilter.FILTER_ACCEPT) return this.#move(node)
         sibling = next ? dom.firstChild(node) : dom.lastChild(node)
         if (result === NodeFilter.FILTER_REJECT || sibling === NONE) sibling = next ? dom.nextSibling(node) : dom.previousSibling(node)
       }
       node = dom.parent(node)
       if (node === NONE || node === this.#rootId()) return null
-      if (this.accept(node) === NodeFilter.FILTER_ACCEPT) return null
+      if (this[ACCEPT](node) === NodeFilter.FILTER_ACCEPT) return null
     }
   }
 
@@ -163,10 +165,10 @@ export class TreeWalker extends Traversal {
       let sibling = dom.previousSibling(node)
       while (sibling !== NONE) {
         node = sibling
-        let result = this.accept(node)
+        let result = this[ACCEPT](node)
         while (result !== NodeFilter.FILTER_REJECT && dom.lastChild(node) !== NONE) {
           node = dom.lastChild(node)
-          result = this.accept(node)
+          result = this[ACCEPT](node)
         }
         if (result === NodeFilter.FILTER_ACCEPT) return this.#move(node)
         sibling = dom.previousSibling(node)
@@ -175,7 +177,7 @@ export class TreeWalker extends Traversal {
       const parent = dom.parent(node)
       if (parent === NONE) return null
       node = parent
-      if (this.accept(node) === NodeFilter.FILTER_ACCEPT) return this.#move(node)
+      if (this[ACCEPT](node) === NodeFilter.FILTER_ACCEPT) return this.#move(node)
     }
     return null
   }
@@ -188,7 +190,7 @@ export class TreeWalker extends Traversal {
         const child = dom.firstChild(node)
         if (child === NONE) break
         node = child
-        result = this.accept(node)
+        result = this[ACCEPT](node)
         if (result === NodeFilter.FILTER_ACCEPT) return this.#move(node)
       }
       let sibling = NONE
@@ -203,7 +205,7 @@ export class TreeWalker extends Traversal {
         temp = dom.parent(temp)
       }
       if (temp === NONE) return null
-      result = this.accept(node)
+      result = this[ACCEPT](node)
       if (result === NodeFilter.FILTER_ACCEPT) return this.#move(node)
     }
   }
@@ -252,7 +254,7 @@ export class NodeIterator extends Traversal {
         node = forward ? this.#following(node) : this.#preceding(node)
         if (node === NONE) return null
       } else before = !forward
-      if (this.accept(node) === NodeFilter.FILTER_ACCEPT) {
+      if (this[ACCEPT](node) === NodeFilter.FILTER_ACCEPT) {
         this.#reference = node
         this.#before = !forward
         return wrap<Node>(node)

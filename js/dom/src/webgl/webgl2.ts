@@ -8,7 +8,7 @@ import {
 } from './objects'
 import {
   contextHooks, type Uniform, type View, webglBytes as bytesOf, webglContextId as CONTEXT, webglEnums as C, webglEpoch as epoch, webglHooks,
-  webglNative as native, webglSource as sourceOf, webglTyped as typed,
+  webglNative as native, webglSource as sourceOf, webglTyped as typed, webglUniform,
 } from './shared'
 
 export class WebGL2RenderingContext extends WebGLContextBase {
@@ -433,10 +433,10 @@ for (const [suffix, kind, Kind] of [['f', 0, Float32Array], ['i', 1, Int32Array]
   const on = proto(suffix === 'ui' ? WebGL2RenderingContext : WebGLContextBase)
   for (let n = 1; n <= 4; n++) {
     on[`uniform${n}${suffix}`] = function (this: WebGLContextBase, location: WebGLUniformLocation | null, ...values: number[]) {
-      this._uniform(location, kind, n, 0, false, new Kind(values.slice(0, n)))
+      this[webglUniform](location, kind, n, 0, false, new Kind(values.slice(0, n)))
     }
     on[`uniform${n}${suffix}v`] = function (this: WebGLContextBase, location: WebGLUniformLocation | null, data: Uniform, srcOffset = 0, srcLength = 0) {
-      this._uniform(location, kind, n, 0, false, typed(Kind as never, data, srcOffset, srcLength))
+      this[webglUniform](location, kind, n, 0, false, typed(Kind as never, data, srcOffset, srcLength))
     }
   }
 }
@@ -445,6 +445,6 @@ for (const [c, r] of [[2, 2], [3, 3], [4, 4], [2, 3], [2, 4], [3, 2], [3, 4], [4
   proto(c === r ? WebGLContextBase : WebGL2RenderingContext)[name] = function (
     this: WebGLContextBase, location: WebGLUniformLocation | null, transpose: boolean, data: Uniform, srcOffset = 0, srcLength = 0,
   ) {
-    this._uniform(location, 3, c, r, !!transpose, typed(Float32Array, data, srcOffset, srcLength))
+    this[webglUniform](location, 3, c, r, !!transpose, typed(Float32Array, data, srcOffset, srcLength))
   }
 }

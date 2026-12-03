@@ -51,6 +51,7 @@ function aligned(m: ArrayLike<number> | undefined, s: { align: string, baseline:
 }
 
 const PAINT = Symbol('paint')
+const RESIZED = Symbol('resized')
 
 interface GradientPaint {
   version: number
@@ -618,10 +619,10 @@ class Context2d {
   #check(): void {
     const { width, height } = this.canvas
     if (width === this.#size[0] && height === this.#size[1]) return
-    this.resized()
+    this[RESIZED]()
   }
 
-  resized(): void {
+  [RESIZED](): void {
     this.#size = [this.canvas.width, this.canvas.height]
     if (!canvasFits(this.canvas)) tooLarge(this.canvas)
     this.#state = Context2d.#initial()
@@ -738,7 +739,7 @@ class CanvasContexts {
   }
 
   resized(canvas: CanvasElement): void {
-    this.#contexts.get(canvas)?.resized()
+    this.#contexts.get(canvas)?.[RESIZED]()
     canvasVersions.bump(canvas)
   }
 

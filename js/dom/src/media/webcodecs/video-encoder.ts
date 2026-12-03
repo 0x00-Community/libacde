@@ -6,7 +6,7 @@ import { OffscreenCanvas } from '../../dom/bitmap'
 import { VideoFrame, videoFrames } from '../../dom/videoframe'
 import type { CodecEvent } from '../../native'
 import { EncodedVideoChunk } from './chunks'
-import { CodecBase, codecsNative } from './codec'
+import { CodecBase, codecsNative, QUEUED, CHECK_OPEN, CHECK_CONFIGURED, OPEN, ENQUEUE, FLUSH_QUEUE, RESET_CODEC, OUTPUT } from './codec'
 
 type Canvas2D = { width: number; height: number; getContext(kind: '2d'): { drawImage(...args: unknown[]): void; getImageData(x: number, y: number, w: number, h: number): { data: Uint8ClampedArray } } }
 
@@ -125,28 +125,28 @@ export class VideoEncoder extends CodecBase {
   }
 
   get encodeQueueSize(): number {
-    return this.queued
+    return this[QUEUED]
   }
 
   configure(config: VideoEncoderConfig): void {
     const problem = valid(config, 'configure')
     if (problem) throw new TypeError(problem)
-    this.checkOpen('configure')
+    this[CHECK_OPEN]('configure')
     const copied = copy(config)
     this.#config = copied
-    this.open(nativeConfig(copied))
+    this[OPEN](nativeConfig(copied))
   }
 
   encode(frame: VideoFrame, options: { keyFrame?: boolean } = {}): void {
     if (!(frame instanceof VideoFrame)) throw new TypeError("Failed to execute 'encode' on 'VideoEncoder': parameter 1 is not of type 'VideoFrame'.")
     const pixels = videoFrames.rgba(frame)
     if (!pixels) throw new TypeError("Failed to execute 'encode' on 'VideoEncoder': Cannot encode closed frame.")
-    this.checkConfigured('encode')
+    this[CHECK_CONFIGURED]('encode')
     const config = this.#config!
     const rgba = pixels.width === config.width && pixels.height === config.height ? new Uint8Array(pixels.data.buffer, pixels.data.byteOffset, pixels.data.byteLength) : this.#scaled(frame, config)
     const key = Boolean(options?.keyFrame)
     const { timestamp, duration } = frame
-    this.enqueue((codecs, id) => codecs.encodeVideo(id, rgba, config.width, config.height, timestamp, duration ?? undefined, key))
+    this[ENQUEUE]((codecs, id) => codecs.encodeVideo(id, rgba, config.width, config.height, timestamp, duration ?? undefined, key))
   }
 
   #scaled(frame: VideoFrame, config: VideoEncoderConfig): Uint8Array {
@@ -161,14 +161,14 @@ export class VideoEncoder extends CodecBase {
   }
 
   flush(): Promise<void> {
-    return this.flushQueue()
+    return this[FLUSH_QUEUE]()
   }
 
   reset(): void {
-    this.resetCodec()
+    this[RESET_CODEC]()
   }
 
-  protected override output(event: CodecEvent): void {
+  protected override [OUTPUT](event: CodecEvent): void {
     if (event.type !== 'chunk') return
     const chunk = new EncodedVideoChunk({ type: event.key ? 'key' : 'delta', timestamp: event.timestamp, ...(event.duration !== null && { duration: event.duration }), data: event.data })
     const config = this.#config!

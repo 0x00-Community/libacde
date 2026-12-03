@@ -4,7 +4,7 @@ import { tag } from '../../core/host'
 import type { CodecEvent } from '../../native'
 import { AudioData, audioSamples } from './audio-data'
 import { EncodedAudioChunk } from './chunks'
-import { CodecBase, codecsNative } from './codec'
+import { CodecBase, codecsNative, QUEUED, CHECK_OPEN, CHECK_CONFIGURED, OPEN, ENQUEUE, FLUSH_QUEUE, RESET_CODEC, OUTPUT } from './codec'
 
 interface OpusEncoderConfig {
   application?: 'voip' | 'audio' | 'lowdelay'
@@ -111,36 +111,36 @@ export class AudioEncoder extends CodecBase {
   }
 
   get encodeQueueSize(): number {
-    return this.queued
+    return this[QUEUED]
   }
 
   configure(config: AudioEncoderConfig): void {
     const problem = valid(config, 'configure')
     if (problem) throw new TypeError(problem)
-    this.checkOpen('configure')
+    this[CHECK_OPEN]('configure')
     this.#config = copy(config)
     this.#described = false
-    this.open(nativeConfig(this.#config))
+    this[OPEN](nativeConfig(this.#config))
   }
 
   encode(data: AudioData): void {
     if (!(data instanceof AudioData)) throw new TypeError("Failed to execute 'encode' on 'AudioEncoder': parameter 1 is not of type 'AudioData'.")
     if (data.format === null) throw new TypeError("Failed to execute 'encode' on 'AudioEncoder': Input audio buffer is detached.")
-    this.checkConfigured('encode')
+    this[CHECK_CONFIGURED]('encode')
     const planar = audioSamples(data)
     const { timestamp, sampleRate, numberOfChannels, numberOfFrames } = data
-    this.enqueue((codecs, id) => codecs.encodeAudio(id, planar, timestamp, sampleRate, numberOfChannels, numberOfFrames))
+    this[ENQUEUE]((codecs, id) => codecs.encodeAudio(id, planar, timestamp, sampleRate, numberOfChannels, numberOfFrames))
   }
 
   flush(): Promise<void> {
-    return this.flushQueue()
+    return this[FLUSH_QUEUE]()
   }
 
   reset(): void {
-    this.resetCodec()
+    this[RESET_CODEC]()
   }
 
-  protected override output(event: CodecEvent): void {
+  protected override [OUTPUT](event: CodecEvent): void {
     if (event.type !== 'chunk') return
     if (event.priming !== undefined) primings.set(this, event.priming)
     const chunk = new EncodedAudioChunk({ type: event.key ? 'key' : 'delta', timestamp: event.timestamp, ...(event.duration !== null && { duration: event.duration }), data: event.data })

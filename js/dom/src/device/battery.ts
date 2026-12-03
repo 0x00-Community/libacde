@@ -23,19 +23,19 @@ export class BatteryManager extends EventTarget {
     super()
     status.set(this, PLUGGED)
   }
+}
 
-  static update(manager: BatteryManager, next: BatteryStatus): void {
-    const before = status.get(manager) ?? PLUGGED
-    status.set(manager, next)
-    const changed: [keyof BatteryStatus, string][] = [
-      ['charging', 'chargingchange'],
-      ['chargingTime', 'chargingtimechange'],
-      ['dischargingTime', 'dischargingtimechange'],
-      ['level', 'levelchange'],
-    ]
-    for (const [field, type] of changed) {
-      if (before[field] !== next[field]) fire(manager, new Event(type))
-    }
+export function updateBattery(manager: BatteryManager, next: BatteryStatus): void {
+  const before = status.get(manager) ?? PLUGGED
+  status.set(manager, next)
+  const changed: [keyof BatteryStatus, string][] = [
+    ['charging', 'chargingchange'],
+    ['chargingTime', 'chargingtimechange'],
+    ['dischargingTime', 'dischargingtimechange'],
+    ['level', 'levelchange'],
+  ]
+  for (const [field, type] of changed) {
+    if (before[field] !== next[field]) fire(manager, new Event(type))
   }
 }
 getters(BatteryManager.prototype, {
@@ -66,8 +66,8 @@ export class Battery {
   get(): Promise<BatteryManager> {
     this.#manager ??= this.#native.battery().then((first) => {
       const manager = new BatteryManager(KEY)
-      BatteryManager.update(manager, first)
-      this.#native.watchBattery((next) => BatteryManager.update(manager, next))
+      updateBattery(manager, first)
+      this.#native.watchBattery((next) => updateBattery(manager, next))
       return manager
     })
     return this.#manager

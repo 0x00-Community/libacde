@@ -266,6 +266,7 @@ export function extractBody(body: BodyInit): { bytes: Uint8Array | null; stream:
 }
 
 const SEND = Symbol('send')
+const BODY_FOR_CLONE = Symbol('bodyForClone')
 
 class Body {
   #bytes: Uint8Array | null
@@ -288,7 +289,7 @@ class Body {
     return this.#used || (!!this.#stream && isDisturbed(this.#stream))
   }
 
-  protected bodyForClone(): { bytes: Uint8Array | null; stream: ReadableStream<Uint8Array> | null } {
+  protected [BODY_FOR_CLONE](): { bytes: Uint8Array | null; stream: ReadableStream<Uint8Array> | null } {
     if (this.#stream) {
       const [mine, theirs] = this.#stream.tee()
       this.#stream = mine
@@ -411,7 +412,7 @@ export class Request extends Body {
   constructor(input: string | URL | Request, init?: RequestInit) {
     const base = input instanceof Request ? input : null
     const { bytes, stream, type } = extractBody(init?.body)
-    const inherited = init?.body === undefined && base ? base.bodyForClone() : null
+    const inherited = init?.body === undefined && base ? base[BODY_FOR_CLONE]() : null
     super(inherited ? inherited.bytes : bytes, inherited ? inherited.stream : stream)
     const parsed = base ? null : new URL(String(input), net.base())
     if (parsed && (parsed.username || parsed.password)) {
@@ -469,7 +470,7 @@ export class Response extends Body {
 
   clone(): Response {
     if (this.bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used")
-    const { bytes, stream } = this.bodyForClone()
+    const { bytes, stream } = this[BODY_FOR_CLONE]()
     const inRange = this.status >= 200 && this.status <= 599
     const copy = new Response(stream ?? bytes, { status: inRange ? this.status : 200, statusText: this.statusText, headers: this.headers })
     if (!inRange) Object.defineProperty(copy, 'status', { value: this.status })

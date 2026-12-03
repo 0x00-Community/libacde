@@ -53,6 +53,10 @@ const sources = new WeakMap<IdleNative, IdleSource>()
 const states = new WeakMap<IdleDetector, { user: UserState | null; screen: ScreenState | null }>()
 let native: IdleNative | null = null
 
+export function installIdle(given: IdleNative): void {
+  native = given
+}
+
 export function idlePermission(): 'granted' | 'denied' | 'prompt' {
   return native?.idle ? (native.idlePermission?.() ?? 'denied') : 'denied'
 }
@@ -64,10 +68,6 @@ export class IdleDetector extends EventTarget {
   constructor() {
     super()
     states.set(this, { user: null, screen: null })
-  }
-
-  static install(given: IdleNative): void {
-    native = given
   }
 
   static async requestPermission(): Promise<'granted' | 'denied'> {

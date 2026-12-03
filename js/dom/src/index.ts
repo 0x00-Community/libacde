@@ -120,6 +120,7 @@ import {
   ScreenOrientation,
   setNavigatorLanguages,
   setNavigatorStorage,
+  setTitlebarArea,
   VisualViewport,
   Window,
   WindowControlsOverlay,
@@ -445,7 +446,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       fire(global as unknown as EventTarget, new events.FocusEvent(active ? 'focus' : 'blur'))
     },
     setTitlebarArea(area) {
-      WindowControlsOverlay.set(navigator.windowControlsOverlay, area)
+      setTitlebarArea(navigator.windowControlsOverlay, area)
     },
     onDragRegions(handler) {
       dragRegions = handler

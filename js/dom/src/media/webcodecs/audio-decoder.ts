@@ -5,7 +5,7 @@ import { tag } from '../../core/host'
 import type { CodecEvent } from '../../native'
 import { AudioData, audioData } from './audio-data'
 import { chunkBytes, EncodedAudioChunk } from './chunks'
-import { CodecBase, codecsNative } from './codec'
+import { CodecBase, codecsNative, QUEUED, FAIL, CHECK_OPEN, CHECK_CONFIGURED, OPEN, ENQUEUE, FLUSH_QUEUE, RESET_CODEC, OUTPUT, FLUSHED } from './codec'
 
 export interface AudioDecoderConfig {
   codec: string
@@ -59,39 +59,39 @@ export class AudioDecoder extends CodecBase {
   }
 
   get decodeQueueSize(): number {
-    return this.queued
+    return this[QUEUED]
   }
 
   configure(config: AudioDecoderConfig): void {
     const problem = valid(config, 'configure')
     if (problem) throw new TypeError(problem)
-    this.checkOpen('configure')
+    this[CHECK_OPEN]('configure')
     this.#needsKey = true
-    this.open(nativeConfig(copy(config)))
+    this[OPEN](nativeConfig(copy(config)))
   }
 
   decode(chunk: EncodedAudioChunk): void {
-    this.checkConfigured('decode')
+    this[CHECK_CONFIGURED]('decode')
     if (!(chunk instanceof EncodedAudioChunk)) throw new TypeError("Failed to execute 'decode' on 'AudioDecoder': parameter 1 is not of type 'EncodedAudioChunk'.")
-    if (this.#needsKey && chunk.type !== 'key') throw this.fail('decode', 'A key frame is required after configure() or flush().', 'DataError')
+    if (this.#needsKey && chunk.type !== 'key') throw this[FAIL]('decode', 'A key frame is required after configure() or flush().', 'DataError')
     this.#needsKey = false
     const data = chunkBytes(chunk)
-    this.enqueue((codecs, id) => codecs.decode(id, data, chunk.timestamp, chunk.duration ?? undefined, chunk.type === 'key'))
+    this[ENQUEUE]((codecs, id) => codecs.decode(id, data, chunk.timestamp, chunk.duration ?? undefined, chunk.type === 'key'))
   }
 
   flush(): Promise<void> {
-    return this.flushQueue()
+    return this[FLUSH_QUEUE]()
   }
 
   reset(): void {
-    this.resetCodec()
+    this[RESET_CODEC]()
   }
 
-  protected override flushed(): void {
+  protected override [FLUSHED](): void {
     this.#needsKey = true
   }
 
-  protected override output(event: CodecEvent): void {
+  protected override [OUTPUT](event: CodecEvent): void {
     if (event.type !== 'sound') return
     this.#output(audioData(event.data, event.sampleRate, event.channels, event.frames, event.timestamp))
   }

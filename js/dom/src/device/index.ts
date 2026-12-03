@@ -2,7 +2,7 @@ import { globals } from '../core/host'
 import { Navigator } from '../dom/window'
 import { KEY } from '../core/host'
 import { Battery, BatteryManager, type BatteryNative } from './battery'
-import { IdleDetector, type IdleNative } from './idle'
+import { IdleDetector, installIdle, type IdleNative } from './idle'
 import { WakeLock, WakeLockSentinel, type WakeLockNative } from './wakelock'
 
 export type DeviceNative = BatteryNative & WakeLockNative & IdleNative
@@ -19,7 +19,7 @@ export function installDevice(global: object, native: DeviceNative | undefined):
   })
   globals(global, { BatteryManager })
   if (native.idle) {
-    IdleDetector.install(native)
+    installIdle(native)
     globals(global, { IdleDetector })
   }
   if (!native.wakeLock) return

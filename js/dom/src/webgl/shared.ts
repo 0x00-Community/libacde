@@ -26,6 +26,7 @@ export const webglObjectId = Symbol('object')
 export const webglOwner = Symbol('owner')
 export const webglGeneration = Symbol('generation')
 export const webglContextId = Symbol('context')
+export const webglUniform = Symbol('uniform')
 
 export type Base = WebGLContextBase
 
