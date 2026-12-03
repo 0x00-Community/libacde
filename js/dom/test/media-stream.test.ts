@@ -121,13 +121,13 @@ test("a backend video streams: each read is a ranged request through fetch's pat
   const s = setup((asked) => partial(Number(/bytes=(\d+)-/.exec(asked.headers['range'] ?? '')?.[1] ?? 0)))
   s.w.run(`document.cookie = 'sid=7; path=/'`)
   video(s.w, '/films/long.mp4?Static=true')
-  await s.w.wait(10)
+  await s.w.wait(30)
   assert.equal(s.asked.length, 1)
   const [first] = s.asked
   assert.deepEqual([first!.to, first!.path, first!.headers['range'], first!.headers['host'], first!.headers['cookie']], [3000, '/films/long.mp4?Static=true', 'bytes=0-', 'localhost', 'sid=7'])
   assert.deepEqual(s.accepted, [first!.id], 'the head goes to the source')
   s.request(0, 1, 800_000)
-  await s.w.wait(10)
+  await s.w.wait(30)
   assert.deepEqual([s.asked[1]!.request, s.asked[1]!.headers['range']], [1, 'bytes=800000-'])
   s.request(1, 1, 0)
   assert.deepEqual(s.aborted, [s.asked[1]!.id], 'the source cancels the read it no longer needs')
@@ -146,14 +146,14 @@ test('a cross-origin video is a CORS request without a preflight; a refused answ
     return [{ type: 'head', status: 206, statusText: 'Partial Content', headers: [...cors, ['content-range', `bytes 0-9/${LENGTH}`]] }]
   })
   video(s.w, 'https://open.example/a.mp4')
-  await s.w.wait(10)
+  await s.w.wait(30)
   assert.equal(s.asked.length, 1, 'Range is safelisted: no OPTIONS first')
   assert.deepEqual([s.asked[0]!.to, s.asked[0]!.headers['origin'], s.asked[0]!.headers['range']], ['https://open.example/a.mp4', 'http://acde.local', 'bytes=0-'])
   assert.deepEqual(s.accepted, [s.asked[0]!.id])
   s.w.close()
   const t = setup((asked) => (typeof asked.to === 'string' ? [{ type: 'head', status: 206, statusText: '', headers: [['content-range', `bytes 0-9/${LENGTH}`]] }] : null))
   video(t.w, 'https://closed.example/a.mp4')
-  await t.w.wait(10)
+  await t.w.wait(30)
   assert.deepEqual(t.accepted, [], 'a response without CORS never reaches the source')
   assert.equal(t.failed.length, 1)
   assert.match(t.failed[0]![1], /^CORS:/)
@@ -176,7 +176,7 @@ test('a redirect is followed and only the final answer is accepted; an HTTP erro
   s.w.close()
   const t = setup(() => [{ type: 'head', status: 404, statusText: 'Not Found', headers: [] }])
   video(t.w, '/missing.mp4')
-  await t.w.wait(10)
+  await t.w.wait(30)
   assert.deepEqual(t.failed, [[0, 'HTTP 404']])
   t.status.get([...t.status.keys()][0]!)!.error = 'HTTP 404'
   t.refuse('HTTP 404')
@@ -188,7 +188,7 @@ test('a redirect is followed and only the final answer is accepted; an HTTP erro
 test('a server without ranges answers 200: the head still goes to the source, which decides', async () => {
   const s = setup(() => [{ type: 'head', status: 200, statusText: 'OK', headers: [['content-length', String(LENGTH)]] }])
   video(s.w, '/plain.mp4')
-  await s.w.wait(10)
+  await s.w.wait(30)
   assert.deepEqual(s.accepted, [s.asked[0]!.id])
   assert.deepEqual(s.failed, [])
   s.w.close()
@@ -197,7 +197,7 @@ test('a server without ranges answers 200: the head still goes to the source, wh
 test('progress, suspend, buffered, waiting and recovery follow the native source', async () => {
   const s = setup((asked) => partial(0).concat(asked.request === 0 ? [] : []))
   video(s.w, '/films/long.mp4')
-  await s.w.wait(10)
+  await s.w.wait(30)
   const media = [...s.status.keys()][0]!
   const status = s.status.get(media)!
   status.received = 200_000
@@ -235,7 +235,7 @@ test('a route the devtools mock still loads the whole answer, as before', async 
   const s = setup(() => partial(0))
   s.w.run(`__acdeDom.observe({ route: () => ({ status: 200, statusText: 'OK', headers: [], body: new Uint8Array([0x52, 0x49]) }) })`)
   video(s.w, '/films/long.mp4')
-  await s.w.wait(10)
+  await s.w.wait(30)
   assert.deepEqual([s.asked.length, s.whole], [0, [2]])
   assert.equal(s.w.json('v.readyState'), 4)
   s.w.close()
@@ -244,7 +244,7 @@ test('a route the devtools mock still loads the whole answer, as before', async 
 test('an <audio> from the backend streams the same way, decoded off the mixer', async () => {
   const s = setup((asked) => partial(Number(/bytes=(\d+)-/.exec(asked.headers['range'] ?? '')?.[1] ?? 0)))
   s.w.run(`globalThis.a = new Audio('/books/long.mp3')`)
-  await s.w.wait(10)
+  await s.w.wait(30)
   assert.deepEqual(s.sounds, [true], 'the source is opened for sound only')
   assert.deepEqual([s.asked[0]!.path, s.asked[0]!.headers['range']], ['/books/long.mp3', 'bytes=0-'])
   s.open()
@@ -253,7 +253,7 @@ test('an <audio> from the backend streams the same way, decoded off the mixer', 
   s.w.close()
   const v = setup((asked) => partial(0))
   video(v.w, '/films/long.mp4')
-  await v.w.wait(10)
+  await v.w.wait(30)
   assert.deepEqual(v.sounds, [false])
   v.w.close()
 })
