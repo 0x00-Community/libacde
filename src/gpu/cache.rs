@@ -5,16 +5,18 @@ pub const DIR_VAR: &str = "ACDE_GPU_CACHE_DIR";
 pub const MESA_VAR: &str = "MESA_SHADER_CACHE_DIR";
 
 pub fn dir() -> Option<PathBuf> {
-    dir_from(|name| std::env::var_os(name))
+    dir_from(crate::settings::with(|settings| settings.gpu_cache_dir.clone()), |name| std::env::var_os(name))
 }
 
 pub fn environment(dir: &Path) -> [(&'static str, PathBuf); 2] {
     [(DIR_VAR, dir.to_path_buf()), (MESA_VAR, dir.join("mesa"))]
 }
 
-fn dir_from(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+fn dir_from(given: Option<PathBuf>, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let absolute = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    absolute(DIR_VAR).or_else(|| Some(absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?.join("acde").join("gpu")))
+    given
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| Some(absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?.join("acde").join("gpu")))
 }
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -44,13 +46,17 @@ mod tests {
         move |name| given.iter().find(|(k, _)| k == name).map(|(_, v)| OsString::from(v))
     }
 
+    fn from(given: &[(&str, &str)]) -> Option<PathBuf> {
+        dir_from(crate::settings::Settings::from_vars(vars(given)).gpu_cache_dir, vars(given))
+    }
+
     #[test]
     fn the_launcher_gives_the_folder_else_the_users_cache() {
         let all = [(DIR_VAR, "/run/acde/gpu"), ("XDG_CACHE_HOME", "/home/a/.c"), ("HOME", "/home/a")];
-        assert_eq!(dir_from(vars(&all)), Some("/run/acde/gpu".into()));
-        assert_eq!(dir_from(vars(&[(DIR_VAR, "relative"), ("XDG_CACHE_HOME", "/home/a/.c")])), Some("/home/a/.c/acde/gpu".into()));
-        assert_eq!(dir_from(vars(&[("HOME", "/home/a")])), Some("/home/a/.cache/acde/gpu".into()));
-        assert_eq!(dir_from(vars(&[])), None);
+        assert_eq!(from(&all), Some("/run/acde/gpu".into()));
+        assert_eq!(from(&[(DIR_VAR, "relative"), ("XDG_CACHE_HOME", "/home/a/.c")]), Some("/home/a/.c/acde/gpu".into()));
+        assert_eq!(from(&[("HOME", "/home/a")]), Some("/home/a/.cache/acde/gpu".into()));
+        assert_eq!(from(&[]), None);
     }
 
     #[test]

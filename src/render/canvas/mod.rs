@@ -347,7 +347,7 @@ impl Canvas {
 
     fn max_commands() -> usize {
         static MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-        *MAX.get_or_init(|| match std::env::var("ACDE_CANVAS_MAX_COMMANDS").ok().and_then(|v| v.parse::<usize>().ok()) {
+        *MAX.get_or_init(|| match crate::settings::with(|settings| settings.canvas_max_commands) {
             Some(0) => usize::MAX,
             Some(n) => n,
             None => MAX_COMMANDS,

@@ -751,6 +751,7 @@ fn run_web(runtime: &mut rt::Runtime, init: Init, env: &[(String, String)], gran
         let env: Vec<(&str, v8::Local<v8::Value>)> = env.iter().map(|(key, value)| (key.as_str(), bind::string(scope, value).into())).collect();
         let env = bind::object(scope, &env);
         bind::set(scope, natives, "env", env.into());
+        crate::host::binding::v8::set_values(scope, natives, vec![("settings", crate::host::sys::settings_value())]);
         match init {
             Init::Page(_) => {
                 crate::host::world::install(scope, natives);

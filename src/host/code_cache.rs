@@ -10,8 +10,6 @@ use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
 
-pub const DIR_VAR: &str = "ACDE_CODE_CACHE_DIR";
-pub const SWITCH_VAR: &str = "ACDE_CODE_CACHE";
 pub const BOUND: u64 = 128 << 20;
 pub const MIN_SOURCE: usize = 1024;
 
@@ -171,7 +169,7 @@ impl Store {
     }
 
     pub fn for_partition(partition: &str) -> Option<Arc<Store>> {
-        let root = root(|name| std::env::var_os(name))?;
+        let root = crate::settings::with(|settings| root(settings, |name| std::env::var_os(name)))?;
         if !safe_name(partition) {
             return None;
         }
@@ -345,12 +343,16 @@ fn safe_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
-fn root(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    if var(SWITCH_VAR).is_some_and(|value| value == "off" || value == "0") {
+fn root(settings: &crate::settings::Settings, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if !settings.code_cache {
         return None;
     }
     let absolute = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
-    absolute(DIR_VAR).or_else(|| Some(absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?.join("acde").join("code")))
+    settings
+        .code_cache_dir
+        .clone()
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| Some(absolute("XDG_CACHE_HOME").or_else(|| Some(absolute("HOME")?.join(".cache")))?.join("acde").join("code")))
 }
 
 enum Job {
@@ -564,11 +566,13 @@ mod tests {
 
     #[test]
     fn the_folder_is_the_launchers_else_the_users_cache_unless_switched_off() {
-        let vars = |given: &'static [(&'static str, &'static str)]| move |name: &str| given.iter().find(|(k, _)| *k == name).map(|(_, v)| OsString::from(v));
-        assert_eq!(root(vars(&[(DIR_VAR, "/run/cc"), ("XDG_CACHE_HOME", "/c")])), Some("/run/cc".into()));
-        assert_eq!(root(vars(&[(DIR_VAR, "relative"), ("XDG_CACHE_HOME", "/c")])), Some("/c/acde/code".into()));
+        let var = |given: &'static [(&'static str, &'static str)]| move |name: &str| given.iter().find(|(k, _)| *k == name).map(|(_, v)| OsString::from(v));
+        let vars = |given: &'static [(&'static str, &'static str)]| (crate::settings::Settings::from_vars(var(given)), var(given));
+        let root = |(settings, var): (crate::settings::Settings, _)| root(&settings, var);
+        assert_eq!(root(vars(&[("ACDE_CODE_CACHE_DIR", "/run/cc"), ("XDG_CACHE_HOME", "/c")])), Some("/run/cc".into()));
+        assert_eq!(root(vars(&[("ACDE_CODE_CACHE_DIR", "relative"), ("XDG_CACHE_HOME", "/c")])), Some("/c/acde/code".into()));
         assert_eq!(root(vars(&[("HOME", "/home/a")])), Some("/home/a/.cache/acde/code".into()));
-        assert_eq!(root(vars(&[(SWITCH_VAR, "off"), ("HOME", "/home/a")])), None);
+        assert_eq!(root(vars(&[("ACDE_CODE_CACHE", "off"), ("HOME", "/home/a")])), None);
         assert_eq!(root(vars(&[])), None);
         assert!(safe_name("app-org.example.notes") && !safe_name("../x") && !safe_name("..") && !safe_name(""));
     }

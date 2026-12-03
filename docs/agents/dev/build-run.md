@@ -1,6 +1,6 @@
 # 构建、运行、平台
 
-本仓库只出库 (rlib + `libacde.so`), 没有可执行文件. 跑起来用前端: 开发机上是 acdev (`0x00-Community/acdev`) 的 `acdev` (`acdev dev`, 调试运行时 `acdev runtime`), Dopame OS 上是 acdes.
+本仓库只出库 (rlib + `libacde.so`), 没有可执行文件. 跑起来用前端: 开发机上是 acdev (`0x00-Community/acdev`) 的 `acdev` (`acdev dev`, 窗口模拟器 `acdev-win`), Dopame OS 上是 acdes.
 
 ```sh
 cargo check -p libacde
@@ -32,8 +32,9 @@ Bun 的本代目录在默认 base 下, DACL 读回只有 SYSTEM 和当前用户,
 
 ## 命令
 
-命令行由前端的 `main.rs` 解析 (调试运行时在 acdev runtime 的 `src/main.rs`, 会话在 acdes), 两边共用的部分交给 `acde_common` / `acde::common` (见 `docs/agents/runtime/ffi.md`).
-下面的 `<运行时>` 指前端程序: 宿主窗口是 acdev 的运行时程序, 会话是 acdes (Arch 包里仍叫 `/usr/bin/acdert`, 改不改由 acdes 定).
+命令行由前端的 `main.rs` 解析, 两边共用的部分交给 `acde_common` / `acde::common` (见 `docs/agents/runtime/ffi.md`).
+宿主窗口的 `acdev-win` 只有 `serve [<配置文件> | --config-stdin] [--control-fd N] [--<设置> …]` 和 `--version`, 设置都是参数, 不读下面的环境变量 (见 acdev 的 `docs/agents/serve.md`).
+下面的 `<运行时>` 指会话的前端 acdes (Arch 包里仍叫 `/usr/bin/acdert`, 改不改由 acdes 定); `desktop` / `app` / `lock` 对应 `acdev-win serve --desktop` / `--app` / `--lock`.
 
 ```sh
 <运行时>                                    # 会话: 桌面按 `docs/agents/runtime/packages.md`「桌面包」的规则选
@@ -56,7 +57,14 @@ Bun 的本代目录在默认 base 下, DACL 读回只有 SYSTEM 和当前用户,
 
 前端的 `doctor` 子命令见 acdev 的 `docs/agents/acde-doctor.md`「运行时自检」.
 
-环境变量: `ACDE_PATH`、`ACDE_DESKTOP`、`ACDE_STORAGE` (网页存储的根目录, 默认 `$XDG_DATA_HOME/acde/storage`, 空: 只在
+**设置从哪来** (`src/settings.rs`): 运行时库读的设置是进程级的 `acde::settings::Settings` (开发通道、包目录、网页存储、places、配色、后端用的 bun / node、
+后端调试端口、页面调试目录、空声音、假摄像头、标题栏样式、绘制校验、canvas 命令上限、web 帧率、profile、代码缓存、GPU 缓存、允许 CPU 设备、JS 目录).
+前端在读之前用 `acde::settings::give` 给一份 (`acdev-win` 按 `serve` 的参数给, 之前若已有读过就拒绝, 防止环境里的值先被缓存); 没给的前端 (acdes、本仓库的测试)
+第一次读时按下面的环境变量名从环境取 (`Settings::from_env`, 每次读都重新取, 和以前直接读环境一样). 给了设置时, 页面和启动器看到的环境 (`sys.env()`) 里没有
+`ACDE_*` / `ACDEV_*`; 启动器经 `sys.settings()`、页面经 `natives.settings` 读设置, 再按需交给子进程 (桌面后端的 `ACDE_DEV`、`ACDE_STORAGE`, 应用后端的 `ACDE_PLACES`).
+日志过滤由前端定: `acde::log::init_with(过滤)`, `init()` 用 `RUST_LOG`.
+
+环境变量 (没给设置的前端): `ACDE_PATH`、`ACDE_DESKTOP`、`ACDE_STORAGE` (网页存储的根目录, 默认 `$XDG_DATA_HOME/acde/storage`, 空: 只在
 内存, 见 `docs/agents/web/storage.md`「网页存储」)、`ACDE_AUTOSTART=1/0`、`ACDE_DEBUG_DIR`、`ACDE_BUS_NAMES=1/0`、`ACDE_COLOR_SCHEME=light/dark`、`ACDE_SIZE`、
 `ACDE_DEV`、`ACDE_HOST_DUMP`、`ACDE_HOST_FAULT`、`ACDE_HUD=1` (宿主窗口开着帧率面板起来, 见 acdev `docs/agents/hostwin.md`「帧率面板」)、`ACDE_GPU_ALLOW_CPU=1` (只为开发和测量: 没有硬件 GPU 时允许用 lavapipe 这类 CPU 设备, 见 `docs/agents/graphics/gpu.md`)、`ACDE_GPU_CACHE_DIR` (按用户共享的 GPU 管线缓存目录, 绝对路径, 由启动方给, 默认 `$XDG_CACHE_HOME/acde/gpu`; 见 `docs/agents/graphics/gpu.md`)、`ACDE_CODE_CACHE_DIR` (页面脚本的 V8 代码缓存的根, 绝对路径, 默认 `$XDG_CACHE_HOME/acde/code`; `ACDE_CODE_CACHE=off` 关掉; 见 `docs/agents/web/web-apps.md`「代码缓存」)、`ACDE_HEADLESS=1`、`ACDE_INSPECT_BACKEND=<端口>` (开发模式下后端带调试器起, 0 是空闲端口, 见 `docs/agents/web/backend.md`「后端的调试器」)、`ACDE_SCALE` (headless 的缩放)、`ACDE_AUDIO=null`; shell 的见 `docs/agents/graphics/shell.md`「shell」.
 

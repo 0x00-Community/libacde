@@ -134,7 +134,7 @@ impl Engine {
             glass: acde_scene::glass::Preference { dark: options.dark, ..acde_scene::glass::preference() },
             panels: Vec::new(),
             glass_moving: false,
-            verify: options.verify_paint.unwrap_or_else(|| std::env::var("ACDE_PAINT_VERIFY").is_ok_and(|v| v == "1")),
+            verify: options.verify_paint.unwrap_or_else(|| crate::settings::with(|settings| settings.paint_verify)),
             from_cache: false,
             committed: 0,
             uncommitted: false,

@@ -31,12 +31,11 @@ fn embedded(name: &str) -> &'static str {
 
 #[cfg(debug_assertions)]
 fn from_dir(name: &str) -> Option<String> {
-    let dir = std::env::var_os("ACDEV_JS_DIR")?;
-    let path = std::path::Path::new(&dir).join(name);
+    let path = crate::settings::with(|settings| settings.js_dir.clone())?.join(name);
     match std::fs::read_to_string(&path) {
         Ok(text) => Some(text),
         Err(e) => {
-            log::warn!("ACDEV_JS_DIR: {}: {e}; using the built-in {name}", path.display());
+            log::warn!("JS folder: {}: {e}; using the built-in {name}", path.display());
             None
         }
     }

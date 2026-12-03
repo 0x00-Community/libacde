@@ -33,14 +33,13 @@ impl Profiler {
 }
 
 fn period() -> Duration {
-    let seconds = std::env::var("ACDE_PROFILE_SECONDS").ok().and_then(|s| s.parse().ok()).filter(|s: &u64| *s > 0);
-    Duration::from_secs(seconds.unwrap_or(30))
+    Duration::from_secs(crate::settings::with(|settings| settings.profile_seconds).unwrap_or(30))
 }
 
 pub fn start(name: &str) {
-    let Some(dir) = std::env::var_os("ACDE_PROFILE_DIR").map(PathBuf::from) else { return };
+    let Some(dir) = crate::settings::with(|settings| settings.profile_dir.clone()) else { return };
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        return log::warn!("ACDE_PROFILE_DIR {}: {e}", dir.display());
+        return log::warn!("profile folder {}: {e}", dir.display());
     }
     let name = name.replace(['/', ' '], "_");
     inspector::send("Profiler.enable", "{}");

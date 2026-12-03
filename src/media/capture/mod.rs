@@ -270,7 +270,7 @@ pub fn use_fake_devices() {
 }
 
 fn backend() -> Backend {
-    match FAKE.get_or_init(|| std::env::var("ACDE_CAPTURE").is_ok_and(|v| v == "fake")) {
+    match FAKE.get_or_init(|| crate::settings::with(|settings| settings.fake_capture)) {
         true => Backend::Fake,
         false => Backend::System,
     }

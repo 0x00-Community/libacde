@@ -52,6 +52,8 @@ pub use webnative::event_value;
 
 pub const API_LEVEL: u32 = api_level(include_str!("../../acde-api/api-level"));
 
+pub const MIN_API_LEVEL: u32 = api_level(include_str!("../../acde-api/min-api-level"));
+
 const fn api_level(source: &str) -> u32 {
     let bytes = source.as_bytes();
     let (mut i, mut level, mut digits) = (0, 0u32, 0);

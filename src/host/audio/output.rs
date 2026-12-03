@@ -40,8 +40,8 @@ pub fn send(ctl: Ctl) -> bool {
 fn start() -> Option<Sender> {
     let (tx, rx) = mpsc::sync_channel(1);
     let spawned = std::thread::Builder::new().name("acde-audio".into()).spawn(move || {
-        if std::env::var("ACDE_AUDIO").is_ok_and(|v| v == "null") {
-            log::info!("ACDE_AUDIO=null, sound plays nowhere");
+        if crate::settings::with(|settings| settings.null_audio) {
+            log::info!("null audio: sound plays nowhere");
         } else {
             #[cfg(target_os = "linux")]
             match pw_run(&tx) {

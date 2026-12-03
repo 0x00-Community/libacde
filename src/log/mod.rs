@@ -34,11 +34,15 @@ pub fn since_ms(at: Instant) -> f64 {
 }
 
 pub fn init() {
+    init_with(std::env::var("RUST_LOG").ok().as_deref());
+}
+
+pub fn init_with(filters: Option<&str>) {
     start();
     let mut builder = env_logger::Builder::new();
     builder.parse_filters(DEFAULT);
-    if let Ok(spec) = std::env::var("RUST_LOG") {
-        builder.parse_filters(&spec);
+    if let Some(spec) = filters {
+        builder.parse_filters(spec);
     }
     builder.format(format).target(env_logger::Target::Pipe(Box::new(Pipe))).write_style(env_logger::WriteStyle::Never);
     if builder.try_init().is_err() {

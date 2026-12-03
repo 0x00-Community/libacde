@@ -65,7 +65,7 @@ static SESSION: AtomicBool = AtomicBool::new(false);
 impl FrameStyle {
     pub fn current() -> Self {
         static NAMED: OnceLock<Option<FrameStyle>> = OnceLock::new();
-        let named = *NAMED.get_or_init(|| Self::named(std::env::var("ACDE_FRAME_STYLE").ok().as_deref()));
+        let named = *NAMED.get_or_init(|| crate::settings::with(|settings| Self::named(settings.frame_style.as_deref())));
         named.unwrap_or_else(|| Self::native(SESSION.load(Ordering::Relaxed)))
     }
 

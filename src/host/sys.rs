@@ -219,6 +219,9 @@ fn dev_value(dev: bool, given: Option<String>) -> Option<String> {
 }
 
 fn env_fields() -> binding::Value {
+    if crate::settings::given().is_some() {
+        return binding::Value::Fields(own_variables(std::env::vars_os()).into_iter().map(|(key, value)| (key, value.into())).collect());
+    }
     let mut fields = Vec::new();
     for (key, value) in std::env::vars_os() {
         let (Some(key), Some(value)) = (key.to_str(), value.to_str()) else { continue };
@@ -231,6 +234,34 @@ fn env_fields() -> binding::Value {
         fields.push((DEV.to_owned(), dev.into()));
     }
     binding::Value::Fields(fields)
+}
+
+fn own_variables(vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>) -> Vec<(String, String)> {
+    vars.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))).filter(|(key, _)| !crate::settings::ours(key)).collect()
+}
+
+pub(crate) fn settings_value() -> binding::Value {
+    let dev_mode = crate::runtime::dev_mode();
+    let managed = crate::runtime::managed();
+    crate::settings::with(|settings| {
+        let text = |path: &Option<std::path::PathBuf>| path.as_ref().map(|path| path.to_string_lossy().into_owned());
+        let storage = match &settings.storage {
+            crate::settings::Storage::Default => serde_json::Value::Null,
+            crate::settings::Storage::Memory => "".into(),
+            crate::settings::Storage::Dir(dir) => dir.to_string_lossy().into_owned().into(),
+        };
+        binding::Value::Json(serde_json::json!({
+            "dev": dev_value(dev_mode, settings.dev.clone()),
+            "debugDir": text(&settings.debug_dir).filter(|_| !managed || dev_mode),
+            "managed": managed,
+            "packageDirs": settings.package_dirs.iter().map(|dir| dir.to_string_lossy().into_owned()).collect::<Vec<_>>(),
+            "storage": storage,
+            "places": text(&settings.places),
+            "colorScheme": settings.color_scheme,
+            "backendRuntime": settings.backend_runtime,
+            "inspectBackend": settings.inspect_backend,
+        }))
+    })
 }
 
 fn io_code(e: &std::io::Error) -> &'static str {
@@ -422,6 +453,7 @@ fn inks_of(path: &Path, areas: &[(String, crate::host::ink::Area)]) -> Value {
 
 binding::natives! { SYS:
     "env" => fn env(args) { Ok(env_fields()) }
+    "settings" => fn settings(args) { Ok(settings_value()) }
     "proxyEnv" => fn proxy_env(args) {
         Ok(binding::Value::Fields(crate::runtime::backend_proxy_variables().into_iter().map(|(key, value)| (key, value.into())).collect()))
     }
@@ -682,7 +714,13 @@ fn boot_entry<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackAr
 
 #[cfg(test)]
 mod dev_tests {
-    use super::dev_value;
+    use super::{dev_value, own_variables};
+
+    #[test]
+    fn given_settings_leave_our_variables_out_of_the_environment_pages_see() {
+        let vars = [("HOME", "/home/a"), ("ACDE_PATH", "/p"), ("ACDEV_JS_DIR", "/js"), ("XDG_DATA_HOME", "/d")].map(|(k, v)| (k.into(), v.into()));
+        assert_eq!(own_variables(vars.into_iter()), [("HOME".to_owned(), "/home/a".to_owned()), ("XDG_DATA_HOME".to_owned(), "/d".to_owned())]);
+    }
 
     #[test]
     fn pages_see_acde_dev_only_in_dev_mode() {

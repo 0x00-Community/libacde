@@ -144,7 +144,7 @@ struct State {
 }
 
 pub fn wanted() -> bool {
-    std::env::var_os("ACDE_PROFILE_DIR").is_some() || dev()
+    crate::settings::with(|settings| settings.profile_dir.is_some()) || dev()
 }
 
 fn dev() -> bool {

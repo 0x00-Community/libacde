@@ -5,8 +5,7 @@ use crate::model::{Event, Inbox};
 
 const SYNCED_FALLBACK: u32 = 4;
 
-static WEB_FPS: LazyLock<Option<Duration>> =
-    LazyLock::new(|| std::env::var("ACDE_WEB_FPS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|f| *f > 0.0).map(|fps| Duration::from_secs_f64(1.0 / fps)));
+static WEB_FPS: LazyLock<Option<Duration>> = LazyLock::new(|| crate::settings::with(|settings| settings.web_fps).map(|fps| Duration::from_secs_f64(1.0 / fps)));
 
 #[derive(Default)]
 pub struct Pacer {

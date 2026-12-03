@@ -96,7 +96,7 @@ pub const NAMED: &str = "MESA_D3D12_DEFAULT_ADAPTER_NAME";
 pub const ALLOW_CPU: &str = "ACDE_GPU_ALLOW_CPU";
 
 pub fn allow_cpu() -> bool {
-    std::env::var(ALLOW_CPU).is_ok_and(|value| value == "1")
+    crate::settings::with(|settings| settings.gpu_allow_cpu)
 }
 
 fn instance(flags: wgpu::InstanceFlags) -> wgpu::Instance {

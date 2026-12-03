@@ -5,12 +5,12 @@ pub const GUEST_KEY: &str = "/sys/firmware/qemu_fw_cfg/by_name/opt/acdev/key/raw
 
 pub fn managed() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("ACDE_MANAGER_FD").is_some())
+    *ON.get_or_init(|| crate::settings::with(|settings| settings.managed))
 }
 
 pub fn dev_mode() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| decide(managed(), || Path::new(GUEST_KEY).exists(), std::env::var_os("ACDE_DEV").is_some()))
+    *ON.get_or_init(|| decide(managed(), || Path::new(GUEST_KEY).exists(), crate::settings::with(crate::settings::Settings::dev_mode)))
 }
 
 fn decide(managed: bool, guest: impl FnOnce() -> bool, asked: bool) -> bool {
