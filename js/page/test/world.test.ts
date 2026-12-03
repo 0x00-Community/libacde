@@ -50,7 +50,7 @@ function worlds(mode: WorldMode = 'isolated') {
   vm.runInContext(PAGE, main)
   const helper = vm.runInContext(HELPER, main) as (op: MainOp, key?: PropertyKey, value?: unknown) => unknown
   const maker = vm.runInContext('(f) => function (...a) { return f.apply(this, a) }', main) as (f: Function) => (...a: unknown[]) => unknown
-  const membrane = new Membrane({ helper, bridge: (fn) => maker(fn) }, mode)
+  const membrane = new Membrane({ helper, bridge: (fn) => maker(fn), enter: (run) => run() }, mode)
   const page = (source: string) => vm.runInContext(source, main) as unknown
   return { membrane, page, window: membrane.window as Record<string, any> }
 }
@@ -262,7 +262,7 @@ describe('MessagePorts cross between the worlds', () => {
     vm.runInContext(PAGE_PORTS, main)
     const helper = vm.runInContext(HELPER, main) as (op: MainOp, key?: PropertyKey, value?: unknown) => unknown
     const maker = vm.runInContext('(f) => function (...a) { return f.apply(this, a) }', main) as (f: Function) => (...a: unknown[]) => unknown
-    const membrane = new Membrane({ helper, bridge: (fn) => maker(fn) }, 'isolated')
+    const membrane = new Membrane({ helper, bridge: (fn) => maker(fn), enter: (run) => run() }, 'isolated')
     return { page: (source: string) => vm.runInContext(source, main) as unknown, window: membrane.window as Record<string, any> }
   }
   const answer = (port: MessagePort, text: string) => new Promise((resolve) => {

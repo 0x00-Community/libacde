@@ -98,6 +98,11 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
     `this` 是端口时给代理, 不换 (否则一调处理函数端口就被转走了). 和 Chromium 不同: Chromium 里两个世界拿着同一个端口, 这里一个端口只能在一边; 世界读到页面的端口
     (比如世界的 `message` 监听读了 `event.ports`) 就把它从页面转走了, 页面手里那个作废. 中转一侧的消息交不过去时只在世界的 console 打一句固定的话, 不把页面的值转成字符串.
   - `isolated` (缺省): 世界往 `window` 上放的东西只在世界里 (expando 留在膜上); DOM 节点上的写照写到页面. `shared` 时一律写到页面 (给 Electron 的 `contextIsolation: false` 用).
+- **跨过去的调用在被调的一侧的 context 里跑** (同 Electron 的 contextBridge): V8 的 `Function` 构造器和 `Promise` 构造器 (执行器不是本 context 的函数时) 查的是
+  当前「进入」的 context, token 不同就抛 `no access`, 而 JS 调用不换进入的 context. 所以世界调页面的函数 (膜代理的 apply / construct、`executeInMainWorld`、
+  `importInMain`) 经 Rust 的 `enter` 先进页面的 context, 页面调桥出来的世界函数 (`bridged`) 先进世界的 context; 世界的 promise 抄成页面的 promise 时, 执行器是
+  `bridge` 出来的页面原生函数, 不是世界的箭头函数. 不这样的话, 世界的任务 (preload 的 IPC 监听、`WebSocket` 的消息) 调到的页面回调里, `ipc.invoke` 这类世界的
+  async 函数一返回就抛 `no access` (Zettlr 的文件树刷新不了), 页面回调里的 `new Function` 也一样.
 - **错误和 promise 不带出世界的对象**: 桥出来的函数 (Rust `bridged`) 在 TryCatch 里调世界的函数, 抛出来的不是页面 realm 的对象就换成页面的新 `Error`
   (原始值照传); 膜的抛出路径 (`thrownToMain`) 先按规则抄, 抄不了也给页面的新 `Error`, 世界的 promise 落定时转换出错同样; 错误按 `name` 选构造器只从固定的
   标准错误表里选 (两边各在启动时记下), 别的名字一律 `Error`, 页面给的名字 (比如 `Function`) 选不到别的东西. 页面启动代码等世界的 `create` / `importModule` 时经
@@ -108,7 +113,8 @@ realm 层不碰引擎, 两个分支 (V8 的 main、j8 的 for-j8) 共用同一�
   (在页面的世界里 import 一个模块), `world.mode`. 页面授予的 `acde:` 模块也在世界里 (`defineModules`, 值是页面那份经膜的代理).
 - **清单**: `window.preload` 加 `window.world: 'isolated'` 时 preload 在隔离世界里跑 (缺省 `main` 和以前一样跑在页面的世界). 页面加载等 preload 连同顶层 `await` 做完.
 - **开销**: 有第二个 realm 后页面的原生调用不再走「只有 MAIN」的捷径; 实测 20 万次 DOM 原生调用 (`getAttribute` + `setAttribute`), 有隔离世界 34.13 ms、没有 34.10 ms.
-- **检查**: `cargo test --lib host::world` (两个 token 互相读不了全局, 辅助函数和 `bridge` 可用, 桥出来的函数属于页面); `js/page/test/world.test.ts` 用两个真 realm (`node:vm`) 查膜:
+- **检查**: `cargo test --lib host::world` (两个 token 互相读不了全局, 辅助函数和 `bridge` 可用, 桥出来的函数属于页面; 真的世界里 preload 的定时器把 IPC 数据交给
+  页面的回调, 回调拿到 async 函数给的页面 promise, 两边的 `Function` 都能用); `js/page/test/world.test.ts` 用两个真 realm (`node:vm`) 查膜:
   DOM 共用且代理稳定、页面改原型不影响世界、世界的监听收页面事件、isolated / shared 的写、`exposeInMainWorld` 的抄、promise 和错误两个方向、类实例抄成普通对象,
   页面经抛出、拒绝和错误名都拿不到世界的对象, `settle` 交给页面启动代码的是页面 realm 的值.
 - j8 (for-j8): 没有同一个 isolate 里的第二个 context, 不给 `natives.world`; 清单要隔离世界时 preload 照旧跑在页面的世界里, 打一行警告.

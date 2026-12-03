@@ -77,6 +77,8 @@ fn create(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv:
         bind::set(scope, natives, "bridge", bridge.into());
         let function = v8::Function::builder(main_function).data(main.global(scope).into()).build(scope)?;
         bind::set(scope, natives, "mainFunction", function.into());
+        let enter = v8::Function::builder(enter_main).data(main.global(scope).into()).build(scope)?;
+        bind::set(scope, natives, "enter", enter.into());
         let imported = modules::import(scope, crate::host::bundle::WORLD_URL)?;
         let boot = v8::Function::builder(boot).data(natives.into()).build(scope)?;
         imported.then(scope, boot)
@@ -126,11 +128,29 @@ fn main_function(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, 
     }
 }
 
+fn enter_main(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
+    let Ok(run) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
+        return bind::throw_type_error(scope, "world.enter: not a function");
+    };
+    let Ok(main) = v8::Local::<v8::Object>::try_from(args.data()) else { return };
+    let Some(context) = main.get_creation_context(scope) else { return };
+    let receiver = v8::undefined(scope).into();
+    let result = {
+        let scope = &mut v8::ContextScope::new(scope, context);
+        run.call(scope, receiver, &[])
+    };
+    if let Some(result) = result {
+        rv.set(result);
+    }
+}
+
 fn bridged(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
     let Ok(target) = v8::Local::<v8::Function>::try_from(args.data()) else { return };
+    let Some(world) = target.get_creation_context(scope) else { return };
     let given: Vec<v8::Local<v8::Value>> = (0..args.length()).map(|i| args.get(i)).collect();
     let receiver = args.this().into();
     let outcome = {
+        let scope = &mut v8::ContextScope::new(scope, world);
         v8::tc_scope!(let tc, scope);
         match target.call(tc, receiver, &given) {
             Some(result) => Ok(v8::Global::new(tc, result)),
@@ -198,9 +218,16 @@ mod tests {
             let scope = &mut v8::ContextScope::new(scope, other);
             assert_eq!(eval(scope, "String(helper('get', 'secret'))"), "main", "the helper reads the main global");
             assert_eq!(eval(scope, "helper('get', 'mainObject').n"), "1", "main objects are ordinary objects to the world");
-            assert_eq!(eval(scope, "(() => { try { return String(rawMain.secret) } catch (e) { return 'blocked' } })()"), "blocked", "the main global proxy itself is guarded by its token");
+            assert_eq!(
+                eval(scope, "(() => { try { return String(rawMain.secret) } catch (e) { return 'blocked' } })()"),
+                "blocked",
+                "the main global proxy itself is guarded by its token"
+            );
             eval(scope, "globalThis.hidden = 'world'; globalThis.made = bridge(function (a) { return [typeof this, a * 2, typeof hidden].join() })");
-            eval(scope, "globalThis.throws = bridge(function () { throw { world: globalThis } }); globalThis.throwsPlain = bridge(function () { throw 'text' })");
+            eval(
+                scope,
+                "globalThis.throws = bridge(function () { throw { world: globalThis } }); globalThis.throwsPlain = bridge(function () { throw 'text' })",
+            );
             eval(scope, "helper('set', 'throws', throws); helper('set', 'throwsPlain', throwsPlain)");
             assert_eq!(eval(scope, "helper('set', 'made', made) && 'set'"), "set");
         });
@@ -213,7 +240,82 @@ mod tests {
                 "a world object thrown across the bridge is replaced by a main error"
             );
             assert_eq!(eval(scope, "(() => { try { throwsPlain() } catch (e) { return e } })()"), "text", "a thrown primitive crosses as it is");
-            assert_eq!(eval(scope, "(() => { try { return String(worldGlobal.hidden) } catch (e) { return 'blocked' } })()"), "blocked", "the main world cannot read the world's global");
+            assert_eq!(
+                eval(scope, "(() => { try { return String(worldGlobal.hidden) } catch (e) { return 'blocked' } })()"),
+                "blocked",
+                "the main world cannot read the world's global"
+            );
         });
+    }
+
+    const PRELOAD: &str = r#"
+import { world } from 'acde:world'
+const listeners = []
+world.exposeInMainWorld('ipc', {
+  invoke: async (channel, ...args) => ({ channel, args }),
+  compiled: () => Function('return 6')(),
+  on: (channel, cb) => void listeners.push((event, ...args) => cb(undefined, ...args)),
+  deliver: (channel) => void setTimeout(() => {
+    for (const listener of listeners) listener({ sender: {} }, { path: '/notes/second.md', size: 9 }, [1, 2])
+  }, 0),
+})
+"#;
+
+    const PAGE: &str = r#"
+globalThis.outcome = 'pending'
+const step = (name, run) => {
+  try {
+    return run()
+  } catch (error) {
+    return `${name} threw: ${error.message}`
+  }
+}
+globalThis.control.importModule(globalThis.preload).then(() => {
+  ipc.on('changed', (event, file, list) => {
+    const made = step('Function', () => Function('return 7')())
+    const reply = step('invoke', () => ipc.invoke('children', file.path))
+    if (!(reply instanceof Promise)) return void (outcome = [reply, made].join())
+    reply.then(
+      (value) => { outcome = [String(event), file.path, file.size, list.join('+'), value.channel, value.args[0], made, step('compiled', () => ipc.compiled())].join() },
+      (error) => { outcome = 'rejected: ' + error.message },
+    )
+  })
+  ipc.deliver('changed')
+}, (error) => { outcome = 'preload failed: ' + error })
+"#;
+
+    #[test]
+    fn a_page_callback_called_from_a_world_task_gets_the_ipc_data_and_each_side_runs_in_its_own_context() {
+        let dir = std::env::temp_dir().join(format!("acde-world-ipc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let preload = dir.join("preload.mjs");
+        std::fs::write(&preload, PRELOAD).expect("preload");
+        let url = url::Url::from_file_path(&preload).expect("file url").to_string();
+        let mut rt = Runtime::new(None, "world-ipc", std::sync::Arc::new(Headless));
+        rt.task(|scope| {
+            let natives = v8::Object::new(scope);
+            super::install(scope, natives);
+            let global = scope.get_current_context().global(scope);
+            crate::host::bind::set(scope, global, "natives", natives.into());
+            let key = crate::host::bind::string(scope, &url);
+            crate::host::bind::set(scope, global, "preload", key.into());
+            eval(
+                scope,
+                "globalThis.control = null; natives.world.create({ origin: 'http://acde.local', backendPort: null, mode: 'isolated', importInMain: (url) => import(url) }).then((made) => { globalThis.control = made }); 'started'",
+            );
+        });
+        assert_eq!(rt.run_until(|| false), 0);
+        rt.task(|scope| {
+            assert_eq!(eval(scope, "typeof control.importModule"), "function", "the world started");
+            eval(scope, PAGE);
+        });
+        assert_eq!(rt.run_until(|| false), 0);
+        let outcome = rt.task(|scope| eval(scope, "outcome"));
+        _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            outcome, "undefined,/notes/second.md,9,1+2,children,/notes/second.md,7,6",
+            "a world timer calls the page's callback with copies of the IPC data; the exposed async function gives the page a promise, \
+             and Function works on both sides (V8 checks the entered context for both)"
+        );
     }
 }
