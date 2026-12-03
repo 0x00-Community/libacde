@@ -164,6 +164,7 @@ const STREAMS = Symbol('streams')
 const PROGRESS_MS = 350
 const STALLED_MS = 3000
 const WATCH_MS = 250
+const SEEK_POLL_MS = 16
 
 type Opened = { duration: number; width?: number; height?: number }
 
@@ -218,6 +219,8 @@ export class HTMLMediaElement extends HTMLElement {
   #timer = 0
   #remote: RemoteLoad | null = null
   #watch = 0
+  #seeking = false
+  #seeks = 0
 
   #emit(type: string): void {
     host.setTimer(0, () => fire(this, new Event(type)))
@@ -301,6 +304,8 @@ export class HTMLMediaElement extends HTMLElement {
     this.#ended = false
     this.#duration = NaN
     this.#position = 0
+    this.#seeking = false
+    this.#seeks++
     this.#error = null
     this.#stopTimer()
     for (const stop of this.#unwatch.splice(0)) stop()
@@ -607,9 +612,31 @@ export class HTMLMediaElement extends HTMLElement {
       audioNative()?.media(this.#media, 2, this.#position)
       this.#rewatch()
       this[SEEKED](this.#media)
-      for (const type of ['seeking', 'timeupdate', 'seeked']) this.#emit(type)
+      this.#seek(this.#media)
     }
   }
+  #seek(media: number): void {
+    const native = audioNative()
+    const seek = ++this.#seeks
+    this.#seeking = true
+    this.#emit('seeking')
+    const settle = (): void => {
+      if (seek !== this.#seeks || media !== this.#media) return
+      if (native?.mediaSeeked && !native.mediaSeeked(media)) {
+        host.setTimer(SEEK_POLL_MS, settle)
+        return
+      }
+      this.#seeking = false
+      this.#emit('timeupdate')
+      this.#emit('seeked')
+    }
+    host.setTimer(0, settle)
+  }
+
+  get seeking(): boolean {
+    return this.#seeking
+  }
+
   fastSeek(time: number): void {
     this.currentTime = time
   }
@@ -725,7 +752,7 @@ export class HTMLMediaElement extends HTMLElement {
     else if (name === 'loop' && this.#media) audioNative()?.media(this.#media, 4, value === null ? 0 : 1)
   }
 }
-getters(HTMLMediaElement.prototype, { seeking: false, textTracks: () => [] })
+getters(HTMLMediaElement.prototype, { textTracks: () => [] })
 url(HTMLMediaElement.prototype, 'src')
 string(HTMLMediaElement.prototype, 'preload')
 nullable(HTMLMediaElement.prototype, 'crossOrigin', 'crossorigin')

@@ -203,3 +203,18 @@ fn players_dropped_while_they_decode_stop_cleanly() {
         worker.join().unwrap();
     }
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_seek_is_settled_only_once_the_new_position_has_data() {
+    let player = Player::open(file("clip.mp4")).unwrap();
+    player.first_frame(Duration::from_secs(5)).expect("a first frame");
+    assert!(player.ready(Duration::from_secs(5)));
+    let epoch = player.epoch();
+    player.seek(0.5);
+    assert!(!player.seeked(), "a seek just asked for is not settled");
+    assert!(player.epoch() > epoch);
+    assert!(player.ready(Duration::from_secs(5)), "it settles");
+    let frame = player.first_frame(Duration::ZERO).expect("the new position has a frame");
+    assert!((0.35..=0.65).contains(&frame.time), "frame at {}", frame.time);
+}

@@ -382,7 +382,10 @@
       应用包里的文件在 main 上也一样 (20 秒涨到 1.4 GB), 和来源无关, 是出帧那边的问题.
   - 解析出来的 (`loadPage`、`innerHTML` / `outerHTML` / `insertAdjacentHTML`) 和克隆出来的 (`cloneNode` / `importNode`) `<video>` /
     `<audio>` 有 `src` 或 `<source>` 就自己开始加载 (标准: 设了 `src` 就跑加载算法), `preload="none"` 且没有 `autoplay` 时发 `loadstart` 和
-    `suspend` 后停在 `NETWORK_IDLE`, 等 `play()` 再取. 还没有: 海报图 (`poster`)、`seeked` 等到新位置的帧画出来再发、文字轨、MSE.
+    `suspend` 后停在 `NETWORK_IDLE`, 等 `play()` 再取. 还没有: 海报图 (`poster`)、文字轨、MSE.
+  - seek (`currentTime` / `fastSeek`): `seeking` 变 true 并发 `seeking`, 之后每 16 ms 问一次 `mediaSeeked`: 原生在 `media(…, Seek)` 时记下播放器的
+    `epoch`, 混音器线程真的 seek 了 (epoch 变了) 且新位置有了数据 (`Player::seeked`: 没有在等的 seek, 每个轨的队列有东西或已解完, 或者出错了)
+    才答 true, 这时 `seeking` 变回 false, 发 `timeupdate` 和 `seeked`, 和浏览器一样. seek 没完又 seek 的, 只给最后一个发 `seeked`.
   - 帧现在在 CPU 内存里, 送进 GPU 要上传一次; 硬解的零拷贝 (Linux dmabuf、macOS IOSurface) 还没有.
 - **设备的标准接口** (acde-dom `src/device/`, src/host `device.rs`, 每个 web 都有的原生 `device`): 系统的状态只经 web 标准接口给网页,
   改设置的不在这里 (标准里没有, 那些归 `acde:power` 等模块). `navigator.getBattery()` (Battery Status): Linux 上读 UPower 的 DisplayDevice

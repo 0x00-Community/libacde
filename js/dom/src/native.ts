@@ -681,6 +681,7 @@ export interface AudioNative {
   openRemote?(media: number, node: number, onRequest: (kind: number, request: number, from: number) => void, sound: boolean): Promise<OpenedVideo>
   remoteFailed?(media: number, request: number, message: string): void
   mediaStatus?(media: number): MediaStatus | null
+  mediaSeeked?(media: number): boolean
   present(media: number): number
   videoSize(media: number): [number, number]
   clearVideo(node: number): void

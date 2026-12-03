@@ -56,6 +56,7 @@ struct State {
     media: HashMap<u32, Arc<AtomicU64>>,
     videos: HashMap<u32, Video>,
     remotes: HashMap<u32, Remote>,
+    seeks: HashMap<u32, u64>,
     writers: HashMap<u32, crate::media::capture::Writer>,
     offline: Mixer,
     offline_contexts: HashMap<u32, Offline>,
@@ -607,9 +608,27 @@ crate::host::binding::natives! { pub(crate) AUDIO:
                 if let Some(t) = s.media.get(&media) {
                     t.store(seconds.to_bits(), Ordering::Release);
                 }
+                if let Some(Video { feed: Feed::File { player, .. }, .. }) = s.videos.get(&media) {
+                    s.seeks.insert(media, player.epoch());
+                }
             });
         }
         sent(Cmd::Media { media, op })
+    }
+    "mediaSeeked" => fn media_seeked(args) {
+        let media = args.u32(0);
+        Ok(with_state(|s| {
+            let Some(&before) = s.seeks.get(&media) else { return true };
+            let done = match s.videos.get(&media).map(|v| &v.feed) {
+                Some(Feed::File { player, .. }) => player.epoch() > before && player.seeked(),
+                _ => true,
+            };
+            if done {
+                s.seeks.remove(&media);
+            }
+            done
+        })
+        .into())
     }
     "mediaTime" => fn media_time(args) {
         let media = args.u32(0);
@@ -620,6 +639,7 @@ crate::host::binding::natives! { pub(crate) AUDIO:
         let remote = with_state(|state| {
             state.media.remove(&media);
             state.videos.remove(&media);
+            state.seeks.remove(&media);
             state.remotes.remove(&media)
         });
         if let Some(remote) = remote {

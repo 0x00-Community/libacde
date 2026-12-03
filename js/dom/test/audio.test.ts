@@ -15,6 +15,7 @@ function fakeAudio() {
   }
   const media = new Map<number, number>()
   const presents: number[] = []
+  const seek = { settled: true }
   const native = {
     sampleRate: 48000,
     onEvent(fn: (kind: number, id: number) => void) {
@@ -83,6 +84,7 @@ function fakeAudio() {
       if (op === 2) media.set(id, value)
     },
     mediaTime: (id: number) => media.get(id) ?? 0,
+    mediaSeeked: () => seek.settled,
     closeMedia: record('closeMedia'),
     videoTypes: ['video/mp4'],
     openVideo(id: number, node: number, bytes: Uint8Array | string) {
@@ -103,6 +105,7 @@ function fakeAudio() {
     native,
     calls,
     presents,
+    seek,
     named: (name: string) => calls.filter((c) => c.name === name).map((c) => c.args),
     emit: (kind: number, id: number) => callback?.(kind, id),
   }
@@ -489,6 +492,24 @@ test('a parsed <video src> loads by itself, and knows its size by loadedmetadata
   assert.equal(node, w.internals.idOf(w.run('v')))
   assert.deepEqual(w.json('events'), ['loadstart', 'durationchange', 'loadedmetadata', 'loadeddata', 'canplay', 'canplaythrough'])
   assert.deepEqual(w.json('[v.videoWidth, v.videoHeight, v.readyState, v.duration]'), [64, 48, 4, 3])
+  w.close()
+})
+
+test('seeking stays true until the decoder has the new position; then timeupdate and seeked, as browsers do', async () => {
+  const { web: w, audio } = web()
+  w.run(`document.body.innerHTML = '<video id="v" src="${WAV}"></video>'; globalThis.v = document.getElementById('v')`)
+  await w.wait(20)
+  w.run(`globalThis.log = []; for (const t of ['seeking', 'timeupdate', 'seeked']) v.addEventListener(t, () => log.push(t + ' ' + v.seeking))`)
+  audio.seek.settled = false
+  w.run('v.currentTime = 2')
+  assert.equal(w.json('v.seeking'), true)
+  await w.wait(60)
+  assert.deepEqual(w.json('log'), ['seeking true'])
+  w.run('v.currentTime = 2.5')
+  audio.seek.settled = true
+  await w.wait(60)
+  assert.deepEqual(w.json('log'), ['seeking true', 'seeking true', 'timeupdate false', 'seeked false'], 'one seeked for the last seek')
+  assert.equal(w.json('v.seeking'), false)
   w.close()
 })
 
