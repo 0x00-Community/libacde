@@ -3,7 +3,8 @@ import type { Welcome } from '../manager/manager'
 import { join } from '../../../page/src/sys/path'
 import { xdgHome } from '../../../page/src/sys/os'
 import { mkdirSync } from '../../../page/src/sys/fs'
-import { process, type Env } from '../../../page/src/sys/process'
+import { process } from '../../../page/src/sys/process'
+import type { RuntimeSettings } from '../../../page/src/sys/settings'
 import { badRequest, forbidden, unsupported, type Peer } from './link'
 import type { LocalApp, LocalRegistry, LocalService } from './registry'
 import type { WallpaperAsk } from './wallpapers'
@@ -19,21 +20,21 @@ export class LocalGrants {
   readonly #registry: () => LocalRegistry
   readonly #services: LocalServices
   readonly #backendUp: () => boolean
-  readonly #env: () => Env
+  readonly #settings: () => RuntimeSettings
 
-  constructor(registry: () => LocalRegistry, services: LocalServices, backendUp: () => boolean, env: () => Env) {
+  constructor(registry: () => LocalRegistry, services: LocalServices, backendUp: () => boolean, given: () => RuntimeSettings) {
     this.#registry = registry
     this.#services = services
     this.#backendUp = backendUp
-    this.#env = env
+    this.#settings = given
   }
 
   #grants(app: LocalApp | null, key: string): Record<string, unknown> {
     const trusted = app === null || app.package.system
     const has = (capability: string) => app === null || declares(app, capability)
     const privileged = (capability: (typeof PRIVILEGED)[number]) => trusted && has(capability)
-    const root = this.#env()['ACDE_STORAGE'] || join(xdgHome('data'), 'acde', 'storage')
-    const sandbox = !!this.#env()['ACDE_PLACES']
+    const root = this.#settings().storage || join(xdgHome('data'), 'acde', 'storage')
+    const sandbox = !!this.#settings().places
     const places = app === null ? [...SHARED_PLACES] : Manifest.places(app.app.capabilities)
     const fs = app === null || declares(app, 'fs') ? { places: sandbox ? places : [], paths: app !== null && Manifest.paths(app.app) } : null
     return {

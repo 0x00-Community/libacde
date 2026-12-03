@@ -1,7 +1,8 @@
 import { readDirOr, readTextOr, mkdirSync, renameSync, stat, writeFileSync } from '../../../page/src/sys/fs'
 import { xdgHome } from '../../../page/src/sys/os'
-import { dirname, join, pathList } from '../../../page/src/sys/path'
+import { dirname, join } from '../../../page/src/sys/path'
 import { onceSignal, process } from '../../../page/src/sys/process'
+import { settings } from '../../../page/src/sys/settings'
 import type { LaunchArgs } from '../args'
 import type { NativeDevTools } from '../dev/devtools'
 import type { LauncherShell } from '../shell'
@@ -20,7 +21,7 @@ const APPEARANCE_FILE = () => join(xdgHome('state'), 'acde-local', 'appearance.j
 export async function localDesktop(args: LaunchArgs, parts: LocalDesktopParts): Promise<number> {
   const files = { readText: (file: string) => readTextOr(file, null), readDir: readDirOr, isFile: (file: string) => stat(file)?.isFile === true }
   const roots = {
-    dev: pathList(process.env['ACDE_PATH']),
+    dev: [...settings().packageDirs],
     system: (process.env['XDG_DATA_DIRS'] || '/usr/local/share:/usr/share').split(':').filter(Boolean),
     user: xdgHome('data'),
   }

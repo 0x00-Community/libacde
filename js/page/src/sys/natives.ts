@@ -1,5 +1,6 @@
 import type { HostNative } from '@acde/dom'
 import type { StoragePlace } from '../contract'
+import type { RuntimeSettings } from './settings'
 
 export interface FileStat {
   readonly isFile: boolean
@@ -22,6 +23,7 @@ export interface SysNative {
   readonly platform: string
   readonly pid: number
   env(): Record<string, string>
+  settings(): RuntimeSettings
   proxyEnv(): Record<string, string>
   exit(code: number): never
   cwd(): string

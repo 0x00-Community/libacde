@@ -32,11 +32,11 @@ function lookup(files: Record<string, string>): AppLookup {
 }
 
 describe('the single-app launcher', () => {
-  test('a directory gives its first app; an id is looked up in ACDE_PATH and the packages under it', () => {
+  test('a directory gives its first app; an id is looked up in the package folders and the packages under them', () => {
     const apps = lookup({ '/w/hello/package.json': pkg([app('hello'), app('other')]), '/p/x/package.json': pkg([app('notes')]) })
     assert.equal(apps.find('./hello', [], '/w').app.id, 'hello')
     assert.equal(apps.find('notes', ['/p'], '/').dir, '/p/x')
-    assert.throws(() => apps.find('missing', ['/p'], '/'), { message: 'no app missing in ACDE_PATH (/p)' })
+    assert.throws(() => apps.find('missing', ['/p'], '/'), { message: 'no app missing in the package folders (/p)' })
     assert.throws(() => apps.find('/nowhere', [], '/'), { message: '/nowhere: no acde app in its package.json' })
   })
 

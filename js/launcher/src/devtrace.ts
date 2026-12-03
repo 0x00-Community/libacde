@@ -1,3 +1,4 @@
+import type { RuntimeSettings } from '../../page/src/sys/settings'
 export interface DevTraceClock {
   now(): number
   every(ms: number, run: () => void): () => void
@@ -26,8 +27,8 @@ export class DevTrace {
     this.#clock = clock
   }
 
-  static of(env: Readonly<Record<string, string | undefined>>, write: (line: string) => void): DevTrace | null {
-    return env['ACDE_DEV'] ? new DevTrace(write) : null
+  static of(given: Pick<RuntimeSettings, 'dev'>, write: (line: string) => void): DevTrace | null {
+    return given.dev ? new DevTrace(write) : null
   }
 
   start(): void {

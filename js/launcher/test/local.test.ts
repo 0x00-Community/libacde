@@ -10,13 +10,15 @@ import type { LocalLink } from '../src/local/link.ts'
 import { LocalRegistry, type LocalFiles } from '../src/local/registry.ts'
 import { LocalSession, type Seat, type SeatedLauncher, type ServiceRunner } from '../src/local/session.ts'
 import { LocalOpener } from '../src/local/open.ts'
+import { NO_SETTINGS } from '../../page/src/sys/settings.ts'
 
-const env = { HOME: '/home/dev', XDG_STATE_HOME: '/state', ACDE_STORAGE: '/storage', ACDE_PLACES: '/docs' }
+const env = { HOME: '/home/dev', XDG_STATE_HOME: '/state' }
+const given = { ...NO_SETTINGS, storage: '/storage', places: '/docs' }
 const made: string[] = []
 bindNatives({
   host: { logEnabled: () => false, log: () => {} },
   sys: {
-    platform: 'darwin', argv: [], pid: 4242, env: () => env, stderr: () => {}, homedir: () => '/home/dev', mkdir: (path: string) => void made.push(path), chmod: () => {},
+    platform: 'darwin', argv: [], pid: 4242, env: () => env, settings: () => given, stderr: () => {}, homedir: () => '/home/dev', mkdir: (path: string) => void made.push(path), chmod: () => {},
     realpath: (path: string) => path.replace(/\/link$/, '/real'),
     languages: () => [],
     stat: (path: string) => {
@@ -109,7 +111,7 @@ describe('the local registry of acdev dev', () => {
   test('no desktop id takes the first desktop; an unknown one is a 404', () => {
     assert.equal(LocalRegistry.scan(files(TREE), dev(['/work']), null).desktop.desktop.id, 'desk')
     assert.throws(() => LocalRegistry.scan(files(TREE), dev(['/work']), 'other'), {
-      message: 'no desktop other in ACDE_PATH or the package folders (/work): give acdev dev a desktop project (--desktop <folder>; '
+      message: 'no desktop other in the package folders (/work): give acdev dev a desktop project (--desktop <folder>; '
         + 'acdev new <name> --template desktop makes one), or install a desktop package (acdev install in its project)',
       status: 404,
     } as never)
@@ -250,7 +252,7 @@ function session(tree: Record<string, string> = TREE, extra: Partial<Constructor
   const handedToSystem: string[] = []
   const local = new LocalSession({
     shell: fake.shell,
-    env,
+    settings: given,
     devtools,
     opener,
     openDefault: async (path) => void handedToSystem.push(path),

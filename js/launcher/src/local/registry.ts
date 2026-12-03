@@ -116,7 +116,7 @@ export class LocalRegistry {
       const name = desktopId === null ? 'no desktop' : `no desktop ${desktopId}`
       const fix = 'give acdev dev a desktop project (--desktop <folder>; acdev new <name> --template desktop makes one), '
         + `or install a desktop package (acdev install in its project${given.user ? `, into ${join(given.user, 'acde', 'packages')}` : ''})`
-      throw Object.assign(new Error(`${name} in ACDE_PATH or the package folders (${where}): ${fix}`), { status: 404 })
+      throw Object.assign(new Error(`${name} in the package folders (${where}): ${fix}`), { status: 404 })
     }
     const packages: LocalPackage[] = read.map((p) => ({ ...p, resources: AppLookup.resources(p.dir, p.manifest), system: p === owner }))
     const desktopPackage = packages[read.indexOf(owner)]!

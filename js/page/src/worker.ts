@@ -47,6 +47,7 @@ import { WebAppPage, WindowTitle } from './webapp'
 import { LaunchPort } from './launchport'
 import { SourceMaps } from './dev/log'
 import { PageZoom, zoomedSurface } from './zoom'
+import type { RuntimeSettings } from './sys/settings'
 
 export interface WebNatives extends Natives, ModuleNatives {
   readonly host: HostNative & {
@@ -58,6 +59,7 @@ export interface WebNatives extends Natives, ModuleNatives {
   readonly port: { post(message: unknown): void; onMessage(fn: (message: unknown) => void): void }
   readonly init: WebInit
   readonly env: Record<string, string>
+  readonly settings: Pick<RuntimeSettings, 'dev' | 'debugDir'>
   createDocument(
     width: number,
     height: number,
@@ -162,7 +164,7 @@ async function boot(natives: WebNatives): Promise<void> {
     ...(natives.device && { device: permits.device(natives.device, access) }),
     ...(init.screen && { screen: init.screen }),
   })
-  const routes = natives.env['ACDE_DEV'] ? new DevRoutes(init.devRoutes ?? [], (id) => port.post({ devroute: id })) : null
+  const routes = natives.settings.dev ? new DevRoutes(init.devRoutes ?? [], (id) => port.post({ devroute: id })) : null
   const dialogs: { accept: boolean; text?: string }[] = []
   let network: NetworkDomain | null = null
   if (routes) {
@@ -207,10 +209,10 @@ async function boot(natives: WebNatives): Promise<void> {
   if (natives.backend) installBackendTransport({ ...natives.backend, port: init.kind === 'window' && init.app?.backend ? init.app.backend.port : null })
   const web = new Host(page, dom, init.scale, windows, FrameInput.of(page, natives.iframes, zoom), zoom)
   web.mac = Host.onMac()
-  const debug = !!natives.env['ACDE_DEBUG_DIR'] || !!natives.env['ACDE_DEV']
+  const debug = !!natives.settings.debugDir || !!natives.settings.dev
   const inspect = new PageInspect(page, dom, web, () => contentOffset)
   const rendering = new PageRenderReport(dom, () => contentOffset, surface.hosted === true)
-  if (natives.env['ACDE_DEV']) {
+  if (natives.settings.dev) {
     const href = () => String((page.window as { location?: { href?: unknown } }).location?.href ?? '')
     const source = PageDom.source(page, dom)
     DevToolsPage.install(host, (devtools) => {
@@ -227,9 +229,9 @@ async function boot(natives: WebNatives): Promise<void> {
   rpc.serve(async (service, method, args) => {
     if (service === 'window' && self) return self.serve(method, args)
     if (service === 'inspect') return inspect.serve(method, args)
-    if (service === 'dev' && method === 'state' && natives.env['ACDE_DEV']) return DevState.capture(page.window as never)
-    if (service === 'dev' && method === 'clock' && natives.env['ACDE_DEV']) return await page.clock(args[0] as never)
-    if (service === 'dev' && method === 'render' && natives.env['ACDE_DEV']) return rendering.report()
+    if (service === 'dev' && method === 'state' && natives.settings.dev) return DevState.capture(page.window as never)
+    if (service === 'dev' && method === 'clock' && natives.settings.dev) return await page.clock(args[0] as never)
+    if (service === 'dev' && method === 'render' && natives.settings.dev) return rendering.report()
     if (service === 'debug' && method === 'eval' && debug) return await (0, eval)(String(args[0]))
     if (service === 'debug' && method === 'evalOn' && debug) {
       const element = page.nodeOf(Number(args[0]))
@@ -403,7 +405,7 @@ async function boot(natives: WebNatives): Promise<void> {
           : asset
             ? host.decode(asset, 'utf-8', false, false)
             : PageSource.window(init.app!, init.theme ?? '')
-  if (natives.env['ACDE_DEV']) {
+  if (natives.settings.dev) {
     for (const code of init.devInit ?? []) {
       try {
         ;(0, eval)(code)
@@ -447,7 +449,7 @@ async function boot(natives: WebNatives): Promise<void> {
       Log.write(Level.Info, 'acde_host', `[${init.name}] acde dev: state restored (${restored} kept${missed ? `, ${missed} not found` : ''})`),
     )
   }
-  const reread = !natives.env['ACDE_DEV'] || !files
+  const reread = !natives.settings.dev || !files
     ? null
     : init.kind === 'desktop'
       ? init.standalone

@@ -25,8 +25,8 @@ function traced() {
 
 describe('the dev diagnostics on stderr', () => {
   test('they are on only in a dev session', () => {
-    assert.equal(DevTrace.of({}, () => {}), null)
-    assert.ok(DevTrace.of({ ACDE_DEV: 'guest' }, () => {}))
+    assert.equal(DevTrace.of({ dev: null }, () => {}), null)
+    assert.ok(DevTrace.of({ dev: 'guest' }, () => {}))
   })
 
   test('every line has the prefix and the time; a request is logged when it comes and when it is answered', () => {

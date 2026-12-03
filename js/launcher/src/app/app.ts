@@ -53,7 +53,7 @@ export class AppLookup {
       const found = this.#first(root, target) ?? this.files.readDir(root).map((name) => this.#first(join(root, name), target)).find(Boolean)
       if (found) return found
     }
-    return this.#fail(`no app ${target} in ACDE_PATH (${path.join(':') || 'unset'})`)
+    return this.#fail(`no app ${target} in the package folders (${path.join(':') || 'none'})`)
   }
 
   #first(dir: string, id: string | null): Found | null {
@@ -109,7 +109,7 @@ export class DesktopLookup {
       const found = this.#first(root, target) ?? this.files.readDir(root).map((name) => this.#first(join(root, name), target)).find(Boolean)
       if (found) return found
     }
-    return DesktopLookup.#fail(`no desktop ${target} in ACDE_PATH (${path.join(':') || 'unset'})`)
+    return DesktopLookup.#fail(`no desktop ${target} in the package folders (${path.join(':') || 'none'})`)
   }
 
   #first(dir: string, id: string | null): FoundDesktop | null {

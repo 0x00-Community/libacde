@@ -21,6 +21,7 @@ import { sys } from '../../../page/src/sys/natives'
 import { ownRuntimeDir } from '../../../page/src/sys/os'
 import { dirname, join } from '../../../page/src/sys/path'
 import { process, stopGroup } from '../../../page/src/sys/process'
+import { settings, type RuntimeSettings } from '../../../page/src/sys/settings'
 import { BackendPlace } from '../backend/backend'
 import { refusal, unsupported } from './link'
 
@@ -67,6 +68,7 @@ export interface DesktopBackendOptions {
   readonly log: (line: string) => void
   readonly processes?: BackendProcesses
   readonly env?: Readonly<Record<string, string | undefined>>
+  readonly settings?: Pick<RuntimeSettings, 'dev' | 'storage'>
   readonly bun?: () => string | null
   /** the runtime folder to give it when the session has no XDG_RUNTIME_DIR (tests) */
   readonly runtimeDir?: () => string
@@ -81,7 +83,7 @@ const LOUD_AFTER = 4
 /** the variables a backend gets from the session, as a systemd unit gets a clean environment (`loadUserEnv`-style user
  * settings are the backend's own business) */
 export const BACKEND_ENV = ['HOME', 'USER', 'LOGNAME', 'SHELL', 'PATH', 'LANG', 'LANGUAGE', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', 'TZ', 'TMPDIR',
-  'XDG_RUNTIME_DIR', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_DIRS', 'XDG_CONFIG_DIRS', 'ACDE_STORAGE'] as const
+  'XDG_RUNTIME_DIR', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_DIRS', 'XDG_CONFIG_DIRS'] as const
 /** where a backend gets its XDG_RUNTIME_DIR when the session has none (macOS): `<ownRuntimeDir>/<session pid>/@b`, like
  * the /run/user/<uid> systemd gives the unit, but one per session, so two sessions' backends never take each other's
  * sockets. Short because the backend's socket paths below it must stay under the 104 bytes of sun_path with macOS'
@@ -280,7 +282,9 @@ export class DesktopBackend {
       const value = given[key]
       if (value) env[key] = value
     }
-    if (given['ACDE_DEV']) env['ACDE_DEV'] = given['ACDE_DEV']
+    const { dev, storage } = this.#options.settings ?? settings()
+    if (storage) env['ACDE_STORAGE'] = storage
+    if (dev) env['ACDE_DEV'] = dev
     // with one, keep it: user services the backend may use (D-Bus) are found through it
     if (!env['XDG_RUNTIME_DIR']) env['XDG_RUNTIME_DIR'] = this.#runtime()
     return { ...env, ...sys().proxyEnv?.(), ...STDIO_CHANNEL }
@@ -443,7 +447,7 @@ export class DesktopBackend {
       this.#served = true
       this.#options.log(`desktop backend serving ${Array.isArray(roles) ? roles.join(', ') : 'no roles'}`)
       this.#setUp(true)
-      const dev = !!(this.#options.env ?? process.env)['ACDE_DEV']
+      const dev = !!(this.#options.settings ?? settings()).dev
       return { developer: dev, dev: { packages: dev, debug: dev, relaxed: dev }, relogin: [] }
     }
     if (call === 'supervisor.connect') {

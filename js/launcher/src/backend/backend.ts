@@ -6,6 +6,7 @@ import { sys } from '../../../page/src/sys/natives'
 import { ownRuntimeDir, xdgHome } from '../../../page/src/sys/os'
 import { dirname, join, pathList } from '../../../page/src/sys/path'
 import { endGroup, process } from '../../../page/src/sys/process'
+import { settings, type RuntimeSettings } from '../../../page/src/sys/settings'
 import type { Found } from '../app/app'
 
 type Mode = 'channel' | 'sockets'
@@ -15,7 +16,7 @@ export type BackendInit = { readonly channel: true } | { readonly sockets: strin
 
 export const BackendPlace = {
   ENV: ['HOME', 'USER', 'PATH', 'LANG', 'LANGUAGE', 'TZ', 'TMPDIR', 'XDG_RUNTIME_DIR'] as readonly string[],
-  PLACES: ['ACDE_PLACES', 'XDG_DESKTOP_DIR', 'XDG_DOCUMENTS_DIR', 'XDG_DOWNLOAD_DIR', 'XDG_MUSIC_DIR', 'XDG_PICTURES_DIR', 'XDG_VIDEOS_DIR'] as readonly string[],
+  PLACES: ['XDG_DESKTOP_DIR', 'XDG_DOCUMENTS_DIR', 'XDG_DOWNLOAD_DIR', 'XDG_MUSIC_DIR', 'XDG_PICTURES_DIR', 'XDG_VIDEOS_DIR'] as readonly string[],
   SUN_PATH: { darwin: 104, freebsd: 104, linux: 108 } as Readonly<Record<string, number>>,
 
   windows(): boolean {
@@ -47,12 +48,13 @@ export const BackendPlace = {
     return bytes < max ? null : `the socket path ${socket} is ${bytes} bytes, the system allows ${max - 1}: use a shorter app id or TMPDIR`
   },
 
-  session(get?: (key: string) => string | undefined): Record<string, string> {
+  session(get?: (key: string) => string | undefined, places: string | null = settings().places): Record<string, string> {
     const env: Record<string, string> = {}
     for (const key of [...BackendPlace.ENV, ...BackendPlace.PLACES]) {
       const value = get ? get(key) : BackendPlace.env(key)
       if (value) env[key] = value
     }
+    if (places) env['ACDE_PLACES'] = places
     return env
   },
 
@@ -88,10 +90,10 @@ export const BackendPlace = {
     return null
   },
 
-  inspector(env: Readonly<Record<string, string | undefined>> = process.env): number | string | null {
-    const given = env['ACDE_INSPECT_BACKEND']
-    if (!env['ACDE_DEV'] || given === undefined) return null
-    return /^\d{1,5}$/.test(given) && Number(given) <= 65535 ? Number(given) : `ACDE_INSPECT_BACKEND=${given} is not a port (0 to 65535); no debugger`
+  inspector(given: Pick<RuntimeSettings, 'dev' | 'inspectBackend'> = settings()): number | string | null {
+    const port = given.inspectBackend
+    if (!given.dev || port === null) return null
+    return /^\d{1,5}$/.test(port) && Number(port) <= 65535 ? Number(port) : `inspect-backend ${port} is not a port (0 to 65535); no debugger`
   },
 
   inspected(argv: readonly string[], port: number | null): string[] {
@@ -102,7 +104,7 @@ export const BackendPlace = {
   init(app: AppManifest): BackendInit {
     if (!app.backend) return {}
     if (!BackendPlace.windows()) return { sockets: BackendPlace.socketDir(app.id) }
-    const argv = BackendPlace.argv(BackendPlace.env('PATH'), 'acde-listen.js', 'server.js', app.backend.runtime ?? process.env['ACDE_RUNTIME'])
+    const argv = BackendPlace.argv(BackendPlace.env('PATH'), 'acde-listen.js', 'server.js', app.backend.runtime ?? settings().backendRuntime ?? undefined)
     if (argv && BackendPlace.mode(argv) === 'channel') return { channel: true }
     const base = BackendPlace.env('XDG_RUNTIME_DIR') || BackendPlace.env('TMP') || BackendPlace.env('TEMP') || ''
     return { sockets: join(base, 'acde', 'b') }
@@ -265,7 +267,7 @@ export class AppBackend implements BackendHandle {
     if (!stat(preload)?.isFile) return `no acde-listen.js beside ${server} (built by an older acdev: acdev build it again)`
     const { spawn, spawnBackend } = sys()
     if (!spawn && !spawnBackend) return 'this runtime cannot start processes'
-    const argv = BackendPlace.argv(BackendPlace.env('PATH'), preload, server, this.#app.backend!.runtime ?? process.env['ACDE_RUNTIME'])
+    const argv = BackendPlace.argv(BackendPlace.env('PATH'), preload, server, this.#app.backend!.runtime ?? settings().backendRuntime ?? undefined)
     if (!argv) return 'neither bun nor node is on PATH'
     const inspector = BackendPlace.inspector()
     if (typeof inspector === 'string') this.#report(inspector, Level.Warn)

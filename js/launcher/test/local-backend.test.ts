@@ -77,12 +77,12 @@ class FakeProcesses implements BackendProcesses {
 const program = { entry: 'dist/backend/main.js', args: ['serve'] }
 const peer = { kind: 'service', desktop: 'dopame', package: 'dopame', name: 'assistant', pid: 4242 } as const
 
-function backend(target: DesktopBackendTarget = { dir: '/pkg', program }, env: Record<string, string> = { HOME: '/home/dev', PATH: '/bin', SECRET_TOKEN: 'x', ACDE_DEV: '1' }) {
+function backend(target: DesktopBackendTarget = { dir: '/pkg', program }, env: Record<string, string> = { HOME: '/home/dev', PATH: '/bin', SECRET_TOKEN: 'x', ACDE_DEV: 'outer' }, dev: string | null = '1') {
   const processes = new FakeProcesses()
   const changes: boolean[] = []
   const logs: string[] = []
   const host = new DesktopBackend({
-    target: () => target, changed: (up) => void changes.push(up), log: (line) => void logs.push(line), processes, env, bun: () => '/bin/bun',
+    target: () => target, changed: (up) => void changes.push(up), log: (line) => void logs.push(line), processes, env, settings: { dev, storage: null }, bun: () => '/bin/bun',
     runtimeDir: () => '/run/acde/4242/@b',
   })
   return { host, processes, changes, logs }
@@ -138,11 +138,11 @@ describe('the desktop backend of acdev dev\'s local session (#59)', () => {
     assert.equal(host.up, true)
   })
 
-  test('without ACDE_DEV the session is not a developer one', () => {
-    const { processes } = served(backend(undefined, { HOME: '/home/dev' }))
+  test('outside a dev session the session is not a developer one', () => {
+    const { processes } = served(backend(undefined, { HOME: '/home/dev' }, null))
     processes.say({ type: 'call', id: 9, service: 'backend', method: 'serve', args: [{}] })
     assert.equal((processes.take()[0]!['error'] as Frame)['status'], 409)
-    const fresh = backend(undefined, { HOME: '/home/dev' })
+    const fresh = backend(undefined, { HOME: '/home/dev' }, null)
     fresh.host.start()
     fresh.processes.say({ type: 'call', id: 1, service: 'backend', method: 'serve', args: [{}] })
     assert.deepEqual(fresh.processes.take()[0]!['ok'], { developer: false, dev: { packages: false, debug: false, relaxed: false }, relogin: [] })
@@ -209,7 +209,7 @@ describe('the desktop backend of acdev dev\'s local session (#59)', () => {
     const logs: string[] = []
     const host = new DesktopBackend({
       target: () => ({ dir: '/pkg', program }), changed: () => {}, log: (line) => void logs.push(line), processes, env: { HOME: '/home/dev' },
-      bun: () => '/bin/bun', runtimeDir: () => '/tmp/theirs',
+      settings: { dev: null, storage: null }, bun: () => '/bin/bun', runtimeDir: () => '/tmp/theirs',
     })
     host.start()
     assert.equal(processes.spawned.length, 0)

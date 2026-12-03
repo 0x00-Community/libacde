@@ -6,6 +6,7 @@ import { Manifest } from '@acde/api/manifest'
 import { Log } from '../../page/src/log'
 import { screenshotFile } from '../../page/src/sys/os'
 import { onceSignal, process } from '../../page/src/sys/process'
+import { settings } from '../../page/src/sys/settings'
 import { Rpc } from '../../page/src/rpc'
 import { SessionLanguage } from '../../page/src/language'
 import { PageSource } from '../../page/src/page'
@@ -67,7 +68,7 @@ class Launcher {
   readonly #replays: boolean
   #wake: (() => void) | null = null
   #ended: number | null = null
-  readonly #trace = DevTrace.of(process.env, (line) => process.stderr.write(line))
+  readonly #trace = DevTrace.of(settings(), (line) => process.stderr.write(line))
   #rpc: Rpc | null = null
   #thread: WebThreadHandle | null = null
   #init: WebInit | null = null
@@ -111,7 +112,7 @@ class Launcher {
     manager?.onEvents(() => this.#notified())
     this.#services = session.services
     this.#title = session.label
-    const report = process.env['ACDE_DEV'] ? (code: string, text: string) => this.#thread?.post({ rpc: 'violation', code, text }) : null
+    const report = settings().dev ? (code: string, text: string) => this.#thread?.post({ rpc: 'violation', code, text }) : null
     this.#lent = new LentCallbacks({ send: (frame) => manager?.send?.(frame), report })
     this.#lending = new Lending({
       manager, local: seat !== null, app: () => this.session.found?.app.id, post: (message) => this.#thread?.post(message),
@@ -146,7 +147,7 @@ class Launcher {
       const target = this.#target()
       return target && { ...target, url: this.#init?.url ?? null }
     }
-    const fixed = fixedScheme(process.env)
+    const fixed = fixedScheme(settings())
     this.#devtools = new DevToolsEndpoint(seat ? seat.devtools : natives.native.DevTools, relay ?? this.#shell, page, relay?.announce)
     this.#dev = new DevChannel({
       shell: this.#shell,
@@ -162,7 +163,7 @@ class Launcher {
       },
       ...(relay && { respond: relay.respond, managed: true }),
       ...(this.#guest && { place: (windows: unknown) => this.#guest!.place(windows) }),
-      production: !process.env['ACDE_DEV'],
+      production: !settings().dev,
       trace: this.#trace,
     }, fixed === true)
     void followAppearance(seat?.appearance ?? natives.native.Appearance, fixed !== null, (change) => this.#appearance(change))
@@ -793,7 +794,7 @@ export default async function launch(natives: LauncherNatives): Promise<void> {
   bindNatives(natives)
   try {
     const args = LaunchArgs.parse(process.argv)
-    const manager = process.env['ACDE_MANAGER_FD'] && natives.native.Manager ? rejectingCalls(natives.native.Manager.connect()) : null
+    const manager = settings().managed && natives.native.Manager ? rejectingCalls(natives.native.Manager.connect()) : null
     if (args.kind === 'service') {
       if (!manager) throw new Error('service needs the session manager (ACDE_MANAGER_FD)')
       if (manager.welcome.kind !== 'service') throw new Error(`the session manager started this process as ${manager.welcome.kind}, not service`)

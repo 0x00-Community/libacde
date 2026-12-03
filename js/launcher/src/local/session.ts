@@ -6,7 +6,8 @@ import type { WebGrants } from '../../../page/src/sys/natives'
 import type { WebTier } from '../../../page/src/contract'
 import type { Rpc } from '../../../page/src/rpc'
 import type { NativeDevTools } from '../dev/devtools'
-import { process, type Env } from '../../../page/src/sys/process'
+import { process } from '../../../page/src/sys/process'
+import { settings, type RuntimeSettings } from '../../../page/src/sys/settings'
 import { ShellHub, type ShellView } from './hub'
 import { LocalLink, badRequest, forbidden, notFound, refusal, unsupported, type Peer, type PeerSide } from './link'
 import { LocalRegistry, type LocalApp } from './registry'
@@ -82,9 +83,9 @@ export interface LocalHost {
   service(link: LocalLink, welcome: Welcome, generation: number): ServiceRunner
   rescan(): LocalRegistry
   /** how the desktop backend is started (tests give fake processes) */
-  readonly desktopBackend?: Pick<DesktopBackendOptions, 'processes' | 'bun' | 'env' | 'runtimeDir'>
+  readonly desktopBackend?: Pick<DesktopBackendOptions, 'processes' | 'bun' | 'env' | 'settings' | 'runtimeDir'>
   readonly appearanceStore?: AppearanceStore
-  readonly env?: Env
+  readonly settings?: RuntimeSettings
   readonly nativeAppearance?: AppearancePortal
 }
 
@@ -121,7 +122,7 @@ export class LocalSession implements PeerSide {
     pageLink: (page) => this.#recordOf(page)?.link ?? null,
     shapesChanged: () => this.#tellShapes(),
   })
-  readonly #grants = new LocalGrants(() => this.#registry, this.#services, () => this.#backend.up, () => this.host.env ?? process.env)
+  readonly #grants = new LocalGrants(() => this.#registry, this.#services, () => this.#backend.up, () => this.host.settings ?? settings())
   readonly #operations = new HostOperations({
     declares: (app, action) => this.#registry.app(app)?.app.actions?.some((declared) => declared.name === action) === true,
     page: (app) => {
@@ -213,6 +214,7 @@ export class LocalSession implements PeerSide {
         ['backend.setWallpaperWindow', (args) => this.#wallpapers.window(args[0])],
         ['backend.setWallImage', (args) => this.#wallpapers.image(args[0])],
       ]),
+      ...(host.settings && { settings: host.settings }),
       ...host.desktopBackend,
     })
     this.hub = new ShellHub(host.shell, (event, owner) => this.#route(event, owner), {
@@ -805,7 +807,7 @@ export class LocalSession implements PeerSide {
       const root = real(dir)
       return root !== null && (file === root || file.startsWith(root.endsWith('/') ? root : `${root}/`))
     }
-    const places = (this.host.env ?? process.env)['ACDE_PLACES']
+    const places = (this.host.settings ?? settings()).places
     if (places && inside(places)) return true
     return [...(this.#lentFolders.get(peer.id)?.keys() ?? [])].some(inside)
   }

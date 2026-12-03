@@ -1,5 +1,5 @@
 import { Level, Log } from '../../../page/src/log'
-import type { Env } from '../../../page/src/sys/process'
+import type { RuntimeSettings } from '../../../page/src/sys/settings'
 import type { WallTone } from '@acde/api'
 
 export interface Glass {
@@ -27,11 +27,11 @@ export interface AppearancePortal {
   }>
 }
 
-export function fixedScheme(env: Env): boolean | null {
-  const set = env['ACDE_COLOR_SCHEME']
+export function fixedScheme(given: Pick<RuntimeSettings, 'colorScheme'>): boolean | null {
+  const set = given.colorScheme
   if (set === 'dark') return true
   if (set === 'light') return false
-  if (set) Log.write(Level.Warn, 'acde_launcher', `ACDE_COLOR_SCHEME=${set}: neither light nor dark, following the portal`)
+  if (set) Log.write(Level.Warn, 'acde_launcher', `color scheme ${set}: neither light nor dark, following the portal`)
   return null
 }
 

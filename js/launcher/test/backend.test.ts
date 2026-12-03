@@ -2,19 +2,20 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { AppBackend, BackendCalls, BackendPlace, SharedBackend } from '../src/backend/backend.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
+import { NO_SETTINGS } from '../../page/src/sys/settings.ts'
 import { endGroup, process } from '../../page/src/sys/process.ts'
 
 bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, env: () => ({}), stderr: () => undefined } } as never)
 
 describe('the debugger of an app backend', () => {
   test('only a dev session that names a port asks for one: 0 is any free port, anything else is refused', () => {
-    assert.equal(BackendPlace.inspector({}), null)
-    assert.equal(BackendPlace.inspector({ ACDE_INSPECT_BACKEND: '9229' }), null)
-    assert.equal(BackendPlace.inspector({ ACDE_DEV: '/tmp/dev.sock' }), null)
-    assert.equal(BackendPlace.inspector({ ACDE_DEV: '/tmp/dev.sock', ACDE_INSPECT_BACKEND: '9229' }), 9229)
-    assert.equal(BackendPlace.inspector({ ACDE_DEV: '/tmp/dev.sock', ACDE_INSPECT_BACKEND: '0' }), 0)
+    assert.equal(BackendPlace.inspector({ dev: null, inspectBackend: null }), null)
+    assert.equal(BackendPlace.inspector({ dev: null, inspectBackend: '9229' }), null)
+    assert.equal(BackendPlace.inspector({ dev: '/tmp/dev.sock', inspectBackend: null }), null)
+    assert.equal(BackendPlace.inspector({ dev: '/tmp/dev.sock', inspectBackend: '9229' }), 9229)
+    assert.equal(BackendPlace.inspector({ dev: '/tmp/dev.sock', inspectBackend: '0' }), 0)
     for (const bad of ['', '70000', '-1', '127.0.0.1:9229', 'yes']) {
-      assert.match(String(BackendPlace.inspector({ ACDE_DEV: '1', ACDE_INSPECT_BACKEND: bad })), /is not a port \(0 to 65535\); no debugger$/)
+      assert.match(String(BackendPlace.inspector({ dev: '1', inspectBackend: bad })), /is not a port \(0 to 65535\); no debugger$/)
     }
   })
 
@@ -55,10 +56,10 @@ test('ending a backend group: SIGTERM, then SIGKILL for whatever in it outlives 
 
 test("an app backend gets the session's temp folder and places, so its own paths are the ones the runtime gives pages", () => {
   const session: Record<string, string> = {
-    HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/Users/me/Dopame', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
+    HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/elsewhere', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
     XDG_DOWNLOAD_DIR: '/Users/me/Dopame/Downloads', ACDE_DEV: '1', SECRET_TOKEN: 'no', XDG_CONFIG_HOME: '/Users/me/.config',
   }
-  assert.deepEqual(BackendPlace.session((key) => session[key]), {
+  assert.deepEqual(BackendPlace.session((key) => session[key], '/Users/me/Dopame'), {
     HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/Users/me/Dopame', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
     XDG_DOWNLOAD_DIR: '/Users/me/Dopame/Downloads',
   })
@@ -144,7 +145,7 @@ describe('an app whose backend lives by itself (lifetime: self)', () => {
       platform: 'linux', argv: [], pid: 1, getuid: () => 1000, env: () => ({ PATH: '/bin', XDG_RUNTIME_DIR: '/run/test', XDG_DATA_HOME: '/data' }),
       stderr: () => undefined, remove: () => undefined, mkdir: () => undefined, chmod: () => undefined, readDir: () => [], exists: () => false,
       stat: (path: string) => (path === '/bin/node' || path.endsWith('.js') ? { isFile: true, isDirectory: false } : null),
-      proxyEnv: () => ({}), kill: () => false, homedir: () => '/home/me', tmpdir: () => '/tmp',
+      proxyEnv: () => ({}), settings: () => NO_SETTINGS, kill: () => false, homedir: () => '/home/me', tmpdir: () => '/tmp',
       spawn: (argv: readonly string[], options: Spawned['options'], exit: Spawned['exit'], _out: unknown, call?: Spawned['call']) => {
         spawned.push({ argv, options, exit, ...(call && { call }) })
         return ++pid
