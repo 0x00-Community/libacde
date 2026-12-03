@@ -111,7 +111,6 @@ struct State {
     closed: bool,
     failures: u32,
     waiting: usize,
-    interrupt: u64,
 }
 
 fn header<'h>(headers: &'h [(String, String)], name: &str) -> Option<&'h str> {
@@ -462,13 +461,12 @@ impl Remote {
     pub fn read_at(&self, offset: u64, buf: &mut [u8], stop: &dyn Fn() -> bool) -> io::Result<usize> {
         let mut acts = Vec::new();
         let mut s = lock(&self.0.state);
-        let interrupt = s.interrupt;
         let mut waiting = false;
         let result = loop {
             if s.closed {
                 break Err(io::Error::other("the media source is closed"));
             }
-            if s.interrupt != interrupt || stop() {
+            if stop() {
                 break Err(stopped());
             }
             if let Some(failure) = &s.failure {
@@ -552,11 +550,6 @@ impl Remote {
             }
             s = self.0.wake.wait_timeout(s, POLL).map_or_else(|e| e.into_inner().0, |(s, _)| s);
         }
-    }
-
-    pub fn interrupt(&self) {
-        lock(&self.0.state).interrupt += 1;
-        self.0.wake.notify_all();
     }
 
     pub fn wake(&self) {

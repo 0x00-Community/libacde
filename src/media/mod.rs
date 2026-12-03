@@ -146,7 +146,6 @@ pub(crate) trait Backend: Send + Sync {
     fn next_video(&self) -> Pull<Frame>;
     fn next_audio(&self) -> Pull<Pcm>;
     fn stop(&self);
-    fn unblock(&self) {}
 }
 
 #[derive(Default)]
@@ -231,8 +230,6 @@ impl Player {
             state.parked = 0;
         }
         self.shared.wake.notify_all();
-        drop(state);
-        self.shared.backend.unblock();
     }
 
     pub fn epoch(&self) -> u64 {

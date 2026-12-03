@@ -284,26 +284,22 @@ fn errors_before_any_answer_and_a_changed_length_fail_the_read() {
 }
 
 #[test]
-fn an_interrupt_or_a_close_ends_a_read_that_waits_for_the_network() {
+fn a_close_or_a_stop_ends_a_read_that_waits_for_the_network() {
     let data = bytes(MIB as usize);
-    for close in [false, true] {
-        let fake = Fake::start(data.clone(), Server::Ranges, vec![Some(Fault::Silent)], small());
-        let remote = fake.remote.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            if close { remote.close() } else { remote.interrupt() }
-        });
-        let started = Instant::now();
-        assert!(fake.read(0, 10).is_err());
-        assert!(started.elapsed() < Duration::from_secs(2), "it waited {:?}", started.elapsed());
-        if close {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while !fake.log.cancelled.lock().unwrap().contains(&0) && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            assert!(fake.log.cancelled.lock().unwrap().contains(&0), "closing cancels the open request");
-        }
+    let fake = Fake::start(data.clone(), Server::Ranges, vec![Some(Fault::Silent)], small());
+    let remote = fake.remote.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        remote.close();
+    });
+    let started = Instant::now();
+    assert!(fake.read(0, 10).is_err());
+    assert!(started.elapsed() < Duration::from_secs(2), "it waited {:?}", started.elapsed());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !fake.log.cancelled.lock().unwrap().contains(&0) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
     }
+    assert!(fake.log.cancelled.lock().unwrap().contains(&0), "closing cancels the open request");
     let fake = Fake::start(data.clone(), Server::Ranges, vec![Some(Fault::Silent)], small());
     let started = Instant::now();
     let deadline = started + Duration::from_millis(100);

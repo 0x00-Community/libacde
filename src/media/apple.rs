@@ -440,10 +440,4 @@ impl Backend for Apple {
             *reading = None;
         }
     }
-
-    fn unblock(&self) {
-        if let Some(remote) = &self.remote {
-            remote.interrupt();
-        }
-    }
 }

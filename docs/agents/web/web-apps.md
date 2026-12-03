@@ -303,8 +303,10 @@
     网络; 数据由 `AVAssetResourceLoader` 代理 (`AcdeMediaLoader`) 按字节范围从来源读 (`Source::fill_at`; 一次最多给 4 MiB,
     要到文件尾的请求也只给这么多, AVFoundation 再按剩下的范围要; 读失败以 `finishLoadingWithError` 结束, 不当成到了文件尾). 网络来源的请求不在代理的
     队列上读: 每个请求一条线程 (`acde-media-load`), 到了多少交多少 (每次 256 KiB 的 `respondWithData`), 请求被取消 (`isCancelled`、
-    `didCancelLoadingRequest`) 时读当场停下. seek 和播放器释放前先打断来源上正在等网络的读 (`Backend::unblock` → `Remote::interrupt`, 释放时
-    `Remote::close`): `copyNextSampleBuffer` 拿着轨道的锁等数据, 不打断的话 seek 和停止要等到那段数据到了才拿得到锁. `AVAssetReader` 解出
+    `didCancelLoadingRequest`) 时读当场停下. 播放器释放时先关掉来源 (`Remote::close`): `copyNextSampleBuffer` 拿着轨道的锁等数据, 不关的话停止要等
+    那段数据到了才拿得到锁. seek 不打断等着的读: 一个加载请求以 `finishLoadingWithError` 结束后, 这个 `AVURLAsset` 往后的 reader 不再向代理要数据,
+    再也出不了帧 (实测, `tests/media_stream.rs` 的 seek 测试), 所以 seek 等旧位置那次读拿到数据 (网络在走时很快) 再重建 reader; 网络停住时 seek 也停住,
+    直到数据来了或元素关掉. `AVAssetReader` 解出
     BGRA 帧 (拷出时换成 RGBA, 按轨道的 `preferredTransform` 转 90 / 180 / 270 度) 和 LPCM; seek 是取消旧的
     reader 按时间范围新建. AVFoundation 只认 MP4 / QuickTime: WebM 在 macOS 上打不开 (Safari 自己解析 WebM, 这里没有).
     - 每个轨一个 `AVAssetReader`, 只挂这个轨的输出, 两者放在这个轨的一把锁里, `copyNextSampleBuffer` 全程拿着这把锁.
@@ -345,7 +347,7 @@
       都不超过 `kept` (多一块): 扔不动 (剩下的全是还没被读到的) 时也不回执, 下载停住, 等读的人往前走.
     - 出错: 第一个回答前的错误、回答被拒 (状态不是 200 / 206、`Content-Range` 不对、长度变了) 是整个来源的错误; 之后的连接断开或回答提前结束 (短于
       长度) 只结束这个请求, 读的人再要时从断的地方重发; 连着 3 次一个字节都没带来才算错误. 来源的错误让等着的读失败, 播放器报错, 元素是 `MEDIA_ERR_NETWORK`.
-      `interrupt` 让正在等的读失败一次 (macOS seek 用), `close` 永久关掉 (取消全部请求, 扔掉缓存), `read_at` 的 `stop` 闭包 (GStreamer 的取消、
+      `close` 永久关掉 (取消全部请求, 扔掉缓存), `read_at` 的 `stop` 闭包 (GStreamer 的取消、
       AVFoundation 请求的取消) 每 25 ms 看一次.
     - 每个请求都走页面 `fetch` 的那条路, 来源本身不能发请求: `Remote` 要字节时经 `openRemote` 给的回调 (`onRequest(0, 请求号, 起点)`) 告诉页面,
       `RemoteLoad` 用 core/net 的 `exchange` (和 `fetch` 同一个: 路由、cookie、`acde-window` 等运行时写的头、应用 scheme、跟重定向、CORS、网络记录
