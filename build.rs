@@ -82,13 +82,19 @@ fn bundle_js(dir: &Path, out: &Path) {
     }
     println!("cargo:rerun-if-env-changed=ACDEV_BUN");
     println!("cargo:rerun-if-env-changed=ACDEV_ESBUILD");
-    println!("cargo:rerun-if-changed=js/packed");
-    println!("cargo:rerun-if-changed=js/acde.lock");
     let version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
     let packed = dir.join("js/packed");
     if packed.exists() {
+        println!("cargo:rerun-if-changed=js/packed");
         copy_bundle(&packed, out, &version);
-    } else if let Some(tool) = std::env::var_os("ACDEV_ESBUILD").map(PathBuf::from).or_else(|| esbuild(dir)) {
+        return;
+    }
+    for manifest in ["js/package.json", "js/bun.lock", "js/bunfig.toml", "js/acde.lock"] {
+        if dir.join(manifest).is_file() {
+            println!("cargo:rerun-if-changed={manifest}");
+        }
+    }
+    if let Some(tool) = std::env::var_os("ACDEV_ESBUILD").map(PathBuf::from).or_else(|| esbuild(dir)) {
         println!("cargo:rerun-if-changed={}", tool.display());
         bundle_esbuild(dir, out, &version, &tool);
     } else {

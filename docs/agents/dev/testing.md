@@ -1,7 +1,9 @@
 # 测试
 
 Rust 工作区使用 `cargo nextest run --workspace --locked --all-features`，文档测试另用 `cargo test --doc --workspace --locked --all-features`。
-发版前也跑适用的 `cargo check --locked`。 CI 在同一任务里复用 Nextest 与 doctest 的产物，并从主线缓存恢复 Cargo 依赖及目标目录。
+发版前也跑适用的 `cargo check --locked`。CI 在同一任务里复用 Nextest 与 doctest 的产物，从主线缓存恢复 Cargo 依赖及目标目录。
+V8 解压后的静态库及校验记录独立按锁定版本缓存，避免被 Cargo 缓存的清理步骤移除。Bun 依赖按 Bun 版本和锁文件缓存，仍执行冻结锁安装。
+只有主线写缓存。拉取请求会取消该请求的旧测试，主线让当前任务完成缓存，只保留最新的排队任务。
 
 三层, 都以「和浏览器一致」为准 (第一原则).
 
