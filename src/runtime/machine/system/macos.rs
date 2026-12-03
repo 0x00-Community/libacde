@@ -361,10 +361,9 @@ mod tests {
         assert_eq!(info["cores"].as_u64(), std::thread::available_parallelism().ok().map(|n| n.get() as u64));
         assert!(info["memory"].as_u64().unwrap_or(0) >= SKIP_GIB);
         assert!(info["uptimeSeconds"].as_u64().unwrap_or(0) > 0);
-        if cfg!(target_arch = "aarch64") {
-            assert!(!info["gpu"].as_array().cloned().unwrap_or_default().is_empty());
-            assert_eq!(info["npu"], "Apple Neural Engine");
-        }
+        assert_eq!(info["gpu"], json!(gpus()));
+        assert!(info["gpu"].as_array().unwrap().iter().all(|gpu| gpu.as_str().is_some_and(|name| !name.is_empty())));
+        assert_eq!(info["npu"], json!(has_service(c"H11ANEIn").then_some("Apple Neural Engine")));
         let volumes = storage();
         println!("storage {volumes}");
         let volumes = volumes.as_array().cloned().unwrap_or_default();
