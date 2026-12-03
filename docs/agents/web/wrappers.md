@@ -32,6 +32,9 @@
   - 连接状态 (`[CONNECTED]` 和 `lifecycle` 钩子) 与分组分开: `connect` / `disconnect` 只改标志、按树序调钩子 (自定义元素的回调靠这个顺序),
     仍由 `pinnedIn` 的结果给出.
 - **ShadowRoot** 是摊平的: 它和宿主同一个 id, `[CONNECTED]`、`[GROUP]` 都读宿主的; `joined` / `emptiedInto` 经它的 `[HOLDER]` 换成宿主的包装对象再操作.
+  影子根的孩子因此就是宿主元素的孩子, 和宿主自己的 (light) 孩子排在一起; 经影子根插进来的 (`insert`、`replaceAll`、`innerHTML`) 由 `markShadowChildren`
+  逐个调原生 `setShadowChild` 标上 (blitz `NodeFlags::IS_SHADOW_CHILD`, 离开父节点时清掉), 样式靠它分树: 影子树里的 `<style>` 只管这棵树和宿主
+  (`:host`、`::slotted()`), 文档的规则进不去 (acss `docs/cascade.md`「Shadow DOM」). 排版仍按原生的孩子顺序, 没有 slot 的分配.
 - **活集合** (`liveCollection` 建的 `HTMLCollection`、`NodeList`、`RadioNodeList` …) 强引用建它的节点 (`[OWNER]`, 第一个参数), 它的源函数
   只记 id: 页面只拿着集合时, 那棵树照样活着, 集合不会读到已释放的节点 (WPT `dom/collections/HTMLCollection-detached-root-gc.html`).
 - **代价**: 新建节点插进连着的父节点不建组, 也省掉了原来每次插入的 `pinnedIn` (`test/lifetime.test.ts`「fresh nodes appended where

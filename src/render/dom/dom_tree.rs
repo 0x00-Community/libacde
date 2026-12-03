@@ -303,6 +303,10 @@ impl Dom {
         })
     }
 
+    pub fn set_shadow_child(&self, id: u32, on: bool) -> Result<()> {
+        self.edit(id, |e, node| e.doc.set_shadow_child(node, on))
+    }
+
     pub fn remove(&self, child: u32) -> Result<()> {
         self.edit(child, |e, node| {
             if let Some(parent) = e.doc.get_node(node).and_then(|n| n.parent) {
