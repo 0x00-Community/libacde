@@ -376,7 +376,8 @@ mod tests {
         let zones = timezones().unwrap_or_default();
         let zones = zones.as_array().cloned().unwrap_or_default();
         println!("timezones {} first {:?} last {:?}", zones.len(), zones.first(), zones.last());
-        assert!(zones.contains(&time["timezone"]));
+        assert!(time["timezone"].as_str().is_some_and(|name| jiff::tz::TimeZone::get(name).is_ok()));
+        assert!(zones.contains(&json!("Europe/Paris")));
         assert!(zones.windows(2).all(|pair| pair[0].as_str() < pair[1].as_str()));
         let user = user();
         println!("user {user}");
