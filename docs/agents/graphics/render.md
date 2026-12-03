@@ -121,9 +121,13 @@
 - 画布的 origin-clean (acde-dom `dom/canvas/origin.ts`, 照 HTML 规范): 每个能画的来源 (`drawable`) 带 `clean`, 都按真正拿来画的那份像素记, 不看现在的属性:
   - `<img>`: 解码出来的图自己带 (blitz fork 的 `RasterImageData::origin_clean` / `SvgImageData::origin_clean`, 由取它的那次回答定: `NetHandler::opaque`,
     即 `loadResource` 按回答的最终地址判的不透明; 应用包里直接读盘的、`data:` 的是干净的), 页面经 `dom.imageOriginClean(节点)` 读节点现在手上那张图的;
-    还没有解出来的图算不干净. 所以先载跨源的图再把 `src` / `srcset` 换成同源地址, 手上的还是跨源那份, 照样不干净 (blitz 还不按 `srcset` /
-    `<picture>` 选候选, 只取 `src`; 只有 `srcset` 的图什么也没取, 算不干净);
-    同一个地址的缓存把这个标记一起带给别的 `<img>`.
+    所以先载跨源的图再把 `src` / `srcset` 换成同源地址, 手上的还是跨源那份, 照样不干净; 同一个地址 (同一个模式) 的缓存把这个标记一起带给别的 `<img>`.
+    还没有解出来的图 (没有 `src`、还在载) 照 Chrome 什么也不给, 也不污染: `drawImage` 不画、`createPattern` 是 `null`, WebGL `texImage2D` 是
+    `INVALID_VALUE`, `new VideoFrame` 是 `InvalidStateError`; 坏了的图 (取或解码失败) `drawImage` / `createPattern` 抛 `InvalidStateError`
+    (`surface.ts` `drawable` 的 `usable`). blitz 还不按 `srcset` / `<picture>` 选候选, 只取 `src`, 只有 `srcset` 的图算还没解出来.
+    `drawImage` 记下的是命令, 原生过后才按节点取图来画, 中间图可能换了 (改了 `src`, 新回答到了): 命令带上页面查过的干净与否, 记成干净的
+    `<img>` 到画的时候不再干净就不画 (render `Env::source`); WebGL 上传只取干净的图 (`image_pixels`). 图案 (`createPattern`) 照 HTML 留下
+    当时的像素: `<img>` 和画布一样先复制进一块画布 (`canvasSources.snapshot`), 污染跟着复制走.
   - `<video>` / `<audio>`: 打开成功时记下 (`origins.mediaOpened`), 换源时清掉, 没打开的算不干净. 能打开的只有这几条路, 都是干净的: 网络和后端按 CORS 取
     (没过 CORS 就打不开, 重定向的每一跳都查), 包里的文件只给页面同源的地址, `blob:` / `data:` 经 `fetch`, `srcObject` 的流来自摄像头或干净画布的
     `captureStream`.
