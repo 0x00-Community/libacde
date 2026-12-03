@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { bindNatives } from '../../page/src/sys/natives.ts'
 import { DesktopLookup } from '../src/app/app.ts'
 import { route } from '../src/app/calls.ts'
 import { FakeLock } from '../src/app/lock.ts'
@@ -41,6 +42,7 @@ describe('the lock page preview of acdev dev', () => {
   })
 
   test('the lock page is found by desktop id in ACDE_PATH or by folder', () => {
+    bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1 } } as never)
     const pkg = JSON.stringify({ acde: { apiLevel: 1, apps: [], desktops: [{ id: 'desk', name: 'Desk', entry: 'index.html', lock: 'lock.html' }] } })
     const files = { readText: (path: string) => (path === '/pkgs/desk/package.json' ? pkg : null), readDir: (dir: string) => (dir === '/pkgs' ? ['desk'] : []) }
     const lookup = new DesktopLookup(files)
