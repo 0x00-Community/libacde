@@ -43,3 +43,16 @@ test('Enter in a text field fires keypress with which 13 that a page can act on,
     assert.ok(!press(web, 'name', key!, code).some((e) => e.startsWith('keypress')), `no keypress for ${key}`)
   }
 })
+
+test('input buttons activate with Enter on keypress and Space on keyup; Space toggles a checkbox, as in Chrome', async () => {
+  using web = await form('<form id="f"><input id="a"><input id="go" type="submit"><input id="c" type="checkbox"><input id="r" type="radio" name="g"></form>')
+  assert.deepEqual(press(web, 'go', 'Enter'), ['keydown go Enter 13', 'keypress go Enter 13', 'click go PointerEvent true 0 -1 ""', 'submit f by go', 'keyup go Enter 13'])
+  assert.deepEqual(press(web, 'go', ' ', 'Space'), ['keydown go   32', 'keypress go   32', 'keyup go   32', 'click go PointerEvent true 0 -1 ""', 'submit f by go'])
+  assert.deepEqual(press(web, 'c', ' ', 'Space'), ['keydown c   32', 'keypress c   32', 'keyup c   32', 'click c PointerEvent true 0 -1 ""', 'input c', 'change c'])
+  assert.equal(web.run(`document.getElementById('c').checked`), true)
+  press(web, 'r', ' ', 'Space')
+  assert.equal(web.run(`document.getElementById('r').checked`), true)
+  web.run(`document.getElementById('c').addEventListener('keydown', (e) => e.preventDefault(), { once: true })`)
+  assert.deepEqual(press(web, 'c', ' ', 'Space'), ['keydown c   32', 'keyup c   32'])
+  assert.equal(web.run(`document.getElementById('c').checked`), true)
+})

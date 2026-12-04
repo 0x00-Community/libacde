@@ -7,7 +7,7 @@ import type { Element } from './element'
 import { KeyboardEvent, MouseEvent, PointerEvent, WheelEvent } from './events'
 import { focus, focusable, focusedElement, setFocus } from './focus'
 import { activate } from './activation'
-import { HTMLButtonElement } from './forms'
+import { HTMLButtonElement, HTMLInputElement } from './forms'
 import { pointerLockElement } from './pointerlock'
 import { SelectInput } from './select'
 import { PointerSelection } from './textselect'
@@ -374,7 +374,7 @@ export class Input {
     const init = { key, code, keyCode, which: keyCode, location: locationOf(code), repeat: !!options.repeat, ...mods(options.modifiers) }
     if (!this.#fire(target, type, init, KeyboardEvent as never)) return false
     if (type === 'keyup') {
-      if (key === ' ' && spacePress === focus.revision && this.#keyboardButton(target)) {
+      if (key === ' ' && spacePress === focus.revision && this.#keyboardButton(target, key)) {
         this.#keyboardClick(target, options.modifiers)
       }
       return true
@@ -390,11 +390,11 @@ export class Input {
     }
     if (this.selects.keyDefault(target, key, options.modifiers ?? {})) return true
     if (!ctrl && !options.modifiers?.alt && this.ranges.key(target, key)) return true
-    if (key === 'Enter' && this.#keyboardButton(target)) {
+    if (key === 'Enter' && this.#keyboardButton(target, key)) {
       this.#keyboardClick(target, options.modifiers)
       return true
     }
-    if (key === ' ' && !options.repeat && this.#keyboardButton(target)) {
+    if (key === ' ' && !options.repeat && this.#keyboardButton(target, key)) {
       this.#spacePress = focus.revision
       return true
     }
@@ -402,8 +402,11 @@ export class Input {
     return true
   }
 
-  #keyboardButton(target: Element): boolean {
-    return target instanceof HTMLButtonElement && focus.windowActive && focus.id === target[ID] && focusable(target[ID])
+  #keyboardButton(target: Element, key: string): boolean {
+    const type = target instanceof HTMLInputElement ? target.type : null
+    const button = target instanceof HTMLButtonElement || type === 'submit' || type === 'reset' || type === 'button' || type === 'image'
+    const toggle = key === ' ' && (type === 'checkbox' || type === 'radio')
+    return (button || toggle) && focus.windowActive && focus.id === target[ID] && focusable(target[ID])
   }
 
   #keyboardClick(target: Element, modifiers: Modifiers | undefined): void {
