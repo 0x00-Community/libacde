@@ -1,44 +1,51 @@
 import { DOMException } from '../../core/exception'
 import { tag } from '../../core/host'
 import { setAttribute, type Element } from '../element'
+import { legacy } from '../legacy'
 import { dom, ID } from '../realm'
 
 export const DATASET = Symbol('dataset')
 
 const WHITESPACE = /[\t\n\f\r ]+/
 
+const STATE = Symbol('tokens')
+
+interface TokenState {
+  readonly element: Element
+  readonly attribute: string
+  readonly supported: readonly string[] | null
+  text: string | null
+  tokens: string[]
+}
+
+function current({ element, attribute }: TokenState): string {
+  const id = element[ID]
+  return attribute === 'class' ? dom.className(id) : (dom.getAttribute(id, attribute) ?? '')
+}
+
+function read(list: DOMTokenList): string[] {
+  const state = list[STATE]
+  const text = current(state)
+  if (text !== state.text) {
+    state.text = text
+    const tokens: string[] = []
+    for (const token of text.split(WHITESPACE)) if (token && !tokens.includes(token)) tokens.push(token)
+    state.tokens = tokens
+  }
+  return state.tokens
+}
+
+function write(list: DOMTokenList, tokens: string[]): void {
+  const { element, attribute } = list[STATE]
+  if (tokens.length === 0 && !dom.hasAttribute(element[ID], attribute)) return
+  setAttribute(element, attribute, tokens.join(' '))
+}
+
 export class DOMTokenList {
-  readonly #element: Element
-  readonly #attribute: string
-  #text: string | null = null
-  #tokens: string[] = []
-  readonly #supported: readonly string[] | null
+  readonly [STATE]: TokenState
 
   constructor(element: Element, attribute: string, supported: readonly string[] | null = null) {
-    this.#element = element
-    this.#attribute = attribute
-    this.#supported = supported
-  }
-
-  #current(): string {
-    const id = this.#element[ID]
-    return this.#attribute === 'class' ? dom.className(id) : (dom.getAttribute(id, this.#attribute) ?? '')
-  }
-
-  #read(): string[] {
-    const text = this.#current()
-    if (text !== this.#text) {
-      this.#text = text
-      const tokens: string[] = []
-      for (const token of text.split(WHITESPACE)) if (token && !tokens.includes(token)) tokens.push(token)
-      this.#tokens = tokens
-    }
-    return this.#tokens
-  }
-
-  #write(tokens: string[]): void {
-    if (tokens.length === 0 && !dom.hasAttribute(this.#element[ID], this.#attribute)) return
-    setAttribute(this.#element, this.#attribute, tokens.join(' '))
+    this[STATE] = { element, attribute, supported, text: null, tokens: [] }
   }
 
   static #check(token: string, method: string): string {
@@ -54,83 +61,84 @@ export class DOMTokenList {
   }
 
   get length(): number {
-    return this.#read().length
+    return read(this).length
   }
 
   get value(): string {
-    return this.#current()
+    return current(this[STATE])
   }
   set value(value: string) {
-    setAttribute(this.#element, this.#attribute, String(value))
+    setAttribute(this[STATE].element, this[STATE].attribute, String(value))
   }
 
   item(index: number): string | null {
-    return this.#read()[index] ?? null
+    return read(this)[index] ?? null
   }
 
   contains(token: string): boolean {
-    return this.#read().includes(String(token))
+    return read(this).includes(String(token))
   }
 
   add(...tokens: string[]): void {
-    const list = this.#read().slice()
+    const list = read(this).slice()
     for (const token of tokens) {
       const t = DOMTokenList.#check(token, 'add')
       if (!list.includes(t)) list.push(t)
     }
-    this.#write(list)
+    write(this, list)
   }
 
   remove(...tokens: string[]): void {
     const checked = tokens.map((t) => DOMTokenList.#check(t, 'remove'))
-    this.#write(this.#read().filter((t) => !checked.includes(t)))
+    write(this, read(this).filter((t) => !checked.includes(t)))
   }
 
   toggle(token: string, force?: boolean): boolean {
     const t = DOMTokenList.#check(token, 'toggle')
-    const list = this.#read()
+    const list = read(this)
     const has = list.includes(t)
     if (has) {
       if (force === true) return true
-      this.#write(list.filter((x) => x !== t))
+      write(this, list.filter((x) => x !== t))
       return false
     }
     if (force === false) return false
-    this.#write([...list, t])
+    write(this, [...list, t])
     return true
   }
 
   replace(token: string, replacement: string): boolean {
     const t = DOMTokenList.#check(token, 'replace'), r = DOMTokenList.#check(replacement, 'replace')
-    const list = this.#read()
+    const list = read(this)
     const at = list.indexOf(t)
     if (at < 0) return false
     const next = list.slice()
     if (next.includes(r)) next.splice(at, 1)
     else next[at] = r
-    this.#write(next)
+    write(this, next)
     return true
   }
 
   supports(token: string): boolean {
-    if (!this.#supported) throw new TypeError(`Failed to execute 'supports' on 'DOMTokenList': DOMTokenList has no supported tokens.`)
-    return this.#supported.includes(String(token).toLowerCase())
+    const { supported } = this[STATE]
+    if (!supported) throw new TypeError(`Failed to execute 'supports' on 'DOMTokenList': DOMTokenList has no supported tokens.`)
+    return supported.includes(String(token).toLowerCase())
   }
 
   forEach(callback: (value: string, index: number, list: DOMTokenList) => void, thisArg?: unknown): void {
-    for (const [i, v] of this.#read().slice().entries()) callback.call(thisArg, v, i, this)
+    for (const [i, v] of read(this).slice().entries()) callback.call(thisArg, v, i, this)
   }
 
   keys(): IterableIterator<number> {
-    return this.#read().slice().keys()
+    return read(this).slice().keys()
   }
 
   values(): IterableIterator<string> {
-    return this.#read().slice().values()
+    return read(this).slice().values()
   }
 
   entries(): IterableIterator<[number, string]> {
-    return this.#read().slice().entries()
+    return read(this).slice().entries()
   }
 
   [Symbol.iterator](): IterableIterator<string> {
@@ -143,9 +151,15 @@ export class DOMTokenList {
 }
 tag(DOMTokenList)
 
+const INDEXED = legacy<DOMTokenList>({ length: (list) => read(list).length, item: (list, index) => read(list)[index] ?? null })
+
+export function indexedTokens(element: Element, attribute: string, supported: readonly string[] | null = null): DOMTokenList {
+  return new Proxy(new DOMTokenList(element, attribute, supported), INDEXED)
+}
+
 export function tokenList(element: Element, key: symbol, attribute: string, supported: readonly string[] | null = null): DOMTokenList {
   const holder = element as unknown as Record<symbol, DOMTokenList | undefined>
-  holder[key] ??= new DOMTokenList(element, attribute, supported)
+  holder[key] ??= indexedTokens(element, attribute, supported)
   return holder[key]
 }
 

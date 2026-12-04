@@ -11,7 +11,7 @@ import { bodyId, changed, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved
 import { requestPointerLock, type PointerLockOptions } from './pointerlock'
 import { string } from './reflect'
 import { documents, inHtmlDocument, namespaceOf, nullable, validAttributeLocalName, validateAndExtract } from './namespaces'
-import { DATASET, DOMTokenList } from './attributes/tokens'
+import { DATASET, indexedTokens, type DOMTokenList } from './attributes/tokens'
 export { dataset, DOMStringMap, DOMTokenList, tokenList } from './attributes/tokens'
 
 export const LOCAL = Symbol('localName')
@@ -184,7 +184,8 @@ export class Element extends Node {
   }
 
   get classList(): DOMTokenList {
-    return (this[CLASS_LIST] ??= new DOMTokenList(this, 'class'))
+    this[CLASS_LIST] ??= indexedTokens(this, 'class')
+    return this[CLASS_LIST]
   }
   set classList(value: string) {
     setAttribute(this, 'class', String(value))
