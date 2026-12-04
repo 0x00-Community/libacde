@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createWeb } from './harness.ts'
+import vm from 'node:vm'
+import { bundle, createWeb } from './harness.ts'
+import { MockHost } from './mock/host.ts'
 
 function fakeWorkers() {
   const calls: { name: string; args: unknown[] }[] = []
@@ -124,4 +126,80 @@ test('Worker: a script URL of an aliased app scheme loads from the page origin, 
   const [[, url, , , env]] = workers.named('load') as [[number, string, string, boolean, string]]
   assert.equal(url, 'http://acde.local/served/w.js')
   assert.deepEqual(JSON.parse(env).aliases, [['app-file://', 'http://acde.local/served/']])
+})
+
+const PAGE_BACKEND = `__acdeDom.installBackendTransport({
+  port: 3000, request() { throw new Error('async') }, requestSync() { throw new Error('page sync') },
+  abort() {}, websocket() { return 0 }, send() {}, close() {},
+})`
+
+function workerScope(load: [number, string, string, boolean, string], assets: Record<string, string> = {}) {
+  const host = new MockHost()
+  for (const [path, text] of Object.entries(assets)) host.assets.set(path, text)
+  const context = vm.createContext({})
+  host.context = context
+  vm.runInContext(bundle('src/worker/index.ts', '__acdeWorker'), context, { filename: 'acde-worker.js' })
+  const asked: [number | string, string, string][] = []
+  const errors: string[] = []
+  let deliver: ((kind: string, payload: unknown) => void) | null = null
+  const backend = {
+    request() { throw new Error('asynchronous request not expected') },
+    requestSync(to: number | string, method: string, path: string) {
+      asked.push([to, method, path])
+      if (to !== 3000) return [{ type: 'error', message: 'Failed resolving hostname' }]
+      const body = new TextEncoder().encode(`served.push(${JSON.stringify(path)})`)
+      return [{ type: 'head', status: 200, statusText: 'OK', headers: [['content-type', 'text/javascript']] }, { type: 'chunk', data: body }, { type: 'end' }]
+    },
+    abort() {}, websocket() { return 0 }, send() {}, close() {},
+  }
+  const worker = { post() {}, onEvent: (fn: typeof deliver) => void (deliver = fn), close() {}, error: (message: string) => void errors.push(message), wantFrame() {} }
+  context['__args'] = [host, { worker, backend, offscreen: {}, webgl: { onLost() {} } }]
+  vm.runInContext('globalThis.served = []; __acdeWorker.installWorkerScope(globalThis, ...globalThis.__args); delete globalThis.__args', context)
+  const [, url, source, module, env] = load
+  deliver!('load', { url, source, module, env })
+  return { asked, errors, json: <T>(code: string) => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context) as string) as T, close: () => host.dispose() }
+}
+
+async function spawned(page: string, script: string): Promise<[number, string, string, boolean, string]> {
+  const workers = fakeWorkers()
+  const w = createWeb({ workers: workers.native as never, url: page })
+  try {
+    w.run(PAGE_BACKEND)
+    w.run(`globalThis.worker = new Worker(${script})`)
+    await w.wait(5)
+    return (workers.named('load') as [number, string, string, boolean, string][])[0]!
+  } finally {
+    w.close()
+  }
+}
+
+test('Worker: a blob: worker a page made has the page\'s origin and imports the app\'s scripts from its files and backend', async () => {
+  const blob = `URL.createObjectURL(new Blob([
+    'importScripts("http://acde.local/local.js", "http://acde.local/monaco/ts.worker.js?v=1")'
+  ], { type: 'application/javascript' }))`
+  const load = await spawned('http://acde.local/builder/page', blob)
+  assert.match(load[1], /^blob:http:\/\/acde\.local\//)
+  assert.equal(JSON.parse(load[4]).origin, 'http://acde.local')
+  const scope = workerScope(load, { '/local.js': 'served.push("asset")' })
+  try {
+    assert.deepEqual(scope.errors, [])
+    assert.deepEqual(scope.json('served'), ['asset', '/monaco/ts.worker.js?v=1'])
+    assert.deepEqual(scope.asked, [[3000, 'GET', '/monaco/ts.worker.js?v=1']])
+    assert.deepEqual(scope.json('[location.href.startsWith("blob:http://acde.local/"), (() => { try { importScripts("rel.js") } catch (e) { return e.name } })()]'), [true, 'SyntaxError'],
+      'a relative URL has no base in a blob: worker, as in browsers')
+  } finally {
+    scope.close()
+  }
+})
+
+test('Worker: a data: worker has an opaque origin and does not reach the app\'s files or backend', async () => {
+  const load = await spawned('http://acde.local/', `'data:text/javascript,' + encodeURIComponent('try { importScripts("http://acde.local/local.js") } catch (e) { served.push(e.name) }')`)
+  assert.equal(JSON.parse(load[4]).origin, 'null')
+  const scope = workerScope(load, { '/local.js': 'served.push("asset")' })
+  try {
+    assert.deepEqual(scope.json('served'), ['NetworkError'])
+    assert.ok(scope.asked.every(([to]) => to !== 3000), 'not sent to the app\'s backend')
+  } finally {
+    scope.close()
+  }
 })
