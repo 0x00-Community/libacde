@@ -212,7 +212,7 @@ export function editKey(target: Element, key: string, ctrl: boolean, shift = fal
   else if (ctrl && lower === 'z') void (shift ? redo(target) : undo(target))
   else if (ctrl && lower === 'y' && !shift) redo(target)
   else if (key === 'Enter' && field[LOCAL] === 'textarea') insertText(target, '\n', 'insertLineBreak')
-  else if (key === 'Enter') submitImplicitly(field)
+  else if (key === 'Enter') void (beforeInput(field, 'insertLineBreak', null) && submitImplicitly(field))
   else return moveCaret(field, key)
   return true
 }

@@ -5,7 +5,7 @@ import { File } from '../core/blob'
 import { NONE } from '../native'
 import { legacy } from './legacy'
 import { invokePopover, popoverTarget } from './popover'
-import { ACTIVATION, activation, FileList, SubmitEvent } from './events'
+import { ACTIVATION, activation, FileList, keyboardClick, SubmitEvent } from './events'
 import { ATTRIBUTE_CHANGED, flags, LOCAL, setAttribute, tokenList, type Element, type DOMTokenList } from './element'
 import { env, resolveUrl } from './env'
 import { focusable, setFocus } from './focus'
@@ -1043,9 +1043,32 @@ function resetFrom(control: Element): void {
   if (form) resetForm(form)
 }
 
-export function submitImplicitly(field: Element): void {
-  const form = formOwner(field)
-  if (form) submitForm(form, null)
+const BLOCKS_IMPLICIT_SUBMISSION = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number'])
+
+function blocksImplicitSubmission(control: Element): boolean {
+  return control[LOCAL] === 'input' && BLOCKS_IMPLICIT_SUBMISSION.has((control as unknown as HTMLInputElement).type)
+}
+
+function submitButton(control: Element): boolean {
+  if (control[LOCAL] === 'button') return (control as unknown as HTMLButtonElement).type === 'submit'
+  if (control[LOCAL] !== 'input') return false
+  const type = (control as unknown as HTMLInputElement).type
+  return type === 'submit' || type === 'image'
+}
+
+export function submitImplicitly(control: Element): void {
+  const form = formOwner(control)
+  if (!form) return
+  const field = blocksImplicitSubmission(control)
+  let blocking = 0
+  for (const id of formControls(form[ID])) {
+    const listed = wrap<Element>(id)!
+    if (submitButton(listed)) {
+      if (!disabledControl(listed)) return void keyboardClick(listed)
+      if (field) return
+    } else if (blocksImplicitSubmission(listed)) blocking++
+  }
+  if (field && blocking === 1) submitForm(form, null)
 }
 
 export class HTMLFormElement extends HTMLElement {

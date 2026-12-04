@@ -44,6 +44,45 @@ test('Enter in a text field fires keypress with which 13 that a page can act on,
   }
 })
 
+test('Enter in a text field submits implicitly as in Chrome: beforeinput, then a click on the default button', async () => {
+  using web = await form('<form id="f"><input id="a"><input id="b"><button id="go">go</button><button id="other">other</button></form>')
+  assert.deepEqual(press(web, 'a', 'Enter'), [
+    'keydown a Enter 13',
+    'keypress a Enter 13',
+    'beforeinput a insertLineBreak null true',
+    'click go PointerEvent true 0 -1 ""',
+    'submit f by go',
+    'keyup a Enter 13',
+  ])
+  web.run(`document.getElementById('go').addEventListener('click', (e) => e.preventDefault(), { once: true })`)
+  assert.ok(!press(web, 'a', 'Enter').includes('submit f by go'), 'a cancelled click on the default button submits nothing')
+
+  web.run(`document.addEventListener('beforeinput', (e) => e.preventDefault(), { once: true })`)
+  assert.deepEqual(press(web, 'a', 'Enter'), ['keydown a Enter 13', 'keypress a Enter 13', 'beforeinput a insertLineBreak null true', 'keyup a Enter 13'])
+  web.run(`document.addEventListener('keypress', (e) => e.preventDefault(), { once: true })`)
+  assert.deepEqual(press(web, 'a', 'Enter'), ['keydown a Enter 13', 'keypress a Enter 13', 'keyup a Enter 13'])
+  assert.equal(web.run(`document.getElementById('a').value`), '')
+
+  web.run(`document.getElementById('go').disabled = true`)
+  assert.ok(!press(web, 'a', 'Enter').some((e) => e.startsWith('click') || e.startsWith('submit')), 'a disabled default button blocks implicit submission, even with another button after it')
+})
+
+test('implicit submission without a default button: only a form with one field that blocks it submits', async () => {
+  using web = await form('<form id="f"><input id="a"><input id="b" type="number"><input id="c" type="checkbox"></form>')
+  assert.ok(!press(web, 'a', 'Enter').some((e) => e.startsWith('submit')), 'two blocking fields: no submission')
+  web.run(`document.getElementById('b').type = 'button'`)
+  assert.ok(press(web, 'a', 'Enter').includes('submit f by null'), 'one blocking field: the form submits with no submitter')
+  assert.ok(!press(web, 'c', 'Enter').some((e) => e.startsWith('submit')), 'Enter on a checkbox without a submit button does nothing')
+})
+
+test('Enter on a checkbox or radio clicks the first enabled submit button, as in Chrome', async () => {
+  using web = await form('<form id="f"><input id="c" type="checkbox"><input id="r" type="radio"><button id="off" disabled>off</button><input id="go" type="submit"></form>')
+  for (const id of ['c', 'r']) {
+    assert.deepEqual(press(web, id, 'Enter'), [`keydown ${id} Enter 13`, `keypress ${id} Enter 13`, 'click go PointerEvent true 0 -1 ""', 'submit f by go', `keyup ${id} Enter 13`])
+  }
+  assert.equal(web.run(`document.getElementById('c').checked`), false, 'Enter does not toggle a checkbox')
+})
+
 test('input buttons activate with Enter on keypress and Space on keyup; Space toggles a checkbox, as in Chrome', async () => {
   using web = await form('<form id="f"><input id="a"><input id="go" type="submit"><input id="c" type="checkbox"><input id="r" type="radio" name="g"></form>')
   assert.deepEqual(press(web, 'go', 'Enter'), ['keydown go Enter 13', 'keypress go Enter 13', 'click go PointerEvent true 0 -1 ""', 'submit f by go', 'keyup go Enter 13'])

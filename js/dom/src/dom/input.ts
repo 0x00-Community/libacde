@@ -7,7 +7,7 @@ import type { Element } from './element'
 import { KeyboardEvent, MouseEvent, PointerEvent, WheelEvent } from './events'
 import { focus, focusable, focusedElement, setFocus } from './focus'
 import { activate } from './activation'
-import { HTMLButtonElement, HTMLInputElement } from './forms'
+import { HTMLButtonElement, HTMLInputElement, submitImplicitly } from './forms'
 import { pointerLockElement } from './pointerlock'
 import { SelectInput } from './select'
 import { PointerSelection } from './textselect'
@@ -15,6 +15,7 @@ import { RangeInput } from './rangeinput'
 import { ScrollbarDrag } from './scrollbar'
 import { CONNECTED, dom, documentId, ID, inner, moved, rootElementId, wrap } from './realm'
 import { flags } from './element'
+import { textField } from './editing'
 
 export interface Modifiers {
   readonly shift?: boolean
@@ -396,6 +397,10 @@ export class Input {
     }
     if (key === ' ' && !options.repeat && this.#keyboardButton(target, key)) {
       this.#spacePress = focus.revision
+      return true
+    }
+    if (key === 'Enter' && !ctrl && target instanceof HTMLInputElement && !textField(target)) {
+      submitImplicitly(target)
       return true
     }
     this.onKeyDefault(target, key, code, options.modifiers ?? {})
