@@ -111,9 +111,23 @@ pub(crate) fn system_file(path: &str) -> Option<PathBuf> {
     system_file_among(&dirs, rest)
 }
 
+const NIX_STORE: &str = "/nix/store";
+
 fn system_file_among(dirs: &[PathBuf], rest: &str) -> Option<PathBuf> {
+    system_file_in(dirs, rest, Path::new(NIX_STORE))
+}
+
+fn system_file_in(dirs: &[PathBuf], rest: &str, store: &Path) -> Option<PathBuf> {
     let path = Path::new("/").join(decoded(rest)?);
-    dirs.iter().find_map(|d| within(d, &path))
+    dirs.iter().find_map(|d| within(d, &path).or_else(|| in_store(d, &path, store)))
+}
+
+fn in_store(dir: &Path, path: &Path, store: &Path) -> Option<PathBuf> {
+    if !path.starts_with(dir) {
+        return None;
+    }
+    let real = std::fs::canonicalize(path).ok()?;
+    (real.starts_with(std::fs::canonicalize(store).ok()?) && real.is_file()).then_some(real)
 }
 
 pub(crate) fn resource_file(dirs: &[String], rest: &str) -> Option<PathBuf> {
@@ -302,6 +316,36 @@ mod tests {
         if let Some(icon) = icon {
             assert_eq!(net.path(&icons(&icon)), std::fs::canonicalize(&icon).ok(), "an icon under an icon folder: {}", icon.display());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_icon_linked_into_the_store_is_read_and_a_link_elsewhere_is_not() {
+        let scratch = Scratch::new("store");
+        let store = scratch.0.join("store");
+        let icons = scratch.0.join("profile/share/icons");
+        std::fs::create_dir_all(store.join("foot/share/icons/hicolor")).unwrap();
+        std::fs::create_dir_all(icons.join("hicolor")).unwrap();
+        std::fs::write(store.join("foot/share/icons/hicolor/foot.svg"), b"svg").unwrap();
+        std::os::unix::fs::symlink(store.join("foot/share/icons/hicolor/foot.svg"), icons.join("hicolor/foot.svg")).unwrap();
+        std::os::unix::fs::symlink(scratch.0.join("outside/secret"), icons.join("hicolor/secret.png")).unwrap();
+        std::os::unix::fs::symlink(scratch.0.join("outside"), icons.join("away")).unwrap();
+        let dirs = [icons.clone()];
+        let rest = |path: &Path| path.to_string_lossy().trim_start_matches('/').to_owned();
+        let foot = system_file_in(&dirs, &rest(&icons.join("hicolor/foot.svg")), &store);
+        assert_eq!(foot, std::fs::canonicalize(store.join("foot/share/icons/hicolor/foot.svg")).ok(), "NixOS: the profile links each icon into the store");
+        assert!(system_file_in(&dirs, &rest(&icons.join("hicolor/foot.svg")), &scratch.0.join("missing")).is_none(), "only the store is trusted");
+        assert!(system_file_in(&dirs, &rest(&icons.join("hicolor/secret.png")), &store).is_none(), "a link out of the icon folder elsewhere is refused");
+        assert!(system_file_in(&dirs, &rest(&icons.join("away/secret")), &store).is_none(), "a linked folder out of the icon folder is refused");
+        assert!(
+            system_file_in(&dirs, &rest(&store.join("foot/share/icons/hicolor/foot.svg")), &store).is_none(),
+            "a store path outside every icon folder is refused"
+        );
+        std::fs::create_dir_all(store.join("bin")).unwrap();
+        std::fs::write(store.join("bin/tool"), b"elf").unwrap();
+        std::os::unix::fs::symlink(store.join("bin"), icons.join("bin")).unwrap();
+        assert!(system_file_in(&dirs, &rest(&icons.join("bin/tool")), &store).is_some(), "anything in the store is readable by everyone");
+        assert!(system_file_in(&dirs, &rest(&icons.join("bin")), &store).is_none(), "a folder is not a file");
     }
 
     #[test]
