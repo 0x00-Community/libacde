@@ -17,7 +17,8 @@ test('a window asks the backend for a page URL of the app that is not an asset f
 })
 test('the backend\'s document counts only when it is a successful HTML answer', async () => {
   const answer = (ok: boolean, type: string | null, body = '<p>served</p>') => ({
-    fetch: async () => ({ ok, headers: { get: (name: string) => (name === 'content-type' ? type : null) }, text: async () => body }),
+    fetch: async () => ({ ok, status: ok ? 200 : 404, headers: { get: (name: string) => (name === 'content-type' ? type : null) }, text: async () => body }),
+    open: () => {},
   })
   assert.deepEqual(await PageSource.backendPage(answer(true, 'text/html; charset=utf-8'), 'http://acde.local/a.html'), {
     text: '<p>served</p>', type: 'text/html; charset=utf-8', url: 'http://acde.local/a.html',
@@ -25,8 +26,8 @@ test('the backend\'s document counts only when it is a successful HTML answer', 
   assert.equal(await PageSource.backendPage(answer(false, 'text/html'), 'http://acde.local/a.html'), null, 'a 404 leaves the entry (a single-page app route)')
   assert.equal(await PageSource.backendPage(answer(true, 'application/json'), 'http://acde.local/a'), null)
   assert.equal(await PageSource.backendPage(answer(true, null), 'http://acde.local/a'), null)
-  const failing = { fetch: async () => Promise.reject(new Error('refused')) }
-  assert.equal(await PageSource.backendPage(failing as never, 'http://acde.local/a'), null)
+  const failing = { fetch: async () => Promise.reject(new Error('refused')), open: () => {} }
+  assert.equal(await PageSource.backendPage(failing, 'http://acde.local/a'), null)
 })
 
 test('a page rooted at its app keeps the app\'s own dot folders under its root, and nothing else moves', () => {
@@ -44,26 +45,50 @@ test('a page rooted at its app keeps the app\'s own dot folders under its root, 
   ])
 })
 
-test('a document the backend redirected to lives at the address it landed on, if that is the app\'s', async () => {
-  const asked: unknown[] = []
-  const landing = (url: string, redirected: boolean) => ({
-    fetch: async (_url: string, init?: object) => {
-      asked.push((init as { headers: Record<string, string> }).headers['acde-document'])
-      return { ok: true, url, redirected, headers: { get: () => 'text/html' }, text: async () => '<p>page</p>' }
+function backend(redirects: Record<string, string>) {
+  const asked: string[] = [], opened: string[] = [], sent: unknown[] = []
+  return {
+    asked, opened, sent,
+    open: (url: string) => void opened.push(url),
+    fetch: async (url: string, init?: object) => {
+      const { headers, redirect } = init as { headers: Record<string, string>; redirect: string }
+      asked.push(url)
+      sent.push([headers['acde-document'], redirect])
+      const location = redirects[url] ?? null
+      const status = location === null ? 200 : 302
+      const get = (name: string) => (name === 'location' ? location : name === 'content-type' ? 'text/html' : null)
+      return { ok: status === 200, status, headers: { get }, text: async () => '<p>page</p>' }
     },
-  })
+  }
+}
+
+test('a document the backend redirected to lives at the address it landed on, if that is the app\'s', async () => {
   const start = 'http://acde.local/__start.html'
-  assert.equal((await PageSource.backendPage(landing('http://acde.local/app/page.html?x=1', true), start))?.url, 'http://acde.local/app/page.html?x=1')
-  assert.equal((await PageSource.backendPage(landing('http://acde.local/app/page.html', false), start))?.url, start, 'not redirected: the address asked for')
-  assert.equal((await PageSource.backendPage(landing('https://example.com/page.html', true), start))?.url, start, 'never another origin')
-  assert.equal((await PageSource.backendPage(landing('', true), start))?.url, start)
-  assert.deepEqual(asked, ['1', '1', '1', '1'], 'the backend hears that this runtime takes the address a redirect lands on')
+  const app = backend({ [start]: '/app/page.html?x=1' })
+  assert.equal((await PageSource.backendPage(app, start))?.url, 'http://acde.local/app/page.html?x=1')
+  assert.deepEqual(app.asked, [start, 'http://acde.local/app/page.html?x=1'])
+  assert.deepEqual(app.sent, [['1', 'manual'], ['1', 'manual']], 'the backend hears that this runtime takes the address a redirect lands on')
+  assert.equal((await PageSource.backendPage(backend({}), start))?.url, start, 'not redirected: the address asked for')
   const root = 'http://acde.local/'
-  assert.deepEqual(await PageSource.served(landing('http://acde.local/app/page.html', true), root), { text: '<p>page</p>', type: 'text/html', url: 'http://acde.local/app/page.html' })
-  assert.equal((await PageSource.served(landing('https://example.com/', true), root)).url, root, 'a server-rendered entry too, never another origin')
-  const failing = { fetch: async () => Promise.reject(new Error('refused')) }
-  const failed = await PageSource.served(failing as never, root)
+  const page = 'http://acde.local/app/page.html'
+  assert.deepEqual(await PageSource.served(backend({ [root]: page }), root), { text: '<p>page</p>', type: 'text/html', url: page })
+  const failing = { fetch: async () => Promise.reject(new Error('refused')), open: () => {} }
+  const failed = await PageSource.served(failing, root)
   assert.deepEqual([failed.url, failed.text.includes('refused')], [root, true])
+  const loop = await PageSource.served(backend({ [root]: '/a', 'http://acde.local/a': '/' }), root)
+  assert.equal(loop.text.includes('too many redirects'), true)
+})
+
+test('a redirect of the document to another web origin opens it as a link would, and is not fetched under CORS', async () => {
+  const go = 'http://acde.local/go'
+  const away = backend({ [go]: 'https://example.com/' })
+  const served = await PageSource.served(away, go)
+  assert.equal(served.url, go)
+  assert.equal(served.text.includes('https://example.com/'), true)
+  assert.deepEqual([away.asked, away.opened], [[go], ['https://example.com/']])
+  const routed = backend({ [go]: 'https://example.com/' })
+  assert.equal(await PageSource.backendPage(routed, go), null, 'the window keeps its entry')
+  assert.deepEqual([routed.asked, routed.opened], [[go], ['https://example.com/']])
 })
 
 test('the address a redirect landed on is one of the app\'s HTML files, or not', () => {

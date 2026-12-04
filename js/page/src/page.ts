@@ -1,10 +1,19 @@
 import { readFileSync, stat } from './sys/fs'
 import { dirname, join, normalize } from './sys/path'
 
-/** what a window asks its backend for its document with (the page's own fetch) */
-interface DocumentFetch {
-  fetch(url: string, init?: object): Promise<{ ok: boolean; url?: string; redirected?: boolean; headers: { get(name: string): string | null }; text(): Promise<string> }>
+interface DocumentResponse {
+  ok: boolean
+  status: number
+  headers: { get(name: string): string | null }
+  text(): Promise<string>
 }
+
+interface DocumentFetch {
+  fetch(url: string, init?: object): Promise<DocumentResponse>
+  open(url: string): unknown
+}
+
+type Fetched = { readonly response: DocumentResponse; readonly url: string } | { readonly away: string }
 
 export class PageSource {
   static readonly ORIGIN = 'http://acde.local'
@@ -42,20 +51,44 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
    * none. `url` is where it lives, as for `backendPage`. */
   static async served(window: DocumentFetch, url: string): Promise<{ text: string; type: string; url: string }> {
     try {
-      const response = await PageSource.#document(window, url)
-      return { text: await response.text(), type: response.headers.get('content-type') ?? 'text/html', url: PageSource.#landed(url, response) }
+      const fetched = await PageSource.#document(window, url)
+      if ('away' in fetched) return PageSource.#notice(url, `went on to ${fetched.away}, which opens outside this app`)
+      const { response } = fetched
+      return { text: await response.text(), type: response.headers.get('content-type') ?? 'text/html', url: fetched.url }
     } catch (error) {
-      const esc = PageSource.escape
-      const head = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(url)}</title></head>`
-      const reason = esc(String((error as Error)?.message ?? error))
-      const body = `<body style="font: 14px/1.5 system-ui, sans-serif; padding: 24px"><p>${esc(url)}: ${reason}</p></body></html>`
-      return { text: head + body, type: 'text/html', url }
+      return PageSource.#notice(url, String((error as Error)?.message ?? error))
     }
   }
 
-  /** a window's request for its document: the runtime follows a redirect and the document takes the address it lands on */
-  static #document(window: DocumentFetch, url: string): ReturnType<DocumentFetch['fetch']> {
-    return window.fetch(url, { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8', [PageSource.DOCUMENT_HEADER]: '1' } })
+  static #notice(url: string, message: string): { text: string; type: string; url: string } {
+    const esc = PageSource.escape
+    const head = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(url)}</title></head>`
+    const body = `<body style="font: 14px/1.5 system-ui, sans-serif; padding: 24px"><p>${esc(url)}: ${esc(message)}</p></body></html>`
+    return { text: head + body, type: 'text/html', url }
+  }
+
+  static readonly #REDIRECTS = new Set([301, 302, 303, 307, 308])
+  static readonly #MAX_REDIRECTS = 20
+  static readonly #ACCEPT = 'text/html,application/xhtml+xml,*/*;q=0.8'
+
+  static async #document(window: DocumentFetch, url: string): Promise<Fetched> {
+    let at = url
+    for (let hops = 0; hops <= PageSource.#MAX_REDIRECTS; hops++) {
+      const response = await window.fetch(at, { redirect: 'manual', headers: { accept: PageSource.#ACCEPT, [PageSource.DOCUMENT_HEADER]: '1' } })
+      const location = PageSource.#REDIRECTS.has(response.status) ? response.headers.get('location') : null
+      if (location === null) return { response, url: PageSource.#own(at) ? at : url }
+      const next = new globalThis.URL(location, at)
+      if (/^https?:$/.test(next.protocol) && next.origin !== PageSource.ORIGIN) {
+        window.open(next.href)
+        return { away: next.href }
+      }
+      at = next.href
+    }
+    throw new Error('too many redirects')
+  }
+
+  static #own(url: string): boolean {
+    return new globalThis.URL(url).origin === PageSource.ORIGIN
   }
 
   /** Whether a window of an app with a backend should ask the backend for the document at `url`: a page URL of the
@@ -81,21 +114,14 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
    * origin (a browser's document has its response's URL), otherwise the one asked for. */
   static async backendPage(window: DocumentFetch, url: string): Promise<{ text: string; type: string; url: string } | null> {
     try {
-      const response = await PageSource.#document(window, url)
+      const fetched = await PageSource.#document(window, url)
+      if ('away' in fetched) return null
+      const { response } = fetched
       const type = response.headers.get('content-type') ?? ''
       if (!response.ok || !/^(text\/html|application\/xhtml\+xml)\b/i.test(type)) return null
-      return { text: await response.text(), type, url: PageSource.#landed(url, response) }
+      return { text: await response.text(), type, url: fetched.url }
     } catch {
       return null
-    }
-  }
-
-  static #landed(asked: string, response: { url?: string; redirected?: boolean }): string {
-    if (!response.redirected || !response.url) return asked
-    try {
-      return new globalThis.URL(response.url).origin === PageSource.ORIGIN ? response.url : asked
-    } catch {
-      return asked
     }
   }
 
