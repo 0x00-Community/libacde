@@ -18,6 +18,7 @@ export interface GuestRow {
   readonly stage?: boolean
   readonly topmost?: boolean
   readonly page?: boolean
+  readonly own?: boolean
 }
 
 export type GuestRole = 'app' | 'desktop' | 'lock' | 'confirm'
@@ -41,10 +42,7 @@ export class GuestWindows {
   static readonly LOCK_Z = 1000
   #rows: readonly GuestRow[] = []
 
-  constructor(
-    readonly pid: number,
-    readonly role: GuestRole,
-  ) {}
+  constructor(readonly role: GuestRole) {}
 
   place(rows: unknown): void {
     this.#rows = Array.isArray(rows) ? rows.filter((row) => Number.isFinite((row as GuestRow | null)?.id)).map(GuestWindows.#row) : []
@@ -64,7 +62,7 @@ export class GuestWindows {
   }
 
   mine(): number | null {
-    const row = this.#rows.find((r) => r.pid === this.pid && GuestWindows.#role(r) === this.role)
+    const row = this.#rows.find((r) => r.own && GuestWindows.#role(r) === this.role)
     return row ? GuestWindows.id(row) : null
   }
 
@@ -190,6 +188,7 @@ export class GuestWindows {
       confirm: given.confirm === true,
       stage: given.stage === true,
       page: given.page === true,
+      own: given.own === true,
     }
   }
 }

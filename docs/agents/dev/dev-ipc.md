@@ -204,8 +204,8 @@ HTML 去掉样式和脚本引用后一样时发 `hot: true`. Broker 给那个应
   `<op>: a production session needs a guard (...)`. 启动器这一层的白名单和这项核对是第二道. 窗口表照旧随请求的 `windows` 来 (正式会话里管家向
   acompositor 取只读的那份). 开发会话不变.
 - 窗口表 (和 acdes 对齐): 管家转发 snapshot、act、query、run、open 时在请求里附 `windows: [{id, app_id, pid, title, x, y, width, height,
-  activated, hidden, state, desktop}]` (acompositor 的窗口表, 上层在前; `desk` 是虚拟桌面号; 最后一行是桌面 `{id: 0, desktop: true, pid}`, 没有坐标). 启动器的 Inspect 有它时用它列窗口 (`dev/guest.ts` `GuestWindows`): 窗口号就是 acompositor 的 id
-  (`w<id>`), 桌面是 `w0`; pid 等于本进程的那一行是自己的窗口 (桌面进程认 `desktop: true` 的那行), 有元素, 映射回本地窗口号, 标题也取窗口表里的 (acompositor 显示的那个, 不是启动器记下的清单名); 别的进程的窗口列成 native, 没有元素.
+  activated, hidden, state, desktop, own}]` (acompositor 的窗口表, 上层在前; `desk` 是虚拟桌面号; 最后一行是桌面 `{id: 0, desktop: true, pid}`, 没有坐标). 启动器的 Inspect 有它时用它列窗口 (`dev/guest.ts` `GuestWindows`): 窗口号就是 acompositor 的 id
+  (`w<id>`), 桌面是 `w0`; 管家标了 `own: true` 且角色对得上的那一行是自己的窗口 (归属由管家判定, 启动器不拿 pid 去猜, 页面在另一个 pid 命名空间里也认得出; 桌面进程认带 `own` 的 `desktop: true` 那行, 锁屏、确认页同理; 没有 `own` 的行就当没有自己的窗口), 有元素, 映射回本地窗口号, 标题也取窗口表里的 (acompositor 显示的那个, 不是启动器记下的清单名); 别的进程的窗口列成 native, 没有元素.
   所以管家按 ref 的窗口号 (w0 给桌面进程, 其余按 pid 找进程) 转发 act 和带 ref 的 snapshot / query.
 - 页面名: 管家的 app welcome 带 `instance` (同一应用从 1 起的编号, 和管家 `instances` / `instancegone` 里的一致) 时, 应用的页面名是 `<应用 id>#<instance>`;
   没有时照旧用 `<应用 id>#<本地窗口号>` (宿主上的单应用).

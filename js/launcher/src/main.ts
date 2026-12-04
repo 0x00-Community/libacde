@@ -139,7 +139,7 @@ class Launcher {
     })
     const relay = seat ? null : managerRelay(manager)
     this.#relay = relay
-    this.#guest = manager && !seat ? new GuestWindows(process.pid, GuestWindows.roleOf(session)) : null
+    this.#guest = manager && !seat ? new GuestWindows(GuestWindows.roleOf(session)) : null
     const page = () => {
       const target = this.#target()
       return target && { ...target, url: this.#init?.url ?? null }
