@@ -146,8 +146,10 @@
     之后同一个名字不再调原生接口 (`test/cost.test.ts`: React 挂 500 个 input 的表单, 每次 append 一次查询).
   - `HTMLSelectElement` / `HTMLOptionsCollection`: `select[i]`、`select[i] = option` (null 是删掉, 超出长度先补空的 option, 不是
     `HTMLOptionElement` 抛 TypeError)、`length = n`.
+  - `DOMTokenList` (`classList`、`relList`): `list[i]` 同 `item(i)`, 超出长度是 undefined, `i in list`、`Object.keys` 照长度; 对象是构造时套上 `legacy` 的 Proxy
+    (`attributes/tokens.ts`), 内部状态放在模块私有的 symbol 上, 不用 `#` 私有字段 (方法经 Proxy 调用时 `this` 是 Proxy).
   - 还没有: `document.<name>` 和 `window.<id>` (Document / Window 的具名属性)、`element.attributes.<name>` (`NamedNodeMap`)、
-    `classList[0]` (`DOMTokenList`)、`map.areas`; 解析器给的 form owner (错位嵌套时 `img` 和控件属于哪个表单) 不记, 一律按最近的
+    `map.areas`; 解析器给的 form owner (错位嵌套时 `img` 和控件属于哪个表单) 不记, 一律按最近的
     祖先 `form` 和 `form` 属性算.
 - **通知**: `Notification` 转给桌面 (`on('notification')`); 桌面没在显示时 (调试窗口) 由宿主窗口发系统通知 (hostwin `system/notify.rs`). 页面给的文字
   当不可信数据: macOS 用 `osascript -l JavaScript -e <固定脚本>`, 文字只经环境变量 `ACDE_NOTIFY_*` 传 (放进 argv 会被当成选项); Linux 走

@@ -30,6 +30,24 @@ test('innerHTML / outerHTML / insertAdjacentHTML / template round trips', async 
   })
 })
 
+test('a DOMTokenList has its tokens as indexed properties and iterates over them', async () => {
+  using web = await page('<!doctype html><html><body></body></html>')
+  const result = web.json(`(() => {
+    const s = document.createElement('span')
+    s.className = 'a b c'
+    const list = s.classList
+    const indexed = [[...list], Array.from(list), list[1], list[3] ?? 'none', 1 in list, 3 in list, Object.keys(list)]
+    const read = [...indexed, [...list.values()], [...list.keys()], [...list.entries()]]
+    while (list.length > 0) list.remove(list[0])
+    list.add('dialog')
+    return [read, s.className, list[0], list.item(0), list instanceof DOMTokenList, Object.prototype.toString.call(list), list.contains('dialog')]
+  })()`)
+  assert.deepEqual(result, [
+    [['a', 'b', 'c'], ['a', 'b', 'c'], 'b', 'none', true, false, ['0', '1', '2'], ['a', 'b', 'c'], [0, 1, 2], [[0, 'a'], [1, 'b'], [2, 'c']]],
+    'dialog', 'dialog', 'dialog', true, '[object DOMTokenList]', true,
+  ])
+})
+
 test('classList, dataset, style, attributes, reflection', async () => {
   using web = await page('<!doctype html><html><body><div id="d" class="a b" data-user-id="7" style="width: min(860px, 60%); color: red"></div><a id="a" href="/x?y=1#z">l</a></body></html>')
   const result = web.json(`(() => {
