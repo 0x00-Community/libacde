@@ -25,11 +25,11 @@ function base(local: number, focused: number[]): InspectHost {
 describe('the window table the session manager sends along', () => {
   test('without one the host table is used; with one the winman ids name the windows and its titles are theirs', () => {
     const focused: number[] = []
-    const guest = new GuestWindows(42, 'app')
+    const guest = new GuestWindows('app')
     const inspect = new Inspect(guest.host(base(1, focused), () => 1))
     assert.deepEqual(inspect.windows(), [])
     const desktop = { id: 0, desktop: true, app_id: null, pid: 10, title: 'desktop', activated: false, hidden: false }
-    guest.place([row(7, 42, { activated: true }), { ...row(9, 50), desk: 2, desktop: undefined }, desktop, { bogus: true }])
+    guest.place([row(7, 42, { activated: true, own: true }), { ...row(9, 50), desk: 2, desktop: undefined }, desktop, { bogus: true }])
     const windows = inspect.windows().map((w) => [w.ref, w.kind, w.app, w.title, w.focus])
     assert.deepEqual(windows, [
       ['w7', 'web', 'files', 'T7', true],
@@ -40,33 +40,52 @@ describe('the window table the session manager sends along', () => {
   })
 
   test('a window the session manager marks topmost is topmost in the inspect table, the others are not', () => {
-    const guest = new GuestWindows(42, 'app')
+    const guest = new GuestWindows('app')
     const inspect = new Inspect(guest.host(base(1, []), () => 1))
-    guest.place([row(7, 42), row(9, 50, { topmost: true })])
+    guest.place([row(7, 42, { own: true }), row(9, 50, { topmost: true })])
     assert.deepEqual(inspect.windows().map((w) => [w.ref, w.topmost ?? false]), [['w7', false], ['w9', true]])
   })
 
   test('the own window maps back to the local one; the desktop process owns w0', () => {
     const focused: number[] = []
-    const app = new GuestWindows(42, 'app')
+    const app = new GuestWindows('app')
     const host = app.host(base(1, focused), () => 1)
-    app.place([row(7, 42), row(9, 50)])
+    app.place([row(7, 42, { own: true }), row(9, 50)])
     host.shell.focus(7)
     host.shell.focus(9)
     assert.deepEqual(focused, [1, 9])
     assert.deepEqual(host.records(), [7])
-    const desktop = new GuestWindows(10, 'desktop')
-    desktop.place([row(7, 42), { id: 0, desktop: true, pid: 10 }])
+    const desktop = new GuestWindows('desktop')
+    desktop.place([row(7, 42), { id: 0, desktop: true, pid: 10, own: true }])
     assert.equal(desktop.mine(), 0)
+  })
+
+  test('the own window is the one the session manager marks, whatever pid the table records for it', async () => {
+    const guest = new GuestWindows('app')
+    const rpc = { call: async (_service: string, method: string) => (method === 'tree' ? { nodes: [] } : null) } as never
+    const plain = base(1, [])
+    const host = guest.host({ ...plain, web: (w) => (w === 1 ? rpc : null) }, () => 1)
+    guest.place([row(7, 4242, { own: true }), row(9, 42)])
+    assert.equal(guest.mine(), 7)
+    assert.equal(host.web(7), rpc)
+    assert.equal(host.web(9), null)
+    const seen = await new Inspect(host).snapshot({ window: 'w7' })
+    assert.doesNotMatch(seen.text, /another process/)
+  })
+
+  test('without the mark no window is the page own, not even one with its pid', () => {
+    const guest = new GuestWindows('app')
+    guest.place([row(7, process.pid), row(9, 50)])
+    assert.equal(guest.mine(), null)
   })
 })
 
 describe('windows of other page processes', () => {
   test('are pages, not native, and look says to look at them by themselves', async () => {
-    const guest = new GuestWindows(42, 'app')
+    const guest = new GuestWindows('app')
     const inspect = new Inspect(guest.host(base(1, []), () => 1))
     const desktop = { id: 0, desktop: true, app_id: null, pid: 10, title: 'desktop', activated: false, hidden: false }
-    guest.place([row(7, 42, { activated: true }), row(8, 51, { page: true }), row(9, 50), desktop])
+    guest.place([row(7, 42, { activated: true, own: true }), row(8, 51, { page: true }), row(9, 50), desktop])
     assert.deepEqual(inspect.windows().map((w) => [w.ref, w.kind]), [['w7', 'web'], ['w8', 'web'], ['w9', 'native'], ['w0', 'desktop']])
     const seen = await inspect.snapshot({ window: 'w8' })
     assert.match(seen.text, /the page of w8 runs in another process: look at w8/)
@@ -82,11 +101,11 @@ describe('pointer and keys in the guest', () => {
   test('go to the manager once a window table came, before that to the local shell', () => {
     const local: object[] = []
     const sent: object[] = []
-    const guest = new GuestWindows(42, 'app')
+    const guest = new GuestWindows('app')
     const plain = base(1, [])
     const host = guest.host({ ...plain, shell: { ...plain.shell, inject: (e) => void local.push(e) } }, () => 1, { inject: (e) => void sent.push(e) })
     host.shell.inject({ type: 'move', x: 1, y: 2 })
-    guest.place([row(7, 42)])
+    guest.place([row(7, 42, { own: true })])
     host.shell.inject({ type: 'down', x: 1, y: 2, button: 0x110 })
     assert.deepEqual(local, [{ type: 'move', x: 1, y: 2 }])
     assert.deepEqual(sent, [{ type: 'down', x: 1, y: 2, button: 0x110 }])
@@ -95,9 +114,9 @@ describe('pointer and keys in the guest', () => {
 
 describe('the lock page in the guest', () => {
   test('is its own window on top, found by its own row, and not the desktop', () => {
-    const lock = new GuestWindows(77, 'lock')
+    const lock = new GuestWindows('lock')
     assert.equal(lock.global(0), 0)
-    lock.place([row(7, 42), { id: 0, desktop: true, pid: 10 }, { id: 900, lock: true, pid: 77, title: 'lock' }])
+    lock.place([row(7, 42, { own: true }), { id: 0, desktop: true, pid: 10 }, { id: 900, lock: true, pid: 77, own: true, title: 'lock' }])
     assert.equal(lock.mine(), 900)
     assert.equal(lock.global(0), 900)
     const inspect = new Inspect(lock.host(base(0, []), () => 0))
@@ -107,8 +126,8 @@ describe('the lock page in the guest', () => {
 
 describe('the system confirm page in the guest', () => {
   test('is its own window on top, marked confirm, and refuses what only the session manager does', async () => {
-    const page = new GuestWindows(78, GuestWindows.roleOf({ kind: 'desktop', lock: true, confirm: true }))
-    page.place([row(7, 42), { id: 0, desktop: true, pid: 10 }, { id: 901, confirm: true, pid: 78, title: 'confirm' }])
+    const page = new GuestWindows(GuestWindows.roleOf({ kind: 'desktop', lock: true, confirm: true }))
+    page.place([row(7, 42, { own: true }), { id: 0, desktop: true, pid: 10 }, { id: 901, confirm: true, pid: 78, own: true, title: 'confirm' }])
     assert.equal(page.mine(), 901)
     const inspect = new Inspect(page.host(base(0, []), () => 0))
     const windows = inspect.windows()
@@ -121,8 +140,8 @@ describe('the system confirm page in the guest', () => {
   })
 
   test('the lock page is marked lock and is not moved either', async () => {
-    const page = new GuestWindows(77, 'lock')
-    page.place([{ id: 900, lock: true, pid: 77, title: 'lock' }])
+    const page = new GuestWindows('lock')
+    page.place([{ id: 900, lock: true, pid: 77, own: true, title: 'lock' }])
     const inspect = new Inspect(page.host(base(0, []), () => 0))
     assert.equal(inspect.windows()[0]!.mode, 'lock')
     const said = await inspect.act('w900', 'move', '1,1')
@@ -134,9 +153,9 @@ describe('the desktop panels in the guest', () => {
   test('the window table leaves them out, so the desktop adds its own on top', () => {
     const panelRow = { id: 5, canvas: 0, mode: 'panel', x: 0, y: 0, width: 800, height: 30, z: 1, focus: false }
     const plain = base(0, [])
-    const host = new GuestWindows(10, 'desktop')
+    const host = new GuestWindows('desktop')
     const wrapped = host.host({ ...plain, panel: (id) => id === 5 }, () => 0, { panels: () => [panelRow] })
-    host.place([row(7, 42), { id: 0, desktop: true, pid: 10 }])
+    host.place([row(7, 42), { id: 0, desktop: true, pid: 10, own: true }])
     const rows = wrapped.shell.windows()
     assert.deepEqual(rows.map((r) => [r.id, r.z]), [[7, 2], [0, -1], [5, 3]])
     assert.equal(wrapped.panel(5), true)
@@ -148,9 +167,9 @@ describe('a drag to another process window in the guest', () => {
     const sent: PlayEvent[] = []
     const plain = base(1, [])
     const rpc = { call: async (_service: string, method: string) => (method === 'tree' ? { nodes: [] } : { x: 10, y: 20 }) } as never
-    const guest = new GuestWindows(42, 'app')
+    const guest = new GuestWindows('app')
     const host = guest.host({ ...plain, web: (w) => (w === 1 ? rpc : null) }, () => 1, { play: async (events) => void sent.push(...events) })
-    guest.place([{ ...row(7, 42), x: 100, y: 50 }, row(9, 50)])
+    guest.place([{ ...row(7, 42, { own: true }), x: 100, y: 50 }, row(9, 50)])
     const result = await new Inspect(host).act('w7.3', 'drag', '640,360')
     assert.equal(result.ok, true)
     assert.deepEqual(sent[0], { type: 'move', x: 110, y: 70 })
@@ -163,9 +182,9 @@ describe('a drag is one sequence, paced where it is played', () => {
     const played: (readonly PlayEvent[])[] = []
     const plain = base(1, [])
     const rpc = { call: async (_service: string, method: string) => (method === 'tree' ? { nodes: [] } : { x: 10, y: 20 }) } as never
-    const guest = new GuestWindows(42, 'app')
+    const guest = new GuestWindows('app')
     const host = guest.host({ ...plain, web: (w) => (w === 1 ? rpc : null) }, () => 1, { play: async (events) => void played.push(events) })
-    guest.place([{ ...row(7, 42), x: 100, y: 50 }])
+    guest.place([{ ...row(7, 42, { own: true }), x: 100, y: 50 }])
     assert.equal((await new Inspect(host).act('w7.3', 'drag', '400,300')).ok, true)
     assert.equal(played.length, 1)
     const kinds = played[0]!.map((e) => e.type)
@@ -264,10 +283,10 @@ describe('window changes in the guest', () => {
     const changes: object[] = []
     const focused: number[] = []
     const plain = base(1, focused)
-    const guest = new GuestWindows(42, 'app')
+    const guest = new GuestWindows('app')
     const shell = { ...plain.shell, setState: () => assert.fail('no local state') }
     const host = guest.host({ ...plain, shell }, () => 1, { window: (c) => void changes.push(c) })
-    guest.place([row(7, 42), row(9, 50), { id: 0, desktop: true, pid: 10 }])
+    guest.place([row(7, 42, { own: true }), row(9, 50), { id: 0, desktop: true, pid: 10 }])
     host.shell.setState!(7, 'minimized')
     host.shell.focus(9)
     host.hide(9, false)
@@ -293,12 +312,12 @@ describe('a guard on act and run (what only the user may act on)', () => {
         return method === 'guarded' ? answer : method === 'tree' ? { nodes: [] } : { x: 10, y: 20 }
       },
     } as never
-    const guest = new GuestWindows(42, 'app')
+    const guest = new GuestWindows('app')
     const host = guest.host({ ...plain, web: (w) => (w === 1 ? rpc : null) }, () => 1, {
       inject: (e) => void sent.push(e),
       play: async (events) => void sent.push(...events),
     })
-    guest.place([{ ...row(7, 42), x: 100, y: 50 }, row(9, 50)])
+    guest.place([{ ...row(7, 42, { own: true }), x: 100, y: 50 }, row(9, 50)])
     return { inspect: new Inspect(host), sent, asked }
   }
 
