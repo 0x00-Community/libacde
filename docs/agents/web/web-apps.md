@@ -11,6 +11,9 @@
 
 - **入口**: `entry` 是 HTML (当文档加载, 应用目录 (entry 所在的资源目录, 不是 entry 自己的子目录) 同时挂在 `/`; 地址是 entry 在应用目录里的位置, `index.html` 写成它的目录: 在应用目录根上是 `http://acde.local/`, 在子目录里如 `http://acde.local/editor/`, 别的文件名照写; `PageSource.rooted` / `pageUrl`, #36), 或以 `/` 结尾 (后端渲染: 装好后端传输后
   `fetch(init.url)` 取 HTML; `page.ts` `PageSource.served`). `backend: {entry, port?}` (默认 3000).
+  后端对这个请求回重定向时按导航而不是 `fetch` 的规矩跟 (`PageSource.#document` 用 `redirect: 'manual'` 自己跟, 最多 20 跳):
+  到别的 http(s) 源的不去取 (导航不受 CORS 管), 而是像点了指向它的链接一样 `window.open` 出去 (窗口里交给系统浏览器), `served` 回一页说明去了哪里;
+  同源的照常接着取.
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
   内联脚本照浏览器以页面地址为名、位置按 HTML 算: 解析器记下每个 `<script>` 开始标签结束的那一行 (`render/parse.rs` 的 `set_current_line`,

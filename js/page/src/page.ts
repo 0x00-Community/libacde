@@ -1,6 +1,17 @@
 import { readFileSync, stat } from './sys/fs'
 import { dirname, join, normalize } from './sys/path'
 
+interface DocumentResponse {
+  status: number
+  headers: { get(name: string): string | null }
+  text(): Promise<string>
+}
+
+interface DocumentFetch {
+  fetch(url: string, init?: object): Promise<DocumentResponse>
+  open(url: string): unknown
+}
+
 export class PageSource {
   static readonly ORIGIN = 'http://acde.local'
 
@@ -33,20 +44,41 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     return entry.split(/[?#]/)[0]!.endsWith('/')
   }
 
-  static async served(
-    window: { fetch(url: string, init?: object): Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }> },
-    url: string,
-  ): Promise<{ text: string; type: string }> {
+  static async served(window: DocumentFetch, url: string): Promise<{ text: string; type: string }> {
     try {
-      const response = await window.fetch(url, { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } })
-      return { text: await response.text(), type: response.headers.get('content-type') ?? 'text/html' }
+      const fetched = await PageSource.#document(window, url)
+      if ('away' in fetched) return PageSource.#notice(url, `went on to ${fetched.away}, which opens outside this app`)
+      return { text: await fetched.text(), type: fetched.headers.get('content-type') ?? 'text/html' }
     } catch (error) {
-      const esc = PageSource.escape
-      const head = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(url)}</title></head>`
-      const reason = esc(String((error as Error)?.message ?? error))
-      const body = `<body style="font: 14px/1.5 system-ui, sans-serif; padding: 24px"><p>${esc(url)}: ${reason}</p></body></html>`
-      return { text: head + body, type: 'text/html' }
+      return PageSource.#notice(url, String((error as Error)?.message ?? error))
     }
+  }
+
+  static #notice(url: string, message: string): { text: string; type: string } {
+    const esc = PageSource.escape
+    const head = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(url)}</title></head>`
+    const body = `<body style="font: 14px/1.5 system-ui, sans-serif; padding: 24px"><p>${esc(url)}: ${esc(message)}</p></body></html>`
+    return { text: head + body, type: 'text/html' }
+  }
+
+  static readonly #REDIRECTS = new Set([301, 302, 303, 307, 308])
+  static readonly #MAX_REDIRECTS = 20
+  static readonly #ACCEPT = 'text/html,application/xhtml+xml,*/*;q=0.8'
+
+  static async #document(window: DocumentFetch, url: string): Promise<DocumentResponse | { readonly away: string }> {
+    let at = url
+    for (let hops = 0; hops <= PageSource.#MAX_REDIRECTS; hops++) {
+      const response = await window.fetch(at, { redirect: 'manual', headers: { accept: PageSource.#ACCEPT } })
+      const location = PageSource.#REDIRECTS.has(response.status) ? response.headers.get('location') : null
+      if (location === null) return response
+      const next = new globalThis.URL(location, at)
+      if (/^https?:$/.test(next.protocol) && next.origin !== PageSource.ORIGIN) {
+        window.open(next.href)
+        return { away: next.href }
+      }
+      at = next.href
+    }
+    throw new Error('too many redirects')
   }
 
   static html(entry: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
