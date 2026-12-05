@@ -53,6 +53,15 @@ fn vello_needs_more_than_the_downlevel_defaults_and_the_floor_gives_it() {
 }
 
 #[test]
+fn an_opened_device_says_its_tier() {
+    let Ok((_, adapter, gpu)) = Gpu::open("tier test") else { return };
+    let tiers = ["WebGPU features", "no optional features", Vello::FLOOR_TIER];
+    assert!(gpu.tier().is_some_and(|tier| tiers.contains(&tier)), "{:?}", gpu.tier());
+    assert_eq!(gpu.is_cpu(), adapter.get_info().device_type == wgpu::DeviceType::Cpu);
+    assert_eq!(Capacity::of(&gpu.device.limits(), &adapter.get_downlevel_capabilities()).check(), Ok(()));
+}
+
+#[test]
 fn a_device_at_vellos_floor_draws_a_page() {
     let (_, candidates) = acde::gpu::adapters();
     let Some(candidate) = candidates.into_iter().next() else { return };

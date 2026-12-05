@@ -64,6 +64,12 @@ pub(crate) struct Facts {
     vello: Result<(), String>,
 }
 
+impl Facts {
+    pub(crate) fn tier(&self) -> &'static str {
+        self.tier
+    }
+}
+
 pub struct Signals {
     device: wgpu::Device,
     queue: wgpu::Queue,

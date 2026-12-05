@@ -50,7 +50,8 @@
   它每阶段只有 4 个存储缓冲, vello 的管线建不出来 (`Too many bindings of type StorageBuffers … limit is 4, count was 5`), 以前设备照样开、就绪行照样报好,
   窗口整片白 (lavapipe 上强制这一档复现过, 每个像素都是白的). 每档开好后用 `Capacity::of(设备限额, downlevel).check()` 核对 vello 依赖的几项
   (计算着色器、每阶段 8 个存储缓冲、256 个调用的工作组, 即 `Capacity::VELLO`; `Vello::probe` 也先查它), 不够就算这档失败 (`vello cannot draw on it: …`),
-  三档都不行换下一个适配器, 全都不行时 `open` 的错误带着这个原因 (宿主窗口就绪行 `ready: false` 的 `error`). vello 不要任何 WebGPU 可选特性 (不要 `SHADER_F16`, 着色器里没有
+  三档都不行换下一个适配器, 全都不行时 `open` 的错误带着这个原因 (宿主窗口就绪行 `ready: false` 的 `error`). 开成的档位在 `Gpu::tier()`
+  (`Device::gpu` 做出的 `Gpu` 从 `Facts` 记), `Gpu::is_cpu()` 说适配器是不是 CPU 类型. vello 不要任何 WebGPU 可选特性 (不要 `SHADER_F16`, 着色器里没有
   `enable f16`): lavapipe 上按 `no optional features` 开的设备画出的页面和全特性的逐像素相同. 测试在 `tests/gpu_request.rs` (按 vello 下限开的设备画一块红色读回;
   把下限换成 downlevel 默认限额这一项就失败).
 - **EGL 上的 dma-buf 与 sync_file** (`acde::gpu::egl`, 只在 Linux; 网页光栅和 acdes 合成器的 EGL 后端共用这一份): `Egl::new(&device)` 从 wgpu 的

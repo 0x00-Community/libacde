@@ -20,6 +20,7 @@ const FRAME_STALE: Duration = Duration::from_secs(1);
 pub struct Gpu {
     pub shared: Arc<Shared>,
     pub info: wgpu::AdapterInfo,
+    tier: OnceLock<&'static str>,
     polls: Mutex<usize>,
     polling: Condvar,
     poller: Once,
@@ -244,6 +245,7 @@ impl Gpu {
         let gpu = Arc::new(Self {
             shared,
             info,
+            tier: OnceLock::new(),
             polls: Mutex::new(0),
             polling: Condvar::new(),
             poller: Once::new(),
@@ -288,12 +290,21 @@ impl Gpu {
 
     #[cfg(target_os = "linux")]
     pub(crate) fn remember(&self, facts: crate::vello::Facts) {
+        _ = self.tier.set(facts.tier());
         _ = self.facts.set(facts);
     }
 
     #[cfg(target_os = "linux")]
     pub(crate) fn facts(&self) -> Option<&crate::vello::Facts> {
         self.facts.get()
+    }
+
+    pub fn tier(&self) -> Option<&'static str> {
+        self.tier.get().copied()
+    }
+
+    pub fn is_cpu(&self) -> bool {
+        self.info.device_type == wgpu::DeviceType::Cpu
     }
 
     pub fn set_compositor(&self, compositor: Arc<dyn Compositor>) -> bool {
@@ -318,11 +329,13 @@ impl Gpu {
         for Candidate { adapter, compliant, .. } in candidates {
             let info = adapter.get_info();
             match Self::open_adapter(label, &adapter, compliant, fits) {
-                Ok((device, queue, _)) => {
+                Ok((device, queue, tier)) => {
                     if !errors.is_empty() {
                         log::warn!("{label}: using {} after: {}", info.name, errors.join("; "));
                     }
-                    return Ok((instance, adapter, Self::new(device, queue, info)));
+                    let gpu = Self::new(device, queue, info);
+                    _ = gpu.tier.set(tier);
+                    return Ok((instance, adapter, gpu));
                 }
                 Err(e) => errors.push(format!("{}: {e}", info.name)),
             }
