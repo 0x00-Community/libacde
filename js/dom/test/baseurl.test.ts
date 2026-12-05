@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createWeb, page } from './harness.ts'
+import { callsOf, createWeb, page } from './harness.ts'
 
 test('base url: the renderer resolves against the document url, and follows pushState / replaceState / traversal', async () => {
   using web = await page('<!doctype html><html><body></body></html>', { url: 'http://acde.local/games/kart/index.html' })
@@ -162,4 +162,25 @@ test('base url: links, location, history, navigation.navigate, window.open and i
   })
   assert.deepEqual(left, ['http://acde.local/b/opened'])
   assert.deepEqual(JSON.parse(JSON.stringify(maps)), [[[['x', 'http://acde.local/b/x.js']], [['http://acde.local/b/s/', [['y', 'http://acde.local/b/y.js']]]]]])
+})
+
+test('base url: a <base> leaves through textContent and a Range too; a page whose <base> has no href pays nothing per mutation', async () => {
+  using web = await page(BASED('/one/'), { url: 'http://acde.local/a/b' })
+  assert.deepEqual(web.json(`(() => {
+    const out = [document.baseURI]
+    document.head.textContent = ''
+    out.push(document.baseURI)
+    document.head.innerHTML = '<base href="/two/">'
+    out.push(document.baseURI)
+    const range = document.createRange()
+    range.selectNodeContents(document.head)
+    range.deleteContents()
+    out.push(document.baseURI)
+    return out
+  })()`), ['http://acde.local/one/', 'http://acde.local/a/b', 'http://acde.local/two/', 'http://acde.local/a/b'])
+  assert.equal(web.dom.baseUrl, 'http://acde.local/a/b')
+
+  using plain = await page('<!doctype html><html><head><base target="_blank"></head><body></body></html>')
+  const calls = callsOf(plain, 'for (let i = 0; i < 20; i++) document.body.appendChild(document.createElement("div")); document.createElement("base").target = "x"')
+  assert.equal(calls.get('querySelector') ?? 0, 0)
 })

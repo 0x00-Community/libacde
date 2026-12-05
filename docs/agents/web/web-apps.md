@@ -89,8 +89,8 @@
   所以别的源的 `<base>` 不会把应用的文件和后端换成那个源的. `<base>.href` 读出时照规范按文档地址解析 (不按冻结的基地址).
   基地址一变 (含加载和 `env.url` 变) 就经 DomNative `setBaseUrl` 交给 render (blitz `set_base_url`, 它的 `doc.url` 就是解析子资源的基地址), 所以 JS 设的属性
   (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的 `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址).
-  页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 页面一旦出现过 `<base>` (源码里有, 或建过 `base` 元素), 每次树变动查一次
-  `base[href]` (`querySelector`).
+  页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 页面一旦出现过带 `href` 的 `<base>` (标记里有 `<base … href`, 或给 `<base>` 设过
+  `href`), 每次树变动查一次 `base[href]` (`querySelector`, 通常在 `<head>` 前几个节点就找到; 那个 `<base>` 被移走后要走完整棵树).
   还没有 (要改 Rust): ① 解析 HTML 时 blitz 每插入一个节点就解析它的 `<link href>` / `<img src>`, 这时 JS 还没机会看 `<base>`, 所以 HTML 里直接写的
   样式表和图片仍按文档地址取 (`<script src>` 由 JS 取, 已对); 要在 `src/render/parse.rs` 的 Sink 插入第一个 `<base href>` 时设 `doc.set_base_url`.
   ② libacde 的 `Dom::set_base_url` 还顺带 `document_at` (按它的源判断文档是不是在应用的源上), 把基地址当文档地址用; 所以别的源的 `<base>` 只在 JS

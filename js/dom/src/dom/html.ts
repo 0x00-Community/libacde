@@ -319,7 +319,9 @@ export class HTMLBaseElement extends HTMLElement {
   }
   override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
     super[ATTRIBUTE_CHANGED](name, value)
-    if (name === 'href') settleBase()
+    if (name !== 'href') return
+    flags.baseElements = true
+    settleBase()
   }
 }
 string(HTMLBaseElement.prototype, 'target')
@@ -788,7 +790,6 @@ classes.of = (type, ns, local) => {
 export const documentClass = { cls: null as unknown as new () => Node, html: null as unknown as new () => Node, xml: null as unknown as new () => Node }
 
 export function createHtml(local: string): HTMLElement {
-  if (local === 'base') flags.baseElements = true
   const id = dom.createElement(Ns.Html, local)
   pendingElement.local = local
   pendingElement.ns = Ns.Html

@@ -8,7 +8,7 @@ import { loadResource } from '../core/resources'
 import { NONE, NodeType, Ns } from '../native'
 import { animationsOf, documentTimeline, type Animation } from './animation'
 import { baseUrl } from './base'
-import { Attr, attrDocument, createAttr, Element, flags, HANDLER_TYPES, noteMarkup, setAttribute } from './element'
+import { Attr, attrDocument, createAttr, Element, HANDLER_TYPES, noteMarkup, setAttribute } from './element'
 import { env, resolveUrl } from './env'
 import { ClipboardEvent, CompositionEvent, DragEvent, FocusEvent, InputEvent, KeyboardEvent, MouseEvent, PointerEvent, UIEvent, WheelEvent } from './events'
 import * as editing from './editing'
@@ -38,7 +38,6 @@ function createElementNamed(namespace: string | null, prefix: string | null, loc
   const ns = namespace === null ? Ns.Other : (KNOWN[namespace] ?? Ns.Other)
   if (ns === Ns.Html && /[A-Z]/.test(local)) documents.mixedCase = true
   if (ns === Ns.Html && prefix === null) return createHtml(local)
-  if (ns === Ns.Html && local === 'base') flags.baseElements = true
   const id = guard(() => dom.createElementNS(namespace ?? '', prefix ?? '', local))
   return construct(classes.of(NodeType.Element, ns, local), id) as Element
 }
