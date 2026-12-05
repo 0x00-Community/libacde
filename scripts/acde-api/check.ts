@@ -91,6 +91,9 @@ function checkPackage(packed: Packed): void {
   assert.equal(inside['private'], undefined, 'the published manifest is not private')
   assert.equal(inside['type'], undefined, 'declarations are not ESM-only, so extensionless paths resolve under node16')
   assert.deepEqual(inside['acde'], levels())
+  const readme = Bun.spawnSync(['tar', '-xzOf', packed.file, 'package/README.md']).stdout.toString()
+  const major = String(inside['version']).split('.')[0]
+  assert.ok(readme.includes(`"@acde/api": "npm:${NAME}@^${major}"`), `README.md shows the alias with the range ^${major}`)
   for (const [index, file] of LEVEL_FILES.entries()) {
     const text = Bun.spawnSync(['tar', '-xzOf', packed.file, `package/${file}`]).stdout.toString().trim()
     assert.equal(Number(text), Object.values(levels())[index], `package/${file}`)

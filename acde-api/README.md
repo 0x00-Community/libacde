@@ -6,12 +6,13 @@ and the page objects and events.
 
 ## Install
 
-Projects keep the import name `@acde/api` through an npm alias:
+Projects keep the import name `@acde/api` through an npm alias. Minor versions only add to the declarations, so a caret
+range on the major version is safe:
 
 ```json
 {
   "devDependencies": {
-    "@acde/api": "npm:@dopame/acde-api@^1.2.0"
+    "@acde/api": "npm:@dopame/acde-api@^1"
   }
 }
 ```
@@ -50,8 +51,9 @@ Each version carries the runtime contract level it describes, in `package.json`:
 "acde": { "apiLevel": 1, "minApiLevel": 1 }
 ```
 
-The same numbers are in the files `api-level` and `min-api-level`. A runtime reports its own levels in its `--version`
-line; acde compares the two and says when a project's SDK is newer than the runtime it starts.
+The same numbers are in the files `api-level` and `min-api-level`. A runtime reports the levels it supports in its
+`--version` line (`contract level N, min level M`); a project whose SDK level is above the runtime's level uses
+declarations that runtime does not have.
 
 ## License
 
