@@ -29,9 +29,9 @@
   这时用 `MESA_D3D12_DEFAULT_ADAPTER_NAME` 指定别的卡.
   `open(Backend::Gles, …)` 开好设备后在当前线程上、在 Validation 和 Internal 错误作用域里、包着 `catch_unwind` 建一次 vello 的全部管线
   (`Vello::probe` 直接建全 GPU 的 renderer, vello 的 `num_init_threads = 1`: 错误作用域只管本线程, 多线程建管线时错误漏到未捕获的处理里会被 wgpu 当致命错误 panic),
-  结果在 `fits_vello()`; 为假时调用方不给它装 vello 合成器, 画布留在 CPU 上. Vulkan 设备 `fits_vello()` 恒为真. GLES 设备经 `gpu::egl` (下面「EGL 上的 dma-buf 与 sync_file」) 导入画布 dma-buf (按 ABGR8888, 用途同 Vulkan 的画布) 和收发 sync_file:
+  结果在 `fits_vello()`; 为假时调用方不给它装 vello 合成器, 画布留在 CPU 上. Vulkan 设备不建管线, `fits_vello()` 是开成的设备限额过不过 `Capacity::VELLO` (见下「`Gpu::open` 的设备档位与 vello 的下限」); Vulkan 的档位最后一档是 `vello's minimum limits` (`DeviceRequest::down_to(…, Vello::floor())`), GLES 的仍是 `downlevel limits` (GLES 设备画不了页面时还要给画布、WebGL、WebGPU). 以前 Vulkan 的 `fits_vello()` 恒为真, 落到 downlevel 档时页面整片白. GLES 设备经 `gpu::egl` (下面「EGL 上的 dma-buf 与 sync_file」) 导入画布 dma-buf (按 ABGR8888, 用途同 Vulkan 的画布) 和收发 sync_file:
   `import` 转 `Egl::import`, `wait_for` 转 `Egl::wait`, `arm` 在有 native fence 时只作标记 (`Fence::Gles`), `sync_file` 转 `Egl::signal`; 光栅 (`Raster`) 不分后端.
-  取不到 EGL 时 `import` 报错、`arm` 回 None. `draws_pages()` 说这个设备能不能画页面: Vulkan 恒为真 (vello 也能跑时), GLES 还要有 EGL 导入和
+  取不到 EGL 时 `import` 报错、`arm` 回 None. `draws_pages()` 说这个设备能不能画页面: Vulkan 看 `fits_vello()`, GLES 还要有 EGL 导入和
   `GL_EXT_EGL_image_storage` (画布要当存储纹理); 为假时调用方只把它给画布、WebGL、WebGPU. `describe()` 在 GLES 上多一项 `egl=`. `describe()`: 适配器、后端、驱动串、档位, 以及 vello 依赖的限额
   (每阶段存储缓冲数、计算工作组尺寸和调用数、工作组共享内存、存储缓冲大小) 和 downlevel 标志. `open_hardware()` (Vulkan, 不看节点) 留给还没改成按
   `ACDE_RENDER` 选设备的调用方. 一个进程只用一个设备: 光栅线程开好 `Device` 后用 `device.gpu()` 做出要登记的 `Gpu` (同一个 wgpu 设备和队列, 并把后端、档位、downlevel、vello 能不能跑这些探测结果记在 `Gpu` 里);

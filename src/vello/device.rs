@@ -83,7 +83,7 @@ impl Device {
     pub fn open(backend: Backend, node: &Path) -> Result<Self, String> {
         let (adapter, (device, queue, tier)) = Self::on_node(backend, node)?;
         let vello = match backend {
-            Backend::Vulkan => Ok(()),
+            Backend::Vulkan => Self::vello_fits(&device, &adapter),
             Backend::Gles => crate::vello::Vello::probe(&device, &queue, &adapter.get_downlevel_capabilities()),
         };
         Ok(Self::assemble(&adapter, (device, queue, tier), backend, vello))
@@ -113,7 +113,12 @@ impl Device {
             })
             .ok_or_else(|| if errors.is_empty() { "no GPU (Vulkan)".to_string() } else { errors.join("; ") })?;
         Self::note_cpu(&adapter);
-        Ok(Self::assemble(&adapter, opened, Backend::Vulkan, Ok(())))
+        let vello = Self::vello_fits(&opened.0, &adapter);
+        Ok(Self::assemble(&adapter, opened, Backend::Vulkan, vello))
+    }
+
+    fn vello_fits(device: &wgpu::Device, adapter: &wgpu::Adapter) -> Result<(), String> {
+        crate::vello::Capacity::of(&device.limits(), &adapter.get_downlevel_capabilities()).check()
     }
 
     pub fn gpu(&self) -> Arc<Gpu> {
@@ -265,7 +270,11 @@ impl Device {
                 return Err(format!("missing Vulkan extensions {}", missing.join(", ")));
             }
         }
-        let mut tiers = DeviceRequest::tiers(adapter.features() & wgpu::Features::all_webgpu_mask(), adapter.limits());
+        let features = adapter.features() & wgpu::Features::all_webgpu_mask();
+        let mut tiers = match backend {
+            Backend::Vulkan => DeviceRequest::down_to(features, adapter.limits(), crate::vello::Vello::FLOOR_TIER, crate::vello::Vello::floor()),
+            Backend::Gles => DeviceRequest::tiers(features, adapter.limits()),
+        };
         for tier in &mut tiers {
             tier.features |= adapter.features() & wgpu::Features::PIPELINE_CACHE;
         }
