@@ -72,25 +72,45 @@ fn a_device_at_vellos_floor_draws_a_page() {
     device_errors(&gpu, || {
         let mut vello = Vello::new(&gpu.device, &gpu.queue).expect("vello");
         assert!(vello.full_pipelines(Duration::from_secs(60)), "the full GPU pipelines build");
-        let mut overrides = Overrides::from(gpu.images.clone());
-        let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
-        let target = acde::gpu::texture(&gpu.device, (64, 64), usage, "floor test target");
-        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        let mut scene = Scene::new();
-        scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(200, 0, 0), None, &Rect::new(0.0, 0.0, 32.0, 64.0));
-        let white = Color::from_rgba8(255, 255, 255, 255);
-        vello.render([(scene, Affine::IDENTITY)], &mut overrides, &view, (64, 64), white, Some(gpu.shared.as_ref())).expect("render");
-        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-        assert_eq!(gpu.read(&target, [8, 32, 1, 1]).expect("read back"), [200, 0, 0, 255], "the fill");
-        assert_eq!(gpu.read(&target, [48, 32, 1, 1]).expect("read back"), [255, 255, 255, 255], "the base colour");
+        draws_a_page(&gpu, &mut vello);
     });
+}
+
+#[test]
+fn pipelines_that_do_not_validate_are_never_ready() {
+    let (_, candidates) = acde::gpu::adapters();
+    let Some(candidate) = candidates.into_iter().next() else { return };
+    let adapter = candidate.adapter;
+    let request =
+        DeviceRequest { tier: "downlevel limits", features: Features::empty(), limits: Limits::downlevel_defaults().using_resolution(adapter.limits()) };
+    let (device, queue) = pollster::block_on(adapter.request_device(&request.descriptor("below the floor test"))).expect("a downlevel device");
+    let gpu = Gpu::new(device, queue, adapter.get_info());
+    device_errors(&gpu, || {
+        let mut vello = Vello::new(&gpu.device, &gpu.queue).expect("the CPU stages fit a downlevel device");
+        assert!(!vello.full_pipelines(Duration::from_secs(60)), "pipelines that fail validation are reported as ready");
+        draws_a_page(&gpu, &mut vello);
+    });
+}
+
+fn draws_a_page(gpu: &Gpu, vello: &mut Vello) {
+    let mut overrides = Overrides::from(gpu.images.clone());
+    let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
+    let target = acde::gpu::texture(&gpu.device, (64, 64), usage, "page test target");
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut scene = Scene::new();
+    scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(200, 0, 0), None, &Rect::new(0.0, 0.0, 32.0, 64.0));
+    let white = Color::from_rgba8(255, 255, 255, 255);
+    vello.render([(scene, Affine::IDENTITY)], &mut overrides, &view, (64, 64), white, Some(gpu.shared.as_ref())).expect("render");
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    assert_eq!(gpu.read(&target, [8, 32, 1, 1]).expect("read back"), [200, 0, 0, 255], "the fill");
+    assert_eq!(gpu.read(&target, [48, 32, 1, 1]).expect("read back"), [255, 255, 255, 255], "the base colour");
 }
 
 fn device_errors(gpu: &Gpu, f: impl FnOnce()) {
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     f();
     if let Some(error) = pollster::block_on(scope.pop()) {
-        panic!("vello on a device at its floor: {error}");
+        panic!("vello on a small device: {error}");
     }
 }
 

@@ -97,19 +97,18 @@ impl Vello {
     pub fn probe(device: &wgpu::Device, _queue: &wgpu::Queue, downlevel: &wgpu::DownlevelCapabilities) -> Result<(), String> {
         Capacity::of(&device.limits(), downlevel).check()?;
         let started = Instant::now();
-        let single = NonZeroUsize::new(1);
-        Self::checked(device, || Self::renderer(device, false, single).map(drop)).map_err(|e| format!("vello's pipelines do not build: {e}"))?;
+        Self::renderer(device, false).map(drop).map_err(|e| format!("vello's pipelines do not build: {e}"))?;
         log::info!("acde: vello's pipelines built in {:.1}ms", started.elapsed().as_secs_f64() * 1000.0);
         Ok(())
     }
 
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self, String> {
-        let renderer = Self::renderer(device, true, None)?;
+        let renderer = Self::renderer(device, true)?;
         Ok(Self::with(device, queue, renderer, Self::build_full(device, None)))
     }
 
     pub fn warmed(device: &wgpu::Device, queue: &wgpu::Queue, lock: Option<Arc<Shared>>) -> Result<Self, String> {
-        let mut renderer = Self::renderer(device, true, None)?;
+        let mut renderer = Self::renderer(device, true)?;
         let warm = WarmUp { device: device.clone(), queue: queue.clone(), lock };
         if let Err(e) = warm.run(&mut renderer) {
             log::warn!("vello warm-up on the CPU stages: {e}");
@@ -131,14 +130,14 @@ impl Vello {
         }
     }
 
-    fn renderer(device: &wgpu::Device, use_cpu: bool, threads: Option<NonZeroUsize>) -> Result<vello::Renderer, String> {
+    fn renderer(device: &wgpu::Device, use_cpu: bool) -> Result<vello::Renderer, String> {
         let options = vello::RendererOptions {
             use_cpu,
             antialiasing_support: vello::AaSupport::area_only(),
-            num_init_threads: threads,
+            num_init_threads: NonZeroUsize::new(1),
             pipeline_cache: super::pipelines::of(device),
         };
-        vello::Renderer::new(device, options).map_err(|e| format!("vello: {e}"))
+        Self::checked(device, || vello::Renderer::new(device, options).map_err(|e| format!("vello: {e}")))
     }
 
     fn checked<T>(device: &wgpu::Device, build: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
@@ -162,7 +161,7 @@ impl Vello {
             Self::lower_priority();
             let started = Instant::now();
             let full = Self::checked(&device, || {
-                let mut renderer = Self::renderer(&device, false, None)?;
+                let mut renderer = Self::renderer(&device, false)?;
                 warm.as_ref().map_or(Ok(()), |warm| warm.run(&mut renderer))?;
                 Ok(renderer)
             });
@@ -214,7 +213,7 @@ impl Vello {
         }
         let started = Instant::now();
         self.take_full(Duration::ZERO);
-        let renderer = Self::renderer(&self.device, !matches!(self.pipelines, Pipelines::Full), None)?;
+        let renderer = Self::renderer(&self.device, !matches!(self.pipelines, Pipelines::Full))?;
         let pipelines = std::mem::replace(&mut self.pipelines, Pipelines::Failed);
         *self = Self::with(&self.device, &self.queue, renderer, pipelines);
         let _ = self.device.poll(wgpu::PollType::Poll);

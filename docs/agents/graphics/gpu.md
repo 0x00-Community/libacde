@@ -28,7 +28,7 @@
   的管线), 不过也换下一个, 软件适配器始终是最后的退路, 换过时记一行 warn. 驱动在开设备时直接段错误 (有人报过 NVIDIA 上的 Dozen) 接不住,
   这时用 `MESA_D3D12_DEFAULT_ADAPTER_NAME` 指定别的卡.
   `open(Backend::Gles, …)` 开好设备后在当前线程上、在 Validation 和 Internal 错误作用域里、包着 `catch_unwind` 建一次 vello 的全部管线
-  (`Vello::probe` 直接建全 GPU 的 renderer, vello 的 `num_init_threads = 1`: 错误作用域只管本线程, 多线程建管线时错误漏到未捕获的处理里会被 wgpu 当致命错误 panic),
+  (`Vello::probe` 直接建全 GPU 的 renderer, 和别处一样经 `Vello::renderer` 单线程建, 见下「新 renderer 先走 CPU 阶段」),
   结果在 `fits_vello()`; 为假时调用方不给它装 vello 合成器, 画布留在 CPU 上. Vulkan 设备不建管线, `fits_vello()` 是开成的设备限额过不过 `Capacity::VELLO` (见下「`Gpu::open` 的设备档位与 vello 的下限」); Vulkan 的档位最后一档是 `vello's minimum limits` (`DeviceRequest::down_to(…, Vello::floor())`), GLES 的仍是 `downlevel limits` (GLES 设备画不了页面时还要给画布、WebGL、WebGPU). 以前 Vulkan 的 `fits_vello()` 恒为真, 落到 downlevel 档时页面整片白. GLES 设备经 `gpu::egl` (下面「EGL 上的 dma-buf 与 sync_file」) 导入画布 dma-buf (按 ABGR8888, 用途同 Vulkan 的画布) 和收发 sync_file:
   `import` 转 `Egl::import`, `wait_for` 转 `Egl::wait`, `arm` 在有 native fence 时只作标记 (`Fence::Gles`), `sync_file` 转 `Egl::signal`; 光栅 (`Raster`) 不分后端.
   取不到 EGL 时 `import` 报错、`arm` 回 None. `draws_pages()` 说这个设备能不能画页面: Vulkan 看 `fits_vello()`, GLES 还要有 EGL 导入和
@@ -90,7 +90,16 @@
   只编 `fine_area` 一个着色器), 马上能画, 输出照旧写进同一张 wgpu 纹理; 同时起 `acde-vello-full` 线程在同一设备上建全 GPU 的 renderer, 建完 `pipelines::save`.
   来由: virgl 的驱动到第一次派发才编着色器, 原先 `Raster::new` 建管线 (约 176 ms) 加预热要等约 0.9 s, 新窗口这么久才出第一帧 (vello issue #485).
   - 换上: 每帧开头 (`render_clipped`) 看后台好了没有, 好了就换上并换编号 (GPU 图片照下面的 `follow` 重登), 记一行 `vello: full GPU pipelines ready after …ms`;
-    建不出来 (错误作用域里有错或 panic) 记 warn, 一直用 CPU 阶段. 后台线程在 Linux 上 nice 10, vello 建管线的线程随它.
+    建不出来 (错误作用域里有错或 panic) 记 warn, 一直用 CPU 阶段. 后台线程在 Linux 上 nice 10.
+  - 每个 renderer (CPU 阶段的、后台全 GPU 的、`probe` 的、`trim` 重建的) 都经 `Vello::renderer` 建: vello 的 `num_init_threads = 1`, 全部管线在调用线程上建,
+    包在 `checked` 里 (Validation 和 Internal 错误作用域加 `catch_unwind`), 有错就回错误, 管线无效的 renderer 不会被当成建好.
+  - 为什么单线程: wgpu 的错误作用域只管压它的那个线程. vello 默认 (`None`) 起 `Vello shader initialisation worker thread` 并行建管线, 那些线程上的
+    校验错误进不了作用域, 只到设备的未捕获处理 (`gpu.rs` 记 `wgpu error on thread … with no page to report it to`). vello 的 `reload_shaders` 也为此单线程建.
+  - 建不出来: CPU 阶段的让 `Vello::new` / `Vello::warmed` 回错误, 和设备画不了一样 (`Raster::new` 失败, `Shared::vello` 回错误); 全 GPU 的照上面留在 CPU 阶段.
+  - 代价 (单线程对并行, 空闲机器): 后台全 GPU 那次 M4 Metal 约 120 ms 对 66 ms, 容器里的 lavapipe 约 270–320 ms 对 195 ms, CPU 阶段先画, 不挡第一帧;
+    `trim` 在调用线程上重建 (拿着 `Vello` 锁), M4 Metal release 约 14–17 ms 对 5 ms (着色器已在驱动缓存里, 全 GPU 管线).
+  - 回归测试 `tests/gpu_request.rs` `pipelines_that_do_not_validate_are_never_ready`: 照 downlevel 限额直接开设备 (每阶段 4 个存储缓冲, vello 要 8; `Gpu::open`
+    不会开出这样的设备), CPU 阶段能建能画, `full_pipelines` 为假, 主线程的作用域里没有错.
   - `Vello::full_pipelines(等多久)` 最多等这么久, 后台建好就换上, 回答现在是否在用全 GPU 管线; `tests/vello_trim.rs` 先用它等到全 GPU, 免得前后两次画跨了两种 renderer.
   - `Vello::warmed` (会话的 `Raster::new`) 在两个 renderer 上各画一次 64×64 预热: CPU 阶段的在调用线程上, 全 GPU 的在后台线程里. `Vello::new`
     (`Offscreen`、宿主窗口) 不预热: 预热会让 renderer 提前占上下面那 165 MiB 中间缓冲.
@@ -109,7 +118,7 @@
   各自留自己的 `Overrides` (下面的编号让它们在重建后各自重登 GPU 图片; `forget` 只撤掉已经没了的图片, 不碰别人登记的). 以前出帧和离屏各有一个
   renderer: DOM 每帧在变、页面同时画 2D canvas 时 (比如来回切换文档标签的界面) 两套 165 MiB 缓冲和两张图集同时留着, 进程 GPU 多出约 200 MiB.
   锁按 `Vello` → 提交锁的顺序拿, 拿着 `Vello` 时不去拿 `Offscreen` 锁. 会话每个 web 进程的 `Raster` (`Raster::new` 预热时就画一次) 用自己的设备, 仍是自己的 renderer. `Vello::trim` 重建 renderer (同一设备; 后台还没建好全 GPU 管线时重建的仍是 CPU 阶段的; 着色器走驱动缓存; 会话的 Vulkan 设备有 `PIPELINE_CACHE` 时管线还走 `vello::pipelines` 的 wgpu 管线缓存, 存在 `<缓存目录>/wgpu/<libacde 版本>/<适配器与驱动的键>` 下 (`gpu::cache`), 每个 `Vello` 的后台线程建完 (要预热的预热完) 后大小变了才写回, 写回后删掉别的版本留下的; 缓存目录按用户共享: 启动方给 `ACDE_GPU_CACHE_DIR` (绝对路径), 没给时是 `$XDG_CACHE_HOME/acde/gpu` (只放 GPU 缓存: 启动方把它整个可读写地挂进每个应用的沙箱, 所以不能是 `$XDG_CACHE_HOME/acde`, 那下面还有管家给各应用分的私有缓存 `apps/<应用>`); 启动方用 `gpu::cache::environment(目录)` 一次拿到要设的两个变量, 另一个是 `MESA_SHADER_CACHE_DIR=<目录>/mesa`, 让 Mesa 的驱动 (GL 路径和 Vulkan 驱动自己的着色器) 也把磁盘缓存放进同一个目录, Mesa 按驱动版本自己作废; 这个设备的队列在有 `VK_KHR/EXT_global_priority` 时要低优先级, 好让合成器先走,
-  M4 上 5–16 ms) 再 `poll` 一次, 旧的缓冲池和图集随旧 renderer 放掉; 上次建好以来没画过就不重建 (回 `false`), 建不出来时留着旧的 (回错误).
+  M4 Metal 约 15 ms, 单线程建, 见上「新 renderer 先走 CPU 阶段」) 再 `poll` 一次, 旧的缓冲池和图集随旧 renderer 放掉; 上次建好以来没画过就不重建 (回 `false`), 建不出来时留着旧的 (回错误).
   每个 `Vello` 建出来有个进程内唯一的编号, `Overrides` 记着给哪个编号登记过 GPU 图片 (`follow`), 换了就清掉重登 (不然新 renderer 把 GPU 图片当成
   没有字节的普通图片). 闲时调它的: 宿主窗口的出帧线程, 最后一次画出新内容 2 秒后 (acdev-next `docs/agents/hostwin.md`); 会话的 `Raster::idle` (acdes 光栅化线程
   闲 2 秒时调); 进程级 `Offscreen` 由 `acde-offscreen-trim` 线程在最后一次离屏绘制 2 秒后做 (`gpu::Offscreen::trim`, 拿着 `Offscreen` 锁, 这十几毫秒里
