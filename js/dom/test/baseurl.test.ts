@@ -51,7 +51,7 @@ test('base url: fetch, XHR and import maps resolve against <base href>; the page
   Object.assign(web.host, { addImportMap: (imports: [string, string][]) => void maps.push(imports) })
   const map = '<script type="importmap">{"imports":{"lib":"vendor/lib.js"}}</script>'
   await web.internals.loadPage(`<!doctype html><html><head><base href="/">${map}</head><body></body></html>`)
-  assert.deepEqual(maps, [[['lib', 'http://acde.local/vendor/lib.js']]])
+  assert.deepEqual(JSON.parse(JSON.stringify(maps)), [[['lib', 'http://acde.local/vendor/lib.js']]])
   const loaded = await web.run<Promise<string[]>>(`(async () => {
     const fetched = await (await fetch('x')).text()
     const xhr = new XMLHttpRequest()
@@ -59,7 +59,7 @@ test('base url: fetch, XHR and import maps resolve against <base href>; the page
     const sent = await new Promise((resolve) => { xhr.onload = () => resolve(xhr.responseText); xhr.send() })
     return [fetched, sent]
   })()`)
-  assert.deepEqual(loaded, ['root', 'root'])
+  assert.deepEqual(JSON.parse(JSON.stringify(loaded)), ['root', 'root'])
   web.run('document.querySelector("base").href = "http://cdn.example/"')
   assert.equal(web.dom.baseUrl, 'http://cdn.example/')
   assert.equal(await web.run<Promise<string>>('fetch("http://acde.local/x").then((r) => r.text())'), 'root')
