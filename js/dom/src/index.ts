@@ -233,7 +233,8 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   env.scripting = options.scripting ?? true
   env.opaqueOrigin = options.opaqueOrigin ?? false
   objectUrlOrigin.value = new URL(env.url).origin
-  net.base = () => env.url
+  net.base = () => documentBase.url()
+  net.origin = () => new URL(env.url).origin
   net.log = options.logNetwork ?? true
   readViewport()
   if (options.screen) Object.assign(screenSize, options.screen)

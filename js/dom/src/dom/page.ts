@@ -49,7 +49,7 @@ function specifierMap(value: unknown, base: string): [string, string][] {
 function runImportMap(script: Script): void {
   try {
     const map = JSON.parse(dom.textContent(script[ID])) as { imports?: unknown; scopes?: Record<string, unknown> }
-    const base = env.url
+    const base = documentBase.url()
     const scopes = Object.entries(map.scopes ?? {}).map(([prefix, value]) => [new URL(prefix, base).href, specifierMap(value, base)] as [string, [string, string][]])
     host.addImportMap?.(specifierMap(map.imports, base), scopes)
   } catch (error) {
@@ -67,7 +67,7 @@ async function classicSource(url: string): Promise<string> {
 let inlineCount = 0
 
 function inlineUrl(): string {
-  const url = new URL(env.url)
+  const url = new URL(documentBase.url())
   url.hash = `inline-${inlineCount++}`
   return url.href
 }
@@ -153,6 +153,7 @@ function parsePage(source: string, contentType: string): Script[] {
     noteMarkup(source)
     const type = documentType(contentType)
     pageLines = type === 'text/html' ? source.split(/\r\n?|\n/) : []
+    documentBase.reset()
     if (type === 'text/html') dom.parseDocument(source)
     else {
       documents.xml = true

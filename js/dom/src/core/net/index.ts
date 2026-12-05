@@ -65,7 +65,7 @@ function warnOnce(method: string, url: string, what: string): void {
 export function backendFailed(method: string, url: string, message: string): void {
   let target: Target | null = null
   try {
-    target = backendTarget(new URL(url), new URL(net.base()))
+    target = backendTarget(new URL(url), ownPlace())
   } catch {
   }
   warnOnce(method, url, target && !isRemote(target) ? `the app's backend: ${message}` : message)

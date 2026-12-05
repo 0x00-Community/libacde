@@ -43,3 +43,25 @@ test('base url: changing, removing and adding <base> moves the base; its own hre
   assert.equal(web.dom.baseUrl, 'http://acde.local/c/')
   assert.equal(web.run('document.baseURI'), 'http://acde.local/c/')
 })
+
+test('base url: fetch, XHR and import maps resolve against <base href>; the page keeps its own origin', async () => {
+  using web = createWeb({ url: 'http://acde.local/a/b' })
+  web.host.assets.set('/x', 'root').set('/a/x', 'nested')
+  const maps: [string, string][][] = []
+  Object.assign(web.host, { addImportMap: (imports: [string, string][]) => void maps.push(imports) })
+  const map = '<script type="importmap">{"imports":{"lib":"vendor/lib.js"}}</script>'
+  await web.internals.loadPage(`<!doctype html><html><head><base href="/">${map}</head><body></body></html>`)
+  assert.deepEqual(maps, [[['lib', 'http://acde.local/vendor/lib.js']]])
+  const loaded = await web.run<Promise<string[]>>(`(async () => {
+    const fetched = await (await fetch('x')).text()
+    const xhr = new XMLHttpRequest()
+    xhr.open('GET', 'x')
+    const sent = await new Promise((resolve) => { xhr.onload = () => resolve(xhr.responseText); xhr.send() })
+    return [fetched, sent]
+  })()`)
+  assert.deepEqual(loaded, ['root', 'root'])
+  web.run('document.querySelector("base").href = "http://cdn.example/"')
+  assert.equal(web.dom.baseUrl, 'http://cdn.example/')
+  assert.equal(await web.run<Promise<string>>('fetch("http://acde.local/x").then((r) => r.text())'), 'root')
+  assert.equal(web.run('location.origin'), 'http://acde.local')
+})

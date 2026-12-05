@@ -119,6 +119,10 @@ export const documentBase = {
     pushedBase = base
     dom.setBaseUrl(base)
   },
+  reset(): void {
+    pushedBase = documentUrl
+    dom.setBaseUrl(documentUrl)
+  },
 }
 
 export function holdsBase(id: number): boolean {
