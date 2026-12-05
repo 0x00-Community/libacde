@@ -160,9 +160,9 @@ function workerScope(load: [number, string, string, boolean, string], assets: Re
   return { asked, errors, json: <T>(code: string) => JSON.parse(vm.runInContext(`JSON.stringify(${code})`, context) as string) as T, close: () => host.dispose() }
 }
 
-async function spawned(page: string, script: string): Promise<[number, string, string, boolean, string]> {
+async function spawned(page: string, script: string, schemes: [string, boolean][] = []): Promise<[number, string, string, boolean, string]> {
   const workers = fakeWorkers()
-  const w = createWeb({ workers: workers.native as never, url: page })
+  const w = createWeb({ workers: workers.native as never, url: page, schemes })
   try {
     w.run(PAGE_BACKEND)
     w.run(`globalThis.worker = new Worker(${script})`)
@@ -199,6 +199,21 @@ test('Worker: a data: worker has an opaque origin and does not reach the app\'s 
   try {
     assert.deepEqual(scope.json('served'), ['NetworkError'])
     assert.ok(scope.asked.every(([to]) => to !== 3000), 'not sent to the app\'s backend')
+  } finally {
+    scope.close()
+  }
+})
+
+test('Worker: a blob: worker an app scheme\'s document made has that origin and imports the app\'s scheme URLs from its backend', async () => {
+  const blob = `URL.createObjectURL(new Blob(['importScripts("app://obsidian.md/monaco/ts.worker.js")'], { type: 'application/javascript' }))`
+  const load = await spawned('app://obsidian.md/index.html', blob, [['app', true]])
+  assert.match(load[1], /^blob:app:\/\/obsidian\.md\//)
+  assert.equal(JSON.parse(load[4]).origin, 'app://obsidian.md')
+  const scope = workerScope(load)
+  try {
+    assert.deepEqual(scope.errors, [])
+    assert.deepEqual(scope.json('served'), ['app://obsidian.md/monaco/ts.worker.js'])
+    assert.deepEqual(scope.asked, [[3000, 'GET', 'app://obsidian.md/monaco/ts.worker.js']])
   } finally {
     scope.close()
   }
