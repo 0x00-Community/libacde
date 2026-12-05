@@ -95,3 +95,14 @@ test('input buttons activate with Enter on keypress and Space on keyup; Space to
   assert.deepEqual(press(web, 'c', ' ', 'Space'), ['keydown c   32', 'keyup c   32'])
   assert.equal(web.run(`document.getElementById('c').checked`), true)
 })
+
+test('Enter in a textarea and in contenteditable fires keypress before the line break; a cancelled keypress inserts nothing', async () => {
+  using web = await form('<textarea id="t"></textarea><div id="c" contenteditable tabindex="0"></div>')
+  const typed = press(web, 't', 'Enter').filter((e) => !e.startsWith('keyup'))
+  assert.deepEqual(typed.slice(0, 3), ['keydown t Enter 13', 'keypress t Enter 13', 'beforeinput t insertLineBreak null true'])
+  assert.equal(web.run(`document.getElementById('t').value`), '\n')
+  web.run(`document.addEventListener('keypress', (e) => e.preventDefault(), { once: true })`)
+  assert.deepEqual(press(web, 't', 'Enter'), ['keydown t Enter 13', 'keypress t Enter 13', 'keyup t Enter 13'])
+  assert.equal(web.run(`document.getElementById('t').value`), '\n')
+  assert.deepEqual(press(web, 'c', 'Enter').filter((e) => e.startsWith('key')), ['keydown c Enter 13', 'keypress c Enter 13', 'keyup c Enter 13'])
+})
