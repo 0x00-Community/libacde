@@ -11,12 +11,15 @@
 
 - 仓内: `js/tsconfig.json` 的 paths 把 `@acde/api` 指到 `acde-api/src/index.d.ts`; `manifest/` 用相对路径 `import type`.
 - acdev-next 的命令行 (子模块): `"@acde/api": "file:../vendor/libacde-next/acde-api"` (acdev-next 的 `npm/package.json`), 用 `import type { … } from '@acde/api'`.
+- 工程从 npm 取: `"@acde/api": "npm:@dopame/acde-api@^<版本>"` (npm 别名, 导入名仍是 `@acde/api`); 怎么打包、发布见下「发版」.
 - 别的仓库或工程在本机: `"@acde/api": "file:<libacde 检出>/acde-api"`.
 - 入口 (`package.json` 的 `exports`, 只有 `types` 条件, 没有 `default`): `.` (全部类型和全部 `acde:*` 模块)、`./app` (应用能导入的模块)、
   `./shell` (桌面和它自己的应用另外能导入的外壳模块). 页面里用 `/// <reference types="@acde/api/app" />` 拿到 `acde:*` 模块的类型.
   只能 `import type`: 包里没有 JS, 运行时 `import '@acde/api'` 找不到入口.
-- 一个工程只用一个入口: 应用的类型从 `./app` 取, 桌面从 `./shell` 取; 和 `.` 混用时 `acde:*` 模块的声明重复, 类型检查报冲突 (原包就是这样).
-- 还没发到 npm (发版要用户同意); 包现在 `"private": true`.
+- 一个工程只用一个入口: 应用的类型从 `./app` 取, 桌面从 `./shell` 取; 和 `.` 混用时 `acde:*` 模块的声明重复, 类型检查报冲突 (TS6200, 原包就是这样;
+  `skipLibCheck` 开着时不报).
+- `acde-api/package.json` 是仓内的 `@acde/api`, 一直 `"private": true`: acdev 的 `file:` 依赖、拷贝和 `dist.ts` 认这个名字. npm 上的 `@dopame/acde-api`
+  的清单由打包脚本从它生成 (见下「发版」).
 
 ## plugin-api 副本 (`acde-api/vendor/plugin-api`)
 
@@ -24,8 +27,9 @@
   plugin-api (Dopame 与 form 共用的插件接口) 里定义一次, `acde-api/src/types/actions` 从副本 re-export; 清单规则 `manifest/actions.ts` 的
   名字规则 `TOOL_NAME` 和档位 `TOOL_RISKS` 也从副本取, `manifest/index.ts` 原样导出. 页面一侧专用的 `ActionCall`、`ActionResult`、`ActionError`、
   `ActionHandler`、`AcdeActions`、`ActionTarget` 仍在本仓库.
-- 副本只读, 放在 `acde-api/` 里 (`package.json` 的 `files` 含 `vendor`), acdev 拷 acde-api 时一并带走. 只放类型和校验用得到的源码: 从 `src/tools.ts`
-  出发顺着相对 import 取到的文件 (现在 4 个), 不带测试、例子和一致性用例. 这几个是 `.ts` 源码, 本包因此不再是纯 `.d.ts`, 但仍只供 `import type` 和清单规则用.
+- 副本只读, 放在 `acde-api/` 里 (`package.json` 的 `files` 含 `vendor`), acdev 拷 acde-api 时一并带走; 发到 npm 的包里是由它生成的 `.d.ts` (见下「发版」).
+  只放类型和校验用得到的源码: 从 `src/tools.ts` 出发顺着相对 import 取到的文件 (现在 4 个), 不带测试、例子和一致性用例. 这几个是 `.ts` 源码,
+  仓内的包因此不再是纯 `.d.ts`, 但仍只供 `import type` 和清单规则用.
 - `acde-api/vendor/plugin-api/SYNCED.json` 记源提交. 更新: 在 plugin-api 检出里提交好 (没有未提交改动), 然后 `bun scripts/plugin-api.ts sync`
   (源目录取 `PLUGIN_API_DIR`, 默认仓库旁边的 `../plugin-api`), 跑类型检查和 page、launcher 的单测后连同 `SYNCED.json` 一起提交.
   `bun scripts/plugin-api.ts check` 核对副本和记下的提交一致 (源目录不在就跳过); 不一致说明有人直接改了副本: 改 plugin-api, 再 sync. 只复制 git 跟踪的文件,
@@ -84,7 +88,48 @@
 
 ## 发版
 
-- 这个包不单独发 npm: 工程按路径引用它, acdev-next 的 `npm/scripts/dist.ts` (`--api`) 把它的声明打进命令行的发布包.
+SDK 在 npm 上是 `@dopame/acde-api` (acdev#17「SDK published on npm」). acdev 现在的 `npm/scripts/dist.ts` (`--api`) 仍把 `acde-api/` 拷进命令行的发布包,
+工程里是 `.acde-sdk/` 副本; 改用 npm 包是 acdev 一侧的事.
+
+### 版本
+
+- npm 版本 = `acde-api/package.json` 的 `version` = 根 `Cargo.toml` 的 `[workspace.package] version`; 两处不一样时打包脚本拒绝 (发版同时改两处, 见
+  `docs/agents/dev/release.md`). 小版本只增不删 (上面「版本与兼容」), 工程写 `^<版本>`.
+- 每个版本带契约级别: 发布的 `package.json` 有 `"acde": {"apiLevel": N, "minApiLevel": M}`, 取自 `api-level` / `min-api-level` (两个文件也在包里).
+  acde 拿它和二进制 `--version` 行里的级别比 (acdev#17「Checking that a binary is usable」), `npm view @dopame/acde-api acde` 不下载就能查.
+- npm 上的版本删不掉、不能重发 (只能 `npm deprecate`); 发之前先查 `npm view @dopame/acde-api versions`.
+
+### 打包
+
+`bun scripts/acde-api/pack.ts <目录>` 写出 `<目录>/dopame-acde-api-<版本>.tgz`, 打印 integrity 和文件表. 在临时目录里摆好再 `bun pm pack`
+(时间和顺序固定, 同一份源码两次打包字节相同). 和 `acde-api/` 的区别:
+
+- 名字 `@dopame/acde-api`, 没有 `private`, `publishConfig.access` 是 `public`; `description`、`license`、`repository`、`types`、`exports` 照抄.
+- 没有 `"type": "module"`: 包里没有 JS, 声明按 CommonJS 格式解析, 不带扩展名的相对路径在 `node16` / `nodenext` 下也找得到.
+- `typesVersions` 照 `exports` 写一份, `moduleResolution: node10` 的工程也能用 `@acde/api/app`、`@acde/api/shell`.
+- plugin-api 副本发成 `.d.ts` (用 `js/` 的 TypeScript 生成), 不发 `.ts`: 工程的编译选项会检查 `node_modules` 里的 `.ts`.
+- 只带 `src/` 的声明 (都得是 `.d.ts`, 否则拒绝)、`api-level`、`min-api-level`、`README.md` (给 npm 用户看的) 和根目录的 `LICENSE`;
+  不带 `legacy-icons.json`、`SYNCED.json`. 文件取 git 跟踪的, 内容是工作区的: 发版在干净的检出上打.
+
+### 检查
+
+`bash scripts/acde-api/check.sh` (先在 `js/` 跑过 `bun install`; 产物在 `logs/acde-api.*`):
+
+- 打包两次, 字节相同; 文件表、发布的清单、契约级别和上面一致.
+- 在本机起一个只认这个 tarball 的 registry, 在临时工程里装 (各用自己的 bun 缓存): 照工程的写法经别名
+  `"@acde/api": "npm:@dopame/acde-api@^<版本>"` 装 (ESM 和 CommonJS 两种工程), 再以 `@dopame/acde-api` 本名装一次.
+- `scripts/acde-api/sample/` 的 `app`、`shell`、`everything` (`.` 入口)、`direct` (本名的 `.` 入口) 在 `skipLibCheck` 关着时, 于 `bundler`、
+  `nodenext`、`node10` 下都没有错误; `misuse` 必须正好报 TS2614 (应用导入外壳模块)、TS2322、TS2554, 包解析不了时这一项不会过.
+
+### 发布
+
+- 谁发: npm 上 `@dopame/acde-api` 的 owner (`npm owner ls @dopame/acde-api` 查), 要登录过 npm (`npm whoami`). 不在任何 CI 里, 手工发;
+  以后并进 libacde 还是 acdev 的发版流程, spec 未定.
+- 步骤 (在要发的提交的干净检出上):
+  1. `bash scripts/acde-api/check.sh`, 要全过;
+  2. `bun publish logs/acde-api.<…>/pack-1/dopame-acde-api-<版本>.tgz` (npm 用户: `npm publish <同一个文件>`); 要两步验证时加 `--otp <码>`.
+     预发布版本 (`1.3.0-rc.1` 这种) 加 `--tag next`, 否则 `latest` 会指到它.
+- 发完 `npm view @dopame/acde-api@<版本> acde version` 核对; 旧的 0.0.x (旧 acdert 的 SDK) 留着, 要提示时 `npm deprecate`.
 
 ## 成员说明 (原声明里的注释)
 

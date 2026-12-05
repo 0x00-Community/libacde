@@ -3,6 +3,11 @@
 前端用 path 依赖链运行时库: acdes 把本仓库检出在旁边 (`../libacde-next`), acdev-next 以子模块 `vendor/libacde-next` 钉完整提交号.
 版本号写在仓库根 `Cargo.toml` 的 `[workspace.package] version` 和 `acde-api/package.json`, 发版时由前端的发版流程一起改.
 
+## npm
+
+SDK 发在 npm 上, 叫 `@dopame/acde-api`, 版本同上 (两处不一致时打包脚本拒绝). 打包 (`scripts/acde-api/pack.ts`)、检查 (`scripts/acde-api/check.sh`)、
+谁发和发布命令见 `docs/agents/acde-api.md`「发版」.
+
 ## crates.io
 
 libacde 和编进它的几个 crate 也发在 crates.io. 仓库里的 crate 仍是 `publish = false`, 依赖仍是 git / path: `scripts/crates.py`

@@ -11,7 +11,7 @@
 | 改窗口表、窗口模式与状态、焦点 / 模态 / grab、全局快捷键, 或窗口协议的去向 (会话里归 acdes 的 acompositor) | [agents/runtime/window-model.md](agents/runtime/window-model.md) |
 | 改包清单的 `acde` 字段、桌面服务、契约级别 `apiLevel`、选哪个桌面、交出会话或登录页 | [agents/runtime/packages.md](agents/runtime/packages.md) |
 | 写一个桌面或换桌面: 桌面包声明什么、能用哪些 `acde:` 模块、窗口 / 虚拟桌面 / 面板 / 窗框 / 快捷键 / 锁屏页 / 拖放 / 截图 / 服务的规则 | [agents/runtime/desktop.md](agents/runtime/desktop.md) |
-| 改 SDK `@acde/api` (`acde-api/`, 只有类型声明) 或清单规则 (`manifest/`), 或在别的工程里引用它们 | [agents/acde-api.md](agents/acde-api.md) |
+| 改 SDK `@acde/api` (`acde-api/`, 只有类型声明) 或清单规则 (`manifest/`), 在别的工程里引用它们, 或把 SDK 打包、发到 npm (`@dopame/acde-api`) | [agents/acde-api.md](agents/acde-api.md) |
 | 改 web 的出帧、窗框、钉住的面板、`acde:` 模块的注入 (层级、能力、批准)、沙箱或 web 的生命周期 | [agents/runtime/webs.md](agents/runtime/webs.md) |
 | 改页面线程上每个文档一份的状态 (`realm_local!`)、realm 的进出与关闭, 或同源 iframe 的同线程文档 | [agents/runtime/realms.md](agents/runtime/realms.md) |
 | 写或迁一个原生模块 (`acde:` 模块、DOM、宿主接口) 的绑定, 或改 V8 的适配层 | [agents/runtime/engine/interface.md](agents/runtime/engine/interface.md) |
