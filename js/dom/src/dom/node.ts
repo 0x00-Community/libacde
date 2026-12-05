@@ -4,7 +4,7 @@ import { constants, getters, tag } from '../core/host'
 import { NONE, NodeType, Ns } from '../native'
 import { legacy, type LegacyShape } from './legacy'
 import { characterDataObservers, childListObservers, observing, recordCharacterData, recordChildList, type Observers } from './mutation'
-import { adopt, changed, connect, CONNECTED, constructing, disconnect, documentId, dom, emptiedInto, fragmentHolds, fragmentSpans, GROUP, type Group, HOLDER, SLOT, ID, joined, nodeConstructing, rehome, separated, treeChanged, treeVersion, version, wrap, type Wrapper, inner } from './realm'
+import { adopt, connect, CONNECTED, constructing, disconnect, documentId, dom, emptiedInto, fragmentHolds, fragmentSpans, GROUP, type Group, HOLDER, SLOT, ID, joined, mutated, nodeConstructing, rehome, separated, treeChanged, treeVersion, version, wrap, type Wrapper, inner } from './realm'
 import type { Document } from './document'
 import type { Element } from './element'
 import { documents, locateNamespace, lookupPrefixOf, namespaceOf, nullable } from './namespaces'
@@ -369,7 +369,7 @@ export function replaceData(node: CharacterData, offset: number, count: number, 
   const next = old.slice(0, offset) + data + old.slice(end)
   const interest = observing() ? characterDataObservers(id) : null
   dom.setData(id, next)
-  changed()
+  mutated()
   if (rangeHooks.active()) rangeHooks.replaced(id, offset, end - offset, data.length)
   if (interest) recordCharacterData(node, interest, old)
 }

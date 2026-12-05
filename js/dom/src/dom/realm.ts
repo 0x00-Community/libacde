@@ -231,11 +231,16 @@ export function rehome(ids: Uint32Array): void {
 
 export let version = 0
 export let treeVersion = 0
+export let mutationVersion = 0
 export function changed(): void {
   version++
 }
-export function treeChanged(): void {
+export function mutated(): void {
   version++
+  mutationVersion++
+}
+export function treeChanged(): void {
+  mutated()
   treeVersion++
 }
 

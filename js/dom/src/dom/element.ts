@@ -7,7 +7,7 @@ import { DOMRect, rectList, type DOMRectList } from './geometry'
 import { computedStyleOf, metricGetters, metricsOf, rectOf } from './layout'
 import { attributeObservers, observing, recordAttribute } from './mutation'
 import { ChildNodeMixin, insert, KIND, mixin, Node, nodeKind, ParentNodeMixin, remove, replaceAll, Text, type DocumentFragment } from './node'
-import { bodyId, changed, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved, wrap, inner } from './realm'
+import { bodyId, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved, mutated, wrap, inner } from './realm'
 import { requestPointerLock, type PointerLockOptions } from './pointerlock'
 import { string } from './reflect'
 import { documents, inHtmlDocument, namespaceOf, nullable, validAttributeLocalName, validateAndExtract } from './namespaces'
@@ -64,7 +64,7 @@ export const customAttributes = {
 }
 
 function attributesChanged(element: Element): void {
-  changed()
+  mutated()
   const map = element[ATTRIBUTE_MAP]
   if (map) refreshAttributes(map)
 }
