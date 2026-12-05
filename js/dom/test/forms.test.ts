@@ -320,3 +320,49 @@ test('editing history: typing runs, deletes and pastes undo and redo with their 
   assert.equal(web.run(`document.getElementById('ed').textContent`), 'hello!')
   assert.deepEqual(log(), [])
 })
+
+test('editing: an editor that cancels beforeinput and renders its own model gets typing; a composition edits the DOM and fires input', async () => {
+  using web = createWeb()
+  await web.internals.loadPage('<!doctype html><html><body><div id="ed" contenteditable="true"><p><span></span></p></div></body></html>')
+  web.run(`globalThis.__log = []
+    const root = document.getElementById('ed')
+    globalThis.__model = ''
+    const render = () => {
+      const content = document.createElement('span')
+      content.textContent = __model
+      const block = document.createElement('p')
+      block.append(content)
+      root.replaceChildren(block)
+      const at = content.firstChild ?? content
+      getSelection().setBaseAndExtent(at, __model.length, at, __model.length)
+    }
+    root.addEventListener('beforeinput', (e) => {
+      __log.push(['beforeinput', e.inputType, e.data, e.cancelable])
+      if (e.inputType === 'insertCompositionText') return
+      e.preventDefault()
+      if (e.inputType === 'insertText') __model += e.data
+      if (e.inputType === 'deleteContentBackward') __model = __model.slice(0, -1)
+      render()
+    })
+    root.addEventListener('input', (e) => {
+      __log.push(['input', e.inputType, e.data, e.isComposing])
+      __model = root.textContent
+    })
+    root.focus()`)
+  const root = web.run<never>(`document.getElementById('ed')`)
+  for (const k of 'hi') web.internals.editing.editKey(root, k, false)
+  web.internals.editing.editKey(root, 'Backspace', false)
+  web.internals.editing.editKey(root, 'o', false)
+  web.internals.editing.insertText(root, '你', 'insertCompositionText')
+  web.internals.editing.editKey(root, '!', false)
+  const state = web.json(`[__model, document.getElementById('ed').innerHTML, document.activeElement.id, __log]`)
+  assert.deepEqual(state, ['ho你!', '<p><span>ho你!</span></p>', 'ed', [
+    ['beforeinput', 'insertText', 'h', true],
+    ['beforeinput', 'insertText', 'i', true],
+    ['beforeinput', 'deleteContentBackward', null, true],
+    ['beforeinput', 'insertText', 'o', true],
+    ['beforeinput', 'insertCompositionText', '你', false],
+    ['input', 'insertCompositionText', '你', true],
+    ['beforeinput', 'insertText', '!', true],
+  ]])
+})
