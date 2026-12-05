@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { page, type Web } from './harness.ts'
+import { callsOf, page, type Web } from './harness.ts'
 
 const DOC = '<!doctype html><html><head><title>T</title></head><body>'
   + '<div id="a" class="x"><p id="p1">one</p><p id="p2">two <b id="b1">bold</b></p><!--c1--><p id="p3" data-n="3">three</p></div>'
@@ -487,4 +487,38 @@ test('the HTMX 2 hx-on scan finds elements by colon-named attributes', async () 
   assert.deepEqual(nodes(web, HTMX, "document.getElementById('a')"), ['button#made'])
   assert.deepEqual(nodes(web, HTMX, "document.getElementById('list')"), [])
   assert.deepEqual(nodes(web, '//@*[starts-with(name(), "hx-on:")]'), ['@hx-on:click', '@hx-on:click'])
+})
+
+test('XPath over a 10k-element tree stays near querySelectorAll and makes bulk native calls', async () => {
+  using web = await xpathPage('<!doctype html><html><body><main id="root"></main></body></html>')
+  web.run(`
+    let html = ''
+    for (let i = 0; i < 1000; i++) {
+      html += '<section class="s"><h2>t</h2><div><p>a</p><em>e</em><p data-k="' + i + '">b</p></div><ul><li>1</li><li>2</li><li' + (i % 50 === 0 ? ' hx-on:click="go()"' : '') + '>3</li></ul></section>'
+    }
+    document.getElementById('root').innerHTML = html
+  `)
+  assert.equal(web.run('document.getElementsByTagName("*").length'), 10004)
+  const time = (code: string, runs = 5) => web.run<number>(`(() => {
+    ${code}
+    const t0 = performance.now()
+    for (let i = 0; i < ${runs}; i++) { ${code} }
+    return (performance.now() - t0) / ${runs}
+  })()`)
+  const qsa = time("document.querySelectorAll('[data-k]').length")
+  const all = time("document.querySelectorAll('*').length")
+  const xp = time("document.evaluate('//*[@data-k]', document, null, 7).snapshotLength")
+  const named = time("document.evaluate('//p', document, null, 7).snapshotLength")
+  const htmx = time(`{ const it = document.evaluate(${JSON.stringify(HTMX)}, document.body); while (it.iterateNext()); }`)
+  console.log(`xpath 10k: querySelectorAll('[data-k]') ${qsa.toFixed(2)} ms, querySelectorAll('*') ${all.toFixed(2)} ms, //*[@data-k] ${xp.toFixed(2)} ms, //p ${named.toFixed(2)} ms, htmx scan ${htmx.toFixed(2)} ms`)
+  assert.equal(web.run("document.evaluate('//*[@data-k]', document, null, 7).snapshotLength"), 1000)
+  assert.equal(web.run(`document.evaluate(${JSON.stringify(HTMX)}, document.body, null, 7).snapshotLength`), 20)
+  assert.ok(xp < Math.max(qsa, all) * 25 + 50, `//*[@data-k] ${xp} ms vs querySelectorAll ${qsa} ms`)
+  const calls = callsOf(web, `document.evaluate(${JSON.stringify(HTMX)}, document.body, null, 6)`)
+  assert.equal(calls.get('querySelectorAll'), 1)
+  assert.ok((calls.get('attributesNS') ?? 0) <= 10004, `attributesNS ${calls.get('attributesNS')}`)
+  for (const name of ['nodeType', 'parent', 'childNodes', 'ancestors', 'compareDocumentPosition']) assert.ok((calls.get(name) ?? 0) <= 2, `${name} ${calls.get(name)}`)
+  const byName = callsOf(web, "document.evaluate('//p', document, null, 6)")
+  assert.equal(byName.get('getElementsByTagNameNS'), 1)
+  assert.ok((byName.get('localName') ?? 0) === 0, `localName ${byName.get('localName')}`)
 })
