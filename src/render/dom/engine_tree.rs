@@ -363,12 +363,13 @@ impl Engine {
         let document = self.doc.root_node().id;
         let old = self.doc.root_node().children.to_vec();
         self.ids.page = None;
+        let location = self.location.clone();
         let parsed = {
             let mut tree = self.tree();
             for &c in &old {
                 tree.m.remove_node(c);
             }
-            crate::render::parse::document(&mut tree.m, document, html)
+            crate::render::parse::live_document(&mut tree.m, document, html, &location)
         };
         self.adopt(parsed);
         self.register(document);

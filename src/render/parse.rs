@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell};
 
 use blitz_dom::{Attribute, DocumentMutator, NodeId, QualName};
+use blitz_traits::net::Url;
 use html5ever::ParseOpts;
 use html5ever::interface::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::tendril::{StrTendril, TendrilSink};
@@ -24,6 +25,8 @@ struct Sink<'a, 'd> {
     document: NodeId,
     line: Cell<u64>,
     out: RefCell<Parsed>,
+    location: Option<Url>,
+    based: Cell<bool>,
 }
 
 fn opts() -> ParseOpts {
@@ -40,13 +43,25 @@ fn opts() -> ParseOpts {
 }
 
 pub(crate) fn document(m: &mut DocumentMutator<'_>, document: NodeId, html: &str) -> Parsed {
-    let sink = Sink::new(m, document);
+    let sink = Sink::new(m, document, None);
     html5ever::parse_document(sink, opts()).one(html)
+}
+
+pub(crate) fn live_document(m: &mut DocumentMutator<'_>, document: NodeId, html: &str, location: &Url) -> Parsed {
+    let sink = Sink::new(m, document, Some(location.clone()));
+    html5ever::parse_document(sink, opts()).one(html)
+}
+
+fn frozen_base(href: &str, location: &Url) -> Url {
+    match location.join(href) {
+        Ok(url) if !matches!(url.scheme(), "data" | "javascript") => url,
+        _ => location.clone(),
+    }
 }
 
 pub(crate) fn fragment(m: &mut DocumentMutator<'_>, holder: NodeId, context: NodeId, html: &str) -> Parsed {
     let parsed = {
-        let sink = Sink::new(m, holder);
+        let sink = Sink::new(m, holder, None);
         html5ever::driver::parse_fragment_for_element(sink, opts(), context, false, None).one(html)
     };
     if let Some(root) = m.last_child_id(holder) {
@@ -58,8 +73,24 @@ pub(crate) fn fragment(m: &mut DocumentMutator<'_>, holder: NodeId, context: Nod
 }
 
 impl<'a, 'd> Sink<'a, 'd> {
-    fn new(m: &'a mut DocumentMutator<'d>, document: NodeId) -> Self {
-        Self { m: RefCell::new(m), document, line: Cell::new(1), out: RefCell::default() }
+    fn new(m: &'a mut DocumentMutator<'d>, document: NodeId, location: Option<Url>) -> Self {
+        Self { m: RefCell::new(m), document, line: Cell::new(1), out: RefCell::default(), location, based: Cell::new(false) }
+    }
+
+    fn joined(&self, m: &mut DocumentMutator<'d>, id: NodeId) {
+        let Some(location) = self.location.as_ref().filter(|_| !self.based.get()) else {
+            return;
+        };
+        let Some(node) = m.doc.get_node(id) else {
+            return;
+        };
+        let base = node.element_data().is_some_and(|e| e.name.ns == blitz_dom::ns!(html) && &*e.name.local == "base");
+        let Some(href) = node.attr(blitz_dom::local_name!("href")).filter(|_| base && node.flags.is_in_document()) else {
+            return;
+        };
+        let url = frozen_base(href, location);
+        self.based.set(true);
+        m.doc.set_base_url(url.as_str());
     }
 
     fn m(&self) -> std::cell::RefMut<'_, &'a mut DocumentMutator<'d>> {
@@ -119,7 +150,10 @@ impl<'a, 'd> TreeSink for Sink<'a, 'd> {
     fn append(&self, parent: &NodeId, child: NodeOrText<NodeId>) {
         let mut m = self.m();
         match child {
-            NodeOrText::AppendNode(id) => m.append_children(*parent, &[id]),
+            NodeOrText::AppendNode(id) => {
+                m.append_children(*parent, &[id]);
+                self.joined(&mut m, id);
+            }
             NodeOrText::AppendText(text) => {
                 let merged = m
                     .last_child_id(*parent)
@@ -135,7 +169,10 @@ impl<'a, 'd> TreeSink for Sink<'a, 'd> {
     fn append_before_sibling(&self, sibling: &NodeId, child: NodeOrText<NodeId>) {
         let mut m = self.m();
         match child {
-            NodeOrText::AppendNode(id) => m.insert_nodes_before(*sibling, &[id]),
+            NodeOrText::AppendNode(id) => {
+                m.insert_nodes_before(*sibling, &[id]);
+                self.joined(&mut m, id);
+            }
             NodeOrText::AppendText(text) => {
                 let merged = m
                     .previous_sibling_id(*sibling)

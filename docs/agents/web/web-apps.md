@@ -93,11 +93,13 @@
   (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的 `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址).
   页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 页面一旦出现过带 `href` 的 `<base>` (标记里有 `<base … href`, 或给 `<base>` 设过
   `href`), 每次树变动查一次 `base[href]` (`querySelector`, 通常在 `<head>` 前几个节点就找到; 那个 `<base>` 被移走后要走完整棵树).
-  还没有 (要改 Rust): ① 解析 HTML 时 blitz 每插入一个节点就解析它的 `<link href>` / `<img src>`, 这时 JS 还没机会看 `<base>`, 所以 HTML 里直接写的
-  样式表和图片仍按文档地址取 (`<script src>` 由 JS 取, 已对); 要在 `src/render/parse.rs` 的 Sink 插入第一个 `<base href>` 时设 `doc.set_base_url`.
-  ② `srcdoc` 和没 `src` 的 `<iframe>` 的子文档按规范以父文档的基地址为后备基地址, 现在交给子文档的只有父文档地址 (`iframe/element.ts` `source`,
+  解析页面时 blitz 每插入一个节点就解析它的 `<link href>` / `<img src>`, 那时 JS 还没看到 `<base>`: 所以 render 自己在解析器 (`src/render/parse.rs`
+  `live_document`, 只用于页面本身, 不用于 `DOMParser` 和片段) 把第一个连进文档的带 `href` 的 `<base>` 按文档地址 (`setDocumentUrl` 给的) 冻结成基地址
+  (`data:` / `javascript:` 退回文档地址, 和 `base.ts` 同一条规则), 后面的节点就按它取; 解析完 JS 算出的是同一个地址. 解析新页面前 JS 先把基地址设回文档地址,
+  上一页的 `<base>` 不会带过来. 页面之后的变动 (JS 插入、改 `href`、移走) 仍由 `base.ts` 发现, 所以那次 `querySelector` 还要.
+  还没有: ① `srcdoc` 和没 `src` 的 `<iframe>` 的子文档按规范以父文档的基地址为后备基地址, 现在交给子文档的只有父文档地址 (`iframe/element.ts` `source`,
   `page/src/contract.ts` 的 `FrameSource` 没有放后备基地址的字段), 所以那里的相对地址按父文档地址解析.
-  ③ 内联脚本里的动态 `import()` 和内联模块的相对 `import` 仍按文档地址 (脚本以 `文档地址#inline-N` 登记), 规范是按基地址; 要让宿主分开脚本名和解析基址.
+  ② 内联脚本里的动态 `import()` 和内联模块的相对 `import` 仍按文档地址 (脚本以 `文档地址#inline-N` 登记), 规范是按基地址; 要让宿主分开脚本名和解析基址.
 - **会话历史和 Navigation API** (acde-dom `dom/navigation.ts`, 照 HTML 规范的 navigate / 「触发 navigate 事件」/ 遍历算法, 行为对 Chromium):
   - 会话历史是窗口的: 每条记 URL、Navigation API 的 key / id、所属文档、`history.pushState` 的状态和 `navigation` 的状态 (都是存储用的序列化字节)、离开时的滚动位置.
     文档内的 (锚点、`pushState`、`intercept()` 过的导航) 在页面里改; 跨文档的 (`location`、链接、`navigation.navigate()` 没被拦、`reload`、遍历到别的文档的条目)

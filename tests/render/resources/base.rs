@@ -59,3 +59,53 @@ fn a_base_of_another_origin_moves_what_relative_urls_resolve_to_but_not_the_docu
     link(&dom, "http://acde.local/own.css?again");
     assert_eq!(asked(&loads), vec![("http://acde.local/own.css?again".to_owned(), false)], "a document of another origin asks the page for the app's files");
 }
+
+fn parsed_at(name: &str, url: &str, html: &str) -> (Dir, Document, Dom, Loads) {
+    let (dir, doc, dom, loads) = app(name);
+    dom.set_document_url(url).unwrap();
+    dom.set_base_url(url).unwrap();
+    dom.parse_document(html).unwrap();
+    (dir, doc, dom, loads)
+}
+
+fn urls(loads: &Loads) -> Vec<String> {
+    let mut urls: Vec<String> = asked(loads).into_iter().map(|(url, _)| url).collect();
+    urls.sort();
+    urls
+}
+
+#[test]
+fn links_and_images_written_in_the_html_resolve_against_the_first_base_href() {
+    let (_dir, _doc, _dom, loads) = parsed_at(
+        "parse",
+        "http://acde.local/a/b",
+        "<html><head><base target=_blank><base href='/root/'><base href='/second/'><link rel=stylesheet href='s.css'></head>\
+         <body><img src='i.png'><template><base href='/template/'></template></body></html>",
+    );
+    assert_eq!(urls(&loads), vec!["http://acde.local/root/i.png".to_owned(), "http://acde.local/root/s.css".to_owned()]);
+}
+
+#[test]
+fn a_relative_base_is_frozen_against_the_document_url_and_a_data_or_javascript_one_falls_back_to_it() {
+    let (_dir, _doc, dom, loads) = parsed_at("relative", "http://acde.local/app/index.html", "<head><base href='sub/'></head><body><img src='i.png'></body>");
+    assert_eq!(urls(&loads), vec!["http://acde.local/app/sub/i.png".to_owned()]);
+    dom.set_document_url("http://acde.local/x/y/z").unwrap();
+    link(&dom, "later.css");
+    assert_eq!(urls(&loads), vec!["http://acde.local/app/sub/later.css".to_owned()], "a later document URL does not move the frozen base");
+
+    for (name, href) in [("data", "data:text/html,x"), ("javascript", "javascript:void 0")] {
+        let (_dir, _doc, _dom, loads) = parsed_at(name, "http://acde.local/a/b", &format!("<head><base href='{href}'></head><body><img src='i.png'></body>"));
+        assert_eq!(urls(&loads), vec!["http://acde.local/a/i.png".to_owned()], "{name}");
+    }
+}
+
+#[test]
+fn a_new_page_parses_against_its_document_url_and_a_domparser_document_leaves_the_page_s_base_alone() {
+    let (_dir, _doc, dom, loads) = parsed_at("again", "http://acde.local/a/b", "<head><base href='/old/'></head><body></body>");
+    dom.set_base_url("http://acde.local/a/b").unwrap();
+    dom.parse_document("<head><link rel=stylesheet href='s.css'></head><body></body>").unwrap();
+    assert_eq!(urls(&loads), vec!["http://acde.local/a/s.css".to_owned()]);
+    dom.parse_inert("<head><base href='/inert/'></head><body></body>", "http://acde.local/a/b").unwrap();
+    link(&dom, "t.css");
+    assert_eq!(urls(&loads), vec!["http://acde.local/a/t.css".to_owned()]);
+}
