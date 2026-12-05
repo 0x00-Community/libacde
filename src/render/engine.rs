@@ -43,6 +43,7 @@ pub(crate) struct Engine {
     arrived: Arc<AtomicBool>,
     foreign: Arc<AtomicBool>,
     home: Url,
+    pub(crate) location: Url,
     pub(crate) stale: bool,
     pub(crate) dirty: bool,
     stats: Stats,
@@ -96,8 +97,9 @@ impl Framer {
 
 impl Engine {
     /// The document now has `url`: when its origin is not the app's own (`base`), the app's files are another origin's to it.
-    pub(crate) fn document_at(&mut self, url: &Url) {
+    pub(crate) fn document_at(&mut self, url: Url) {
         self.foreign.store(url.origin() != self.home.origin(), Ordering::Release);
+        self.location = url;
     }
 
     pub(crate) fn new(width: u32, height: u32, scale: f32, options: &Options, wake: Weak<Sender<()>>) -> Result<Self> {
@@ -126,6 +128,7 @@ impl Engine {
             task_time: None,
             arrived,
             foreign,
+            location: home.clone(),
             home,
             stale: true,
             dirty: true,

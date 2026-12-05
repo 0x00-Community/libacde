@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { callsOf, createWeb, page } from './harness.ts'
 
-test('base url: the renderer resolves against the document url, and follows pushState / replaceState / traversal', async () => {
+test('base url: the renderer has the document url as its document and base url, and follows pushState / replaceState / traversal', async () => {
   using web = await page('<!doctype html><html><body></body></html>', { url: 'http://acde.local/games/kart/index.html' })
   assert.equal(web.dom.baseUrl, 'http://acde.local/games/kart/index.html')
   web.run('history.pushState(null, "", "levels/2.html")')
@@ -12,6 +12,7 @@ test('base url: the renderer resolves against the document url, and follows push
   web.run('history.back()')
   await web.wait(5)
   assert.equal(web.dom.baseUrl, 'http://acde.local/games/kart/index.html')
+  assert.equal(web.dom.documentUrl, 'http://acde.local/games/kart/index.html')
 })
 
 const BASED = (href: string, body = '') => `<!doctype html><html><head><base href="${href}"></head><body>${body}</body></html>`
@@ -36,6 +37,7 @@ test('base url: the base is frozen when the <base> takes effect; a later URL cha
   assert.equal(web.run('document.baseURI'), 'http://acde.local/app/sub/')
   assert.equal(web.dom.baseUrl, 'http://acde.local/app/sub/')
   web.run('history.pushState(null, "", "/x/y/z")')
+  assert.equal(web.dom.documentUrl, 'http://acde.local/x/y/z')
   assert.deepEqual(web.json('[document.baseURI, document.querySelector("base").href, (() => { const i = new Image(); i.src = "p.png"; return i.src })()]'),
     ['http://acde.local/app/sub/', 'http://acde.local/x/y/sub/', 'http://acde.local/app/sub/p.png'])
   assert.equal(web.dom.baseUrl, 'http://acde.local/app/sub/')
@@ -121,6 +123,8 @@ test('base url: fetch parses against <base href> but routes by the document\'s o
     return JSON.stringify([document.baseURI, i.src, new Request('q').url, own, location.origin])
   })()`)
   assert.deepEqual(JSON.parse(foreign), ['https://cdn.example/lib/', 'https://cdn.example/lib/logo.png', 'https://cdn.example/lib/q', 'own', 'http://acde.local'])
+  assert.equal(web.dom.baseUrl, 'https://cdn.example/lib/', 'the renderer resolves against a base of another origin too')
+  assert.equal(web.dom.documentUrl, 'http://acde.local/deep/page', 'while it still knows the document is on the app\'s origin')
 })
 
 test('base url: a new page in the same web starts again from its own URL, without the last page\'s <base>', async () => {

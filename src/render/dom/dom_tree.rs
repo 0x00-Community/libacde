@@ -14,12 +14,14 @@ impl Dom {
         self.update(|e| e.parse_document(html))
     }
 
+    pub fn set_document_url(&self, url: &str) -> Result<()> {
+        let url = Url::parse(url).map_err(|e| Error::new(format!("document url {url}: {e}")))?;
+        self.update(|e| e.document_at(url))
+    }
+
     pub fn set_base_url(&self, url: &str) -> Result<()> {
         let url = Url::parse(url).map_err(|e| Error::new(format!("base url {url}: {e}")))?;
-        self.update(|e| {
-            e.document_at(&url);
-            e.doc.set_base_url(url.as_str())
-        })
+        self.update(|e| e.doc.set_base_url(url.as_str()))
     }
 
     pub fn parse_xml_document(&self, text: &str, content_type: &str) -> Result<()> {

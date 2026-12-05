@@ -126,7 +126,12 @@ export abstract class MockTree {
     return this._id(this.doc)
   }
 
+  documentUrl = ''
   baseUrl = ''
+
+  setDocumentUrl(url: string): void {
+    this.documentUrl = url
+  }
 
   setBaseUrl(url: string): void {
     this.baseUrl = url

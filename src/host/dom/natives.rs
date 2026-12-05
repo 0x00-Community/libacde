@@ -46,6 +46,7 @@ macro_rules! dom_table {
 dom_table! {
     "document" => fn document(args, dom) { Ok(Id(dom.document())) }
     "parseDocument" => fn parse_document(args, dom) { let html = args.string(0); dom.parse_document(&html) }
+    "setDocumentUrl" => fn set_document_url(args, dom) { let url = args.string(0); dom.set_document_url(&url) }
     "setBaseUrl" => fn set_base_url(args, dom) { let url = args.string(0); dom.set_base_url(&url) }
     "setEnvironment" => fn set_environment(args, dom) {
         let name = args.string(0); let value = args.is_string(1).then(|| args.string(1));

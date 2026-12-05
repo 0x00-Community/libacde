@@ -248,6 +248,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
     })
   })
   appSchemes.load(options.schemes ?? [])
+  baseWatch.document = (url) => domNative.setDocumentUrl(url)
   baseWatch.renderer = (url) => domNative.setBaseUrl(url)
   env.url = hostNative.parseUrl(options.url, null)?.href ?? options.url
   resetBase()

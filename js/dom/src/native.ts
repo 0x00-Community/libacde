@@ -37,6 +37,7 @@ export interface Metrics {
 export interface DomNative {
   document(): number
   parseDocument(html: string): void
+  setDocumentUrl(url: string): void
   setBaseUrl(url: string): void
   setEnvironment(name: string, value: string | null): void
   parseXmlDocument(text: string, contentType: string): void
