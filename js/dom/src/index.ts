@@ -76,7 +76,10 @@ import {
   PermissionStatus,
 } from './media/stream'
 import { MutationObserver, MutationRecord } from './dom/mutation'
-import { CDATASection, CharacterData, Comment, DocumentFragment, DocumentType, HTMLCollection, Node, NodeList, ProcessingInstruction, Text } from './dom/node'
+import {
+  CDATASection, CharacterData, Comment, DocumentFragment, DocumentType, HTMLCollection, mixin, Node, NodeList, ProcessingInstruction, Text,
+} from './dom/node'
+import { XPathEvaluator, XPathExpression, XPathResult } from './dom/xpath/result'
 import {
   deliverObservations, deliverResizes, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry, watching,
 } from './dom/observers'
@@ -198,6 +201,8 @@ export interface Handles {
 }
 
 let installed: WebInternals | null = null
+
+mixin(Document, XPathEvaluator)
 
 function errorText(error: unknown): string {
   const e = error as { stack?: unknown; name?: unknown; message?: unknown } | null
@@ -550,7 +555,7 @@ function interfaces(): Record<string, unknown> {
     Document, HTMLDocument, XMLDocument, Element, HTMLElement, Attr, NamedNodeMap, NodeList, HTMLCollection, DOMTokenList, DOMStringMap,
     CSSStyleDeclaration, CSSStyleSheet, CSSRule, CSSRuleList, CSSStyleRule, CSSGroupingRule, CSSConditionRule, CSSMediaRule, CSSSupportsRule, CSSCounterStyleRule, StyleSheetList, CSS,
     MutationObserver, MutationRecord, ResizeObserver, ResizeObserverEntry, IntersectionObserver, IntersectionObserverEntry,
-    AbstractRange, Range, StaticRange, Selection, CaretPosition, TreeWalker, NodeIterator, NodeFilter,
+    AbstractRange, Range, StaticRange, Selection, CaretPosition, TreeWalker, NodeIterator, NodeFilter, XPathEvaluator, XPathExpression, XPathResult,
     DOMParser, XMLSerializer, DOMImplementation, FontFace, FontFaceSet,
     DOMRect, DOMRectReadOnly, DOMRectList, DOMPoint, DOMPointReadOnly, DOMMatrix, DOMMatrixReadOnly, DOMQuad,
     SVGMatrix: DOMMatrix, SVGPoint: DOMPoint, SVGRect: DOMRect,
