@@ -54,7 +54,7 @@ function environment(url: string, name: string): WorkerEnv {
   return {
     url,
     name,
-    origin: parsed.protocol === 'data:' ? 'null' : parsed.protocol === 'blob:' ? new URL(net.base()).origin : parsed.origin,
+    origin: parsed.protocol === 'data:' ? 'null' : parsed.protocol === 'blob:' ? net.origin() : parsed.origin,
     userAgent: String(navigator.userAgent ?? ''),
     platform: String(navigator.platform ?? ''),
     language: String(navigator.language ?? 'en-US'),
@@ -82,7 +82,7 @@ export class Worker extends EventTarget {
     } catch {
       throw new DOMException(`${what}: The script URL ${href} is invalid.`, 'SyntaxError')
     }
-    const own = new URL(net.base()).origin
+    const own = net.origin()
     if (url.protocol !== 'blob:' && url.protocol !== 'data:' && url.origin !== own) {
       throw new DOMException(`${what}: Script at '${url.href}' cannot be accessed from origin '${own}'.`, 'SecurityError')
     }

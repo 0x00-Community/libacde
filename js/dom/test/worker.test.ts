@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createWeb } from './harness.ts'
+import vm from 'node:vm'
+import { bundle, createWeb } from './harness.ts'
+import { MockHost } from './mock/host.ts'
 
 function fakeWorkers() {
   const calls: { name: string; args: unknown[] }[] = []
@@ -112,4 +114,25 @@ test('Worker: a worker asking for an animation frame gets the page frames, none 
   w.internals.frame(64)
   assert.deepEqual(framed(), [id, id], 'the waiting worker gets the first frame once shown')
   w.close()
+})
+
+test('a blob: worker takes its creator\'s origin, not its URL\'s: importScripts of the app\'s assets loads them', async () => {
+  const host = new MockHost()
+  const context = vm.createContext({})
+  host.context = context
+  host.assets.set('/lib.js', 'globalThis.loaded = "lib"')
+  vm.runInContext(bundle('src/worker/index.ts', '__acdeWorker'), context)
+  const quiet = () => {}
+  const natives = { worker: { post: quiet, onEvent: quiet, close: quiet, error: quiet, wantFrame: quiet }, offscreen: {}, webgl: { onLost: quiet } }
+  Object.assign(context, { __host: host, __natives: natives })
+  type Scope = { load(env: object, source: string): Promise<void> }
+  const scope = vm.runInContext('__acdeWorker.installWorkerScope(globalThis, __host, __natives)', context) as Scope
+  const env = {
+    url: 'blob:null/0a1b', name: '', origin: 'http://acde.local', userAgent: '', platform: '', language: 'en-US', languages: ['en-US'],
+    hardwareConcurrency: 4, backendPort: null, module: false,
+  }
+  await scope.load(env, 'importScripts("http://acde.local/lib.js")')
+  assert.equal(vm.runInContext('globalThis.loaded', context), 'lib')
+  assert.deepEqual(host.errors, [])
+  host.dispose()
 })

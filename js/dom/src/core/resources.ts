@@ -78,7 +78,7 @@ export function loadResource(url: string, destination: string, cors: string, don
   const credentials = font || cors === 'anonymous' ? 'same-origin' : 'include'
   const request = { url, method: 'GET', headers, body: null, redirect: 'follow', credentials, mode: font || cors ? 'cors' : 'script' }
   const chunks: Uint8Array[] = []
-  const own = new URL(net.base()).origin
+  const own = net.origin()
   let wrong: string | null = null
   let opaque = false
   exchange(routed.target, request, {

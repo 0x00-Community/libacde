@@ -26,7 +26,13 @@ import { Headers, type HeadersInit } from './headers'
 
 export const net = {
   base: () => 'http://acde.local/',
+  origin: (): string => new URL(net.base()).origin,
   log: true,
+}
+
+function ownPlace(): URL {
+  const origin = net.origin()
+  return new URL(origin === 'null' ? net.base() : origin)
 }
 
 const TYPES: Record<string, string> = {
@@ -47,7 +53,7 @@ function warnOnce(method: string, url: string, what: string): void {
   let key: string
   try {
     const parsed = new URL(url)
-    key = `${method} ${parsed.origin === new URL(net.base()).origin ? '' : parsed.origin}${parsed.pathname}`
+    key = `${method} ${parsed.origin === net.origin() ? '' : parsed.origin}${parsed.pathname}`
   } catch {
     key = `${method} ${url}`
   }
@@ -82,7 +88,7 @@ export const NO_NETWORK = 'another host, and this page has no network'
 
 export function unreachable(url: string): string {
   try {
-    if (new URL(url).origin === new URL(net.base()).origin) return 'no such file in the app, and no backend to ask'
+    if (new URL(url).origin === net.origin()) return 'no such file in the app, and no backend to ask'
   } catch {
   }
   return NO_NETWORK
@@ -143,7 +149,7 @@ export function route(url: string, method: string): Routed {
   } catch {
     return null
   }
-  const own = new URL(net.base())
+  const own = ownPlace()
   if (!connection && parsed.origin === own.origin && (method === 'GET' || method === 'HEAD')) {
     const bytes = host.readAsset(parsed.href)
     if (bytes) return { asset: { bytes, type: typeOfName(parsed.pathname) || 'application/octet-stream' } }
@@ -350,7 +356,7 @@ export function exchange(
   const on = tracking(tracked, given)
   const withCookies = request.credentials !== 'omit'
   const include = request.credentials === 'include'
-  const own = new URL(net.base()).origin
+  const own = net.origin()
   let origin = own
   let current: number | null = null
   let finished = false

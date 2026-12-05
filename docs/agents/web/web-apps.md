@@ -494,6 +494,8 @@
     userAgent、语言、核数)、`postMessage`、`close`、`importScripts`、`onmessage` / `onerror` …), 加核心接口 (定时器、console、URL、编码、
     `structuredClone`、Blob、事件、`ImageData`、`OffscreenCanvas` (2D 和 WebGL) 与 `ImageBitmap`、WebGL 接口、几何接口、`requestAnimationFrame`, 见
     `docs/agents/graphics/render.md`) 和网络 (`fetch`、XHR、WebSocket、EventSource、流; 应用文件和后端都通, 后端用页面的配置).
+    worker 的源是创建它的页面的源 (`WorkerEnv.origin`; acde-dom `core/net` 的 `net.origin`, 页面上由 `net.base` 推出, worker 里取创建者给的),
+    不从 worker 自己的地址推: `blob:` worker 的地址可能看不出源, 照它推会把 `http://acde.local` 当成别的主机去查 DNS.
     `ImageData` 在 acde-dom `core/imagedata/` (页面和 worker 共用一份, 连同它的结构化克隆), 所以 jSquash 这类在 worker 里解码图片的库能用, 也能经 `postMessage` 来回传.
   - 消息走 v8 的 ValueSerializer (`Envelope`): `postMessage` 当场序列化, 转移列表先整体检查 (重复、已分离、不可分离如 wasm 内存、不能转移的
     类型都是 `DataCloneError`, 这时什么都不分离), 写完才分离; 转移的 ArrayBuffer 把 backing store 原样交给对方 isolate, 不复制 (发送方的
