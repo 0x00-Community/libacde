@@ -1,6 +1,7 @@
 import { fire } from '../core/event'
 import { NONE, NodeType } from '../native'
 import { FocusEvent } from './events'
+import { editingHostOf } from './editinghost'
 import type { Element } from './element'
 import { metricsOf } from './layout'
 import { getSelection, selectionHooks } from './range'
@@ -40,20 +41,6 @@ export function focusable(id: number): boolean {
 function editable(id: number): boolean {
   const value = dom.getAttribute(id, 'contenteditable')
   return value !== null && (value === '' || value.toLowerCase() === 'true' || value.toLowerCase() === 'plaintext-only')
-}
-
-function editingHostOf(node: number): number {
-  let host = NONE
-  let at = dom.nodeType(node) === NodeType.Element ? node : dom.parent(node)
-  while (at !== NONE && dom.nodeType(at) === NodeType.Element) {
-    const found = dom.closest(at, '[contenteditable]')
-    if (found === NONE) break
-    const value = dom.getAttribute(found, 'contenteditable')!.toLowerCase()
-    if (value === 'false') break
-    if (value === '' || value === 'true' || value === 'plaintext-only') host = found
-    at = dom.parent(found)
-  }
-  return host
 }
 
 selectionHooks.placed = (node) => {

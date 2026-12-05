@@ -818,9 +818,9 @@ function execCommand(command: string, value: string): boolean {
     case 'inserttext':
       return editing.insertText(target, value, 'insertText', false)
     case 'insertlinebreak':
-      return editing.insertText(target, '\n', 'insertLineBreak', false)
+      return editing.insertLineBreak(target, false)
     case 'insertparagraph':
-      return editing.insertText(target, '\n', 'insertParagraph', false)
+      return editing.insertParagraph(target, false)
     case 'inserthtml':
       return editing.insertHTML(target, value, false)
     case 'delete':

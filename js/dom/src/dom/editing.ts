@@ -1,13 +1,13 @@
 import { fire } from '../core/event'
-import { NONE, NodeType } from '../native'
+import { NONE } from '../native'
 import { LOCAL, noteMarkup, type Element } from './element'
 import { InputEvent } from './events'
+import { deleteSpan, deletion, editingHostOf, holds, insertAt, insertLineBreak as breakLine, insertNewline, insertParagraph as splitParagraph, plaintextOnly, type Point, type Span } from './editinghost'
 import { EDITING_HOST } from './focus'
 import { fieldSelection, replaceFieldText, setFieldSelection, submitImplicitly, type TextField } from './forms'
 import * as history from './history'
 import type { HTMLElement } from './html'
-import { Text } from './node'
-import { getSelection, type Range } from './range'
+import { getSelection, Range, StaticRange } from './range'
 import { dom, ID, wrap, inner } from './realm'
 
 const TEXT_TYPES = new Set(['text', 'search', 'url', 'email', 'password', 'tel', 'number'])
@@ -33,9 +33,10 @@ function dataOf(inputType: string, text: string): string | null {
   return inputType === 'insertLineBreak' || inputType === 'insertParagraph' || !text ? null : text
 }
 
-function beforeInput(target: Element, inputType: string, data: string | null): boolean {
+function beforeInput(target: Element, inputType: string, data: string | null, spans: readonly Span[] = []): boolean {
   const composing = inputType === 'insertCompositionText'
-  return fire(target, new InputEvent('beforeinput', { bubbles: true, cancelable: !composing, composed: true, inputType, data, isComposing: composing })) || composing
+  const targetRanges = spans.map(({ start, end }) => new StaticRange({ startContainer: start.node, startOffset: start.offset, endContainer: end.node, endOffset: end.offset }))
+  return fire(target, new InputEvent('beforeinput', { bubbles: true, cancelable: !composing, composed: true, inputType, data, isComposing: composing, targetRanges })) || composing
 }
 
 function afterInput(target: Element, inputType: string, data: string | null): void {
@@ -49,14 +50,44 @@ function replaceField(field: TextField, text: string, from: number, to: number, 
   afterInput(field, inputType, data)
 }
 
-function editRange(target: Element, inputType: string, data: string | null, before: boolean, change: (range: Range) => void): boolean {
-  if (!editable(target)) return false
+interface Editing {
+  readonly host: Element
+  readonly start: Point
+  readonly end: Point
+  readonly collapsed: boolean
+}
+
+function editingAt(target: Element): Editing | null {
+  if (!editable(target)) return null
+  const host = wrap<Element>(editingHostOf(target[ID]))
   const selection = getSelection()
-  if (selection.rangeCount === 0) return false
-  if (before && !beforeInput(target, inputType, data)) return true
-  change(selection.getRangeAt(0))
-  afterInput(target, inputType, data)
+  if (!host || selection.rangeCount === 0) return null
+  const range = selection.getRangeAt(0)
+  const start = { node: range.startContainer, offset: range.startOffset }
+  const end = { node: range.endContainer, offset: range.endOffset }
+  if (!holds(host, start.node) || !holds(host, end.node)) return null
+  return { host, start, end, collapsed: range.collapsed }
+}
+
+function editHost(target: Element, inputType: string, data: string | null, before: boolean, span: (at: Editing) => Span | null, change: (at: Editing) => Point | null): boolean {
+  const at = editingAt(target)
+  if (!at) return false
+  const range = span(at)
+  if (before && !beforeInput(at.host, inputType, data, range && !plaintextOnly(at.host) ? [range] : [])) return true
+  const now = editingAt(target)
+  const caret = now && change(now)
+  if (!now || !caret) return true
+  getSelection().collapse(caret.node, caret.offset)
+  afterInput(now.host, inputType, data)
   return true
+}
+
+function selected(at: Editing): Span {
+  return { start: at.start, end: at.end }
+}
+
+function cleared(at: Editing): Point {
+  return at.collapsed ? at.start : deleteSpan(at.host, at.start, at.end)
 }
 
 export function insertText(target: Element, text: string, inputType = 'insertText', before = true): boolean {
@@ -67,33 +98,46 @@ export function insertText(target: Element, text: string, inputType = 'insertTex
     replaceField(field, text, start, end, inputType, before)
     return true
   }
-  return editRange(target, inputType, dataOf(inputType, text), before, (range) => {
-    const selection = getSelection()
-    range.deleteContents()
-    const container = range.startContainer
-    if (!text) return void selection.collapse(container, range.startOffset)
-    if (inner(container, 'nodeType') === NodeType.Text) {
-      const at = range.startOffset
-      ;(container as Text).insertData(at, text)
-      selection.collapse(container, at + text.length)
-    } else {
-      const node = new Text(text)
-      range.insertNode(node)
-      selection.collapse(node, text.length)
-    }
+  return editHost(target, inputType, dataOf(inputType, text), before, selected, (at) => {
+    if (!text && at.collapsed) return null
+    const point = cleared(at)
+    return text ? insertAt(at.host, point, text) : point
   })
+}
+
+export function insertParagraph(target: Element, before = true): boolean {
+  if (textField(target)) return insertText(target, '\n', 'insertParagraph', before)
+  return editHost(target, 'insertParagraph', null, before, selected, (at) => {
+    const point = cleared(at)
+    return plaintextOnly(at.host) ? insertNewline(at.host, point) : splitParagraph(at.host, point)
+  })
+}
+
+export function insertLineBreak(target: Element, before = true): boolean {
+  if (textField(target)) return insertText(target, '\n', 'insertLineBreak', before)
+  return editHost(target, 'insertLineBreak', null, before, selected, (at) => {
+    const point = cleared(at)
+    return plaintextOnly(at.host) ? insertNewline(at.host, point) : breakLine(at.host, point)
+  })
+}
+
+function enter(target: Element, shift: boolean): boolean {
+  const host = wrap<Element>(editingHostOf(target[ID]))
+  return shift || (host !== null && plaintextOnly(host)) ? insertLineBreak(target) : insertParagraph(target)
 }
 
 export function insertHTML(target: Element, html: string, before = true): boolean {
   if (textField(target)) return insertText(target, html, 'insertText', before)
-  return editRange(target, 'insertHTML', html, before, (range) => {
-    range.deleteContents()
+  return editHost(target, 'insertHTML', html, before, selected, (at) => {
+    const point = cleared(at)
+    const range = new Range()
+    range.setStart(point.node, point.offset)
     noteMarkup(html)
     const fragment = range.createContextualFragment(html)
     const last = fragment.lastChild
     range.insertNode(fragment)
     const parent = last && inner(last, 'parentNode')
-    if (last && parent) getSelection().collapse(parent, dom.childNodes(parent[ID]).indexOf(last[ID]) + 1)
+    return last && parent ? { node: parent, offset: dom.childNodes(parent[ID]).indexOf(last[ID]) + 1 } : point
   })
 }
 
@@ -107,21 +151,10 @@ export function deleteText(target: Element, forward: boolean, before = true): bo
     else if (forward ? end < length : start > 0) replaceField(field, '', forward ? start : start - 1, forward ? start + 1 : start, inputType, before)
     return true
   }
-  if (!editable(target)) return false
-  const selection = getSelection()
-  if (selection.rangeCount === 0) return false
-  const range = selection.getRangeAt(0)
-  if (!range.collapsed) return editRange(target, inputType, null, before, (r) => {
-    r.deleteContents()
-    selection.collapse(r.startContainer, r.startOffset)
-  })
-  const node = range.startContainer
-  if (inner(node, 'nodeType') !== NodeType.Text) return true
-  const from = forward ? range.startOffset : range.startOffset - 1
-  if (from < 0 || from >= (node as Text).length) return true
-  return editRange(target, inputType, null, before, () => {
-    ;(node as Text).deleteData(from, 1)
-    selection.collapse(node, from)
+  return editHost(target, inputType, null, before, (at) => (at.collapsed ? deletion(at.host, at.start, forward).span : selected(at)), (at) => {
+    if (!at.collapsed) return deleteSpan(at.host, at.start, at.end)
+    const step = deletion(at.host, at.start, forward)
+    return step.apply ? step.apply() : null
   })
 }
 
@@ -140,7 +173,7 @@ export function selectAll(target: Element): boolean {
     return true
   }
   if (!editable(target)) return false
-  getSelection().selectAllChildren(wrap<Element>(dom.closest(target[ID], '[contenteditable]:not([contenteditable="false" i])')) ?? target)
+  getSelection().selectAllChildren(wrap<Element>(editingHostOf(target[ID])) ?? target)
   return true
 }
 
@@ -171,6 +204,7 @@ export function editKey(target: Element, key: string, ctrl: boolean, shift = fal
   if (key.length === 1 && !ctrl) insertText(target, key)
   else if (key === 'Backspace' || key === 'Delete') deleteText(target, key === 'Delete')
   else if (key === 'a' && ctrl) selectAll(target)
+  else if (key === 'Enter' && !field) return !ctrl && enter(target, shift)
   else if (!field) return false
   else if (ctrl && lower === 'z') void (shift ? redo(target) : undo(target))
   else if (ctrl && lower === 'y' && !shift) redo(target)
