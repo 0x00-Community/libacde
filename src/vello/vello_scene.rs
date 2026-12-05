@@ -33,6 +33,39 @@ struct WarmUp {
     lock: Option<Arc<Shared>>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capacity {
+    pub compute_shaders: bool,
+    pub storage_buffers_per_stage: u32,
+    pub workgroup_invocations: u32,
+}
+
+impl Capacity {
+    pub const VELLO: Self = Self { compute_shaders: true, storage_buffers_per_stage: 8, workgroup_invocations: 256 };
+
+    pub fn of(limits: &wgpu::Limits, downlevel: &wgpu::DownlevelCapabilities) -> Self {
+        Self {
+            compute_shaders: downlevel.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS),
+            storage_buffers_per_stage: limits.max_storage_buffers_per_shader_stage,
+            workgroup_invocations: limits.max_compute_invocations_per_workgroup.min(limits.max_compute_workgroup_size_x),
+        }
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        let need = Self::VELLO;
+        if !self.compute_shaders {
+            return Err("no compute shaders".into());
+        }
+        if self.storage_buffers_per_stage < need.storage_buffers_per_stage {
+            return Err(format!("{} storage buffers per shader stage, vello needs {}", self.storage_buffers_per_stage, need.storage_buffers_per_stage));
+        }
+        if self.workgroup_invocations < need.workgroup_invocations {
+            return Err(format!("workgroups of {} invocations, vello needs {}", self.workgroup_invocations, need.workgroup_invocations));
+        }
+        Ok(())
+    }
+}
+
 pub struct Vello {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -46,22 +79,23 @@ pub struct Vello {
 }
 
 impl Vello {
-    const STORAGE_BUFFERS: u32 = 8;
-    const INVOCATIONS: u32 = 256;
+    pub const FLOOR_TIER: &'static str = "vello's minimum limits";
     #[cfg(target_os = "linux")]
     const BACKGROUND_NICE: i32 = 10;
 
+    pub fn floor() -> wgpu::Limits {
+        let need = Capacity::VELLO;
+        let base = wgpu::Limits::downlevel_defaults();
+        wgpu::Limits {
+            max_storage_buffers_per_shader_stage: base.max_storage_buffers_per_shader_stage.max(need.storage_buffers_per_stage),
+            max_compute_invocations_per_workgroup: base.max_compute_invocations_per_workgroup.max(need.workgroup_invocations),
+            max_compute_workgroup_size_x: base.max_compute_workgroup_size_x.max(need.workgroup_invocations),
+            ..base
+        }
+    }
+
     pub fn probe(device: &wgpu::Device, _queue: &wgpu::Queue, downlevel: &wgpu::DownlevelCapabilities) -> Result<(), String> {
-        let limits = device.limits();
-        if !downlevel.flags.contains(wgpu::DownlevelFlags::COMPUTE_SHADERS) {
-            return Err("no compute shaders".into());
-        }
-        if limits.max_storage_buffers_per_shader_stage < Self::STORAGE_BUFFERS {
-            return Err(format!("{} storage buffers per stage, vello needs {}", limits.max_storage_buffers_per_shader_stage, Self::STORAGE_BUFFERS));
-        }
-        if limits.max_compute_invocations_per_workgroup < Self::INVOCATIONS || limits.max_compute_workgroup_size_x < Self::INVOCATIONS {
-            return Err(format!("workgroups of {} invocations, vello needs {}", limits.max_compute_invocations_per_workgroup, Self::INVOCATIONS));
-        }
+        Capacity::of(&device.limits(), downlevel).check()?;
         let started = Instant::now();
         let single = NonZeroUsize::new(1);
         Self::checked(device, || Self::renderer(device, false, single).map(drop)).map_err(|e| format!("vello's pipelines do not build: {e}"))?;

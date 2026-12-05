@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::vello::Shared;
+use crate::vello::{Capacity, Shared, Vello};
 
 use super::{Compositor, GpuImage, Offscreen};
 
@@ -138,11 +138,15 @@ pub struct DeviceRequest {
 
 impl DeviceRequest {
     pub fn tiers(features: wgpu::Features, limits: wgpu::Limits) -> Vec<Self> {
-        let fallback = wgpu::Limits::downlevel_defaults().using_resolution(limits.clone());
+        Self::down_to(features, limits, "downlevel limits", wgpu::Limits::downlevel_defaults())
+    }
+
+    pub fn down_to(features: wgpu::Features, limits: wgpu::Limits, lowest: &'static str, floor: wgpu::Limits) -> Vec<Self> {
+        let fallback = floor.using_resolution(limits.clone());
         let tiers = [
             Self { tier: "WebGPU features", features, limits: limits.clone() },
             Self { tier: "no optional features", features: wgpu::Features::empty(), limits },
-            Self { tier: "downlevel limits", features: wgpu::Features::empty(), limits: fallback },
+            Self { tier: lowest, features: wgpu::Features::empty(), limits: fallback },
         ];
         let mut unique: Vec<Self> = Vec::new();
         for tier in tiers {
@@ -314,7 +318,7 @@ impl Gpu {
         for Candidate { adapter, compliant, .. } in candidates {
             let info = adapter.get_info();
             match Self::open_adapter(label, &adapter, compliant, fits) {
-                Ok((device, queue)) => {
+                Ok((device, queue, _)) => {
                     if !errors.is_empty() {
                         log::warn!("{label}: using {} after: {}", info.name, errors.join("; "));
                     }
@@ -326,15 +330,19 @@ impl Gpu {
         Err(errors.join("; "))
     }
 
-    fn open_adapter(label: &str, adapter: &wgpu::Adapter, compliant: bool, fits: &Fits) -> Result<(wgpu::Device, wgpu::Queue), String> {
-        let tiers = DeviceRequest::tiers(webgpu_features(adapter), adapter.limits());
-        let ((device, queue), _) =
-            DeviceRequest::open(label, &tiers, |request| pollster::block_on(adapter.request_device(&request.descriptor(label))).map_err(|e| e.to_string()))?;
+    fn open_adapter(label: &str, adapter: &wgpu::Adapter, compliant: bool, fits: &Fits) -> Result<(wgpu::Device, wgpu::Queue, &'static str), String> {
+        let tiers = DeviceRequest::down_to(webgpu_features(adapter), adapter.limits(), Vello::FLOOR_TIER, Vello::floor());
+        let downlevel = adapter.get_downlevel_capabilities();
+        let ((device, queue), tier) = DeviceRequest::open(label, &tiers, |request| {
+            let (device, queue) = pollster::block_on(adapter.request_device(&request.descriptor(label))).map_err(|e| e.to_string())?;
+            Capacity::of(&device.limits(), &downlevel).check().map_err(|e| format!("vello cannot draw on it: {e}"))?;
+            Ok((device, queue))
+        })?;
         if !compliant {
             fits(&device, &queue, adapter).map_err(|e| format!("not a conformant driver, and {e}"))?;
             log::info!("{label}: {} is not a conformant driver, but it does the work", adapter.get_info().name);
         }
-        Ok((device, queue))
+        Ok((device, queue, tier))
     }
 
     pub fn expect() {

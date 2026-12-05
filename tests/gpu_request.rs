@@ -1,5 +1,10 @@
-use acde::gpu::DeviceRequest;
-use acde::gpu::wgpu::{Features, Limits};
+use std::time::Duration;
+
+use acde::gpu::kurbo::{Affine, Rect};
+use acde::gpu::peniko::{Color, Fill};
+use acde::gpu::wgpu::{self, Features, Limits};
+use acde::gpu::{DeviceRequest, Gpu, PaintScene as _, Scene};
+use acde::vello::{Capacity, Overrides, Vello};
 
 fn limits() -> Limits {
     Limits { max_texture_dimension_2d: 16384, ..Limits::default() }
@@ -21,6 +26,63 @@ fn an_adapter_without_optional_features_is_not_asked_twice() {
     let tiers = DeviceRequest::tiers(Features::empty(), limits());
     let names: Vec<_> = tiers.iter().map(|t| t.tier).collect();
     assert_eq!(names, ["WebGPU features", "downlevel limits"]);
+}
+
+#[test]
+fn a_ladder_can_end_at_a_floor_of_its_own() {
+    let tiers = DeviceRequest::down_to(Features::FLOAT32_FILTERABLE, limits(), Vello::FLOOR_TIER, Vello::floor());
+    let names: Vec<_> = tiers.iter().map(|t| t.tier).collect();
+    assert_eq!(names, ["WebGPU features", "no optional features", "vello's minimum limits"]);
+    let lowest = &tiers[2].limits;
+    assert_eq!(lowest.max_storage_buffers_per_shader_stage, Capacity::VELLO.storage_buffers_per_stage);
+    assert_eq!(lowest.max_texture_dimension_2d, 16384, "the floor keeps the adapter's texture size");
+    assert_eq!(lowest.max_bind_groups, Limits::downlevel_defaults().max_bind_groups, "the rest stays at the downlevel defaults");
+}
+
+#[test]
+fn vello_needs_more_than_the_downlevel_defaults_and_the_floor_gives_it() {
+    let compute = wgpu::DownlevelCapabilities::default();
+    let downlevel = Capacity::of(&Limits::downlevel_defaults(), &compute).check().unwrap_err();
+    assert_eq!(downlevel, "4 storage buffers per shader stage, vello needs 8");
+    assert_eq!(Capacity::of(&Vello::floor(), &compute).check(), Ok(()));
+    assert_eq!(Capacity::of(&Vello::floor(), &compute), Capacity::VELLO);
+    let no_compute = wgpu::DownlevelCapabilities { flags: wgpu::DownlevelFlags::empty(), ..compute.clone() };
+    assert_eq!(Capacity::of(&Vello::floor(), &no_compute).check(), Err("no compute shaders".to_owned()));
+    let small = Limits { max_compute_workgroup_size_x: 128, ..Vello::floor() };
+    assert_eq!(Capacity::of(&small, &compute).check(), Err("workgroups of 128 invocations, vello needs 256".to_owned()));
+}
+
+#[test]
+fn a_device_at_vellos_floor_draws_a_page() {
+    let (_, candidates) = acde::gpu::adapters();
+    let Some(candidate) = candidates.into_iter().next() else { return };
+    let adapter = candidate.adapter;
+    let request = DeviceRequest { tier: Vello::FLOOR_TIER, features: Features::empty(), limits: Vello::floor().using_resolution(adapter.limits()) };
+    let (device, queue) = pollster::block_on(adapter.request_device(&request.descriptor("floor test"))).expect("a device at vello's floor");
+    let gpu = Gpu::new(device, queue, adapter.get_info());
+    device_errors(&gpu, || {
+        let mut vello = Vello::new(&gpu.device, &gpu.queue).expect("vello");
+        assert!(vello.full_pipelines(Duration::from_secs(60)), "the full GPU pipelines build");
+        let mut overrides = Overrides::from(gpu.images.clone());
+        let usage = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
+        let target = acde::gpu::texture(&gpu.device, (64, 64), usage, "floor test target");
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut scene = Scene::new();
+        scene.fill(Fill::NonZero, Affine::IDENTITY, Color::from_rgb8(200, 0, 0), None, &Rect::new(0.0, 0.0, 32.0, 64.0));
+        let white = Color::from_rgba8(255, 255, 255, 255);
+        vello.render([(scene, Affine::IDENTITY)], &mut overrides, &view, (64, 64), white, Some(gpu.shared.as_ref())).expect("render");
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        assert_eq!(gpu.read(&target, [8, 32, 1, 1]).expect("read back"), [200, 0, 0, 255], "the fill");
+        assert_eq!(gpu.read(&target, [48, 32, 1, 1]).expect("read back"), [255, 255, 255, 255], "the base colour");
+    });
+}
+
+fn device_errors(gpu: &Gpu, f: impl FnOnce()) {
+    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    f();
+    if let Some(error) = pollster::block_on(scope.pop()) {
+        panic!("vello on a device at its floor: {error}");
+    }
 }
 
 #[test]

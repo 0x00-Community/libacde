@@ -44,6 +44,15 @@
   可存储可采样的那一种 (离屏画布用). acdes 合成器分配自己的输出缓冲也用它, 不另写一份; src/gpu 的 `Gpu`
   (设备登记, 唯一一份) 包着 src/vello 的 `Shared`. acgpu 和 detour-gpu 0.1 都不再用. acdes 的 crates/paint 只剩线程、GBM 画布、损伤和区域、把帧拆成 `Part`
   (`plane.rs`), 以及 CPU 画页面.
+- **`Gpu::open` 的设备档位与 vello 的下限** (acdev #46): `Gpu::open` / `open_with` 开的设备都要跑 vello (宿主窗口、进程级 `Offscreen`、测试), 所以每个适配器按
+  `DeviceRequest::down_to(特性, 适配器限额, Vello::FLOOR_TIER, Vello::floor())` 依次请求: 全部 WebGPU 可选特性 → 不带可选特性 → `vello's minimum limits`
+  (`Vello::floor()`: downlevel 默认限额, 只把 vello 依赖的几项抬到它要的值, 纹理尺寸取适配器的). 不用 `DeviceRequest::tiers` 最后那档 `downlevel limits`:
+  它每阶段只有 4 个存储缓冲, vello 的管线建不出来 (`Too many bindings of type StorageBuffers … limit is 4, count was 5`), 以前设备照样开、就绪行照样报好,
+  窗口整片白 (lavapipe 上强制这一档复现过, 每个像素都是白的). 每档开好后用 `Capacity::of(设备限额, downlevel).check()` 核对 vello 依赖的几项
+  (计算着色器、每阶段 8 个存储缓冲、256 个调用的工作组, 即 `Capacity::VELLO`; `Vello::probe` 也先查它), 不够就算这档失败 (`vello cannot draw on it: …`),
+  三档都不行换下一个适配器, 全都不行时 `open` 的错误带着这个原因 (宿主窗口就绪行 `ready: false` 的 `error`). vello 不要任何 WebGPU 可选特性 (不要 `SHADER_F16`, 着色器里没有
+  `enable f16`): lavapipe 上按 `no optional features` 开的设备画出的页面和全特性的逐像素相同. 测试在 `tests/gpu_request.rs` (按 vello 下限开的设备画一块红色读回;
+  把下限换成 downlevel 默认限额这一项就失败).
 - **EGL 上的 dma-buf 与 sync_file** (`acde::gpu::egl`, 只在 Linux; 网页光栅和 acdes 合成器的 EGL 后端共用这一份): `Egl::new(&device)` 从 wgpu 的
   OpenGL ES 设备经 hal (`as_hal::<Gles>`、`context()`) 取 EGL 实例和 display, 要求 `EGL_EXT_image_dma_buf_import` 和 `GL_OES_EGL_image`, 缺了报出缺哪个.
   - `modifiers(fourcc)`: `eglQueryDmaBufModifiersEXT` 报的修饰符带 `external_only`; 没有 `EGL_EXT_image_dma_buf_import_modifiers` 或驱动一个也不报时只给线性.

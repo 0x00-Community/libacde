@@ -27,7 +27,7 @@ pub use offscreen::Exported;
 pub use offscreen::{GpuImage, ImageSet, Overrides, Shared};
 #[cfg(target_os = "linux")]
 pub use raster::Raster;
-pub use vello_scene::Vello;
+pub use vello_scene::{Capacity, Vello};
 pub use {crate::gpu, vello};
 
 fn texture(device: &wgpu::Device, (width, height): (u32, u32), usage: wgpu::TextureUsages, label: &str) -> wgpu::Texture {
