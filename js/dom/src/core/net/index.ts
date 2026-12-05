@@ -27,6 +27,7 @@ import { Headers, type HeadersInit } from './headers'
 import { appSchemes, HOME_ORIGIN } from '../schemes'
 
 export const net = {
+  url: () => 'http://acde.local/',
   base: () => 'http://acde.local/',
   log: true,
 }
@@ -49,7 +50,7 @@ function warnOnce(method: string, url: string, what: string): void {
   let key: string
   try {
     const parsed = new URL(url)
-    key = `${method} ${parsed.origin === new URL(net.base()).origin ? '' : parsed.origin}${parsed.pathname}`
+    key = `${method} ${parsed.origin === new URL(net.url()).origin ? '' : parsed.origin}${parsed.pathname}`
   } catch {
     key = `${method} ${url}`
   }
@@ -88,7 +89,7 @@ export const NO_NETWORK = 'another host, and this page has no network'
 
 export function unreachable(url: string): string {
   try {
-    if (new URL(url).origin === new URL(net.base()).origin) return 'no such file in the app, and no backend to ask'
+    if (new URL(url).origin === new URL(net.url()).origin) return 'no such file in the app, and no backend to ask'
   } catch {
   }
   return NO_NETWORK
@@ -168,8 +169,8 @@ function inline(url: string): Loaded | null {
 /** Where the page (or worker) is, for routing: its origin, so that a worker run from a blob: URL (whose own URL has
  * no host) still reaches its app's backend at the origin that made it. */
 function ownPlace(): URL {
-  const base = new URL(net.base())
-  return base.origin === 'null' ? base : new URL(`${base.origin}/`)
+  const own = new URL(net.url())
+  return own.origin === 'null' ? own : new URL(`${own.origin}/`)
 }
 
 /** Where `url` loads from: itself, or the URL of the page's origin an acde:window alias gives it. */
@@ -566,7 +567,7 @@ export function exchange(
   const on = tracking(tracked, given)
   const withCookies = request.credentials !== 'omit'
   const include = request.credentials === 'include'
-  const own = new URL(net.base()).origin
+  const own = new URL(net.url()).origin
   let origin = own
   let current: number | null = null
   let finished = false

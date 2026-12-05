@@ -27,6 +27,7 @@ export const pendingElement = { local: null as string | null, ns: Ns.Html as Ns 
 export const flags = {
   inlineHandlers: false,
   formAttributes: false,
+  baseElements: false,
 }
 
 export const HANDLER_TYPES = [
@@ -51,11 +52,13 @@ const windowDecided = new Set<string>()
 const HANDLER_ATTRIBUTE = /\son[a-z]+\s*=/i
 const FORM_ATTRIBUTE = /\sform\s*=/i
 const LINK_ELEMENT = /<link[\s/>]/i
+const BASE_ELEMENT = /<base[\s/>]/i
 
 export function noteMarkup(html: string): void {
   if (!flags.inlineHandlers && env.scripting && HANDLER_ATTRIBUTE.test(html)) flags.inlineHandlers = true
   if (!flags.formAttributes && FORM_ATTRIBUTE.test(html)) flags.formAttributes = true
   if (LINK_ELEMENT.test(html)) loads.expect()
+  if (!flags.baseElements && BASE_ELEMENT.test(html)) flags.baseElements = true
 }
 
 export const customAttributes = {

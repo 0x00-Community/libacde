@@ -4,9 +4,10 @@ import { G, getters, host, queueTask, tag } from '../core/host'
 import { URL } from '../core/url'
 import { NONE, NodeType, Ns } from '../native'
 import { ACTIVATION, activation, MouseEvent, ToggleEvent } from './events'
+import { againstDocumentUrl, settleBase } from './base'
 import { customClass, customName } from './custom'
 import {
-  ATTRIBUTE_CHANGED, BODY_WINDOW_TYPES, dataset, Element, HANDLER_TYPES, LOCAL, NS, pendingElement, reflectsWindow, setAttribute, setWindowHandler,
+  ATTRIBUTE_CHANGED, BODY_WINDOW_TYPES, dataset, Element, flags, HANDLER_TYPES, LOCAL, NS, pendingElement, reflectsWindow, setAttribute, setWindowHandler,
   tokenList, windowHandlerOf, type DOMStringMap, type DOMTokenList,
 } from './element'
 import { loads, resolveUrl } from './env'
@@ -308,10 +309,21 @@ export const HTMLMetaElement = simple('HTMLMetaElement', 'meta', (p) => {
   string(p, 'media')
   string(p, 'scheme')
 })
-export const HTMLBaseElement = simple('HTMLBaseElement', 'base', (p) => {
-  url(p, 'href')
-  string(p, 'target')
-})
+export class HTMLBaseElement extends HTMLElement {
+  get href(): string {
+    const raw = dom.getAttribute(this[ID], 'href')
+    return raw === null ? againstDocumentUrl('') : againstDocumentUrl(raw)
+  }
+  set href(value: string) {
+    setAttribute(this, 'href', String(value))
+  }
+  override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
+    super[ATTRIBUTE_CHANGED](name, value)
+    if (name === 'href') settleBase()
+  }
+}
+string(HTMLBaseElement.prototype, 'target')
+register(HTMLBaseElement, 'base')
 export const HTMLTitleElement = simple('HTMLTitleElement', 'title', textAlias)
 export const HTMLMapElement = simple('HTMLMapElement', 'map', (p) => string(p, 'name'))
 export const HTMLEmbedElement = simple('HTMLEmbedElement', 'embed', (p) => {
@@ -776,6 +788,7 @@ classes.of = (type, ns, local) => {
 export const documentClass = { cls: null as unknown as new () => Node, html: null as unknown as new () => Node, xml: null as unknown as new () => Node }
 
 export function createHtml(local: string): HTMLElement {
+  if (local === 'base') flags.baseElements = true
   const id = dom.createElement(Ns.Html, local)
   pendingElement.local = local
   pendingElement.ns = Ns.Html

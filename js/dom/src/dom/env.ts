@@ -6,6 +6,7 @@ import type { SessionHandoff } from './navigation'
 let documentUrl = 'http://acde.local/'
 
 export const documentUrlWatch = { changed: (_href: string): void => {} }
+export const documentBase = { url: (): string => documentUrl }
 
 export const env = {
   get url(): string {
@@ -110,7 +111,7 @@ export interface RangedFiles {
 }
 
 export function resolveUrl(url: string): string {
-  return host.parseUrl(url, env.url)?.href ?? url
+  return host.parseUrl(url, documentBase.url())?.href ?? url
 }
 
 export const loads = {

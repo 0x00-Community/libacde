@@ -58,7 +58,7 @@ function environment(url: string, name: string): WorkerEnv {
   return {
     url,
     name,
-    origin: parsed.protocol === 'data:' ? 'null' : parsed.protocol === 'blob:' ? new URL(net.base()).origin : parsed.origin,
+    origin: parsed.protocol === 'data:' ? 'null' : parsed.protocol === 'blob:' ? new URL(net.url()).origin : parsed.origin,
     userAgent: String(navigator.userAgent ?? ''),
     platform: String(navigator.platform ?? ''),
     language: String(navigator.language ?? 'en-US'),
@@ -84,13 +84,13 @@ export class Worker extends EventTarget {
     const name = options?.name === undefined ? '' : String(options.name)
     let url: URL
     try {
-      url = new URL(href, (G.document as { baseURI?: string } | undefined)?.baseURI ?? net.base())
+      url = new URL(href, net.base())
       const aliased = host.urlAlias?.(url.href)
       if (aliased) url = new URL(aliased)
     } catch {
       throw new DOMException(`${what}: The script URL ${href} is invalid.`, 'SyntaxError')
     }
-    const own = new URL(net.base()).origin
+    const own = new URL(net.url()).origin
     if (url.protocol !== 'blob:' && url.protocol !== 'data:' && url.origin !== own) {
       throw new DOMException(`${what}: Script at '${url.href}' cannot be accessed from origin '${own}'.`, 'SecurityError')
     }

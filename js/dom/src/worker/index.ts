@@ -334,6 +334,7 @@ export function installWorkerScope(
       workerLocation = new WorkerLocation(KEY, given.url)
       workerNavigator = new WorkerNavigator(KEY, given)
       objectUrlOrigin.value = given.origin
+      net.url = () => given.url
       net.base = () => given.url
       if (backend) installBackendTransport({ ...backend, port: given.backendPort })
       const flush = (): void => {

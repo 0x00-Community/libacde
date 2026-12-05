@@ -4,6 +4,7 @@ import { now as clockNow } from '../core/clock'
 import { PERFORMANCE_INTERNALS, type Performance } from '../core/performance'
 import { scriptBytes } from '../core/net'
 import { URL } from '../core/url'
+import { resetBase } from './base'
 import { noteMarkup, parsed, type Element } from './element'
 import type { Node } from './node'
 import { env, resolveUrl } from './env'
@@ -157,6 +158,7 @@ function parsePage(source: string, contentType: string, old: Uint32Array): Scrip
     noteMarkup(source)
     const type = documentType(contentType)
     pageLines = type === 'text/html' ? source.split(/\r\n?|\n/) : []
+    resetBase()
     if (type === 'text/html') dom.parseDocument(source)
     else {
       documents.xml = true

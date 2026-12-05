@@ -235,6 +235,7 @@ export let mutationVersion = 0
 export function changed(): void {
   version++
 }
+export const treeWatch = { changed: (): void => {} }
 export function mutated(): void {
   version++
   mutationVersion++
@@ -242,6 +243,7 @@ export function mutated(): void {
 export function treeChanged(): void {
   mutated()
   treeVersion++
+  treeWatch.changed()
 }
 
 export let layoutEpoch = 0

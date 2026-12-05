@@ -52,6 +52,7 @@ export function installWorldScope(global: typeof globalThis, hostNative: HostNat
     CompressionStream, DecompressionStream,
   })
   objectUrlOrigin.value = options.origin
+  net.url = options.url
   net.base = options.url
   if (options.backend) installBackendTransport({ ...options.backend, port: options.backendPort })
   hostNative.setModuleSource?.(moduleSource)

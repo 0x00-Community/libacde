@@ -50,7 +50,8 @@ import { CustomElementRegistry } from './dom/custom'
 import * as editing from './dom/editing'
 import { Document, DOMImplementation, DOMParser, documentState, FontFace, FontFaceSet, HTMLDocument, XMLDocument, XMLSerializer } from './dom/document'
 import { Attr, DOMStringMap, DOMTokenList, Element, flags, LOCAL, NamedNodeMap } from './dom/element'
-import { documentUrlWatch, env, frames, loads } from './dom/env'
+import { baseUrl, baseWatch, resetBase } from './dom/base'
+import { env, frames, loads } from './dom/env'
 import * as events from './dom/events'
 import { activeHooks, focus } from './dom/focus'
 import * as forms from './dom/forms'
@@ -247,13 +248,14 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
     })
   })
   appSchemes.load(options.schemes ?? [])
-  documentUrlWatch.changed = (href) => domNative.setBaseUrl(href)
-  domNative.setBaseUrl(env.url)
+  baseWatch.renderer = (url) => domNative.setBaseUrl(url)
   env.url = hostNative.parseUrl(options.url, null)?.href ?? options.url
+  resetBase()
   env.scripting = options.scripting ?? true
   env.opaqueOrigin = options.opaqueOrigin ?? false
   objectUrlOrigin.value = new URL(env.url).origin
-  net.base = () => env.url
+  net.url = () => env.url
+  net.base = baseUrl
   net.log = options.logNetwork ?? true
   readViewport()
   if (options.screen) Object.assign(screenSize, options.screen)

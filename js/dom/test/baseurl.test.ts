@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { page } from './harness.ts'
+import { createWeb, page } from './harness.ts'
 
 test('base url: the renderer resolves against the document url, and follows pushState / replaceState / traversal', async () => {
   using web = await page('<!doctype html><html><body></body></html>', { url: 'http://acde.local/games/kart/index.html' })
@@ -12,4 +12,121 @@ test('base url: the renderer resolves against the document url, and follows push
   web.run('history.back()')
   await web.wait(5)
   assert.equal(web.dom.baseUrl, 'http://acde.local/games/kart/index.html')
+})
+
+const BASED = (href: string, body = '') => `<!doctype html><html><head><base href="${href}"></head><body>${body}</body></html>`
+
+test('base url: <base href> is the base of reflected URLs and of what the renderer resolves, after pushState too (#25)', async () => {
+  using web = await page(BASED('/'), { url: 'http://acde.local/' })
+  const got = web.json<string[]>(`(() => {
+    history.pushState(null, '', '/probe/deep/page')
+    const i = new Image()
+    i.src = 'assets/images/tj-logo.svg?probe=1'
+    document.body.appendChild(i)
+    const a = document.createElement('a')
+    a.href = 'next?x=1#y'
+    return [location.pathname, document.baseURI, document.body.baseURI, i.src, a.href, a.pathname]
+  })()`)
+  assert.deepEqual(got, ['/probe/deep/page', 'http://acde.local/', 'http://acde.local/', 'http://acde.local/assets/images/tj-logo.svg?probe=1', 'http://acde.local/next?x=1#y', '/next'])
+  assert.equal(web.dom.baseUrl, 'http://acde.local/', 'the renderer resolves the <img> against the base, not /probe/deep/')
+})
+
+test('base url: the base is frozen when the <base> takes effect; a later URL change does not move it, base.href reads against the document URL', async () => {
+  using web = await page(BASED('sub/'), { url: 'http://acde.local/app/index.html' })
+  assert.equal(web.run('document.baseURI'), 'http://acde.local/app/sub/')
+  assert.equal(web.dom.baseUrl, 'http://acde.local/app/sub/')
+  web.run('history.pushState(null, "", "/x/y/z")')
+  assert.deepEqual(web.json('[document.baseURI, document.querySelector("base").href, (() => { const i = new Image(); i.src = "p.png"; return i.src })()]'),
+    ['http://acde.local/app/sub/', 'http://acde.local/x/y/sub/', 'http://acde.local/app/sub/p.png'])
+  assert.equal(web.dom.baseUrl, 'http://acde.local/app/sub/')
+})
+
+test('base url: changing, removing and inserting <base> moves the base; data: and javascript: hrefs fall back to the document URL', async () => {
+  using web = await page(BASED('/one/'), { url: 'http://acde.local/a/b' })
+  const steps = web.json<[string, string][]>(`(() => {
+    const out = []
+    const at = () => { const i = new Image(); i.src = 'x'; out.push([document.baseURI, i.src]) }
+    const base = document.querySelector('base')
+    at()
+    base.href = '/two/'
+    at()
+    base.setAttribute('href', 'data:text/html,hi')
+    at()
+    base.setAttribute('href', 'javascript:void 0')
+    at()
+    base.setAttribute('href', '/three/')
+    const second = document.createElement('base')
+    second.href = '/later/'
+    document.body.append(second)
+    at()
+    base.removeAttribute('href')
+    at()
+    second.remove()
+    at()
+    document.head.innerHTML = '<base href="/inner/">'
+    at()
+    document.head.firstChild.remove()
+    document.head.insertAdjacentHTML('beforeend', '<base href="/adjacent/">')
+    at()
+    document.head.firstChild.outerHTML = '<base href="/outer/">'
+    at()
+    document.head.replaceChildren()
+    at()
+    return out
+  })()`)
+  assert.deepEqual(steps, [
+    ['http://acde.local/one/', 'http://acde.local/one/x'],
+    ['http://acde.local/two/', 'http://acde.local/two/x'],
+    ['http://acde.local/a/b', 'http://acde.local/a/x'],
+    ['http://acde.local/a/b', 'http://acde.local/a/x'],
+    ['http://acde.local/three/', 'http://acde.local/three/x'],
+    ['http://acde.local/later/', 'http://acde.local/later/x'],
+    ['http://acde.local/a/b', 'http://acde.local/a/x'],
+    ['http://acde.local/inner/', 'http://acde.local/inner/x'],
+    ['http://acde.local/adjacent/', 'http://acde.local/adjacent/x'],
+    ['http://acde.local/outer/', 'http://acde.local/outer/x'],
+    ['http://acde.local/a/b', 'http://acde.local/a/x'],
+  ])
+  assert.equal(web.dom.baseUrl, 'http://acde.local/a/b')
+})
+
+test('base url: a <script src> in the page loads against <base href>, as ToolJet\'s index.html at a nested path needs (#25)', async () => {
+  using web = createWeb({ url: 'http://acde.local/a/b' })
+  web.host.assets.set('/main.js', 'window.ran = "root"')
+  web.host.assets.set('/a/main.js', 'window.ran = "nested"')
+  await web.internals.loadPage(BASED('/', '<script src="main.js"></script>'))
+  await web.wait(5)
+  assert.equal(web.run('window.ran'), 'root')
+})
+
+test('base url: fetch parses against <base href> but routes by the document\'s origin, even when the base is another origin', async () => {
+  using web = createWeb({ url: 'http://acde.local/deep/page' })
+  web.host.assets.set('/assets/data.txt', 'root')
+  web.host.assets.set('/deep/assets/data.txt', 'nested')
+  web.host.assets.set('/own.txt', 'own')
+  await web.internals.loadPage(BASED('/'))
+  const got = await web.run<Promise<string>>(`(async () => {
+    const r = await fetch('assets/data.txt')
+    const x = new XMLHttpRequest()
+    x.open('GET', 'assets/data.txt', false)
+    x.send()
+    return JSON.stringify([r.url, await r.text(), new Request('q').url, x.responseText])
+  })()`)
+  assert.deepEqual(JSON.parse(got), ['http://acde.local/assets/data.txt', 'root', 'http://acde.local/q', 'root'])
+  const foreign = await web.run<Promise<string>>(`(async () => {
+    document.querySelector('base').href = 'https://cdn.example/lib/'
+    const i = new Image()
+    i.src = 'logo.png'
+    const own = await (await fetch('http://acde.local/own.txt')).text()
+    return JSON.stringify([document.baseURI, i.src, new Request('q').url, own, location.origin])
+  })()`)
+  assert.deepEqual(JSON.parse(foreign), ['https://cdn.example/lib/', 'https://cdn.example/lib/logo.png', 'https://cdn.example/lib/q', 'own', 'http://acde.local'])
+})
+
+test('base url: a new page in the same web starts again from its own URL, without the last page\'s <base>', async () => {
+  using web = await page(BASED('/old/'), { url: 'http://acde.local/a/b' })
+  assert.equal(web.dom.baseUrl, 'http://acde.local/old/')
+  await web.internals.loadPage('<!doctype html><html><head></head><body></body></html>')
+  assert.equal(web.run('document.baseURI'), 'http://acde.local/a/b')
+  assert.equal(web.dom.baseUrl, 'http://acde.local/a/b')
 })

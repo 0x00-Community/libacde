@@ -189,7 +189,7 @@ const timeRanges = (end: number) => rangesOf(end > 0 ? [[0, end]] : [])
 
 function ownOrigin(url: string): boolean {
   try {
-    return new URL(url).origin === new URL(net.base()).origin
+    return new URL(url).origin === new URL(net.url()).origin
   } catch {
     return false
   }
