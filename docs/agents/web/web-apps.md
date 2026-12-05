@@ -188,24 +188,28 @@
   147 → 277 / 2369 (`DOMParser-parseFromString-xml-parsererror` 23 / 23、`XMLSerializer-serializeToString` 29 / 33、实体、CDATA、往返全过;
   剩下的大多是 `innerHTML` 的 Trusted Types、`createContextualFragment`、`positional-methods` 那批和 iframe); `dom/nodes` 3066 → 4114 / 6112
   (62 个文件变好, 没有变差的; `createElementNS`、`createDocument`、`*NS` 的属性和集合、处理指令、选择器大小写).
-- **XPath** (DOM 3 XPath 照浏览器现在的样子, acde-dom `dom/xpath/`): `XPathEvaluator` (能 `new`)、`XPathExpression`、`XPathResult` 三个接口,
+- **XPath** (DOM 3 XPath 照 Chrome 现在的样子, acde-dom `dom/xpath/`): `XPathEvaluator` (能 `new`)、`XPathExpression`、`XPathResult` 三个接口,
   `Document` 上有 `evaluate` / `createExpression` / `createNSResolver` (返回传进来的节点, 照 DOM 标准). 分层: `syntax.ts` 词法和递归下降语法
   (XPath 1.0 的消歧规则, 缩写展开成完整的步, 函数元数在解析时查), `evaluate.ts` 把语法树编成闭包, `axes.ts` 十三个轴 (`namespace` 轴和 Chrome
-  一样总是空), `functions.ts` 27 个核心函数, `values.ts` 四种值的转换 (数字转字符串不用指数, 照 XPath 1.0), `model.ts` 节点集与文档序,
-  `evaluator.ts` 是接口. 节点就是原生 id, 属性是 `XAttr` (所属元素 + 下标, 一次求值里每个元素的属性只读一次 `attributesNS`), 结果里才换成
-  `Attr` (`attrFor`, 和 `getAttributeNode` 同一个对象); `Attr` 也能当上下文节点. 前缀在建表达式时经解析器求出 (Chrome 的做法, 解析器的异常原样抛出),
-  没有解析器或解析出 `null` 是 `NamespaceError`, 语法错是 `SyntaxError`, 求值时的类型错 (`count(1)`、对非节点集取步) 是 `SyntaxError`
-  「Type conversion failed」 (Chrome 原文); 没有解析器的表达式按字符串缓存编译结果 (64 个, HTMX 每次处理都用同一条). 上下文节点是
-  `DocumentFragment` / `DocumentType` 时 `NotSupportedError`, 结果类型大于 9 时 `NotSupportedError` (`unsigned short` 先取模). HTML 文档里不带前缀的名字
-  只配 HTML 命名空间的元素, 不分大小写; 别的命名空间要前缀且区分大小写; 属性名照 Firefox, 测试名转小写后和 HTML 元素上没命名空间的属性比.
-  `hx-on:click` 这类带冒号的属性 (HTML 解析器给的, 没有前缀) 的 `name()` 就是整个名字. 性能: `//名字` 一次 `getElementsByTagNameNS`
-  (文档里有 XML 文档或用 `createElementNS` 建过带大写字母的 HTML 元素 (`documents.mixedCase`) 时退成 `querySelectorAll('*')` 再逐个比),
-  `//*` 一次 `querySelectorAll('*')`, `//x` 只在后面的谓词不看位置时并成 `descendant::x`; 文档序靠一次 `querySelectorAll('*')` 建的下标排,
-  已知有序的步 (孩子、属性、单个上下文) 不排. 已知是元素的上下文不再问 `nodeType` (`Env.elementContext`). 迭代器结果记下
-  `realm.ts` 的 `mutationVersion` (`mutated()`: 增删节点、改属性、改文字都加一, 样式表和窗口大小不算), 变了以后 `iterateNext` 抛
-  `InvalidStateError`; 快照在求值时就包好对象, 之后删掉节点也还在. 测试 `js/dom/test/xpath.test.ts` (轴、函数、比较、错误、结果类型、迭代器失效、
-  `Attr`、命名空间、HTML / XML 大小写、HTMX 2 的 `hx-on` 扫描、1 万个元素的性能和原生调用次数). 和浏览器不同的: `$变量` 求值时抛 `SyntaxError`
-  (Chrome 当空字符串), 数字转字符串不用指数 (Chrome 对 1e21 以上给 `1e+21`), 计数器是整个 realm 一个, 改别的文档也会让迭代器失效.
+  一样总是空), `functions.ts` 27 个核心函数, `values.ts` 四种值的转换, `model.ts` 节点集与文档序, `evaluator.ts` 是接口. 节点就是原生 id,
+  属性是 `XAttr` (所属元素 + 下标, 一次求值里每个元素的属性只读一次 `attributesNS`), 结果里才换成 `Attr` (`attrFor`, 和 `getAttributeNode` 同一个
+  对象); `Attr` 也能当上下文节点. 下面这些在 Chrome 里逐条对过 (同一个页面跑同样的探针): 前缀在建表达式时经解析器求出 (函数、带
+  `lookupNamespaceURI` 的对象或节点); 解析器抛异常时报告出去、当作没有, 没有可调用的 `lookupNamespaceURI` 也当作没有, 前缀解析不出是
+  `NamespaceError`; 解析器不是对象是 `TypeError`. 语法错是 `SyntaxError`, 求值时的类型错 (`count(1)`、`'a' | 'b'`、对数字取步) 是 `SyntaxError`
+  「Type conversion failed while evaluating the expression.」; 没绑定的 `$变量` 是空字符串, 前缀解析不出的 `$p:x` 是 `SyntaxError`. 上下文节点是
+  `DocumentFragment` / `DocumentType` 时 `NotSupportedError`; 结果类型先按 `unsigned short` 取模, 大于 9 时和 `ANY_TYPE` 一样取表达式自己的类型.
+  没有解析器的表达式按字符串缓存编译结果 (64 个, HTMX 每次处理都用同一条). HTML 文档里不带前缀的名字只配 HTML 命名空间的元素, 不分大小写
+  (`createElementNS` 建的 `DIV` 也配 `//div`); 别的命名空间要前缀且区分大小写; 属性名转小写后和 HTML 元素上没命名空间的属性比. `hx-on:click`
+  这类带冒号的属性 (HTML 解析器和 `setAttribute` 给的都没有前缀) 的 `name()` / `local-name()` 都是整个名字. `lang()` 只看 `xml:lang`.
+  性能: `//名字` 一次 `getElementsByTagNameNS` (文档里有 XML 文档或用 `createElementNS` 建过带大写字母的 HTML 元素 (`documents.mixedCase`) 时
+  退成 `querySelectorAll('*')` 再逐个比), `//*` 一次 `querySelectorAll('*')`, `//x` 只在后面的谓词不看位置时并成 `descendant::x`; 文档序靠一次
+  `querySelectorAll('*')` 建的下标排, 已知有序的步 (孩子、属性、单个上下文) 不排. 已知是元素的上下文不再问 `nodeType` (`Env.elementContext`),
+  属性所属元素的命名空间只在按名字比属性时才问. 迭代器结果记下 `realm.ts` 的 `mutationVersion` (`mutated()`: 增删节点、`setAttribute` 类改属性、
+  改文字都加一; 样式表、窗口大小和 `el.style` / `cssText` 改的内联样式不算, 和 Chrome 一样), 变了以后 `iterateNext` 抛 `InvalidStateError`;
+  快照在求值时就包好对象, 之后删掉节点也还在. 测试 `js/dom/test/xpath.test.ts` (照 WPT `domxpath` 的题目自己写的: 轴、函数、比较、错误、结果类型、
+  迭代器失效、`Attr`、解析器、HTML / XML 大小写、HTMX 2 的 `hx-on` 扫描、1 万个元素的性能和原生调用次数). 和 Chrome 不同的: 数字转字符串照
+  XPath 1.0 不用指数 (Chrome 给 `1.00000e+21`、`1.00000e-7`); 从 `Attr` 出发的 `/` 是所在树的根 (照规范和 Firefox, Chrome 给那个 `Attr` 自己);
+  计数器整个 realm 一个, 改别的文档 (DOMParser、`createHTMLDocument`) 也会让页面文档上的迭代器失效 (Chrome 按文档分).
 - **XML 页面** (https://html.spec.whatwg.org/#read-xml, acde-dom `dom/page.ts` `loadPage`, render `Dom::parse_xml_document`): 从服务器取的页面
   (`PageSource.served`) 带着响应的 `Content-Type` 交给 `loadPage`; 类型的本质 (去掉参数、转小写) 是 XML MIME 类型 (`text/xml`、
   `application/xml` 或子类型以 `+xml` 结尾: `.xht` / `.xhtml` 的 `application/xhtml+xml`、`image/svg+xml` …) 时用上面的 XML 解析器解析成页面,
