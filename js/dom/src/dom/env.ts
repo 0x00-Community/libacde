@@ -1,6 +1,9 @@
 import type { Blob } from '../core/blob'
 import { host } from '../core/host'
 import type { DialogAnswer, DialogType } from '../core/observe'
+import { NONE, NodeType } from '../native'
+import type { Document } from './document'
+import { documentId, dom, wrap } from './realm'
 
 let documentUrl = 'http://acde.local/'
 
@@ -106,8 +109,26 @@ export interface RangedFiles {
   abortWrite(id: string): Promise<void>
 }
 
+let pushedBase = ''
+
+export const documentBase = {
+  url: (): string => pushedBase || documentUrl,
+  changed(): void {
+    const base = wrap<Document>(documentId)?.baseURI ?? documentUrl
+    if (base === pushedBase) return
+    pushedBase = base
+    dom.setBaseUrl(base)
+  },
+}
+
+export function holdsBase(id: number): boolean {
+  const kind = dom.nodeType(id)
+  if (kind === NodeType.Element) return dom.localName(id) === 'base' || dom.querySelector(id, 'base') !== NONE
+  return kind === NodeType.DocumentFragment && dom.querySelector(id, 'base') !== NONE
+}
+
 export function resolveUrl(url: string): string {
-  return host.parseUrl(url, env.url)?.href ?? url
+  return host.parseUrl(url, documentBase.url())?.href ?? url
 }
 
 export const loads = {

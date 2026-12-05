@@ -14,7 +14,7 @@ import { focus, focusedElement } from './focus'
 import { createHtml, documentClass, type HTMLElement } from './html'
 import {
   CDATASection, Comment, cssString, DocumentFragment, elementById, DocumentType, Node, nodeKind, ParentNodeMixin,
-  ProcessingInstruction, baseHooks, HTMLCollection, liveCollection, mixin, type NodeList, staticNodeListOfIds, Text, cloneOf, remove,
+  ProcessingInstruction, HTMLCollection, liveCollection, mixin, type NodeList, staticNodeListOfIds, Text, cloneOf, remove,
 } from './node'
 import { HTML_NS, KNOWN, SVG_NS, validateAndExtract, validElementLocalName, documents } from './namespaces'
 import { CaretPosition, getSelection, Range, type Selection } from './range'
@@ -834,5 +834,3 @@ function execCommand(command: string, value: string): boolean {
       return false
   }
 }
-
-baseHooks.url = () => (wrap<Document>(documentId)?.baseURI ?? env.url)

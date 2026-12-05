@@ -50,7 +50,7 @@ import { CustomElementRegistry } from './dom/custom'
 import * as editing from './dom/editing'
 import { Document, DOMImplementation, DOMParser, documentState, FontFace, FontFaceSet, HTMLDocument, XMLDocument, XMLSerializer } from './dom/document'
 import { Attr, DOMStringMap, DOMTokenList, Element, flags, LOCAL, NamedNodeMap } from './dom/element'
-import { documentUrlWatch, env, frames, loads } from './dom/env'
+import { documentBase, documentUrlWatch, env, frames, loads } from './dom/env'
 import * as events from './dom/events'
 import { activeHooks, focus } from './dom/focus'
 import * as forms from './dom/forms'
@@ -227,8 +227,8 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       if (destination === 'style') loads.expect()
     })
   })
-  documentUrlWatch.changed = (href) => domNative.setBaseUrl(href)
-  domNative.setBaseUrl(env.url)
+  documentUrlWatch.changed = () => documentBase.changed()
+  documentBase.changed()
   env.url = hostNative.parseUrl(options.url, null)?.href ?? options.url
   env.scripting = options.scripting ?? true
   env.opaqueOrigin = options.opaqueOrigin ?? false

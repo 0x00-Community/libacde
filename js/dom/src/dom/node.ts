@@ -8,6 +8,7 @@ import { adopt, attach, changed, CONNECTED, constructing, detach, documentId, do
 import type { Document } from './document'
 import type { Element } from './element'
 import { documents, locateNamespace, lookupPrefixOf, namespaceOf, nullable } from './namespaces'
+import { documentBase, holdsBase } from './env'
 
 export const ANY_PARENT = -2
 
@@ -248,8 +249,10 @@ export function insert(parent: Node, node: Node, ref: Node | null): void {
   const wasConnected = fragment ? false : node[CONNECTED]
   const connected = parent[CONNECTED]
   const pinned = wasConnected !== connected ? dom.pinnedIn(nid) : null
+  const rebases = connected && holdsBase(nid)
   guard(() => dom.insertBefore(pid, nid, rid))
   treeChanged()
+  if (rebases) documentBase.changed()
   if (pinned) {
     if (connected) attach(fragment ? pinned.filter((id) => id !== nid) : pinned)
     else detach(pinned)
@@ -271,11 +274,13 @@ export function insert(parent: Node, node: Node, ref: Node | null): void {
 export function remove(node: Node): void {
   const nid = node[ID]
   const mo = observing(), ranges = rangeHooks.active() && rangeHooks.relevant(ANY_PARENT, node)
+  const rebases = node[CONNECTED] && holdsBase(nid)
   if (!mo && !ranges) {
     const pinned = node[CONNECTED] ? dom.pinnedIn(nid) : null
     guard(() => dom.remove(nid))
     treeChanged()
     if (pinned) detach(pinned)
+    if (rebases) documentBase.changed()
     return
   }
   const pid = dom.parent(nid)
@@ -287,6 +292,7 @@ export function remove(node: Node): void {
   guard(() => dom.remove(nid))
   treeChanged()
   if (pinned) detach(pinned)
+  if (rebases) documentBase.changed()
   if (observers) recordChildList(pid, observers, [], [node], prev, next)
 }
 
@@ -297,6 +303,7 @@ export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () =
   if (observers) for (const id of dom.childNodes(pid)) removed.push(wrap<Node>(id)!)
   if (rangeHooks.active() && rangeHooks.relevant(pid, parent)) rangeHooks.replacing(parent)
   const connected = parent[CONNECTED]
+  const hadBase = connected && holdsBase(pid)
   let before: Uint32Array | null = null
   if (connected) before = dom.pinnedIn(pid)
   else for (const node of incoming) if (node[CONNECTED]) detach(dom.pinnedIn(node[ID]))
@@ -307,6 +314,7 @@ export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () =
   }
   guard(mutate)
   treeChanged()
+  if (hadBase || (connected && holdsBase(pid))) documentBase.changed()
   if (connected) {
     const after = dom.pinnedIn(pid)
     const was = new Set(before!)
@@ -398,7 +406,7 @@ export class Node extends EventTarget implements Wrapper {
   }
 
   get baseURI(): string {
-    return baseHooks.url()
+    return documentBase.url()
   }
 
   get isConnected(): boolean {
@@ -595,8 +603,6 @@ function equalElements(a: number, b: number): boolean {
   const ca = dom.childNodes(a), cb = dom.childNodes(b)
   return ca.length === cb.length && ca.every((id, i) => equalNodes(wrap<Node>(id)!, wrap<Node>(cb[i]!)!))
 }
-
-export const baseHooks = { url: () => '' }
 
 export const clonedHooks: ((clone: Node) => void)[] = []
 

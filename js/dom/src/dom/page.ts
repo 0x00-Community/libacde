@@ -6,7 +6,7 @@ import { scriptSource } from '../core/net'
 import { URL } from '../core/url'
 import { noteMarkup, parsed, type Element } from './element'
 import type { Node } from './node'
-import { env, resolveUrl } from './env'
+import { documentBase, env, resolveUrl } from './env'
 import { documentState } from './document'
 import { documents } from './namespaces'
 import { HTMLScriptElement } from './html'
@@ -160,6 +160,7 @@ function parsePage(source: string, contentType: string): Script[] {
     }
     documentState.kind = dom.documentInfo(documentId)
     treeChanged()
+    documentBase.changed()
     roots()
     parsed(wrap<Node>(documentId)!)
     const scripts = [...dom.querySelectorAll(documentId, 'script')].map((id) => wrap<Script>(id)!)

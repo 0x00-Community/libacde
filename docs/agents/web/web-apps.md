@@ -30,9 +30,13 @@
   它抛错时报到控制台, 文档照常载入. 只给应用窗口, 桌面页和 `<iframe>` 的子文档不跑. 用途: 给移植来的程序 (如 Electron 应用的 preload) 先铺好环境.
   `window.world: 'isolated'` 时它跑在这个文档的隔离世界里 (自己的全局和内建, 经膜操作页面的 DOM, 用 `acde:world` 的 `exposeInMainWorld` 给页面接口),
   见 `docs/agents/runtime/realms.md`「隔离世界」.
-- **相对地址**: 都按文档的地址解析, 和浏览器一样: acde-dom 的 `env.url` 一变 (加载、`pushState` / `replaceState`、前进后退) 就经 DomNative
-  `setBaseUrl` 交给 render (blitz `set_base_url`), 所以 HTML 里写的、JS 设的属性 (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的
-  `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径. 还没有: `<base href>`.
+- **相对地址**: 都按文档的基准地址 (`document.baseURI`: 第一个带 `href` 的 `<base>` 按文档地址解析, 没有时就是文档地址) 解析, 和浏览器一样.
+  acde-dom 把它缓存在 `env.ts` 的 `documentBase` 里 (`resolveUrl`、反射的 `.src` / `.href`、`<script src>` 都读它), 在会改动它的时候重算 (`documentBase.changed`):
+  文档地址变了 (加载、`pushState` / `replaceState`、前进后退), 页面解析完, 连在文档上的 `<base>` 插入、移除或改 `href`; 变了就经 DomNative
+  `setBaseUrl` 交给 render (blitz `set_base_url`). 解析页面时 render 读到的图片、样式表在 acde-dom 收到解析结果之前就开始取, 所以
+  `src/render/parse.rs` 在解析 (只限整页, 不含 `innerHTML` 之类的片段) 遇到第一个带 `href` 的 `<base>` 时就把它设成 render 的基准地址, 和之后
+  acde-dom 算出的一致. `<base>` 自己的 `href` 按文档地址解析. 所以 HTML 里写的、JS 设的属性 (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的
+  `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址). 页面源码原样交给解析器, `getAttribute` 读到的是写的原文, 不改写成绝对路径.
 - **样式表和别的子资源** (`<link rel=stylesheet>`、`<img>`、`@font-face`、CSS 背景图): 应用包里的文件 render 直接读盘; 读不到的 http / https /
   `blob:` 地址 render 的 `Loader` 发到页面线程, 经页面的网络栈取 (acde-dom `core/resources.ts` `loadResource`: 和 `fetch` 同一套路由、代理、
   证书、重定向, `acdev network` 里是 `image` / `stylesheet` / `font`). 规则按 destination 照浏览器: 图片和样式表 no-cors (不带 `Origin`, body 照用),

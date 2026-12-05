@@ -24,6 +24,7 @@ struct Sink<'a, 'd> {
     document: NodeId,
     line: Cell<u64>,
     out: RefCell<Parsed>,
+    awaits_base: Cell<bool>,
 }
 
 fn opts() -> ParseOpts {
@@ -41,6 +42,7 @@ fn opts() -> ParseOpts {
 
 pub(crate) fn document(m: &mut DocumentMutator<'_>, document: NodeId, html: &str) -> Parsed {
     let sink = Sink::new(m, document);
+    sink.awaits_base.set(true);
     html5ever::parse_document(sink, opts()).one(html)
 }
 
@@ -59,11 +61,23 @@ pub(crate) fn fragment(m: &mut DocumentMutator<'_>, holder: NodeId, context: Nod
 
 impl<'a, 'd> Sink<'a, 'd> {
     fn new(m: &'a mut DocumentMutator<'d>, document: NodeId) -> Self {
-        Self { m: RefCell::new(m), document, line: Cell::new(1), out: RefCell::default() }
+        Self { m: RefCell::new(m), document, line: Cell::new(1), out: RefCell::default(), awaits_base: Cell::new(false) }
     }
 
     fn m(&self) -> std::cell::RefMut<'_, &'a mut DocumentMutator<'d>> {
         self.m.borrow_mut()
+    }
+
+    fn follow_base(&self, name: &QualName, attrs: &[html5ever::Attribute]) {
+        if name.ns != blitz_dom::ns!(html) || &*name.local != "base" {
+            return;
+        }
+        let Some(href) = attrs.iter().find(|a| a.name.ns == blitz_dom::ns!() && &*a.name.local == "href") else { return };
+        self.awaits_base.set(false);
+        let mut m = self.m();
+        if let Ok(base) = m.doc.base_url().join(&href.value) {
+            m.doc.set_base_url(base.as_str());
+        }
     }
 
     fn attrs(attrs: Vec<html5ever::Attribute>) -> Vec<Attribute> {
@@ -94,6 +108,9 @@ impl<'a, 'd> TreeSink for Sink<'a, 'd> {
     }
 
     fn create_element(&self, name: QualName, attrs: Vec<html5ever::Attribute>, _flags: ElementFlags) -> NodeId {
+        if self.awaits_base.get() {
+            self.follow_base(&name, &attrs);
+        }
         let script = name.ns == blitz_dom::ns!(html) && &*name.local == "script";
         let node = self.m().create_element(name, Self::attrs(attrs));
         if script {

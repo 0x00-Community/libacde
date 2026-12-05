@@ -9,7 +9,7 @@ import {
   ATTRIBUTE_CHANGED, BODY_WINDOW_TYPES, dataset, Element, HANDLER_TYPES, LOCAL, NS, pendingElement, reflectsWindow, setAttribute, setWindowHandler,
   tokenList, windowHandlerOf, type DOMStringMap, type DOMTokenList,
 } from './element'
-import { loads, resolveUrl } from './env'
+import { documentBase, env, loads, resolveUrl } from './env'
 import { focus, focusable, setFocus } from './focus'
 import { metricGetters, metricsOf } from './layout'
 import { CDATASection, CharacterData, Comment, DocumentFragment, DocumentType, type HTMLCollection, liveCollection, mixin, Node, ProcessingInstruction, replaceAll, setTextContent, Text } from './node'
@@ -308,10 +308,21 @@ export const HTMLMetaElement = simple('HTMLMetaElement', 'meta', (p) => {
   string(p, 'media')
   string(p, 'scheme')
 })
-export const HTMLBaseElement = simple('HTMLBaseElement', 'base', (p) => {
-  url(p, 'href')
-  string(p, 'target')
-})
+export class HTMLBaseElement extends HTMLElement {
+  get href(): string {
+    const raw = dom.getAttribute(this[ID], 'href')
+    return raw === null ? env.url : (host.parseUrl(raw, env.url)?.href ?? raw)
+  }
+  set href(value: string) {
+    setAttribute(this, 'href', String(value))
+  }
+  override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
+    super[ATTRIBUTE_CHANGED](name, value)
+    if (name === 'href' && this.isConnected) documentBase.changed()
+  }
+}
+string(HTMLBaseElement.prototype, 'target')
+register(HTMLBaseElement, 'base')
 export const HTMLTitleElement = simple('HTMLTitleElement', 'title', textAlias)
 export const HTMLMapElement = simple('HTMLMapElement', 'map', (p) => string(p, 'name'))
 export const HTMLEmbedElement = simple('HTMLEmbedElement', 'embed', (p) => {
