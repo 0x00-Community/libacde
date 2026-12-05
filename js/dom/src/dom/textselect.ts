@@ -1,5 +1,6 @@
 import { Event, fire } from '../core/event'
 import { NodeType } from '../native'
+import { caretStart } from './editinghost'
 import type { Element } from './element'
 import { EDITING_HOST } from './focus'
 import type { Modifiers } from './input'
@@ -29,7 +30,7 @@ function caretAt(x: number, y: number): Point | null {
 function inEditingHost(target: Element, point: Point | null): Point | null {
   const host = wrap<Element>(dom.closest(target[ID], EDITING_HOST))
   if (!host || (point && inner(host, 'contains').call(host, point.node))) return point
-  return { node: host, offset: 0 }
+  return caretStart(host)
 }
 
 function selectable(element: Element): boolean {

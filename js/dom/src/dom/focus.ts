@@ -1,7 +1,7 @@
 import { fire } from '../core/event'
 import { NONE, NodeType } from '../native'
 import { FocusEvent } from './events'
-import { editingHostOf } from './editinghost'
+import { caretStart, editingHostOf } from './editinghost'
 import type { Element } from './element'
 import { metricsOf } from './layout'
 import { getSelection, selectionHooks } from './range'
@@ -60,7 +60,8 @@ function caretInto(host: Element): void {
   const selection = getSelection()
   const anchor = selection.anchorNode
   if (anchor && inner(host, 'contains').call(host, anchor)) return
-  selection.collapse(host, 0)
+  const start = caretStart(host)
+  selection.collapse(start.node, start.offset)
 }
 
 export function focusedElement(): Element | null {

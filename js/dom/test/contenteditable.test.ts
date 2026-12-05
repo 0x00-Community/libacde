@@ -40,6 +40,17 @@ function typed(web: Web): Typed {
   })()`)
 }
 
+test('contenteditable: focus() puts the caret in the first text, and typing goes there with its target range', async () => {
+  using web = await editor('<div id="ed" contenteditable><p>hello</p></div>')
+  assert.equal(web.caret, 'caret #text"hello":0')
+  press(web, 'x')
+  assert.deepEqual(typed(web), {
+    log: [['beforeinput', 'insertText', 'x', true, '#text"hello":0-#text"hello":0', ''], ['input', 'insertText', 'x', false, '', '<p>xhello</p>']],
+    html: '<p>xhello</p>',
+    sel: '#text"xhello":1',
+  })
+})
+
 test('contenteditable: Enter splits the paragraph, as insertParagraph; typing replaces the new line\'s <br>', async () => {
   using web = await editor('<div id="ed" contenteditable><p>hello</p></div>', 'getSelection().collapse(ed.firstChild.firstChild, 5)')
   press(web, 'Enter')
@@ -186,6 +197,17 @@ test('contenteditable: an empty host takes text, keeps a <br> when emptied, and 
     log: [['beforeinput', 'insertParagraph', null, true, 'div#ed:0-div#ed:0', ''], ['input', 'insertParagraph', null, false, '', '<br><div><br></div>']],
     html: '<br><div><br></div>',
     sel: 'div:0',
+  })
+})
+
+test('contenteditable: typing in an empty <p> replaces its <br>', async () => {
+  using web = await editor('<div id="ed" contenteditable><p><br></p></div>')
+  assert.equal(web.caret, 'caret p:0')
+  press(web, 'x')
+  assert.deepEqual(typed(web), {
+    log: [['beforeinput', 'insertText', 'x', true, 'p:0-p:0', ''], ['input', 'insertText', 'x', false, '', '<p>x</p>']],
+    html: '<p>x</p>',
+    sel: '#text"x":1',
   })
 })
 
