@@ -88,16 +88,17 @@
 
 ## 发版
 
-SDK 在 npm 上是 `@dopame/acde-api` (acdev#17「SDK published on npm」). acdev 现在的 `npm/scripts/dist.ts` (`--api`) 仍把 `acde-api/` 拷进命令行的发布包,
-工程里是 `.acde-sdk/` 副本; 改用 npm 包是 acdev 一侧的事.
+SDK 发到 npm 叫 `@dopame/acde-api` (acdev#17「SDK published on npm」). npm 上现在只有旧 acdert 的 0.0.x; 1.x 能打包、检查, 还没发.
+acdev 现在的 `npm/scripts/dist.ts` (`--api`) 仍把 `acde-api/` 拷进命令行的发布包, 工程里是 `.acde-sdk/` 副本; 改用 npm 包是 acdev 一侧的事.
 
 ### 版本
 
 - npm 版本 = `acde-api/package.json` 的 `version` = 根 `Cargo.toml` 的 `[workspace.package] version`; 两处不一样时打包脚本拒绝 (发版同时改两处, 见
   `docs/agents/dev/release.md`). 小版本只增不删 (上面「版本与兼容」), 工程写 `^<版本>`.
 - 每个版本带契约级别: 发布的 `package.json` 有 `"acde": {"apiLevel": N, "minApiLevel": M}`, 取自 `api-level` / `min-api-level` (两个文件也在包里).
-  acde 拿它和二进制 `--version` 行里的级别比 (acdev#17「Checking that a binary is usable」), `npm view @dopame/acde-api acde` 不下载就能查.
-- npm 上的版本删不掉、不能重发 (只能 `npm deprecate`); 发之前先查 `npm view @dopame/acde-api versions`.
+  用来和二进制 `--version` 行里的级别比 (acdev#17「Checking that a binary is usable」); 发布后 `bun info @dopame/acde-api acde` 不下载就能查.
+  读装好的 SDK 的级别时读包目录里的这两个文件: `file:` 引用的 `acde-api/` 和 npm 包里都有, `package.json` 的 `acde` 字段只在发布的包里.
+- npm 上的版本删不掉、不能重发 (只能 deprecate); 发之前先查 `bun info @dopame/acde-api versions`.
 
 ### 打包
 
@@ -123,13 +124,13 @@ SDK 在 npm 上是 `@dopame/acde-api` (acdev#17「SDK published on npm」). acde
 
 ### 发布
 
-- 谁发: npm 上 `@dopame/acde-api` 的 owner (`npm owner ls @dopame/acde-api` 查), 要登录过 npm (`npm whoami`). 不在任何 CI 里, 手工发;
-  以后并进 libacde 还是 acdev 的发版流程, spec 未定.
+- 谁发: npm 上 `@dopame/acde-api` 的 maintainer (`bun info @dopame/acde-api maintainers` 查, npm 是 `npm owner ls @dopame/acde-api`),
+  先登录 npm (`bun pm whoami` 能报出用户名). 不在任何 CI 里, 手工发; 以后并进 libacde 还是 acdev 的发版流程, spec 未定.
 - 步骤 (在要发的提交的干净检出上):
   1. `bash scripts/acde-api/check.sh`, 要全过;
   2. `bun publish logs/acde-api.<…>/pack-1/dopame-acde-api-<版本>.tgz` (npm 用户: `npm publish <同一个文件>`); 要两步验证时加 `--otp <码>`.
      预发布版本 (`1.3.0-rc.1` 这种) 加 `--tag next`, 否则 `latest` 会指到它.
-- 发完 `npm view @dopame/acde-api@<版本> acde version` 核对; 旧的 0.0.x (旧 acdert 的 SDK) 留着, 要提示时 `npm deprecate`.
+- 发完 `bun info @dopame/acde-api@<版本> acde` 核对契约级别; 旧的 0.0.x 留着, 要提示时用 `npm deprecate` (bun 没有这个命令).
 
 ## 成员说明 (原声明里的注释)
 

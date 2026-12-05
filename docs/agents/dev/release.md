@@ -5,7 +5,7 @@
 
 ## npm
 
-SDK 发在 npm 上, 叫 `@dopame/acde-api`, 版本同上 (两处不一致时打包脚本拒绝). 打包 (`scripts/acde-api/pack.ts`)、检查 (`scripts/acde-api/check.sh`)、
+SDK 发到 npm 叫 `@dopame/acde-api` (1.x 还没发), 版本同上 (两处不一致时打包脚本拒绝). 打包 (`scripts/acde-api/pack.ts`)、检查 (`scripts/acde-api/check.sh`)、
 谁发和发布命令见 `docs/agents/acde-api.md`「发版」.
 
 ## crates.io
