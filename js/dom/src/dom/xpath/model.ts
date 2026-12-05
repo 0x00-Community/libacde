@@ -10,7 +10,6 @@ export class XAttr {
     readonly prefix: string | null,
     readonly local: string,
     readonly value: string,
-    readonly ownerHtml: boolean,
     readonly detached: object | null = null,
   ) {}
 }
@@ -44,6 +43,8 @@ export class Env {
   #index: Map<number, number> | null = null
   #indexAll = false
   #indexRoot = NONE
+  #htmlOwnerId = NONE
+  #htmlOwner = false
   elementContext = false
 
   constructor(readonly html: boolean) {}
@@ -54,15 +55,23 @@ export class Env {
     const raw = dom.attributesNS(id)
     list = []
     if (raw.length) {
-      const html = this.html && dom.namespace(id) === Ns.Html
       for (let i = 0, k = 0; i < raw.length; i += 4, k++) {
         const namespace = raw[i]!
         if (namespace === XMLNS_NS) continue
-        list.push(new XAttr(id, k, namespace || null, raw[i + 1] || null, raw[i + 2]!, raw[i + 3]!, html))
+        list.push(new XAttr(id, k, namespace || null, raw[i + 1] || null, raw[i + 2]!, raw[i + 3]!))
       }
     }
     this.#attributes.set(id, list)
     return list
+  }
+
+  htmlOwner(attr: XAttr): boolean {
+    if (!this.html || attr.owner === NONE) return false
+    if (attr.owner !== this.#htmlOwnerId) {
+      this.#htmlOwnerId = attr.owner
+      this.#htmlOwner = dom.namespace(attr.owner) === Ns.Html
+    }
+    return this.#htmlOwner
   }
 
   attributeOf(owner: number, namespace: string | null, local: string): XAttr | null {

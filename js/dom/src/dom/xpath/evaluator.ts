@@ -76,7 +76,7 @@ function contextOf(node: unknown, what: string, position: number): { env: Env; n
       if (attr) return { env, node: attr }
     }
     const env = new Env(false)
-    return { env, node: new XAttr(NONE, 0, namespace, inner(node, 'prefix') as string | null, local, inner(node, 'value') as string, false, node) }
+    return { env, node: new XAttr(NONE, 0, namespace, inner(node, 'prefix') as string | null, local, inner(node, 'value') as string, node) }
   }
   if (!(node instanceof Node)) throw new TypeError(`Failed to execute ${what}: parameter ${position} is not of type 'Node'.`)
   const type = inner(node, 'nodeType') as number

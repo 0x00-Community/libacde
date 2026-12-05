@@ -517,7 +517,7 @@ test('XPath over a 10k-element tree stays near querySelectorAll and makes bulk n
   const calls = callsOf(web, `document.evaluate(${JSON.stringify(HTMX)}, document.body, null, 6)`)
   assert.equal(calls.get('querySelectorAll'), 1)
   assert.ok((calls.get('attributesNS') ?? 0) <= 10004, `attributesNS ${calls.get('attributesNS')}`)
-  for (const name of ['nodeType', 'parent', 'childNodes', 'ancestors', 'compareDocumentPosition']) assert.ok((calls.get(name) ?? 0) <= 2, `${name} ${calls.get(name)}`)
+  for (const name of ['nodeType', 'namespace', 'parent', 'childNodes', 'ancestors', 'compareDocumentPosition']) assert.ok((calls.get(name) ?? 0) <= 2, `${name} ${calls.get(name)}`)
   const byName = callsOf(web, "document.evaluate('//p', document, null, 6)")
   assert.equal(byName.get('getElementsByTagNameNS'), 1)
   assert.ok((byName.get('localName') ?? 0) === 0, `localName ${byName.get('localName')}`)

@@ -68,7 +68,7 @@ function attributeName(namespace: string | null, local: string): MatchAttr {
     return (_env, attr) => attr.namespace === namespace
   }
   const lower = asciiLower(local)
-  return (_env, attr) => (attr.ownerHtml && namespace === null && attr.namespace === null ? attr.local === lower : attr.local === local && attr.namespace === namespace)
+  return (env, attr) => (namespace === null && attr.namespace === null && env.htmlOwner(attr) ? attr.local === lower : attr.local === local && attr.namespace === namespace)
 }
 
 export function planAxis(axis: Axis, test: NodeTest): AxisPlan {
