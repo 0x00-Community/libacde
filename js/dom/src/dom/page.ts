@@ -4,7 +4,7 @@ import { now as clockNow } from '../core/clock'
 import { PERFORMANCE_INTERNALS, type Performance } from '../core/performance'
 import { scriptBytes } from '../core/net'
 import { URL } from '../core/url'
-import { resetBase } from './base'
+import { baseUrl, resetBase } from './base'
 import { noteMarkup, parsed, type Element } from './element'
 import type { Node } from './node'
 import { env, resolveUrl } from './env'
@@ -50,7 +50,7 @@ function specifierMap(value: unknown, base: string): [string, string][] {
 function runImportMap(script: Script): void {
   try {
     const map = JSON.parse(dom.textContent(script[ID])) as { imports?: unknown; scopes?: Record<string, unknown> }
-    const base = env.url
+    const base = baseUrl()
     const scopes = Object.entries(map.scopes ?? {}).map(([prefix, value]) => [new URL(prefix, base).href, specifierMap(value, base)] as [string, [string, string][]])
     host.addImportMap?.(specifierMap(map.imports, base), scopes)
   } catch (error) {

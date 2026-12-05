@@ -84,7 +84,8 @@
 - **相对地址**: 都按文档的基地址 (document base URL) 解析, 和浏览器一样. 基地址在 acde-dom `dom/base.ts`: 树里第一个带 `href` 的 `<base>` 生效时
   (插入、`href` 改了、前面那个被移走) 按当时的文档地址冻结它 (`data:` / `javascript:` 或解析失败时退回文档地址), 之后 `pushState` 等改文档地址不再动它;
   没有 `<base href>` 时就是文档地址 (`env.url`). `document.baseURI`、反射的 `src` / `href` (`env.ts` `resolveUrl`)、文档里的 `<script src>`、`fetch` /
-  `Request` / XHR / `EventSource` / `WebSocket` / `new Worker` (`net.base`) 都按它解析; 路由、同源判断、CORS、`Origin` 头按文档自己的地址 (`net.url`),
+  `Request` / XHR / `EventSource` / `WebSocket` / `new Worker` (`net.base`), `location` 的 `href` / `assign` / `replace`、`history.pushState` / `replaceState`、
+  `navigation.navigate` / `redirect`、`window.open`、`<a>` / `<area>` 的 `search` / `pathname` 等各部分、import map 都按它解析 (Chrome 实测一样); 路由、同源判断、CORS、`Origin` 头按文档自己的地址 (`net.url`),
   所以别的源的 `<base>` 不会把应用的文件和后端换成那个源的. `<base>.href` 读出时照规范按文档地址解析 (不按冻结的基地址).
   基地址一变 (含加载和 `env.url` 变) 就经 DomNative `setBaseUrl` 交给 render (blitz `set_base_url`, 它的 `doc.url` 就是解析子资源的基地址), 所以 JS 设的属性
   (`link.href`、`img.src`、`insertAdjacentHTML`)、内联样式和样式表里的 `url()` / `@import` 都对 (样式表里的相对文档时按样式表自己的地址).
@@ -94,7 +95,9 @@
   样式表和图片仍按文档地址取 (`<script src>` 由 JS 取, 已对); 要在 `src/render/parse.rs` 的 Sink 插入第一个 `<base href>` 时设 `doc.set_base_url`.
   ② libacde 的 `Dom::set_base_url` 还顺带 `document_at` (按它的源判断文档是不是在应用的源上), 把基地址当文档地址用; 所以别的源的 `<base>` 只在 JS
   这边生效, 交给 render 的仍是文档地址 (同源的照常交). 要拆成两个原生接口: 文档地址 (`document_at`) 和基地址 (`doc.set_base_url`).
-  ③ 内联脚本里的动态 `import()` 和内联模块的相对 `import` 仍按文档地址 (脚本以 `文档地址#inline-N` 登记), 规范是按基地址; 要让宿主分开脚本名和解析基址.
+  ③ `srcdoc` 和没 `src` 的 `<iframe>` 的子文档按规范以父文档的基地址为后备基地址, 现在交给子文档的只有父文档地址 (`iframe/element.ts` `source`,
+  `page/src/contract.ts` 的 `FrameSource` 没有放后备基地址的字段), 所以那里的相对地址按父文档地址解析.
+  ④ 内联脚本里的动态 `import()` 和内联模块的相对 `import` 仍按文档地址 (脚本以 `文档地址#inline-N` 登记), 规范是按基地址; 要让宿主分开脚本名和解析基址.
 - **会话历史和 Navigation API** (acde-dom `dom/navigation.ts`, 照 HTML 规范的 navigate / 「触发 navigate 事件」/ 遍历算法, 行为对 Chromium):
   - 会话历史是窗口的: 每条记 URL、Navigation API 的 key / id、所属文档、`history.pushState` 的状态和 `navigation` 的状态 (都是存储用的序列化字节)、离开时的滚动位置.
     文档内的 (锚点、`pushState`、`intercept()` 过的导航) 在页面里改; 跨文档的 (`location`、链接、`navigation.navigate()` 没被拦、`reload`、遍历到别的文档的条目)

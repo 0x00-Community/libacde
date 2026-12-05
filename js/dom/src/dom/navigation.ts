@@ -10,6 +10,7 @@ import { URL } from '../core/url'
 import { NONE } from '../native'
 import type { Element } from './element'
 import { scrollElement } from './element'
+import { baseUrl } from './base'
 import { env } from './env'
 import { HashChangeEvent, PopStateEvent } from './events'
 import { focus, focusedElement, setFocus } from './focus'
@@ -565,7 +566,7 @@ export class NavigationPrecommitController {
     if (own.type !== 'push' && own.type !== 'replace') throw new DOMException(`Failed to execute 'redirect' on 'NavigationPrecommitController': A ${own.type} navigation cannot be redirected.`, 'InvalidStateError')
     let next: URL
     try {
-      next = new URL(String(url), env.url)
+      next = new URL(String(url), baseUrl())
     } catch {
       throw new DOMException(`Failed to execute 'redirect' on 'NavigationPrecommitController': Invalid URL '${String(url)}'.`, 'SyntaxError')
     }
@@ -740,7 +741,7 @@ class Navigation extends EventTarget {
     if (arguments.length < 1) throw new TypeError("Failed to execute 'navigate' on 'Navigation': 1 argument required, but only 0 present.")
     let next: URL
     try {
-      next = new URL(String(url), env.url)
+      next = new URL(String(url), baseUrl())
     } catch {
       return earlyError(new DOMException(`Failed to execute 'navigate' on 'Navigation': Invalid URL '${String(url)}'.`, 'SyntaxError'))
     }

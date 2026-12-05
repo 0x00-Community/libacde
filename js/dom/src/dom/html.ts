@@ -4,7 +4,7 @@ import { G, getters, host, queueTask, tag } from '../core/host'
 import { URL } from '../core/url'
 import { NONE, NodeType, Ns } from '../native'
 import { ACTIVATION, activation, MouseEvent, ToggleEvent } from './events'
-import { againstDocumentUrl, settleBase } from './base'
+import { againstDocumentUrl, baseUrl, settleBase } from './base'
 import { customClass, customName } from './custom'
 import {
   ATTRIBUTE_CHANGED, BODY_WINDOW_TYPES, dataset, Element, flags, HANDLER_TYPES, LOCAL, NS, pendingElement, reflectsWindow, setAttribute, setWindowHandler,
@@ -729,7 +729,7 @@ function hyperlink(proto: object): void {
     const raw = dom.getAttribute(el[ID], 'href')
     if (raw === null) return null
     try {
-      return new URL(raw, resolveUrl('.'))
+      return new URL(raw, baseUrl())
     } catch {
       return null
     }

@@ -130,3 +130,36 @@ test('base url: a new page in the same web starts again from its own URL, withou
   assert.equal(web.run('document.baseURI'), 'http://acde.local/a/b')
   assert.equal(web.dom.baseUrl, 'http://acde.local/a/b')
 })
+
+test('base url: links, location, history, navigation.navigate, window.open and import maps parse against <base href>, as in Chrome', async () => {
+  using web = createWeb({ url: 'http://acde.local/p/q/index.html?z=1' })
+  const maps: unknown[] = []
+  ;(web.host as unknown as { addImportMap: (...args: unknown[]) => void }).addImportMap = (...args) => void maps.push(args)
+  await web.internals.loadPage(BASED('/b/c?k', '<a id="a" href="#h">a</a><script type="importmap">{"imports":{"x":"./x.js"},"scopes":{"./s/":{"y":"y.js"}}}</script>'))
+  const left: string[] = []
+  web.internals.env.navigate = (url) => void left.push(url)
+  const got = web.json(`(() => {
+    const a = document.getElementById('a')
+    const out = { link: [a.href, a.search, a.pathname] }
+    history.pushState(null, '', 'pushed')
+    out.pushed = location.href
+    history.replaceState(null, '', '/p/q/index.html?z=1')
+    const caught = []
+    navigation.addEventListener('navigate', (e) => { caught.push(e.destination.url); e.preventDefault() })
+    location.href = 'loc'
+    location.assign('assign')
+    const r = navigation.navigate('nav')
+    r.committed.catch(() => {})
+    r.finished.catch(() => {})
+    out.caught = caught
+    return out
+  })()`)
+  web.run('window.open("opened")')
+  assert.deepEqual(got, {
+    link: ['http://acde.local/b/c?k#h', '?k', '/b/c'],
+    pushed: 'http://acde.local/b/pushed',
+    caught: ['http://acde.local/b/loc', 'http://acde.local/b/assign', 'http://acde.local/b/nav'],
+  })
+  assert.deepEqual(left, ['http://acde.local/b/opened'])
+  assert.deepEqual(JSON.parse(JSON.stringify(maps)), [[[['x', 'http://acde.local/b/x.js']], [['http://acde.local/b/s/', [['y', 'http://acde.local/b/y.js']]]]]])
+})

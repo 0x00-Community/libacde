@@ -16,6 +16,7 @@ import { scrollArgs, scrollElement, type ScrollToOptions } from './element'
 import { env, frames, resolveUrl, type ClipboardBytes } from './env'
 import type { Storage } from '../storage/webstorage'
 import { MediaQueryListEvent } from './events'
+import { baseUrl } from './base'
 import { beginNavigation, canRewrite, here, historyState, navigation, reloadDocument, serializeForStorage, traverseBy, updateHistory, type UserInvolvement } from './navigation'
 import { HANDLER_TYPES } from './element'
 import { createImageBitmap } from './bitmap'
@@ -54,7 +55,7 @@ function saveUrl(url: string, name: string): void {
 }
 
 function navigate(url: string, replace: boolean): void {
-  const next = new URL(url, env.url)
+  const next = new URL(url, baseUrl())
   if (saves(next.href)) return saveUrl(next.href, '')
   beginNavigation({ url: next.href, history: replace ? 'replace' : 'auto', user: 'none' })
 }
@@ -62,7 +63,7 @@ function navigate(url: string, replace: boolean): void {
 export function followLink(url: string, target: string, download: string | null, source: Element | null = null, user: UserInvolvement = 'none'): void {
   let next: URL
   try {
-    next = new URL(url, env.url)
+    next = new URL(url, baseUrl())
   } catch {
     return
   }
@@ -130,7 +131,7 @@ export class History {
     if (url === null || url === undefined) return env.url
     let next: URL
     try {
-      next = new URL(String(url), env.url)
+      next = new URL(String(url), baseUrl())
     } catch {
       throw new DOMException(`Failed to execute '${method}' on 'History': A history state object with URL '${String(url)}' cannot be created in a document with origin '${here().origin}' and URL '${env.url}'.`, 'SecurityError')
     }
@@ -717,7 +718,7 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     resizeBy: () => {},
     open: (url?: string, target?: string) => {
       if (!url) return null
-      const href = new URL(String(url), env.url).href
+      const href = new URL(String(url), baseUrl()).href
       if (saves(href)) saveUrl(href, '')
       else env.navigate(href, target ? String(target) : '_blank')
       return null
