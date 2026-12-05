@@ -363,10 +363,8 @@ export class Input {
       return true
     }
     const ctrl = !!(options.modifiers?.ctrl || options.modifiers?.meta)
-    if (key.length === 1 && !ctrl) {
-      const char = key.charCodeAt(0)
-      if (!this.#fire(target, 'keypress', { ...init, keyCode: char, charCode: char, which: char }, KeyboardEvent as never)) return false
-    }
+    const char = ctrl ? null : key === 'Enter' ? 13 : key.length === 1 ? key.charCodeAt(0) : null
+    if (char !== null && !this.#fire(target, 'keypress', { ...init, keyCode: char, charCode: char, which: char }, KeyboardEvent as never)) return false
     if (this.selects.keyDefault(target, key, options.modifiers ?? {})) return true
     if (!ctrl && !options.modifiers?.alt && this.ranges.key(target, key)) return true
     if (key === 'Enter' && this.#keyboardButton(target)) this.#keyboardClick(target, options.modifiers)
