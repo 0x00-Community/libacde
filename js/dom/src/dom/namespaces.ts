@@ -11,7 +11,7 @@ export const XMLNS_NS = 'http://www.w3.org/2000/xmlns/'
 export const KNOWN: Record<string, Ns> = { [HTML_NS]: Ns.Html, [SVG_NS]: Ns.Svg, [MATHML_NS]: Ns.MathMl }
 export const URIS = [HTML_NS, SVG_NS, MATHML_NS] as const
 
-export const documents = { others: false, xml: false }
+export const documents = { others: false, xml: false, mixedCase: false }
 
 export function inHtmlDocument(id: number): boolean {
   return !documents.xml || dom.inHtmlDocument(id)

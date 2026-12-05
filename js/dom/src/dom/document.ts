@@ -34,6 +34,7 @@ export const documentState = {
 
 function createElementNamed(namespace: string | null, prefix: string | null, local: string): Element {
   const ns = namespace === null ? Ns.Other : (KNOWN[namespace] ?? Ns.Other)
+  if (ns === Ns.Html && /[A-Z]/.test(local)) documents.mixedCase = true
   if (ns === Ns.Html && prefix === null) return createHtml(local)
   const id = guard(() => dom.createElementNS(namespace ?? '', prefix ?? '', local))
   return construct(classes.of(NodeType.Element, ns, local), id) as Element
