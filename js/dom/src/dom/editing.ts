@@ -2,7 +2,7 @@ import { fire } from '../core/event'
 import { NONE } from '../native'
 import { LOCAL, noteMarkup, type Element } from './element'
 import { InputEvent } from './events'
-import { deleteSpan, deletion, editingHostOf, holds, insertAt, insertLineBreak as breakLine, insertNewline, insertParagraph as splitParagraph, plaintextOnly, type Point, type Span } from './editinghost'
+import { deleteSpan, deletion, deletionLength, editingHostOf, holds, insertAt, insertLineBreak as breakLine, insertNewline, insertParagraph as splitParagraph, plaintextOnly, type Point, type Span } from './editinghost'
 import { EDITING_HOST } from './focus'
 import { fieldSelection, replaceFieldText, setFieldSelection, submitImplicitly, type TextField } from './forms'
 import * as history from './history'
@@ -146,9 +146,12 @@ export function deleteText(target: Element, forward: boolean, before = true): bo
   const field = textField(target)
   if (field) {
     const { start, end } = fieldSelection(field)
-    const length = field.value.length
+    const value = field.value
     if (start !== end) replaceField(field, '', start, end, inputType, before)
-    else if (forward ? end < length : start > 0) replaceField(field, '', forward ? start : start - 1, forward ? start + 1 : start, inputType, before)
+    else {
+      const units = deletionLength(value, start, forward)
+      if (units) replaceField(field, '', forward ? start : start - units, forward ? start + units : start, inputType, before)
+    }
     return true
   }
   return editHost(target, inputType, null, before, (at) => (at.collapsed ? deletion(at.host, at.start, forward).span : selected(at)), (at) => {

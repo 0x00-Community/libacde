@@ -389,3 +389,21 @@ test('editing history: typing runs, deletes and pastes undo and redo with their 
   assert.equal(web.run(`document.getElementById('ed').textContent`), 'hello!')
   assert.deepEqual(log(), [])
 })
+
+test('text fields: Backspace deletes an emoji whole and a combining mark alone; Delete deletes the whole cluster, as in Chrome', async () => {
+  using web = await page('<!doctype html><html><body><textarea id="t">a👍🏽béc</textarea></body></html>')
+  web.internals.input.onKeyDefault = (target, key) => void web.internals.editing.editKey(target as never, key, false)
+  const press = (key: string) => {
+    web.internals.input.key('keydown', key, key)
+    web.internals.input.key('keyup', key, key)
+  }
+  web.run(`globalThis.t = document.getElementById('t'); t.focus(); t.setSelectionRange(5, 5)`)
+  press('Backspace')
+  assert.deepEqual(web.json(`[t.value, t.selectionStart]`), ['abéc', 1])
+  web.run(`t.setSelectionRange(4, 4)`)
+  press('Backspace')
+  assert.deepEqual(web.json(`[t.value, t.selectionStart]`), ['abec', 3])
+  web.run(`t.value = 'a👍🏽b'; t.setSelectionRange(1, 1)`)
+  press('Delete')
+  assert.deepEqual(web.json(`[t.value, t.selectionStart]`), ['ab', 1])
+})
