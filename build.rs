@@ -20,14 +20,16 @@ impl Linker {
     }
 
     fn exports(&self, names: &[String], out: &Path) {
-        let (file, text, arg) = match self {
-            Self::Gnu => ("acde.map", format!("{{\n  global:\n    {PREFIX}*;\n  local:\n    *;\n}};\n"), "-Wl,--exclude-libs,ALL,--version-script="),
-            Self::Apple => ("acde.exports", format!("_{PREFIX}*\n"), "-Wl,-exported_symbols_list,"),
-            Self::Msvc => ("acde.def", format!("EXPORTS\n{}\n", names.iter().map(|n| format!("  {n}")).collect::<Vec<_>>().join("\n")), "/DEF:"),
-        };
-        let path = out.join(file);
-        std::fs::write(&path, text).expect("export list");
-        println!("cargo:rustc-cdylib-link-arg={arg}{}", path.display());
+        match self {
+            Self::Gnu => println!("cargo:rustc-cdylib-link-arg=-Wl,--exclude-libs,ALL"),
+            Self::Apple => {}
+            Self::Msvc => {
+                let path = out.join("acde.def");
+                let text = format!("EXPORTS\n{}\n", names.iter().map(|n| format!("  {n}")).collect::<Vec<_>>().join("\n"));
+                std::fs::write(&path, text).expect("export list");
+                println!("cargo:rustc-cdylib-link-arg=/DEF:{}", path.display());
+            }
+        }
     }
 }
 

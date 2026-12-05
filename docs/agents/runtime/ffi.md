@@ -21,8 +21,14 @@
   `acde_reply_send` 或 `acde_reply_free`. 还没进 C 的: 光标 (`RenderHandle::on_cursor`), `FRAME_THEME` 只有 kind, `START_DRAG` 不带拖拽图像, 帧本身 (`RenderHandle::frame`
   是 GPU scene) 拿不到, `Platform::exports` (给启动器的原生表) 只在 Rust 里. 指针锁定不进 C: `AcdeWindow` 没有 `pointer_lock`, 取 trait 缺省 (false),
   页面因此直接以 `NotSupportedError` 拒绝, 不会发出 `PointerLock` (`Outgoing::of` 遇到也丢掉).
-- 导出表: `build.rs` 从 `src/ffi.rs` 收 `acde_*`, so 只导出它们 (Linux `--exclude-libs,ALL` + 版本脚本, macOS `-exported_symbols_list`, MSVC `.def`);
-  V8 / napi / temporal 等依赖的符号都不导出 (napi 模块的 napi_* 只给静态链接的内置模块用, 不 dlopen 外部 .node).
+- 导出表: rustc 给 cdylib 自己生成导出表 (本 crate 和依赖里所有 `#[no_mangle]` 的 `extern` 函数: Linux 是匿名版本节点 `{ global: …; local: *; };` 的版本脚本,
+  macOS 是 `-exported_symbols_list`), `build.rs` 不再另给一份. Linux 只加 `-Wl,--exclude-libs,ALL`, 把来自静态库 (依赖的 rlib、V8) 的符号藏起来,
+  所以 `libacde.so` 导出的是本 crate 自己定义的: 19 个 `acde_*` 和 `src/napi` 的 107 个 `napi_*` (aarch64 Debian 上实测, GNU ld 和 lld 逐条相同, 都没有符号版本);
+  V8、temporal、diplomat 等依赖的符号不导出. macOS 没有对应的选项, `libacde.dylib` 导出 rustc 的整张表 (约 500 个, 含 temporal、V8 的 C 符号). MSVC 照旧
+  写 `acde.def` 只列 `acde_*`.
+  以前 Linux 另给一个 `{ global: acde_*; local: *; };` 的版本脚本: lld 把两个匿名节点合并 (rustc 表里点名的 `napi_*` 仍是全局的, 等于没起作用),
+  GNU ld (bfd) 不许有第二个匿名节点, 报 `anonymous version tag cannot be combined with other version tags`, aarch64 Linux (默认链接器是系统的 ld) 上
+  `libacde.so` 链不出来; x86_64 Linux 从 Rust 1.90 起默认用 rust-lld, 所以没暴露. macOS 另给的 `_acde_*` 表和 rustc 的取并集, 也没起作用.
 - Windows 上 N-API 的导出 : 链进 libacde 的可执行文件 (acdev) 要导出 `napi_*` / `node_api_*`, napi-rs 在 MSVC 上总是经 `GetProcAddress`
   从本进程找这些函数 (`napi-sys` 的 `setup`), 找不到就 `LoadLibraryExW failed` 并在启动时 panic. `build.rs` 从 `src/napi/*.rs` 收 `#[napi_sym]` /
   `#[unsafe(no_mangle)]` 的函数和带 `#[napi_sym]` 的宏 (`napi_is!` 等) 列出的名字, 写进 `OUT_DIR/napi.def`, 经 `links = "acde"` 的元数据交给依赖方
