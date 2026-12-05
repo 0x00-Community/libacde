@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { AppBackend, BackendCalls, BackendPlace, SharedBackend } from '../src/backend/backend.ts'
+import { AppBackend, BackendCalls, BackendPlace, BackendReload, SharedBackend, type BackendHandle } from '../src/backend/backend.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
 import { NO_SETTINGS } from '../../page/src/sys/settings.ts'
 import { endGroup, process } from '../../page/src/sys/process.ts'
@@ -91,6 +91,42 @@ describe('the lifetime of an app backend', () => {
     const again = AppBackend.of(found('editor', 'app'))
     assert.equal(SharedBackend.users('editor'), 1)
     await again.close()
+  })
+})
+
+describe('what a reload does to the backend', () => {
+  const handle = (keepsOnReload: boolean, running = true) => {
+    const restarts: unknown[] = []
+    const backend = { keepsOnReload, running, restart: async (found?: unknown) => void restarts.push(found ?? null) } as unknown as BackendHandle
+    return { backend, restarts }
+  }
+
+  test('a page reload (the page, the dev driver): a window backend starts again, one the app shares keeps running', () => {
+    const window = handle(false)
+    BackendReload.apply(window.backend, 'page')
+    assert.equal(window.restarts.length, 1)
+    const shared = handle(true)
+    BackendReload.apply(shared.backend, 'page')
+    assert.deepEqual(shared.restarts, [])
+    const stopped = handle(true, false)
+    BackendReload.apply(stopped.backend, 'page')
+    assert.equal(stopped.restarts.length, 1)
+  })
+
+  test('acde dev: a backend the build changed starts again whatever its lifetime; one it left alone keeps running', () => {
+    const found = { app: { id: 'notes' } } as never
+    for (const keeps of [false, true]) {
+      const built = handle(keeps)
+      BackendReload.apply(built.backend, 'built', found)
+      assert.deepEqual(built.restarts, [found])
+      const same = handle(keeps)
+      BackendReload.apply(same.backend, 'same', found)
+      assert.deepEqual(same.restarts, [])
+    }
+    const down = handle(false, false)
+    BackendReload.apply(down.backend, 'same')
+    assert.equal(down.restarts.length, 1)
+    assert.doesNotThrow(() => BackendReload.apply(null, 'built'))
   })
 })
 

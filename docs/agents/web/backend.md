@@ -19,7 +19,10 @@
 - **后端的寿命** (清单 `backend.lifetime`, `manifest/index.ts` `Manifest.#backend`; 启动器 `js/launcher/src/backend/backend.ts` 的 `AppBackend.of`):
   - `'window'` (缺省, 上面说的): 每个窗口 (应用实例, 一个启动器) 起自己的后端, 页面 `location.reload()` 和导航 (`location` 赋值) 都先停后端再起.
   - `'app'`: 同一个进程里这个应用的所有窗口共用一个后端 (`SharedBackend`, 按应用编号计数): 第一个窗口起它, 页面重载和导航不动它, 最后一个窗口关掉才停;
-    `acdev dev` 的 `devreload` 照旧按后端产物变没变决定重起, 几个窗口同时要重起只起一次. 用途: 一个后端管几个窗口的程序 (Electron 应用的主进程, 见 acdev 的 Electron 框架).
+    `acdev dev` 的 `devreload` 照旧按后端产物变没变决定重起, 几个窗口同时要重起只起一次. 测试驱动的 `win.reload()` (dev 通道的 `reload` 操作) 也算页面重载, 不动它.
+    重载对后端做什么只在 `BackendReload.apply` 一处定, 启动器按原因调: `built` (acdev dev 重建了后端) 重起; `same` (只重建了页面: `devreload` 带 `backend = "same"` /
+    `backend: false`, 或页面要的 `page.devreload`) 不动; `page` (没有构建: 页面自己的 `location.reload()`、`window.reload`、驱动的 `reload`) 按寿命, `'window'` 的跟页面一起重起,
+    `'app'` / `'self'` 的不动. 三种原因下后端没在跑都会起 (共用的后端连崩停掉后, 页面重载也能把它起回来). 用途: 一个后端管几个窗口的程序 (Electron 应用的主进程, 见 acdev 的 Electron 框架).
     只在启动器同处一个进程时共用: 宿主上的本地会话 (`acdev dev`、Dopame.app) 是; acdes 会话里每个实例一个进程, 仍各起各的.
   - `'self'`: 同 `'app'` 共用一个, 但应用活多久由后端自己定 (Electron 应用的主进程: 关掉最后一个窗口应用还在, 退出或 `app.quit()` 才算结束). `SharedBackend` 的
     最后一个窗口关掉时后端还在跑就留着 (`SharedBackend.alone(id)` 为真, 窗口数为 0), 下一个窗口照常接上; 后端自己退出 (不管退出码, 同 Electron 主进程崩了应用也就没了)

@@ -36,7 +36,7 @@ import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { Frame } from '../../page/src/frame'
 import { WindowFrames } from '../../page/src/windowframe'
-import { AppBackend, SharedBackend, type BackendHandle } from './backend/backend'
+import { AppBackend, BackendReload, SharedBackend, type BackendHandle, type ReloadCause } from './backend/backend'
 import { BackendCallsHost, hostMessageBox, mayChoose } from './backend/calls'
 import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePortal, type Glass, WallToneOf } from './app/appearance'
 import { PagePort } from './manager/pageport'
@@ -154,7 +154,7 @@ class Launcher {
       devtools: this.#devtools,
       page: () => this.#target(),
       inspect: () => this.#inspector(),
-      reload: () => this.#devReload(false),
+      reload: () => this.#devReload(false, 'page'),
       open: (given) => this.#devOpen(given),
       origin: () => Date.now() - Log.clock(),
       appearance: (change) => {
@@ -449,7 +449,7 @@ class Launcher {
       case 'serveScheme':
         return this.#serveScheme(args[0], args[1])
       case 'devreload':
-        return void this.#devReload(false, true)
+        return void this.#devReload(false, 'same')
       case 'capabilities':
         return this.#capabilities(method, args)
       case 'panel':
@@ -483,7 +483,7 @@ class Launcher {
     this.#init = { ...this.#init!, history: SessionHistory.kept(history) }
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
-    if (!this.#backend?.keepsOnReload) void this.#backend?.restart()
+    BackendReload.apply(this.#backend, 'page')
     this.#keepShown()
     this.#thread?.terminate()
     return true
@@ -493,7 +493,7 @@ class Launcher {
     return typeof data === 'object' && data !== null && (data as Record<string, unknown>)['backend'] === 'same'
   }
 
-  async #devReload(hot: boolean, backendSame = false): Promise<void> {
+  async #devReload(hot: boolean, cause: ReloadCause = 'built'): Promise<void> {
     if (hot) return void this.#thread?.post({ type: 'devhot' })
     if (this.#closing || this.#reloading) return
     this.#devState = await this.#dev.snapshot()
@@ -506,7 +506,7 @@ class Launcher {
     }
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
-    if (!backendSame || !this.#backend?.running) void this.#backend?.restart(fresh?.found)
+    BackendReload.apply(this.#backend, cause, fresh?.found)
     this.#keepShown()
     this.#thread?.terminate()
   }
@@ -684,7 +684,7 @@ class Launcher {
       else if (event.type === 'devrequest') void this.#dev.request(String(event['key'] ?? ''))
       else if (event.type === 'devtools') this.#devtools.pressed()
       else if (!this.#desktop && (event.type === 'menuselect' || event.type === 'shortcut')) this.#appKey(event)
-      else if (event.type === 'devreload') void this.#devReload(event['title'] === 'hot', Launcher.#backendSame(event['data']))
+      else if (event.type === 'devreload') void this.#devReload(event['title'] === 'hot', Launcher.#backendSame(event['data']) ? 'same' : 'built')
       else if (event.type === 'devbuild') this.#dev.built(event, Log.clock())
       else if (this.#desktop && !this.#panels.placed(event)) this.#toDesktop(this.#snapshots.toDesktop(event))
     }
@@ -715,7 +715,7 @@ class Launcher {
       if (event.type === 'managerclosed') this.#end(0, 'the manager closed the channel')
       else if (event.type === 'services') this.#replaceServices(event['services'] as Readonly<Record<string, ServiceShape>> | undefined)
       else if (event.type === 'devrequest') void this.#dev.request(String(event['key'] ?? ''))
-      else if (event.type === 'devreload') void this.#devReload(event['hot'] === true, event['backend'] === false)
+      else if (event.type === 'devreload') void this.#devReload(event['hot'] === true, event['backend'] === false ? 'same' : 'built')
       else if (event.type === 'invoke') { const message = this.#lent.invoke(event); if (message) this.#thread?.post(message) }
       else if (event.type === 'request' && !this.#desktop) this.#deliver(event)
       else if (event.type === 'lend' && !this.#desktop && this.#seat) this.#thread?.post({ type: 'fsroots', added: [String(event['name'] ?? '')], removed: [] })

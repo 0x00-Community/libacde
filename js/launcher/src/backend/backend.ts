@@ -155,6 +155,16 @@ export interface BackendHandle {
   close(): Promise<void>
 }
 
+export type ReloadCause = 'built' | 'same' | 'page'
+
+export const BackendReload = {
+  apply(backend: BackendHandle | null, cause: ReloadCause, found?: Found): void {
+    if (!backend) return
+    const keeps = cause === 'same' || (cause === 'page' && backend.keepsOnReload)
+    if (!keeps || !backend.running) void backend.restart(found)
+  },
+}
+
 export class AppBackend implements BackendHandle {
   static of(found: Found, host: BackendHost | null = null): BackendHandle {
     const lifetime = found.app.backend?.lifetime
