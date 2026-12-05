@@ -128,6 +128,22 @@ declare module 'acde:capabilities' {
   const capabilities: import('../types/modules').AcdeModules['capabilities']
   export { capabilities, capabilities as default }
 }
+declare module 'acde:services' {
+  const services: import('../types/modules').AcdeModules['services']
+  export { services, services as default }
+}
+declare module 'acde:lock' {
+  const lock: import('../types/modules').AcdeModules['lock']
+  export { lock, lock as default }
+}
+declare module 'acde:icons' {
+  const icons: import('../types/modules').AcdeModules['icons']
+  export { icons, icons as default }
+}
+declare module 'acde:sounds' {
+  const sounds: import('../types/modules').AcdeModules['sounds']
+  export { sounds, sounds as default }
+}
 declare module 'acde:*' {
   const service: unknown
   export default service
