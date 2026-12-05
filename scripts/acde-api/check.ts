@@ -187,10 +187,11 @@ function expectedMisuse(at: string): Diagnostic[] {
 const shown = (list: readonly Diagnostic[]) => list.map((d) => `${d.file}:${d.line} TS${d.code} ${d.message}`).join('\n') || 'none'
 
 const first = await pack(join(run, 'pack-1'))
-const second = await pack(join(run, 'pack-2'))
+const umask = process.umask(process.umask() === 0o077 ? 0o022 : 0o077)
+const second = await pack(join(run, 'pack-2')).finally(() => process.umask(umask))
 assert.equal(basename(first.file), tarballName(first.version))
-assert.ok(readFileSync(first.file).equals(readFileSync(second.file)), 'two packs from fresh stages are byte for byte the same')
-console.log(`packed ${NAME} ${first.version} twice, same bytes: ${first.integrity}`)
+assert.ok(readFileSync(first.file).equals(readFileSync(second.file)), 'two packs from fresh stages under two umasks are byte for byte the same')
+console.log(`packed ${NAME} ${first.version} twice under two umasks, same bytes: ${first.integrity}`)
 checkPackage(first)
 console.log(`tarball: ${first.entries.length} files, manifest and contract level ${first.levels.apiLevel} (min ${first.levels.minApiLevel}) as expected`)
 

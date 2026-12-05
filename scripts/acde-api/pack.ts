@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 
@@ -136,6 +136,15 @@ function stageFiles(stage: string, pkg: Source, found: Levels): void {
   writeFileSync(join(stage, 'package.json'), `${JSON.stringify(manifest(pkg, found), null, 2)}\n`)
 }
 
+function modes(dir: string): void {
+  chmodSync(dir, 0o755)
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) modes(path)
+    else chmodSync(path, 0o644)
+  }
+}
+
 export function tarballName(version: string): string {
   return `${NAME.slice(1).replace('/', '-')}-${version}.tgz`
 }
@@ -153,6 +162,7 @@ export async function pack(out: string): Promise<Packed> {
   try {
     stageFiles(stage, pkg, found)
     await declarations(stage)
+    modes(stage)
     mkdirSync(out, { recursive: true })
     const name = tarballName(pkg.version)
     const file = join(out, name)
