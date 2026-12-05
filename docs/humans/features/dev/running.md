@@ -44,7 +44,7 @@ In host windows, features the host does not have are left out rather than faked:
 | `ACDE_COLOR_SCHEME` | `light` or `dark`, overriding the system. |
 | `ACDE_SIZE` | Screen size of headless and remote outputs (default 1440x900). |
 | `ACDE_DEV` | Development mode in host windows: the dev channel, DevTools, live edit. |
-| `ACDE_GPU_ALLOW_CPU=1` | Allow CPU-type GPU devices (development and measurement only). |
+| `ACDE_GPU_ALLOW_CPU=1` | Let acdes session devices use a CPU-type GPU device such as lavapipe (development and measurement only). Host windows need no switch: they fall back to one by themselves. |
 | `ACDE_HUD=1` | Start a host window with the frame-rate overlay. |
 | `ACDE_WEB_FPS` | Fix the page frame rate. |
 | `ACDE_AUDIO=null` | Render audio without a device. |

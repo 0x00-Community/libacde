@@ -21,6 +21,8 @@
   软件适配器 (wgpu `DeviceType::Cpu`, 即 lavapipe 或 llvmpipe) 在 `open_hardware` 和按节点选的 `pick` 里默认排除.
   只为开发和测量: 环境变量 `ACDE_GPU_ALLOW_CPU=1` (`gpu::ALLOW_CPU`, `gpu::allow_cpu()`) 时
   不再排除, 排在所有硬件设备之后, 选中时记一行 warn (设备名、类型、驱动). 这不是正式路线, 默认不开.
+  只有会话设备 (`vello::Device`) 读这个设置: 宿主窗口和 `Offscreen` 经 `Gpu::open` 开设备, 不看它, 软件适配器在那里本来就排最后、开得成就用 (见下一条).
+  acdev-win 的 `--gpu-allow-cpu` 只设 `Settings::gpu_allow_cpu`, acdev-win 里没有会话设备, 所以它不改变选哪个设备.
 - 不合规的 Vulkan 驱动 (用户要 WSL 用真显卡): wgpu-hal 把一致性版本为 0 的驱动 (WSL 的 Dozen, 即 dzn) 藏起来, 除非实例带
   `InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`; libacde 建实例的地方 (`gpu::adapters`、`vello::Device` 的枚举) 都带上它. 宿主窗口和
   会话里自开设备的 `Gpu::open` / `Gpu::open_with(label, fits)` 按名字 (`MESA_D3D12_DEFAULT_ADAPTER_NAME`) → 合规独显 → 合规集显 → 不合规独显 →

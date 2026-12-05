@@ -7,7 +7,7 @@ Pages are painted on the GPU. The DOM is laid out by a fork of Blitz and drawn w
 ## Hard rules behind the drawing
 
 - **No CPU copies and no GPU read-backs** on the way to the screen. The exceptions are the remote desktop (which reads back damaged areas), screenshots and capture, and standard interfaces that must hand pixels to the page (`getImageData`, `toDataURL` and the like).
-- **GPU first, CPU when there is none**: real GPUs are preferred, and CPU-type devices (lavapipe) are only used when allowed (`ACDE_GPU_ALLOW_CPU=1`, for development and measurement). acdes can paint pages on the CPU on machines without a GPU.
+- **GPU first, CPU when there is none**: real GPUs are preferred. A host window (`acdev-win`) takes a CPU-type device (lavapipe or llvmpipe) by itself when nothing else opens: it is ranked last and slow, and pages then see `isFallbackAdapter` as true. acdes sessions are different: on machines without a GPU they paint pages on the CPU, and their session devices take a CPU-type device only with `ACDE_GPU_ALLOW_CPU=1` (for development and measurement).
 - **Backends**: the runtime draws through wgpu, which gives the same results on Linux, Windows and macOS; acdes can add a second backend for particular GPUs. On Windows the DirectX shader compiler is linked in.
 - **Budget**: at 120 frames a second each frame has 8 ms. Changes are measured against that.
 
