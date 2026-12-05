@@ -332,6 +332,7 @@ test('XPath iterators are invalidated by any document mutation; snapshots are no
     "document.getElementById('l1').removeAttribute('id')",
     "document.getElementById('l2').firstChild.data = 'two'",
     "document.getElementById('l2').textContent = 'zwei'",
+    "document.getElementById('l1').setAttribute('style', 'color: red')",
   ]
   for (const mutation of mutations) {
     using fresh = await xpathPage()
@@ -359,9 +360,14 @@ test('XPath iterators are invalidated by any document mutation; snapshots are no
   assert.equal(web.run(`(() => {
     const it = document.evaluate('//li', document, null, 4)
     getComputedStyle(document.body).color
-    document.styleSheets.length
-    return it.invalidIteratorState
-  })()`), false)
+    document.head.appendChild(document.createElement('style'))
+    const before = it.invalidIteratorState
+    const again = document.evaluate('//li', document, null, 4)
+    document.getElementById('l1').style.color = 'red'
+    document.getElementById('l3').style.cssText = 'display: none'
+    document.styleSheets[0].insertRule('li { color: blue }')
+    return before + ' ' + again.invalidIteratorState + ' ' + label(again.iterateNext()) + ' ' + document.getElementById('l1').getAttribute('style')
+  })()`), 'true false li#l1 color: red;')
 })
 
 test('XPath attribute results are the element\'s own Attr nodes, and an Attr can be the context', async () => {

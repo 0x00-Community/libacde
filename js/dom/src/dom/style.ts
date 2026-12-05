@@ -85,7 +85,7 @@ function sourceOf(style: CSSStyleDeclaration): string {
 function store(style: CSSStyleDeclaration, text: string): void {
   const s = style[STATE]
   if (s.element && text !== sourceOf(style)) {
-    setAttribute(s.element, 'style', text)
+    setAttribute(s.element, 'style', text, false)
     s.textVersion = version
   }
   s.text = text
@@ -160,7 +160,7 @@ export class CSSStyleDeclaration {
     }
     const serialized = (s.element && dom.inlineStyleText(s.element[ID], String(text))) ?? dom.styleText(String(text))
     if (s.element) {
-      setAttribute(s.element, 'style', serialized)
+      setAttribute(s.element, 'style', serialized, false)
       s.textVersion = version
     }
     s.text = serialized

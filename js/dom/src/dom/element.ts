@@ -7,7 +7,7 @@ import { DOMRect, rectList, type DOMRectList } from './geometry'
 import { computedStyleOf, metricGetters, metricsOf, rectOf } from './layout'
 import { attributeObservers, observing, recordAttribute } from './mutation'
 import { ChildNodeMixin, insert, KIND, mixin, Node, nodeKind, ParentNodeMixin, remove, replaceAll, Text, type DocumentFragment } from './node'
-import { bodyId, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved, mutated, wrap, inner } from './realm'
+import { bodyId, changed, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved, mutated, wrap, inner } from './realm'
 import { requestPointerLock, type PointerLockOptions } from './pointerlock'
 import { string } from './reflect'
 import { documents, inHtmlDocument, namespaceOf, nullable, validAttributeLocalName, validateAndExtract } from './namespaces'
@@ -63,13 +63,14 @@ export const customAttributes = {
   after: null as null | ((element: Element, name: string, old: string | null, value: string | null) => void),
 }
 
-function attributesChanged(element: Element): void {
-  mutated()
+function attributesChanged(element: Element, mutation = true): void {
+  if (mutation) mutated()
+  else changed()
   const map = element[ATTRIBUTE_MAP]
   if (map) refreshAttributes(map)
 }
 
-export function setAttribute(element: Element, name: string, value: string | null): void {
+export function setAttribute(element: Element, name: string, value: string | null, mutation = true): void {
   const id = element[ID]
   const key = element[NS] === Ns.Html && inHtmlDocument(id) ? name.toLowerCase() : name
   const interest = observing() ? attributeObservers(id, key) : null
@@ -80,7 +81,7 @@ export function setAttribute(element: Element, name: string, value: string | nul
   }
   const custom = customAttributes.before?.(element, key)
   const changed = value === null ? dom.removeAttribute(id, key) : guard(() => dom.setAttribute(id, key, value))
-  if (changed) attributesChanged(element)
+  if (changed) attributesChanged(element, mutation)
   element[ATTRIBUTE_CHANGED](key, value, changed === true)
   if (interest) recordAttribute(element, interest, key, old)
   if (custom !== undefined) customAttributes.after!(element, key, custom, value)
