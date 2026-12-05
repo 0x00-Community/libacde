@@ -8,7 +8,8 @@ import { constants, getters, host, tag } from '../host'
 import { readAllBytes } from '../streams'
 import { URL } from '../url'
 import { Headers } from './headers'
-import { type BodyInit, NULL_BODY, assetHead, backendFailed, exchange, exchangeSync, extractBody, headerOf, net, onDemandObject, route, unreachable } from './index'
+import { extractBody, type BodyInit } from './body'
+import { NULL_BODY, assetHead, backendFailed, exchange, exchangeSync, headerOf, net, onDemandObject, route, unreachable } from './index'
 
 export class XMLHttpRequestEventTarget extends EventTarget {}
 defineHandlers(XMLHttpRequestEventTarget.prototype, ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'])
