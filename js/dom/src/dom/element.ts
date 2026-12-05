@@ -532,7 +532,7 @@ function attrCache(element: Element): Map<string, Attr> {
   return (holder[ATTRS] ??= new Map())
 }
 
-function attrFor(element: Element, namespace: string, prefix: string, local: string): Attr {
+export function attrFor(element: Element, namespace: string, prefix: string, local: string): Attr {
   const cache = attrCache(element)
   const key = attrKey(namespace, local)
   let attr = cache.get(key)

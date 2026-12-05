@@ -22,6 +22,7 @@ import { CaretPosition, getSelection, Range, type Selection } from './range'
 import { bodyId, classes, CONNECTED, construct, constructing, documentElementOf, documentId, dom, headId, ID, inner, nodeConstructing, rootElementId, wrap } from './realm'
 import { CSSStyleSheet, fontFaceTexts, StyleSheetList } from './style'
 import { NodeIterator, TreeWalker } from './traversal'
+import { createExpression, createNSResolver, evaluate, xpathArguments, type XPathExpression, type XPathResult } from './xpath/evaluator'
 import { exitPointerLock, pointerLockElement } from './pointerlock'
 
 export const documentState = {
@@ -344,6 +345,22 @@ export class Document extends Node {
   createNodeIterator(root: Node, whatToShow = 0xffffffff, filter: unknown = null): NodeIterator {
     if (!(root instanceof Node)) throw new TypeError("Failed to execute 'createNodeIterator' on 'Document': parameter 1 is not of type 'Node'.")
     return new NodeIterator(root, whatToShow, filter as never)
+  }
+
+  createExpression(expression: string, resolver: unknown = null): XPathExpression {
+    xpathArguments("'createExpression' on 'Document'", 1, arguments.length)
+    return createExpression("'createExpression' on 'Document'", expression, resolver)
+  }
+
+  createNSResolver(nodeResolver: Node): Node {
+    xpathArguments("'createNSResolver' on 'Document'", 1, arguments.length)
+    return createNSResolver("'createNSResolver' on 'Document'", nodeResolver)
+  }
+
+  evaluate(expression: string, contextNode: Node, resolver: unknown = null, type = 0, result: XPathResult | null = null): XPathResult {
+    xpathArguments("'evaluate' on 'Document'", 2, arguments.length)
+    void result
+    return evaluate("'evaluate' on 'Document'", expression, contextNode, resolver, type)
   }
 
   createEvent(name: string): Event {

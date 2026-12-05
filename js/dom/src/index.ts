@@ -103,6 +103,7 @@ import { attachShadow, shadowRootOf, ShadowRoot } from './dom/shadow'
 import { CSS, CSSConditionRule, CSSCounterStyleRule, CSSGroupingRule, CSSMediaRule, CSSRule, CSSRuleList, CSSStyleDeclaration, CSSStyleRule, CSSStyleSheet, CSSSupportsRule, StyleSheetList } from './dom/style'
 import * as svg from './dom/svg'
 import { NodeFilter, NodeIterator, TreeWalker } from './dom/traversal'
+import { XPathEvaluator, XPathExpression, XPathResult } from './dom/xpath/evaluator'
 import {
   Clipboard,
   ClipboardItem,
@@ -582,6 +583,7 @@ function interfaces(): Record<string, unknown> {
     CSSStyleDeclaration, CSSStyleSheet, CSSRule, CSSRuleList, CSSStyleRule, CSSGroupingRule, CSSConditionRule, CSSMediaRule, CSSSupportsRule, CSSCounterStyleRule, StyleSheetList, CSS,
     MutationObserver, MutationRecord, ResizeObserver, ResizeObserverEntry, IntersectionObserver, IntersectionObserverEntry,
     AbstractRange, Range, StaticRange, Selection, CaretPosition, TreeWalker, NodeIterator, NodeFilter,
+    XPathEvaluator, XPathExpression, XPathResult,
     DOMParser, XMLSerializer, DOMImplementation, FontFace, FontFaceSet,
     DOMRect, DOMRectReadOnly, DOMRectList, DOMPoint, DOMPointReadOnly, DOMMatrix, DOMMatrixReadOnly, DOMQuad,
     SVGMatrix: DOMMatrix, SVGPoint: DOMPoint, SVGRect: DOMRect,
