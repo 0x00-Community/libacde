@@ -3,7 +3,7 @@ import { dom } from '../realm'
 import { type AxisPlan, axisNodes, planAxis } from './axes'
 import { LIBRARY } from './functions'
 import { EMPTY, type Env, NodeSet, Order, rootOf, stringValue, type XNode } from './model'
-import { type Ast, type BinaryOp, FUNCTIONS, type Step, type ValueType, XPathError } from './syntax'
+import { type Ast, type BinaryOp, FUNCTIONS, type Step, type ValueType } from './syntax'
 import { type Fn, nodeSet, parseNumber, toBoolean, toNumber, toString, type Value } from './values'
 
 interface Predicate {
@@ -16,15 +16,14 @@ interface StepPlan extends AxisPlan {
   readonly predicates: readonly Predicate[]
 }
 
-function staticType(ast: Ast): ValueType | null {
+function staticType(ast: Ast): ValueType {
   switch (ast.kind) {
     case 'number':
     case 'negate':
       return 'number'
     case 'string':
-      return 'string'
     case 'variable':
-      return null
+      return 'string'
     case 'call':
       return FUNCTIONS[ast.name]!.returns
     case 'binary':
@@ -68,7 +67,7 @@ function contextual(ast: Ast): boolean {
 
 function positional(ast: Ast): boolean {
   const type = staticType(ast)
-  return type === 'number' || type === null || contextual(ast)
+  return type === 'number' || contextual(ast)
 }
 
 function collapse(steps: readonly Step[]): Step[] {
@@ -288,12 +287,8 @@ function compileExpr(ast: Ast): Fn {
       const value = ast.value
       return () => value
     }
-    case 'variable': {
-      const message = `The variable '$${ast.name}' is not defined: DOM XPath has no variable bindings.`
-      return () => {
-        throw new XPathError('SyntaxError', message)
-      }
-    }
+    case 'variable':
+      return () => ''
     case 'negate': {
       const operand = compileExpr(ast.operand)
       return (env, node, position, size) => -toNumber(operand(env, node, position, size))

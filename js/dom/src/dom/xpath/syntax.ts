@@ -523,8 +523,11 @@ class Parser {
         return { kind: 'string', value: current.text }
       case T.Number:
         return { kind: 'number', value: current.value }
-      case T.Variable:
+      case T.Variable: {
+        const colon = current.text.indexOf(':')
+        if (colon >= 0 && (this.#resolve ? this.#resolve(current.text.slice(0, colon)) : null) === null) throw this.#invalid()
         return { kind: 'variable', name: current.text }
+      }
       case T.LeftParen: {
         const expr = this.#or()
         this.#expect(T.RightParen)

@@ -1,5 +1,5 @@
 import { DOMException } from '../../core/exception'
-import { constants, illegal, KEY, tag } from '../../core/host'
+import { constants, illegal, KEY, report, tag } from '../../core/host'
 import { NONE, NodeType } from '../../native'
 import { Attr, attrFor, type Element } from '../element'
 import { inHtmlDocument } from '../namespaces'
@@ -36,15 +36,23 @@ function nullableString(value: unknown): string | null {
   return value === null || value === undefined ? null : String(value)
 }
 
+function lookup(call: () => unknown): string | null {
+  try {
+    return nullableString(call())
+  } catch (error) {
+    report(error)
+    return null
+  }
+}
+
 function resolverOf(resolver: unknown, what: string, position: number): Resolve | null {
   if (resolver === null || resolver === undefined) return null
-  if (typeof resolver === 'function') return (prefix) => nullableString(Reflect.apply(resolver, undefined, [prefix]))
-  if (typeof resolver !== 'object') throw new TypeError(`Failed to execute ${what}: parameter ${position} is not of type 'XPathNSResolver'.`)
-  return (prefix) => {
-    const lookup = (resolver as { lookupNamespaceURI?: unknown }).lookupNamespaceURI
-    if (typeof lookup !== 'function') throw new TypeError(`Failed to execute ${what}: The provided callback is not callable: 'lookupNamespaceURI' is missing.`)
-    return nullableString(Reflect.apply(lookup, resolver, [prefix]))
-  }
+  if (typeof resolver === 'function') return (prefix) => lookup(() => Reflect.apply(resolver, undefined, [prefix]))
+  if (typeof resolver !== 'object') throw new TypeError(`Failed to execute ${what}: parameter ${position} is not of type 'Object'.`)
+  return (prefix) => lookup(() => {
+    const method = (resolver as { lookupNamespaceURI?: unknown }).lookupNamespaceURI
+    return typeof method === 'function' ? Reflect.apply(method, resolver, [prefix]) : null
+  })
 }
 
 const CACHE_LIMIT = 64
@@ -117,7 +125,7 @@ export class XPathResult {
   static {
     createResult = (env, value, type, context, what) => {
       const result = new XPathResult(KEY)
-      if (type === ANY_TYPE) {
+      if (type === ANY_TYPE || type > FIRST_ORDERED_NODE_TYPE) {
         type = typeof value === 'number' ? NUMBER_TYPE : typeof value === 'string' ? STRING_TYPE : typeof value === 'boolean' ? BOOLEAN_TYPE : UNORDERED_NODE_ITERATOR_TYPE
       }
       result.#type = type
@@ -157,22 +165,22 @@ export class XPathResult {
   }
 
   get numberValue(): number {
-    if (this.#type !== NUMBER_TYPE) throw new TypeError('The result type is not a number.')
+    if (this.#type !== NUMBER_TYPE) throw new TypeError("Failed to read the 'numberValue' property from 'XPathResult': The result type is not a number.")
     return this.#primitive as number
   }
 
   get stringValue(): string {
-    if (this.#type !== STRING_TYPE) throw new TypeError('The result type is not a string.')
+    if (this.#type !== STRING_TYPE) throw new TypeError("Failed to read the 'stringValue' property from 'XPathResult': The result type is not a string.")
     return this.#primitive as string
   }
 
   get booleanValue(): boolean {
-    if (this.#type !== BOOLEAN_TYPE) throw new TypeError('The result type is not a boolean.')
+    if (this.#type !== BOOLEAN_TYPE) throw new TypeError("Failed to read the 'booleanValue' property from 'XPathResult': The result type is not a boolean.")
     return this.#primitive as boolean
   }
 
   get singleNodeValue(): Item | null {
-    if (this.#type !== ANY_UNORDERED_NODE_TYPE && this.#type !== FIRST_ORDERED_NODE_TYPE) throw new TypeError('The result type is not a single node.')
+    if (this.#type !== ANY_UNORDERED_NODE_TYPE && this.#type !== FIRST_ORDERED_NODE_TYPE) throw new TypeError("Failed to read the 'singleNodeValue' property from 'XPathResult': The result type is not a single node.")
     return this.#single
   }
 
@@ -181,13 +189,13 @@ export class XPathResult {
   }
 
   get snapshotLength(): number {
-    if (!this.#snapshotType()) throw new TypeError('The result type is not a snapshot.')
+    if (!this.#snapshotType()) throw new TypeError("Failed to read the 'snapshotLength' property from 'XPathResult': The result type is not a snapshot.")
     return this.#snapshot.length
   }
 
   iterateNext(): Item | null {
-    if (!this.#iterator()) throw new TypeError('The result type is not an iterator.')
-    if (this.#version !== mutationVersion) throw new DOMException('The document has mutated since the result was returned.', 'InvalidStateError')
+    if (!this.#iterator()) throw new TypeError("Failed to execute 'iterateNext' on 'XPathResult': The result type is not an iterator.")
+    if (this.#version !== mutationVersion) throw new DOMException("Failed to execute 'iterateNext' on 'XPathResult': The document has mutated since the result was returned.", 'InvalidStateError')
     if (this.#position >= this.#iterated.length) {
       this.#context = null
       return null
@@ -196,7 +204,7 @@ export class XPathResult {
   }
 
   snapshotItem(index: number): Item | null {
-    if (!this.#snapshotType()) throw new TypeError('The result type is not a snapshot.')
+    if (!this.#snapshotType()) throw new TypeError("Failed to execute 'snapshotItem' on 'XPathResult': The result type is not a snapshot.")
     return this.#snapshot[Number(index) >>> 0] ?? null
   }
 
@@ -217,7 +225,6 @@ tag(XPathResult)
 function run(program: Program, contextNode: unknown, type: unknown, what: string, position: number): XPathResult {
   const { env, node } = contextOf(contextNode, what, position)
   const wanted = resultType(type)
-  if (wanted > FIRST_ORDERED_NODE_TYPE) throw new DOMException(`Failed to execute ${what}: The result type ${wanted} is not supported.`, 'NotSupportedError')
   let value: Value
   try {
     value = program.run(env, node)

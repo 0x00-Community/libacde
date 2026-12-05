@@ -96,7 +96,8 @@ test('filter expressions, paths from them and variables', () => {
   assert.equal(read('(a|b)[last()]/c'), '(child::a | child::b)[last()]/child::c')
   assert.equal(read('id("x")//b'), 'id("x")/descendant-or-self::node()/child::b')
   assert.equal(read('$x'), '$x')
-  assert.equal(read('$p:x'), '$p:x')
+  assert.equal(read('$h:x'), '$h:x')
+  fails('$p:x', 'SyntaxError')
   assert.equal(read('a[$x]'), 'child::a[$x]')
 })
 
