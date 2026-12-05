@@ -362,6 +362,7 @@ export class Inspect {
     const entry = this.#native.get(window.id)?.byNumber.get(node)
     if (!entry) return { ok: false, text: `unknown ref ${window.ref}.${node}; snapshot ${window.ref} first` }
     const access = await this.#host.accessibility()
+    if (!access?.act) return { ok: false, text: 'native accessibility inspection is read-only' }
     const at = (): [number, number] | null => {
       if (!entry.rect) return null
       const [x, y, w, h] = entry.rect
@@ -371,20 +372,20 @@ export class Inspect {
     if (spot) await this.#reach(window, { x: spot[0] - window.rect[0], y: spot[1] - window.rect[1] })
     switch (action) {
       case 'click':
-        if (access && (await access.act(entry.key, 'click').catch(() => false))) return { ok: true, text: `clicked ${window.ref}.${node}` }
+        if (await access.act(entry.key, 'click').catch(() => false)) return { ok: true, text: `clicked ${window.ref}.${node}` }
         break
       case 'type':
       case 'settext':
-        if (access && (await access.act(entry.key, action, String(arg ?? '')).catch(() => false))) {
+        if (await access.act(entry.key, action, String(arg ?? '')).catch(() => false)) {
           return { ok: true, text: `typed ${JSON.stringify(String(arg ?? ''))}` }
         }
         return { ok: false, text: 'cannot type into this element directly; click it, then use key or type on the window' }
       case 'focus':
-        if (access && (await access.act(entry.key, 'focus').catch(() => false))) return { ok: true, text: `focused ${window.ref}.${node}` }
+        if (await access.act(entry.key, 'focus').catch(() => false)) return { ok: true, text: `focused ${window.ref}.${node}` }
         break
       case 'key':
         this.#focus(window)
-        if (access) await access.act(entry.key, 'focus').catch(() => false)
+        await access.act(entry.key, 'focus').catch(() => false)
         this.#keys(String(arg ?? ''))
         return { ok: true, text: `pressed ${arg}` }
       default:
@@ -686,7 +687,7 @@ export class Inspect {
     const access = await this.#host.accessibility()
     if (!access) return { nodes: [], notes: ['(this session has no AT-SPI, so native windows show no elements)'] }
     if (!window.pid) return { nodes: [], notes: ['(the process of this window is unknown)'] }
-    const json = await access.tree(window.pid, window.title, limit)
+    const json = await access.tree(window.pid, window.title, limit).catch(() => null)
     if (!json) return { nodes: [], notes: ['(this program reports no accessibility information)'] }
     const root = JSON.parse(json) as NativeNode
     const table = this.#native.get(window.id) ?? { byKey: new Map(), byNumber: new Map(), next: 1 }
@@ -697,7 +698,7 @@ export class Inspect {
         number = table.next++
         table.byKey.set(n.id, number)
       }
-      table.byNumber.set(number, { key: n.id, rect: n.rect ?? null })
+      if (access.act) table.byNumber.set(number, { key: n.id, rect: n.rect ?? null })
       const children = (n.children ?? []).flatMap(convert)
       if (Inspect.GENERIC.has(n.role) && !n.name && !n.more) return children
       const plain = !['button', 'link', 'menuitem', 'checkbox', 'radio', 'tab'].includes(n.role)

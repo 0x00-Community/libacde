@@ -22,6 +22,30 @@ function base(local: number, focused: number[]): InspectHost {
   }
 }
 
+test('a native accessibility reader cannot act on the refs it exposes', async () => {
+  const focused: number[] = []
+  const played: PlayEvent[] = []
+  const calls: unknown[][] = []
+  const host = base(1, focused)
+  const guest = new GuestWindows('desktop')
+  guest.place([row(8, 42, { title: 'Firefox' })])
+  const inspect = new Inspect(guest.host({
+    ...host,
+    shell: { ...host.shell, play: async (events) => void played.push(...events) },
+    accessibility: async () => ({
+      tree: async (...args) => {
+        calls.push(args)
+        return JSON.stringify({ children: [{ id: 'native:1', role: 'button', name: 'Home', rect: [0, 0, 20, 20] }] })
+      },
+    }),
+  }, () => 1))
+  const seen = await inspect.snapshot({ window: 'w8', limit: 50 })
+  assert.deepEqual(calls, [[42, 'Firefox', 50]])
+  assert.match(seen.text, /button "Home" \[w8\.1\]/)
+  assert.equal((await inspect.act('w8.1', 'click', null)).ok, false)
+  assert.deepEqual([focused, played], [[], []])
+})
+
 describe('the window table the session manager sends along', () => {
   test('without one the host table is used; with one the winman ids name the windows and its titles are theirs', () => {
     const focused: number[] = []

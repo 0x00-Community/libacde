@@ -460,6 +460,7 @@ impl Walker {
     }
 
     async fn window(&self, pid: u32, title: Option<&str>) -> zbus::Result<Option<(Ref, Item)>> {
+        let Some(title) = title.filter(|title| !title.is_empty()) else { return Ok(None) };
         let apps = self.children(&Ref::new(REGISTRY, ROOT)).await?;
         let pids: Vec<Option<u32>> = stream::iter(apps.iter().map(|app| self.pid(&app.bus))).buffered(PARALLEL).collect().await;
         let mut tops = Vec::new();
@@ -467,9 +468,12 @@ impl Walker {
             tops.extend(self.children(app).await.unwrap_or_default());
         }
         let items = self.items(&tops).await;
-        let tops: Vec<(Ref, Item)> = tops.into_iter().zip(items).filter_map(|(r, i)| Some((r, i?))).collect();
-        let named = title.and_then(|t| tops.iter().find(|(_, i)| i.name == t));
-        Ok(named.or_else(|| tops.iter().find(|(_, i)| i.shown())).or_else(|| tops.first()).cloned())
+        let mut matches = tops.into_iter().zip(items).filter_map(|(r, item)| {
+            let item = item?;
+            (item.shown() && item.name == title).then_some((r, item))
+        });
+        let exact = matches.next();
+        Ok(exact.filter(|_| matches.next().is_none()))
     }
 
     async fn tree(&self, pid: u32, title: Option<String>, limit: usize) -> zbus::Result<Option<(Value, usize, bool)>> {

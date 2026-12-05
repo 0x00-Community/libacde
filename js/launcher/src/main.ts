@@ -28,6 +28,7 @@ import { DevToolsEndpoint, type NativeDevTools } from './dev/devtools'
 import { managerRelay, type DevRelay } from './dev/relay'
 import { Inspect, type InspectHost, type InspectShell, type PlaceChange, type PlayEvent, type ShellWindow } from './dev/inspect'
 import { GuestWindows } from './dev/guest'
+import type { NativeAccessibility } from './dev/inspect/types'
 import { standalone } from './standalone'
 import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
@@ -46,6 +47,7 @@ interface LauncherNatives extends Natives {
     readonly Manager?: { connect(): ManagerLink }
     readonly DevTools?: NativeDevTools
     readonly Appearance?: AppearancePortal
+    readonly Accessibility?: { open(): Promise<Pick<NativeAccessibility, 'tree'>> }
   }
 }
 
@@ -100,11 +102,14 @@ class Launcher {
     (tone) => this.#thread?.post({ type: 'walltone', tone }))
 
   readonly #seat: Seat | null
+  readonly #accessibility?: LauncherNatives['native']['Accessibility']
+  #nativeAccess: Promise<NativeAccessibility | null> | null = null
   #grants: WebGrants | null = null
   #tier: WebTier | null = null
 
   constructor(natives: LauncherNatives, readonly session: Session, readonly manager: ManagerLink | null, readonly args: LaunchArgs, seat: Seat | null = null) {
     this.#seat = seat
+    if (manager && session.kind === 'desktop') this.#accessibility = natives.native.Accessibility
     this.#shell = seat?.shell ?? Launcher.shell(natives, session.label, session.kind === 'app' && session.found ? appIconFile(session.found) : null)
     this.#replays = !natives.native.Windows
     this.#shell.onEvents(() => this.#notified())
@@ -216,6 +221,16 @@ class Launcher {
     }
   }
 
+  #nativeAccessibility(): Promise<NativeAccessibility | null> {
+    const native = this.#accessibility
+    if (!native) return Promise.resolve(null)
+    this.#nativeAccess ??= native.open().then((access) => ({ tree: access.tree.bind(access) }), () => {
+      this.#nativeAccess = null
+      return null
+    })
+    return this.#nativeAccess
+  }
+
   #inspector(): Inspect {
     if (this.#inspect) return this.#inspect
     const others = this.#seat?.windows
@@ -227,7 +242,7 @@ class Launcher {
       close: (window) => (window === this.#window ? this.close(true) : others ? others.close(window) : Promise.resolve(this.#shell.close(window))),
       hide: (window, hidden) => this.#shell.hide(window, hidden),
       open: () => Promise.reject(new Error(`open: ${DevChannel.SINGLE}`)),
-      accessibility: () => Promise.resolve(null),
+      accessibility: () => this.#nativeAccessibility(),
       records: () => others?.records() ?? [this.#window],
       ...(others && { ref: (window: number) => others.ref(window) }),
     }

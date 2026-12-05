@@ -70,7 +70,7 @@ export interface PlaceChange {
 
 export interface NativeAccessibility {
   tree(pid: number, title: string | null, limit: number): Promise<string | null>
-  act(node: string, action: string, text?: string | null): Promise<boolean>
+  act?(node: string, action: string, text?: string | null): Promise<boolean>
 }
 
 export interface InspectHost {
