@@ -15,6 +15,7 @@ enum Reply {
     Entries(Vec<(String, EntryKind)>),
     Kind(Option<EntryKind>),
     Removed(bool),
+    Same(bool),
     Read(Option<(Vec<u8>, i64)>),
     Range(Option<Range>),
     Opened(Opened),
@@ -108,6 +109,13 @@ crate::host::binding::natives! { pub(crate) PICKER_NATIVES:
         let recursive = args.bool(2);
         run(move |picker| Ok(Reply::Removed(picker.folders.remove(&dir, &name, recursive)?)))
     }
+    "same" => fn same(args) {
+        let (a, b) = (args.string(0), args.string(1));
+        let Some(kind) = kind(args, 2) else {
+            return Err(Error::new(ErrorKind::Type, "picker.same: the kind is file or directory"));
+        };
+        run(move |picker| Ok(Reply::Same(picker.folders.same(&a, &b, kind)?)))
+    }
     "read" => fn read(args) {
         let path = args.string(0);
         run(move |picker| Ok(Reply::Read(picker.folders.read(&path)?.map(|contents| (contents.data, contents.modified_ms)))))
@@ -197,7 +205,7 @@ fn settle(answer: Answer) -> Result<Value, Error> {
         ]),
         Ok(Reply::Opened(opened)) => Value::Object(vec![("id", opened.id.into()), ("size", opened.size.into())]),
         Ok(Reply::Kind(Some(kind))) => kind.as_str().into(),
-        Ok(Reply::Removed(removed)) => removed.into(),
+        Ok(Reply::Removed(yes) | Reply::Same(yes)) => yes.into(),
         Ok(Reply::Done) => Value::Undefined,
         Ok(Reply::Dropped(dropped)) => return settle_dropped(dropped),
         Ok(Reply::Entries(children)) => Value::Array(

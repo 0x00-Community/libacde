@@ -517,6 +517,14 @@ impl WorkspaceFs {
         Ok(Stat { entry, path: relative })
     }
 
+    pub fn identity_in(root: &FinderRoot, relative: &str, kind: EntryKind) -> Outcome<(u64, u64)> {
+        match kind {
+            EntryKind::Directory => Ok(beneath::identity(&Self::dir(root, &Self::inner(relative)?)?)?),
+            EntryKind::File => Ok(super::save::identity(&Self::opened(root, relative)?.1)?),
+            EntryKind::Symlink | EntryKind::Other => Err(Failure::invalid("only files and directories have an identity")),
+        }
+    }
+
     pub fn read_bytes_in(root: &FinderRoot, relative: &str) -> Outcome<Contents> {
         Self::contents(root, relative).map(|(_, contents)| contents)
     }

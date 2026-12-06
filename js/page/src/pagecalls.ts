@@ -27,6 +27,7 @@ export interface FolderPicker {
   entries(dir: string): Promise<{ name: string; kind: Kind }[]>
   entry(dir: string, name: string, create: Kind | null): Promise<Kind | 'other' | null>
   remove(dir: string, name: string, recursive: boolean): Promise<boolean>
+  same?(a: string, b: string, kind: Kind): Promise<boolean>
   read(path: string): Promise<{ bytes: Uint8Array; lastModified: number } | null>
   write(path: string, bytes: Uint8Array): Promise<void>
   dropped?(): Promise<LentEntry[]>
@@ -259,6 +260,11 @@ export class PageCalls implements HandOver {
         return kind ? { name, kind, path: child(dir, name) } : null
       },
       remove: (dir, name, recursive) => folder(dir).remove(dir.path, name, recursive),
+      same: async (a, b, kind) => {
+        const from = reach(a.path)
+        if (!from?.same || from !== reach(b.path)) return false
+        return (await from.same(a.path, b.path, kind)) === true
+      },
       read: async (file) => {
         const from = reach(file.path)
         if (!from) throw new Error('not a file or folder this page was given')

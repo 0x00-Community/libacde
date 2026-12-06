@@ -117,7 +117,11 @@ export class FileSystemHandle {
     return this[PICKED].name
   }
   async isSameEntry(other: unknown): Promise<boolean> {
-    return other instanceof FileSystemHandle && other[KIND] === this[KIND] && other[PICKED].path === this[PICKED].path
+    if (!(other instanceof FileSystemHandle) || other[KIND] !== this[KIND]) return false
+    if (other[PICKED].path === this[PICKED].path) return true
+    const files = env.files
+    if (!files?.same) return false
+    return files.same(this[PICKED], other[PICKED], this[KIND]).then((same) => same === true, () => false)
   }
   async queryPermission(descriptor?: unknown): Promise<string> {
     return permissionMode(descriptor, 'queryPermission') === 'readwrite' && this[MODE] === 'read' ? 'prompt' : 'granted'

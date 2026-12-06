@@ -121,6 +121,20 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
 - 句柄怎么登记: 选中的、拖进来的、交来的文件和文件夹都是借出的条目 (键 `lent-file:<name>` / `lent:<name>`), 读写一律经 `natives.picker` 到这个 web 的
   `PickedFolders`, 不出这个文件夹、不跟随链接; 页面不再有按路径的文件句柄 (`picker.adopt`、`picker.allowFile` 已删; `PickedFolders::add` 只留给 Rust 内部的私有文件夹 `opfs`). acde-dom 经 `WebInternals.handles` (`of` / `picked` /
   `transfer`) 造句柄、认句柄、往 `DataTransfer` 里放; 页面自己 `new FileSystemFileHandle(...)` 造不出能读的句柄 (`PageCalls` 只认登记过的路径).
+- 同一个条目 (`isSameEntry`): 每次选、拖、交都借出新名字, 同一个文件因此可能有好几个键 (`lent-file:file`、`lent-file:file-2`、`lent:work/a.psd`),
+  所以键相同只是充分条件. 两个句柄种类不同回 false, 键相同回 true; 否则 acde-dom 问 `env.files.same(a, b, kind)` → acde-host `PageCalls`
+  (两个键都得是这个页面登记过的、落在同一个 `natives.picker` 上, 否则 false) → `natives.picker.same(a, b, kind)` (src/host `picker.rs`) →
+  `PickedFolders::same`: 两边各取宿主上的身份再比较. 借出的文件取它拿着的描述符的 `(dev, ino)` (Windows 是卷序列号和文件索引, `save::identity`),
+  借出文件夹里的条目和私有文件夹按路径在根下打开 (不跟随最后一级链接, 和读写同一套 `beneath`) 再取, 文件夹取目录句柄的. 键不属于这个应用
+  (403)、条目不在了、种类不对都是失败, 页面得到 false. 只回真假, 编号不进 JS, 也只能问这个应用已经拿着的两个条目.
+  这样定的语义: 两个句柄是同一个条目, 当且仅当此刻经它们读写会落在宿主上同一个文件或文件夹. 因此同一路径选两次、符号链接和它的目标、硬链接、
+  大小写不敏感的卷上只差大小写的名字、`/var` 和 `/private/var`、带 `.` / `..` 的路径、拖进来的和选中的、借出文件夹里的和单独借出的, 都是同一个条目;
+  另一个文件内容相同、不同卷、文件被别的程序改名替换或删了重建 (句柄拿着的还是旧文件, 读到的也是旧内容) 都不是. 句柄自己保存时原子替换会换进新文件的
+  描述符 (`LentFile::commit`), 所以它仍和这个路径重新选出的句柄相同, 而在它保存之前借出的另一个句柄还拿着旧文件, 不再相同.
+  规范的 `isSameEntry` 比较定位符 (种类、根、路径), 根是实现定义的不透明串, 路径可以是虚拟的 (WHATWG File System「Concepts」);
+  Chromium 比较 URL 的路径字节 (`SerializeURLForEqualityComparison`), 不解析链接、不折叠大小写, 被替换后仍相同. 这里的借出文件是描述符而不是路径
+  (会话里页面和 libacde 都没有路径), 所以按宿主身份定, 和读写的行为一致. 没有为同一个文件复用借出的名字: 每次借出各有自己的读写权限、授权和名字,
+  合并会把只读的选择变成可写 (或反过来), 也覆盖不到文件夹里的条目.
 - 交出去 (转交): 应用的 `acde.apps.open({kind: 'open-file' | 'open-folder', handle})` (或 `open(appId, …)`) 在 web 里 (`remote.ts` `#outgoing`, `PageCalls.handed`)
   把 `handle` 换成 `lend: [{name, path?, writable?}]`: `name` 是这个页面借到的条目名 (句柄键 `lent:` / `lent-file:` 后面那段); 借出文件夹里面的文件或子目录
   (键 `lent:<name>/sub/x`) 拆成 `name` 和相对借出根的 `path` (`sub/x`), 整个借出时不带 `path`. 私有文件夹里的文件和没登记过的句柄抛 `TypeError`;

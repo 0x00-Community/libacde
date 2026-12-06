@@ -568,6 +568,51 @@ test('handles handed over for writing (open requests, pickers): createWritable w
   assert.equal(web.internals.handles.picked({ name: 'doc.txt', path: '/etc/passwd' }), null)
 })
 
+test('isSameEntry: one key is one entry; different keys ask the host; kinds and failures are never the same', async () => {
+  using web = await page()
+  const files = new Map<string, Node>([['lent-file:file', new TextEncoder().encode('psd')]])
+  const c = chooser({ open: ['lent-file:file'], save: 'lent-file:file-2' }, files)
+  const asked: string[] = []
+  const one = new Set(['lent-file:file', 'lent-file:file-2', 'lent:work/poster.psd'])
+  web.internals.env.files = {
+    ...c.files,
+    same: async (a: { path: string }, b: { path: string }, kind: string) => {
+      asked.push(`${a.path} ${b.path} ${kind}`)
+      if (b.path === 'lent-file:broken') throw Object.assign(new Error('gone'), { code: 'EACCES' })
+      return one.has(a.path) && one.has(b.path)
+    },
+  }
+  const handles = web.internals.handles
+  const context = web.context as Record<string, unknown>
+  context['inFolder'] = handles.of({ name: 'poster.psd', path: 'lent:work/poster.psd' }, 'file', 'read')
+  context['folder'] = handles.of({ name: 'work', path: 'lent:work' }, 'directory', 'read')
+  context['other'] = handles.of({ name: 'other.psd', path: 'lent-file:file-3' }, 'file', 'read')
+  context['broken'] = handles.of({ name: 'poster.psd', path: 'lent-file:broken' }, 'file', 'read')
+  web.run(`globalThis.out = []; (async () => {
+    const [opened] = await showOpenFilePicker()
+    const [again] = await showOpenFilePicker()
+    const target = await showSaveFilePicker({ suggestedName: 'poster.psd' })
+    out.push(await opened.isSameEntry(opened), await opened.isSameEntry(again))
+    out.push(await opened.isSameEntry(target), await target.isSameEntry(inFolder), await opened.isSameEntry(other))
+    out.push(await opened.isSameEntry(folder), await opened.isSameEntry(broken), await opened.isSameEntry({}))
+  })().catch((e) => out.push('error ' + e.name + ' ' + e.message))`)
+  await web.wait(10)
+  assert.deepEqual(web.json('out'), [true, true, true, true, false, false, false, false])
+  assert.deepEqual(asked, [
+    'lent-file:file lent-file:file-2 file',
+    'lent-file:file-2 lent:work/poster.psd file',
+    'lent-file:file lent-file:file-3 file',
+    'lent-file:file lent-file:broken file',
+  ])
+  web.internals.env.files = c.files
+  web.run(`out = []; (async () => {
+    const [a] = await showOpenFilePicker(); const b = await showSaveFilePicker()
+    out.push(await a.isSameEntry(b), await a.isSameEntry(a))
+  })()`)
+  await web.wait(5)
+  assert.deepEqual(web.json('out'), [false, true])
+})
+
 test('an opened file asks for write access with a user gesture; the save picker starts in a handle\'s folder', async () => {
   using web = await page()
   const files = new Map<string, Node>([['lent-file:file', new TextEncoder().encode('old')]])

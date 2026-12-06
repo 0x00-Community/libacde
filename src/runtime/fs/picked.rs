@@ -82,6 +82,22 @@ impl PickedFolders {
         Ok(super::Outgoing::beneath(&root, &relative)?)
     }
 
+    pub fn same(&self, a: &str, b: &str, kind: EntryKind) -> Picked<bool> {
+        Ok(self.identity(a, kind)? == self.identity(b, kind)?)
+    }
+
+    fn identity(&self, path: &str, kind: EntryKind) -> Picked<(u64, u64)> {
+        if let Some(file) = self.lent_file(path) {
+            let file = file?;
+            if kind != EntryKind::File {
+                return Err(Failure::invalid("a lent file is a file").into());
+            }
+            return Ok(file.identity().map_err(Failure::from)?);
+        }
+        let (root, relative) = self.locate(path)?;
+        Ok(WorkspaceFs::identity_in(&root, &relative, kind)?)
+    }
+
     pub fn entries(&self, dir: &str) -> Picked<Vec<(String, EntryKind)>> {
         let (root, relative) = self.locate(dir)?;
         Ok(WorkspaceFs::children_in(&root, &relative)?)
@@ -389,6 +405,169 @@ mod tests {
         assert_eq!(lent(&base.join("picked")).kind, EntryKind::Directory);
         assert!(all.lend_path("editor", &base.join("gone"), true).is_err());
         assert!(!all.lend_path("editor", &open, false).unwrap().unwrap().writable);
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    struct Lender {
+        all: crate::runtime::fs::Workspace,
+        folders: PickedFolders,
+    }
+
+    impl Lender {
+        fn new(base: &str) -> Self {
+            let all = crate::runtime::fs::Workspace::at(base);
+            let folders = PickedFolders::lent_from(Some(all.files(crate::runtime::Files::new(&[], false), "editor")));
+            Self { all, folders }
+        }
+
+        fn file(&self, path: &str) -> String {
+            format!("{LENT_FILE}{}", self.all.lend_file("editor", LentFile::open_asking(path).unwrap()).unwrap())
+        }
+
+        fn saved(&self, path: &str) -> String {
+            format!("{LENT_FILE}{}", self.all.lend_file("editor", LentFile::open(path, true).unwrap()).unwrap())
+        }
+
+        fn folder(&self, path: &str) -> String {
+            format!("{LENT}{}", self.all.lend("editor", crate::runtime::LentRoot::open(String::new(), false, path).unwrap()).unwrap())
+        }
+
+        fn same(&self, a: &str, b: &str) -> bool {
+            self.folders.same(a, b, EntryKind::File).unwrap()
+        }
+    }
+
+    #[test]
+    fn one_file_reached_by_two_picks_aliases_and_links_is_the_same_entry() {
+        let base = scratch();
+        let path = base.join("picked/poster.psd");
+        std::fs::write(&path, b"psd").unwrap();
+        std::fs::write(base.join("picked/other.psd"), b"psd").unwrap();
+        symlink(&path, base.join("link.psd")).unwrap();
+        std::fs::hard_link(&path, base.join("picked/hard.psd")).unwrap();
+        symlink(base.join("picked"), base.join("alias")).unwrap();
+        let lender = Lender::new(&base);
+        let opened = lender.file(&path);
+        let again = lender.saved(&path);
+        assert_ne!(opened, again, "every pick is lent under a new name");
+        assert!(lender.same(&opened, &again), "the same path picked twice");
+        assert!(lender.same(&opened, &lender.file(&base.join("link.psd"))), "a symlink and its target");
+        assert!(lender.same(&opened, &lender.file(&base.join("picked/hard.psd"))), "two hard links");
+        assert!(lender.same(&opened, &lender.file(&base.join("alias/poster.psd"))), "a path through a linked folder, like /var and /private/var");
+        assert!(lender.same(&opened, &lender.file(&format!("{base}/picked/../picked/./poster.psd"))), "a path with . and ..");
+        assert!(!lender.same(&opened, &lender.file(&base.join("picked/other.psd"))), "another file with the same bytes");
+        let dropped = lender.folders.lend_dropped(std::slice::from_ref(&path));
+        assert!(lender.same(&opened, &format!("{LENT_FILE}{}", dropped[0].name)), "a dropped file and the picked one");
+        let folder = lender.folder(&base.join("picked"));
+        assert!(lender.same(&opened, &format!("{folder}/poster.psd")), "a file in a lent folder and the same file lent alone");
+        assert!(lender.same(&format!("{folder}/hard.psd"), &format!("{folder}/poster.psd")), "two links in a lent folder");
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_name_that_differs_only_in_case_is_the_same_entry_where_the_volume_ignores_case() {
+        let base = scratch();
+        let path = base.join("picked/Poster.psd");
+        std::fs::write(&path, b"psd").unwrap();
+        let lender = Lender::new(&base);
+        let opened = lender.file(&path);
+        let lower = base.join("picked/poster.psd");
+        match std::fs::metadata(&lower) {
+            Ok(_) => assert!(lender.same(&opened, &lender.file(&lower))),
+            Err(_) => {
+                std::fs::write(&lower, b"psd").unwrap();
+                assert!(!lender.same(&opened, &lender.file(&lower)), "a case-sensitive volume has two files");
+            }
+        }
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn system_folders_reached_through_their_links_are_the_same_entry() {
+        let base = scratch();
+        let lender = Lender::new(&base);
+        let hosts = lender.file("/etc/hosts");
+        assert!(lender.same(&hosts, &lender.file("/private/etc/hosts")));
+        let (var, private) = (lender.folder("/var"), lender.folder("/private/var"));
+        assert!(lender.folders.same(&var, &private, EntryKind::Directory).unwrap());
+        let copy = base.join("hosts");
+        std::fs::write(&copy, std::fs::read("/etc/hosts").unwrap()).unwrap();
+        assert!(!lender.same(&hosts, &lender.file(&copy)), "a copy, on another volume when the scratch folder is not on the system volume");
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_file_replaced_by_a_rename_or_deleted_and_made_again_is_another_entry() {
+        let base = scratch();
+        let path = base.join("picked/poster.psd");
+        std::fs::write(&path, b"old").unwrap();
+        let lender = Lender::new(&base);
+        let opened = lender.file(&path);
+        std::fs::write(base.join("picked/.poster.tmp"), b"theirs").unwrap();
+        std::fs::rename(base.join("picked/.poster.tmp"), &path).unwrap();
+        let after = lender.file(&path);
+        assert!(!lender.same(&opened, &after), "another program replaced the file: the handle still reads the old one");
+        assert_eq!(lender.folders.read(&opened).unwrap().unwrap().data, b"old");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, b"new").unwrap();
+        assert!(!lender.same(&after, &lender.file(&path)), "deleted and made again");
+        assert!(lender.same(&after, &after), "a deleted file is still itself");
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_handle_that_saved_by_replacing_its_file_stays_the_same_entry_as_its_path() {
+        let base = scratch();
+        let path = base.join("picked/poster.psd");
+        std::fs::write(&path, b"old").unwrap();
+        let lender = Lender::new(&base);
+        let target = lender.saved(&path);
+        let earlier = lender.file(&path);
+        let before = inode(&path);
+        lender.folders.write(&target, b"new").unwrap();
+        assert_ne!(inode(&path), before, "the save renamed a draft over the file");
+        assert!(lender.same(&target, &lender.file(&path)), "the saving handle follows its new file");
+        assert!(!lender.same(&target, &earlier), "a handle lent before the save still holds the replaced file");
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn directories_are_compared_by_identity_and_never_equal_files() {
+        let base = scratch();
+        let picked = base.join("picked");
+        std::fs::create_dir_all(picked.join("sub")).unwrap();
+        std::fs::write(picked.join("a.txt"), b"a").unwrap();
+        symlink(&picked, base.join("alias")).unwrap();
+        let lender = Lender::new(&base);
+        let (folder, again, alias) = (lender.folder(&picked), lender.folder(&picked), lender.folder(&base.join("alias")));
+        let sub = lender.folder(&picked.join("sub"));
+        let dir = |a: &str, b: &str| lender.folders.same(a, b, EntryKind::Directory).unwrap();
+        assert!(dir(&folder, &again) && dir(&folder, &alias));
+        assert!(dir(&format!("{folder}/sub"), &sub), "a folder lent alone and the same folder inside a lent one");
+        assert!(!dir(&folder, &sub));
+        assert_eq!(code(lender.folders.same(&folder, &format!("{folder}/a.txt"), EntryKind::Directory)), "EINVAL");
+        assert_eq!(code(lender.folders.same(&format!("{folder}/sub"), &format!("{folder}/a.txt"), EntryKind::File)), "EINVAL");
+        let file = lender.file(&picked.join("a.txt"));
+        assert_eq!(code(lender.folders.same(&file, &file, EntryKind::Directory)), "EINVAL");
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn identity_is_asked_only_between_entries_this_app_holds() {
+        let base = scratch();
+        let path = base.join("picked/poster.psd");
+        std::fs::write(&path, b"psd").unwrap();
+        let lender = Lender::new(&base);
+        let opened = lender.file(&path);
+        let theirs = format!("{LENT_FILE}{}", lender.all.lend_file("stranger", LentFile::open(&path, false).unwrap()).unwrap());
+        let stranger = PickedFolders::lent_from(Some(lender.all.files(crate::runtime::Files::new(&[], false), "stranger")));
+        assert!(stranger.same(&theirs, &theirs, EntryKind::File).unwrap());
+        assert_eq!(code(stranger.same(&theirs, &format!("{LENT_FILE}file-2"), EntryKind::File)), "EACCES");
+        assert_eq!(code(lender.folders.same(&opened, &path, EntryKind::File)), "EACCES", "a path the app was not lent");
+        assert_eq!(code(lender.folders.same(&opened, &format!("{LENT_FILE}gone"), EntryKind::File)), "EACCES");
+        assert!(lender.all.unlend("editor", opened.strip_prefix(LENT_FILE).unwrap()));
+        assert_eq!(code(lender.folders.same(&opened, &opened, EntryKind::File)), "EACCES", "an entry taken back");
         _ = std::fs::remove_dir_all(base);
     }
 

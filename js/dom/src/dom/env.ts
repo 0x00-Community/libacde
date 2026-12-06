@@ -89,6 +89,7 @@ export interface FileChooser {
   entries(dir: PickedFile): Promise<PickedEntry[]>
   entry(dir: PickedFile, name: string, create: 'file' | 'directory' | null): Promise<PickedEntry | null>
   remove(dir: PickedFile, name: string, recursive: boolean): Promise<boolean>
+  same?(a: PickedFile, b: PickedFile, kind: 'file' | 'directory'): Promise<boolean>
   readonly ranged?: RangedFiles
 }
 
