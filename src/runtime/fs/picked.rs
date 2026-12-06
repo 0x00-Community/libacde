@@ -533,6 +533,21 @@ mod tests {
     }
 
     #[test]
+    fn a_file_lent_through_a_symlink_saves_into_its_target() {
+        let base = scratch();
+        let path = base.join("picked/poster.psd");
+        std::fs::write(&path, b"old").unwrap();
+        symlink(&path, base.join("link.psd")).unwrap();
+        let lender = Lender::new(&base);
+        let link = lender.saved(&base.join("link.psd"));
+        lender.folders.write(&link, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert!(std::fs::symlink_metadata(base.join("link.psd")).unwrap().file_type().is_symlink());
+        assert!(lender.same(&link, &lender.file(&path)));
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn directories_are_compared_by_identity_and_never_equal_files() {
         let base = scratch();
         let picked = base.join("picked");

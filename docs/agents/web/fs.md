@@ -277,7 +277,7 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
 - 宿主上 (没有管家的单应用会话, 和本地会话: 启动器与会话同一进程, `Lending` 的 `local`) 调 `sys.pickFiles(应用编号, title, multiple, filters)` / `sys.pickSave(应用编号, title, name, filters)` (src/host `picker.rs`):
   在 `acde-picker` 线程上调宿主的 `Platform::open_files` / `save_file`, 拿到的路径当场打开 (`LentFile::open_asking`: 打开先试读写 (不创建), 不行就只读,
   两种都先当只读借出, 读写打开的才能经 `requestPermission` 变可写; `LentFile::open`: 保存读写加创建、不截断), 路径不经 JS. 同时打开文件所在的文件夹
-  (`Place`: 文件夹的目录句柄、文件名、文件夹路径), 供原子替换和 `startIn` 用; 文件夹打不开时没有 `Place`, 写入退回原地写.
+  (`Place`: 文件夹的目录句柄、文件名、文件夹路径; Unix 上先解析掉路径里的链接, 所以经符号链接选中的文件写进它的目标, 链接留着), 供原子替换和 `startIn` 用; 文件夹打不开时没有 `Place`, 写入退回原地写.
 - `startIn` (三个选择器的标准选项; `showSaveFilePicker` / `showOpenFilePicker` 现在生效): acde-dom 校验 (句柄或六个公共位置名, 否则 `TypeError`, 文字同 Chromium),
   把句柄的内部键 (`lent-file:<name>`) 或位置名作 `startIn` 交给页面调用 `open` / `save`, 启动器原样交 `sys.pickFiles` / `sys.pickSave` 的第 5 个参数.
   原生一侧在页面线程上换成文件夹路径 (`picker.rs` `start_folder`: 借出文件取 `Place` 的文件夹, 位置名取 `Workspace::place_dir`; 不是存在的文件夹就不给),

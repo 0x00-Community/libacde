@@ -288,13 +288,24 @@ impl LentFile {
 
 impl Place {
     fn of(path: &str) -> Option<Self> {
-        let path = std::path::Path::new(path);
+        let real = resolved(path);
+        let path = std::path::Path::new(real.as_deref().unwrap_or(path));
         let (folder, name) = (path.parent()?, path.file_name()?.to_str()?);
         let folder = if folder.as_os_str().is_empty() { std::path::Path::new(".") } else { folder };
         let text = folder.to_str()?;
         let dir =
             beneath::open_root(text).inspect_err(|error| log::warn!("{}: its folder does not open ({error}); saves write in place", path.display())).ok()?;
         Some(Self { dir, name: name.to_owned(), folder: text.to_owned() })
+    }
+}
+
+fn resolved(path: &str) -> Option<String> {
+    cfg_select! {
+        unix => std::fs::canonicalize(path).ok()?.into_os_string().into_string().ok(),
+        _ => {
+            _ = path;
+            None
+        }
     }
 }
 
