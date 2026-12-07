@@ -76,26 +76,30 @@ impl PickedFolders {
     pub fn export(&self, path: &str) -> Picked<super::Outgoing> {
         if let Some(file) = self.lent_file(path) {
             let file = file?;
-            return Ok(super::Outgoing::file(&file.label, file.file()));
+            return Ok(super::Outgoing::file(&file.label, file.file().map_err(Failure::from)?));
         }
         let (root, relative) = self.locate(path)?;
         Ok(super::Outgoing::beneath(&root, &relative)?)
     }
 
     pub fn same(&self, a: &str, b: &str, kind: EntryKind) -> Picked<bool> {
-        Ok(self.identity(a, kind)? == self.identity(b, kind)?)
+        let (a, b) = (self.identity(a, kind)?, self.identity(b, kind)?);
+        Ok(a.is_some() && a == b)
     }
 
-    fn identity(&self, path: &str, kind: EntryKind) -> Picked<(u64, u64)> {
+    fn identity(&self, path: &str, kind: EntryKind) -> Picked<Option<(u64, u64)>> {
         if let Some(file) = self.lent_file(path) {
             let file = file?;
             if kind != EntryKind::File {
                 return Err(Failure::invalid("a lent file is a file").into());
             }
-            return Ok(file.identity().map_err(Failure::from)?);
+            if file.unwritten() {
+                return Ok(None);
+            }
+            return Ok(Some(file.identity().map_err(Failure::from)?));
         }
         let (root, relative) = self.locate(path)?;
-        Ok(WorkspaceFs::identity_in(&root, &relative, kind)?)
+        Ok(Some(WorkspaceFs::identity_in(&root, &relative, kind)?))
     }
 
     pub fn entries(&self, dir: &str) -> Picked<Vec<(String, EntryKind)>> {
@@ -425,7 +429,7 @@ mod tests {
         }
 
         fn saved(&self, path: &str) -> String {
-            format!("{LENT_FILE}{}", self.all.lend_file("editor", LentFile::open(path, true).unwrap()).unwrap())
+            format!("{LENT_FILE}{}", self.all.lend_file("editor", LentFile::open_to_save(path).unwrap()).unwrap())
         }
 
         fn folder(&self, path: &str) -> String {
@@ -461,6 +465,47 @@ mod tests {
         let folder = lender.folder(&base.join("picked"));
         assert!(lender.same(&opened, &format!("{folder}/poster.psd")), "a file in a lent folder and the same file lent alone");
         assert!(lender.same(&format!("{folder}/hard.psd"), &format!("{folder}/poster.psd")), "two links in a lent folder");
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_save_target_not_yet_written_is_the_same_entry_only_as_itself_until_its_first_write() {
+        let base = scratch();
+        let path = base.join("picked/new.psd");
+        let lender = Lender::new(&base);
+        let unwritten = lender.saved(&path);
+        let twice = lender.saved(&path);
+        assert!(!Path::new(&path).exists(), "choosing a free name makes no file");
+        assert!(!lender.same(&unwritten, &twice), "two picks of a free name reach no file yet");
+        let folder = lender.folder(&base.join("picked"));
+        assert!(!lender.folders.same(&unwritten, &format!("{folder}/new.psd"), EntryKind::File).unwrap_or(false), "nor the free name in a lent folder");
+        lender.folders.write(&unwritten, b"made").unwrap();
+        let opened = lender.file(&path);
+        assert!(lender.same(&unwritten, &opened), "once written, the path reaches the file the handle made");
+        assert!(lender.same(&unwritten, &format!("{folder}/new.psd")));
+        assert_eq!(lender.folders.write(&twice, b"late").unwrap_err().status, 409, "the other pick does not replace the file the first one made");
+        assert!(!lender.same(&twice, &opened));
+        assert_eq!(std::fs::read(&path).unwrap(), b"made");
+        _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_writable_stream_on_a_free_name_makes_the_file_when_it_closes() {
+        let base = scratch();
+        let path = base.join("picked/stream.psd");
+        let lender = Lender::new(&base);
+        let aborted = lender.saved(&path);
+        let id = lender.folders.open_write(&aborted, true).unwrap().id;
+        lender.folders.write_chunk(&id, Some(0), b"never").unwrap();
+        lender.folders.abort_write(&id).unwrap();
+        assert!(std::fs::read_dir(base.join("picked")).unwrap().next().is_none(), "an aborted stream leaves the folder as it was");
+        let key = lender.saved(&path);
+        let opened = lender.folders.open_write(&key, true).unwrap();
+        assert_eq!(opened.size, 0, "keepExistingData of an unwritten file keeps nothing");
+        lender.folders.write_chunk(&opened.id, Some(0), b"closed").unwrap();
+        assert!(!Path::new(&path).exists(), "nothing appears before close");
+        lender.folders.commit_write(&opened.id).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"closed");
         _ = std::fs::remove_dir_all(base);
     }
 

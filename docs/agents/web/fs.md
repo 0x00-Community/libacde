@@ -277,10 +277,11 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
 文件描述符, 页面和 libacde 都拿不到路径; 取消时页面得到 `AbortError` / `cancel`.
 - 会话里调管家 `fs.pick({kind: 'open', title, multiple, filters})` → `{files: Lent[]}` + `fds` (只读描述符), `fs.pick({kind: 'save', title, name, filters})`
   → 一个 `Lent` + 可写描述符; 应答交 `sys.adoptLent`. 管家打开要保存的文件用读写加创建、不截断 (`O_RDWR | O_CREAT`, 不带 `O_TRUNC`), 原文件在页面提交写入前不变.
-  用户选了一个原本不存在的文件名又放弃保存时, 管家已经建出的空文件留着 (和浏览器一样; libacde 拿着描述符也删不了它). 打开和保存都不记住.
+  用户选了一个原本不存在的文件名又放弃保存时, 管家已经建出的空文件留着 (libacde 拿着描述符也删不了它; 宿主窗口里已改为第一次写入时才建, 见下「还没写过的保存目标」,
+  会话里要管家在 `fs.pick` 保存时不建文件、交草稿而不是描述符, 还没有). 打开和保存都不记住.
 - 宿主上 (没有管家的单应用会话, 和本地会话: 启动器与会话同一进程, `Lending` 的 `local`) 调 `sys.pickFiles(应用编号, title, multiple, filters)` / `sys.pickSave(应用编号, title, name, filters)` (src/host `picker.rs`):
   在 `acde-picker` 线程上调宿主的 `Platform::open_files` / `save_file`, 拿到的路径当场打开 (`LentFile::open_asking`: 打开先试读写 (不创建), 不行就只读,
-  两种都先当只读借出, 读写打开的才能经 `requestPermission` 变可写; `LentFile::open`: 保存读写加创建、不截断), 路径不经 JS. 同时打开文件所在的文件夹
+  两种都先当只读借出, 读写打开的才能经 `requestPermission` 变可写; `LentFile::open_to_save`: 保存时已有的文件读写打开、不截断, 不存在的名字不建文件), 路径不经 JS. 同时打开文件所在的文件夹
   (`Place`: 文件夹的目录句柄、文件名、文件夹路径; Unix 上先解析掉路径里的链接, 所以经符号链接选中的文件写进它的目标, 链接留着), 供原子替换和 `startIn` 用; 文件夹打不开时没有 `Place`, 写入退回原地写.
 - `startIn` (三个选择器的标准选项; `showSaveFilePicker` / `showOpenFilePicker` 现在生效): acde-dom 校验 (句柄或六个公共位置名, 否则 `TypeError`, 文字同 Chromium),
   把句柄的内部键 (`lent-file:<name>`) 或位置名作 `startIn` 交给页面调用 `open` / `save`, 启动器原样交 `sys.pickFiles` / `sys.pickSave` 的第 5 个参数.
@@ -308,6 +309,16 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
   再查一次 `still_there`, `rename` 到原名、`fsync` 文件夹, 再以原来的读写方式按名字重开. 中途崩溃原文件不动, 留下的草稿下一次写这个文件夹时 (20 分钟后) 清掉;
   失败时删草稿. 改名与检查之间有一小段竞争 (检查后别的程序再改名), 和目录句柄的 `place` 一样. ACL、创建时间不保留 (Finder 标签是扩展属性, 保留):
   新文件是新的 inode, 原文件的其他硬链接仍指向旧内容.
+- **还没写过的保存目标**: 保存面板选了一个不存在的名字时 (`LentFile::open_to_save`), 宿主上不建文件, 借出的是只有 `Place`、没有描述符的条目 (`Held.file` 为 `None`).
+  页面读它得到空文件 (`getFile()` 大小 0, `lastModified` 是选中的时刻, 版本串 `0-unwritten`), 和标准里「把条目的数据设为空」一致; `createWritable({keepExistingData: true})` 也从空开始.
+  第一次写入 (整写 `write`, 或 `createWritable` 的 `close`) 才在文件夹里建草稿、写完 `sync_all`, 再以不替换的改名 (`beneath::rename_no_replace`: Linux `renameat2(RENAME_NOREPLACE)`,
+  macOS `renameatx_np(RENAME_EXCL)`, Windows `MoveFileExW` 不带 `REPLACE_EXISTING`) 放到选中的名字上, `fsync` 文件夹, 再按名字打开成这个条目的描述符; 之后和别的借出文件一样.
+  这个名字在选中之后、写入之前被别的程序占了 (文件、文件夹或链接) 时什么都不写, 回 409 `ECONFLICT` (页面 `NotReadableError`, 文字说别的程序建了它).
+  放弃写入 (`abort`、写失败、页面不写就关掉) 只删草稿, 文件夹和选之前一样. 文件夹不让建草稿时退回原地写: 以 `O_EXCL` 建出这个名字再写 (不原子, 但同样不替换别人的文件).
+  选中的名字是一个指向不存在目标的符号链接时选择失败 (不跟着链接去建文件). 已有的文件照旧: 选中时读写打开、不截断, 内容到第一次写入的改名才变.
+  `isSameEntry` 里还没写过的条目没有宿主身份, 只和它自己 (同一个键) 相同; 同一个名字选两次得到两个键, 写之前互不相同, 先写的那个建出文件后它和这个路径上的文件相同,
+  另一个仍没写过, 它再写会因名字已被占而 409. 标准 (WICG File System Access `showSaveFilePicker`) 的说明文字和 Chromium (`CreateAndTruncateLocalFile`) 都在面板返回前建空文件、截空已有文件,
+  这里两样都不做: 取消保存不留空文件、不丢原有内容, 页面能看到的 (读到空、可写) 和标准的步骤一致.
 - 没有 `Place` (管家交来的描述符) 或文件夹不让新建 (`EACCES` / `EPERM` / `EROFS`) 时退回原地写: 整写是从 0 写入、截到新长度、`sync_data`; 分块写先写进
   系统临时目录里的草稿 (`.acde-lent-<uuid>.acde-part`), 提交时拷回描述符、截到草稿长度、`sync_data` 后删草稿, 放弃只删草稿. 原地写不是原子的 (写到一半进程崩了
   文件会损坏), 属主、权限、ACL 都保留; 有 `Place` 时原地写前也先查 `still_there`. 会话里要原子替换, 管家要交来文件所在文件夹的描述符 (或者管家自己做替换), 还没有.

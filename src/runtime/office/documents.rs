@@ -109,7 +109,7 @@ impl OfficeFiles {
                 Self::described(source, path, info.len(), info.modified_ms())
             }
             Source::Lent { file, .. } => {
-                let (info, label, writable) = (file.file().metadata()?, file.label.clone(), file.writable);
+                let (info, label, writable) = (file.file()?.metadata()?, file.label.clone(), file.writable);
                 let described = Self::described(source, label, info.len(), info.modified_ms())?;
                 Ok(if writable { described } else { Self::read_only(described) })
             }

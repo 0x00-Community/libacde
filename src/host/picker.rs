@@ -418,7 +418,7 @@ crate::host::binding::natives! { pub(crate) PICK:
         picked(
             move || -> ChosenFiles {
                 let Some(path) = platform.save_file(request)? else { return Ok(None) };
-                Ok(Some(Files { owner, files: opened(vec![path], |path| LentFile::open(path, true))?, save: true }))
+                Ok(Some(Files { owner, files: opened(vec![path], LentFile::open_to_save)?, save: true }))
             },
             lend_files,
         )
