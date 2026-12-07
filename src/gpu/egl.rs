@@ -201,6 +201,7 @@ impl Egl {
         if storage && self.target_storage.is_none() {
             return Err("a storage texture from a dma-buf needs GL_EXT_EGL_image_storage".into());
         }
+        fits(&dmabuf, fourcc, size)?;
         let attributes = self.attributes(&dmabuf, fourcc, size)?;
         let image = unsafe { (self.create_image)(self.display(), std::ptr::null_mut(), LINUX_DMA_BUF, std::ptr::null_mut(), attributes.as_ptr()) };
         if image.is_null() {
@@ -331,11 +332,63 @@ impl Drop for Egl {
     }
 }
 
+/// A linear dma-buf shorter than its last row would be imported by a driver that maps it lazily
+/// (llvmpipe), and the first draw would fault, so its length is checked before EGL sees it.
+fn fits(dmabuf: &Dmabuf<'_>, fourcc: u32, (width, height): (u32, u32)) -> Result<(), String> {
+    let bytes_per_pixel = match fourcc {
+        DRM_FORMAT_ABGR8888 => 4,
+        _ => return Ok(()),
+    };
+    if dmabuf.modifier != Dmabuf::LINEAR || width == 0 || height == 0 {
+        return Ok(());
+    }
+    let row = u64::from(width) * bytes_per_pixel;
+    if u64::from(dmabuf.stride) < row {
+        return Err(format!("the dma-buf's stride {} is shorter than a row of {width} pixels", dmabuf.stride));
+    }
+    let needed = u64::from(dmabuf.offset) + u64::from(dmabuf.stride) * u64::from(height - 1) + row;
+    // the length of a dma-buf is what seeking to its end gives; a file that cannot seek is left to the driver
+    let Ok(length) = rustix::fs::seek(dmabuf.fd, rustix::fs::SeekFrom::End(0)) else { return Ok(()) };
+    if length < needed {
+        return Err(format!("the dma-buf holds {length} bytes, a {width}x{height} image needs {needed}"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SIZE: (u32, u32) = (64, 64);
+
+    fn memfd(length: u64) -> OwnedFd {
+        let file = rustix::fs::memfd_create("a dma-buf stand-in", rustix::fs::MemfdFlags::CLOEXEC).expect("a memfd");
+        rustix::fs::ftruncate(&file, length).expect("its length");
+        file
+    }
+
+    fn linear(fd: &OwnedFd, offset: u32, stride: u32) -> Dmabuf<'_> {
+        Dmabuf { fd: std::os::fd::AsFd::as_fd(fd), offset, stride, modifier: Dmabuf::LINEAR }
+    }
+
+    #[test]
+    fn a_linear_dma_buf_must_hold_its_last_row() {
+        let exact = memfd(u64::from(SIZE.0 * SIZE.1 * 4));
+        assert!(fits(&linear(&exact, 0, SIZE.0 * 4), DRM_FORMAT_ABGR8888, SIZE).is_ok());
+        assert!(fits(&linear(&exact, 4, SIZE.0 * 4), DRM_FORMAT_ABGR8888, SIZE).is_err(), "an offset pushes the last row past the end");
+        let padded = memfd(u64::from(SIZE.0 * 8 * (SIZE.1 - 1) + SIZE.0 * 4));
+        assert!(fits(&linear(&padded, 0, SIZE.0 * 8), DRM_FORMAT_ABGR8888, SIZE).is_ok(), "the last row needs no padding after it");
+        assert!(fits(&linear(&memfd(0), 0, SIZE.0 * 4), DRM_FORMAT_ABGR8888, SIZE).is_err());
+        assert!(fits(&linear(&exact, 0, SIZE.0 * 4 - 1), DRM_FORMAT_ABGR8888, SIZE).is_err(), "a stride shorter than a row");
+    }
+
+    #[test]
+    fn only_linear_layouts_of_known_formats_are_measured() {
+        let empty = memfd(0);
+        let tiled = Dmabuf { modifier: 0x0100_0000_0000_0001, ..linear(&empty, 0, SIZE.0 * 4) };
+        assert!(fits(&tiled, DRM_FORMAT_ABGR8888, SIZE).is_ok());
+        assert!(fits(&linear(&empty, 0, SIZE.0 * 4), u32::from_le_bytes(*b"NV12"), SIZE).is_ok());
+    }
 
     fn gles() -> (wgpu::Device, wgpu::Queue) {
         let base = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
