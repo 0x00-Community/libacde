@@ -4,7 +4,7 @@ import type { PageHost, WebInit, WebTier } from '../../../page/src/contract'
 import type { Languages } from '../../../page/src/language'
 import { PageSource } from '../../../page/src/page'
 import { sys } from '../../../page/src/sys/natives'
-import { isAbsolute, join, resolve } from '../../../page/src/sys/path'
+import { isAbsolute, join, normalize, resolve } from '../../../page/src/sys/path'
 
 export interface Found {
   readonly dir: string
@@ -15,6 +15,19 @@ export interface Found {
 export interface Files {
   readText(path: string): string | null
   readDir(path: string): string[]
+}
+
+function assetPath(path: string): string {
+  return (sys().platform === 'win32' ? path.replaceAll('\\', '/') : path).replace(/\/$/, '')
+}
+
+function realAssetPath(path: string): string | null {
+  try { return assetPath(sys().realpath(path)) }
+  catch { return null }
+}
+
+function inside(directory: string, root: string): boolean {
+  return directory === root || directory.startsWith(`${root}/`)
 }
 
 export function appIconFile(found: Found): string | null {
@@ -79,14 +92,23 @@ export class AppLookup {
 
   static resources(dir: string, manifest: PackageManifest): { prefix: string; dirs: string[] }[] {
     const assets = Object.entries((manifest as { assets?: Record<string, unknown> }).assets ?? {})
+    const root = realAssetPath(dir)
     const listed = assets
-      .filter(([prefix, dirs]) => /^\/[\w./-]*\/$/.test(prefix) && Array.isArray(dirs))
-      .map(([prefix, dirs]) => ({ prefix, dirs: AppLookup.#relative(dirs as unknown[]).map((d) => join(dir, d, '/')) }))
+      .filter(([prefix, dirs]) => /^\/(?:[\w.-]+\/)*$/.test(prefix)
+        && !prefix.split('/').some((part) => part === '.' || part === '..') && Array.isArray(dirs))
+      .map(([prefix, dirs]) => ({ prefix, dirs: AppLookup.#assetDirs(dir, root, dirs as unknown[]) }))
     return listed.some((r) => r.prefix === '/') ? listed : [...listed, { prefix: '/', dirs: [join(dir, '/')] }]
   }
 
-  static #relative(dirs: unknown[]): string[] {
-    return dirs.filter((d): d is string => typeof d === 'string' && !isAbsolute(d))
+  static #assetDirs(dir: string, root: string | null, dirs: unknown[]): string[] {
+    return dirs.filter((d): d is string => typeof d === 'string' && !d.includes('\0') && !isAbsolute(d)
+      && !/^[A-Za-z]:/.test(d) && normalize(d).split('/')[0] !== '..')
+      .map((d) => join(dir, d, '/'))
+      .filter((d) => {
+        if (root === null) return true
+        const real = realAssetPath(d)
+        return real === null || inside(real, root)
+      })
   }
 
   #fail(message: string): never {
@@ -162,11 +184,7 @@ function common(token: bigint | string, window: number, place: Place, services: 
 
 function pageAssets(found: Found): Found['resources'] {
   const backend = (prefix: string) => /^\/app\/[\w-]+\/backend\/$/.test(prefix)
-  const canonical = (path: string): string => {
-    try { return sys().realpath(path).replaceAll('\\', '/').replace(/\/$/, '') }
-    catch { return path.replaceAll('\\', '/').replace(/\/$/, '') }
-  }
-  const inside = (directory: string, root: string) => directory === root || directory.startsWith(`${root}/`)
+  const canonical = (path: string) => realAssetPath(path) ?? assetPath(path)
   const privateDirs = found.resources.filter((asset) => backend(asset.prefix)).flatMap((asset) => asset.dirs.map(canonical))
   if (!privateDirs.length) return found.resources
   return found.resources.filter((asset) => !backend(asset.prefix)).map(({ prefix, dirs }) => ({
