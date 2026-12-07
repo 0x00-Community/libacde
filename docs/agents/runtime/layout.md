@@ -303,6 +303,9 @@
 - 启动方的 isolate 里先装好核心全局对象 (定时器、console 等, `installCore`). 宿主窗口关闭、页面退出或 `--seconds` 到时退出, 退出码是页面的; 收到 SIGTERM / SIGINT / SIGHUP 时 (`acdev dev` 停运行时就是 SIGTERM) 也照常收尾 (停后端、删 socket 目录) 再以 0 退出 (同原 Broker: 按要求停下不算出错), 同一信号再来一次就直接退出 (SIGINT 130, 其余 143). 不收尾的话 macOS 上后端会成孤儿: 那里没有 Linux 的父进程退出信号.
   `--shot` 在 `--shot-after` (默认 2000) 毫秒后存一张宿主窗口截图, 无头 (`ACDE_HEADLESS=1`) 也行; 首帧没画完时截到的是空屏 (WSL 的 Dozen 上
   调试版首帧要 5～6 秒, 验证时用 `--shot-after 15000`).
+- 启动方的 `sys().kill(pid, signal)` (`src/host/sys.rs`) 照 Node 认信号: Node 认的 POSIX 信号名、是信号的数字, `"0"` 只探测, 不给是 SIGTERM;
+  别的名字或数字抛 TypeError, 什么也不发 (以前回落成 SIGTERM, `SIGSTOP` 会把进程结束掉). Windows 只能结束进程: SIGTERM、SIGKILL、SIGINT、SIGQUIT、
+  SIGHUP 都结束它, 其余信号抛错, 不结束进程.
 - **调试通道** (`js/launcher/src/dev/dev.ts` 的 `DevChannel`): 宿主窗口的 `devrequest` 事件 (hostwin `dev.rs`
   转来的 `acdev dev` 请求, 协议见 `docs/agents/dev/dev-ipc.md`) 由本进程按单页回答, 结果经 `Shell.devRespond` 回去; 页面发来的 `{devlog}` (console、
   错误、请求、对话框) 收进 `DevLog`, `{devroute}` 记下假回应用掉一次. `dev-ipc.md` 的请求类型都回答: `snapshot` / `act` / `run` / `query` /
