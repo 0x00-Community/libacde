@@ -547,6 +547,79 @@ mod tests {
         _ = std::fs::remove_dir_all(base);
     }
 
+    /// In a session the manager opens what the user picked and hands only descriptors over (`adoptLent`): a file under
+    /// the name the manager chose, a folder as a directory descriptor, a save first as a draft beside the file and then,
+    /// once the manager renamed it over the file, as the reopened file. Identity is taken from those descriptors.
+    struct Session {
+        lender: Lender,
+        names: AtomicU32,
+    }
+
+    impl Session {
+        fn new(base: &str) -> Self {
+            Self { lender: Lender::new(base), names: AtomicU32::new(1) }
+        }
+
+        fn name(&self) -> String {
+            match self.names.fetch_add(1, Ordering::Relaxed) {
+                1 => "file".to_owned(),
+                n => format!("file-{n}"),
+            }
+        }
+
+        fn lend(&self, path: &str, writable: bool) -> String {
+            let file = std::fs::OpenOptions::new().read(true).write(writable).create(writable).truncate(false).open(path).unwrap();
+            let lent = LentFile::from_fd(self.name(), String::new(), writable, file.into());
+            format!("{LENT_FILE}{}", self.lender.all.lend_file("editor", lent).unwrap())
+        }
+
+        fn folder(&self, path: &str) -> String {
+            let dir = std::fs::File::open(path).unwrap();
+            let root = crate::runtime::LentRoot::from_fd(format!("work-{}", self.names.fetch_add(1, Ordering::Relaxed)), String::new(), false, dir.into());
+            format!("{LENT}{}", self.lender.all.lend("editor", root).unwrap())
+        }
+
+        fn save(&self, key: &str, path: &str, data: &[u8]) {
+            let lent = self.lender.all.lent_file_of("editor", key.strip_prefix(LENT_FILE).unwrap()).unwrap();
+            let draft = format!("{path}.draft");
+            lent.stage(std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&draft).unwrap());
+            self.lender.folders.write(key, data).unwrap();
+            std::fs::rename(&draft, path).unwrap();
+            lent.reopened(std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap());
+        }
+
+        fn same(&self, a: &str, b: &str) -> bool {
+            self.lender.same(a, b)
+        }
+    }
+
+    #[test]
+    fn files_a_session_manager_lends_as_descriptors_are_compared_by_the_files_they_reach() {
+        let base = scratch();
+        let path = base.join("picked/poster.psd");
+        std::fs::write(&path, b"old").unwrap();
+        std::fs::write(base.join("picked/other.psd"), b"old").unwrap();
+        symlink(&path, base.join("link.psd")).unwrap();
+        let session = Session::new(&base);
+        let opened = session.lend(&path, false);
+        let picked = session.lend(&path, true);
+        assert_eq!((opened.as_str(), picked.as_str()), ("lent-file:file", "lent-file:file-2"), "two picks under two names, as a manager may lend them");
+        assert!(session.same(&opened, &picked), "the same file picked to open and again to save");
+        assert!(session.same(&opened, &session.lend(&base.join("link.psd"), false)), "a symlink the manager opened and its target");
+        assert!(session.same(&opened, &session.lend(&format!("{base}/picked/../picked/poster.psd"), false)), "a path with ..");
+        assert!(!session.same(&opened, &session.lend(&base.join("picked/other.psd"), true)), "another file with the same bytes");
+        let folder = session.folder(&base.join("picked"));
+        assert!(session.same(&opened, &format!("{folder}/poster.psd")), "a file in a lent folder and the same file lent alone");
+
+        session.save(&picked, &path, b"new");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert!(session.same(&picked, &session.lend(&path, false)), "the handle that saved follows the file the manager reopened");
+        assert!(session.same(&picked, &format!("{folder}/poster.psd")));
+        assert!(!session.same(&opened, &picked), "the handle lent before the save still holds the replaced file");
+        assert_eq!(session.lender.folders.read(&opened).unwrap().unwrap().data, b"old");
+        _ = std::fs::remove_dir_all(base);
+    }
+
     #[test]
     fn directories_are_compared_by_identity_and_never_equal_files() {
         let base = scratch();
