@@ -64,3 +64,48 @@ fn rows_measured_at_their_min_content_width_are_still_painted_on_one_line() {
         assert_eq!(baselines(&doc), texts.len(), "one painted baseline per row after {} new row(s)", added + 1);
     }
 }
+
+fn block(doc: &Doc, parent: u32, class: &str) -> u32 {
+    let el = doc.create_element("div").unwrap();
+    doc.set_attribute(el, "class", class).unwrap();
+    doc.append_child(parent, el).unwrap();
+    el
+}
+
+fn labelled(doc: &Doc, parent: u32, label: &str) -> (u32, u32) {
+    let el = block(doc, parent, "line");
+    let text = doc.create_text(label).unwrap();
+    doc.append_child(el, text).unwrap();
+    (el, text)
+}
+
+#[test]
+fn a_shrink_to_fit_line_keeps_its_line_when_a_sibling_text_is_replaced() {
+    const SIZE: &str = "1920 x 1080 px - PNG";
+    const OUTCOME: &str = "8 bits per channel - sRGB IEC61966-2.1 embedded";
+    let doc = Doc::new(800, 300, 1.0, &Options::default()).unwrap();
+    doc.add_stylesheet(
+        "html, body { margin: 0 } body { font: 12px/16px monospace }
+         .grid { display: grid; width: 700px } .row { display: flex }
+         .preview { display: flex; flex-direction: column; align-items: center; min-width: 260px }",
+    )
+    .unwrap();
+    let body = doc.create_element("body").unwrap();
+    doc.append_child(0, body).unwrap();
+    let preview = block(&doc, block(&doc, block(&doc, body, "grid"), "row"), "preview");
+    let (_, size) = labelled(&doc, preview, SIZE);
+    let (outcome, mut old) = labelled(&doc, preview, OUTCOME);
+    doc.commit();
+    assert_eq!(doc.text_rects(size, 0, SIZE.len() as u32).unwrap().len(), 1);
+    for round in 1..=3 {
+        doc.release(old).unwrap();
+        let text = doc.create_text(OUTCOME).unwrap();
+        doc.append_child(outcome, text).unwrap();
+        doc.commit();
+        let lines = doc.text_rects(size, 0, SIZE.len() as u32).unwrap();
+        assert_eq!(lines.len(), 1, "the size line stays on one line after the outcome text is replaced {round} time(s): {lines:?}");
+        assert_eq!(doc.text_rects(text, 0, OUTCOME.len() as u32).unwrap().len(), 1);
+        assert_eq!(baselines(&doc), 2, "two painted baselines after {round} replacement(s)");
+        old = text;
+    }
+}
