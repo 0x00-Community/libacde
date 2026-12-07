@@ -140,9 +140,11 @@ fn errors() {
 }
 
 #[test]
+#[ignore = "requires the captured shader corpus in ACDE_WEBGL_SHADERS"]
 fn captured() {
-    let Some(dir) = std::env::var_os("ACDE_WEBGL_SHADERS") else { return };
-    let mut files: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "vert")).collect();
+    let dir = std::env::var_os("ACDE_WEBGL_SHADERS").expect("set ACDE_WEBGL_SHADERS to the captured shader directory");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "vert")).collect();
+    assert!(!files.is_empty(), "no .vert files in {}", std::path::Path::new(&dir).display());
     files.sort();
     let mut failed = 0;
     for vert in &files {

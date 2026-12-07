@@ -165,8 +165,10 @@ fn draw_image_from_another_canvas_and_reset_on_resize() {
     let [r, g, b, _] = Page::at(&px, 75, 25);
     assert!(r < 60 && g < 60 && b > 200, "{r} {g} {b}");
     assert_eq!(Page::reds(&px), 0);
+    assert_eq!(pixel(doc, page.canvas, 75.0, 25.0), [0, 0, 255, 255]);
     doc.set_attribute(page.canvas, "width", "100").unwrap();
-    assert_eq!(Page::reds(&page.pixels()), 0);
+    assert_eq!(pixel(doc, page.canvas, 75.0, 25.0), [0, 0, 0, 0]);
+    assert_eq!(Page::at(&page.pixels(), 75, 25), [255, 255, 255, 255]);
 }
 
 trait Draw {

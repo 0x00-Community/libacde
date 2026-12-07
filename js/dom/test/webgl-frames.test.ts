@@ -112,11 +112,20 @@ test('webgl: an OffscreenCanvas gets one WebGL context, bound to its own surface
     const offscreen = new OffscreenCanvas(40, 30)
     const gl = offscreen.getContext('webgl')
     return [gl instanceof WebGLRenderingContext, gl.canvas === offscreen, offscreen.getContext('webgl') === gl,
-      offscreen.getContext('webgl2'), offscreen.getContext('2d'), new OffscreenCanvas(1, 1).getContext('webgl2') instanceof WebGL2RenderingContext]
+      offscreen.getContext('webgl2'), offscreen.getContext('2d'), new OffscreenCanvas(1, 1).getContext('webgl2', { alpha: false, depth: false, stencil: true }) instanceof WebGL2RenderingContext]
   })()`)
   assert.deepEqual(seen, [true, true, true, null, null, true])
   const created = calls.filter(([name]) => name === 'create')
-  assert.deepEqual(created[0]!.slice(2), [false, created[0]![3], 40, 30])
+  assert.equal(created.length, 2)
+  const defaults = {
+    alpha: true, depth: true, stencil: false, antialias: true,
+    premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'default',
+    failIfMajorPerformanceCaveat: false, desynchronized: false, xrCompatible: false,
+  }
+  const attributes = ([, , webgl2, config, width, height]: (typeof created)[number]) =>
+    [webgl2, { ...config as Record<string, unknown> }, width, height]
+  assert.deepEqual(attributes(created[0]!), [false, defaults, 40, 30])
+  assert.deepEqual(attributes(created[1]!), [true, { ...defaults, alpha: false, depth: false, stencil: true }, 1, 1])
   assert.notEqual(created[0]![1], created[1]![1], 'each OffscreenCanvas has a surface of its own')
 })
 

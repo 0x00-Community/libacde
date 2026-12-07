@@ -36,7 +36,7 @@ impl Peer {
     }
 
     fn quiet(&self) -> bool {
-        self.frames.recv_timeout(Duration::from_millis(200)).is_err()
+        matches!(self.frames.recv_timeout(Duration::from_millis(200)), Err(std::sync::mpsc::RecvTimeoutError::Timeout))
     }
 
     fn data(&self, stream: u32, want: usize) -> Vec<u8> {

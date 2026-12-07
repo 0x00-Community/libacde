@@ -470,13 +470,13 @@ test('observe: console lines, page errors and every request with its outcome rea
       error: (kind, text) => seen.push([kind, text.split('\\n')[0]]),
       request: (e) => seen.push(['request', e.phase, ...(e.phase === 'start' ? [e.kind, e.method, e.url.replace(location.origin, ''), e.bytes] : e.phase === 'response' ? [e.status] : e.phase === 'end' ? [e.bytes] : [e.message])]),
     })`)
-  await web.run<Promise<void>>(`(async () => {
+  const echoBody = await web.run<Promise<string>>(`(async () => {
     console.log('hello %s', 'there')
     console.info('fyi')
     console.warn('careful', { n: 1 })
     console.error(new Error('boom'))
     await (await fetch('/app/demo/index.js')).text()
-    await (await fetch('/api/echo', { method: 'POST', body: 'abc' })).text()
+    const echoBody = await (await fetch('/api/echo', { method: 'POST', body: 'é界' })).text()
     await (await fetch('/missing')).text()
     try { await fetch('/fail') } catch {}
     try { await fetch('https://example.com/x') } catch {}
@@ -490,6 +490,7 @@ test('observe: console lines, page errors and every request with its outcome rea
     await new Promise((resolve) => (ws.onclose = resolve))
     setTimeout(() => { throw new TypeError('late') })
     await new Promise((resolve) => setTimeout(resolve, 10))
+    return echoBody
   })()`)
   web.internals.unhandledRejection(Promise.resolve(), new RangeError('nobody waits'))
   web.run(`__acdeDom.observe(null); console.log('not seen')`)
@@ -500,10 +501,10 @@ test('observe: console lines, page errors and every request with its outcome rea
     ['console', 'warn', 'careful { n: 1 }'],
     ['console', 'error', 'Error: boom'],
   ])
-  const echo = seen.filter((e) => e[0] === 'request')[5]![2]
+  const echoBytes = new TextEncoder().encode(echoBody).byteLength
   assert.deepEqual(seen.filter((e) => e[0] === 'request').map((e) => e.slice(1)), [
     ['start', 'fetch', 'GET', '/app/demo/index.js', 0], ['response', 200], ['end', 9],
-    ['start', 'fetch', 'POST', '/api/echo', 3], ['response', 200], ['end', echo],
+    ['start', 'fetch', 'POST', '/api/echo', 5], ['response', 200], ['end', echoBytes],
     ['start', 'fetch', 'GET', '/missing', 0], ['response', 404], ['end', 'not found: /missing'.length],
     ['start', 'fetch', 'GET', '/fail', 0], ['error', 'connect: no such file'],
     ['start', 'fetch', 'GET', 'https://example.com/x', 0], ['error', "CORS: No 'Access-Control-Allow-Origin' header is present on the requested resource."],
@@ -674,8 +675,12 @@ test('an image or font of an aliased app scheme the backend serves loads as the 
   web.dom.loader!(901, 'app-file://echo?font=1', 'font', '')
   web.dom.loader!(902, 'app-file://echo?image=1', 'image', '')
   for (let i = 0; i < 50 && !(web.dom.loads.has(901) && web.dom.loads.has(902)); i++) await web.wait(2)
-  const body = JSON.parse(new TextDecoder().decode(web.dom.loads.get(901)!)) as { path: string }
-  assert.equal(body.path, '/api/echo?font=1')
+  for (const [id, path] of [[901, '/api/echo?font=1'], [902, '/api/echo?image=1']] as const) {
+    const bytes = web.dom.loads.get(id)
+    assert.ok(bytes, `resource ${id} loaded`)
+    const body = JSON.parse(new TextDecoder().decode(bytes)) as { path: string }
+    assert.equal(body.path, path)
+  }
   assert.deepEqual([web.dom.opaqueLoads.has(901), web.dom.opaqueLoads.has(902)], [false, false])
 })
 
