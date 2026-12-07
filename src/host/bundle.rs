@@ -1,35 +1,48 @@
 use std::borrow::Cow;
 
-pub const PAGE_URL: &str = "acde-runtime:/page.js";
-pub const LAUNCHER_URL: &str = "acde-runtime:/launcher.js";
-pub const WORKER_URL: &str = "acde-runtime:/webworker.js";
-pub const WORLD_URL: &str = "acde-runtime:/world.js";
+pub const APP_BACKEND_URL: &str = "acde-runtime:/j8backend.js";
 
-const PAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/page.js"));
-const LAUNCHER: &str = include_str!(concat!(env!("OUT_DIR"), "/launcher.js"));
-const WORKER: &str = include_str!(concat!(env!("OUT_DIR"), "/webworker.js"));
-const WORLD: &str = include_str!(concat!(env!("OUT_DIR"), "/world.js"));
+pub const J8_URL: &str = "acde-runtime:/j8.js";
+
+pub const J8_WORKER_URL: &str = "acde-runtime:/j8worker.js";
+
+pub const J8_LAUNCHER_URL: &str = "acde-runtime:/j8launcher.js";
+
+const APP_BACKEND: &str = include_str!(concat!(env!("OUT_DIR"), "/j8backend.js"));
+
+const J8: &str = include_str!(concat!(env!("OUT_DIR"), "/j8.js"));
+
+const J8_WORKER: &str = include_str!(concat!(env!("OUT_DIR"), "/j8worker.js"));
+
+const J8_LAUNCHER: &str = include_str!(concat!(env!("OUT_DIR"), "/j8launcher.js"));
 
 fn file_name(url: &str) -> Option<&'static str> {
     match url {
-        PAGE_URL => Some("page.js"),
-        LAUNCHER_URL => Some("launcher.js"),
-        WORKER_URL => Some("webworker.js"),
-        WORLD_URL => Some("world.js"),
+        APP_BACKEND_URL => Some("j8backend.js"),
+
+        J8_URL => Some("j8.js"),
+
+        J8_WORKER_URL => Some("j8worker.js"),
+
+        J8_LAUNCHER_URL => Some("j8launcher.js"),
+
         _ => None,
     }
 }
 
 fn embedded(name: &str) -> &'static str {
     match name {
-        "page.js" => PAGE,
-        "webworker.js" => WORKER,
-        "world.js" => WORLD,
-        _ => LAUNCHER,
+        "j8backend.js" => APP_BACKEND,
+
+        "j8.js" => J8,
+
+        "j8worker.js" => J8_WORKER,
+
+        _ => J8_LAUNCHER,
+
     }
 }
 
-#[cfg(debug_assertions)]
 fn from_dir(name: &str) -> Option<String> {
     let dir = std::env::var_os("ACDEV_JS_DIR")?;
     let path = std::path::Path::new(&dir).join(name);
@@ -42,10 +55,6 @@ fn from_dir(name: &str) -> Option<String> {
     }
 }
 
-#[cfg(not(debug_assertions))]
-fn from_dir(_: &str) -> Option<String> {
-    None
-}
 
 pub fn source(url: &str) -> Option<Cow<'static, str>> {
     let name = file_name(url)?;

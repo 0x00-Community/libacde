@@ -54,11 +54,9 @@ impl Page {
 #[test]
 fn simple_path_matches_usvg_on_os_v2_fixtures() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/svg");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        eprintln!("no fixtures at {}", dir.display());
-        return;
-    };
-    let mut files: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "svg")).collect();
+    let entries = std::fs::read_dir(&dir).unwrap_or_else(|error| panic!("cannot read SVG fixtures at {}: {error}", dir.display()));
+    let mut files: Vec<_> = entries.map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "svg")).collect();
+    assert!(!files.is_empty(), "no SVG fixtures at {}", dir.display());
     files.sort();
     let (mut simple, mut bad, mut unparsable, mut from_dom) = (0, Vec::new(), 0, Vec::<String>::new());
     for path in &files {
@@ -82,6 +80,8 @@ fn simple_path_matches_usvg_on_os_v2_fixtures() {
         }
     }
     eprintln!("{} fixtures ({unparsable} not well-formed XML, skipped), {simple} simple as exported; differing (>0.5% px): {bad:?}", files.len());
+    assert!(unparsable < files.len(), "no SVG fixture was rendered");
+    assert!(simple > 0, "no SVG fixture exercised the simple path");
     assert!(bad.is_empty(), "{bad:?}");
     assert!(from_dom.is_empty(), "built from the DOM differs from the text path: {from_dom:?}");
 }

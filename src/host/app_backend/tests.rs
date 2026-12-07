@@ -49,6 +49,24 @@ export default {
   async shutdown() { await data.writeFile('shutdown', new TextEncoder().encode(String(signal.aborted))) },
   async fetch(request) {
     if (new URL(request.url).pathname === '/health') {
+      const input = new Uint8Array([0xff, 97, 98, 99, 0x00])
+      const digest = crypto.subtle.digest({ name: 'sha-256' }, input.subarray(1, 4))
+      if (!(digest instanceof Promise)) throw new Error('digest did not return a Promise')
+      input.fill(0)
+      const sha256 = await digest
+      const hex = (bytes) => Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
+      if (!(sha256 instanceof ArrayBuffer) || hex(sha256) !== 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad') {
+        throw new Error('bad SHA-256 or input was not copied')
+      }
+      const view = new DataView(new Uint8Array([0xff, 97, 98, 99, 0x00]).buffer, 1, 3)
+      const sha512 = await crypto.subtle.digest('SHA-512', view)
+      if (!(sha512 instanceof ArrayBuffer) || hex(sha512) !== 'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f') {
+        throw new Error('bad SHA-512 or view offset')
+      }
+      if (await crypto.subtle.digest('MD5', view).then(() => '', (e) => e.name) !== 'NotSupportedError' ||
+          await crypto.subtle.digest('SHA-256', {}).then(() => '', (e) => e.name) !== 'TypeError') {
+        throw new Error('bad digest rejection')
+      }
       return Response.json({ id: info.id, text: new TextDecoder().decode(new TextEncoder().encode(label)) })
     }
     try {
@@ -73,21 +91,28 @@ export default {
   }
 }
 "#).unwrap();
-    let mut launcher = rt::Runtime::new(None, "application-backend-test", Arc::new(crate::host::Headless));
     let opts = serde_json::json!({
         "route": "app-backend:991", "app": "smoke", "entry": "/app/smoke/backend/server.mjs",
         "root": outer, "dirs": [backend], "data": data, "port": 7311, "env": {},
     });
-    launcher.task(|scope| {
-        let native = v8::Object::new(scope);
-        crate::host::binding::v8::install(scope, native, LAUNCHER);
-        let options = crate::host::binding::v8::to_v8(scope, Value::Json(opts));
-        let body = r#"(host, opts) => host.startAppBackend(opts, () => {}, () => {})"#;
-        let fun = crate::host::bind::run_script(scope, body, "test:backend").unwrap();
-        let fun = v8::Local::<v8::Function>::try_from(fun).unwrap();
-        assert!(crate::host::bind::call(scope, fun, &[native.into(), options]).is_some());
-        assert!(!modules::has_builtin("acde:backend"));
+    let platform = BackendRuntime::platform(DefaultPlatform::default());
+    j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+        let launcher = BackendRuntime::runtime(set, j8::executor::Executor::default()).unwrap();
+        assert!(launcher.eval_module("import 'acde:backend'", "test:no-backend").is_err());
+        launcher.enter(move |a| {
+            let _ = a.take_exception();
+            let target = a.object();
+            dom::install(a, target, LAUNCHER).unwrap();
+            dom::set_values(a, target, vec![("options", Value::Json(opts))]).unwrap();
+            let run = a.eval_code(
+                "(host) => host.startAppBackend(host.options, () => {}, () => {})",
+                j8::frame::CodeKind::Script,
+            ).unwrap();
+            a.call(run, JsValue::Undefined, &[target.into()]).unwrap();
+        });
     });
+    let large = std::env::var_os("ACDE_BACKEND_LARGE_TEST").is_some();
+    let timeout = Duration::from_secs(if large { 90 } else { 15 });
     let exchange = |method: &str, path: &str, body: Option<Vec<u8>>| {
         let (send, receive) = std::sync::mpsc::channel();
         let client = FetchClient::default();
@@ -109,7 +134,7 @@ export default {
         let mut headers = vec![];
         let mut bytes = vec![];
         loop {
-            match receive.recv_timeout(Duration::from_secs(15)).unwrap() {
+            match receive.recv_timeout(timeout).unwrap_or_else(|error| panic!("{method} {path} after status {status:?} and {} bytes: {error}", bytes.len())) {
                 FetchEvent::Head { status: got, headers: given, .. } => {
                     status = Some(got);
                     headers = given;
@@ -124,7 +149,7 @@ export default {
     let (status, _, health) = exchange("GET", "/health", None);
     assert_eq!(status, 200);
     assert_eq!(serde_json::from_slice::<serde_json::Value>(&health).unwrap(), serde_json::json!({"id":"smoke","text":"héllo"}));
-    let size = if std::env::var_os("ACDE_BACKEND_LARGE_TEST").is_some() { 256 } else { 3 };
+    let size = if large { 256 } else { 3 };
     let payload = (0..size * 1024 * 1024).map(|index| (index + 17) as u8).collect::<Vec<_>>();
     let (status, headers, response) = exchange("POST", "/rpc", Some(payload.clone()));
     assert_eq!(status, 202, "{}", String::from_utf8_lossy(&response[..response.len().min(2048)]));

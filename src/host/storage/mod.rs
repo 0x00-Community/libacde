@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 
 use crate::storage::{Lease, LocalArea, Place, Subscription, Text};
 
-use crate::host::bind;
 use crate::host::binding::{Args, Callback, Error, ErrorKind, Later, Value};
 
 struct State {
@@ -25,21 +24,6 @@ pub fn place(wanted: &serde_json::Value) -> Option<Place> {
     let key = storage.get("key")?.as_str()?.to_owned();
     let path = |name: &str| storage.get(name).and_then(serde_json::Value::as_str).map(PathBuf::from).filter(|p| p.is_absolute());
     Some(Place { key, dir: path("dir"), legacy: path("legacy") })
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, place: Place) {
-    let lease = adopt(place);
-    let storage = v8::Object::new(scope);
-    let local = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, local, LOCAL);
-    bind::set(scope, storage, "local", local.into());
-    idb::install(scope, storage, lease.clone());
-    caches::install(scope, storage, lease);
-    let cookies = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, cookies, COOKIES);
-    bind::set(scope, storage, "cookies", cookies.into());
-    crate::host::binding::v8::install(scope, storage, STORAGE);
-    bind::set(scope, natives, "storage", storage.into());
 }
 
 pub(crate) fn adopt(place: Place) -> Lease {

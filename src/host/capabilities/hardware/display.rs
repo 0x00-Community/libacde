@@ -4,7 +4,6 @@ use std::sync::Arc;
 use serde_json::Value as Json;
 
 use crate::host::Display;
-use crate::host::bind;
 use crate::host::binding::{Error, ErrorKind, Later, Value};
 
 const NAME: &str = "acde.display";
@@ -47,13 +46,6 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, display: Option<Arc<dyn Display>>, power: Backlight) {
-    adopt(display, power);
-    let object = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, object, DISPLAY);
-    bind::set(scope, natives, "display", object.into());
 }
 
 pub(crate) fn adopt(display: Option<Arc<dyn Display>>, power: Backlight) {

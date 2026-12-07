@@ -13,11 +13,11 @@ use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use oxc_syntax::scope::ScopeFlags;
 
-use crate::host::{bind, modules, realm::realm_local};
+use crate::host::realm::realm_local;
 
 use super::live_map::{self, Positions, Rendered};
 
-const SPECIFIER: &str = "acde:dev-live-edit";
+pub(super) const SPECIFIER: &str = "acde:dev-live-edit";
 
 realm_local! {
     static SCRIPTS: RefCell<HashMap<String, Script>> = RefCell::new(HashMap::new());
@@ -362,106 +362,45 @@ impl Script {
     }
 }
 
-pub(super) fn prepare(scope: &mut v8::PinScope, url: &str, source: &[u8]) -> Option<String> {
+fn parsed_module(source: &[u8]) -> Option<Script> {
     let source = std::str::from_utf8(source).ok()?;
     let mut lookup = "__acdeModuleLiveEdit".to_owned();
     while source.contains(&lookup) {
         lookup.push('_');
     }
-    let mut script = Script::parse(source, lookup).ok()?;
-    if script.shape.sites.is_empty() {
-        return None;
-    }
-    if !modules::has_builtin(SPECIFIER) {
-        let exports = v8::Object::new(scope);
-        let lookup = v8::Function::new(scope, body)?;
-        let name = bind::string(scope, "body");
-        exports.set(scope, name.into(), lookup.into())?;
-        let apply = v8::Function::new(scope, invoke_generator)?;
-        let name = bind::string(scope, "apply");
-        exports.set(scope, name.into(), apply.into())?;
-        modules::define(scope, SPECIFIER, exports);
-    }
+    let script = Script::parse(source, lookup).ok()?;
+    (!script.shape.sites.is_empty()).then_some(script)
+}
+
+fn remember(url: &str, mut script: Script) -> String {
     let text = script.render(url);
     SCRIPTS.with(|scripts| scripts.borrow_mut().insert(url.into(), script));
+    text
+}
+
+pub(super) fn prepare_j8(url: &str, source: &[u8]) -> Option<String> {
+    let mut script = parsed_module(source)?;
+    let text = script.render(url);
+    j8::executor::CodeCache::default().module(&j8::frame::Source { text: &text, file: url }, Default::default()).ok()?;
+    SCRIPTS.with(|scripts| scripts.borrow_mut().insert(url.to_owned(), script));
     Some(text)
 }
 
-fn body(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let url = bind::arg_string(scope, &args, 0);
-    let index = args.get(1).uint32_value(scope).unwrap_or(u32::MAX) as usize;
-    let version = args.get(2).uint32_value(scope).unwrap_or(u32::MAX);
+fn replacement(url: &str, index: usize, version: u32) -> Option<String> {
     SCRIPTS.with(|scripts| {
         let scripts = scripts.borrow();
-        let Some(site) = scripts.get(&url).and_then(|script| script.by_id.get(index).map(|&index| &script.shape.sites[index])) else { return };
-        if site.version != version
-            && let Some(replacement) = &site.replacement
-        {
-            rv.set(bind::string(scope, replacement).into());
-        }
-    });
+        let script = scripts.get(url)?;
+        let site = script.shape.sites.get(*script.by_id.get(index)?)?;
+        (site.version != version).then(|| site.replacement.clone()).flatten()
+    })
 }
 
-fn invoke_generator<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue<'s>) {
-    let function = match v8::Local::<v8::Function>::try_from(args.get(0)) {
-        Ok(function) => function,
-        Err(_) => {
-            let Some(function) = generator_method(scope, args.get(0), args.get(3), args.get(4)) else { return };
-            function
-        }
-    };
-    let arguments = args.get(2);
-    if !arguments.is_arguments_object() {
-        return;
-    }
-    let Some(arguments) = arguments.to_object(scope) else { return };
-    let length = bind::string(scope, "length");
-    let Some(length) = arguments.get(scope, length.into()).and_then(|value| value.uint32_value(scope)) else { return };
-    if length > 65535 {
-        return;
-    }
-    let values: Option<Vec<_>> = (0..length).map(|index| arguments.get_index(scope, index)).collect();
-    if let Some(result) = values.and_then(|values| function.call(scope, args.get(1), &values)) {
-        rv.set(result);
-    }
-}
-
-fn generator_method<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    value: v8::Local<'s, v8::Value>,
-    get: v8::Local<'s, v8::Value>,
-    set: v8::Local<'s, v8::Value>,
-) -> Option<v8::Local<'s, v8::Function>> {
-    let home = v8::Local::<v8::Object>::try_from(value).ok()?;
-    let target = v8::Object::new(scope);
-    let handler = v8::Object::new(scope);
-    let read = v8::Function::builder(super_get).data(get).build(scope)?;
-    let write = v8::Function::builder(super_set).data(set).build(scope)?;
-    let get = bind::string(scope, "get");
-    let set = bind::string(scope, "set");
-    handler.create_data_property(scope, get.into(), read.into()).filter(|&set| set)?;
-    handler.create_data_property(scope, set.into(), write.into()).filter(|&set| set)?;
-    let prototype = v8::Proxy::new(scope, target, handler)?;
-    home.set_prototype(scope, prototype.into()).filter(|&set| set)?;
-    let names = home.get_own_property_names(scope, Default::default())?;
-    let name = names.get_index(scope, 0)?;
-    v8::Local::<v8::Function>::try_from(home.get(scope, name)?).ok()
-}
-
-fn super_get(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let Ok(get) = v8::Local::<v8::Function>::try_from(args.data()) else { return };
-    let undefined = v8::undefined(scope);
-    if let Some(value) = get.call(scope, undefined.into(), &[args.get(1)]) {
-        rv.set(value);
-    }
-}
-
-fn super_set(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let Ok(set) = v8::Local::<v8::Function>::try_from(args.data()) else { return };
-    let undefined = v8::undefined(scope);
-    if set.call(scope, undefined.into(), &[args.get(1), args.get(2)]).is_some() {
-        rv.set_bool(true);
-    }
+pub(super) fn body_j8<'s>(a: &mut j8::frame::Scope<'s, '_>, _: j8::frame::Value<'s>, args: &[j8::frame::Value<'s>]) -> Result<j8::frame::Value<'s>, j8::frame::Error> {
+    let [url, index, version] = args else { return Ok(j8::frame::Value::Undefined) };
+    let url = a.to_string(*url)?;
+    let index = a.to_number(*index)?;
+    let version = a.to_number(*version)?;
+    Ok(replacement(&url, index as usize, version as u32).map_or(j8::frame::Value::Undefined, |text| a.string(&text).into()))
 }
 
 pub(super) fn source_position(url: &str, line: u32, column: u32) -> Option<(u32, u32)> {
@@ -476,25 +415,20 @@ pub(super) fn source(url: &str) -> Option<String> {
     SCRIPTS.with(|scripts| scripts.borrow().get(url).map(|script| script.source.clone()))
 }
 
-pub(super) fn edit(scope: &mut v8::PinScope, url: &str, source: &str, dry_run: bool) -> Result<(), String> {
+pub(super) fn edit_j8(url: &str, source: &str, dry_run: bool) -> Result<(), String> {
     let (next, generators_changed) =
         SCRIPTS.with(|scripts| scripts.borrow().get(url).ok_or_else(|| format!("no editable module {url}"))?.update(url, source))?;
-    {
-        v8::tc_scope!(let tc, scope);
-        let text = bind::string(tc, source);
-        let name = bind::string(tc, "acde:live-edit-validation");
-        let origin = v8::ScriptOrigin::new(tc, name.into(), 0, 0, false, -1, None, false, false, true, None);
-        let mut candidate = v8::script_compiler::Source::new(text, Some(&origin));
-        if v8::script_compiler::compile_module(tc, &mut candidate).is_none() {
-            let error = tc.exception().map(|error| error.to_rust_string_lossy(tc)).unwrap_or_default();
-            return Err(format!("compile error: {error}"));
-        }
-    }
-    if !generators_changed.is_empty() && super::has_active_generator(url, &next.lookup, &generators_changed)? {
-        return Err("BlockedByActiveGenerator".into());
+    j8::executor::CodeCache::default().module(&j8::frame::Source { text: source, file: url }, Default::default())
+        .map_err(|error| format!("compile error: {error}"))?;
+    if !generators_changed.is_empty() {
+        return Err("j8 cannot determine whether edited generator instances are suspended".into());
     }
     if !dry_run {
         SCRIPTS.with(|scripts| scripts.borrow_mut().insert(url.into(), next));
     }
     Ok(())
+}
+
+pub(super) fn clear() {
+    SCRIPTS.with(|scripts| scripts.borrow_mut().clear());
 }

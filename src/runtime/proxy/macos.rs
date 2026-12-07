@@ -211,7 +211,10 @@ unsafe fn run(script: Ref, target: Ref, execute: unsafe extern "C" fn(Ref, Ref, 
         let (run_loop, mode) = unsafe { (CFRunLoopGetCurrent(), kCFRunLoopDefaultMode) };
         unsafe { CFRunLoopAddSource(run_loop, source, mode) };
         let until = Instant::now() + SCRIPT;
-        while !unsafe { (*answer).done } {
+        loop {
+            if unsafe { (*answer).done } {
+                break;
+            }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 log::warn!("proxy: the automatic proxy configuration did not answer in {} seconds", SCRIPT.as_secs());

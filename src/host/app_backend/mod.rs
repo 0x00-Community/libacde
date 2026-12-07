@@ -1,19 +1,19 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::rc::Rc;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use cap_std::fs::Dir;
+use j8::frame::{Error as JsError, IsolateHandle, JsObject, Platform, Pool, Scope, ScriptKind, Source, Task, Value as JsValue};
+use j8::platform::DefaultPlatform;
 use serde::Deserialize;
 
 use crate::host::{
-    bind,
     binding::{Callback, Error, ErrorKind, Hold, Input, Later, Value},
-    bundle, modules, rt,
+    bundle, j8web::{dom, natives, tasks}, modules,
 };
 
 const PREFIX: &str = "app-backend:";
@@ -116,7 +116,7 @@ impl modules::Loader for Loader {
     }
 
     fn load(&self, specifier: &str) -> Result<String, String> {
-        if specifier == bundle::WORKER_URL {
+        if specifier == bundle::APP_BACKEND_URL {
             return bundle::source(specifier).map(|source| source.into_owned()).ok_or_else(|| "backend bootstrap unavailable".into());
         }
         let url = url::Url::parse(specifier).map_err(|err| err.to_string())?;
@@ -158,9 +158,9 @@ impl Incoming {
 
 struct Endpoint {
     port: u16,
-    tx: Sender<rt::Msg>,
     stopping: AtomicBool,
-    isolate: Mutex<Option<v8::IsolateHandle>>,
+    isolate: Mutex<Option<IsolateHandle>>,
+    close: Mutex<Option<Box<dyn Fn() + Send>>>,
     handler: Mutex<Option<Callback>>,
     shutdown: Mutex<Option<Callback>>,
     cancel: Mutex<Option<Callback>>,
@@ -203,9 +203,11 @@ impl Endpoint {
 
     fn terminate(&self) {
         if let Some(isolate) = lock(&self.isolate).as_ref() {
-            isolate.terminate_execution();
+            isolate.terminate();
         }
-        _ = self.tx.send(rt::Msg::Task(Box::new(|_| rt::current().exit(0))));
+        if let Some(close) = lock(&self.close).as_ref() {
+            close();
+        }
     }
 }
 
@@ -272,43 +274,108 @@ pub(crate) async fn request(
     Ok(Incoming { events, _request: Some(guard) })
 }
 
-fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoint>, rx: std::sync::mpsc::Receiver<rt::Msg>, on_exit: Callback, hold: Hold) {
-    let mut runtime =
-        rt::Runtime::with_channel(Some(384), &format!("{}#backend", options.app), Arc::new(crate::host::Headless), (endpoint.tx.clone(), rx), false);
-    let handle = runtime.isolate.thread_safe_handle();
-    *lock(&endpoint.isolate) = Some(handle.clone());
-    let terminated = Arc::new(AtomicBool::new(false));
-    let _heap = crate::host::web::HeapGuard::install(&mut runtime, handle, Arc::default(), terminated.clone());
+j8::runtime! {
+    BackendRuntime {
+        natives: [natives::HostNatives, tasks::TaskNatives],
+    }
+}
+
+struct BackendPlatform {
+    clock: DefaultPlatform,
+    loader: Loader,
+}
+
+impl Pool for BackendPlatform {
+    fn threads(&self) -> usize {
+        self.clock.threads()
+    }
+
+    fn run(&self, jobs: Vec<Task<'_>>) {
+        self.clock.run(jobs);
+    }
+}
+
+impl Platform for BackendPlatform {
+    fn now(&self) -> Duration { self.clock.now() }
+    fn wall_clock(&self) -> Duration { self.clock.wall_clock() }
+
+    fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), JsError> {
+        use modules::Loader as _;
+        if specifier == "acde:backend" {
+            return Ok((specifier.into(), include_str!("module.js").into()));
+        }
+        self.loader.resolve(specifier, referrer).and_then(|url| self.loader.load(&url).map(|source| (url, source)))
+            .map_err(|message| a.throw(j8::frame::ErrorKind::Type, &message))
+    }
+
+    fn print(&self, line: &str) { log::info!(target: "js", "{line}"); }
+
+    fn unhandled_rejection<'scope>(&self, a: &mut Scope<'scope, '_>, promise: JsObject<'scope>, reason: JsValue<'scope>) {
+        tasks::rejected(a, promise, reason);
+    }
+}
+
+fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoint>, on_exit: Callback, hold: Hold) {
+    let platform = BackendRuntime::platform(BackendPlatform { clock: DefaultPlatform::default(), loader });
     let mut code = 0;
     if !endpoint.stopping.load(Ordering::Acquire) {
-        INSIDE.with(|slot| *slot.borrow_mut() = Some((endpoint.clone(), details)));
-        modules::set_loader(Rc::new(loader));
-        runtime.task(|scope| {
-            let natives = v8::Object::new(scope);
-            let host = crate::host::host::object(scope);
-            let backend = v8::Object::new(scope);
-            crate::host::binding::v8::install(scope, backend, REALM);
-            crate::host::binding::v8::install(scope, backend, worker::WORKER);
-            crate::host::binding::v8::install(scope, backend, files::FILES);
-            let info = serde_json::json!({
-                "id": options.app, "entry": format!("{SCHEME}:{}", options.entry), "port": options.port,
-                "packageRoot": options.root, "dataDir": options.data, "env": options.env,
-                "os": if cfg!(target_os = "macos") { "darwin" } else if cfg!(windows) { "win32" } else { std::env::consts::OS },
-                "arch": match std::env::consts::ARCH { "aarch64" => "arm64", "x86_64" => "x64", other => other },
-                "pid": std::process::id(),
-            });
-            let info = crate::host::binding::v8::to_v8(scope, Value::Json(info));
-            bind::set(scope, backend, "info", info);
-            bind::set(scope, natives, "host", host.into());
-            bind::set(scope, natives, "applicationBackend", backend.into());
-            crate::host::sys::boot_module(scope, bundle::WORKER_URL, natives.into());
+        let info = serde_json::json!({
+            "id": options.app, "entry": format!("{SCHEME}:{}", options.entry), "port": options.port,
+            "packageRoot": options.root, "dataDir": options.data, "env": options.env,
+            "os": if cfg!(target_os = "macos") { "darwin" } else if cfg!(windows) { "win32" } else { std::env::consts::OS },
+            "arch": match std::env::consts::ARCH { "aarch64" => "arm64", "x86_64" => "x64", other => other },
+            "pid": std::process::id(),
         });
-        runtime.lp.keep_alive(true);
-        code = runtime.run_until(|| terminated.load(Ordering::Acquire));
-        worker::stop_all();
-        INSIDE.with(|slot| slot.borrow_mut().take());
+        let (own, memory) = (Arc::clone(&endpoint), Arc::new(AtomicBool::new(false)));
+        code = j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            *lock(&endpoint.isolate) = Some(js.handle());
+            let exhausted = Arc::clone(&memory);
+            let on_limit = Arc::clone(&endpoint);
+            js.set_heap_limit(NonZeroUsize::new(384 << 20), Some(Box::new(move |current, _| {
+                exhausted.store(true, Ordering::Release);
+                on_limit.terminate();
+                current
+            })));
+            let ready = js.enter(|a| {
+                <BackendRuntime as j8::Host>::install(a);
+                INSIDE.with(|slot| *slot.borrow_mut() = Some((own.clone(), details)));
+                *lock(&own.close) = Some(Box::new(tasks::closer()));
+                natives::install_tables(a);
+                let natives = j8::Glue::natives(a);
+                let backend = a.object();
+                for table in [REALM, worker::WORKER, files::FILES] {
+                    dom::install(a, backend, table)?;
+                }
+                dom::set_values(a, backend, vec![("info", Value::Json(info))])?;
+                a.set_named(natives.into(), "applicationBackend", backend.into())
+            });
+            if endpoint.stopping.load(Ordering::Acquire) {
+                endpoint.terminate();
+            }
+            let source = bundle::source(bundle::APP_BACKEND_URL).expect("application backend bundle");
+            let outcome = ready.and_then(|()| js.eval(&Source { text: &source, file: bundle::APP_BACKEND_URL }, ScriptKind::Module))
+                .and_then(|_| js.run());
+            js.enter(|a| {
+                worker::stop_all();
+                INSIDE.with(|slot| slot.borrow_mut().take());
+                let code = tasks::exit_code();
+                tasks::clear();
+                match outcome {
+                    _ if memory.load(Ordering::Acquire) => 137,
+                    Ok(()) | Err(JsError::Terminated) => code.unwrap_or(0),
+                    Err(error) => {
+                        let thrown = a.take_exception();
+                        let stack = a.stack_text(thrown).map(|text| String::from(&**text)).unwrap_or_default();
+                        log::error!("application backend: {error}: {stack}");
+                        1
+                    }
+                }
+            })
+        });
     }
     lock(&endpoint.isolate).take();
+    lock(&endpoint.close).take();
     endpoint.stopping.store(true, Ordering::Release);
     lock(&endpoint.pending).clear();
     lock(&RUNNING).remove(&options.route);
@@ -384,7 +451,7 @@ crate::host::binding::natives! { REALM:
     }
     "exit" => fn exit(args) {
         let code = args.u32(0) as i32;
-        rt::current().exit(code);
+        args.exit(code);
         Ok(Value::Undefined)
     }
 }
@@ -417,9 +484,8 @@ crate::host::binding::natives! { pub(crate) LAUNCHER:
             return Err(error("the application data directory is outside the application data root"));
         }
         let details = Details { dirs: physical, data: options.data.clone(), prefix };
-        let (tx, rx) = channel();
         let endpoint = Arc::new(Endpoint {
-            port: options.port, tx, isolate: Mutex::new(None), stopping: AtomicBool::new(false),
+            port: options.port, isolate: Mutex::new(None), close: Mutex::new(None), stopping: AtomicBool::new(false),
             handler: Mutex::new(None), shutdown: Mutex::new(None), cancel: Mutex::new(None), on_call, on_answer: Mutex::new(None),
             pending: Mutex::default(), next: AtomicU32::new(1),
         });
@@ -430,7 +496,7 @@ crate::host::binding::natives! { pub(crate) LAUNCHER:
             running.insert(route.clone(), endpoint.clone());
         }
         if let Err(err) = std::thread::Builder::new().name(format!("{}-backend", options.app))
-            .spawn(move || run(options, loader, details, endpoint, rx, on_exit, hold)) {
+            .spawn(move || run(options, loader, details, endpoint, on_exit, hold)) {
             lock(&RUNNING).remove(&route);
             return Err(error(err));
         }

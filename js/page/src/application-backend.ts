@@ -55,7 +55,7 @@ interface AppModule {
 export async function installApplicationBackend(host: HostNative, native: ApplicationBackendNative): Promise<void> {
   installCore(globalThis, host)
   globals(globalThis, { Headers, Request, Response, ReadableStream, WritableStream, TransformStream })
-  const closing = new AbortController()
+  const closing = new globalThis.AbortController()
   const info = Object.freeze({ ...native.info, env: Object.freeze(native.info.env) })
   let nextCall = 0
   const calls = new Map<number, { resolve: (value: unknown) => void; reject: (error: unknown) => void }>()
@@ -131,7 +131,7 @@ export async function installApplicationBackend(host: HostNative, native: Applic
     if (typeof service?.fetch !== 'function') throw new TypeError('application backend must default-export { fetch(request) }')
     const fetch = service.fetch.bind(service)
     native.ready((id, method, path, headers, body) => {
-      const controller = new AbortController()
+      const controller = new globalThis.AbortController()
       active.set(id, controller)
       let headed = false
       void Promise.resolve().then(async () => {

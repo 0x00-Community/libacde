@@ -111,7 +111,7 @@ pub(super) fn original(url: &str, source: &str) -> Option<SourceMap> {
         if map.scheme() != script.scheme() || map.host_str() != script.host_str() || map.port_or_known_default() != script.port_or_known_default() {
             return None;
         }
-        let bytes = crate::host::modules::load_source_map(map.as_str())?.into_bytes();
+        let bytes = crate::host::dom::read_source_map(map.as_str())?;
         (map, bytes)
     };
     let map = match sourcemap::decode_slice(&bytes).ok()? {

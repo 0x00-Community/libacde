@@ -13,6 +13,23 @@ const DOCUMENT_UPDATED: &str = r#"{"method":"DOM.documentUpdated","params":{}}"#
 const REPLAYED: &str = r#"{"id":-"#;
 const FRAME_TREE: &str = r#"{"id":-1,"#;
 
+const DOMAINS: [&str; 5] = ["Page", "DOM", "CSS", "Overlay", "Network"];
+pub(super) const QUEUED: usize = 1000;
+
+pub(super) fn routed(message: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else { return false };
+    value["method"].as_str().and_then(|method| method.split_once('.')).is_some_and(|(domain, _)| DOMAINS.contains(&domain))
+}
+
+pub(super) fn reloading(message: &str) -> String {
+    let value = serde_json::from_str::<serde_json::Value>(message).unwrap_or_default();
+    let mut answer = serde_json::json!({"id": value["id"], "error": {"code": -32000, "message": "page is reloading"}});
+    if let Some(session) = value.get("sessionId") {
+        answer["sessionId"] = session.clone();
+    }
+    answer.to_string()
+}
+
 trait Peer: Clone + Send + Sync + 'static {
     fn id(&self) -> u64;
     fn target(&self) -> Option<&str>;
@@ -108,7 +125,7 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn post(remote: &Remote, session: u32, message: String) {
-    match super::page::routed(&message) {
+    match routed(&message) {
         true => remote.page(session, message),
         false => remote.send(session, message),
     }
@@ -231,8 +248,8 @@ impl<P: Peer> Pages<P> {
         }
         let mut waiting = locked(&self.waiting);
         let Some(waiting) = waiting.get_mut(&peer.id()) else { return false };
-        if waiting.queue.len() >= super::page::QUEUED {
-            peer.send(&super::page::reloading(message));
+        if waiting.queue.len() >= QUEUED {
+            peer.send(&reloading(message));
             return true;
         }
         waiting.enabled.note(&parsed);
@@ -292,8 +309,8 @@ pub fn closed(web: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::rt;
-    use std::cell::RefCell;
+    use crate::host::inspector::j8side;
+    use std::num::NonZeroUsize;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
@@ -328,86 +345,73 @@ mod tests {
 
     #[test]
     fn a_client_evaluates_hears_the_console_and_is_told_when_the_page_closes() {
-        let mut runtime = rt::Runtime::new(None, "alpha#1", std::sync::Arc::new(crate::host::platform::Headless));
-        runtime.task(|scope| crate::host::inspector::attach(scope, "alpha#1"));
         let pages = Pages::<Fake>::default();
-        pages.opened("alpha#1", crate::host::inspector::remote().expect("an inspector"));
         let fake = Fake::default();
-        assert!(!pages.message(&fake, "{}"), "nothing is forwarded before attach");
-        pages.attach(&fake);
-        assert!(pages.message(&fake, r#"{"id":1,"method":"Runtime.enable","params":{}}"#));
-        let evaluate = r#"{"id":2,"method":"Runtime.evaluate","params":{"expression":"console.log('hello', {a: 1}); 'v' + 8"}}"#;
-        assert!(pages.message(&fake, evaluate));
-        runtime.lp.delay(Duration::from_secs(10), |_: &mut v8::PinScope| {});
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let done = RefCell::new(false);
-        runtime.run_until(|| {
-            let values = values(&fake);
-            let console = values.iter().any(|m| m["method"] == "Runtime.consoleAPICalled" && m["params"]["args"][1]["type"] == "object");
-            *done.borrow_mut() = console && values.iter().any(|m| m["id"] == 2);
-            *done.borrow() || Instant::now() > deadline
+        with_page("", |remote, _| {
+            pages.opened("alpha#1", remote);
+            assert!(!pages.message(&fake, "{}"), "nothing is forwarded before attach");
+            pages.attach(&fake);
+            assert!(pages.message(&fake, r#"{"id":1,"method":"Runtime.enable","params":{}}"#));
+            let evaluate = r#"{"id":2,"method":"Runtime.evaluate","params":{"expression":"console.log('hello', {a: 1}); 'v' + 8"}}"#;
+            assert!(pages.message(&fake, evaluate));
+            assert_eq!(received(&fake, 2)["result"]["result"]["value"], "v8");
+            let messages = values(&fake);
+            let console = messages.iter().find(|m| m["method"] == "Runtime.consoleAPICalled").expect("console event");
+            assert_eq!(console["params"]["args"][0]["value"], "hello");
+            let object = &console["params"]["args"][1];
+            assert_eq!(object["type"], "object");
+            assert!(pages.message(&fake, &serde_json::json!({
+                "id":3,"method":"Runtime.getProperties",
+                "params":{"objectId":object["objectId"],"ownProperties":true}
+            }).to_string()));
+            let properties = received(&fake, 3);
+            assert_eq!(properties["result"]["result"][0]["name"], "a");
+            assert_eq!(properties["result"]["result"][0]["value"]["value"], 1);
+            pages.closed("alpha#1");
+            assert_eq!(fake.got.lock().unwrap().last().map(String::as_str), Some(TARGET_CLOSED));
+            assert!(fake.closed.load(Ordering::SeqCst), "the WebSocket is closed");
+            assert!(!pages.message(&fake, "{}"), "the session is gone");
         });
-        let values = values(&fake);
-        assert!(done.into_inner(), "evaluate answered and console event delivered: {values:?}");
-        assert_eq!(values.iter().find(|m| m["id"] == 2).expect("answer")["result"]["result"]["value"], "v8");
-        pages.closed("alpha#1");
-        assert_eq!(fake.got.lock().unwrap().last().map(String::as_str), Some(TARGET_CLOSED));
-        assert!(fake.closed.load(Ordering::SeqCst), "the WebSocket is closed");
-        assert!(!pages.message(&fake, "{}"), "the session is gone");
-        crate::host::inspector::stop();
-    }
-
-    fn answer(runtime: &mut rt::Runtime, fake: &Fake, id: i64) -> serde_json::Value {
-        runtime.lp.delay(Duration::from_secs(10), |_: &mut v8::PinScope| {});
-        let deadline = Instant::now() + Duration::from_secs(10);
-        runtime.run_until(|| values(fake).iter().any(|m| m["id"] == id) || Instant::now() > deadline);
-        values(fake).into_iter().find(|m| m["id"] == id).expect("an answer")
-    }
-
-    fn run(scope: &mut v8::PinScope, code: &str) -> Option<String> {
-        let code = v8::String::new(scope, code)?;
-        let value = v8::Script::compile(scope, code, None)?.run(scope)?;
-        Some(value.to_rust_string_lossy(scope))
     }
 
     const HANDLER: &str = "const frame = host.devtoolsHandler((session, text) => {
         if (text === null) return void (globalThis.gone = session)
         const m = JSON.parse(text)
-        host.devtoolsSend(session, JSON.stringify({id: m.id, result: {frameTree: {frame: {id: frame}}}}))
+        host.devtoolsSend(session, JSON.stringify({id: m.id, sessionId: m.sessionId, result: {frameTree: {frame: {id: frame}}}}))
     })";
 
     #[test]
-    fn page_domains_go_to_the_page_handler_and_the_rest_to_v8() {
-        let mut runtime = rt::Runtime::new(None, "alpha#1", std::sync::Arc::new(crate::host::platform::Headless));
-        runtime.task(|scope| crate::host::inspector::attach(scope, "alpha#1"));
+    fn page_domains_go_to_the_page_handler_and_the_rest_goes_to_the_engine() {
         let pages = Pages::<Fake>::default();
-        pages.opened("alpha#1", crate::host::inspector::remote().expect("an inspector"));
         let fake = Fake::default();
-        pages.attach(&fake);
-        let started = Instant::now();
-        assert!(pages.message(&fake, r#"{"id":1,"method":"Page.getFrameTree","sessionId":"s"}"#));
-        let refused = answer(&mut runtime, &fake, 1);
-        assert!(started.elapsed() < Duration::from_secs(1), "a session that was not handed over is answered at once");
-        assert_eq!((&refused["error"]["code"], &refused["sessionId"]), (&serde_json::json!(-32601), &serde_json::json!("s")), "no handler yet");
-        runtime.task(|scope| {
-            let host = v8::Object::new(scope);
-            crate::methods!(scope, host, "devtoolsHandler" => crate::host::inspector::page_handler, "devtoolsSend" => crate::host::inspector::page_reply);
-            let global = scope.get_current_context().global(scope);
-            let key = crate::host::bind::string(scope, "host");
-            global.set(scope, key.into(), host.into());
-            run(scope, HANDLER).expect("the handler is installed");
+        with_page("", |remote, eval| {
+            pages.opened("alpha#1", remote);
+            pages.attach(&fake);
+            let started = Instant::now();
+            assert!(pages.message(&fake, r#"{"id":1,"method":"Page.getFrameTree","sessionId":"s"}"#));
+            let refused = received(&fake, 1);
+            assert!(started.elapsed() < Duration::from_secs(1), "a session that was not handed over is answered at once");
+            assert_eq!((&refused["error"]["code"], &refused["sessionId"]), (&serde_json::json!(-32601), &serde_json::json!("s")), "no handler yet");
+            eval(HANDLER);
+            assert!(pages.message(&fake, r#"{"id":2,"method":"Page.getFrameTree"}"#));
+            assert!(pages.message(&fake, r#"{"id":3,"method":"Runtime.evaluate","params":{"expression":"6 * 7"}}"#));
+            assert_eq!(received(&fake, 2)["result"]["frameTree"]["frame"]["id"], "transport-test", "the frame id is the web name");
+            assert_eq!(received(&fake, 3)["result"]["result"]["value"], 42, "Runtime still goes to the engine");
+            eval("const node = { id: 7 }; globalThis[Symbol.for('acde.devtools.node')] = id => id === 7 ? node : undefined; globalThis[Symbol.for('acde.devtools.highlight')] = value => value === node");
+            assert!(pages.message(&fake, r#"{"id":4,"method":"DOM.resolveNode","params":{"nodeId":7},"sessionId":"child"}"#));
+            let resolved = received(&fake, 4);
+            assert_eq!(resolved["sessionId"], "child");
+            assert_eq!(resolved["result"]["object"]["subtype"], "node");
+            let object_id = resolved["result"]["object"]["objectId"].as_str().expect("a live node handle");
+            assert!(pages.message(&fake, &serde_json::json!({"id":5,"method":"Overlay.highlightNode","params":{"objectId":object_id}}).to_string()));
+            assert_eq!(received(&fake, 5)["result"], serde_json::json!({}));
+            pages.detach(&fake);
+            let until = Instant::now() + Duration::from_secs(2);
+            while eval("globalThis.gone === 1") != "true" {
+                assert!(Instant::now() < until, "the handler hears the session end");
+                std::thread::sleep(Duration::from_millis(1));
+            }
         });
-        assert!(pages.message(&fake, r#"{"id":2,"method":"Page.getFrameTree"}"#));
-        assert!(pages.message(&fake, r#"{"id":3,"method":"Runtime.evaluate","params":{"expression":"6 * 7"}}"#));
-        assert_eq!(answer(&mut runtime, &fake, 2)["result"]["frameTree"]["frame"]["id"], "alpha#1", "the frame id is the web name");
-        assert_eq!(answer(&mut runtime, &fake, 3)["result"]["result"]["value"], 42, "Runtime still goes to V8");
-        pages.detach(&fake);
-        let gone = runtime.task(|scope| {
-            crate::host::inspector::dispatch_posted(scope);
-            run(scope, "String(globalThis.gone)")
-        });
-        assert_eq!(gone.as_deref(), Some("1"), "the handler hears the session end");
-        crate::host::inspector::stop();
     }
 
     struct Reloading(AtomicBool);
@@ -422,37 +426,76 @@ mod tests {
         }
     }
 
+    struct CloseBell(Arc<j8side::Bell>);
+
+    impl Drop for CloseBell {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
+
+    fn with_page(code: &str, test: impl FnOnce(Remote, &dyn Fn(&str) -> String)) {
+        use j8::frame::{ScriptKind, Source};
+
+        let platform = j8::platform::DefaultPlatform::default();
+        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            let bell = j8side::Bell::new();
+            let interrupter = js.interrupter();
+            std::thread::scope(|threads| {
+                let _closing = CloseBell(bell.clone());
+                threads.spawn(|| bell.forward(&interrupter));
+                js.eval(&Source { text: code, file: "reload.js" }, ScriptKind::Classic).unwrap();
+                let isolate = js.handle();
+                let remote = js.enter(|a| {
+                    j8side::start(a, "transport-test", bell.clone(), isolate);
+                    let host = a.object();
+                    j8side::page::install(a, host);
+                    a.set_named(a.context.global.into(), "host", host.into()).unwrap();
+                    j8side::remote().expect("an inspector")
+                });
+                test(remote, &|source| {
+                    let result = js.eval(&Source { text: source, file: "test.js" }, ScriptKind::Classic).unwrap();
+                    js.enter(|a| a.describe(a.local(&result)))
+                });
+                js.enter(|_| j8side::stop());
+            });
+        });
+    }
+
+    fn received(fake: &Fake, id: i64) -> Value {
+        let until = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(message) = values(fake).into_iter().find(|message| message["id"] == id) {
+                return message;
+            }
+            assert!(Instant::now() < until, "no answer for {id}: {:?}", values(fake));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     #[test]
     fn a_reload_keeps_the_client_and_moves_it_to_the_new_page() {
         let reloads = Arc::new(Reloading(AtomicBool::new(false)));
         let pages = Pages::<Fake>::new(reloads.clone());
         let fake = Fake::default();
-        {
-            let mut old = rt::Runtime::new(None, "alpha#1", std::sync::Arc::new(crate::host::platform::Headless));
-            old.task(|scope| {
-                crate::host::inspector::attach(scope, "alpha#1");
-                run(scope, "globalThis.which = 'old'");
-            });
-            pages.opened("alpha#1", crate::host::inspector::remote().expect("an inspector"));
+        with_page("globalThis.which = 'old'", |remote, _| {
+            pages.opened("alpha#1", remote);
             pages.attach(&fake);
             assert!(pages.message(&fake, r#"{"id":1,"method":"Runtime.enable","params":{}}"#));
-            answer(&mut old, &fake, 1);
+            received(&fake, 1);
             reloads.0.store(true, Ordering::SeqCst);
             assert!(pages.closed("alpha#1"), "a reload is waited for");
-            crate::host::inspector::stop();
-        }
+        });
         assert!(!fake.closed.load(Ordering::SeqCst), "the WebSocket stays open");
         assert!(values(&fake).iter().all(|m| m["method"] != "Inspector.detached"), "no detach on a reload");
         assert!(pages.message(&fake, r#"{"id":2,"method":"Runtime.evaluate","params":{"expression":"which"}}"#), "queued while the page reloads");
         let before = fake.got.lock().unwrap().len();
-        let mut new = rt::Runtime::new(None, "alpha#1", std::sync::Arc::new(crate::host::platform::Headless));
-        new.task(|scope| {
-            crate::host::inspector::attach(scope, "alpha#1");
-            run(scope, "globalThis.which = 'new'");
+        with_page("globalThis.which = 'new'", |remote, _| {
+            pages.opened("alpha#1", remote);
+            let evaluated = received(&fake, 2);
+            assert_eq!(evaluated["result"]["result"]["value"], "new", "evaluation lands on the new page");
         });
-        pages.opened("alpha#1", crate::host::inspector::remote().expect("an inspector"));
-        let evaluated = answer(&mut new, &fake, 2);
-        assert_eq!(evaluated["result"]["result"]["value"], "new", "evaluation lands on the new page");
         let after = values(&fake).split_off(before);
         let cleared = after.iter().position(|m| m["method"] == "Runtime.executionContextsCleared").expect("contexts cleared");
         let created = after.iter().position(|m| m["method"] == "Runtime.executionContextCreated").expect("a new context");
@@ -460,7 +503,31 @@ mod tests {
         assert!(after.iter().all(|m| m["id"].as_i64().is_none_or(|id| id > 0)), "replayed enables are not answered to the client: {after:?}");
         assert!(!fake.closed.load(Ordering::SeqCst));
         assert!(!reloads.0.load(Ordering::SeqCst), "the reload mark is cleared");
-        crate::host::inspector::stop();
+    }
+
+    #[test]
+    fn a_reloaded_page_delivers_queued_cdp_requests_when_its_handler_arrives() {
+        let reloads = Arc::new(Reloading(AtomicBool::new(false)));
+        let pages = Pages::<Fake>::new(reloads.clone());
+        let fake = Fake::default();
+        with_page("", |remote, _| {
+            pages.opened("alpha#1", remote);
+            pages.attach(&fake);
+            reloads.0.store(true, Ordering::SeqCst);
+            assert!(pages.closed("alpha#1"));
+        });
+        assert!(pages.message(&fake, r#"{"id":1,"method":"Page.getFrameTree","sessionId":"child"}"#));
+        with_page("", |remote, eval| {
+            pages.opened("alpha#1", remote);
+            assert!(pages.message(&fake, r#"{"id":2,"method":"Runtime.evaluate","params":{"expression":"42"}}"#));
+            assert_eq!(received(&fake, 2)["result"]["result"]["value"], 42);
+            assert!(values(&fake).iter().all(|reply| reply["id"] != 1), "a pending page request has not been answered early");
+            eval(HANDLER);
+            let reply = received(&fake, 1);
+            assert_eq!(reply["sessionId"], "child");
+            assert_eq!(reply["result"]["frameTree"]["frame"]["id"], "transport-test");
+            assert!(!fake.closed.load(Ordering::SeqCst));
+        });
     }
 
     #[test]
@@ -468,25 +535,22 @@ mod tests {
         let reloads = Arc::new(Reloading(AtomicBool::new(false)));
         let pages = Pages::<Fake>::new(reloads.clone());
         let fake = Fake::default();
-        let mut runtime = rt::Runtime::new(None, "alpha#1", std::sync::Arc::new(crate::host::platform::Headless));
-        runtime.task(|scope| crate::host::inspector::attach(scope, "alpha#1"));
-        pages.opened("alpha#1", crate::host::inspector::remote().expect("an inspector"));
+        pages.opened("alpha#1", Remote::new(j8side::Bell::new()));
         pages.attach(&fake);
         reloads.0.store(true, Ordering::SeqCst);
         assert!(pages.closed("alpha#1"));
         assert!(pages.message(&fake, r#"{"id":1,"method":"Runtime.enable"}"#));
-        for id in 2..=super::super::page::QUEUED as i64 + 1 {
+        for id in 2..=super::QUEUED as i64 + 1 {
             assert!(pages.message(&fake, &format!(r#"{{"id":{id},"method":"Runtime.evaluate","params":{{"expression":"1"}}}}"#)));
         }
         let over = values(&fake).into_iter().filter(|m| m["error"]["message"] == "page is reloading").collect::<Vec<_>>();
         assert_eq!(over.len(), 1, "one past the cap is refused");
-        assert_eq!(over[0]["id"], super::super::page::QUEUED as i64 + 1);
+        assert_eq!(over[0]["id"], super::QUEUED as i64 + 1);
         pages.expire(Instant::now());
         assert!(!fake.closed.load(Ordering::SeqCst), "still within the wait");
         pages.expire(Instant::now() + RELOAD_WAIT * 2);
         assert_eq!(fake.got.lock().unwrap().last().map(String::as_str), Some(TARGET_CLOSED));
         assert!(fake.closed.load(Ordering::SeqCst), "closed as a real close");
         assert!(!pages.message(&fake, "{}"), "nothing waits any more");
-        crate::host::inspector::stop();
     }
 }

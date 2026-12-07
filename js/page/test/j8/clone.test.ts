@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { StructuredClone } from '../../src/j8/clone.ts'
+
+const round = <T>(value: T): T => StructuredClone.deserialize(StructuredClone.serialize(value)) as T
+
+describe('StructuredClone', () => {
+  test('primitives, wrappers and lone surrogates come back as they were', () => {
+    for (const value of [undefined, null, true, false, 0, -0, NaN, Infinity, 1.5, 10n, '', 'héllo', '\ud800x']) assert.ok(Object.is(round(value), value))
+    assert.equal(round(Object(false)).valueOf(), false)
+    assert.equal(round(Object(3)).valueOf(), 3)
+    assert.equal(round(Object(7n)).valueOf(), 7n)
+    assert.equal(round(Object('s')).valueOf(), 's')
+  })
+
+  test('dates, regular expressions, maps and sets keep their kind', () => {
+    const date = round(new Date(1700000000000))
+    assert.ok(date instanceof Date)
+    assert.equal(date.getTime(), 1700000000000)
+    const re = round(/a+b/gi)
+    assert.ok(re instanceof RegExp)
+    assert.equal(re.source, 'a+b')
+    assert.equal(re.flags, 'gi')
+    const map = round(new Map<unknown, unknown>([[1, 'one'], ['k', new Set([1, 2])]]))
+    assert.ok(map instanceof Map)
+    assert.equal(map.get(1), 'one')
+    assert.deepEqual([...(map.get('k') as Set<number>)], [1, 2])
+  })
+
+  test('shared and cyclic references stay shared', () => {
+    const inner = { x: 1 }
+    const outer: Record<string, unknown> = { a: inner, b: inner }
+    outer.self = outer
+    const back = round(outer)
+    assert.equal(back.a, back.b)
+    assert.equal(back.self, back)
+  })
+
+  test('typed arrays keep their kind, offset and the buffer they share', () => {
+    const buffer = new ArrayBuffer(16)
+    const bytes = new Uint8Array(buffer, 4, 8)
+    bytes.set([1, 2, 3])
+    const floats = new Float64Array(buffer, 8, 1)
+    const back = round({ bytes, floats, view: new DataView(buffer, 2, 4) })
+    assert.ok(back.bytes instanceof Uint8Array)
+    assert.equal(back.bytes.byteOffset, 4)
+    assert.equal(back.bytes.length, 8)
+    assert.deepEqual([...back.bytes.slice(0, 3)], [1, 2, 3])
+    assert.ok(back.floats instanceof Float64Array)
+    assert.equal(back.bytes.buffer, back.floats.buffer)
+    assert.ok(back.view instanceof DataView)
+    assert.equal(back.view.byteLength, 4)
+  })
+
+  test('errors keep a known name and their own message', () => {
+    const back = round(new RangeError('too far'))
+    assert.ok(back instanceof RangeError)
+    assert.equal(back.message, 'too far')
+    class Custom extends Error {
+      override name = 'Custom'
+    }
+    assert.equal(round(new Custom('x')).constructor, Error)
+  })
+
+  test('sparse arrays keep their holes and do not read inherited indices', () => {
+    const array: unknown[] = []
+    array[99] = 1
+    let called = 0
+    Object.defineProperty(Object.prototype, '50', { configurable: true, enumerable: true, get: () => ++called })
+    try {
+      const back = round(array)
+      assert.equal(back.length, 100)
+      assert.equal(back[99], 1)
+      assert.ok(!Object.prototype.hasOwnProperty.call(back, '50'))
+    } finally {
+      delete (Object.prototype as Record<string, unknown>)['50']
+    }
+    assert.equal(called, 0)
+  })
+
+  test('functions, symbols and promises throw DataCloneError', () => {
+    for (const value of [() => 1, Symbol('s'), Promise.resolve(), new WeakMap()]) {
+      assert.throws(() => StructuredClone.serialize({ value }), (error: Error) => error.name === 'DataCloneError')
+    }
+  })
+
+  test('platform objects go through the clone hooks', () => {
+    const brand = Symbol('clone')
+    class Thing {
+      constructor(readonly n: number) {}
+      [brand](): unknown[] {
+        return ['Thing', this.n]
+      }
+    }
+    StructuredClone.hooks(brand, (root, pairs) => {
+      const made = new Map(pairs.map(([placeholder, payload]) => [placeholder, new Thing((payload as [string, number])[1])]))
+      const fix = (value: unknown): unknown => made.get(value as object) ?? value
+      const record = root as Record<string, unknown>
+      for (const key of Object.keys(record)) record[key] = fix(record[key])
+      return record
+    })
+    const back = round({ thing: new Thing(5) })
+    assert.ok(back.thing instanceof Thing)
+    assert.equal(back.thing.n, 5)
+  })
+})

@@ -2,8 +2,7 @@ use std::cell::Cell;
 
 use crate::runtime::{SysCall, system_call};
 
-use crate::host::bind;
-use crate::host::binding::{Error, ErrorKind, Later, Value};
+use crate::host::binding::{Error, ErrorKind, Later, Value, Values};
 
 thread_local! {
     static CHANGES: Cell<bool> = const { Cell::new(false) };
@@ -15,14 +14,10 @@ pub enum Access {
     Change,
 }
 
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, access: Access) {
+pub(crate) fn adopt(access: Access) -> Values {
     let changes = access == Access::Change;
     CHANGES.set(changes);
-    let system = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, system, SYSTEM);
-    let changes = v8::Boolean::new(scope, changes).into();
-    bind::set(scope, system, "changes", changes);
-    bind::set(scope, natives, "system", system.into());
+    vec![("changes", changes.into())]
 }
 
 fn send(call: SysCall) -> Result<Value, Error> {

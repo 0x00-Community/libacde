@@ -38,7 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/0x00-Community/libacde"
 DESCRIPTION = (
-    "The acde runtime library: web-compatible pages with acdom and acrender, with acde: system modules, WebGPU, WebGL"
+    "The acde runtime library: web-compatible pages on j8 with acdom and acrender, with acde: system modules, WebGPU, WebGL"
     " and a GPU compositor"
 )
 RENDER_CRATES = ("acdom", "acrender", "acde-scene")
@@ -116,7 +116,7 @@ def pack_bundle(workspace: Path, target: Path, version: str) -> None:
     packed = workspace / "js/packed"
     packed.mkdir()
     hashes = [version]
-    for name in ("page.js", "webworker.js", "world.js", "launcher.js"):
+    for name in ("j8.js", "j8worker.js", "j8backend.js", "j8launcher.js"):
         data = (out / name).read_bytes()
         if not data:
             fail(f"empty embedded module: {name}")

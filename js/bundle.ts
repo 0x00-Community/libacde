@@ -2,10 +2,10 @@ import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const ENTRIES = [
-  ['page/src/worker.ts', 'page.js'],
-  ['page/src/webworker.ts', 'webworker.js'],
-  ['page/src/world/index.ts', 'world.js'],
-  ['launcher/src/main.ts', 'launcher.js'],
+  ['page/src/j8/index.ts', 'j8.js'],
+  ['page/src/j8/webworker.ts', 'j8worker.js'],
+  ['page/src/j8/application-backend.ts', 'j8backend.js'],
+  ['launcher/src/j8.ts', 'j8launcher.js'],
 ] as const
 
 const [out = join(import.meta.dir, 'dist'), version = '0.0.0-dev'] = process.argv.slice(2)

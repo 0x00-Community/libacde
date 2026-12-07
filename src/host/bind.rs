@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::mem::MaybeUninit;
-use std::ops::{Deref, DerefMut};
+
+use crate::host::binding::Slab;
 
 #[macro_export]
 macro_rules! methods {
@@ -92,43 +92,6 @@ impl<'s> IntoJs<'s> for Vec<String> {
 impl<'s> IntoJs<'s> for Vec<u8> {
     fn js(self, scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Value> {
         uint8_array(scope, self).into()
-    }
-}
-
-pub struct Slab<T> {
-    next: u32,
-    items: HashMap<u32, T>,
-}
-
-impl<T> Default for Slab<T> {
-    fn default() -> Self {
-        Self { next: 0, items: HashMap::new() }
-    }
-}
-
-impl<T> Slab<T> {
-    pub fn next_id(&mut self) -> u32 {
-        self.next = self.next.wrapping_add(1).max(1);
-        self.next
-    }
-
-    pub fn add(&mut self, item: T) -> u32 {
-        let id = self.next_id();
-        self.items.insert(id, item);
-        id
-    }
-}
-
-impl<T> Deref for Slab<T> {
-    type Target = HashMap<u32, T>;
-    fn deref(&self) -> &Self::Target {
-        &self.items
-    }
-}
-
-impl<T> DerefMut for Slab<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.items
     }
 }
 

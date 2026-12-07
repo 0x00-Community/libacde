@@ -2,14 +2,13 @@ use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-use crate::host::bind;
 use crate::host::realm::realm_local;
 use crate::host::surface::{Event, Surface};
 
 mod dialog;
 mod surface;
 
-pub(crate) use dialog::{DIALOG_ANSWER, page_stopping, watch_stopping};
+pub(crate) use dialog::{DIALOG_ANSWER, page_stopping};
 pub(crate) use surface::{SURFACE, clipboard_files};
 
 #[derive(Default)]
@@ -25,19 +24,6 @@ realm_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
-    let surface = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, surface, SURFACE);
-    bind::set(scope, natives, "surface", surface.into());
-    let dialog = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, dialog, dialog::DIALOG);
-    bind::set(scope, natives, "dialog", dialog.into());
-}
-
-pub fn release_surface() {
-    let surface = STATE.with(|s| s.borrow_mut().surface.take());
-    drop(surface);
-}
 
 pub(crate) fn adopt(app: Option<String>, platform: crate::host::platform::Shared) {
     STATE.with(|s| {

@@ -7,8 +7,7 @@ use futures_channel::oneshot;
 
 use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event};
 
-use crate::host::bind;
-use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Value};
+use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Slab, Value};
 
 const NAME: &str = "acde.backend";
 
@@ -23,7 +22,7 @@ struct State {
     app: Option<String>,
     window: Option<u64>,
     client: Option<FetchClient>,
-    open: bind::Slab<Open>,
+    open: Slab<Open>,
 }
 
 thread_local! {
@@ -82,13 +81,6 @@ fn scheme_request(to: &Dial, path: String, headers: Vec<Vec<String>>) -> Result<
         return Ok((path, headers));
     }
     crate::host::schemes::backend_request(&path, headers).map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))
-}
-
-pub fn install_config(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, config: Config) {
-    adopt(config);
-    let backend = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, backend, BACKEND);
-    bind::set(scope, natives, "backend", backend.into());
 }
 
 pub(crate) fn in_native_app() -> bool {
@@ -289,6 +281,8 @@ fn blocking_capped(
     }
 }
 
+fn idle_while<T>(_page: bool, wait: impl FnOnce() -> T) -> T { wait() }
+
 fn connection(args: &mut dyn Args, websocket: bool) -> Option<u32> {
     let id = args.f64(0) as u32;
     STATE.with(|s| s.borrow().open.get(&id).filter(|o| !websocket || o.websocket).map(|o| o.connection))
@@ -336,16 +330,9 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         };
         let (path, headers) = scheme_request(&to, path, headers)?;
         let headers = stamped(&to, headers);
-        let busy = page.then(|| crate::host::rt::current().busy());
-        if let Some(busy) = &busy {
-            busy.store(0, Ordering::Relaxed);
-        }
         let started = std::time::Instant::now();
         let shown = log::log_enabled!(target: "perf::sync", log::Level::Debug).then(|| path.clone());
-        let events = blocking(to, method, path, headers, body, &stopping);
-        if let Some(busy) = &busy {
-            busy.store(crate::host::rt::busy_stamp(), Ordering::Relaxed);
-        }
+        let events = idle_while(page, || blocking(to, method, path, headers, body, &stopping));
         let (events, chunks, bytes) = one_body(events);
         if let Some(path) = shown {
             let ms = crate::log::since_ms(started);

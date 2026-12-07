@@ -113,7 +113,7 @@
   2D 上下文代码 (`dom/canvas.ts` 的 `Context2d`, 对外是 `CanvasRenderingContext2D` 和 `OffscreenCanvasRenderingContext2D`) 和同一份 WebGL
   (见 [webgl.md](webgl.md)), 区别只在画布背后的「面」(`SURFACE`: 编号加原生接口).
   页面上的面是一个不挂在文档上的 `<canvas>` (经文档那条路, 能 `drawImage` 页面上的图); Worker 里是 `offscreen` 原生表 (`src/host/dom/offscreen.rs`,
-  Worker 里装), 画布放在本线程的 `render::OffscreenCanvases` 里, 图片来源只有本线程的画布, 文字用起 Worker 时传进来的页面字体
+  V8 和 j8 的 Worker 都装), 画布放在本线程的 `render::OffscreenCanvases` 里, 图片来源只有本线程的画布, 文字用起 Worker 时传进来的页面字体
   (blitz `CanvasTextShaper`, 共用页面文档的 `FontContext`); WebGL 交出的画面经 `OffscreenCanvases::show` 换成这块画布的内容 (`Canvas::image`:
   一张图的场景, 位图就是那张图), 2D `drawImage`、`ImageBitmap`、占位读的都是它. `transferToImageBitmap` 复制一份再清空 (2D 用命令 47,
   WebGL 把面按原大小重置); `convertToBlob` 经 `toDataURL`, WebGL 的给 PNG.

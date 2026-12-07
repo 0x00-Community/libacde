@@ -8,10 +8,9 @@ pub(crate) mod natives;
 pub(crate) mod offscreen;
 pub(crate) mod surface;
 
-use crate::host::bind;
-use crate::host::binding::{Callback, Error, ErrorKind, Value};
-use crate::host::modules::Loader;
-use crate::host::realm::{self, realm_local};
+
+use crate::host::binding::{Callback, Error, ErrorKind, Slab, Value};
+use crate::host::realm::realm_local;
 
 const ORIGIN: &str = "http://acde.local";
 
@@ -64,6 +63,10 @@ fn asset_file(url: &str) -> Option<PathBuf> {
     ASSETS.with(|a| a.borrow().file(url, false))
 }
 
+pub(crate) fn read_asset_in(resources: &[crate::render::Resource], url: &str) -> Option<Vec<u8>> {
+    std::fs::read(Assets(resources.to_vec()).file(url, false)?).ok()
+}
+
 pub fn read_asset(url: &str) -> Option<Vec<u8>> {
     std::fs::read(asset_file(url)?).ok()
 }
@@ -76,73 +79,6 @@ pub fn read_source_map(url: &str) -> Option<Vec<u8>> {
     std::fs::read(ASSETS.with(|a| a.borrow().file(url, true))?).ok()
 }
 
-pub struct WebLoader;
-
-impl Loader for WebLoader {
-    fn resolve(&self, specifier: &str, referrer: &str) -> Result<String, String> {
-        if referrer.starts_with("file:") {
-            return crate::host::sys::FileLoader.resolve(specifier, referrer);
-        }
-        let base = url::Url::parse(referrer).or_else(|_| url::Url::parse(&format!("{ORIGIN}/"))).map_err(|e| e.to_string())?;
-        if !crate::host::modules::url_like(specifier) {
-            return Err(format!("libacde: bare module specifier '{specifier}' in {referrer} (pages import URLs)"));
-        }
-        base.join(specifier).map(String::from).map_err(|e| format!("libacde: {specifier}: {e}"))
-    }
-
-    fn load(&self, url: &str) -> Result<String, String> {
-        if let Some(source) = crate::host::bundle::source(url) {
-            return Ok(source.into_owned());
-        }
-        if url.starts_with("file:") {
-            if crate::host::backend::in_native_app() {
-                return Err(format!("libacde: local file URLs are not application modules: {url}"));
-            }
-            return crate::host::sys::FileLoader.load(url);
-        }
-        let file = asset_file(url).ok_or_else(|| format!("libacde: module {url} is not a local file"))?;
-        std::fs::read_to_string(&file).map_err(|e| format!("libacde: {}: {e}", file.display()))
-    }
-}
-
-pub fn create_document<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, rv: v8::ReturnValue) {
-    realm::enter(realm::v8::here(scope), || create_document_here(scope, args, rv));
-}
-
-fn create_document_here<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackArguments<'s>, mut rv: v8::ReturnValue) {
-    let width = bind::arg_f64(scope, &args, 0).max(1.0) as u32;
-    let height = bind::arg_f64(scope, &args, 1).max(1.0) as u32;
-    let scale = bind::arg_f64(scope, &args, 2) as f32;
-    let mut resources = Vec::new();
-    let mut dark = false;
-    if let Ok(options) = v8::Local::<v8::Object>::try_from(args.get(3)) {
-        if let Some(Ok(list)) = bind::get(scope, options, "resources").map(v8::Local::<v8::Array>::try_from) {
-            for i in 0..list.length() {
-                let Some(Ok(entry)) = list.get_index(scope, i).map(v8::Local::<v8::Object>::try_from) else { continue };
-                let prefix = bind::get(scope, entry, "prefix").map(|p| p.to_rust_string_lossy(scope)).unwrap_or_default();
-                let mut dirs = Vec::new();
-                if let Some(Ok(list)) = bind::get(scope, entry, "dirs").map(v8::Local::<v8::Array>::try_from) {
-                    for j in 0..list.length() {
-                        if let Some(dir) = list.get_index(scope, j) {
-                            dirs.push(dir.to_rust_string_lossy(scope));
-                        }
-                    }
-                }
-                resources.push(crate::render::Resource { prefix, dirs });
-            }
-        }
-        dark = bind::get(scope, options, "dark").is_some_and(|v| v.is_true());
-    }
-    ASSETS.with(|a| *a.borrow_mut() = Assets(resources.clone()));
-    let name = Some(crate::host::rt::web_name());
-    let loader = loader();
-    let options =
-        crate::render::Options { base_url: Some(format!("{ORIGIN}/")), resources: Some(resources), dark, name, loader: Some(loader), ..Default::default() };
-    if let Err(e) = open_document(width, height, scale, &options, frame_waker()) {
-        return bind::throw_error(scope, &e);
-    }
-    rv.set(object(scope).into());
-}
 
 pub(crate) fn open_document(width: u32, height: u32, scale: f32, options: &crate::render::Options, wake: Box<dyn Fn() + Send>) -> Result<(), String> {
     let document = crate::render::Document::new(width, height, scale, options).map_err(|e| format!("createDocument: {e}"))?;
@@ -152,12 +88,17 @@ pub(crate) fn open_document(width: u32, height: u32, scale: f32, options: &crate
     Ok(())
 }
 
+pub(crate) fn close_document() {
+    let doc = DOC.with(|d| d.borrow_mut().take());
+    drop(doc);
+}
+
 type LoaderSlot = Arc<Mutex<Option<Callback>>>;
 
 #[derive(Default)]
 struct Loads {
     callback: LoaderSlot,
-    pending: bind::Slab<crate::render::Load>,
+    pending: Slab<crate::render::Load>,
 }
 
 realm_local! {
@@ -253,18 +194,6 @@ pub(crate) fn with_document(f: impl FnOnce(&Dom) -> Result<Value, Error>) -> Res
         Some((_, dom)) => f(dom),
         None => Err(Error::new(ErrorKind::Error, "InvalidStateError: no document")),
     })
-}
-
-fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
-    let obj = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, obj, natives::DOM);
-    crate::host::binding::v8::install(scope, obj, LOADER);
-    obj
-}
-
-fn frame_waker() -> Box<dyn Fn() + Send> {
-    let (tasks, id) = (crate::host::rt::current().sender(), realm::current());
-    Box::new(move || _ = tasks.send(crate::host::rt::Msg::Task(realm::v8::task(id, |_| crate::host::webnative::request_frame_now()))))
 }
 
 #[cfg(test)]

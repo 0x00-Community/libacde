@@ -9,7 +9,7 @@
 
 - `python3 scripts/crates.py plan`: 查发行版本及已发布的渲染依赖.
 - `python3 scripts/crates.py stage DIR`: 暂存 HEAD, 为本仓库发布的 crate 带上许可证. 渲染依赖沿用精确 registry 版本.
-  用 `js/acde.lock` 钉住的原生 esbuild (从 PATH 或 `ACDEV_ESBUILD` 取) 预编译四个 JS 模块, 并写版本和 SHA-256 清单.
+  用 `js/acde.lock` 钉住的原生 esbuild (从 PATH 或 `ACDEV_ESBUILD` 取) 预编译j8 的预编译 JS 模块, 并写版本和 SHA-256 清单.
 - `python3 scripts/crates.py check DIR`: cargo check 放好的 libacde, 再去掉 `[patch.crates-io]` 查一次.
 - 先 `cargo login` (一次, token 只在 cargo 自己的 credentials 里), 再 `python3 scripts/crates.py publish DIR`: 按依赖顺序发
   crates.io 上还没有的版本. 在 macOS 等非 Linux 主机发布时, 用 `ACDE_WIRE_TARGET` 指定已安装的 Linux Rust 目标, 用于验证 `acde-wire`.

@@ -2,21 +2,16 @@ use std::cell::RefCell;
 
 use crate::runtime::{ProcCall, Processes};
 
-use crate::host::bind;
-use crate::host::binding::{Args, Error, ErrorKind, Later, Value};
+use crate::host::binding::{Args, Error, ErrorKind, Later, Value, Values};
 
 thread_local! {
     static STATE: RefCell<Option<Processes>> = const { RefCell::new(None) };
 }
 
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, processes: Processes) {
+pub(crate) fn adopt(processes: Processes) -> Values {
     let can_signal = processes.can_signal();
     STATE.with(|p| *p.borrow_mut() = Some(processes));
-    let object = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, object, PROCESSES);
-    let can_signal = v8::Boolean::new(scope, can_signal).into();
-    bind::set(scope, object, "canSignal", can_signal);
-    bind::set(scope, natives, "processes", object.into());
+    vec![("canSignal", can_signal.into())]
 }
 
 pub fn clear() {

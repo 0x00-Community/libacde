@@ -2,7 +2,6 @@ use std::cell::RefCell;
 
 use crate::runtime::{NetCall, Networks};
 
-use crate::host::bind;
 use crate::host::binding::{Error, ErrorKind, Later, Value};
 
 const NOT_GIVEN: &str = "acde.network: not given to this web";
@@ -11,15 +10,13 @@ thread_local! {
     static NETWORKS: RefCell<Option<Networks>> = const { RefCell::new(None) };
 }
 
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, networks: Networks) {
-    adopt(networks);
-    let network = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, network, NETWORK);
-    bind::set(scope, natives, "network", network.into());
-}
-
 pub(crate) fn adopt(networks: Networks) {
     NETWORKS.with(|n| *n.borrow_mut() = Some(networks));
+}
+
+pub fn clear() {
+    let networks = NETWORKS.with(|n| n.borrow_mut().take());
+    drop(networks);
 }
 
 fn networks() -> Result<Networks, Error> {

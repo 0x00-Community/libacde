@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::runtime::{Bluetooths, BtCall};
 
-use crate::host::bind;
 use crate::host::binding::{Callback, Error, ErrorKind, Later, Value};
 
 type Slot = Arc<Mutex<Option<Callback>>>;
@@ -24,13 +23,6 @@ thread_local! {
 
 fn owner() -> u64 {
     u64::from(rustix::thread::gettid().as_raw_nonzero().get().unsigned_abs())
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, bluetooth: Bluetooths) {
-    adopt(bluetooth);
-    let object = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, object, BLUETOOTH);
-    bind::set(scope, natives, "bluetooth", object.into());
 }
 
 pub(crate) fn adopt(bluetooth: Bluetooths) {

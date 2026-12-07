@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use crate::host::bind;
 use crate::host::binding::{Args, Buffer, Callback, Error, ErrorKind, Value};
 use crate::media::codec::{Chunk, Config, Input, Instance, Output, Picture, Sink, Sound};
 
@@ -16,12 +15,6 @@ const AHEAD_BYTES: usize = 64 << 20;
 crate::host::realm::realm_local! {
     static OPEN: RefCell<HashMap<u32, Instance>> = RefCell::new(HashMap::new());
     static NEXT: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>) {
-    let codecs = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, codecs, CODECS);
-    bind::set(scope, natives, "codecs", codecs.into());
 }
 
 pub fn clear() {

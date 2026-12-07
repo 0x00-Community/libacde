@@ -37,18 +37,6 @@ impl Pending {
         drop(self.ready.wait_timeout_while(queue, timeout, |q| q.is_empty()));
     }
 
-    pub(super) fn take_pauses(&self) -> Vec<(u32, String)> {
-        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        let mut pauses = Vec::new();
-        queue.retain(|posted| match posted {
-            Posted::Message(id, text) if method(text) == Some(PAUSE) => {
-                pauses.push((*id, text.clone()));
-                false
-            }
-            _ => true,
-        });
-        pauses
-    }
 }
 
 pub(super) const PAUSE: &str = "Debugger.pause";

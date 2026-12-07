@@ -4,7 +4,6 @@ use std::sync::Arc;
 use serde_json::Value as Json;
 
 use crate::host::Input;
-use crate::host::bind;
 use crate::host::binding::{Error, ErrorKind, Later, Value};
 
 const NAME: &str = "acde.input";
@@ -17,13 +16,6 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, input: Option<Arc<dyn Input>>) {
-    adopt(input);
-    let object = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, object, INPUT);
-    bind::set(scope, natives, "input", object.into());
 }
 
 pub(crate) fn adopt(input: Option<Arc<dyn Input>>) {

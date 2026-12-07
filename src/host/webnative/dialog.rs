@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -67,11 +69,12 @@ pub(crate) fn page_stopping() -> Option<Arc<AtomicBool>> {
 
 fn wait_idle(token: u32) -> Option<String> {
     let stopping = STOPPING.with(|s| s.borrow().clone()).unwrap_or_default();
-    let busy = crate::host::rt::current().busy();
-    busy.store(0, Ordering::Relaxed);
-    let answer = ANSWERS.wait(token, &stopping);
-    busy.store(crate::host::rt::busy_stamp(), Ordering::Relaxed);
-    answer
+    idle(|| ANSWERS.wait(token, &stopping))
+}
+
+
+fn idle<T>(wait: impl FnOnce() -> T) -> T {
+    wait()
 }
 
 crate::host::binding::natives! { pub(crate) DIALOG:

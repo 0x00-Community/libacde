@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 use crate::storage::Lease;
 use crate::storage::idb::{Direction, Error, ErrorKind, Event, Fetch, Id, Idb, Mode, Op, Range, Record, Reply, Schema, Sink, Source};
 
-use crate::host::bind;
 use crate::host::binding::{Args, Callback, Error as JsFailure, ErrorKind as JsKind, Input, Value};
 
 struct State {
@@ -24,13 +23,6 @@ impl Drop for State {
 
 crate::host::realm::realm_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
-}
-
-pub fn install(scope: &mut v8::PinScope, storage: v8::Local<v8::Object>, lease: Lease) {
-    adopt(lease);
-    let idb = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, idb, IDB);
-    bind::set(scope, storage, "idb", idb.into());
 }
 
 pub(crate) fn adopt(lease: Lease) {

@@ -416,7 +416,8 @@ async function boot(natives: WebNatives): Promise<void> {
   if (preload) {
     const url = PageSource.assetUrl(preload, init.resources ?? [])
     try {
-      if (init.app?.window?.world === 'isolated' && natives.world) {
+      if (init.app?.window?.world === 'isolated') {
+        if (!natives.world) throw new Error('Isolated preloads require native world support')
         const create = natives.world.create
         const options: WorldOptions = {
           origin: String(page.window.location.origin),
@@ -432,7 +433,6 @@ async function boot(natives: WebNatives): Promise<void> {
           throw worldFailure(error)
         }
       } else {
-        if (init.app?.window?.world === 'isolated') Log.write(Level.Warn, 'acde_host', `[${init.name}] this engine has no isolated world; ${preload} runs in the page's world`)
         await host.importModule(url)
       }
     } catch (error) {

@@ -4,8 +4,7 @@ use std::io::{self, Write};
 use flate2::Compression;
 use flate2::write::{DeflateDecoder, DeflateEncoder, GzDecoder, GzEncoder, ZlibDecoder, ZlibEncoder};
 
-use crate::host::bind::Slab;
-use crate::host::binding::{Error, ErrorKind, Value};
+use crate::host::binding::{Error, ErrorKind, Slab, Value};
 
 trait Coder {
     fn push(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>>;

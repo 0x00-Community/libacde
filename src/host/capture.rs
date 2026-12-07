@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use crate::media::capture::{self, Capture, Device, Kind, Mode, Permission, Tap};
 
-use crate::host::bind;
 use crate::host::binding::{Args, Buffer, Callback, Error, ErrorKind, Later, Post, Runner, Value};
 
 #[derive(Clone, Copy, Default)]
@@ -44,16 +43,6 @@ crate::host::realm::realm_local! {
 
 fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, allowed: Allowed, app: Option<&str>) {
-    if !allowed.any() {
-        return;
-    }
-    adopt(allowed, app);
-    let object = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, object, CAPTURE);
-    bind::set(scope, natives, "capture", object.into());
 }
 
 pub(crate) fn adopt(allowed: Allowed, app: Option<&str>) {

@@ -1,12 +1,13 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use crate::host::{bind, offload};
+use crate::host::binding::{Buffer, Error, ErrorKind, Later, Store, Value, View};
+use crate::host::offload;
 
 const HASHERS: usize = 2;
 
-fn hashers() -> &'static offload::Pool {
-    static POOL: OnceLock<offload::Pool> = OnceLock::new();
-    POOL.get_or_init(|| offload::Pool::new("acde-digest", HASHERS))
+fn hashers() -> Arc<offload::Pool> {
+    static POOL: OnceLock<Arc<offload::Pool>> = OnceLock::new();
+    Arc::clone(POOL.get_or_init(|| Arc::new(offload::Pool::new("acde-digest", HASHERS))))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,21 +40,15 @@ impl Algorithm {
     }
 }
 
-pub fn digest(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
-    let name = bind::arg_string(scope, &args, 0);
-    let Some(algorithm) = Algorithm::named(&name) else {
-        return bind::throw_type_error(scope, &format!("digest: unknown algorithm {name}"));
-    };
-    let Some(data) = bind::bytes(args.get(1)) else {
-        return bind::throw_type_error(scope, "digest: data is not an ArrayBuffer or a view");
-    };
-    hashers().run(scope, &mut rv, move || algorithm.digest(&data), settle);
-}
-
-fn settle(scope: &mut v8::PinScope, resolver: v8::Local<v8::PromiseResolver>, digest: Vec<u8>) {
-    let store = v8::ArrayBuffer::new_backing_store_from_vec(digest).make_shared();
-    let buffer = v8::ArrayBuffer::with_backing_store(scope, &store);
-    resolver.resolve(scope, buffer.into());
+crate::host::binding::natives! { pub(crate) CRYPTO:
+    "digest" => fn digest(args) {
+        let name = args.string(0);
+        let algorithm = Algorithm::named(&name).ok_or_else(|| Error::new(ErrorKind::Type, format!("digest: unknown algorithm {name}")))?;
+        let data = args.bytes(1).ok_or_else(|| Error::new(ErrorKind::Type, "digest: data is not an ArrayBuffer or a view"))?;
+        Ok(Value::Later(Later::on(hashers(), move || {
+            Ok(Buffer::new(Store::Owned(algorithm.digest(&data)), View::ArrayBuffer).into())
+        })))
+    }
 }
 
 #[cfg(test)]

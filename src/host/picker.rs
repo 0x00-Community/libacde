@@ -3,7 +3,6 @@ use std::cell::RefCell;
 use crate::model::{FileFilter, MessageBoxAnswer, MessageBoxRequest, OpenRequest, SaveRequest};
 use crate::runtime::{Dropped, EntryKind, FsError, LentFile, LentRoot, Opened, PickedFolders, Range, Workspace};
 
-use crate::host::bind;
 use crate::host::binding::{Args, Error, ErrorKind, Later, Runner, Value};
 
 #[derive(Clone)]
@@ -58,13 +57,6 @@ pub(crate) fn export(key: &str) -> Option<crate::runtime::Outgoing> {
 pub fn adopt(path: &str) -> Result<String, String> {
     let picker = PICKER.with(|p| p.borrow().clone()).ok_or("this web has no file handles")?;
     picker.folders.add(path).map_err(|e| e.message)
-}
-
-pub fn install(scope: &mut v8::PinScope, natives: v8::Local<v8::Object>, picker: Picker) {
-    adopt_picker(picker);
-    let object = v8::Object::new(scope);
-    crate::host::binding::v8::install(scope, object, PICKER_NATIVES);
-    bind::set(scope, natives, "picker", object.into());
 }
 
 pub(crate) fn adopt_picker(picker: Picker) {
