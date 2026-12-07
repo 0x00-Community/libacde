@@ -150,10 +150,19 @@ mod tests {
     }
 
     #[test]
+    fn unhandled_async_entry_errors_set_the_launcher_exit_code() {
+        for mode in ["unhandled", "timer-throw", "timer-reject"] {
+            assert_eq!(script_args("exit-status.mjs", &[mode.into()]), 1, "{mode}");
+        }
+    }
+
+    #[test]
     fn successful_entries_and_explicit_exit_codes_keep_their_status() {
-        for mode in ["normal", "caught"] {
+        for mode in ["normal", "caught", "caught-microtask"] {
             assert_eq!(script_args("exit-status.mjs", &[mode.into()]), 0, "{mode}");
         }
-        assert_eq!(script_args("exit-status.mjs", &["exit".into()]), 42);
+        for mode in ["exit", "timer-exit"] {
+            assert_eq!(script_args("exit-status.mjs", &[mode.into()]), 42, "{mode}");
+        }
     }
 }

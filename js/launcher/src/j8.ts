@@ -54,6 +54,9 @@ const n = (globalThis as unknown as { __j8_native: J8LauncherNatives }).__j8_nat
 const tasks = new Tasks(n.tasks, () => n.host.now(), false)
 const host = reportingHost(n.host, tasks, {}, 'launcher')
 const sys: SysNative = { ...n.sys, spawnWeb: webs(n.sys) }
+if (n.script !== undefined) {
+  host.setReporter((error, promise) => fail(error, promise ? 'unhandled rejection' : 'uncaught exception'))
+}
 void tasks.run()
 
 async function boot(): Promise<void> {
@@ -62,8 +65,13 @@ async function boot(): Promise<void> {
   await import(n.script)
 }
 
-boot().catch((error: unknown) => {
-  const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
-  n.host.print(2, `launcher: ${text}`)
-  sys.exit(1)
-})
+function fail(error: unknown, kind?: string): void {
+  try {
+    const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
+    n.host.print(2, `launcher: ${kind ? `${kind}: ` : ''}${text}`)
+  } finally {
+    sys.exit(1)
+  }
+}
+
+boot().catch(fail)
