@@ -1,4 +1,8 @@
-use acde::render::{Options, Stats};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use acde::render::{Loader, Options, Stats};
+use base64::Engine;
 
 use crate::common;
 use common::{Doc, Handle};
@@ -9,8 +13,7 @@ const CSS: &str = "html, body { margin: 0; font: 14px sans-serif; }
     .scroller { height: 60px; overflow: auto; background: #efe; }
     .row { height: 24px; }
     .moved { transform: translate(30px, 4px) rotate(3deg); }
-    .bg { width: 20px; height: 20px; background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+\
-        AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC); background-size: 100% 100%; }";
+    .bg { position: absolute; top: 0; left: 0; width: 20px; height: 20px; background: lime url('/incremental-image.png'); background-size: 100% 100%; }";
 
 struct Page {
     doc: Doc,
@@ -19,7 +22,11 @@ struct Page {
 
 impl Page {
     fn new() -> Self {
-        let options = Options { verify_paint: Some(true), ..Options::default() };
+        Self::with_loader(None)
+    }
+
+    fn with_loader(loader: Option<Loader>) -> Self {
+        let options = Options { verify_paint: Some(true), loader, ..Options::default() };
         let doc = Doc::new(400, 300, 1.0, &options).unwrap();
         doc.add_stylesheet(CSS).unwrap();
         let body = doc.create_element("body").unwrap();
@@ -46,7 +53,11 @@ impl Page {
     }
 
     fn sample() -> (Self, [u32; 6]) {
-        let page = Self::new();
+        Self::new().with_cards()
+    }
+
+    fn with_cards(self) -> (Self, [u32; 6]) {
+        let page = self;
         let a = page.el(page.body, "div", "card", Some("plain card"));
         let b = page.el(page.body, "div", "card fade", Some("faded card"));
         let text = page.el(b, "span", "", Some(" more"));
@@ -145,14 +156,37 @@ fn scrolling_inserting_removing() {
 
 #[test]
 fn image_arrival_and_resize() {
-    let (page, _) = Page::sample();
+    let (send, loads) = mpsc::channel();
+    let (page, _) = Page::with_loader(Some(Loader::new(move |load| send.send(load).unwrap()))).with_cards();
     page.el(page.body, "div", "bg", None);
-    for i in 0..60 {
-        page.frame(&format!("waiting for the image, frame {i}"));
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    let paint_pixel = |label, size: (u32, u32), (x, y)| {
+        let scene = page.doc.scene();
+        assert_eq!(page.doc.stats().paint_mismatches, 0, "{label}: incremental frame differs from a full recording");
+        let rgba = common::rasterize(scene, size);
+        let at = ((y * size.0 + x) * 4) as usize;
+        <[u8; 4]>::try_from(&rgba[at..at + 4]).unwrap()
+    };
+    assert_eq!(paint_pixel("before the image arrives", (400, 300), (10, 10)), [0, 255, 0, 255]);
+    let load = loads.recv_timeout(Duration::from_secs(5)).expect("the renderer requested the background image");
+    assert_eq!(load.url, "http://acde.local/incremental-image.png");
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC")
+        .unwrap();
+    load.finish(Some(png));
+
+    let red = [255, 0, 0, 255];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let pixel = paint_pixel("image arrived", (400, 300), (10, 10));
+        if pixel == red {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the delivered PNG did not paint red: {pixel:?}");
+        std::thread::sleep(Duration::from_millis(5));
     }
+    assert_ne!(paint_pixel("outside the image before rescaling", (400, 300), (30, 30)), red);
     page.doc.resize(320, 240, 2.0);
-    page.frame("resized and rescaled");
+    assert_eq!(paint_pixel("inside the image after rescaling", (320, 240), (30, 30)), red);
 }
 
 #[test]

@@ -130,16 +130,29 @@ test('<input type=file>: activation opens the chooser; the picked files are its 
 test('<input type=file>: a cancelled chooser (or none) fires cancel and keeps the files; showPicker opens it too', async () => {
   using web = await page('<!doctype html><html><body><input id="f" type="file"></body></html>')
   web.run(`globalThis.out = []; const f = document.getElementById('f')
-    f.addEventListener('cancel', () => out.push('cancel')); f.addEventListener('change', () => out.push('change'))
-    f.click()`)
-  await web.wait(5)
+    for (const type of ['cancel', 'input', 'change']) f.addEventListener(type, (event) => out.push(event.type))`)
+  await web.run<Promise<void>>(`new Promise((done) => { f.addEventListener('cancel', done, { once: true }); f.click() })`)
   assert.deepEqual(web.json('out'), ['cancel'])
-  const c = chooser({ open: null }, new Map())
+  const answer: { open: string[] | null } = { open: ['/home/u/notes.txt'] }
+  const files = new Map([['/home/u/notes.txt', new TextEncoder().encode('keep me')]])
+  const c = chooser(answer, files)
   web.internals.env.files = c.files
-  web.run(`out = []; document.getElementById('f').showPicker()`)
-  await web.wait(5)
+  await web.run<Promise<void>>(`new Promise((done) => {
+    out = []; f.addEventListener('change', done, { once: true }); f.click()
+  })`)
+  assert.deepEqual(web.json('out'), ['input', 'change'])
+  web.run('const picked = f.files; const value = f.value')
+  assert.deepEqual(web.json('[picked.length, picked[0].name]'), [1, 'notes.txt'])
+
+  await web.wait()
+  answer.open = null
+  await web.run<Promise<void>>(`new Promise((done) => {
+    out = []; f.addEventListener('cancel', done, { once: true }); f.showPicker()
+  })`)
   assert.deepEqual(web.json('out'), ['cancel'])
-  assert.equal(c.asked.length, 1)
+  assert.deepEqual(web.json('[f.files === picked, f.files[0] === picked[0], f.files.length, f.value === value]'), [true, true, 1, true])
+  assert.equal(await web.run<Promise<string>>('f.files[0].text()'), 'keep me')
+  assert.equal(c.asked.length, 2)
 })
 
 test('showOpenFilePicker / showSaveFilePicker: handles over the picked files; cancelled is an AbortError', async () => {
@@ -317,15 +330,33 @@ test('live tag collections, location after pushState, validity, anchors, constan
 
 test('MediaQueryList: a list without change listeners is no longer watched', async () => {
   using web = await page()
+  const query = '(min-width: 1000px)'
+  const matchMedia = web.dom.matchMedia.bind(web.dom)
+  let checked = 0
+  web.dom.matchMedia = (media) => {
+    if (media === query) checked++
+    return matchMedia(media)
+  }
   web.run(`globalThis.out = []
-    const mq = matchMedia('(min-width: 1px)')
-    const f = () => out.push('change')
-    mq.addEventListener('change', f)
-    mq.removeEventListener('change', f)
-    mq.onchange = f
-    mq.onchange = null`)
+    const mq = matchMedia(${JSON.stringify(query)})
+    const f = (event) => out.push([event.media, event.matches])
+    mq.addEventListener('change', f)`)
+  web.dom.view.width = 800
   web.internals.mediaChanged()
-  assert.deepEqual(web.json('out'), [])
+  assert.deepEqual(web.json('out'), [[query, false]])
+
+  web.run(`mq.removeEventListener('change', f); mq.onchange = f`)
+  web.dom.view.width = 1200
+  web.internals.mediaChanged()
+  assert.deepEqual(web.json('out'), [[query, false], [query, true]])
+
+  web.run('mq.onchange = null')
+  checked = 0
+  web.dom.view.width = 800
+  web.internals.mediaChanged()
+  assert.equal(checked, 0, 'no listener keeps the query watched')
+  assert.deepEqual(web.json('out'), [[query, false], [query, true]])
+  assert.equal(web.run('mq.matches'), false, 'an explicit read still sees the new viewport')
 })
 
 test('navigator languages follow the session: languagechange on window', async () => {
