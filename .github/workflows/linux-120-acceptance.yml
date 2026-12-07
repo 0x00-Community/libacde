@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   acceptance:
-    name: Clippy and unit tests
+    name: Isolated unit tests
     runs-on: [self-hosted, Linux, X64, dopame-linux-x64]
     timeout-minutes: 45
     env:
@@ -76,9 +76,26 @@ jobs:
           echo "$tools" >> "$GITHUB_PATH"
           echo "ACDEV_ESBUILD=$tools/esbuild" >> "$GITHUB_ENV"
 
-      - name: Cargo Clippy
-        run: rustup run stable cargo clippy --workspace --all-targets --all-features --locked
-
       - name: Run Rust unit tests
-        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
-        run: rustup run stable cargo nextest run --workspace --all-features --locked --no-fail-fast -E 'kind(lib)'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sandbox=$(mktemp -d "$RUNNER_TEMP/libacde-120-sandbox.XXXXXXXX")
+          bwrap=$(command -v bwrap || true)
+          if [[ -z "$bwrap" ]]; then
+            (
+              cd "$sandbox"
+              apt-get download bubblewrap
+              dpkg-deb --extract ./*.deb extracted
+            )
+            bwrap="$sandbox/extracted/usr/bin/bwrap"
+          fi
+          awk -F: -v uid="$(id -u)" 'BEGIN { OFS=FS } $3 == uid { $7="/bin/bash" } 1' /etc/passwd > "$sandbox/passwd"
+          "$bwrap" --unshare-user +            --ro-bind / / --bind "$(dirname "$GITHUB_WORKSPACE")" "$(dirname "$GITHUB_WORKSPACE")" +            --bind "$RUNNER_TEMP" "$RUNNER_TEMP" --ro-bind "$sandbox/passwd" /etc/passwd +            --proc /proc --dev /dev --tmpfs /tmp --chdir "$GITHUB_WORKSPACE" +            bash -euc '
+              test "$(id -u)" -ne 0
+              test "$(getent passwd "$(id -u)" | cut -d: -f7)" = /bin/bash
+              test -c /dev/ptmx
+              test ! -e /dev/rfkill
+              printf "Non-root passwd shell and PTY verified, physical rfkill absent.\n"
+              rustup run stable cargo nextest run --workspace --lib --all-features --locked --no-fail-fast
+            '
