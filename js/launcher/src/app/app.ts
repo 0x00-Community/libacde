@@ -126,8 +126,12 @@ export interface FoundDesktop {
 export class DesktopLookup {
   constructor(readonly files: Files) {}
 
+  static directory(target: string, cwd: string): string | null {
+    return isAbsolute(target) || target.startsWith('.') ? resolve(cwd, target) : null
+  }
+
   find(target: string, path: readonly string[], cwd: string): FoundDesktop {
-    const dir = isAbsolute(target) || target.startsWith('.') ? resolve(cwd, target) : null
+    const dir = DesktopLookup.directory(target, cwd)
     if (dir) return this.#first(dir, null) ?? DesktopLookup.#fail(`${dir}: no acde desktop in its package.json`)
     for (const root of path) {
       const found = this.#first(root, target) ?? this.files.readDir(root).map((name) => this.#first(join(root, name), target)).find(Boolean)

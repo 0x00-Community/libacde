@@ -1,8 +1,10 @@
 import { readDirOr, readTextOr, mkdirSync, renameSync, stat, writeFileSync } from '../../../page/src/sys/fs'
+import { sys } from '../../../page/src/sys/natives'
 import { xdgHome } from '../../../page/src/sys/os'
 import { dirname, join } from '../../../page/src/sys/path'
 import { onceSignal, process } from '../../../page/src/sys/process'
 import { settings } from '../../../page/src/sys/settings'
+import { DesktopLookup } from '../app/app'
 import type { LaunchArgs } from '../args'
 import type { NativeDevTools } from '../dev/devtools'
 import type { LauncherShell } from '../shell'
@@ -25,7 +27,9 @@ export async function localDesktop(args: LaunchArgs, parts: LocalDesktopParts): 
     system: (process.env['XDG_DATA_DIRS'] || '/usr/local/share:/usr/share').split(':').filter(Boolean),
     user: xdgHome('data'),
   }
-  const scan = () => LocalRegistry.scan(files, roots, args.app || null)
+  const directory = DesktopLookup.directory(args.app, sys().cwd())
+  const target = directory === null ? args.app || null : { directory }
+  const scan = () => LocalRegistry.scan(files, roots, target)
   const registry = scan()
   const shell = parts.shell(registry.desktop.desktop.name, registry.desktopIcon())
   const data = [xdgHome('data'), ...(process.env['XDG_DATA_DIRS'] || '/usr/local/share:/usr/share').split(':').filter(Boolean)]

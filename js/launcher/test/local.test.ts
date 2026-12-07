@@ -67,6 +67,21 @@ describe('the local registry of acdev dev', () => {
       status: 404,
     } as never)
   })
+
+  test('an explicit package directory selects its own desktop and keeps apps from the search roots', () => {
+    const directory = '/projects/桌面 with spaces'
+    const tree = { ...TREE, [`${directory}/package.json`]: DESK }
+    const registry = LocalRegistry.scan(files(tree), dev(['/work']), { directory })
+    assert.equal(registry.desktop.package.dir, directory)
+    assert.equal(registry.app('settings')?.package.dir, directory)
+    assert.equal(registry.app('appa')?.package.dir, '/work/appa')
+    assert.deepEqual(registry.packageResources().map((resource) => resource.dirs[0]), [`${directory}/`, '/work/'])
+
+    assert.throws(() => LocalRegistry.scan(files(tree), dev(['/work']), { directory: '/projects' }), {
+      message: '/projects: no acde desktop in its package.json',
+      status: 404,
+    } as never)
+  })
 })
 
 
