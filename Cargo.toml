@@ -5,7 +5,7 @@ members = ["wire"]
 exclude = ["scene", "vendor"]
 
 [workspace.package]
-version = "1.2.0"
+version = "1.2.1"
 license = "AGPL-3.0-only"
 edition = "2024"
 repository = "https://github.com/0x00-Community/libacde"
