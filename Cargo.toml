@@ -14,8 +14,8 @@ repository = "https://github.com/0x00-Community/libacde"
 acde-scene = "=0.1.0-git.69e5dd9"
 acde-dirs = { path = "dirs" }
 acde-wire = { path = "wire" }
-acdom = { version = "=0.1.0", default-features = false }
-acrender = { version = "=0.1.0", default-features = false }
+acdom = { version = "=0.1.1", default-features = false }
+acrender = { version = "=0.1.1", default-features = false }
 
 # 对外唯一的包: src/ 下的模块 (host / render / runtime / webgl / …) (gpu 是 2D 场景、设备注册表和合成器接口, vello 是它在 wgpu 上的实现) 平铺导出 (Rust 用 rlib), 并以 cdylib 出 libacde.so
 # (C 接口在 src/ffi.rs, 头文件 include/acde.h 由 build.rs 经 cbindgen 生成). acdev 和 acdes 并排检出本仓库, 以 path 依赖 "../libacde" 链它
