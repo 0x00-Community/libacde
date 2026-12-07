@@ -22,6 +22,15 @@ jobs:
           ref: ${{ env.RELEASE_SHA }}
           persist-credentials: false
 
+      - name: Configure runner build directories
+        shell: bash
+        run: |
+          cache="$(dirname "$GITHUB_WORKSPACE")/.ci-cache"
+          mkdir -p "$cache/cargo" "$cache/target-libacde-120"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$cache/cargo" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$cache/target-libacde-120" >> "$GITHUB_ENV"
+
       - name: Verify release SHA and native toolchain
         id: tools
         shell: bash
