@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -131,6 +129,31 @@ mod tests {
         answers.answer(3, "{}".into());
         let given = lock(&answers.given);
         assert!(given.answers.is_empty() && given.abandoned.is_empty(), "a late answer to a stopped page is dropped, not kept");
+    }
+
+    #[test]
+    fn a_j8_dialog_wait_returns_the_host_answer() {
+        use j8::frame::{CodeKind, ScriptKind, Source};
+
+        let platform = j8::platform::DefaultPlatform::default();
+        j8::EventLoopSet::scope(&platform, std::num::NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            js.enter(|a| {
+                let dialog = a.object();
+                crate::host::j8web::dom::install(a, dialog, DIALOG).unwrap();
+                let global = a.eval_code("globalThis", CodeKind::Eval).unwrap();
+                a.set_named(global, "dialog", dialog.into()).unwrap();
+            });
+            let token = js.eval(&Source { text: "var token = dialog.token(); token", file: "dialog.js" }, ScriptKind::Classic).unwrap();
+            let token = js.enter(|a| a.local(&token).as_number()).unwrap() as u32;
+            let waiting = js.submit(
+                &Source { text: "JSON.parse(dialog.wait(token)).text", file: "dialog.js" },
+                ScriptKind::Classic,
+            );
+            ANSWERS.answer(token, r#"{"accept":true,"text":"answer"}"#.into());
+            let value = js.wait(waiting).unwrap();
+            assert_eq!(js.enter(|a| a.local(&value).as_string().map(|s| String::from(&**s))), Some("answer".to_owned()));
+        });
     }
 
     #[test]

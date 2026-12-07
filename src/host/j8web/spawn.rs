@@ -37,19 +37,19 @@ impl Stats {
 #[derive(Default)]
 struct Halt {
     isolate: Option<IsolateHandle>,
-    killed: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Stop {
     halt: Mutex<Halt>,
+    stopping: Arc<AtomicBool>,
     memory: AtomicBool,
 }
 
 impl Stop {
     pub(crate) fn kill(&self, mailbox: &Mailbox) {
-        if let Ok(mut halt) = self.halt.lock() {
-            halt.killed = true;
+        self.stopping.store(true, Ordering::SeqCst);
+        if let Ok(halt) = self.halt.lock() {
             if let Some(isolate) = &halt.isolate {
                 isolate.terminate();
             }
@@ -59,7 +59,7 @@ impl Stop {
 
     pub(super) fn adopt(&self, isolate: IsolateHandle) {
         let Ok(mut halt) = self.halt.lock() else { return };
-        if halt.killed {
+        if self.stopping.load(Ordering::SeqCst) {
             isolate.terminate();
         }
         halt.isolate = Some(isolate);
@@ -67,15 +67,20 @@ impl Stop {
 
     pub(super) fn out_of_memory(&self, mailbox: &Mailbox) -> bool {
         let first = !self.memory.swap(true, Ordering::SeqCst);
+        self.stopping.store(true, Ordering::SeqCst);
         Inbox::close(mailbox);
         first
+    }
+
+    pub(super) fn stopping(&self) -> Arc<AtomicBool> {
+        self.stopping.clone()
     }
 
     fn stopped(&self) -> Option<(i32, Option<String>)> {
         if self.memory.load(Ordering::SeqCst) {
             return Some((KILLED, Some("memory".to_owned())));
         }
-        self.halt.lock().is_ok_and(|halt| halt.killed).then_some((KILLED, None))
+        self.stopping.load(Ordering::SeqCst).then_some((KILLED, None))
     }
 }
 

@@ -25,6 +25,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::webnative::adopt(grants.app.clone(), platform);
     }
     add(a, natives, "surface", crate::host::webnative::SURFACE);
+    add(a, natives, "dialog", crate::host::webnative::DIALOG);
     if grants.capture.any() {
         crate::host::capture::adopt(grants.capture, grants.app.as_deref());
         add(a, natives, "capture", crate::host::capture::CAPTURE);

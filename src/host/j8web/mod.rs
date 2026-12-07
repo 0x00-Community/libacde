@@ -123,6 +123,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                     log::error!("j8: the sys natives could not be installed");
                 }
                 crate::host::rt::name_page(Some(start.name.clone()));
+                crate::host::webnative::watch_stopping(start.stop.stopping());
                 START.with(|s| *s.borrow_mut() = Some(start));
                 if let Some(grants) = grants {
                     grants::install(a, grants);
