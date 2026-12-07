@@ -3,11 +3,11 @@ mod objects;
 pub(crate) mod page;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use j8::executor::{Action, BreakpointId, Debugger, Executor, Interrupter, PauseOnExceptions, Paused, Reason, ScopeKind};
-use j8::frame::{CallSite, CodeKind, Error as JsError, IsolateHandle, Scope, Value as JsValue};
+use j8::frame::{CallSite, CodeKind, Error as JsError, IsolateHandle, Scope, ScopeGlobal, Value as JsValue, ValueBrand};
 use serde_json::{Value, json};
 
 use super::live_edit;
@@ -25,6 +25,7 @@ struct Session {
     sink: Sink,
     runtime: bool,
     debugger: bool,
+    inspected: VecDeque<ScopeGlobal<'static, ValueBrand>>,
 }
 
 struct Script {
@@ -247,7 +248,7 @@ fn drain(target: &mut Target<'_, '_, '_, '_, '_>) {
 
 fn handle(target: &mut Target<'_, '_, '_, '_, '_>, posted: Posted) {
     match posted {
-        Posted::Connect(id, sink) => _ = with(|s| s.sessions.insert(id, Session { sink, runtime: false, debugger: false })),
+        Posted::Connect(id, sink) => _ = with(|s| s.sessions.insert(id, Session { sink, runtime: false, debugger: false, inspected: VecDeque::new() })),
         Posted::Message(id, text) => message(target, id, &text),
         Posted::Page(id, text) => page_message(target, id, text),
         Posted::ExpectHandler => page::expect(target.scope()),
@@ -265,9 +266,13 @@ fn handle(target: &mut Target<'_, '_, '_, '_, '_>, posted: Posted) {
 
 fn page_message(target: &mut Target<'_, '_, '_, '_, '_>, session: u32, text: String) {
     use super::cdp_page;
-    if let Ok(request) = serde_json::from_str::<Value>(&text)
-        && let Some((kind, call)) = cdp_page::rewritten(&request)
-    {
+    let Ok(request) = serde_json::from_str::<Value>(&text) else { return };
+    if request["method"] == "DOM.setInspectedNode" {
+        let reply = response(target, session, &request);
+        with(|s| s.sessions.get(&session).map(|x| (x.sink)(reply.to_string())));
+        return;
+    }
+    if let Some((kind, call)) = cdp_page::rewritten(&request) {
         let sink = with(|state| state.sessions.get(&session).map(|session| session.sink.clone())).flatten();
         if let Some(sink) = sink {
             let id = request["id"].to_string();
@@ -355,9 +360,10 @@ fn answer(target: &mut Target<'_, '_, '_, '_, '_>, session: u32, method: &str, p
             }
             Target::Running(..) => Err((FAILED, String::from("Can only perform operation while paused."))),
         },
+        "DOM.setInspectedNode" => set_inspected_node(target.scope(), session, params),
         "Runtime.evaluate" => {
             let a = target.scope();
-            let r = a.eval_code(text("expression"), CodeKind::Eval);
+            let r = evaluate(a, session, text("expression"), params["includeCommandLineAPI"].as_bool().unwrap_or(false));
             Ok(evaluated(a, r, params))
         }
         "Runtime.callFunctionOn" => call_function_on(target.scope(), params),
@@ -378,6 +384,47 @@ fn answer(target: &mut Target<'_, '_, '_, '_, '_>, session: u32, method: &str, p
         | "Debugger.setBlackboxExecutionContexts" => Ok(json!({})),
         _ => Err((NOT_FOUND, format!("'{method}' wasn't found"))),
     }
+}
+
+fn set_inspected_node(a: &mut Scope<'_, '_>, session: u32, params: &Value) -> Answer {
+    let id = params["nodeId"].as_u64().or_else(|| params["backendNodeId"].as_u64());
+    let missing = || (FAILED, String::from("No node with given id found"));
+    let id = id.filter(|id| *id <= (1 << 53) - 1).ok_or_else(missing)?;
+    let source = format!("globalThis[Symbol.for('acde.devtools.node')]?.({id})");
+    let found = match a.eval_code(&source, CodeKind::Eval) {
+        Ok(value) if value.as_object().is_some() => value,
+        Err(_) => {
+            _ = a.take_exception();
+            return Err(missing());
+        }
+        _ => return Err(missing()),
+    };
+    with(|s| s.sessions.get_mut(&session).map(|s| {
+        s.inspected.truncate(4);
+        s.inspected.push_front(a.global(found));
+    }))
+    .flatten()
+    .ok_or_else(missing)?;
+    Ok(json!({}))
+}
+
+fn evaluate<'s>(a: &mut Scope<'s, '_>, session: u32, expression: &str, include: bool) -> Result<JsValue<'s>, JsError> {
+    if !include {
+        return a.eval_code(expression, CodeKind::Eval);
+    }
+    let selected = with(|s| {
+        let session = s.sessions.get(&session)?;
+        let mut values = session.inspected.iter();
+        let first = a.local(values.next()?);
+        let [second, third, fourth, fifth] = std::array::from_fn(|_| values.next().map_or(JsValue::Undefined, |node| a.local(node)));
+        Some([first, second, third, fourth, fifth])
+    }).flatten();
+    let Some([first, second, third, fourth, fifth]) = selected else {
+        return a.eval_code(expression, CodeKind::Eval);
+    };
+    let evaluate = a.eval_code("(function ($0, $1, $2, $3, $4) { return eval(arguments[5]); })", CodeKind::Eval)?;
+    let code = a.string(expression);
+    a.call(evaluate, JsValue::Undefined, &[first, second, third, fourth, fifth, code.into()])
 }
 
 fn flag(f: impl FnOnce(&mut State)) -> Answer {

@@ -397,7 +397,7 @@ mod tests {
             assert!(pages.message(&fake, r#"{"id":3,"method":"Runtime.evaluate","params":{"expression":"6 * 7"}}"#));
             assert_eq!(received(&fake, 2)["result"]["frameTree"]["frame"]["id"], "transport-test", "the frame id is the web name");
             assert_eq!(received(&fake, 3)["result"]["result"]["value"], 42, "Runtime still goes to the engine");
-            eval("const node = { id: 7 }; globalThis[Symbol.for('acde.devtools.node')] = id => id === 7 ? node : undefined; globalThis[Symbol.for('acde.devtools.highlight')] = value => value === node");
+            eval("globalThis.node = { id: 7 }; globalThis[Symbol.for('acde.devtools.node')] = id => id === 7 ? node : undefined; globalThis[Symbol.for('acde.devtools.highlight')] = value => value === node");
             assert!(pages.message(&fake, r#"{"id":4,"method":"DOM.resolveNode","params":{"nodeId":7},"sessionId":"child"}"#));
             let resolved = received(&fake, 4);
             assert_eq!(resolved["sessionId"], "child");
@@ -405,6 +405,17 @@ mod tests {
             let object_id = resolved["result"]["object"]["objectId"].as_str().expect("a live node handle");
             assert!(pages.message(&fake, &serde_json::json!({"id":5,"method":"Overlay.highlightNode","params":{"objectId":object_id}}).to_string()));
             assert_eq!(received(&fake, 5)["result"], serde_json::json!({}));
+            assert!(pages.message(&fake, r#"{"id":6,"method":"DOM.setInspectedNode","params":{"nodeId":7},"sessionId":"child"}"#));
+            let selected = received(&fake, 6);
+            assert_eq!(selected["result"], serde_json::json!({}));
+            assert_eq!(selected["sessionId"], "child");
+            assert!(pages.message(&fake, r#"{"id":7,"method":"Runtime.evaluate","params":{"expression":"$0 === node","includeCommandLineAPI":true}}"#));
+            assert_eq!(received(&fake, 7)["result"]["result"]["value"], true);
+            assert!(pages.message(&fake, r#"{"id":8,"method":"DOM.setInspectedNode","params":{"nodeId":8}}"#));
+            assert_eq!(received(&fake, 8)["error"]["code"], -32000);
+            assert!(pages.message(&fake, r#"{"id":9,"method":"Runtime.evaluate","params":{"expression":"typeof $0"}}"#));
+            assert_eq!(received(&fake, 9)["result"]["result"]["value"], "undefined");
+            assert_eq!(eval("typeof globalThis.$0 === 'undefined'"), "true");
             pages.detach(&fake);
             let until = Instant::now() + Duration::from_secs(2);
             while eval("globalThis.gone === 1") != "true" {
