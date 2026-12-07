@@ -65,4 +65,5 @@ async function boot(): Promise<void> {
 boot().catch((error: unknown) => {
   const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
   n.host.print(2, `launcher: ${text}`)
+  sys.exit(1)
 })
