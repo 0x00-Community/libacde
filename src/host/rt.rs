@@ -63,6 +63,7 @@ pub struct Loop {
     reporter: RefCell<Vec<(RealmId, v8::Global<v8::Function>)>>,
     origins: RefCell<Vec<(v8::Global<v8::Value>, String)>>,
     exit: Cell<Option<i32>>,
+    exit_on_uncaught: Cell<bool>,
     started: Instant,
     name: String,
     platform: crate::host::platform::Shared,
@@ -263,6 +264,7 @@ impl Runtime {
             reporter: Default::default(),
             origins: Default::default(),
             exit: Cell::new(None),
+            exit_on_uncaught: Cell::new(false),
             started: Instant::now(),
             name: name.to_owned(),
             platform,
@@ -280,6 +282,10 @@ impl Runtime {
             v8::Global::new(scope, context)
         };
         Runtime { context, lp, isolate }
+    }
+
+    pub(super) fn exit_on_uncaught(&self) {
+        self.lp.exit_on_uncaught.set(true);
     }
 
     pub fn task<R>(&mut self, f: impl FnOnce(&mut v8::PinScope) -> R) -> R {
@@ -501,6 +507,9 @@ fn report_to(scope: &mut v8::PinScope, error: v8::Local<v8::Value>, promise: Opt
         return;
     }
     let lp = current();
+    if lp.exit_on_uncaught.get() && lp.exit.get().is_none() {
+        lp.exit(1);
+    }
     let reporter = lp.reporter_of(realm_of(scope, promise.map_or(error, Into::into)));
     if let Some(reporter) = reporter {
         if let Some(origin) = &origin {
@@ -701,6 +710,15 @@ mod tests {
     fn run(scope: &mut v8::PinScope, code: &str) -> Option<()> {
         let code = v8::String::new(scope, code)?;
         v8::Script::compile(scope, code, None)?.run(scope).map(|_| ())
+    }
+
+    #[test]
+    fn a_desktop_runtime_keeps_running_after_uncaught_errors() {
+        let mut runtime = Runtime::new(None, "desktop", std::sync::Arc::new(crate::host::platform::Headless));
+        runtime.task(|scope| run(scope, "throw new Error('desktop exception')"));
+        runtime.task(|scope| run(scope, "Promise.reject(new Error('desktop rejection'))"));
+        runtime.lp.delay(Duration::ZERO, |_| current().exit(42));
+        assert_eq!(runtime.run_until(|| false), 42);
     }
 
     #[test]

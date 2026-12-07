@@ -640,6 +640,9 @@ pub fn start(entry: Entry, args: &[String], platform: crate::host::platform::Sha
         Entry::Broker => (crate::host::bundle::LAUNCHER_URL.to_owned(), false),
     };
     let mut runtime = rt::Runtime::new(None, "broker", platform);
+    if globals {
+        runtime.exit_on_uncaught();
+    }
     crate::host::modules::set_loader(std::rc::Rc::new(FileLoader));
     runtime.task(|scope| {
         let mut fields: Vec<(&str, v8::Local<v8::Value>)> = vec![("host", crate::host::host::object(scope).into()), ("sys", launcher(scope, args).into())];
@@ -677,6 +680,33 @@ fn boot_entry<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::FunctionCallbackAr
     };
     if let Some(result) = bind::call(scope, entry, &[args.data()]) {
         rv.set(result);
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    fn entry(file: &str, args: &[String]) -> i32 {
+        let path = format!("{}/tests/fixtures/script-status/{file}", env!("CARGO_MANIFEST_DIR"));
+        let args = args.to_vec();
+        std::thread::spawn(move || start(Entry::Script(path), &args, std::sync::Arc::new(crate::host::platform::Headless))).join().unwrap()
+    }
+
+    #[test]
+    fn uncaught_script_errors_fail() {
+        assert_eq!(entry("invalid.mjs", &[]), 1);
+        for mode in ["throw", "reject", "floating", "timer-throw", "timer-reject", "missing-import"] {
+            assert_eq!(entry("exit.mjs", &[mode.into()]), 1, "{mode}");
+        }
+    }
+
+    #[test]
+    fn handled_errors_and_explicit_exit_keep_their_status() {
+        for mode in ["normal", "caught", "caught-microtask", "unref"] {
+            assert_eq!(entry("exit.mjs", &[mode.into()]), 0, "{mode}");
+        }
+        assert_eq!(entry("exit.mjs", &["explicit".into()]), 42);
     }
 }
 
