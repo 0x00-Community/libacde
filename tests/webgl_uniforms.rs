@@ -68,12 +68,12 @@ fn arrays_alone() {
         assert_eq!(gl.get_error(), 0);
         eprintln!("info {:?}", gl.active_uniform(p, 0).map(|i| (i.name, i.size, i.ty)));
     });
-    eprintln!("w {px:?}");
+    assert_eq!(px, [255, 128, 0, 255], "float array elements reach the fragment shader");
     let px = run("o = vec4(l[1].c, 1.0);", "struct L { vec3 d; vec3 c; }; uniform L l[2];", |gl, p, s| {
         let c = gl.uniform_location(p, "l[1].c").unwrap();
         gl.uniform(Some(p), c, s, Setter::Float(3), false, &floats(&[0.0, 0.0, 1.0]));
         assert_eq!(gl.get_error(), 0);
         eprintln!("info {:?}", (0..4).filter_map(|i| gl.active_uniform(p, i)).map(|i| (i.name, i.size)).collect::<Vec<_>>());
     });
-    eprintln!("l {px:?}");
+    assert_eq!(px, [0, 0, 255, 255], "a field of the second struct reaches the fragment shader");
 }

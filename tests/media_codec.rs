@@ -213,12 +213,15 @@ fn unknown_and_mismatched_configs_are_unsupported() {
 
 #[test]
 fn closing_a_codec_ends_its_thread_while_the_page_is_not_reading() {
-    struct Stuck(std::sync::Arc<std::sync::atomic::AtomicBool>, Sender<()>);
+    struct Stuck {
+        entered: Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        done: Sender<()>,
+    }
     impl Sink for Stuck {
         fn output(&mut self, _: Output) -> bool {
-            while !self.0.load(std::sync::atomic::Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            let _ = self.entered.send(());
+            let _ = self.release.recv();
             false
         }
         fn flushed(&mut self, _: u32, _: Result<(), String>) {}
@@ -226,7 +229,7 @@ fn closing_a_codec_ends_its_thread_while_the_page_is_not_reading() {
     }
     impl Drop for Stuck {
         fn drop(&mut self) {
-            _ = self.1.send(());
+            let _ = self.done.send(());
         }
     }
     let p = packets("clip.h264.json");
@@ -235,17 +238,18 @@ fn closing_a_codec_ends_its_thread_while_the_page_is_not_reading() {
         return;
     }
     let (done, ended) = channel();
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let codec = Instance::start(config, Stuck(stop.clone(), done)).expect("started");
+    let (entered, waiting) = channel();
+    let (release, blocked) = channel();
+    let codec = Instance::start(config, Stuck { entered, release: blocked, done }).expect("started");
     for chunk in &p.chunks {
-        codec.push(Input::Chunk(chunk.clone()));
+        assert!(codec.push(Input::Chunk(chunk.clone())));
     }
-    codec.flush(1);
-    std::thread::sleep(Duration::from_millis(100));
+    assert!(codec.flush(1));
+    waiting.recv_timeout(Duration::from_secs(5)).expect("decoder output reached the blocked sink");
     let flag = codec.stopping();
     drop(codec);
     assert!(flag.load(std::sync::atomic::Ordering::SeqCst));
-    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    drop(release);
     ended.recv_timeout(Duration::from_secs(5)).expect("the codec thread ended and dropped its sink");
 }
 
@@ -1098,7 +1102,9 @@ fn a_flat_colour_comes_back_from_every_video_encoder() {
             continue;
         }
         let decoded = decode(decoder, &chunks.iter().map(|c| c.chunk.clone()).collect::<Vec<_>>()).expect("decoded");
-        for (colour, picture) in colours.iter().zip(&decoded) {
+        assert_eq!(decoded.len(), colours.len(), "{codec}: decoded frame count");
+        for (i, (colour, picture)) in colours.iter().zip(&decoded).enumerate() {
+            assert_eq!(picture.timestamp, i as i64 * 33333, "{codec}: frame {i}");
             let back = mean(&picture.rgba);
             eprintln!("{codec}: {colour:?} -> {back:?}");
             assert!(near(back, colour.map(u32::from), 2), "{codec}: {colour:?} came back as {back:?}");

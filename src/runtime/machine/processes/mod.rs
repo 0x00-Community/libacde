@@ -328,12 +328,27 @@ mod tests {
 
     #[test]
     fn a_busy_childs_cpu_time_matches_what_the_kernel_charged_it() {
-        let mut child = std::process::Command::new("sh").arg("-c").arg("while :; do :; done").spawn().unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{Child, Command, ExitStatus};
+
+        struct ReapOnDrop(Option<Child>);
+
+        impl Drop for ReapOnDrop {
+            fn drop(&mut self) {
+                if let Some(child) = &mut self.0 {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+
+        let child = Command::new("sh").arg("-c").arg("while :; do :; done").spawn().unwrap();
+        let pid = child.id() as libc::pid_t;
+        let mut child = ReapOnDrop(Some(child));
         let processes = Processes::new(true);
-        let pid = child.id() as u64;
         let cpu_time = || {
             let sample = processes.call(ProcCall::Sample).unwrap();
-            let busy = sample["processes"].as_array().unwrap().iter().find(|p| p["pid"] == pid).cloned().unwrap();
+            let busy = sample["processes"].as_array().unwrap().iter().find(|p| p["pid"] == i64::from(pid)).unwrap();
             (busy["cpuTime"].as_f64().unwrap(), busy["cpu"].as_f64().unwrap())
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -342,10 +357,19 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(200));
             (seen, share) = cpu_time();
         }
-        processes.call(ProcCall::Signal { pid: pid as i64, signal: "kill".into() }).unwrap();
-        child.wait().unwrap();
-        let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-        assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, usage.as_mut_ptr()) }, 0);
+        processes.call(ProcCall::Signal { pid: i64::from(pid), signal: "kill".into() }).unwrap();
+        let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+        let mut status = 0;
+        loop {
+            let waited = unsafe { libc::wait4(pid, &mut status, 0, usage.as_mut_ptr()) };
+            if waited == pid {
+                let _ = child.0.take();
+                break;
+            }
+            let error = std::io::Error::last_os_error();
+            assert_eq!(error.kind(), std::io::ErrorKind::Interrupted, "wait4: {error}");
+        }
+        assert_eq!(ExitStatus::from_raw(status).signal(), Some(libc::SIGKILL));
         let usage = unsafe { usage.assume_init() };
         let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
         let charged = seconds(usage.ru_utime) + seconds(usage.ru_stime);

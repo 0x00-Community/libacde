@@ -4,7 +4,7 @@ import { page } from './harness.ts'
 
 const PAGE = '<!doctype html><html><body><div id="outer"><div id="inner"><span id="leaf">x</span></div></div></body></html>'
 
-test('dispatch: capture down from the window, target, bubble up; stopPropagation; once; passive', async () => {
+test('dispatch: capture down from the window, target, bubble up and once', async () => {
   using web = await page(PAGE)
   const order = web.json<string[]>(`(() => {
     const log = []
@@ -22,22 +22,48 @@ test('dispatch: capture down from the window, target, bubble up; stopPropagation
     leaf.dispatchEvent(new Event('ping', { bubbles: true }))
     return log
   })()`)
-  assert.deepEqual(order.slice(0, 9), ['w-capture:1:window', 'd-capture:1:#document', 'o-capture:1:outer', 't-capture:2:leaf', 't-bubble:2:leaf', 'i-once:3:inner', 'o-bubble:3:outer', 'w-bubble:3:window', 'w-capture:1:window'])
-  assert.equal(order.filter((e) => e.startsWith('i-once')).length, 1)
+  const first = ['w-capture:1:window', 'd-capture:1:#document', 'o-capture:1:outer', 't-capture:2:leaf', 't-bubble:2:leaf', 'i-once:3:inner', 'o-bubble:3:outer', 'w-bubble:3:window']
+  assert.deepEqual(order, [...first, ...first.filter((entry) => !entry.startsWith('i-once'))])
+})
 
+test('stopPropagation stops ancestors and stopImmediatePropagation also stops sibling listeners', async () => {
+  using web = await page(PAGE)
   const stopped = web.json(`(() => {
-    const log = []
     const leaf = document.getElementById('leaf'), inner = document.getElementById('inner')
-    inner.addEventListener('pong', (e) => { log.push('inner'); e.stopPropagation() })
-    document.body.addEventListener('pong', () => log.push('body'))
-    leaf.addEventListener('pong', (e) => { log.push('a'); e.stopImmediatePropagation() })
-    leaf.addEventListener('pong', () => log.push('b'))
-    const event = new CustomEvent('pong', { bubbles: true, cancelable: true, detail: 7 })
-    leaf.addEventListener('pong', (e) => e.preventDefault(), { passive: true })
-    const result = leaf.dispatchEvent(event)
-    return { log, result, phase: event.eventPhase, current: event.currentTarget, detail: event.detail, path: event.composedPath().length }
+    return ['stopPropagation', 'stopImmediatePropagation'].map((stop) => {
+      const log = []
+      leaf.addEventListener(stop, () => log.push('target'))
+      inner.addEventListener(stop, (e) => { log.push('first'); e[stop]() })
+      inner.addEventListener(stop, () => log.push('second'))
+      document.body.addEventListener(stop, () => log.push('body'))
+      const event = new CustomEvent(stop, { bubbles: true, cancelable: true, detail: 7 })
+      const result = leaf.dispatchEvent(event)
+      return { log, result, phase: event.eventPhase, current: event.currentTarget, detail: event.detail, path: event.composedPath().length }
+    })
   })()`)
-  assert.deepEqual(stopped, { log: ['a'], result: true, phase: 0, current: null, detail: 7, path: 0 })
+  const after = { result: true, phase: 0, current: null, detail: 7, path: 0 }
+  assert.deepEqual(stopped, [
+    { log: ['target', 'first', 'second'], ...after },
+    { log: ['target', 'first'], ...after },
+  ])
+})
+
+test('a passive listener runs but cannot cancel a cancelable event', async () => {
+  using web = await page(PAGE)
+  const cancelled = web.json(`(() => {
+    const leaf = document.getElementById('leaf')
+    return [true, false].map((passive) => {
+      let called = false
+      const type = passive ? 'passive' : 'active'
+      leaf.addEventListener(type, (event) => { called = true; event.preventDefault() }, { passive })
+      const event = new Event(type, { cancelable: true })
+      return { sent: leaf.dispatchEvent(event), called, defaultPrevented: event.defaultPrevented }
+    })
+  })()`)
+  assert.deepEqual(cancelled, [
+    { sent: true, called: true, defaultPrevented: false },
+    { sent: false, called: true, defaultPrevented: true },
+  ])
 })
 
 test('composedPath, window.event, inline handlers from markup and properties, errors reported', async () => {

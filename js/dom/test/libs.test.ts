@@ -4,9 +4,15 @@ import vm from 'node:vm'
 import { bundle, page, type Web } from './harness.ts'
 
 async function libsWeb(): Promise<Web> {
-  using web = await page('<!doctype html><html><body><div id="editor"></div><div id="term"></div></body></html>')
-  vm.runInContext(bundle('test/fixtures/libs.ts', '__libs', { 'process.env.NODE_ENV': '"production"' }), web.context, { filename: 'libs.js' })
-  return web
+  const source = bundle('test/fixtures/libs.ts', '__libs', { 'process.env.NODE_ENV': '"production"' })
+  const web = await page('<!doctype html><html><body><div id="editor"></div><div id="term"></div></body></html>')
+  try {
+    vm.runInContext(source, web.context, { filename: 'libs.js' })
+    return web
+  } catch (error) {
+    web.close()
+    throw error
+  }
 }
 
 test('CodeMirror 6 in a shadow root: mounts, styles itself, edits by transaction and by key', async () => {

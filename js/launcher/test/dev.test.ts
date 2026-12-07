@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { DevChannel, type DevHost, type DevTarget } from '../src/dev/dev.ts'
+import type { Inspect } from '../src/dev/inspect.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
 
 bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, stderr: () => undefined } } as never)
 
-function channel(evaluate: (code: string) => unknown = () => null, production = false, extra: Partial<DevHost['shell']> = {}) {
+function channel(evaluate: (code: string) => unknown = () => null, production = false, extra: Partial<DevHost['shell']> = {}, inspectApi?: Pick<Inspect['api'], 'snapshot' | 'query' | 'act' | 'run'>) {
   const answers: { id: number; ok: boolean; payload: unknown }[] = []
   const posted: Record<string, unknown>[] = []
   const calls: [string, string, readonly unknown[]][] = []
@@ -27,7 +28,10 @@ function channel(evaluate: (code: string) => unknown = () => null, production = 
       ...extra,
     },
     page: () => page,
-    inspect: () => { throw new Error('no inspect in this test') },
+    inspect: () => {
+      if (!inspectApi) throw new Error('no inspect in this test')
+      return { api: inspectApi } as Inspect
+    },
     reload: async () => void reloads++,
     production,
   }
@@ -239,14 +243,33 @@ describe('a dev request still running when the launcher ends', () => {
 
 describe('a production session (no ACDE_DEV)', () => {
   test('answers webs, snapshot, query, act and run, and nothing else', async () => {
-    const { ask, calls } = channel(() => 'secret', true)
+    const dispatched: unknown[][] = []
+    const snapshot = { text: 'Notes', windows: [], trees: {} }
+    const query = { window: 'w1', count: 0, nodes: [], windows: [] }
+    const act = { ok: true, text: 'clicked' }
+    const run = { ok: true, text: 'ran' }
+    const { ask, calls } = channel(() => 'secret', true, {}, {
+      snapshot: async (...args) => { dispatched.push(['snapshot', ...args]); return snapshot },
+      query: async (...args) => { dispatched.push(['query', ...args]); return query },
+      act: async (...args) => { dispatched.push(['act', ...args]); return act },
+      run: async (...args) => { dispatched.push(['run', ...args]); return run },
+    })
     assert.equal((await ask({ id: 1, op: 'webs' })).ok, true)
-    for (const op of ['snapshot', 'query', 'act', 'run']) {
-      assert.doesNotMatch(String((await ask({ id: 2, op, guard: '[data-user-only]' })).payload), /production session/)
-    }
+    const guard = '[data-user-only]'
+    const steps = [{ ref: 'w1.2', action: 'click' }]
+    assert.deepEqual(await ask({ id: 2, op: 'snapshot', window: 'w1' }), { id: 2, ok: true, payload: snapshot })
+    assert.deepEqual(await ask({ id: 3, op: 'query', selector: 'button' }), { id: 3, ok: true, payload: query })
+    assert.deepEqual(await ask({ id: 4, op: 'act', ref: 'w1.2', action: 'click', guard }), { id: 4, ok: true, payload: act })
+    assert.deepEqual(await ask({ id: 5, op: 'run', steps, guard }), { id: 5, ok: true, payload: run })
+    assert.deepEqual(dispatched, [
+      ['snapshot', { window: 'w1' }],
+      ['query', { selector: 'button' }],
+      ['act', 'w1.2', 'click', null, guard],
+      ['run', steps, guard],
+    ])
     const refused = ['input', 'eval', 'route', 'unroute', 'clock', 'init', 'reload', 'dialog', 'emulate', 'clipboard', 'drop', 'choose', 'resize']
     for (const op of [...refused, 'console', 'network']) {
-      const answer = await ask({ id: 3, op, web: 'notes', code: 'document.cookie' })
+      const answer = await ask({ id: 6, op, web: 'notes', code: 'document.cookie' })
       assert.equal(answer.ok, false)
       assert.equal(answer.payload, `${op}: not available in a production session (webs, snapshot, query, act, run)`)
     }

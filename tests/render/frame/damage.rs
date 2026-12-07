@@ -125,6 +125,7 @@ impl Check {
             rects.extend(rects_of(&frame));
         }
         let now = Self::raster(frame.whole());
+        assert_eq!(now.len(), (W * H * 4) as usize);
         let mut changed = 0;
         for (i, (a, b)) in self.last.chunks(4).zip(now.chunks(4)).enumerate() {
             if a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > RASTER_NOISE) {
@@ -134,6 +135,10 @@ impl Check {
                 assert!(rects.iter().any(inside), "{what}: pixel ({x}, {y}) changed outside damage {rects:?}: {a:?} -> {b:?}");
                 assert!(inside(&damage));
             }
+        }
+        if wait != Wait::Quiet {
+            assert!(changed > 0, "{what}: the expected visual change did not happen");
+            assert!(damage.width > 0.0 && damage.height > 0.0, "{what}: missing damage");
         }
         eprintln!("{what}: {changed} px changed, damage {damage:?} in {} rects", rects.len());
         self.last = now;

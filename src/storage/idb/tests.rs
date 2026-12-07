@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
 use super::*;
@@ -30,7 +30,7 @@ impl Web {
     }
 
     fn quiet(&self) -> bool {
-        self.events.recv_timeout(Duration::from_millis(100)).is_err()
+        matches!(self.events.recv_timeout(Duration::from_millis(100)), Err(RecvTimeoutError::Timeout))
     }
 }
 
@@ -224,6 +224,7 @@ fn cursors_walk_index_keys_in_all_directions() {
             );
             let Reply::Records(found) = result(web) else { panic!() };
             let Some(record) = found.into_iter().next() else { return seen };
+            assert!(seen.len() < 4, "the cursor repeated rows");
             seen.push(record.value.unwrap()[0]);
             position = Some((record.key, Some(record.primary_key)));
         }

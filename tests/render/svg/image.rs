@@ -133,12 +133,17 @@ fn tiny_tiles_of_a_complex_svg_stay_bounded() {
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4">{rects}</svg>"#);
     let url = data_url(&svg);
     let page = Page::new(&format!(
-        ".bg {{ position: absolute; left: 0; top: 0; width: 240px; height: 160px; background: url(\"{url}\") 0 0 / 4px 4px }} img {{ position: \
-            absolute; left: 0; top: 0; width: 40px; height: 40px }}"
+        ".bg {{ position: absolute; left: 0; top: 0; width: 240px; height: 160px; background: url(\"{url}\") 0 0 / 4px 4px }}
+         .fit {{ left: 160px; width: 80px; height: 80px; background-size: 20px 20px }}
+         img {{ position: absolute; left: 0; top: 0; width: 40px; height: 40px }}"
     ));
     page.element("div", &[("class", "bg")]);
+    page.element("div", &[("class", "bg fit")]);
     page.element("img", &[("src", &url)]);
-    page.settled(|_, rgba| red(at(rgba, 20, 20)));
+    let rgba = page.settled(|_, rgba| red(at(rgba, 20, 20)) && red(at(rgba, 182, 22)));
+    assert!(red(at(&rgba, 20, 20)), "the foreground image was painted");
+    assert!(red(at(&rgba, 182, 22)), "the same SVG repeats within the work budget");
+    assert!(white(at(&rgba, 102, 82)), "over-budget tiles were rejected");
     let commands = page.doc.scene().commands.len();
     assert!(commands < 20_000, "{commands} commands for 2400 tiles of 50 rects");
 }
