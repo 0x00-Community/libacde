@@ -1,0 +1,130 @@
+name: CI (Linux x86_64 on .248)
+
+# .248 runs Clippy and the unit tests of the pushed commit, nothing else:
+# no product build, no release.
+on:
+  push:
+    branches: [new, 'claude/**']
+    paths-ignore: ['docs/**', '**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: libacde-linux-x64-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-x64:
+    name: Clippy and isolated unit tests
+    runs-on: [self-hosted, Linux, X64, dopame-linux-x64]
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Configure runner build directories
+        shell: bash
+        run: |
+          cache="$(dirname "$GITHUB_WORKSPACE")/.ci-cache"
+          mkdir -p "$cache/cargo" "$cache/target-libacde-ci"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_HOME=$cache/cargo" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_DIR=$cache/target-libacde-ci" >> "$GITHUB_ENV"
+
+      - name: Verify the commit and native toolchain
+        id: tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = dopame-248-libacde
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(rustup run stable rustc -vV | sed -n 's/^host: //p')" = x86_64-unknown-linux-gnu
+          printf 'Runner: %s\nCommit: %s\n' "$RUNNER_NAME" "$GITHUB_SHA"
+          uname -sm
+          rustup run stable rustc -vV
+          rustup run stable cargo clippy --version ||
+            rustup component add --toolchain stable clippy
+
+          tools=$(mktemp -d "$RUNNER_TEMP/libacde-ci-tools.XXXXXXXX")
+          python3 - "$tools" <<'PY'
+          import hashlib, io, json, pathlib, sys, tarfile, urllib.request
+          target = pathlib.Path(sys.argv[1])
+          lock = json.loads(pathlib.Path('js/acde.lock').read_text())
+          esbuild = lock['packages']['@esbuild/linux-x64']
+          url = lock['registry'] + '/@esbuild/linux-x64/-/linux-x64-' + esbuild['version'] + '.tgz'
+          with urllib.request.urlopen(url, timeout=90) as reply:
+              data = reply.read()
+          import base64
+          actual = 'sha512-' + base64.b64encode(hashlib.sha512(data).digest()).decode()
+          if actual != esbuild['integrity']:
+              raise SystemExit('esbuild checksum mismatch')
+          with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+              binary = target / 'esbuild'
+              binary.write_bytes(archive.extractfile('package/bin/esbuild').read())
+              binary.chmod(0o755)
+          PY
+
+          if ! rustup run stable cargo nextest --version; then
+            archive="$tools/nextest.tar.gz"
+            curl --fail --silent --show-error --location --retry 2 -o "$archive" \
+              https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz
+            printf '%s  %s\n' d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a "$archive" | sha256sum --check
+            tar -xzf "$archive" -C "$tools" cargo-nextest
+          fi
+          "$tools/esbuild" --version
+          echo "$tools" >> "$GITHUB_PATH"
+          echo "ACDEV_ESBUILD=$tools/esbuild" >> "$GITHUB_ENV"
+
+      - name: Describe the GL and D-Bus environment
+        shell: bash
+        run: |
+          ls -l /dev/dri 2>&1 || true
+          command -v eglinfo >/dev/null && eglinfo -B 2>&1 | head -40 || echo 'eglinfo: not installed'
+          dpkg-query -W -f '${Package} ${Version}\n' 'libegl-mesa0' 'libgl1-mesa-dri' 'mesa-libgallium' 'dbus-daemon' 2>/dev/null || true
+          dbus-daemon --version | head -1
+          cat /sys/module/apparmor/parameters/enabled 2>/dev/null || echo 'apparmor: no module parameter'
+
+      - name: Clippy
+        id: clippy
+        shell: bash
+        run: rustup run stable cargo clippy --workspace --all-targets --all-features --locked --keep-going -- -D warnings
+
+      - name: Run Rust unit tests
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sandbox=$(mktemp -d "$RUNNER_TEMP/libacde-ci-sandbox.XXXXXXXX")
+          bwrap=$(command -v bwrap || true)
+          if [[ -z "$bwrap" ]]; then
+            (
+              cd "$sandbox"
+              apt-get download bubblewrap
+              dpkg-deb --extract ./*.deb extracted
+            )
+            bwrap="$sandbox/extracted/usr/bin/bwrap"
+          fi
+          awk -F: -v uid="$(id -u)" 'BEGIN { OFS=FS } $3 == uid { $7="/bin/bash" } 1' /etc/passwd > "$sandbox/passwd"
+          work_parent=$(dirname "$GITHUB_WORKSPACE")
+          isolation=(
+            --unshare-user --ro-bind / /
+            --bind "$work_parent" "$work_parent"
+            --bind "$RUNNER_TEMP" "$RUNNER_TEMP"
+            --ro-bind "$sandbox/passwd" /etc/passwd
+            --proc /proc --dev /dev --tmpfs /tmp
+            --chdir "$GITHUB_WORKSPACE"
+          )
+          "$bwrap" "${isolation[@]}" -- bash -euc '
+              test "$(id -u)" -ne 0
+              test "$(getent passwd "$(id -u)" | cut -d: -f7)" = /bin/bash
+              test -c /dev/ptmx
+              test ! -e /dev/rfkill
+              printf "Non-root passwd shell and PTY verified, physical rfkill absent.\n"
+              rustup run stable cargo nextest run --workspace --lib --all-features --locked --no-fail-fast
+            '
