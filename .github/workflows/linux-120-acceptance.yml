@@ -1,0 +1,75 @@
+name: libacde 1.2.0 Linux x86_64 acceptance
+
+on:
+  push:
+    branches: [new]
+    paths: [.github/workflows/linux-120-acceptance.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: Clippy and unit tests
+    runs-on: [self-hosted, Linux, X64, dopame-linux-x64]
+    timeout-minutes: 45
+    env:
+      RELEASE_SHA: 278bca3acabaa403ee75c6fe5af45aee422f6444
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          persist-credentials: false
+
+      - name: Verify release SHA and native toolchain
+        id: tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_NAME" = dopame-248-libacde
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(uname -m)" = x86_64
+          test "$(rustup run stable rustc -vV | sed -n 's/^host: //p')" = x86_64-unknown-linux-gnu
+          printf 'Runner: %s\nCommit: %s\n' "$RUNNER_NAME" "$RELEASE_SHA"
+          uname -sm
+          rustup run stable rustc -vV
+          rustup run stable cargo clippy --version ||
+            rustup component add --toolchain stable clippy
+
+          tools=$(mktemp -d "$RUNNER_TEMP/libacde-120-tools.XXXXXXXX")
+          python3 - "$tools" <<'PY'
+          import hashlib, io, json, pathlib, sys, tarfile, urllib.request
+          target = pathlib.Path(sys.argv[1])
+          lock = json.loads(pathlib.Path('js/acde.lock').read_text())
+          esbuild = lock['packages']['@esbuild/linux-x64']
+          url = lock['registry'] + '/@esbuild/linux-x64/-/linux-x64-' + esbuild['version'] + '.tgz'
+          with urllib.request.urlopen(url, timeout=90) as reply:
+              data = reply.read()
+          import base64
+          actual = 'sha512-' + base64.b64encode(hashlib.sha512(data).digest()).decode()
+          if actual != esbuild['integrity']:
+              raise SystemExit('esbuild checksum mismatch')
+          with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+              binary = target / 'esbuild'
+              binary.write_bytes(archive.extractfile('package/bin/esbuild').read())
+              binary.chmod(0o755)
+          PY
+
+          if ! rustup run stable cargo nextest --version; then
+            archive="$tools/nextest.tar.gz"
+            curl --fail --silent --show-error --location --retry 2 -o "$archive" \
+              https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.152/cargo-nextest-0.9.152-x86_64-unknown-linux-gnu.tar.gz
+            printf '%s  %s\n' d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a "$archive" | sha256sum --check
+            tar -xzf "$archive" -C "$tools" cargo-nextest
+          fi
+          "$tools/esbuild" --version
+          echo "$tools" >> "$GITHUB_PATH"
+          echo "ACDEV_ESBUILD=$tools/esbuild" >> "$GITHUB_ENV"
+
+      - name: Cargo Clippy
+        run: rustup run stable cargo clippy --workspace --all-targets --all-features --locked
+
+      - name: Run Rust unit tests
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        run: rustup run stable cargo nextest run --workspace --all-features --locked --no-fail-fast -E 'kind(lib)'
