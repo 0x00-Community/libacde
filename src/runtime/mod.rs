@@ -139,7 +139,10 @@ fn private_bus(name: &str) -> PrivateBus {
     let dir = crate::storage::testing::TempDir::new(name);
     let config = dir.0.join("bus.conf");
     let policy = "<policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy>";
-    std::fs::write(&config, format!("<busconfig><type>session</type><listen>unix:dir={}</listen><auth>EXTERNAL</auth>{policy}</busconfig>", dir.0.display()))
+    // an AppArmor-built daemon asks the kernel about every message, which fails in a read-only sandbox
+    let apparmor = "<apparmor mode=\"disabled\"/>";
+    let listen = format!("<listen>unix:dir={}</listen>", dir.0.display());
+    std::fs::write(&config, format!("<busconfig><type>session</type>{listen}<auth>EXTERNAL</auth>{apparmor}{policy}</busconfig>"))
         .expect("a configuration for the test D-Bus daemon");
     let daemon = std::process::Command::new("dbus-daemon")
         .arg(format!("--config-file={}", config.display()))
