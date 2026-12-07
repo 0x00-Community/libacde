@@ -91,7 +91,16 @@ jobs:
             bwrap="$sandbox/extracted/usr/bin/bwrap"
           fi
           awk -F: -v uid="$(id -u)" 'BEGIN { OFS=FS } $3 == uid { $7="/bin/bash" } 1' /etc/passwd > "$sandbox/passwd"
-          "$bwrap" --unshare-user +            --ro-bind / / --bind "$(dirname "$GITHUB_WORKSPACE")" "$(dirname "$GITHUB_WORKSPACE")" +            --bind "$RUNNER_TEMP" "$RUNNER_TEMP" --ro-bind "$sandbox/passwd" /etc/passwd +            --proc /proc --dev /dev --tmpfs /tmp --chdir "$GITHUB_WORKSPACE" +            bash -euc '
+          work_parent=$(dirname "$GITHUB_WORKSPACE")
+          isolation=(
+            --unshare-user --ro-bind / /
+            --bind "$work_parent" "$work_parent"
+            --bind "$RUNNER_TEMP" "$RUNNER_TEMP"
+            --ro-bind "$sandbox/passwd" /etc/passwd
+            --proc /proc --dev /dev --tmpfs /tmp
+            --chdir "$GITHUB_WORKSPACE"
+          )
+          "$bwrap" "${isolation[@]}" -- bash -euc '
               test "$(id -u)" -ne 0
               test "$(getent passwd "$(id -u)" | cut -d: -f7)" = /bin/bash
               test -c /dev/ptmx
