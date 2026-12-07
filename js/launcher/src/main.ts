@@ -13,6 +13,7 @@ import { SessionHistory } from '../../page/src/history'
 import { ServedSchemes } from './app/schemes'
 import { appIconFile, desktopInit, hostNavigator, webInit, type Place } from './app/app'
 import { FakeLock } from './app/lock'
+import { BeforeClose } from './app/close'
 import { PageCalls } from './app/page'
 import { Lending } from './app/lending'
 import type { WireMenu } from '../../page/src/contract'
@@ -73,6 +74,7 @@ class Launcher {
   #init: WebInit | null = null
   #window = 0
   #closing = false
+  readonly #beforeClose = new BeforeClose()
   #reloading = false
   #frame: FrameChoice | null = null
   #keptHidden: boolean | null = null
@@ -642,11 +644,12 @@ class Launcher {
   }
 
   async close(force: boolean): Promise<boolean> {
-    if (this.#closing) return true
-    if (!force && this.#rpc) {
-      const asked = this.#rpc.call('window', 'beforeclose').catch(() => true)
-      const waited = new Promise((later) => setTimeout(() => later(true), CLOSE_WAIT_MS))
-      if ((await Promise.race([asked, waited])) === false) return false
+    if (this.#closing || this.#ended !== null) return true
+    const rpc = this.#rpc
+    if (!force && rpc) {
+      const allow = await this.#beforeClose.wait(() => rpc.call('window', 'beforeclose'), CLOSE_WAIT_MS)
+      if (this.#closing || this.#ended !== null) return true
+      if (!allow) return false
     }
     this.#closing = true
     this.#thread?.terminate()
@@ -669,6 +672,7 @@ class Launcher {
   #end(code: number, reason: string): void {
     if (this.#ended === null) this.#trace?.ended(code, reason)
     this.#ended ??= code
+    this.#beforeClose.cancel()
     this.#wake?.()
   }
 
