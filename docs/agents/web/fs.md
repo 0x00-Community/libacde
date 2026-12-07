@@ -306,20 +306,20 @@ rename、删除、复制进去都是 403 `EACCES`, 检查在 `WorkspaceFs` 的�
   名字不在了 404 `ENOENT` (页面 `NotFoundError`, 文字说移走或删了, 什么也没写), 换成了别的文件 409 `ECONFLICT` (页面 `NotReadableError`, 别的程序替换过,
   不覆盖它)); 在同一文件夹建草稿 `.<名字>.<uuid>.acde-part` (`O_EXCL`、不跟随链接; 先清掉这个文件夹里 20 分钟以上的旧草稿, 同目录句柄的写入), `keepExistingData` 时拷入现有内容;
   提交时把原文件的权限和属主 (`save::keep`) 和扩展属性 (macOS / Linux `flistxattr` + `fgetxattr` → `fsetxattr`, 尽力而为) 抄到草稿上、`sync_all`,
-  再查一次 `still_there`, `rename` 到原名、`fsync` 文件夹, 再以原来的读写方式按名字重开. 中途崩溃原文件不动, 留下的草稿下一次写这个文件夹时 (20 分钟后) 清掉;
+  再查一次 `still_there`, `rename` 到原名, 草稿的描述符就成了借出文件的描述符 (Windows 上改名前要关掉它, 改名后按名字重开), 再 `fsync` 文件夹. 同一个借出文件的提交、原地写和拷回 (`Held.installing`) 一次只做一个. 中途崩溃原文件不动, 留下的草稿下一次写这个文件夹时 (20 分钟后) 清掉;
   失败时删草稿. 改名与检查之间有一小段竞争 (检查后别的程序再改名), 和目录句柄的 `place` 一样. ACL、创建时间不保留 (Finder 标签是扩展属性, 保留):
   新文件是新的 inode, 原文件的其他硬链接仍指向旧内容.
 - **还没写过的保存目标**: 保存面板选了一个不存在的名字时 (`LentFile::open_to_save`), 宿主上不建文件, 借出的是只有 `Place`、没有描述符的条目 (`Held.file` 为 `None`).
   页面读它得到空文件 (`getFile()` 大小 0, `lastModified` 是选中的时刻, 版本串 `0-unwritten`), 和标准里「把条目的数据设为空」一致; `createWritable({keepExistingData: true})` 也从空开始.
-  第一次写入 (整写 `write`, 或 `createWritable` 的 `close`) 才在文件夹里建草稿、写完 `sync_all`, 再以不替换的改名 (`beneath::rename_no_replace`: Linux `renameat2(RENAME_NOREPLACE)`,
-  macOS `renameatx_np(RENAME_EXCL)`, Windows `MoveFileExW` 不带 `REPLACE_EXISTING`) 放到选中的名字上, `fsync` 文件夹, 再按名字打开成这个条目的描述符; 之后和别的借出文件一样.
+  整写 `write` 在写入时建草稿, `createWritable` 在打开时就建草稿, 名字要等第一次整写或流的 `close`: 草稿写完 `sync_all`, 再以不替换的改名 (`beneath::rename_no_replace`: Linux `renameat2(RENAME_NOREPLACE)`,
+  macOS `renameatx_np(RENAME_EXCL)`, Windows `MoveFileExW` 不带 `REPLACE_EXISTING`) 放到选中的名字上, 草稿的描述符成为这个条目的描述符, 再 `fsync` 文件夹 (这一步失败时文件已经在了, 写入报错但条目已拿着它); 之后和别的借出文件一样.
   这个名字在选中之后、写入之前被别的程序占了 (文件、文件夹或链接) 时什么都不写, 回 409 `ECONFLICT` (页面 `NotReadableError`, 文字说别的程序建了它).
-  放弃写入 (`abort`、写失败、页面不写就关掉) 只删草稿, 文件夹和选之前一样. 文件夹不让建草稿时退回原地写: 以 `O_EXCL` 建出这个名字再写 (不原子, 但同样不替换别人的文件).
+  放弃写入 (`abort`、提交失败、页面不写就关掉) 只删草稿, 文件夹和选之前一样; 删草稿是尽力而为, 分块写失败后页面没有 `abort` 的流, 草稿留到下一次清扫. 文件夹不让建草稿时不退回原地写 (原地写不是一步完成的), 回 403, 什么也不建.
   选中的名字是一个指向不存在目标的符号链接时选择失败 (不跟着链接去建文件). 已有的文件照旧: 选中时读写打开、不截断, 内容到第一次写入的改名才变.
   `isSameEntry` 里还没写过的条目没有宿主身份, 只和它自己 (同一个键) 相同; 同一个名字选两次得到两个键, 写之前互不相同, 先写的那个建出文件后它和这个路径上的文件相同,
   另一个仍没写过, 它再写会因名字已被占而 409. 标准 (WICG File System Access `showSaveFilePicker`) 的说明文字和 Chromium (`CreateAndTruncateLocalFile`) 都在面板返回前建空文件、截空已有文件,
-  这里两样都不做: 取消保存不留空文件、不丢原有内容, 页面能看到的 (读到空、可写) 和标准的步骤一致.
-- 没有 `Place` (管家交来的描述符) 或文件夹不让新建 (`EACCES` / `EPERM` / `EROFS`) 时退回原地写: 整写是从 0 写入、截到新长度、`sync_data`; 分块写先写进
+  这里两样都不做: 取消保存不留空文件、不丢原有内容. 对不存在的名字, 页面能看到的 (读到空、可写) 和标准的步骤一致; 选已有的文件时写入前 `getFile()` 读到原内容, Chromium 读到空.
+- 没有 `Place` (管家交来的描述符) 或文件夹不让新建 (`EACCES` / `EPERM` / `EROFS`) 时退回原地写 (只对已有的文件; 还没写过的保存目标没有描述符可写, 见上): 整写是从 0 写入、截到新长度、`sync_data`; 分块写先写进
   系统临时目录里的草稿 (`.acde-lent-<uuid>.acde-part`), 提交时拷回描述符、截到草稿长度、`sync_data` 后删草稿, 放弃只删草稿. 原地写不是原子的 (写到一半进程崩了
   文件会损坏), 属主、权限、ACL 都保留; 有 `Place` 时原地写前也先查 `still_there`. 会话里要原子替换, 管家要交来文件所在文件夹的描述符 (或者管家自己做替换), 还没有.
 - 选择面板 (宿主窗口里由 acdev 的 `Platform` 实现; 会话里由管家起): acdev runtime 的 `chooser.rs`: 先取 `choose` 的答复; Linux 有窗口时

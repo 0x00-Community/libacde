@@ -23,6 +23,7 @@ pub struct LentFile {
 #[derive(Debug)]
 struct Held {
     file: Mutex<Option<Arc<File>>>,
+    installing: Mutex<()>,
     picked_ms: i64,
     place: Option<Place>,
     asks: bool,
@@ -44,7 +45,15 @@ pub(crate) struct Draft {
 
 impl LentFile {
     fn held(name: String, label: String, writable: bool, file: Option<File>, place: Option<Place>, asks: bool) -> Self {
-        let held = Held { file: Mutex::new(file.map(Arc::new)), picked_ms: now_ms(), place, asks, granted: AtomicBool::new(false), staged: Mutex::new(None) };
+        let held = Held {
+            file: Mutex::new(file.map(Arc::new)),
+            installing: Mutex::new(()),
+            picked_ms: now_ms(),
+            place,
+            asks,
+            granted: AtomicBool::new(false),
+            staged: Mutex::new(None),
+        };
         Self { name, label, writable, held: Arc::new(held) }
     }
 
@@ -61,10 +70,18 @@ impl LentFile {
     pub fn open_to_save(path: &str) -> io::Result<Self> {
         match std::fs::OpenOptions::new().read(true).write(true).open(path) {
             Ok(file) => Self::opened(path, file, true, false),
-            Err(error) if error.kind() == io::ErrorKind::NotFound && std::fs::symlink_metadata(path).is_err() => {
-                let place = Place::of(path).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "its folder does not open"))?;
-                Ok(Self::held(String::new(), label_of(path), true, None, Some(place), false))
-            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => match std::fs::symlink_metadata(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    let place = Place::vacant(path).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "its folder does not open"))?;
+                    match place.dir.symlink_metadata(&place.name) {
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::held(String::new(), label_of(path), true, None, Some(place), false)),
+                        Err(error) => Err(error),
+                        Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists, "the name was taken while it was being chosen")),
+                    }
+                }
+                Err(error) => Err(error),
+                Ok(_) => Err(error),
+            },
             Err(error) => Err(error),
         }
     }
@@ -186,6 +203,7 @@ impl LentFile {
                 }
             },
             None => {
+                let _installing = self.held.installing.locked();
                 let file = self.target()?;
                 write_all_at(&file, data, 0)?;
                 file.set_len(data.len() as u64)?;
@@ -248,15 +266,9 @@ impl LentFile {
     }
 
     fn target(&self) -> Outcome<Arc<File>> {
-        let mut held = self.held.file.locked();
-        if let Some(file) = held.as_ref() {
-            return Ok(Arc::clone(file));
-        }
-        let Some(place) = &self.held.place else { return Err(Failure::invalid("an unwritten file has a folder")) };
-        let made = beneath::open_file(&place.dir, &place.name, OpenOptions::new().read(true).write(true).create_new(true), false);
-        let file = Arc::new(made.map_err(|error| if error.kind() == io::ErrorKind::AlreadyExists { self.taken() } else { error.into() })?);
-        *held = Some(Arc::clone(&file));
-        Ok(file)
+        self.current().ok_or_else(|| {
+            Failure::http(403, format!("{} cannot be made in one step: its folder refuses the draft a new file is written to; nothing was written", self.label))
+        })
     }
 
     pub(crate) fn draft(&self) -> Outcome<Option<Draft>> {
@@ -284,6 +296,7 @@ impl LentFile {
             self.discard(draft);
             return Err(Failure::invalid("a draft belongs to a file with a folder"));
         };
+        let _installing = self.held.installing.locked();
         let current = self.current();
         let finished = match &current {
             Some(current) => current.metadata().and_then(|info| save::keep(&draft.file, &info)).and_then(|()| {
@@ -294,31 +307,30 @@ impl LentFile {
         };
         let placed = finished.map_err(Failure::from).and_then(|()| self.still_there());
         let Draft { file, temp } = draft;
-        drop(file);
+        let kept = kept_across_rename(file);
+        before_rename(place);
         let renamed = placed.and_then(|()| match current {
-            Some(_) => Ok(save::replace(&place.dir, &temp, &place.name)?),
-            None => self.made_by_rename(place, &temp),
+            Some(_) => Ok(place.dir.rename(&temp, &place.dir, &place.name)?),
+            None => beneath::rename_no_replace((&place.dir, &temp), (&place.dir, &place.name))
+                .map_err(|error| if error.kind() == io::ErrorKind::AlreadyExists { self.taken() } else { error.into() }),
         });
         if let Err(failure) = renamed {
             _ = place.dir.remove_file(&temp);
             return Err(failure);
         }
-        let mut options = OpenOptions::new();
-        options.read(true).write(self.writable || self.held.asks);
-        match beneath::open_file(&place.dir, &place.name, &mut options, true) {
+        let installed = match kept {
+            Some(file) => Ok(file),
+            None => beneath::open_file(&place.dir, &place.name, OpenOptions::new().read(true).write(self.writable || self.held.asks), true),
+        };
+        match installed {
             Ok(file) => *self.held.file.locked() = Some(Arc::new(file)),
             Err(error) => log::warn!("{}: saved, but the new file does not open again ({error}); later saves will refuse", self.label),
         }
-        Ok(())
-    }
-
-    fn made_by_rename(&self, place: &Place, temp: &str) -> Outcome<()> {
-        beneath::rename_no_replace((&place.dir, temp), (&place.dir, &place.name))
-            .map_err(|error| if error.kind() == io::ErrorKind::AlreadyExists { self.taken() } else { error.into() })?;
         Ok(beneath::sync(&place.dir)?)
     }
 
     pub(crate) fn pour(&self, scratch: &mut File) -> Outcome<()> {
+        let _installing = self.held.installing.locked();
         let (file, staged) = match self.staged() {
             Some(staged) => (Arc::new(staged), true),
             None => (self.target()?, false),
@@ -361,12 +373,57 @@ impl Place {
     fn of(path: &str) -> Option<Self> {
         let real = resolved(path);
         let path = std::path::Path::new(real.as_deref().unwrap_or(path));
-        let (folder, name) = (path.parent()?, path.file_name()?.to_str()?);
+        Self::in_folder(path.parent()?, path.file_name()?.to_str()?)
+    }
+
+    fn vacant(path: &str) -> Option<Self> {
+        let path = std::path::Path::new(path);
+        let name = path.file_name()?.to_str()?;
+        let folder = path.parent().filter(|folder| !folder.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+        let real = resolved_folder(folder);
+        Self::in_folder(real.as_deref().unwrap_or(folder), name)
+    }
+
+    fn in_folder(folder: &std::path::Path, name: &str) -> Option<Self> {
         let folder = if folder.as_os_str().is_empty() { std::path::Path::new(".") } else { folder };
         let text = folder.to_str()?;
-        let dir =
-            beneath::open_root(text).inspect_err(|error| log::warn!("{}: its folder does not open ({error}); saves write in place", path.display())).ok()?;
+        let dir = beneath::open_root(text).inspect_err(|error| log::warn!("{text}/{name}: its folder does not open ({error}); saves write in place")).ok()?;
         Some(Self { dir, name: name.to_owned(), folder: text.to_owned() })
+    }
+}
+
+#[cfg(not(test))]
+fn before_rename(_: &Place) {}
+
+#[cfg(test)]
+fn before_rename(place: &Place) {
+    if let Some(make) = BEFORE_RENAME.with(|hook| hook.take()) {
+        make(&place.folder, &place.name);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_RENAME: std::cell::Cell<Option<fn(&str, &str)>> = const { std::cell::Cell::new(None) };
+}
+
+fn kept_across_rename(file: File) -> Option<File> {
+    cfg_select! {
+        windows => {
+            drop(file);
+            None
+        }
+        _ => Some(file),
+    }
+}
+
+fn resolved_folder(folder: &std::path::Path) -> Option<std::path::PathBuf> {
+    cfg_select! {
+        unix => std::fs::canonicalize(folder).ok(),
+        _ => {
+            _ = folder;
+            None
+        }
     }
 }
 
@@ -711,21 +768,56 @@ mod tests {
     }
 
     #[test]
-    fn a_free_name_in_a_folder_that_refuses_drafts_is_made_in_place_once() {
+    fn a_free_name_is_not_made_in_place_when_its_folder_refuses_drafts() {
         let (dir, _) = scratch("in-place", b"");
         let path = dir.join("new.psd");
         let lent = LentFile::open_to_save(&text(&path)).unwrap();
         let mut scratch_file = tempfile_in(&dir, b"poured");
-        lent.pour(&mut scratch_file).unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"poured");
-        assert!(!lent.unwritten());
-        let (other, _) = scratch("in-place-taken", b"");
-        let taken = LentFile::open_to_save(&text(&other.join("new.psd"))).unwrap();
-        std::fs::write(other.join("new.psd"), b"theirs").unwrap();
-        assert_eq!(taken.pour(&mut scratch_file).unwrap_err().errno, Errno::Conflict);
-        assert_eq!(std::fs::read(other.join("new.psd")).unwrap(), b"theirs");
+        let failure = lent.pour(&mut scratch_file).unwrap_err();
+        assert_eq!(failure.status, 403, "{}", failure.message);
+        assert!(!path.exists() && lent.unwritten());
         _ = std::fs::remove_dir_all(dir);
-        _ = std::fs::remove_dir_all(other);
+    }
+
+    #[test]
+    fn a_name_another_program_takes_between_the_last_check_and_the_rename_is_not_replaced() {
+        let (dir, _) = scratch("late", b"");
+        let path = dir.join("new.psd");
+        let lent = LentFile::open_to_save(&text(&path)).unwrap();
+        BEFORE_RENAME.with(|hook| hook.set(Some(|folder, name| std::fs::write(std::path::Path::new(folder).join(name), b"theirs").unwrap())));
+        let failure = lent.write(b"mine").unwrap_err();
+        assert_eq!(failure.errno, Errno::Conflict, "{}", failure.message);
+        assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+        assert!(lent.unwritten() && leftovers(&dir).is_empty());
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_saved_file_is_held_by_the_draft_that_became_it() {
+        let (dir, path) = scratch("held", b"original");
+        let lent = LentFile::open_to_save(&text(&path)).unwrap();
+        lent.write(b"saved").unwrap();
+        let installed = inode(&path);
+        std::fs::rename(&path, dir.join("moved.psd")).unwrap();
+        std::fs::write(&path, b"theirs").unwrap();
+        assert_eq!(lent.identity().unwrap().1, installed, "the handle holds the renamed draft, not whatever the name opens later");
+        assert_eq!(lent.read().unwrap().data, b"saved");
+        let fresh = LentFile::open_to_save(&text(&dir.join("fresh.psd"))).unwrap();
+        fresh.write(b"made").unwrap();
+        assert_eq!(fresh.identity().unwrap().1, inode(&dir.join("fresh.psd")));
+        _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_free_name_picked_through_a_linked_folder_keeps_the_chosen_name() {
+        let (dir, _) = scratch("linked-folder", b"");
+        std::fs::create_dir(dir.join("real")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let lent = LentFile::open_to_save(&text(&dir.join("link").join("new.psd"))).unwrap();
+        assert_eq!(lent.folder().as_deref(), std::fs::canonicalize(dir.join("real")).unwrap().to_str());
+        lent.write(b"made").unwrap();
+        assert_eq!(std::fs::read(dir.join("real").join("new.psd")).unwrap(), b"made");
+        _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
