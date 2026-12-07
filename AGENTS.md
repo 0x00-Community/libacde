@@ -1,7 +1,7 @@
 # libacde
 
 libacde 是 Dopame 运行时库: 内嵌 V8、自研 DOM 与排版绘制
-(Blitz fork + acde-scene / vello)、网页存储、媒体、WebGPU / WebGL 绑定和 `acde:` 系统模块, 拥有全部跨仓契约 (包清单与清单规则、SDK `@acde/api`、
+(acdom + acrender + acde-scene / vello)、网页存储、媒体、WebGPU / WebGL 绑定和 `acde:` 系统模块, 拥有全部跨仓契约 (包清单与清单规则、SDK `@acde/api`、
 `acde_*` 协议). 对外是 Rust 包 `libacde` (库名 `acde`, 代码里 `use acde::…`; rlib + `libacde.so` + `include/acde.h`), 两个前端以 path 依赖链它 (acdes 并排检出 `../libacde-next`, acdev-next 用子模块 `vendor/libacde-next`):
 
 - acdev-next: 跨平台调试运行时 (宿主窗口)、多平台模拟器和开发者命令行 `acdev`.
@@ -19,7 +19,7 @@ libacde 是 Dopame 运行时库: 内嵌 V8、自研 DOM 与排版绘制
 >   类型在 SDK `@acde/api`). 清单的 capabilities 决定能导入哪些, 没开的导入直接失败. 「魔改」只许发生在 `acde:` 这一层.
 > - **`acde:` 模块是进程内注入, 不是 RPC**: 像 workerd 的 binding, 直接注入页面所在的 V8 isolate, 调用直接进 Rust 原生实现, 不经 socket /
 >   IPC / 别的进程代办.
-> - 兼容的是标准接口, 不是 Chromium: 渲染器是自研的 (Blitz 的 fork, `vendor/blitz`, 没有 JS 引擎), 页面 JS 在本库自己的 V8 里. 没有
+> - 兼容的是标准接口, 不是 Chromium: 渲染经 acdom 和 acrender, 页面 JS 在本库自己的 V8 里. 没有
 >   Chromium 的浏览器外壳; 正式运行没有远程调试端口, 只在开发模式 (`ACDE_DEV`) 下在本机 `127.0.0.1` 开 CDP 端点 (见 `docs/agents/dev/devtools.md`).
 > - 现有的债 (不是先例, 新代码不许再加, 动到时往这个方向收): web 里除 fs / terminal / network / office / picker 以外的 `acde:` 模块
 >   还是经 `rpc.ts` / `remote.ts` 调到 Broker (见 `docs/agents/runtime/webs.md`「通信」); 服务的 `ctx.spawn` 起的进程不受清单约束.
@@ -44,7 +44,7 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
   `scene/`、`wire/`、`dirs/` 是前端共用的 crate (`acde-scene`、`acde-wire`、`acde-dirs`).
 - `scripts/`: 开发与验收脚本, 一项检查一个目录, 入口固定叫 `check.sh` (外壳) 和 `check.ts` (本体), 同一检查的辅助文件放同一目录
   (`scripts/standalone/`、`scripts/backends/` …); 单个文件就能完成的工具直接放 `scripts/` (`scripts/plugin-api.ts`).
-- `vendor/`: 上游代码 (Blitz、fontique、wgpu-hal), 保持上游布局.
+- `vendor/`: 上游代码 (fontique、wgpu-hal), 保持上游布局.
 - `docs/`: `docs/agents/` 给 Agent, `docs/humans/` 给人.
 - 根目录只放入口、清单与配置: `Cargo.toml`、`build.rs`、`cbindgen.toml`、`rustfmt.toml`、`LICENSE`、README、本文件.
 
@@ -74,13 +74,12 @@ acdev-next 的命令行共用. 网页接口层和页面胶水在 `js/`, 作运�
 - 改了包清单、`acde:` 模块或别的对外可见的行为, 同时告知 acdev-next (它的命令行和 skill `npm/skills/acdev/` 要跟着改).
 - 系统调用走 rustix, 不直接依赖 libc; rustix 没有的用专门的 crate (signal-hook、jiff). 按平台的代码用 `#[cfg]` / `cfg_select!`, 先用 std.
 - 依赖版本在 `Cargo.toml` 里精确锁定 (`wgpu = "=30.0.2"`), 和并排的 acdes 共用的包锁同一个版本; 升级就是改这些版本号 (本仓库与 acdes 一起改), 单独一个提交.
-  blitz-* 锁 `=0.3.0-beta.5` (path 依赖). stylo (`style`、`style_dom`、`style_traits`)、parley、cssparser 不自己写版本, 经 blitz-dom 的重新导出用
-  (`blitz_dom::style::…`), 版本跟着 blitz.
+  acdom 和 acrender 走 crates.io, 与 libacde 共用一个精确版本的 acde-scene. ACSS、Parley 和 CSS 解析类型经 acdom 重导出.
 - 工作区根的 `Cargo.lock` 随发版提交，源码验证用 `cargo --locked`。crates.io staging 改写依赖来源后重新生成发布包的锁文件。前端 (acdev、acdes) 用各自的锁。
 - `js/bun.lock`、`scripts/wpt/bun.lock` 进 git, 改依赖时放在同一个提交里.
 - 诊断用 `log` 的宏, 不用 `eprintln!` (测试、命令行输出除外).
 - 格式化: Rust 只格式化自己改的文件: `rustfmt --edition 2024 --config-path rustfmt.toml <文件...>` (宽 160). 不跑不带参数的 `cargo fmt` / `cargo fmt --all`:
-  blitz 是路径依赖, `vendor/blitz` 会被一起改写.
+  只格式化本轮改动涉及的 Rust 文件.
 - 依赖从哪来见 `docs/agents/dev/build-run.md`「依赖从哪来」: crates.io、npm, 加上钉住完整提交号的 git 依赖 (`rev`, 不跟分支); npm 写精确版本.
   Cargo.toml / package.json 里的仓库地址写 `https://github.com/0x00-Community/libacde`.
 

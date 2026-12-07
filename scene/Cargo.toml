@@ -1,10 +1,10 @@
 [package]
 name = "acde-scene"
-description = "The 2D scene that blitz paints into and the GPU backends draw: commands, filters, compose parts"
+description = "The 2D scene that acrender paints into and the GPU backends draw: commands, filters, compose parts"
 version = "0.1.0"
 edition = "2024"
-repository.workspace = true
-license.workspace = true
+repository = "https://github.com/0x00-Community/libacde"
+license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]

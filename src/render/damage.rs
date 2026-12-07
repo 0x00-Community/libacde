@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::gpu::RenderCommand;
-use blitz_dom::NodeId;
-use blitz_paint::{Change, PaintCache, Run};
+use acdom::NodeId;
+use acrender::{Change, PaintCache, Run};
 use kurbo::{Affine, Rect, Shape};
 
 use crate::render::commands::Commands;
@@ -139,7 +139,7 @@ impl Damage {
         b.get(i).map(|(c, t)| Commands::placed(c, t))
     }
 
-    fn uncovered(runs: &[blitz_paint::Run], len: usize) -> impl Iterator<Item = usize> {
+    fn uncovered(runs: &[acrender::Run], len: usize) -> impl Iterator<Item = usize> {
         let mut covered = vec![false; len];
         for run in runs {
             if let Some(c) = covered.get_mut(run.start..run.start + run.len) {
@@ -292,7 +292,7 @@ impl Damage {
     }
 
     fn reordered(cache: &PaintCache) -> HashSet<NodeId> {
-        let firsts = |runs: &[blitz_paint::Run]| {
+        let firsts = |runs: &[acrender::Run]| {
             let mut seen = HashSet::new();
             runs.iter().filter(|r| seen.insert(r.node)).map(|r| r.node).collect::<Vec<_>>()
         };

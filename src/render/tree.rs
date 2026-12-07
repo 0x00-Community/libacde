@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::render::error::{Error, Result};
-use blitz_dom::{DocumentMutator, LocalName, Namespace, NodeId, QualName, ns};
+use acdom::{DocumentMutator, LocalName, Namespace, NodeId, QualName, ns};
 
 #[derive(Default)]
 pub(crate) struct Ids {
@@ -272,7 +272,7 @@ impl Tree<'_> {
 }
 
 struct CanvasEnv<'a> {
-    doc: &'a mut blitz_dom::BaseDocument,
+    doc: &'a mut acdom::BaseDocument,
     ids: &'a Ids,
 }
 
@@ -289,9 +289,9 @@ impl crate::render::canvas::Env for CanvasEnv<'_> {
         match kind {
             0 => {
                 let element = doc.get_node(ids.node(source).ok()?)?.element_data()?;
-                if let Some(blitz_dom::node::ImageData::Svg(svg)) = element.image_data() {
+                if let Some(acdom::node::ImageData::Svg(svg)) = element.image_data() {
                     let size = svg.tree.size();
-                    let picture = blitz_paint::svg_picture(svg, size.width(), size.height());
+                    let picture = acrender::svg_picture(svg, size.width(), size.height());
                     return Some(Source::Picture(std::sync::Arc::new(picture), (f64::from(size.width()), f64::from(size.height()))));
                 }
                 let image = element.raster_image_data()?;

@@ -1,5 +1,5 @@
 use super::*;
-use blitz_traits::net::Url;
+use acdom::traits::net::Url;
 
 impl Dom {
     pub fn document(&self) -> u32 {
@@ -357,11 +357,11 @@ impl Dom {
     }
 
     pub fn id(&self, id: u32) -> Result<String> {
-        self.read(|e| Ok(e.element(id)?.attr(blitz_dom::local_name!("id")).unwrap_or_default().to_owned()))
+        self.read(|e| Ok(e.element(id)?.attr(acdom::local_name!("id")).unwrap_or_default().to_owned()))
     }
 
     pub fn class_name(&self, id: u32) -> Result<String> {
-        self.read(|e| Ok(e.element(id)?.attr(blitz_dom::local_name!("class")).unwrap_or_default().to_owned()))
+        self.read(|e| Ok(e.element(id)?.attr(acdom::local_name!("class")).unwrap_or_default().to_owned()))
     }
 
     pub fn document_type(&self, id: u32) -> Result<(String, String, String)> {
@@ -509,7 +509,7 @@ impl Dom {
     pub fn get_elements_by_class_name(&self, root: u32, class_names: &str) -> Result<Vec<u32>> {
         let wanted: Vec<&str> = class_names.split_ascii_whitespace().collect();
         self.elements(root, |el| {
-            let classes = el.attr(blitz_dom::local_name!("class")).unwrap_or_default();
+            let classes = el.attr(acdom::local_name!("class")).unwrap_or_default();
             !wanted.is_empty() && wanted.iter().all(|w| classes.split_ascii_whitespace().any(|c| c == *w))
         })
     }
@@ -520,7 +520,7 @@ impl Dom {
         self.elements(root, |el| qualified_name == "*" || qualified(&el.name) == if el.name.ns == ns!(html) && !xml { lower.as_str() } else { qualified_name })
     }
 
-    pub(in crate::render::dom) fn elements(&self, root: u32, keep: impl Fn(&blitz_dom::ElementData) -> bool) -> Result<Vec<u32>> {
+    pub(in crate::render::dom) fn elements(&self, root: u32, keep: impl Fn(&acdom::ElementData) -> bool) -> Result<Vec<u32>> {
         self.on(root, |e, root| {
             let found: Vec<NodeId> = e
                 .descendants(root)

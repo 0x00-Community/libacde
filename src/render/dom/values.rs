@@ -1,4 +1,4 @@
-use blitz_dom::{QualName, ns};
+use acdom::{QualName, ns};
 
 use super::types::Ns;
 
@@ -33,7 +33,7 @@ pub(super) enum Piece {
     Break(usize),
 }
 
-pub(super) fn namespace(ns: Ns) -> blitz_dom::Namespace {
+pub(super) fn namespace(ns: Ns) -> acdom::Namespace {
     match ns {
         Ns::Html => ns!(html),
         Ns::Svg => ns!(svg),

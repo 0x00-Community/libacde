@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::gpu::{GpuImage, PaintScene, Scene};
-use blitz_dom::BaseDocument;
+use acdom::BaseDocument;
 use kurbo::{Affine, BezPath, Point, Rect, Shape, Stroke, Vec2};
 use peniko::{BlendMode, Color, Compose, Fill, ImageQuality, Mix, StyleRef};
 
@@ -43,7 +43,7 @@ fn crop(rgba: &[u8], width: u32, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
     (y as usize..(y + h) as usize).flat_map(|line| &rgba[line * stride + x as usize * 4..][..row]).copied().collect()
 }
 
-pub(crate) type TextLayout = blitz_dom::parley::Layout<blitz_dom::node::TextBrush>;
+pub(crate) type TextLayout = acdom::parley::Layout<acdom::node::TextBrush>;
 
 pub(crate) trait Shaper {
     fn shape(&mut self, text: &str, font: &Font, letter: f32, word: f32) -> TextLayout;
@@ -55,10 +55,10 @@ impl Shaper for BaseDocument {
     }
 }
 
-impl Shaper for blitz_dom::CanvasTextShaper {
+impl Shaper for acdom::CanvasTextShaper {
     fn shape(&mut self, text: &str, font: &Font, letter: f32, word: f32) -> TextLayout {
         let (family, size, weight, italic) = (font.family.as_str(), font.size, font.weight, font.italic);
-        self.layout(text, &blitz_dom::CanvasFont { family, size, weight, italic, letter_spacing: letter, word_spacing: word })
+        self.layout(text, &acdom::CanvasFont { family, size, weight, italic, letter_spacing: letter, word_spacing: word })
     }
 }
 
@@ -301,9 +301,9 @@ impl Canvas {
         Arc::new(Scene { tolerance: self.scene.tolerance, commands })
     }
 
-    pub(crate) fn size_of(doc: &BaseDocument, node: blitz_dom::NodeId) -> (f64, f64) {
+    pub(crate) fn size_of(doc: &BaseDocument, node: acdom::NodeId) -> (f64, f64) {
         let attr = |name: &str, default: f64| {
-            doc.get_node(node).and_then(|n| n.attr(blitz_dom::LocalName::from(name))).and_then(|v| v.trim().parse::<u32>().ok()).map_or(default, f64::from)
+            doc.get_node(node).and_then(|n| n.attr(acdom::LocalName::from(name))).and_then(|v| v.trim().parse::<u32>().ok()).map_or(default, f64::from)
         };
         (attr("width", 300.0), attr("height", 150.0))
     }
@@ -583,7 +583,7 @@ impl Canvas {
         self.layered(bounds, |s| {
             Self::clipped(s, clip.as_ref(), |s| {
                 for item in line.items() {
-                    let blitz_dom::parley::PositionedLayoutItem::GlyphRun(run) = item else { continue };
+                    let acdom::parley::PositionedLayoutItem::GlyphRun(run) = item else { continue };
                     let glyphs = run.positioned_glyphs().map(|g| crate::gpu::Glyph { id: g.id as _, x: g.x, y: g.y });
                     let r = run.run();
                     let coords: &[i16] = bytemuck::cast_slice(r.normalized_coords());
@@ -637,21 +637,21 @@ impl Canvas {
         };
     }
 
-    fn extents(line: &blitz_dom::parley::Line<blitz_dom::node::TextBrush>) -> (f64, f64) {
+    fn extents(line: &acdom::parley::Line<acdom::node::TextBrush>) -> (f64, f64) {
         line.items()
             .filter_map(|item| match item {
-                blitz_dom::parley::PositionedLayoutItem::GlyphRun(run) => Some(*run.run().font_metrics()),
+                acdom::parley::PositionedLayoutItem::GlyphRun(run) => Some(*run.run().font_metrics()),
                 _ => None,
             })
             .fold((0.0, 0.0), |(a, d), m| (f64::max(a, m.ascent.into()), f64::max(d, m.descent.into())))
     }
 
-    fn ink(line: &blitz_dom::parley::Line<blitz_dom::node::TextBrush>) -> Option<Rect> {
+    fn ink(line: &acdom::parley::Line<acdom::node::TextBrush>) -> Option<Rect> {
         use skrifa::MetadataProvider;
         let baseline = line.metrics().baseline;
         let mut ink: Option<Rect> = None;
         for item in line.items() {
-            let blitz_dom::parley::PositionedLayoutItem::GlyphRun(run) = item else { continue };
+            let acdom::parley::PositionedLayoutItem::GlyphRun(run) = item else { continue };
             let r = run.run();
             let font = r.font();
             let Ok(face) = skrifa::FontRef::from_index(font.data.as_ref(), font.index) else { continue };

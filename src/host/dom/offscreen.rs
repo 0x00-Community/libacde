@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
-use blitz_dom::FontContext;
+use acdom::FontContext;
 
 use crate::host::binding::{Error, ErrorKind, Floats, Post, Value};
 use crate::render::{CanvasFrame, OffscreenCanvases, Spacing};
@@ -31,7 +31,7 @@ pub fn parent(here: impl FnOnce() -> Post) -> Parent {
 }
 
 pub fn adopt(parent: Parent) {
-    let fonts = parent.fonts.clone().unwrap_or_else(|| Arc::new(Mutex::new(blitz_dom::system_font_ctx())));
+    let fonts = parent.fonts.clone().unwrap_or_else(|| Arc::new(Mutex::new(acdom::system_font_ctx())));
     OFFSCREEN.with(|o| *o.borrow_mut() = Some(Thread { canvases: OffscreenCanvases::new(fonts), parent }));
 }
 
@@ -65,7 +65,7 @@ crate::host::binding::natives! { pub(crate) OFFSCREEN_CANVAS:
     }
     "parseColor" => fn parse_color(args) {
         let text = args.string(0);
-        Ok(blitz_dom::acss::parse_color(&text).map(|c| Floats(c.to_vec())).into())
+        Ok(acdom::acss::parse_color(&text).map(|c| Floats(c.to_vec())).into())
     }
     "canvasLimits" => fn canvas_limits(args) { Ok(super::natives::canvas_limits_floats().into()) }
     "attach" => fn attach(args) {

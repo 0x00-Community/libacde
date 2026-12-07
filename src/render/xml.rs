@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use blitz_dom::{Attribute, DocumentMutator, LocalName, Namespace, NodeId, Prefix, QualName, ns};
+use acdom::{Attribute, DocumentMutator, LocalName, Namespace, NodeId, Prefix, QualName, ns};
 
 use crate::render::parse::Parsed;
 use crate::render::tree::Doctype;

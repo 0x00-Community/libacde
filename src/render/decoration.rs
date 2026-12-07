@@ -1,5 +1,5 @@
 use crate::gpu::{Glyph, PaintScene, Scene};
-use blitz_dom::parley::{FontContext, FontFamily, FontWeight, Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty};
+use acdom::parley::{FontContext, FontFamily, FontWeight, Layout, LayoutContext, LineHeight, PositionedLayoutItem, StyleProperty};
 use kurbo::{Affine, BezPath, Circle, Line, Rect, RoundedRect, Shape, Stroke, Vec2};
 use peniko::{Color, Fill};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -530,7 +530,7 @@ impl Decoration {
     const OFF_ALPHA: f32 = 0.16;
 
     pub fn new() -> Self {
-        let fonts = blitz_dom::system_font_ctx();
+        let fonts = acdom::system_font_ctx();
         Self { fonts, layouts: LayoutContext::new(), widths: None, glass_dots: false, controls_only: false, metrics: FrameMetrics::current() }
     }
 
@@ -776,13 +776,13 @@ impl Decoration {
     }
 
     fn styled(&mut self, text: &str, weight: f32, scale: f64) -> Layout<()> {
-        blitz_dom::seed_text_fallbacks(&mut self.fonts, text);
+        acdom::seed_text_fallbacks(&mut self.fonts, text);
         let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, scale as f32, true);
         builder.push_default(StyleProperty::FontFamily(FontFamily::from(Self::FAMILY)));
         builder.push_default(StyleProperty::FontSize(self.metrics.title_size));
         builder.push_default(StyleProperty::FontWeight(FontWeight::new(weight)));
         builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(1.0)));
-        builder.push_default(StyleProperty::Locale(blitz_dom::parley::Language::parse("zh-Hans").ok()));
+        builder.push_default(StyleProperty::Locale(acdom::parley::Language::parse("zh-Hans").ok()));
         let mut layout = builder.build(text);
         layout.break_all_lines(None);
         layout
@@ -809,7 +809,7 @@ pub(crate) fn fitted(text: &str, room: f64, mut layout: impl FnMut(&str) -> Layo
     (f64::from(fitted.width()) <= room).then_some(fitted)
 }
 
-pub(crate) fn draw_line(scene: &mut Scene, line: &blitz_dom::parley::Line<'_, ()>, transform: Affine, color: Color) {
+pub(crate) fn draw_line(scene: &mut Scene, line: &acdom::parley::Line<'_, ()>, transform: Affine, color: Color) {
     for item in line.items() {
         let PositionedLayoutItem::GlyphRun(run) = item else { continue };
         let glyphs = run.positioned_glyphs().map(|g| Glyph { id: g.id as _, x: g.x, y: g.y });

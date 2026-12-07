@@ -335,12 +335,12 @@ dom_table! {
         let key = args.u32(0); let bytes = args.bytes(1).unwrap_or_default(); let family = args.string(2);
         let (weight, style, stretch) = (args.f64(3), args.u32(4), args.f64(5));
         let style = match style {
-            1 => Some(blitz_dom::parley::fontique::FontStyle::Italic),
-            2 => Some(blitz_dom::parley::fontique::FontStyle::Oblique(None)),
-            3 => Some(blitz_dom::parley::fontique::FontStyle::Normal),
+            1 => Some(acdom::parley::fontique::FontStyle::Italic),
+            2 => Some(acdom::parley::fontique::FontStyle::Oblique(None)),
+            3 => Some(acdom::parley::fontique::FontStyle::Normal),
             _ => None,
         };
-        let descriptors = blitz_dom::FaceDescriptors {
+        let descriptors = acdom::FaceDescriptors {
             weight: (weight > 0.0).then_some(weight as f32),
             style,
             width: (stretch > 0.0).then_some(stretch as f32),

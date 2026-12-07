@@ -1,5 +1,5 @@
 use crate::gpu::{PaintScene, Scene};
-use blitz_dom::parley::{FontContext, FontFamily, FontWeight, Layout, LayoutContext, LineHeight, StyleProperty};
+use acdom::parley::{FontContext, FontFamily, FontWeight, Layout, LayoutContext, LineHeight, StyleProperty};
 use kurbo::{Affine, Line, Rect, RoundedRect, Stroke};
 use peniko::{Color, Fill};
 
@@ -48,7 +48,7 @@ impl Hud {
     const BANNER_TEXT: f32 = 12.0;
 
     pub fn new() -> Self {
-        let fonts = blitz_dom::system_font_ctx();
+        let fonts = acdom::system_font_ctx();
         Self { fonts, layouts: LayoutContext::new() }
     }
 
@@ -146,7 +146,7 @@ impl Hud {
     }
 
     fn layout(&mut self, text: &str, size: f32, weight: f32, scale: f64) -> Layout<()> {
-        blitz_dom::seed_text_fallbacks(&mut self.fonts, text);
+        acdom::seed_text_fallbacks(&mut self.fonts, text);
         let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, scale as f32, true);
         builder.push_default(StyleProperty::FontFamily(FontFamily::from(Self::FAMILY)));
         builder.push_default(StyleProperty::FontSize(size));

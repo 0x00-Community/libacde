@@ -189,8 +189,8 @@ impl Dom {
             let Some(bar) = e.doc.hovered_scrollbar() else { return Ok(None) };
             let Some(ratio) = e.doc.get_node(bar.node_id).map(|n| n.scrollbar_drag_ratio(bar.axis)) else { return Ok(None) };
             let axis = match bar.axis {
-                blitz_dom::taffy::AbsoluteAxis::Horizontal => 0.0,
-                blitz_dom::taffy::AbsoluteAxis::Vertical => 1.0,
+                acdom::taffy::AbsoluteAxis::Horizontal => 0.0,
+                acdom::taffy::AbsoluteAxis::Vertical => 1.0,
             };
             Ok(Some([f64::from(e.ids.id_of(bar.node_id)), axis, ratio]))
         })
@@ -233,14 +233,14 @@ impl Dom {
     }
 
     pub fn css_property_supported(&self, name: &str) -> bool {
-        blitz_dom::css_property_is_supported(name)
+        acdom::css_property_is_supported(name)
     }
 
     pub fn inline_style_edit(&self, id: u32, edits: &[String]) -> Result<Option<String>> {
-        let edits: Vec<blitz_dom::InlineEdit<'_>> = edits
+        let edits: Vec<acdom::InlineEdit<'_>> = edits
             .chunks_exact(3)
             .filter_map(|edit| match edit {
-                [name, value, important] => Some(blitz_dom::InlineEdit::Set(name, value, important == "1")),
+                [name, value, important] => Some(acdom::InlineEdit::Set(name, value, important == "1")),
                 _ => None,
             })
             .collect();
@@ -253,28 +253,28 @@ impl Dom {
     pub fn inline_style_text(&self, id: u32, text: &str) -> Result<Option<String>> {
         self.write(|e| {
             let node = e.n(id)?;
-            Ok(e.doc.edit_inline_style(node, &[blitz_dom::InlineEdit::Text(text)]))
+            Ok(e.doc.edit_inline_style(node, &[acdom::InlineEdit::Text(text)]))
         })
     }
 
     pub fn style_text(&self, text: &str) -> String {
-        blitz_dom::acss::style_attr_serialize(text)
+        acdom::acss::style_attr_serialize(text)
     }
 
     pub fn style_names(&self, text: &str) -> Vec<String> {
-        blitz_dom::acss::style_attr_property_names(text)
+        acdom::acss::style_attr_property_names(text)
     }
 
     pub fn style_get(&self, text: &str, name: &str) -> String {
-        blitz_dom::acss::style_attr_get_property(text, name)
+        acdom::acss::style_attr_get_property(text, name)
     }
 
     pub fn style_priority(&self, text: &str, name: &str) -> bool {
-        blitz_dom::acss::style_attr_property_priority(text, name)
+        acdom::acss::style_attr_property_priority(text, name)
     }
 
     pub fn style_set(&self, text: &str, name: &str, value: &str, important: bool) -> Option<String> {
-        blitz_dom::acss::style_attr_set_property(text, name, value, important)
+        acdom::acss::style_attr_set_property(text, name, value, important)
     }
 
     pub fn css_supports_declaration(&self, property: &str, value: &str) -> Result<bool> {
@@ -282,7 +282,7 @@ impl Dom {
     }
 
     pub fn css_register_property(&self, name: &str, syntax: &str, inherits: bool, initial: Option<&str>) -> Result<u32> {
-        use blitz_dom::acss::properties::registry::RegisterError;
+        use acdom::acss::properties::registry::RegisterError;
         self.write(|e| {
             Ok(match e.doc.register_custom_property(name, syntax, inherits, initial) {
                 Ok(()) => 0,
@@ -295,12 +295,12 @@ impl Dom {
 
     /// CSS Font Loading: whether `bytes` hold a font (the `FontFace` constructor's parse)
     pub fn font_face_valid(&self, bytes: &[u8]) -> bool {
-        blitz_dom::font_face_bytes_valid(bytes)
+        acdom::font_face_bytes_valid(bytes)
     }
 
     /// CSS Font Loading: the face `key` of `family` from `bytes` joins the document's fonts
     /// (`document.fonts.add`); false when `bytes` hold no font
-    pub fn font_face_add(&self, key: u32, bytes: &[u8], family: &str, descriptors: blitz_dom::FaceDescriptors) -> Result<bool> {
+    pub fn font_face_add(&self, key: u32, bytes: &[u8], family: &str, descriptors: acdom::FaceDescriptors) -> Result<bool> {
         self.write(|e| Ok(e.doc.register_font_face(u64::from(key), bytes, family, descriptors)))
     }
 
@@ -316,7 +316,7 @@ impl Dom {
         self.on(id, |e, node| {
             e.resolved();
             let Some(target) = e.styled(node, pseudo) else { return Vec::new() };
-            blitz_dom::resolved_style_property_names().iter().flat_map(|&name| [name.to_owned(), e.doc.resolved_style_value(target, name)]).collect()
+            acdom::resolved_style_property_names().iter().flat_map(|&name| [name.to_owned(), e.doc.resolved_style_value(target, name)]).collect()
         })
     }
 
@@ -405,9 +405,9 @@ impl Dom {
         self.on(id, |e, node| {
             e.doc.handle_messages();
             match e.doc.stylesheet_load(node) {
-                Some(blitz_dom::net::SheetLoadState::Loading) => LOADING,
-                Some(blitz_dom::net::SheetLoadState::Loaded) => LOADED,
-                Some(blitz_dom::net::SheetLoadState::Failed) => FAILED,
+                Some(acdom::net::SheetLoadState::Loading) => LOADING,
+                Some(acdom::net::SheetLoadState::Loaded) => LOADED,
+                Some(acdom::net::SheetLoadState::Failed) => FAILED,
                 None => NO_SRC,
             }
         })
@@ -475,7 +475,7 @@ impl Dom {
         self.on(id, |e, _| Canvas::measure(&mut e.doc, font, text, spacing))
     }
 
-    pub(crate) fn font_context(&self) -> Option<std::sync::Arc<std::sync::Mutex<blitz_dom::FontContext>>> {
+    pub(crate) fn font_context(&self) -> Option<std::sync::Arc<std::sync::Mutex<acdom::FontContext>>> {
         self.read(|e| Ok(e.doc.font_context())).ok()
     }
 

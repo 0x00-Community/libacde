@@ -2,22 +2,15 @@
 """libacde and the crates it is built from, on crates.io.
 
   crates.py plan              the crates, their versions and whether crates.io has them
-  crates.py stage DIR         writes the crates' sources into DIR (empty or missing): libacde at HEAD, the blitz fork
-                               from the vendored source tree, with
-                               manifests rewritten and JS prebuilt for crates.io (below)
+  crates.py stage DIR         stages libacde at HEAD in DIR (empty or missing), with manifests rewritten
+                               and JS prebuilt for crates.io (below)
   crates.py check DIR         cargo check of the staged libacde, then again without [patch.crates-io] (what a
                                dependent builds unless it repeats the patch). Set ACDE_CHECK_TARGET to run both
                                checks for an installed Rust target with its system dependencies configured
   crates.py publish DIR       cargo publish of each staged crate crates.io does not have yet, in dependency order
 
 What stage rewrites (only in DIR; the repositories stay as they are):
-- a git dependency becomes a path dependency on its staged copy with an exact version; a crate pinned at a commit is
-  published as <version>-git.<commit> (<version>.git.<commit> when the version is already a prerelease). The bundled
-  scene and Blitz use their vendored tree hashes, and Blitz versions also record the scene tree hash;
-- the blitz fork's crates are published as acde-blitz-* (blitz-* on crates.io is upstream's); dependents keep the
-  names blitz-* through `package =`, so the code does not change. acss_taffy and debug_timer keep their names;
-- the exact acss version in the Blitz manifest comes from crates.io;
-- taffy is an exact crates.io dependency and keeps its registry name;
+- acdom, acrender and acde-scene keep their exact crates.io dependencies;
 - `publish = false` goes, the repository is this one, libacde gets a description;
 - [patch.crates-io] (vendor/wgpu-hal, vendor/fontique) stays in the staged root but is not part of what crates.io
   serves: a dependent that wants the patched wgpu-hal and fontique writes the same patch in its own root.
@@ -37,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -44,10 +38,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/0x00-Community/libacde"
 DESCRIPTION = (
-    "The acde runtime library: web-compatible pages on V8 and a Blitz fork, with acde: system modules, WebGPU, WebGL"
+    "The acde runtime library: web-compatible pages with acdom and acrender, with acde: system modules, WebGPU, WebGL"
     " and a GPU compositor"
 )
-BLITZ_CRATES = ["blitz-traits", "blitz-fonts", "blitz-dom", "blitz-paint"]
+RENDER_CRATES = ("acdom", "acrender", "acde-scene")
 
 
 def fail(message: str) -> None:
@@ -60,13 +54,6 @@ def run(*args: str, cwd: Path | None = None, capture: bool = False) -> str:
     return result.stdout if capture else ""
 
 
-def git_version(version: str, rev: str) -> str:
-    short = rev[:7]
-    if short.isdigit():  # a numeric prerelease identifier may not have a leading zero, and sorts as a number
-        short = "g" + short
-    return f"{version}{'.' if '-' in version else '-'}git.{short}"
-
-
 def sub(text: str, pattern: str, repl: str, count: int = 1, flags: int = re.M) -> str:
     """re.sub that fails unless the pattern matched exactly count times."""
     new, n = re.subn(pattern, repl, text, flags=flags)
@@ -75,38 +62,20 @@ def sub(text: str, pattern: str, repl: str, count: int = 1, flags: int = re.M) -
     return new
 
 
-def field(text: str, name: str) -> str:
-    match = re.search(rf'^{name} = "([^"]+)"', text, re.M)
-    if not match:
-        fail(f"no {name} in a manifest")
-    return match[1]
-
-
 def pins() -> dict:
-    """Every pinned commit and the version each crate gets, from libacde's and the blitz fork's manifests."""
-    root = run("git", "show", "HEAD:Cargo.toml", cwd=ROOT, capture=True)
-    blitz_tree = run("git", "rev-parse", "HEAD:vendor/blitz", cwd=ROOT, capture=True).strip()
-    blitz = run("git", "show", "HEAD:vendor/blitz/Cargo.toml", cwd=ROOT, capture=True)
-    scene_tree = run("git", "rev-parse", "HEAD:scene", cwd=ROOT, capture=True).strip()
-    scene = run("git", "show", "HEAD:scene/Cargo.toml", cwd=ROOT, capture=True)
-    scene_version = git_version(field(scene, "version"), scene_tree)
-    if not re.search(r'^acde-scene = \{ path = "\.\./\.\./scene" \}$', blitz, re.M):
-        fail("the blitz fork must use the enclosing libacde checkout's scene crate")
-    taffy = re.search(r'^taffy = \{ version = "=(\d+\.\d+\.\d+)"', blitz, re.M)
-    if not taffy:
-        fail("taffy must use an exact stable registry version")
-    blitz_version = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', blitz, re.M)
-    if not blitz_version:
-        fail("no [workspace.package] version in the blitz fork")
-    version = re.search(r'^\[workspace\.package\]\nversion = "([^"]+)"', root, re.M)[1]
-    return {
-        "version": version,
-        "blitz": (blitz_tree, f"{git_version(blitz_version[1], blitz_tree)}.scene.s{scene_tree[:7]}"),
-        "acde-scene": scene_version,
-        "acss": field(blitz, "acss").removeprefix("="),
-        "taffy": taffy[1],
-        "debug_timer": field(run("git", "show", "HEAD:vendor/blitz/packages/debug_timer/Cargo.toml", cwd=ROOT, capture=True), "version"),
-    }
+    manifest = tomllib.loads(run("git", "show", "HEAD:Cargo.toml", cwd=ROOT, capture=True))
+    workspace = manifest["workspace"]
+    renderer = {}
+    for crate in RENDER_CRATES:
+        dependency = workspace["dependencies"][crate]
+        if isinstance(dependency, dict):
+            if {"path", "git", "registry", "package"} & dependency.keys():
+                fail(f"{crate} must use its crates.io package")
+            dependency = dependency["version"]
+        if not dependency.startswith("="):
+            fail(f"{crate} must use an exact registry version")
+        renderer[crate] = dependency.removeprefix("=")
+    return {"version": workspace["package"]["version"], "renderer": renderer}
 
 
 def archive(repo: Path, rev: str, into: Path) -> None:
@@ -160,69 +129,22 @@ def stage(directory: Path) -> None:
     if directory.exists() and any(directory.iterdir()):
         fail(f"{directory} is not empty")
     p = pins()
-    if not on_crates_io("taffy", p["taffy"]):
-        fail(f"taffy {p['taffy']} is not on crates.io")
-    if not on_crates_io("debug_timer", p["debug_timer"]):
-        fail(f"debug_timer {p['debug_timer']} is not on crates.io")
-    if not on_crates_io("acss", p["acss"]):
-        fail(f"acss {p['acss']} must be available on crates.io")
+    for crate, version in p["renderer"].items():
+        if not on_crates_io(crate, version):
+            fail(f"{crate} {version} must be available on crates.io")
     directory.mkdir(parents=True, exist_ok=True)
-
-    blitz_tree, blitz_version = p["blitz"]
-    archive(ROOT, blitz_tree, directory / "blitz")
-    manifest = directory / "blitz/Cargo.toml"
-    text = manifest.read_text(encoding="utf-8")
-    text = sub(text, r'^(\[workspace\.package\]\nversion = )"[^"]+"', rf'\g<1>"{blitz_version}"')
-    text = sub(text, r'^repository = "[^"]+"$', f'repository = "{REPOSITORY}"')
-    for crate in BLITZ_CRATES + ["acss_taffy"]:
-        package = f'package = "acde-{crate}", ' if crate.startswith("blitz-") else ""
-        text = sub(
-            text,
-            rf'^({re.escape(crate)} = \{{ )version = "=[^"]+", path',
-            rf'\g<1>{package}version = "={blitz_version}", path',
-        )
-    scene_version = p["acde-scene"]
-    text = sub(
-        text, r'^acde-scene = \{ path = "\.\./\.\./scene" \}$',
-        f'acde-scene = {{ version = "={scene_version}", path = "../libacde/scene" }}',
-    )
-    manifest.write_text(text, encoding="utf-8")
-    for crate in BLITZ_CRATES:
-        member = directory / "blitz/packages" / crate / "Cargo.toml"
-        member.write_text(
-            sub(member.read_text(encoding="utf-8"), rf'^name = "{crate}"$', f'name = "acde-{crate}"'), encoding="utf-8"
-        )
-
-    for crate in BLITZ_CRATES + ["acss_taffy"]:
-        for license_file in ("LICENSE-MIT", "LICENSE-APACHE"):
-            shutil.copyfile(directory / "blitz" / license_file, directory / "blitz/packages" / crate / license_file)
-
-    archive(ROOT, "HEAD", directory / "libacde")
     lib = directory / "libacde"
-    shutil.rmtree(lib / "vendor/blitz")
+    archive(ROOT, "HEAD", lib)
     manifest = lib / "Cargo.toml"
     text = manifest.read_text(encoding="utf-8")
-    text = sub(
-        text, r'^acde-scene = \{ path = "scene" \}$',
-        f'acde-scene = {{ version = "={scene_version}", path = "scene" }}',
-    )
     for crate in ("acde-dirs", "acde-wire"):
         text = sub(text, rf'^({crate} = \{{ )path', rf'\g<1>version = "={p["version"]}", path')
-    for crate in ("blitz-dom", "blitz-paint", "blitz-traits"):
-        text = sub(
-            text,
-            rf'^({crate} = \{{ )path = "vendor/blitz/packages/{crate}"',
-            rf'\g<1>package = "acde-{crate}", version = "={blitz_version}", path = "../blitz/packages/{crate}"',
-        )
     text = sub(text, r'^(name = "libacde"\n)', rf'\g<1>description = "{DESCRIPTION}"\n')
-    manifest.write_text(drop_publish_false(text), encoding="utf-8")
-    manifest = lib / "scene/Cargo.toml"
-    text = sub(manifest.read_text(encoding="utf-8"), r'^version = "[^"]+"$', f'version = "{scene_version}"')
     manifest.write_text(drop_publish_false(text), encoding="utf-8")
     for crate in ("dirs", "wire"):
         member = lib / crate / "Cargo.toml"
         member.write_text(drop_publish_false(member.read_text(encoding="utf-8")), encoding="utf-8")
-    for crate in ("scene", "dirs", "wire"):
+    for crate in ("dirs", "wire"):
         shutil.copyfile(lib / "LICENSE", lib / crate / "LICENSE")
     wire = lib / "wire"
     (wire / "acde-api").mkdir()
@@ -241,15 +163,7 @@ def stage(directory: Path) -> None:
 
 def order(p: dict) -> list[tuple[str, str, str]]:
     """(crate, version, the staged workspace it is published from), dependencies first."""
-    blitz = p["blitz"][1]
     return [
-        ("acde-scene", p["acde-scene"], "libacde"),
-        ("debug_timer", p["debug_timer"], "blitz"),
-        ("acde-blitz-traits", blitz, "blitz"),
-        ("acde-blitz-fonts", blitz, "blitz"),
-        ("acss_taffy", blitz, "blitz"),
-        ("acde-blitz-dom", blitz, "blitz"),
-        ("acde-blitz-paint", blitz, "blitz"),
         ("acde-dirs", p["version"], "libacde"),
         ("acde-wire", p["version"], "libacde"),
         ("libacde", p["version"], "libacde"),
@@ -274,7 +188,9 @@ def on_crates_io(crate: str, version: str) -> bool:
 
 def plan(p: dict | None = None) -> None:
     p = p or pins()
-    print(f"taffy {p['taffy']} (reused: {'on' if on_crates_io('taffy', p['taffy']) else 'NOT on'} crates.io)")
+    for crate, version in p["renderer"].items():
+        source = "on crates.io" if on_crates_io(crate, version) else "missing on crates.io"
+        print(f"{crate} {version} ({source}, reused)")
     for crate, version, _ in order(p):
         print(f"{crate} {version} ({'on crates.io' if on_crates_io(crate, version) else 'to publish'})")
 

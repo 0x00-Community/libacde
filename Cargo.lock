@@ -8,10 +8,11 @@ version = "1.1.10"
 
 [[package]]
 name = "acde-scene"
-version = "0.1.0"
+version = "0.1.0-git.69e5dd9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14255fa0d53746730ae34aa587b4ac4ca619c48ed5a86a337ee9adf9b7ef6128"
 dependencies = [
  "kurbo",
- "naga",
  "peniko",
 ]
 
@@ -29,6 +30,75 @@ dependencies = [
 ]
 
 [[package]]
+name = "acdom"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a656fb1821b24eae5e58c0dc295ea9709fe1ccb4e4bbfb8ecac27df7b0e57e7d"
+dependencies = [
+ "acde-scene",
+ "acss",
+ "acss_taffy",
+ "atomic_refcell",
+ "bitflags",
+ "bytes",
+ "color",
+ "cssparser",
+ "debug_timer",
+ "html-escape",
+ "http",
+ "icu_casemap",
+ "icu_locale_core",
+ "icu_properties",
+ "icu_segmenter",
+ "image",
+ "keyboard-types",
+ "kurbo",
+ "linebender_resource_handle",
+ "log",
+ "markup5ever",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-text",
+ "parley",
+ "percent-encoding",
+ "serde",
+ "simplecss",
+ "skrifa 0.50.0",
+ "slotmap",
+ "smallvec",
+ "smol_str",
+ "svgtypes",
+ "taffy",
+ "thin-vec",
+ "url",
+ "usvg",
+ "web-time",
+ "writeable",
+ "wuff",
+]
+
+[[package]]
+name = "acrender"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0c46e9860f45ce258e5e26dc6be914ccd1d41fb89aabef0b58d2162103953fb"
+dependencies = [
+ "acde-scene",
+ "acdom",
+ "bytemuck",
+ "color",
+ "image",
+ "kurbo",
+ "log",
+ "parley",
+ "peniko",
+ "skrifa 0.50.0",
+ "smallvec",
+ "taffy",
+ "usvg",
+]
+
+[[package]]
 name = "acss"
 version = "0.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -43,7 +113,9 @@ dependencies = [
 
 [[package]]
 name = "acss_taffy"
-version = "0.3.0-beta.5"
+version = "0.3.0-beta.5.git.2bdcf42.scene.s69e5dd9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41a34b77af3b6948de5c2a798dbc58073d7815732f12b8ee0391abe9019d97c8"
 dependencies = [
  "acss",
  "bitflags",
@@ -452,95 +524,6 @@ dependencies = [
  "radium",
  "tap",
  "wyz",
-]
-
-[[package]]
-name = "blitz-dom"
-version = "0.3.0-beta.5"
-dependencies = [
- "acde-scene",
- "acss",
- "acss_taffy",
- "atomic_refcell",
- "bitflags",
- "blitz-fonts",
- "blitz-traits",
- "color",
- "cssparser",
- "debug_timer",
- "html-escape",
- "icu_casemap",
- "icu_locale_core",
- "icu_properties",
- "icu_segmenter",
- "image",
- "keyboard-types",
- "kurbo",
- "linebender_resource_handle",
- "log",
- "markup5ever",
- "objc2",
- "parley",
- "percent-encoding",
- "simplecss",
- "skrifa 0.50.0",
- "slotmap",
- "smallvec",
- "svgtypes",
- "taffy",
- "thin-vec",
- "url",
- "usvg",
- "web-time",
- "writeable",
- "wuff",
-]
-
-[[package]]
-name = "blitz-fonts"
-version = "0.3.0-beta.5"
-dependencies = [
- "icu_properties",
- "objc2",
- "objc2-core-foundation",
- "objc2-core-text",
- "parley",
- "smallvec",
- "wuff",
-]
-
-[[package]]
-name = "blitz-paint"
-version = "0.3.0-beta.5"
-dependencies = [
- "acde-scene",
- "blitz-dom",
- "blitz-traits",
- "bytemuck",
- "color",
- "image",
- "kurbo",
- "log",
- "parley",
- "peniko",
- "skrifa 0.50.0",
- "smallvec",
- "taffy",
- "usvg",
-]
-
-[[package]]
-name = "blitz-traits"
-version = "0.3.0-beta.5"
-dependencies = [
- "atomic_refcell",
- "bitflags",
- "bytes",
- "http",
- "keyboard-types",
- "serde",
- "smol_str",
- "url",
 ]
 
 [[package]]
@@ -1127,6 +1110,8 @@ checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 [[package]]
 name = "debug_timer"
 version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da220af51a1a335e9a930beaaef53d261e41ea9eecfb3d973a3ddae1a7284b9c"
 
 [[package]]
 name = "debug_unsafe"
@@ -2733,15 +2718,14 @@ dependencies = [
  "acde-dirs",
  "acde-scene",
  "acde-wire",
+ "acdom",
+ "acrender",
  "aes",
  "ash",
  "async-channel",
  "async-io",
  "base64",
  "bitflags",
- "blitz-dom",
- "blitz-paint",
- "blitz-traits",
  "block2",
  "bytemuck",
  "cap-fs-ext",

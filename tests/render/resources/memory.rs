@@ -1,14 +1,13 @@
 use std::time::{Duration, Instant};
 
-use acde::render::{Options, Resource};
+use acde::render::Options;
+use base64::Engine;
 
 use crate::common;
 use common::Doc;
 
 fn page() -> (Doc, u32) {
-    let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/blitz/packages/blitz-fonts/assets");
-    let options = Options { resources: Some(vec![Resource { prefix: "/fonts/".into(), dirs: vec![assets.into()] }]), ..Options::default() };
-    let doc = Doc::new(400, 300, 1.0, &options).unwrap();
+    let doc = Doc::new(400, 300, 1.0, &Options::default()).unwrap();
     let body = doc.create_element("body").unwrap();
     doc.append_child(0, body).unwrap();
     (doc, body)
@@ -33,10 +32,11 @@ fn settle_for(doc: &Doc, at_most: Duration, done: impl Fn(&acde::render::Stats) 
 #[test]
 fn same_font_face_registers_once() {
     let (doc, body) = page();
+    let font = base64::engine::general_purpose::STANDARD.encode(acde::render::acdom::BULLET_FONT);
     for round in 0..5 {
         let style = doc.create_element("style").unwrap();
         let css = doc
-            .create_text(&format!("@font-face {{ font-family: Bullet; src: url(/fonts/Mozilla_Bullet.ttf) }} .r{round} {{ font-family: Bullet }}"))
+            .create_text(&format!("@font-face {{ font-family: Bullet; src: url(data:font/ttf;base64,{font}) }} .r{round} {{ font-family: Bullet }}"))
             .unwrap();
         doc.append_child(style, css).unwrap();
         doc.append_child(body, style).unwrap();

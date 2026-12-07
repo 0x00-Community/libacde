@@ -1,4 +1,4 @@
-use blitz_dom::{BaseDocument, Node, NodeData, NodeId, ns};
+use acdom::{BaseDocument, Node, NodeData, NodeId, ns};
 
 use crate::render::tree::Ids;
 
@@ -418,7 +418,7 @@ impl XmlSerializer<'_> {
 
     fn attributes(
         &self,
-        e: &blitz_dom::ElementData,
+        e: &acdom::ElementData,
         map: &mut Map,
         locals: &mut Vec<(String, String)>,
         ignore_default: bool,

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell};
 
-use blitz_dom::{Attribute, DocumentMutator, NodeId, QualName};
+use acdom::{Attribute, DocumentMutator, NodeId, QualName};
 use html5ever::ParseOpts;
 use html5ever::interface::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::tendril::{StrTendril, TendrilSink};
@@ -94,7 +94,7 @@ impl<'a, 'd> TreeSink for Sink<'a, 'd> {
     }
 
     fn create_element(&self, name: QualName, attrs: Vec<html5ever::Attribute>, _flags: ElementFlags) -> NodeId {
-        let script = name.ns == blitz_dom::ns!(html) && &*name.local == "script";
+        let script = name.ns == acdom::ns!(html) && &*name.local == "script";
         let node = self.m().create_element(name, Self::attrs(attrs));
         if script {
             self.out.borrow_mut().script_lines.push((node, self.line.get() as u32));

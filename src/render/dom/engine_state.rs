@@ -10,7 +10,7 @@ impl Engine {
             "textarea" => Control::Editor(true),
             "select" => Control::Select,
             "input" => {
-                let kind = e.attr(blitz_dom::local_name!("type")).map(str::to_ascii_lowercase);
+                let kind = e.attr(acdom::local_name!("type")).map(str::to_ascii_lowercase);
                 match kind.as_deref() {
                     None | Some("text" | "password" | "email" | "number" | "search" | "tel" | "url") => Control::Editor(false),
                     Some("checkbox" | "radio") => Control::Checkable,
@@ -31,24 +31,24 @@ impl Engine {
         let dirty = self.ids.forms.get(&node).and_then(|f| f.value.clone());
         match self.control(node) {
             Control::Editor(true) => dirty.unwrap_or_else(|| n.text_content()),
-            Control::Editor(false) | Control::Value => dirty.or_else(|| attr(blitz_dom::local_name!("value"))).unwrap_or_default(),
+            Control::Editor(false) | Control::Value => dirty.or_else(|| attr(acdom::local_name!("value"))).unwrap_or_default(),
             Control::Range => {
-                let raw = dirty.or_else(|| attr(blitz_dom::local_name!("value")));
+                let raw = dirty.or_else(|| attr(acdom::local_name!("value")));
                 let range = RangeValue::new(
-                    n.attr(blitz_dom::local_name!("min")),
-                    n.attr(blitz_dom::local_name!("max")),
-                    n.attr(blitz_dom::local_name!("step")),
+                    n.attr(acdom::local_name!("min")),
+                    n.attr(acdom::local_name!("max")),
+                    n.attr(acdom::local_name!("step")),
                     raw.as_deref(),
                 );
                 number_string(range.value)
             }
-            Control::Color => color_string(simple_color(dirty.or_else(|| attr(blitz_dom::local_name!("value"))).as_deref())),
-            Control::Checkable => attr(blitz_dom::local_name!("value")).unwrap_or_else(|| "on".into()),
+            Control::Color => color_string(simple_color(dirty.or_else(|| attr(acdom::local_name!("value"))).as_deref())),
+            Control::Checkable => attr(acdom::local_name!("value")).unwrap_or_else(|| "on".into()),
             Control::Select => self.options(node).into_iter().find(|&o| self.selectedness(o)).map(|o| self.value(o)).unwrap_or_default(),
-            Control::Default if n.data.is_element_with_tag_name(&blitz_dom::local_name!("option")) => {
-                attr(blitz_dom::local_name!("value")).unwrap_or_else(|| collapse_whitespace(&n.text_content()))
+            Control::Default if n.data.is_element_with_tag_name(&acdom::local_name!("option")) => {
+                attr(acdom::local_name!("value")).unwrap_or_else(|| collapse_whitespace(&n.text_content()))
             }
-            Control::Default | Control::None => attr(blitz_dom::local_name!("value")).unwrap_or_default(),
+            Control::Default | Control::None => attr(acdom::local_name!("value")).unwrap_or_default(),
         }
     }
 
@@ -86,7 +86,7 @@ impl Engine {
     pub(in crate::render::dom) fn checked(&self, node: NodeId) -> bool {
         match self.ids.forms.get(&node).and_then(|f| f.checked) {
             Some(checked) => checked,
-            None => self.doc.tree()[node].attr(blitz_dom::local_name!("checked")).is_some(),
+            None => self.doc.tree()[node].attr(acdom::local_name!("checked")).is_some(),
         }
     }
 
@@ -94,8 +94,8 @@ impl Engine {
         self.ids.forms.entry(node).or_default().checked = Some(checked);
         self.show_form_state(node);
         let n = &self.doc.tree()[node];
-        let radio = n.attr(blitz_dom::local_name!("type")).is_some_and(|t| t.eq_ignore_ascii_case("radio"));
-        let name = n.attr(blitz_dom::local_name!("name")).unwrap_or_default().to_owned();
+        let radio = n.attr(acdom::local_name!("type")).is_some_and(|t| t.eq_ignore_ascii_case("radio"));
+        let name = n.attr(acdom::local_name!("name")).unwrap_or_default().to_owned();
         if !(checked && radio && !name.is_empty()) {
             return;
         }
@@ -107,9 +107,9 @@ impl Engine {
             .filter(|&other| {
                 other != node
                     && self.doc.get_node(other).is_some_and(|o| {
-                        o.data.is_element_with_tag_name(&blitz_dom::local_name!("input"))
-                            && o.attr(blitz_dom::local_name!("type")).is_some_and(|t| t.eq_ignore_ascii_case("radio"))
-                            && o.attr(blitz_dom::local_name!("name")) == Some(&*name)
+                        o.data.is_element_with_tag_name(&acdom::local_name!("input"))
+                            && o.attr(acdom::local_name!("type")).is_some_and(|t| t.eq_ignore_ascii_case("radio"))
+                            && o.attr(acdom::local_name!("name")) == Some(&*name)
                     })
                     && self.form_of(other) == form
             })
@@ -126,7 +126,7 @@ impl Engine {
         self.ancestors(node)
             .into_iter()
             .skip(1)
-            .find(|&a| self.doc.get_node(a).is_some_and(|n| n.data.is_element_with_tag_name(&blitz_dom::local_name!("form"))))
+            .find(|&a| self.doc.get_node(a).is_some_and(|n| n.data.is_element_with_tag_name(&acdom::local_name!("form"))))
     }
 
     pub(in crate::render::dom) fn range_of(&self, node: NodeId, value: Option<&str>) -> Option<RangeValue> {
@@ -216,7 +216,7 @@ impl Engine {
 
     fn is_password(&self, node: NodeId) -> bool {
         let e = self.doc.get_node(node).and_then(|n| n.element_data());
-        e.and_then(|e| e.attr(blitz_dom::local_name!("type"))).is_some_and(|t| t.eq_ignore_ascii_case("password"))
+        e.and_then(|e| e.attr(acdom::local_name!("type"))).is_some_and(|t| t.eq_ignore_ascii_case("password"))
     }
 
     pub(in crate::render::dom) fn set_selection_range(&mut self, node: NodeId, start: u32, end: u32) {
@@ -342,8 +342,8 @@ impl Engine {
         let viewport = self.doc.try_root_element().is_some_and(|r| r.id == target);
         let before = self.scroll_offset(node, viewport);
         let behavior = match smooth {
-            true => blitz_dom::ScrollBehavior::Smooth,
-            false => blitz_dom::ScrollBehavior::Instant,
+            true => acdom::ScrollBehavior::Smooth,
+            false => acdom::ScrollBehavior::Instant,
         };
         self.doc.scroll_to(target, left, top, behavior);
         let key = if viewport { document } else { node };
@@ -407,7 +407,7 @@ impl Engine {
     pub(in crate::render::dom) fn image(doc: &BaseDocument, node: NodeId) -> (f64, f64, u8, &str) {
         let Some(n) = doc.get_node(node) else { return (0.0, 0.0, FAILED, "") };
         let Some(e) = n.element_data() else { return (0.0, 0.0, FAILED, "") };
-        let src = e.attr(blitz_dom::local_name!("src")).unwrap_or_default();
+        let src = e.attr(acdom::local_name!("src")).unwrap_or_default();
         match e.image_data() {
             Some(ImageData::Raster(r)) => (f64::from(r.width), f64::from(r.height), LOADED, src),
             Some(ImageData::Svg(svg)) => {
@@ -493,8 +493,8 @@ impl Engine {
     }
 
     pub(in crate::render::dom) fn inner_text_walk(&self, n: &Node, out: &mut Vec<Piece>, skip_hidden: bool) {
-        use blitz_dom::DisplayOutside;
-        use blitz_dom::acss::properties::keywords::Visibility;
+        use acdom::DisplayOutside;
+        use acdom::acss::properties::keywords::Visibility;
         for &child in &n.children {
             let Some(c) = self.doc.get_node(child) else { continue };
             match &c.data {
@@ -554,7 +554,7 @@ impl Engine {
 
     pub(in crate::render::dom) fn parse_color(&mut self, text: &str) -> Option<[f64; 4]> {
         // currentcolor is opaque black, as before (canvas resolves it against the canvas element)
-        blitz_dom::acss::parse_color(text)
+        acdom::acss::parse_color(text)
     }
 
     pub(in crate::render::dom) fn svg_rect(&mut self, node: NodeId) -> Option<crate::render::Rect> {

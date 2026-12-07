@@ -1,9 +1,8 @@
 [workspace]
 resolver = "3"
 # wire: the session manager's control channel and the acompositor client protocols, shared by acdes and acdev's guest agent
-members = ["scene", "wire"]
-# vendor/blitz: the in-tree Blitz workspace
-exclude = ["vendor"]
+members = ["wire"]
+exclude = ["scene", "vendor"]
 
 [workspace.package]
 version = "1.1.10"
@@ -12,13 +11,11 @@ edition = "2024"
 repository = "https://github.com/0x00-Community/libacde"
 
 [workspace.dependencies]
-acde-scene = { path = "scene" }
+acde-scene = "=0.1.0-git.69e5dd9"
 acde-dirs = { path = "dirs" }
 acde-wire = { path = "wire" }
-# blitz: in-tree source snapshot, see vendor/blitz/UPSTREAM
-blitz-dom = { path = "vendor/blitz/packages/blitz-dom", default-features = false }
-blitz-paint = { path = "vendor/blitz/packages/blitz-paint", default-features = false }
-blitz-traits = { path = "vendor/blitz/packages/blitz-traits", default-features = false }
+acdom = { version = "=0.1.0", default-features = false }
+acrender = { version = "=0.1.0", default-features = false }
 
 # 对外唯一的包: src/ 下的模块 (host / render / runtime / webgl / …) (gpu 是 2D 场景、设备注册表和合成器接口, vello 是它在 wgpu 上的实现) 平铺导出 (Rust 用 rlib), 并以 cdylib 出 libacde.so
 # (C 接口在 src/ffi.rs, 头文件 include/acde.h 由 build.rs 经 cbindgen 生成). acdev 和 acdes 并排检出本仓库, 以 path 依赖 "../libacde" 链它
@@ -64,16 +61,15 @@ parking_lot = "=0.13.0"
 # model's #[napi(object)] (feature napi), runtime's exports
 napi = { version = "=3.16.3", default-features = false, features = ["napi8", "async-runtime", "serde-json"] }
 napi-derive = "=3.7.2"
-# render: blitz is our fork, pinned and re-exported; acss and Parley come through blitz_dom (it re-exports them), so their types are the document's
-blitz-dom = { workspace = true, features = ["svg", "woff", "system-fonts", "file-input", "text-transform-icu", "complex-scripts", "floats", "writing-mode"] }
-blitz-paint = { workspace = true, default-features = true, features = ["scrollbars"] }
-blitz-traits = { workspace = true, default-features = true }
+# ACSS and Parley are re-exported by acdom to keep the document's types shared.
+acdom = { workspace = true, features = ["svg", "woff", "system-fonts", "file-input", "text-transform-icu", "complex-scripts", "floats", "writing-mode"] }
+acrender = { workspace = true, features = ["svg", "scrollbars"] }
 html5ever = "=0.40.1"
 data-url = "=0.3.2"
 png = "=0.18.1"
-# host/ink.rs: how light a wallpaper is (the version blitz-dom and acdes use)
+# host/ink.rs: how light a wallpaper is (the version acdom and acdes use)
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
-# render: canvas measureText ink bounds from glyph boxes (the version blitz-dom uses)
+# render: canvas measureText ink bounds from glyph boxes (the version acdom uses)
 skrifa = "=0.50.0"
 bytemuck = "=1.25.2"
 kurbo = "=0.13.1"
@@ -214,8 +210,8 @@ socket2 = { version = "=0.6.5", features = ["all"] }
 [features]
 # model's #[napi(object)] derives (the napi crate itself is always there, runtime needs it)
 napi = []
-# render: blitz-dom's per-phase timings in the log
-phase-times = ["blitz-dom/log-phase-times"]
+# render: acdom's per-phase timings in the log
+phase-times = ["acdom/log-phase-times"]
 
 [build-dependencies]
 hex = "=0.4.3"

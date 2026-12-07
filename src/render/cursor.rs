@@ -1,5 +1,5 @@
-use blitz_dom::acss::properties::keywords::UserSelect;
-use blitz_dom::{BaseDocument, Node};
+use acdom::acss::properties::keywords::UserSelect;
+use acdom::{BaseDocument, Node};
 
 pub(crate) fn of(doc: &BaseDocument) -> &'static str {
     let Some(node) = doc.get_hover_node_id().and_then(|id| doc.get_node(id)) else { return "default" };
@@ -29,9 +29,9 @@ fn editable(doc: &BaseDocument, node: &Node) -> bool {
         .find_map(|n| {
             let element = n.element_data()?;
             if element.text_input_data().is_some() {
-                return Some(!element.has_attr(blitz_dom::local_name!("disabled")));
+                return Some(!element.has_attr(acdom::local_name!("disabled")));
             }
-            element.attr(blitz_dom::local_name!("contenteditable")).map(|v| !v.eq_ignore_ascii_case("false"))
+            element.attr(acdom::local_name!("contenteditable")).map(|v| !v.eq_ignore_ascii_case("false"))
         })
         .unwrap_or(false)
 }

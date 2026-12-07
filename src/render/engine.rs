@@ -4,9 +4,9 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, LazyLock, Weak};
 use std::time::Instant;
 
-use blitz_dom::{BaseDocument, DocumentConfig, NodeId, UserAgentStyles, UserAgentStylesheet};
-use blitz_traits::net::Url;
-use blitz_traits::shell::{ColorScheme, Viewport};
+use acdom::{BaseDocument, DocumentConfig, NodeId, UserAgentStyles, UserAgentStylesheet};
+use acdom::traits::net::Url;
+use acdom::traits::shell::{ColorScheme, Viewport};
 
 use crate::render::canvas::Canvas;
 use crate::render::commands::Commands;
@@ -15,7 +15,7 @@ use crate::render::net::LocalNet;
 use crate::render::tree::{Ids, Tree};
 use crate::render::verify::Mismatch;
 use crate::render::{Error, Frame, Options, Panel, Plane, Rect, Result, Stats};
-use blitz_paint::PaintCache;
+use acrender::PaintCache;
 
 mod highlight;
 mod report;
@@ -56,9 +56,9 @@ pub(crate) struct Engine {
     pub(crate) uncommitted: bool,
     pub(crate) want_present: bool,
     pub(crate) shown: Option<super::Shown>,
-    pub(crate) active: Option<blitz_dom::NodeId>,
-    pub(crate) picker: Option<blitz_dom::node::SelectPicker>,
-    pub(crate) svg_hits: Option<blitz_dom::node::SvgHits>,
+    pub(crate) active: Option<acdom::NodeId>,
+    pub(crate) picker: Option<acdom::node::SelectPicker>,
+    pub(crate) svg_hits: Option<acdom::node::SvgHits>,
     pub(crate) highlight: Option<NodeId>,
     pub(crate) name: String,
     pub(crate) trace: Option<crate::log::Trace>,
@@ -67,7 +67,7 @@ pub(crate) struct Engine {
     pub(crate) cursor: &'static str,
     drag_regions: Vec<[f64; 4]>,
     drag_changed: bool,
-    pub(crate) animation_events: Vec<blitz_dom::AnimationEvent>,
+    pub(crate) animation_events: Vec<acdom::AnimationEvent>,
     pub(crate) animation_events_wanted: bool,
     pub(crate) page_framed: bool,
     pub(crate) page_waker: Option<Box<dyn Fn() + Send>>,
@@ -160,7 +160,7 @@ impl Engine {
         let document = this.doc.root_node().id;
         {
             let mut tree = this.tree();
-            let html = tree.create_element(blitz_dom::ns!(html), "html");
+            let html = tree.create_element(acdom::ns!(html), "html");
             tree.m.append_children(document, &[html]);
         }
         Ok(this)
@@ -187,10 +187,10 @@ impl Engine {
         let element = self.doc.get_node(node)?.element_data()?;
         match &*element.name.local {
             "img" => {
-                if let Some(blitz_dom::node::ImageData::Svg(svg)) = element.image_data() {
+                if let Some(acdom::node::ImageData::Svg(svg)) = element.image_data() {
                     let size = svg.tree.size();
                     let (w, h) = (size.width().ceil() as u32, size.height().ceil() as u32);
-                    let picture = blitz_paint::svg_picture(svg, w as f32, h as f32);
+                    let picture = acrender::svg_picture(svg, w as f32, h as f32);
                     return crate::render::gpu::draw(picture, (w, h), kurbo::Affine::IDENTITY).map(crate::render::Pixels::Gpu);
                 }
                 let image = element.raster_image_data()?;
@@ -346,7 +346,7 @@ impl Engine {
             return None;
         }
         let mut scene = crate::gpu::Scene::new();
-        blitz_paint::paint_select_picker(&mut scene, &self.doc, self.picker.as_ref()?, scale);
+        acrender::paint_select_picker(&mut scene, &self.doc, self.picker.as_ref()?, scale);
         Some(scene)
     }
 
@@ -360,7 +360,7 @@ impl Engine {
         let pinned: std::collections::HashSet<NodeId> = self.panels.iter().map(|p| p.0).collect();
         let framer = self.framer.clone();
         let mut framer = framer.lock();
-        let painted = blitz_paint::paint_scene_cached(&mut loose, &mut pieces, &mut self.doc, (scale, width, height), &mut framer.paint_cache, true, &pinned);
+        let painted = acrender::paint_scene_cached(&mut loose, &mut pieces, &mut self.doc, (scale, width, height), &mut framer.paint_cache, true, &pinned);
         let mut commands = Commands::new(loose.commands, pieces);
         let mut picker = self.overlay(scale);
         if let Some(picker) = &mut picker {
@@ -378,7 +378,7 @@ impl Engine {
                     .iter()
                     .filter(|(n, _)| *n == node)
                     .flat_map(|(_, p)| p.iter().cloned())
-                    .map(|p| blitz_paint::Piece { transform: shift * p.transform, ..p });
+                    .map(|p| acrender::Piece { transform: shift * p.transform, ..p });
                 (id, rect, Commands::new(Vec::new(), pieces.collect()))
             })
             .collect();
@@ -389,7 +389,7 @@ impl Engine {
         let mut from_cache = true;
         if self.verify {
             let mut reference = crate::gpu::Scene::new();
-            blitz_paint::paint_scene_reference(&mut reference, &mut self.doc, (scale, width, height), true, &pinned);
+            acrender::paint_scene_reference(&mut reference, &mut self.doc, (scale, width, height), true, &pinned);
             if let Some(picker) = picker {
                 reference.commands.extend(picker);
             }

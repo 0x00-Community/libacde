@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Weak};
 
-use blitz_dom::BaseDocument;
+use acdom::BaseDocument;
 
 use crate::gpu::PaintScene;
 use crate::model::{Event, Inbox, Pacer};

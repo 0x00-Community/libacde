@@ -22,8 +22,8 @@ mod tree;
 mod verify;
 mod xml;
 
-pub use blitz_dom;
-pub use blitz_paint;
+pub use acdom;
+pub use acrender;
 pub use canvas::encode_png;
 pub(crate) use canvas::limits as canvas_limits;
 pub(crate) use canvas::{CanvasFrame, OffscreenCanvases, Spacing};
@@ -53,7 +53,7 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use blitz_dom::BoundingRect;
+use acdom::BoundingRect;
 use engine::Engine;
 
 #[derive(Clone, Debug, Default)]

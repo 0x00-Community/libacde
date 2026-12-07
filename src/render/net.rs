@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Weak};
 
-use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request, Url};
+use acdom::traits::net::{Bytes, NetHandler, NetProvider, Request, Url};
 
 use crate::render::Resource;
 

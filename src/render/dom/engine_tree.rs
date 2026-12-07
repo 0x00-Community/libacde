@@ -14,7 +14,7 @@ impl Engine {
         Ok(&self.doc.tree()[node])
     }
 
-    pub(in crate::render::dom) fn element(&self, id: u32) -> Result<&blitz_dom::ElementData> {
+    pub(in crate::render::dom) fn element(&self, id: u32) -> Result<&acdom::ElementData> {
         let n = self.node(id)?;
         match n.element_data() {
             Some(e) if !is_fragment(n) && n.is_element() => Ok(e),
@@ -478,7 +478,7 @@ impl Engine {
 
     pub(in crate::render::dom) fn clone_into(tree: &mut Tree<'_>, node: NodeId, deep: bool) -> Result<NodeId> {
         enum What {
-            Element(QualName, Vec<blitz_dom::Attribute>, Option<NodeId>),
+            Element(QualName, Vec<acdom::Attribute>, Option<NodeId>),
             Text(String),
             Comment(String),
         }

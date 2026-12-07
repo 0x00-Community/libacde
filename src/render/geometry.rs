@@ -1,5 +1,5 @@
-use blitz_dom::acss::properties::keywords::AppRegion;
-use blitz_dom::{BaseDocument, Node, NodeData, NodeId};
+use acdom::acss::properties::keywords::AppRegion;
+use acdom::{BaseDocument, Node, NodeData, NodeId};
 use kurbo::Affine;
 
 use crate::render::Rect;
@@ -98,7 +98,7 @@ impl Geometry<'_> {
     }
 
     pub(crate) fn offset_parent(&self, node: NodeId) -> Option<NodeId> {
-        use blitz_dom::acss::properties::keywords::Position;
+        use acdom::acss::properties::keywords::Position;
         let n = self.doc.get_node(node)?;
         let e = n.element_data()?;
         if !n.flags.is_in_document() || matches!(&*e.name.local, "html" | "body") {

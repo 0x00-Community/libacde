@@ -1,5 +1,5 @@
 use acde::render::Options;
-use acde::render::blitz_dom::node::SvgImageData;
+use acde::render::acdom::node::SvgImageData;
 
 use crate::common;
 use common::Doc;

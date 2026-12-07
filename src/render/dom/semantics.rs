@@ -1,5 +1,5 @@
-use blitz_dom::acss::properties::keywords::Visibility;
-use blitz_dom::{Node, NodeData, NodeId};
+use acdom::acss::properties::keywords::Visibility;
+use acdom::{Node, NodeData, NodeId};
 use serde::Serialize;
 
 use super::{Control, Dom};
@@ -100,7 +100,7 @@ impl Dom {
 
 fn option_label(e: &Engine, option: NodeId) -> String {
     let node = e.doc.get_node(option);
-    match node.and_then(|n| n.attr(blitz_dom::local_name!("label"))).filter(|l| !l.is_empty()) {
+    match node.and_then(|n| n.attr(acdom::local_name!("label"))).filter(|l| !l.is_empty()) {
         Some(label) => label.to_owned(),
         None => node.map(|n| n.text_content()).unwrap_or_default(),
     }

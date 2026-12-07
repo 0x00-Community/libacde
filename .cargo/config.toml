@@ -1,6 +1,2 @@
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/PDBALTPATH:%_PDB%"]
-
-# the blitz fork's acss is private on GitHub: fetch it with the git CLI so ssh keys work
-[net]
-git-fetch-with-cli = true

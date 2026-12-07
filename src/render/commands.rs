@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::gpu::RenderCommand;
 use crate::gpu::Scene;
-use blitz_paint::Piece;
+use acrender::Piece;
 use kurbo::Affine;
 
 #[derive(Clone)]
@@ -101,7 +101,7 @@ impl Commands {
     pub(crate) fn placed(command: &RenderCommand, transform: Affine) -> RenderCommand {
         match transform == Affine::IDENTITY {
             true => command.clone(),
-            false => blitz_paint::placed(command.clone(), transform),
+            false => acrender::placed(command.clone(), transform),
         }
     }
 

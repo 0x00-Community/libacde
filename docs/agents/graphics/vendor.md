@@ -1,7 +1,7 @@
 # vendor
 
-`vendor/blitz` 是 DioxusLabs/blitz 的仓内 fork 快照，直接依赖本仓库的 `scene/`. 来源和提交见 `vendor/blitz/UPSTREAM`.
-taffy 钉 crates.io 版本，acss 钉公开 Git 提交 (见 `docs/agents/dev/release.md`). 根 `Cargo.toml` 用路径依赖取 blitz-*.
+渲染由 crates.io 的 acdom、acrender 和统一的 acde-scene 提供. 来源、迁移提交和版本见
+[发布约定](../dev/release.md). 下方原 Blitz 快照的实现记录对应 acrender 仓库中的渲染源码.
 小补丁不留: stylo、parley、vello、taffy、libseat-sys、fslock、async-dnssd 都用 crates.io 原版 (servo 版 stylo 没有的 `@container`、
 `accent-color`、`field-sizing`、`prefers-reduced-motion` 和 SVG 的 `pointer-events` 取值随之没有).
 
@@ -10,13 +10,9 @@ taffy 钉 crates.io 版本，acss 钉公开 Git 提交 (见 `docs/agents/dev/rel
 | `wgpu-hal` | crates.io `wgpu-hal` 30.0.2 原样拷入, 只改 EGL 建上下文那几行, 见下 |
 | `gpu-allocator` | crates.io `gpu-allocator` 0.28.0。保持原版分配逻辑，Windows 绑定约束与 wgpu-hal 一起升到 0.101.0，DX12 共享同一组 COM 类型。 |
 | `fontique` | crates.io `fontique` 0.14.0 原样拷入, 只改回退字体查询的缓存键 (4 行), 见下 |
-| `blitz` (源码快照) | DioxusLabs/blitz main `fb297a38` 上接我们的提交: 保留 blitz-dom / blitz-paint / blitz-traits / blitz-fonts / acss_taffy / debug_timer (`MIT OR Apache-2.0`) |
 
-blitz fork 和上游结构的不同: HTML 解析用 src/render 自己的 html5ever TreeSink; `build_inline_layout_into` 在 `layout/inline/build.rs`; `paint_scene`
-先录进 `acde-scene` 的 `Scene` 再回放 (没有 anyrender, 它的 SVG 画法成了 blitz-paint 的 `svg.rs`); blitz-dom 重新导出 `taffy`, 以及 `style`、`style_dom`、`style_traits`、`parley`、`cssparser` (本仓库不写它们的版本, 经 `blitz_dom::` 用). 验证: 在
-`vendor/blitz` 里 `cargo clippy --workspace --all-targets`、`cargo check -p blitz-dom --no-default-features`、
-`cargo test -p blitz-dom -p blitz-paint`、`cargo clippy -p blitz-paint --all-targets --features scrollbars`; 再 `cargo test --release -p libacde --test render --test render_alone`
-(加 `ACDE_PAINT_VERIFY=1` 再一遍).
+验证 libacde 的渲染改动时跑 `cargo nextest run --locked -p libacde --test render --test render_alone`.
+启用 `ACDE_PAINT_VERIFY=1` 可比对增量录制与整页录制.
 
 **blitz-paint**
 

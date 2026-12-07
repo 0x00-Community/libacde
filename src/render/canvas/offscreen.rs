@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use blitz_dom::{CanvasTextShaper, FontContext};
+use acdom::{CanvasTextShaper, FontContext};
 
 use super::{Canvas, Env, Font, Shaper, Source, Spacing, TextLayout};
 use crate::gpu::{GpuImage, Scene};

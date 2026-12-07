@@ -125,7 +125,6 @@ JS 热点: `ACDE_PROFILE_DIR=<目录>` 让每个 isolate 开 V8 采样 profiler 
 ## 依赖从哪来
 
 - crates.io 和 npm, 版本都写死 (Rust `=x.y.z`, npm 精确版本); `js/bun.lock`、`scripts/wpt/bun.lock` 进 git.
-- Git 依赖钉完整提交号. `vendor/blitz` 是仓内源码, 版本来源在 `vendor/blitz/UPSTREAM`. 它使用公开的 acss
-  (`0x00-Community/acss`) 和 taffy (`DioxusLabs/taffy`). 本库和 Blitz 通过路径依赖共用 `scene/` (`acde-scene`).
-  怎么一起升见 [release.md](release.md).
+- `new` 从 crates.io 精确依赖 acdom、acrender 和两者共用的 acde-scene. ACSS 和 Taffy 随渲染 crate 解析,
+  发布和来源见 [release.md](release.md).
 - rusty_v8 的预编译库 (静态库和 `src_binding_*.rs`) 由 `v8` crate 的构建脚本从它在 GitHub releases 上的发布下载.
