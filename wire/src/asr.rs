@@ -92,7 +92,7 @@ fn decode(body: &[u8]) -> Result<Frame, FrameError> {
             Ok(_) => Err(FrameError::Json("not an object".into())),
             Err(e) => Err(FrameError::Json(e.to_string())),
         },
-        AUDIO if payload.len() % 2 == 0 => Ok(Frame::Audio(payload.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect())),
+        AUDIO if payload.len() % 2 == 0 => Ok(Frame::Audio(payload.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect())),
         AUDIO => Err(FrameError::OddAudio(payload.len())),
         kind => Err(FrameError::Kind(kind)),
     }
