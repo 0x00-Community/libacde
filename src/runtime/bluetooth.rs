@@ -95,9 +95,33 @@ fn kind(icon: &str, class: u32) -> &'static str {
     }
 }
 
-fn rfkill() -> Option<&'static str> {
+/// Where the kernel lists rfkill switches and takes events for them; tests point it at a folder of their own
+/// so they neither read nor unblock the computer's real Bluetooth.
+#[derive(Clone)]
+struct Rfkill {
+    class: PathBuf,
+    device: PathBuf,
+}
+
+impl Default for Rfkill {
+    fn default() -> Self {
+        Self { class: "/sys/class/rfkill".into(), device: "/dev/rfkill".into() }
+    }
+}
+
+impl Rfkill {
+    fn blocked(&self) -> Option<&'static str> {
+        rfkill(&self.class)
+    }
+
+    fn unblock(&self) -> Result<(), String> {
+        unblock(&self.device)
+    }
+}
+
+fn rfkill(class: &std::path::Path) -> Option<&'static str> {
     let mut soft = false;
-    for entry in std::fs::read_dir("/sys/class/rfkill").ok()?.flatten() {
+    for entry in std::fs::read_dir(class).ok()?.flatten() {
         let read = |name: &str| std::fs::read_to_string(entry.path().join(name)).unwrap_or_default();
         if read("type").trim() != "bluetooth" {
             continue;
@@ -110,13 +134,9 @@ fn rfkill() -> Option<&'static str> {
     soft.then_some("soft")
 }
 
-fn unblock() -> Result<(), String> {
+fn unblock(device: &std::path::Path) -> Result<(), String> {
     let event = [0u8, 0, 0, 0, 2, 3, 0, 0];
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open("/dev/rfkill")
-        .and_then(|mut f| f.write_all(&event))
-        .map_err(|e| format!("could not unblock Bluetooth (rfkill): {e}"))
+    std::fs::OpenOptions::new().write(true).open(device).and_then(|mut f| f.write_all(&event)).map_err(|e| format!("could not unblock Bluetooth (rfkill): {e}"))
 }
 
 fn device_path(id: &str) -> Result<OwnedObjectPath, String> {
@@ -165,6 +185,7 @@ impl Login {
 #[derive(Clone)]
 struct Bluez {
     connection: Connection,
+    rfkill: Rfkill,
 }
 
 impl Bluez {
@@ -205,7 +226,7 @@ impl Bluez {
     }
 
     fn state(&self, login: &Login) -> Value {
-        let blocked = rfkill();
+        let blocked = self.rfkill.blocked();
         let on_login = login.mode();
         let Ok(objects) = self.objects() else {
             return json!({
@@ -273,9 +294,9 @@ impl Bluez {
     }
 
     fn power(&self, on: bool) -> Result<(), String> {
-        match rfkill() {
+        match self.rfkill.blocked() {
             Some("hard") if on => return Err("Bluetooth is switched off by a hardware switch".to_owned()),
-            Some("soft") if on => unblock()?,
+            Some("soft") if on => self.rfkill.unblock()?,
             _ => {}
         }
         let mut last = String::new();
@@ -510,8 +531,10 @@ impl Bluetooths {
     #[cfg(test)]
     fn on(connection: Connection, login: PathBuf) -> std::result::Result<Self, String> {
         let this = Self::default();
+        let dir = login.parent().unwrap_or(std::path::Path::new(".")).to_owned();
+        let rfkill = Rfkill { class: dir.join("rfkill"), device: dir.join("dev-rfkill") };
         this.hub.locked().login = Some(login);
-        this.start(Bluez { connection })?;
+        this.start(Bluez { connection, rfkill })?;
         Ok(this)
     }
 
@@ -545,7 +568,7 @@ impl Bluetooths {
             return Ok(bluez);
         }
         let connection = block_on(Connection::system()).map_err(|e| format!("no system bus: {e}"))?;
-        let bluez = Bluez { connection };
+        let bluez = Bluez { connection, rfkill: Rfkill::default() };
         self.start(bluez.clone())?;
         Ok(bluez)
     }
@@ -759,6 +782,30 @@ mod tests {
     use super::*;
     use crate::runtime::private_bus;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn a_soft_blocked_adapter_is_unblocked_through_the_given_device() {
+        let dir = crate::storage::testing::TempDir::new("rfkill");
+        let rfkill = Rfkill { class: dir.0.join("class"), device: dir.0.join("device") };
+        assert_eq!(rfkill.blocked(), None, "no rfkill switches at all");
+        let switch = |name: &str, kind: &str, hard: &str, soft: &str| {
+            let at = rfkill.class.join(name);
+            std::fs::create_dir_all(&at).unwrap();
+            for (file, value) in [("type", kind), ("hard", hard), ("soft", soft)] {
+                std::fs::write(at.join(file), format!("{value}\n")).unwrap();
+            }
+        };
+        switch("rfkill0", "wlan", "1", "1");
+        assert_eq!(rfkill.blocked(), None, "a blocked Wi-Fi switch is not Bluetooth's");
+        switch("rfkill1", "bluetooth", "0", "1");
+        assert_eq!(rfkill.blocked(), Some("soft"));
+        assert!(rfkill.unblock().is_err(), "no device to write to");
+        std::fs::write(&rfkill.device, b"").unwrap();
+        rfkill.unblock().unwrap();
+        assert_eq!(std::fs::read(&rfkill.device).unwrap(), [0, 0, 0, 0, 2, 3, 0, 0], "unblock every Bluetooth switch");
+        switch("rfkill2", "bluetooth", "1", "0");
+        assert_eq!(rfkill.blocked(), Some("hard"));
+    }
 
     #[test]
     fn kinds() {
