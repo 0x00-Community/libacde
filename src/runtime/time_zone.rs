@@ -109,6 +109,16 @@ mod tests {
     }
 
     #[test]
+    fn a_nixos_localtime_link_names_the_zone() {
+        let etc = Etc::new("nixos");
+        etc.localtime("/etc/zoneinfo/Asia/Shanghai");
+        assert_eq!(etc.zone(None), "Asia/Shanghai");
+        let etc = Etc::new("store");
+        etc.localtime("/nix/store/0123456789abcdfghijklmnpqrsvwxyz-tzdata-2025b/share/zoneinfo/America/Sao_Paulo");
+        assert_eq!(etc.zone(None), "America/Sao_Paulo");
+    }
+
+    #[test]
     fn without_a_link_etc_timezone_names_the_zone() {
         let etc = Etc::new("file");
         etc.timezone("Europe/Paris\n");

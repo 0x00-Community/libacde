@@ -247,6 +247,23 @@ globalThis.checked = JSON.stringify([denied, granted, gone]);
         assert_eq!(new_york.as_deref(), Some("300 23 America/New_York"));
     }
 
+    #[test]
+    fn a_page_started_without_tz_takes_the_zone_etc_localtime_links_to() {
+        let before = std::env::var("TZ").ok();
+        unsafe { std::env::remove_var("TZ") };
+        let system = crate::runtime::time_zone::local_zone();
+        let seen = page_zone();
+        if let Some(tz) = before {
+            unsafe { std::env::set_var("TZ", tz) };
+        }
+        let zone = jiff::tz::db().get(&system).unwrap_or(jiff::tz::TimeZone::UTC);
+        let at = jiff::Timestamp::from_second(1_767_241_920).unwrap();
+        let local = zone.to_datetime(at);
+        let name = zone.iana_name().filter(|name| !name.eq_ignore_ascii_case("UTC")).unwrap_or("UTC");
+        let offset = -zone.to_offset(at).seconds() / 60;
+        assert_eq!(seen, Some(format!("{offset} {} {name}", local.hour())), "the system zone is {system}");
+    }
+
     fn page_zone() -> Option<String> {
         let platform = WebPlatform::new(Sources::of(Vec::new()));
         let mut seen = Vec::new();
