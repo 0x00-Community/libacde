@@ -5,7 +5,7 @@ members = ["wire"]
 exclude = ["scene", "vendor"]
 
 [workspace.package]
-version = "1.1.10"
+version = "1.2.0"
 license = "AGPL-3.0-only"
 edition = "2024"
 repository = "https://github.com/0x00-Community/libacde"
@@ -32,8 +32,10 @@ links = "acde"
 # manifest/, and the contract level src/host reads from acde-api/api-level
 include = [
   "/src/**", "/build.rs", "/cbindgen.toml", "/include/**", "/protocol/**", "/js/tsconfig.json", "/js/acde.lock", "/js/bundle.ts", "/js/dom/src/**",
-  "/js/packed/**", "/js/page/src/**", "/js/launcher/src/**", "/manifest/**", "/acde-api/api-level", "/acde-api/min-api-level",
-  "/acde-api/legacy-icons.json", "/acde-api/vendor/plugin-api/src/**", "/LICENSE",
+  "/js/packed/**", "/js/page/src/**", "/js/launcher/src/**", "/manifest/**", "/acde-api/**", "/LICENSE",
+  "!/src/**/v8.rs", "!/src/host/bind.rs", "!/src/host/engine.rs", "!/src/host/envelope.rs", "!/src/host/inspector/page.rs",
+  "!/src/host/napi.rs", "!/src/host/world.rs", "!/src/napi/env.rs", "!/src/napi/function.rs", "!/src/napi/js_native_api.rs",
+  "!/src/napi/node_api.rs", "!/src/napi/util.rs", "!/src/napi/value.rs",
 ]
 
 [lib]
