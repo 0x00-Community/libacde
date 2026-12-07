@@ -88,11 +88,13 @@ export class LocalRegistry {
     return roots
   }
 
-  static scan(files: LocalFiles, given: RootDirs, desktopId: string | null): LocalRegistry {
-    const roots = LocalRegistry.roots(given)
+  static scan(files: LocalFiles, given: RootDirs, target: string | { directory: string } | null): LocalRegistry {
+    const desktopDir = typeof target === 'object' && target !== null ? target.directory : null
+    const desktopId = typeof target === 'string' ? target : null
+    const roots = LocalRegistry.roots(desktopDir === null ? given : { ...given, dev: [desktopDir, ...given.dev] })
     const dirs: { dir: string; system: boolean }[] = []
     for (const root of roots) {
-      const candidates = files.readText(join(root.dir, 'package.json')) !== null
+      const candidates = root.dir === desktopDir || files.readText(join(root.dir, 'package.json')) !== null
         ? [root.dir]
         : files.readDir(root.dir).sort().map((name) => join(root.dir, name)).filter((dir) => files.readText(join(dir, 'package.json')) !== null)
       for (const dir of candidates) if (!dirs.some((d) => d.dir === dir)) dirs.push({ dir, system: root.system })
@@ -107,11 +109,15 @@ export class LocalRegistry {
       if (refusal) refused.push(`${p.dir}/package.json: ${refusal}`)
       return !refusal
     })
-    const desktopOf = (p: { manifest: PackageManifest }) => (p.manifest.desktops ?? []).find((d) => desktopId === null || d.id === desktopId)
+    const desktopOf = (p: { dir: string; manifest: PackageManifest }) => {
+      if (desktopDir !== null && p.dir !== desktopDir) return undefined
+      return p.manifest.desktops?.find((d) => desktopId === null || d.id === desktopId)
+    }
     const owner = read.find(desktopOf)
     const unadmitted = owner ? undefined : listed.find(desktopOf)
     if (unadmitted) AppLookup.admit(`desktop ${desktopOf(unadmitted)!.id}`, unadmitted.manifest)
     if (!owner) {
+      if (desktopDir !== null) throw Object.assign(new Error(`${desktopDir}: no acde desktop in its package.json`), { status: 404 })
       const where = roots.map((r) => r.dir).join(':') || 'none'
       const name = desktopId === null ? 'no desktop' : `no desktop ${desktopId}`
       const fix = 'give acdev dev a desktop project (--desktop <folder>; acdev new <name> --template desktop makes one), '
@@ -120,7 +126,7 @@ export class LocalRegistry {
     }
     const packages: LocalPackage[] = read.map((p) => ({ ...p, resources: AppLookup.resources(p.dir, p.manifest), system: p === owner }))
     const desktopPackage = packages[read.indexOf(owner)]!
-    const desktop = LocalRegistry.#desktop(desktopPackage, desktopId, refused)
+    const desktop = LocalRegistry.#desktop(desktopPackage, desktopOf(owner)!, refused)
     const apps: LocalApp[] = []
     for (const pkg of packages) {
       for (const raw of pkg.manifest.apps ?? []) {
@@ -151,8 +157,7 @@ export class LocalRegistry {
     }
   }
 
-  static #desktop(pkg: LocalPackage, wanted: string | null, refused: string[]): LocalDesktop {
-    const desktop = (pkg.manifest.desktops ?? []).find((d) => wanted === null || d.id === wanted)!
+  static #desktop(pkg: LocalPackage, desktop: DesktopManifest, refused: string[]): LocalDesktop {
     const id = desktop.id
     const grants = Manifest.desktopServices(desktop.services)
     if (typeof grants === 'string') throw new Error(`${pkg.dir}/package.json: desktop ${id}: ${grants}`)
