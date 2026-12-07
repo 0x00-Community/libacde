@@ -111,11 +111,12 @@ fn acde(a: &mut Scope<'_, '_>, url: &str, name: &str) -> Result<(String, String)
 pub(super) struct WebPlatform {
     inner: DefaultPlatform,
     sources: Arc<Mutex<Sources>>,
+    zone: String,
 }
 
 impl WebPlatform {
     pub(super) fn new(sources: Arc<Mutex<Sources>>) -> Self {
-        Self { inner: DefaultPlatform::default(), sources }
+        Self { inner: DefaultPlatform::default(), sources, zone: crate::runtime::time_zone::local_zone() }
     }
 }
 
@@ -132,6 +133,10 @@ impl Pool for WebPlatform {
 impl Platform for WebPlatform {
     fn locale(&self) -> Option<String> {
         Some(crate::host::languages::formats())
+    }
+
+    fn time_zone(&self) -> Option<String> {
+        Some(self.zone.clone())
     }
 
     fn now(&self) -> Duration {
@@ -225,5 +230,47 @@ globalThis.checked = JSON.stringify([denied, granted, gone]);
             let answer = runtime.eval(&Source { text: "answer", file: "result.js" }, ScriptKind::Classic).unwrap();
             assert_eq!(runtime.enter(|a| a.local(&answer).as_number()), Some(42.0));
         });
+    }
+
+    #[test]
+    fn a_page_takes_the_time_zone_of_tz_when_it_starts() {
+        let before = std::env::var("TZ").ok();
+        unsafe { std::env::set_var("TZ", "Asia/Shanghai") };
+        let shanghai = page_zone();
+        unsafe { std::env::set_var("TZ", ":/usr/share/zoneinfo/America/New_York") };
+        let new_york = page_zone();
+        match before {
+            Some(tz) => unsafe { std::env::set_var("TZ", tz) },
+            None => unsafe { std::env::remove_var("TZ") },
+        }
+        assert_eq!(shanghai.as_deref(), Some("-480 12 Asia/Shanghai"));
+        assert_eq!(new_york.as_deref(), Some("300 23 America/New_York"));
+    }
+
+    fn page_zone() -> Option<String> {
+        let platform = WebPlatform::new(Sources::of(Vec::new()));
+        let mut seen = Vec::new();
+        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let runtime = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            let zone = || {
+                let text = "(() => { const d = new Date(Date.UTC(2026, 0, 1, 4, 32)); \
+                    return [d.getTimezoneOffset(), d.getHours(), new Intl.DateTimeFormat().resolvedOptions().timeZone].join(' ') })()";
+                let value = runtime.eval(&Source { text, file: "zone.js" }, ScriptKind::Classic).expect("the zone was read");
+                runtime.enter(|a| {
+                    let value = a.local(&value);
+                    a.text_of(value).map(|text| text.to_string()).ok()
+                })
+            };
+            seen.push(zone());
+            let started = std::env::var("TZ").ok();
+            unsafe { std::env::set_var("TZ", "Europe/London") };
+            seen.push(zone());
+            match started {
+                Some(tz) => unsafe { std::env::set_var("TZ", tz) },
+                None => unsafe { std::env::remove_var("TZ") },
+            }
+        });
+        assert_eq!(seen[0], seen[1], "an open page keeps the zone it started with");
+        seen.remove(0)
     }
 }

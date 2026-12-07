@@ -1,8 +1,7 @@
 use serde_json::{Value, json};
 use zbus::OwnedObjectPath;
 
-use super::linked_zone;
-use super::linux::{read, said, system_bus};
+use super::linux::{said, system_bus};
 
 use crate::runtime::dbus::Proxy;
 
@@ -21,7 +20,7 @@ fn timedate() -> Result<Proxy<'static>, String> {
 }
 
 fn local_zone() -> String {
-    linked_zone().or_else(|| read("/etc/timezone")).unwrap_or_else(|| "UTC".to_owned())
+    crate::runtime::time_zone::system_zone().unwrap_or_else(|| "UTC".to_owned())
 }
 
 struct Synced {

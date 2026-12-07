@@ -48,11 +48,7 @@ pub fn system_call(call: SysCall) -> Result<Value, String> {
 
 const SKIP_GIB: u64 = 1 << 30;
 
+#[cfg(target_os = "macos")]
 fn linked_zone() -> Option<String> {
-    let target = std::fs::read_link("/etc/localtime").ok()?;
-    zone_of(&target.to_string_lossy())
-}
-
-fn zone_of(target: &str) -> Option<String> {
-    target.split_once("zoneinfo/").map(|(_, zone)| zone.to_owned())
+    crate::runtime::time_zone::linked(std::path::Path::new("/etc/localtime"))
 }

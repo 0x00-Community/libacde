@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(server_of("# comment\nserver time.apple.com\nserver other\n").as_deref(), Some("time.apple.com"));
         assert_eq!(server_of("pool x\n"), None);
         assert_eq!(host_name("my-mac.local"), "my-mac");
-        assert_eq!(super::super::zone_of("/var/db/timezone/zoneinfo/Asia/Singapore").as_deref(), Some("Asia/Singapore"));
+        assert_eq!(crate::runtime::time_zone::zone_of("/var/db/timezone/zoneinfo/Asia/Singapore").as_deref(), Some("Asia/Singapore"));
         assert_eq!(image_kind(&[0xff, 0xd8, 0xff, 0xe0]), Some("jpg"));
         assert_eq!(image_kind(b"\0\0\0\x18ftypheic"), None);
     }

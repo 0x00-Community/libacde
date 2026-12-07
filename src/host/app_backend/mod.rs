@@ -283,6 +283,7 @@ j8::runtime! {
 struct BackendPlatform {
     clock: DefaultPlatform,
     loader: Loader,
+    zone: String,
 }
 
 impl Pool for BackendPlatform {
@@ -298,6 +299,7 @@ impl Pool for BackendPlatform {
 impl Platform for BackendPlatform {
     fn now(&self) -> Duration { self.clock.now() }
     fn wall_clock(&self) -> Duration { self.clock.wall_clock() }
+    fn time_zone(&self) -> Option<String> { Some(self.zone.clone()) }
 
     fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), JsError> {
         use modules::Loader as _;
@@ -316,7 +318,7 @@ impl Platform for BackendPlatform {
 }
 
 fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoint>, on_exit: Callback, hold: Hold) {
-    let platform = BackendRuntime::platform(BackendPlatform { clock: DefaultPlatform::default(), loader });
+    let platform = BackendRuntime::platform(BackendPlatform { clock: DefaultPlatform::default(), loader, zone: crate::runtime::time_zone::local_zone() });
     let mut code = 0;
     if !endpoint.stopping.load(Ordering::Acquire) {
         let info = serde_json::json!({

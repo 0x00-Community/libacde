@@ -41,6 +41,7 @@ mod rt;
 mod sound;
 mod sync;
 mod terminal;
+pub mod time_zone;
 #[cfg(target_os = "linux")]
 mod voice;
 #[cfg(target_os = "linux")]

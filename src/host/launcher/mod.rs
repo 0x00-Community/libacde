@@ -19,7 +19,7 @@ j8::runtime! {
     }
 }
 
-struct Files(DefaultPlatform);
+struct Files(DefaultPlatform, String);
 
 impl Pool for Files {
     fn threads(&self) -> usize {
@@ -38,6 +38,10 @@ impl Platform for Files {
 
     fn wall_clock(&self) -> Duration {
         self.0.wall_clock()
+    }
+
+    fn time_zone(&self) -> Option<String> {
+        Some(self.1.clone())
     }
 
     fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), JsError> {
@@ -77,7 +81,7 @@ fn install(a: &mut Scope<'_, '_>, argv: &[String], platform: crate::host::platfo
 }
 
 fn launch(argv: &[String], platform: crate::host::platform::Shared, script: Option<String>) -> Result<i32, String> {
-    let files = J8Launcher::platform(Files(DefaultPlatform::default()));
+    let files = J8Launcher::platform(Files(DefaultPlatform::default(), crate::runtime::time_zone::local_zone()));
     j8::EventLoopSet::scope(&files, NonZeroUsize::MIN, |set| {
         let rt = J8Launcher::runtime(set, j8::executor::Executor::default()).map_err(|e| format!("j8: {e}"))?;
         let argv = argv.to_vec();
