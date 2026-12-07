@@ -371,8 +371,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires Vulkan dma-buf export and EGL native fence sync"]
     fn a_vulkan_dma_buf_imports_renders_and_signals_a_fence_that_can_be_waited_for() {
-        let Some(vulkan) = crate::vello::Device::exporting() else { return };
+        let vulkan = crate::vello::Device::exporting();
         let (_kept, exported) = crate::vello::Exported::texture(&vulkan.device, SIZE).expect("an exported image");
         let (device, queue) = gles();
         let egl = Egl::new(&device).expect("EGL dma-buf import");

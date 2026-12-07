@@ -563,3 +563,37 @@ impl std::ops::Deref for Gpu {
         &self.shared
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a Vulkan GPU that exports sync files"]
+    fn a_sync_file_wait_finishes_a_mapping() {
+        let device = crate::vello::Device::open_hardware().expect("a Vulkan device that exports sync files");
+        assert_ne!(device.info.device_type, wgpu::DeviceType::Cpu, "sync file export requires a hardware GPU");
+        let gpu = device.gpu();
+        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 256,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.clear_buffer(&buffer, 0, None);
+        gpu.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+        let started = Instant::now();
+        loop {
+            assert!(gpu.wait_fence(), "the Vulkan device did not export a sync file");
+            if let Ok(result) = rx.try_recv() {
+                result.expect("the buffer mapping completes after the sync file signals");
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "the sync file wait did not complete the mapping");
+        }
+        buffer.unmap();
+    }
+}

@@ -679,8 +679,10 @@ impl Signals {
 
 #[cfg(test)]
 impl Device {
-    pub(crate) fn exporting() -> Option<Self> {
-        Self::open_hardware().inspect_err(|why| eprintln!("skipped: no Vulkan device here that exports dma-bufs ({why})")).ok()
+    pub(crate) fn exporting() -> Self {
+        let device = Self::open_hardware().expect("a Vulkan device that exports dma-bufs");
+        assert_ne!(device.info.device_type, wgpu::DeviceType::Cpu, "dma-buf export requires a hardware GPU");
+        device
     }
 }
 
@@ -691,8 +693,9 @@ mod tests {
     const SIZE: (u32, u32) = (64, 32);
 
     #[test]
+    #[ignore = "requires a Vulkan GPU that exports dma-bufs"]
     fn the_default_export_stays_a_linear_rgba_image() {
-        let Some(device) = Device::exporting() else { return };
+        let device = Device::exporting();
         let (texture, exported) = Exported::texture(&device.device, SIZE).expect("an exported image");
         assert_eq!(texture.format(), wgpu::TextureFormat::Rgba8Unorm);
         assert_eq!(exported.dmabuf().modifier, Dmabuf::LINEAR);
@@ -700,8 +703,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a Vulkan GPU that exports dma-bufs"]
     fn a_render_target_exports_in_the_format_and_modifier_asked_for() {
-        let Some(device) = Device::exporting() else { return };
+        let device = Device::exporting();
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC;
         let request = Export { size: SIZE, format: wgpu::TextureFormat::Bgra8Unorm, modifiers: &[Dmabuf::LINEAR], usage };
         let (texture, exported) = Exported::export(&device.device, &request).expect("an exported render target");
@@ -711,8 +715,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a Vulkan GPU that exports dma-bufs"]
     fn an_export_without_a_modifier_or_in_another_format_is_refused() {
-        let Some(device) = Device::exporting() else { return };
+        let device = Device::exporting();
         let usage = wgpu::TextureUsages::COPY_SRC;
         let none = Export { size: SIZE, format: wgpu::TextureFormat::Rgba8Unorm, modifiers: &[], usage };
         assert!(Exported::export(&device.device, &none).is_err());

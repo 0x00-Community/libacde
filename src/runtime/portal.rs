@@ -376,15 +376,13 @@ mod tests {
 
     #[test]
     fn against_a_stand_in_portal() {
-        let Some((mut daemon, address, dir)) = private_bus("portal") else {
-            eprintln!("no dbus-daemon: skipped");
-            return;
-        };
-        let connect = || block_on(zbus::connection::Builder::address(address.as_str()).build()).unwrap();
+        let bus = private_bus("portal");
+        let connect = || block_on(zbus::connection::Builder::address(bus.address.as_str()).build()).unwrap();
         assert!(FileChooser::on(connect()).is_err());
         let calls = Calls::default();
         let _portal =
-            block_on(zbus::connection::Builder::address(address.as_str()).name(PORTAL).serve_at(PORTAL_PATH, Stand { calls: calls.clone() }).build()).unwrap();
+            block_on(zbus::connection::Builder::address(bus.address.as_str()).name(PORTAL).serve_at(PORTAL_PATH, Stand { calls: calls.clone() }).build())
+                .unwrap();
         let chooser = FileChooser::on(connect()).unwrap();
         let open =
             |title: &str, multiple: bool, list: &[Filter]| chooser.request("OpenFile", title, options([("multiple", Variant::from(multiple))], list)).unwrap();
@@ -419,9 +417,6 @@ mod tests {
         assert_eq!(calls[5].2["filters"].value_signature().to_string(), "a(sa(us))");
         assert!(!calls[6].2.contains_key("filters"));
         assert_eq!(bool::try_from(calls[7].2["directory"].clone()).ok(), Some(true));
-        _ = daemon.kill();
-        _ = daemon.wait();
-        _ = std::fs::remove_dir_all(dir);
     }
 
     struct Settings {
@@ -448,17 +443,14 @@ mod tests {
 
     #[test]
     fn color_scheme_against_a_stand_in_portal() {
-        let Some((mut daemon, address, dir)) = private_bus("portal") else {
-            eprintln!("no dbus-daemon: skipped");
-            return;
-        };
-        let connect = || block_on(zbus::connection::Builder::address(address.as_str()).build()).unwrap();
+        let bus = private_bus("portal");
+        let connect = || block_on(zbus::connection::Builder::address(bus.address.as_str()).build()).unwrap();
         let client = connect();
         assert!(Appearance::read(&client).is_err());
         let scheme = Arc::new(std::sync::atomic::AtomicU32::new(1));
         let read_one = Arc::new(AtomicBool::new(true));
         let portal = block_on(
-            zbus::connection::Builder::address(address.as_str())
+            zbus::connection::Builder::address(bus.address.as_str())
                 .name(PORTAL)
                 .serve_at(PORTAL_PATH, Settings { scheme: scheme.clone(), read_one: read_one.clone() })
                 .build(),
@@ -492,9 +484,6 @@ mod tests {
             seen,
             [("org.gnome.desktop.interface".to_string(), "gtk-theme".to_string(), false), (APPEARANCE.to_string(), COLOR_SCHEME.to_string(), true)]
         );
-        _ = daemon.kill();
-        _ = daemon.wait();
-        _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

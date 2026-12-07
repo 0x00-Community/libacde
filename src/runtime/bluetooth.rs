@@ -958,13 +958,10 @@ mod tests {
 
     #[test]
     fn against_a_stand_in_bluez() {
-        let Some((mut daemon, address, dir)) = private_bus("bluetooth") else {
-            eprintln!("no dbus-daemon: skipped");
-            return;
-        };
+        let bus = private_bus("bluetooth");
         let device = "/org/bluez/hci0/dev_00_11_22_33_44_55";
         let _bluez = block_on(
-            zbus::connection::Builder::address(address.as_str())
+            zbus::connection::Builder::address(bus.address.as_str())
                 .name(BLUEZ)
                 .serve_at("/", zbus::fdo::ObjectManager)
                 .serve_at("/org/bluez", StandManager::default())
@@ -974,8 +971,8 @@ mod tests {
                 .build(),
         )
         .unwrap();
-        let client = block_on(zbus::connection::Builder::address(address.as_str()).build()).unwrap();
-        let bt = Bluetooths::on(client, dir.join("bluetooth.json")).unwrap();
+        let client = block_on(zbus::connection::Builder::address(bus.address.as_str()).build()).unwrap();
+        let bt = Bluetooths::on(client, bus.dir.0.join("bluetooth.json")).unwrap();
 
         let state = bt.call(BtCall::State).unwrap();
         assert_eq!(state["available"], true);
@@ -992,7 +989,7 @@ mod tests {
         bt.call(BtCall::SetPowered { on: false }).unwrap();
         let seen = changed.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(seen["powered"], false);
-        let saved: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("bluetooth.json")).unwrap()).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(bus.dir.0.join("bluetooth.json")).unwrap()).unwrap();
         assert_eq!(saved["powered"], false);
         bt.call(BtCall::SetPowered { on: true }).unwrap();
         bt.call(BtCall::SetOnLogin { mode: "off".into() }).unwrap();
@@ -1029,9 +1026,5 @@ mod tests {
         bt.call(BtCall::Forget { id: device.into() }).unwrap();
         assert_eq!(bt.call(BtCall::State).unwrap()["devices"].as_array().map(Vec::len), Some(0));
         assert!(bt.call(BtCall::Connect { id: "/etc/passwd".into() }).is_err());
-
-        _ = daemon.kill();
-        _ = daemon.wait();
-        _ = std::fs::remove_dir_all(dir);
     }
 }

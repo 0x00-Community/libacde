@@ -119,29 +119,39 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + '
 }
 
 #[cfg(all(test, target_os = "linux"))]
-fn private_bus(name: &str) -> Option<(std::process::Child, String, std::path::PathBuf)> {
+struct PrivateBus {
+    daemon: std::process::Child,
+    pub(crate) address: String,
+    pub(crate) dir: crate::storage::testing::TempDir,
+}
+
+#[cfg(all(test, target_os = "linux"))]
+impl Drop for PrivateBus {
+    fn drop(&mut self) {
+        _ = self.daemon.kill();
+        _ = self.daemon.wait();
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+fn private_bus(name: &str) -> PrivateBus {
     use std::io::BufRead;
-    static BUSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = BUSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("acde-{name}-test-{}-{n}", std::process::id()));
-    std::fs::create_dir_all(&dir).ok()?;
-    let config = dir.join("bus.conf");
+    let dir = crate::storage::testing::TempDir::new(name);
+    let config = dir.0.join("bus.conf");
     let policy = "<policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy>";
-    std::fs::write(&config, format!("<busconfig><type>session</type><listen>unix:dir={}</listen><auth>EXTERNAL</auth>{policy}</busconfig>", dir.display()))
-        .ok()?;
-    let mut daemon = std::process::Command::new("dbus-daemon")
+    std::fs::write(&config, format!("<busconfig><type>session</type><listen>unix:dir={}</listen><auth>EXTERNAL</auth>{policy}</busconfig>", dir.0.display()))
+        .expect("a configuration for the test D-Bus daemon");
+    let daemon = std::process::Command::new("dbus-daemon")
         .arg(format!("--config-file={}", config.display()))
         .arg("--print-address")
         .arg("--nofork")
         .stdout(std::process::Stdio::piped())
         .spawn()
-        .ok()?;
-    let mut address = String::new();
-    std::io::BufReader::new(daemon.stdout.take()?).read_line(&mut address).ok()?;
-    let address = address.trim().to_string();
-    if address.is_empty() {
-        _ = daemon.kill();
-        panic!("dbus-daemon printed no address: {:?}", daemon.wait());
-    }
-    Some((daemon, address, dir))
+        .expect("dbus-daemon is required for Linux D-Bus tests");
+    let mut bus = PrivateBus { daemon, address: String::new(), dir };
+    let stdout = bus.daemon.stdout.take().expect("the daemon address pipe");
+    std::io::BufReader::new(stdout).read_line(&mut bus.address).expect("read the D-Bus daemon address");
+    bus.address = bus.address.trim().to_owned();
+    assert!(!bus.address.is_empty(), "dbus-daemon printed no address");
+    bus
 }

@@ -47,7 +47,7 @@ fn open_fails_only_when_every_tier_fails() {
 #[test]
 fn presented_frames_leave_the_count_once_the_gpu_is_done_with_them() {
     use std::sync::atomic::Ordering;
-    let Ok((_, _, gpu)) = acde::gpu::Gpu::open("frames test") else { return };
+    let (_, _, gpu) = acde::gpu::Gpu::open("frames test").expect("a GPU for the frame completion test");
     for _ in 0..2 {
         let encoder = gpu.device.create_command_encoder(&Default::default());
         gpu.submit([encoder.finish()]);
@@ -67,18 +67,7 @@ fn presented_frames_leave_the_count_once_the_gpu_is_done_with_them() {
 
 #[test]
 fn a_held_poll_finishes_a_mapping_without_anyone_else_polling() {
-    let Ok((_, _, gpu)) = acde::gpu::Gpu::open("poll test") else { return };
-    mappings_finish(gpu);
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn a_held_poll_waits_on_a_sync_file_where_the_device_exports_them() {
-    let Ok(device) = acde::gpu::Device::open_hardware() else { return };
-    mappings_finish(acde::gpu::Gpu::new(device.device.clone(), device.queue.clone(), device.info.clone()));
-}
-
-fn mappings_finish(gpu: std::sync::Arc<acde::gpu::Gpu>) {
+    let (_, _, gpu) = acde::gpu::Gpu::open("poll test").expect("a GPU for the held polling test");
     let usage = acde::gpu::wgpu::BufferUsages::MAP_READ | acde::gpu::wgpu::BufferUsages::COPY_DST;
     let buffer = gpu.device.create_buffer(&acde::gpu::wgpu::BufferDescriptor { label: None, size: 256, usage, mapped_at_creation: false });
     for round in 0..3 {

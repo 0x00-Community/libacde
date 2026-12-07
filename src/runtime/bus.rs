@@ -154,11 +154,8 @@ mod tests {
 
     #[test]
     fn calls_reach_the_handler_and_its_errors_the_caller() {
-        let Some((mut daemon, address, dir)) = private_bus("bus") else {
-            eprintln!("no dbus-daemon: skipped");
-            return;
-        };
-        let builder = || connection::Builder::address(address.as_str());
+        let bus = private_bus("bus");
+        let builder = || connection::Builder::address(bus.address.as_str());
         let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
         let record = seen.clone();
         let handler: Handler = Arc::new(move |request| {
@@ -174,9 +171,15 @@ mod tests {
         files.call::<_, _, ()>("ShowFolders", &(vec!["file:///home/u"], "token")).unwrap();
         DesktopBus::send_on(&caller, &["/home/u/c.md".into()], "editor").unwrap();
         let refused = DesktopBus::send_on(&caller, &["file:///refused".into()], "");
-        assert!(matches!(refused, Err(zbus::Error::MethodError(_, Some(ref m), _)) if m == "not inside any workspace"), "{refused:?}");
+        assert!(
+            matches!(refused, Err(zbus::Error::FDO(ref error)) if matches!(&**error, zbus::fdo::Error::Failed(message) if message == "not inside any workspace")),
+            "{refused:?}"
+        );
         let empty = files.call::<_, _, ()>("ShowFolders", &(Vec::<String>::new(), ""));
-        assert!(empty.is_err());
+        assert!(
+            matches!(empty, Err(zbus::Error::FDO(ref error)) if matches!(&**error, zbus::fdo::Error::InvalidArgs(message) if message == "no URIs")),
+            "{empty:?}"
+        );
         let seen = seen.lock().unwrap();
         assert_eq!(
             *seen,
@@ -189,8 +192,5 @@ mod tests {
         );
         let other = DesktopBus::serve(builder(), Arc::new(|_| Box::pin(async { Ok(()) }))).unwrap();
         assert_eq!(other.owned, [FILE_MANAGER, ACDE]);
-        _ = daemon.kill();
-        _ = daemon.wait();
-        _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -1,8 +1,8 @@
 use acde::webgl::consts::*;
 use acde::webgl::{Attributes, Context, Setter};
 
-fn gpu() -> Option<std::sync::Arc<acde::gpu::Gpu>> {
-    acde::gpu::Gpu::open("webgl test").ok().map(|(.., g)| g)
+fn gpu() -> std::sync::Arc<acde::gpu::Gpu> {
+    acde::gpu::Gpu::open("webgl test").expect("a GPU for the WebGL render tests").2
 }
 
 fn program(gl: &mut Context, vs: &str, fs: &str) -> u32 {
@@ -35,7 +35,7 @@ fn floats(v: &[f32]) -> Vec<u8> {
 #[test]
 fn triangle_and_clear() {
     let _ = env_logger::builder().is_test(true).try_init();
-    let Some(gpu) = gpu() else { return };
+    let gpu = gpu();
     for (webgl2, antialias) in [(false, false), (true, true)] {
         let mut gl = Context::new(gpu.clone(), webgl2, Attributes { antialias, ..Default::default() }, 64, 64);
         gl.clear_color(0.0, 0.0, 1.0, 1.0);
@@ -84,7 +84,7 @@ fn triangle_and_clear() {
 
 #[test]
 fn culling_and_front_facing() {
-    let Some(gpu) = gpu() else { return };
+    let gpu = gpu();
     let mut gl = Context::new(gpu, true, Attributes { antialias: false, ..Default::default() }, 8, 8);
     let p = program(
         &mut gl,
@@ -111,7 +111,7 @@ fn culling_and_front_facing() {
 
 #[test]
 fn converted_attributes() {
-    let Some(gpu) = gpu() else { return };
+    let gpu = gpu();
     let mut gl = Context::new(gpu, true, Attributes { antialias: false, ..Default::default() }, 8, 8);
     let p = program(
         &mut gl,
@@ -139,7 +139,7 @@ fn converted_attributes() {
 
 #[test]
 fn robustness_and_mrt() {
-    let Some(gpu) = gpu() else { return };
+    let gpu = gpu();
     let mut gl = Context::new(gpu, true, Attributes { antialias: false, ..Default::default() }, 8, 8);
     let t = gl.create_texture();
     gl.bind_texture(TEXTURE_2D, Some(t));
@@ -207,7 +207,7 @@ fn robustness_and_mrt() {
 #[test]
 fn multisampled_depth_resolve() {
     let _ = env_logger::builder().is_test(true).try_init();
-    let Some(gpu) = gpu() else { return };
+    let gpu = gpu();
     let mut gl = Context::new(gpu, true, Attributes { antialias: false, ..Default::default() }, 8, 8);
     let p = program(
         &mut gl,
@@ -262,7 +262,7 @@ fn multisampled_depth_resolve() {
 #[test]
 fn wide_points() {
     let _ = env_logger::builder().is_test(true).try_init();
-    let Some(gpu) = gpu() else { return };
+    let gpu = gpu();
     let mut gl = Context::new(gpu, false, Attributes { antialias: false, ..Default::default() }, 8, 8);
     let p = program(
         &mut gl,
@@ -289,7 +289,7 @@ fn wide_points() {
 
 #[test]
 fn attributes_sharing_a_buffer() {
-    let Some(gpu) = gpu() else { return };
+    let gpu = gpu();
     let mut gl = Context::new(gpu, true, Attributes { antialias: false, ..Default::default() }, 8, 8);
     let p = program(
         &mut gl,

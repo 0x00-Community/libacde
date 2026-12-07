@@ -52,6 +52,7 @@ fn same_font_face_registers_once() {
 #[test]
 fn image_cache_is_bounded() {
     let (doc, body) = page();
+    const CAPACITY: u32 = 256;
     for round in 0..300 {
         let img = doc.create_element("img").unwrap();
         let svg = format!(
@@ -60,10 +61,17 @@ fn image_cache_is_bounded() {
         );
         doc.set_attribute(img, "src", &svg).unwrap();
         doc.append_child(body, img).unwrap();
-        doc.scene();
+        let started = Instant::now();
+        loop {
+            let state = doc.image_state(img).unwrap();
+            if state == [8.0, 8.0, 1.0] {
+                break;
+            }
+            assert!(state[2] == 0.0 && started.elapsed() < Duration::from_secs(5), "image {round} did not load: {state:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(doc.stats().images, (round + 1).min(CAPACITY), "cache after loading image {round}");
         doc.remove(img).unwrap();
         doc.release(img).unwrap();
     }
-    let s = settle(&doc, |s| s.images >= 256);
-    assert!(s.images <= 256, "{s:?}");
 }
