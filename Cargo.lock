@@ -2695,9 +2695,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "j8"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b0a0e6574295dc4cf48a02239181cb71c8edb2fc2a84034d438284901485460"
+checksum = "b2bcf2b34ef8c4aa8775a4e961a3f518d8d4fde8e9c005a197a8e1057a097926"
 dependencies = [
  "j8binding",
  "j8builtins",
@@ -2713,9 +2713,9 @@ dependencies = [
 
 [[package]]
 name = "j8binding"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e27267d6ca93ce29b627fb377480da6f9df73a20b08e410da1b6dbf25321b31b"
+checksum = "60a40a6fa7c222cd128c7fb21e086e82682bdfe8c1307f5d494dcc287432e553"
 dependencies = [
  "j8framework",
  "j8lockfree",
@@ -2725,9 +2725,9 @@ dependencies = [
 
 [[package]]
 name = "j8builtins"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d3c190cf9c67b7b3d671ee574a5d1cffd72215daf45bf6741099735d873516a"
+checksum = "676e22ee583c5ebb763529d15df6b5e3dce9db2ab1ca137f7eae885cc3a88035"
 dependencies = [
  "fixed_decimal",
  "icu_calendar",
@@ -2757,18 +2757,18 @@ dependencies = [
 
 [[package]]
 name = "j8bytecode"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8545ba82a1abada4456bcf9c1f962c7ec2fedb48a63cbf97e8a496d15cca850a"
+checksum = "bbd5730f5ed1ee5af97f4cec92ed857d281ec389d12770e2ed00d970273c26a6"
 dependencies = [
  "j8macros",
 ]
 
 [[package]]
 name = "j8compiler"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b53c02f44bfe26a177f684799f0e596a4bd2dd46a33345b97001db0a388af19"
+checksum = "728fbafc084133089e4e9936853a74df5dbb308e1f951452c87fc655c468fd9d"
 dependencies = [
  "j8bytecode",
  "j8framework",
@@ -2785,9 +2785,9 @@ dependencies = [
 
 [[package]]
 name = "j8executor"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15228bd97c4a19c9ff360ab9f6279a381fbeb48e64304efa16ca3c60075b3be5"
+checksum = "1c544e213ea51bbcdba8cc95e5fdae6b0bab4d3d5b8976ec1d3945e5886cb7e7"
 dependencies = [
  "j8bytecode",
  "j8compiler",
@@ -2801,9 +2801,9 @@ dependencies = [
 
 [[package]]
 name = "j8framework"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f32c82ffae32100a07d105403605bed2d61b4d77b2f396fac79cbb41a38eac9"
+checksum = "2799de96abaea2f36fd8498bb2afc72541821a99a8e688b43417afd15c89e68b"
 dependencies = [
  "hashbrown",
  "j8lockfree",
@@ -2819,15 +2819,15 @@ dependencies = [
 
 [[package]]
 name = "j8lockfree"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2780b9fef4191b1d83f2513a505433990f81fddee614b05e264a35c9943ae02f"
+checksum = "d60e0d956e9d30e88d9e1bd09be9acdd13de1f2eb89454b7f78897ba1579b9c9"
 
 [[package]]
 name = "j8macros"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e97b1c0222b4e7c1a83b56d3f44b9e8db2df460ffa3f9b877735844dfa23d05e"
+checksum = "245ab9e38a4f3982555b1684ca80855c781665845d043621ce3241f96c7c9568"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2838,9 +2838,9 @@ dependencies = [
 
 [[package]]
 name = "j8napi"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be97e690db89e1158cc88b691efd0ce5d9424eeaab1c486ef2a67eec52de788e"
+checksum = "b8d55577a54f3680537d7502fd2e006664dbb3e8fa05b424c6f974eaf8f390b9"
 dependencies = [
  "j8framework",
  "j8lockfree",
@@ -2849,9 +2849,9 @@ dependencies = [
 
 [[package]]
 name = "j8platform"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8d313600e02f0a2580d2cad1f32e6405738b825bf678f332f924be08d77be92f"
+checksum = "e070b2b5ce4d6b13ccefbb34d9d52b7696d2cb5de9880e62d87e75a3820730b6"
 dependencies = [
  "dunce",
  "j8framework",
@@ -2860,9 +2860,9 @@ dependencies = [
 
 [[package]]
 name = "j8taskqueue"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a625e1f3cc8118ad65e571782a6fcd53fae9eacdf31bd52cc9bb369b4b562690"
+checksum = "131b923fc9d94b0bacd0f5d9c18f5582732dc0dd0de5c8150128f619b3938032"
 dependencies = [
  "j8lockfree",
 ]
@@ -3414,18 +3414,18 @@ dependencies = [
 
 [[package]]
 name = "moremath"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "222dac42f563bfc4a31cd3b66903973f70d3864c760db64c1e512dcbe31111f0"
+checksum = "8ed37cb34d17d460409c667e3efa06fac4989358699c57ae0292897af6d47e6e"
 dependencies = [
  "moremath-macros",
 ]
 
 [[package]]
 name = "moremath-macros"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2b348c5959e73e3edf51d9a6e54fa7a1dd7fa2cfc357b7e79eb9104e8ce4caf"
+checksum = "4e0185fd50e725730729f92433ae4278e9192d09644f81a0f5d5156370603fb0"
 dependencies = [
  "proc-macro2",
  "quote",

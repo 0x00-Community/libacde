@@ -91,12 +91,20 @@ impl Args for J8Args<'_, '_, '_> {
     }
 
     fn with_bytes(&mut self, i: usize, f: &mut dyn FnMut(&[u8])) -> bool {
-        self.with_bytes_mut(i, &mut |bytes| f(bytes))
+        let read = read_buffer(self.a, self.at(i), &mut *f);
+        let Some(read) = self.settled(read) else { return false };
+        if read.is_none() {
+            f(&[]);
+        }
+        true
     }
 
     fn with_bytes_mut(&mut self, i: usize, f: &mut dyn FnMut(&mut [u8])) -> bool {
         let found = <j8::BufferRef as j8::FromJs>::from_js(self.a, self.at(i));
         let Some(buffer) = self.settled(found) else { return false };
+        if immutable(buffer) {
+            return false;
+        }
         if buffer.with(self.a, |bytes| f(bytes)).is_none() {
             f(&mut []);
         }
@@ -232,8 +240,7 @@ fn input<'s>(a: &mut Scope<'s, '_>, value: JsValue<'s>, depth: usize) -> Result<
     let buffer =
         matches!(object.borrow().kind, j8::frame::ObjectKind::ArrayBuffer(_) | j8::frame::ObjectKind::TypedArray(..) | j8::frame::ObjectKind::DataView(_));
     if buffer {
-        let view = <j8::BufferRef as j8::FromJs>::from_js(a, value)?;
-        return Ok(Input::Bytes(view.with(a, |bytes| bytes.to_vec()).unwrap_or_default()));
+        return Ok(Input::Bytes(read_buffer(a, value, <[u8]>::to_vec)?.unwrap_or_default()));
     }
     if depth == 0 || a.is_callable(value) {
         return Ok(Input::Other);
@@ -254,6 +261,20 @@ fn input<'s>(a: &mut Scope<'s, '_>, value: JsValue<'s>, depth: usize) -> Result<
         fields.push((key, input(a, field, depth - 1)?));
     }
     Ok(Input::Object(fields))
+}
+
+fn immutable(view: j8::BufferRef<'_>) -> bool {
+    matches!(&view.buffer().borrow().kind, j8::frame::ObjectKind::ArrayBuffer(data) if data.is_immutable())
+}
+
+fn read_buffer<'s, T>(a: &mut Scope<'s, '_>, value: JsValue<'s>, read: impl FnOnce(&[u8]) -> T) -> Result<Option<T>, JsError> {
+    let view = <j8::BufferRef as j8::FromJs>::from_js(a, value)?;
+    if immutable(view) {
+        let j8::Bytes(bytes) = j8::FromJs::from_js(a, value)?;
+        Ok(Some(read(&bytes)))
+    } else {
+        Ok(view.with(a, |bytes| read(bytes)))
+    }
 }
 
 fn buffer_value<'s>(a: &mut Scope<'s, '_>, buffer: Buffer) -> Result<JsValue<'s>, JsError> {
@@ -414,8 +435,31 @@ mod tests {
     use std::task::{Context, Poll, Wake, Waker};
 
     use super::super::tasks::{Next, Waiting};
-    use super::Off;
-    use crate::host::binding::{Executor, Later, Value};
+    use super::{J8Args, Off};
+    use crate::host::binding::{Args, Executor, Input, Later, Value};
+
+    #[test]
+    fn an_immutable_buffer_view_can_be_read_but_not_borrowed_for_writing() {
+        use j8::frame::{ScriptKind, Source};
+
+        let platform = j8::platform::DefaultPlatform::default();
+        j8::EventLoopSet::scope(&platform, std::num::NonZeroUsize::MIN, |set| {
+            let runtime = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            let view = runtime
+                .eval(
+                    &Source { file: "immutable-view.js", text: "new DataView(new Uint8Array([1, 2, 3, 4]).buffer.transferToImmutable(), 1, 2)" },
+                    ScriptKind::Classic,
+                )
+                .unwrap();
+            runtime.enter(|a| {
+                let args = [a.local(&view)];
+                let mut native = J8Args { a, args: &args };
+                assert!(native.with_bytes(0, &mut |bytes| assert_eq!(bytes, [2, 3])));
+                assert!(matches!(native.input(0), Input::Bytes(bytes) if bytes == [2, 3]));
+                assert!(!native.with_bytes_mut(0, &mut |_| panic!("immutable buffer was writable")));
+            });
+        });
+    }
 
     #[derive(Default)]
     struct Count(AtomicUsize);

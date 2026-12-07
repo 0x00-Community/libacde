@@ -46,7 +46,7 @@ crate-type = ["rlib", "cdylib"]
 acde-scene = { workspace = true }
 # runtime/fs/workspace/userdirs.rs: the XDG user folders, one reading shared with acdes's manager and session (std only, no new crates)
 acde-dirs = { workspace = true }
-j8 = { version = "=0.6.2", features = ["json", "intl", "napi"] }
+j8 = { version = "=0.6.3", features = ["json", "intl", "napi"] }
 oxc_allocator = "=0.158.0"
 oxc_ast = "=0.158.0"
 oxc_ast_visit = "=0.158.0"

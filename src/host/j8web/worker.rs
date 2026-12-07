@@ -91,7 +91,7 @@ fn seal<'s>(a: &mut Scope<'s, '_>, serialized: JsValue<'s>, transfer: JsValue<'s
     let mut buffers: Vec<JsValue<'s>> = Vec::with_capacity(items.len());
     for (i, item) in items.into_iter().enumerate() {
         let state = item.as_object().and_then(|o| match &o.borrow().kind {
-            ObjectKind::ArrayBuffer(b) if !b.shared => Some(b.bytes.is_some()),
+            ObjectKind::ArrayBuffer(b) if b.is_detachable() => Some(b.bytes().is_some()),
             _ => None,
         });
         match state {
@@ -393,5 +393,40 @@ impl Start {
             }
             ended
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rejected_transfer_list_leaves_its_buffers_attached() {
+        let platform = j8::platform::DefaultPlatform::default();
+        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let runtime = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            runtime.enter(|a| {
+                j8::Glue::function(a, a.context.global, "seal", |a, _, args| seal(a, arg(args, 0), arg(args, 1)).map(|_| JsValue::Undefined), 2);
+            });
+            let source = Source {
+                file: "worker-transfer.js",
+                text: r#"
+const data = new Uint8Array([42]);
+const valid = new ArrayBuffer(4);
+const detached = new ArrayBuffer(4);
+detached.transfer();
+const immutable = new ArrayBuffer(4).transferToImmutable();
+for (const invalid of [immutable, new SharedArrayBuffer(4), detached, valid]) {
+    let rejected = false;
+    try { seal(data, [valid, invalid]); }
+    catch (error) { rejected = error.message.includes('DataCloneError'); }
+    if (!rejected || valid.byteLength !== 4) throw new Error('invalid transfer changed the list');
+}
+seal(data, [valid]);
+if (valid.byteLength !== 0 || immutable.byteLength !== 4) throw new Error('incorrect detach');
+"#,
+            };
+            assert!(runtime.eval(&source, ScriptKind::Classic).is_ok(), "{}", super::super::uncaught(&runtime));
+        });
     }
 }
