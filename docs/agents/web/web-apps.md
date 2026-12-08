@@ -74,6 +74,21 @@
     它的那次请求的 id). `CSSStyleSheet` 对象建的时候按这个 id (`sheetSerial`) 绑定到这一张表: `link.sheet` 在 id 变了时给新对象; 旧对象和从它
     拿走的 `cssRules` 每次读都核对 id, link 换了表之后读到的是空 (不会读到后来那张表的规则), 往里 `insertRule` 只改它自己. 包里的文件、`data:`、`blob:`、同源后端和过了 CORS 检查的可读写. `replaceSync` / `replace` 只给
     `new CSSStyleSheet()` 造的表, `<style>` / `<link>` 的表是 `NotAllowedError`.
+  - `new CSSStyleSheet({media, disabled, baseURL})` 造的表 (acde-dom `dom/style.ts`) 的规则是 JS 里的文字, 按顶层规则切开, 不经 acss 解析 (`cssText` 是原文).
+    `replace` / `replaceSync` 丢掉 `@import`, `insertRule` 插 `@import` 是 `SyntaxError`. 表记下造它的文档 (realm 的 `documentId`) 和 base URL
+    (`baseURL` 按文档的 base 解析, 解析不了是 `NotAllowedError`; 没给就是文档当时的 base).
+  - `document.adoptedStyleSheets` / `shadowRoot.adoptedStyleSheets` (`dom/adopted.ts`) 是 WebIDL 的 ObservableArray: `Proxy`, 目标是空数组 (`Array.isArray` 为真),
+    每次读是同一个对象. 后备列表没有原型、用 `defineProperty` 写, `Array.prototype` 上的 setter 看不到它.
+  - 下标赋值、`push` / `splice` / `reverse`、设 `length`、整个赋值 (任何可迭代对象, 先全部检查再换, 抛了就不改) 都即刻生效. 不是 `CSSStyleSheet` 是
+    `TypeError`; `<style>` / `<link>` 的表、别的文档造的表是 `NotAllowedError` (影子根看宿主的 `ownerDocument`, 别的 realm 的表按 `toStringTag` 认).
+  - 交给 render: 每次改动交整张列表的键 (`adoptSheets(根, 键)`; 文档的根是文档的 id, 影子根是宿主的 id). 表第一次被采用时得一个键, 文字、media、
+    disabled、base URL 交给 render (`constructedSheet`); 之后 `replace` / `replaceSync` / `insertRule` / `deleteRule` / `disabled` 每改一次再交一次;
+    表被回收时 `dropConstructedSheet`. `document.fonts` 也列被采用的表里的 `@font-face`; `styleSheets` 不含被采用的表.
+  - render 一侧 (blitz fork `adopted.rs`): 每棵树 (文档, 或以宿主为名的影子树) 的列表里每一项是一张 acss 作者表, 同一张表被两棵树或被一棵树采用两次,
+    acss 里就有两份. ces 线钉的 acss 没有影子树隔离, 影子树采用的表和影子根里的 `<style>` 一样作用于整个文档. 被采用的表排在所有 `<style>` / `<link>` 的表之后 (后加的 `<style>` 也插在第一张被采用的表前), 同一棵树里按列表的顺序.
+  - 换列表时新旧相同的开头不动, 其余从 acss 拿掉, 新的接在最后. 表的文字变了用 acss 的 `set_sheet_text` (只重算改了的规则碰到的元素), 其中的
+    `@font-face` 照样取字体. 宿主释放时它那棵树的列表一起丢掉.
+  - 回归测试: `tests/render/dom/adopted.rs` (层叠顺序、改表、影子树), acde-dom `test/adopted.test.ts` (ObservableArray 的各种改法、拒绝什么、改表后交给 render 的内容).
   - `<link>` / `<style>` 的 `media` 属性是表的 media list: 不匹配的表照取、照派 `load`、`sheet` 照有, 只是不生效; 改属性不重取.
   - `link.disabled` / `disabled` 属性停用 link 的表 (加载前就有属性的, 表一到就是停用的); `sheet.disabled` 读写 blitz 里那张表的 disabled 标志
     (`sheetDisabled` / `setSheetDisabled`), 不改属性.
@@ -617,7 +632,7 @@
   当场拿回已经产出的字节 (空的不入队), 结束时 `finish` 取出剩下的并关掉; 数据损坏、被截断或结束后还有多余字节时 `push` / `finish` 报 `TypeError`,
   流随之出错, 原生一侧同时关掉; 流被取消 (transformer 的 `cancel`) 时 `close`. 表在 `host.compression` 上 (`host::object`),
   页面和 worker 都有.
-- **还没有**: shadow root 里的 `<style>` 不隔离 (会作用到整个文档)、XML 文档里的样式表处理指令 (`<?xml-stylesheet?>`)、从文件读的页面 (`PageSource.html`) 只认 `.html` 入口 (`.xhtml` 文件不按 XML 解析)、页面按响应的字符编码解码 (现在总按 UTF-8)、`speechSynthesis`; `<select>` 的 `appearance: base-select` / `::picker(select)`、`<datalist>`、Storage Buckets、`SharedWorker` 和 Service Worker、`crypto.subtle` 除 `digest` 以外的方法 (`encrypt` / `sign` / `importKey` / `generateKey` / `deriveBits` … 都不在 `SubtleCrypto.prototype` 上, 也没有 `CryptoKey`)、全屏、`:target`、WebGL 版的 `OffscreenCanvas`; 从别的主机 `import` ES 模块 (`modules.rs`; `blob:` 和 `data:` 模块可以: `compile_graph` 经 `host.setModuleSource` 登记的 acde-dom `moduleSource` 同步取文字, 只认 JavaScript MIME 类型, 和 fetch 走同一个 `inline`).
+- **还没有**: shadow root 里的 `<style>` 和影子根收养的表 (`adoptedStyleSheets`) 不隔离 (会作用到整个文档); 规则的 `style` (`CSSStyleRule.style`) 是一份拷贝, 改它不回写表; 节点被别的文档收养 (`adoptNode`、插进别的文档) 时影子根的 `adoptedStyleSheets` 不按规范清空; XML 文档里的样式表处理指令 (`<?xml-stylesheet?>`)、从文件读的页面 (`PageSource.html`) 只认 `.html` 入口 (`.xhtml` 文件不按 XML 解析)、页面按响应的字符编码解码 (现在总按 UTF-8)、`speechSynthesis`; `<select>` 的 `appearance: base-select` / `::picker(select)`、`<datalist>`、Storage Buckets、`SharedWorker` 和 Service Worker、`crypto.subtle` 除 `digest` 以外的方法 (`encrypt` / `sign` / `importKey` / `generateKey` / `deriveBits` … 都不在 `SubtleCrypto.prototype` 上, 也没有 `CryptoKey`)、全屏、`:target`、WebGL 版的 `OffscreenCanvas`; 从别的主机 `import` ES 模块 (`modules.rs`; `blob:` 和 `data:` 模块可以: `compile_graph` 经 `host.setModuleSource` 登记的 acde-dom `moduleSource` 同步取文字, 只认 JavaScript MIME 类型, 和 fetch 走同一个 `inline`).
 - **指针事件** (https://w3c.github.io/pointerevents/, acde-dom `dom/input.ts` / `dom/events.ts`): 一个指针, 鼠标或数位笔. 鼠标: `pointerId` 1, `pointerType`
   `'mouse'`, `isPrimary` true, `width` / `height` 1, `pressure` 按着按钮时 0.5、否则 0 (规范给鼠标的值), `tiltX` / `tiltY` / `twist` /
   `tangentialPressure` 0. 宿主给的事件带 `pen` (model `Event.pen`, 见下) 时是数位笔: `pointerId` 2, `pointerType` `'pen'`, `pressure` /
