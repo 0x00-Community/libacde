@@ -28,7 +28,8 @@ const UA_EXTRA: &str = "@namespace url(http://www.w3.org/1999/xhtml); \
     button, select, input:is([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], \
     [type=color], [type=file], [type=image], [type=range]) { box-sizing: border-box; } \
     input[type=range] { appearance: auto; width: 129px; height: 16px; margin: 2px; padding: 0; border: 0; background: transparent; cursor: default; } \
-    noscript { display: none !important; }";
+    noscript { display: none !important; } \
+    [inert], [inert] *|* { pointer-events: none !important; }";
 
 static UA_STYLES: LazyLock<UserAgentStyles> =
     LazyLock::new(|| UserAgentStyles::new(vec![UserAgentStylesheet::default_sheet(), UserAgentStylesheet::parse(UA_EXTRA)]));

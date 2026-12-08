@@ -674,3 +674,38 @@ fn font_faces_at(doc: &BaseDocument, node: NodeId, path: &mut Vec<usize>, faces:
         path.pop();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::render::{Document, Options};
+
+    #[test]
+    fn hit_testing_passes_through_an_inert_subtree_to_what_lies_under_it() {
+        let doc = Document::new(400, 300, 1.0, &Options::default()).unwrap();
+        let dom = doc.dom();
+        dom.parse_document(
+            "<!doctype html><style>body { margin: 0 } #under { display: block; width: 200px; height: 100px; border: 0 }
+            #veil { position: absolute; left: 0; top: 0; width: 400px; height: 100px } #inside { display: block; height: 50px; pointer-events: auto !important }</style>
+            <button id=under>Under</button><div id=veil inert><span id=inside>closing</span></div>",
+        )
+        .unwrap();
+        let (under, veil, inside) = (dom.get_element_by_id("under"), dom.get_element_by_id("veil"), dom.get_element_by_id("inside"));
+        let body = dom.query_selector(dom.document(), "body").unwrap();
+
+        assert_eq!(dom.hit_test(10.0, 10.0), Some(under), "the inert veil and its child are passed through, even one asking for pointer events");
+        assert_eq!(dom.hit_test(10.0, 75.0), Some(under));
+        assert_eq!(dom.hit_test(300.0, 10.0), Some(body), "beside the button the point reaches the body");
+        let all = dom.hit_test_all(10.0, 10.0);
+        assert_eq!(all.first(), Some(&under), "{all:?}");
+        assert!(!all.contains(&veil) && !all.contains(&inside), "{all:?}");
+
+        dom.remove_attribute(veil, "inert").unwrap();
+        assert_eq!(dom.hit_test(10.0, 10.0), Some(inside), "without inert the veil takes the point again");
+        assert_eq!(dom.hit_test(10.0, 75.0), Some(veil));
+        assert!(dom.hit_test_all(10.0, 10.0).starts_with(&[inside, veil]));
+
+        dom.set_attribute(body, "inert", "").unwrap();
+        let html = dom.query_selector(dom.document(), "html").unwrap();
+        assert_eq!(dom.hit_test(10.0, 10.0), Some(html), "an inert body leaves only the root element to hit");
+    }
+}

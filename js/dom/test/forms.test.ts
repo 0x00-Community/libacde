@@ -71,6 +71,26 @@ test('focus: focus() / blur(), focus events with relatedTarget, activeElement, f
   assert.equal(web.dom.focus.id, -1)
 })
 
+test('inert: the property reflects the attribute, and nothing in an inert subtree takes focus', async () => {
+  using web = await page('<!doctype html><html><body><div id="veil"><button id="b">b</button></div><button id="c">c</button></body></html>')
+  const result = web.json(`(() => {
+    const $ = (id) => document.getElementById(id)
+    const veil = $('veil')
+    veil.inert = true
+    const set = [veil.getAttribute('inert'), veil.inert]
+    $('b').focus()
+    const blocked = document.activeElement.nodeName
+    $('c').focus()
+    veil.inert = false
+    const cleared = [veil.hasAttribute('inert'), veil.inert]
+    $('b').focus()
+    const freed = document.activeElement.id
+    veil.setAttribute('inert', '')
+    return { set, blocked, cleared, freed, fromAttribute: veil.inert }
+  })()`)
+  assert.deepEqual(result, { set: ['', true], blocked: 'BODY', cleared: [false, false], freed: 'b', fromAttribute: true })
+})
+
 test('Range and Selection: boundaries, toString, extract / delete / insert, live updates, selectionchange', async () => {
   using web = await page('<!doctype html><html><body><p id="p">Hello <b>big</b> world</p></body></html>')
   const result = web.json(`(() => {
