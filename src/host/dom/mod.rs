@@ -183,8 +183,9 @@ fn start_load(load: crate::render::Load) -> Vec<Value> {
     if load.served {
         return vec![(-1.0).into(), url.into(), destination.into(), cors.into(), true.into(), load.cached.into()];
     }
+    let preload = load.preload;
     let id = LOADS.with(|l| l.borrow_mut().pending.add(load));
-    vec![id.into(), url.into(), destination.into(), cors.into()]
+    vec![id.into(), url.into(), destination.into(), cors.into(), false.into(), false.into(), preload.into()]
 }
 
 crate::host::binding::natives! { pub(crate) LOADER:

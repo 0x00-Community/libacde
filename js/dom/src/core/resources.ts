@@ -18,10 +18,14 @@ function failed(url: string, message: string): void {
   observer?.console?.('error', text)
 }
 
-function problem(destination: string, status: number, type: string): string | null {
+function problem(destination: string, status: number, type: string, preload: boolean): string | null {
   if (status < 200 || status > 299) return `the server responded with a status of ${status}`
-  if (destination === 'style' && type.split(';')[0]!.trim().toLowerCase() !== 'text/css') return `its MIME type ('${type}') is not 'text/css'`
+  if (!preload && destination === 'style' && type.split(';')[0]!.trim().toLowerCase() !== 'text/css') return `its MIME type ('${type}') is not 'text/css'`
   return null
+}
+
+function bodyDespite(destination: string, preload: boolean): boolean {
+  return preload ? destination === '' : destination === 'image'
 }
 
 function served(kind: RequestKind, url: string, asset: { bytes: Uint8Array; type: string }): void {
@@ -48,7 +52,7 @@ export function reportServed(url: string, destination: string, cached = false): 
   tracked?.end(0)
 }
 
-export function loadResource(url: string, destination: string, cors: string, done: (bytes: Uint8Array | null, opaque: boolean) => void): void {
+export function loadResource(url: string, destination: string, cors: string, done: (bytes: Uint8Array | null, opaque: boolean) => void, preload = false): void {
   const kind = KINDS[destination] ?? 'fetch'
   const onDemand = onDemandObject(url)
   if (onDemand) {
@@ -83,7 +87,7 @@ export function loadResource(url: string, destination: string, cors: string, don
   let opaque = false
   exchange(routed.target, request, {
     head(head) {
-      wrong = problem(destination, head.status, headerOf(head.headers, 'content-type') ?? '')
+      wrong = problem(destination, head.status, headerOf(head.headers, 'content-type') ?? '', preload)
       opaque = request.mode !== 'cors' && (new URL(url).origin !== own || new URL(head.url).origin !== own)
     },
     chunk(data) {
@@ -91,7 +95,7 @@ export function loadResource(url: string, destination: string, cors: string, don
     },
     end() {
       if (wrong) failed(url, wrong)
-      done(wrong && destination !== 'image' ? null : concat(chunks), opaque)
+      done(wrong && !bodyDespite(destination, preload) ? null : concat(chunks), opaque)
     },
     error(message) {
       failed(url, message)

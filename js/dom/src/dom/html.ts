@@ -627,6 +627,8 @@ register(HTMLStyleElement, 'style')
 
 const REL_LIST = Symbol('relList')
 
+const LINK_FETCH = new Set(['href', 'rel', 'crossorigin', 'as', 'type', 'media'])
+
 const enum SheetState {
   Loaded = 1,
   Failed = 2,
@@ -652,7 +654,7 @@ export class HTMLLinkElement extends HTMLElement {
 
   override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
     super[ATTRIBUTE_CHANGED](name, value)
-    if ((name === 'href' || name === 'rel' || name === 'crossorigin') && inner(this, 'isConnected')) loads.expect()
+    if (LINK_FETCH.has(name) && inner(this, 'isConnected')) loads.expect()
   }
 }
 

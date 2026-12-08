@@ -220,12 +220,12 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   useElementSurfaces()
   canvasCapture.stream = (canvas, frameRate) => captureCanvas(canvas, frameRate)
   useCanvasCaptureNative(options.audio)
-  domNative.setLoader((id, url, destination, cors, served, cached) => {
+  domNative.setLoader((id, url, destination, cors, served, cached, preload) => {
     if (served) return reportServed(url, destination, cached === true)
     loadResource(url, destination, cors, (bytes, opaque) => {
       domNative.loaded(id, bytes, opaque)
-      if (destination === 'style') loads.expect()
-    })
+      if (destination === 'style' || preload) loads.expect()
+    }, preload === true)
   })
   documentUrlWatch.changed = () => documentBase.changed()
   documentBase.changed()

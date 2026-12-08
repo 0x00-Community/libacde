@@ -13,6 +13,7 @@ pub struct Load {
     pub url: String,
     pub destination: &'static str,
     pub cors: &'static str,
+    pub preload: bool,
     pub served: bool,
     pub cached: bool,
     done: Option<Done>,
@@ -169,7 +170,7 @@ impl NetProvider for LocalNet {
         if let Some(loader) = &self.loader
             && matches!(url.scheme(), "http" | "https" | "blob")
         {
-            (loader.0)(Load { url: url.to_string(), destination, cors: "", served: true, cached: true, done: None });
+            (loader.0)(Load { url: url.to_string(), destination, cors: "", preload: false, served: true, cached: true, done: None });
         }
     }
 
@@ -183,7 +184,7 @@ impl NetProvider for LocalNet {
             && matches!(url.scheme(), "http" | "https" | "blob")
         {
             let (arrived, wake, resolved) = (self.arrived.clone(), self.wake.clone(), url.to_string());
-            let (destination, cors) = (handler.destination(), handler.cors());
+            let (destination, cors, preload) = (handler.destination(), handler.cors(), handler.preload());
             let mut handler = handler;
             let done: Done = Box::new(move |bytes, opaque| {
                 if opaque {
@@ -198,12 +199,20 @@ impl NetProvider for LocalNet {
                     _ = wake.send(());
                 }
             });
-            return (loader.0)(Load { url: url.to_string(), destination, cors, served: false, cached: false, done: Some(done) });
+            return (loader.0)(Load { url: url.to_string(), destination, cors, preload, served: false, cached: false, done: Some(done) });
         }
         if let (Some(_), Some(loader)) = (&bytes, &self.loader)
             && matches!(url.scheme(), "http" | "https")
         {
-            (loader.0)(Load { url: url.to_string(), destination: handler.destination(), cors: handler.cors(), served: true, cached: false, done: None });
+            (loader.0)(Load {
+                url: url.to_string(),
+                destination: handler.destination(),
+                cors: handler.cors(),
+                preload: handler.preload(),
+                served: true,
+                cached: false,
+                done: None,
+            });
         }
         self.arrived.store(true, Ordering::Release);
         match bytes {
