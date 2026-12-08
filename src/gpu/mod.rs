@@ -2,6 +2,7 @@ pub mod cache;
 mod compositor;
 #[cfg(target_os = "linux")]
 pub mod egl;
+#[allow(clippy::module_inception, reason = "gpu::gpu is the device registry the crate re-exports as gpu::*")]
 mod gpu;
 
 #[cfg(target_os = "linux")]

@@ -6,7 +6,9 @@ use kurbo::Affine;
 
 const IDLE_TRIM: Duration = Duration::from_secs(2);
 
-static OFFSCREEN: Mutex<Option<(Arc<Gpu>, Box<dyn Offscreen>)>> = Mutex::new(None);
+type Shared = Option<(Arc<Gpu>, Box<dyn Offscreen>)>;
+
+static OFFSCREEN: Mutex<Shared> = Mutex::new(None);
 static DRAWN: Mutex<Option<Instant>> = Mutex::new(None);
 static DREW: Condvar = Condvar::new();
 static TRIMMER: Once = Once::new();

@@ -107,6 +107,7 @@ fn unix_now() -> std::time::Duration {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default()
 }
 
+#[cfg(target_os = "linux")]
 fn state_file(name: &str) -> Option<std::path::PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .filter(|v| !v.is_empty())

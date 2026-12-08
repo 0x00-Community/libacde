@@ -153,7 +153,12 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn open(device: &Device, mode: Option<Mode>, owner: Option<&str>) -> Result<Capture, Error> {
+    pub fn open(
+        device: &Device,
+        mode: Option<Mode>,
+        #[cfg_attr(not(target_os = "linux"), expect(unused_variables, reason = "only the GStreamer backend tells PipeWire which application owns the stream"))]
+        owner: Option<&str>,
+    ) -> Result<Capture, Error> {
         let feed = Arc::new(Feed::default());
         let source = match backend() {
             Backend::Fake => fake::open(device, mode, feed.clone())?,

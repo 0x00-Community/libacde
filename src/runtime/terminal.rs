@@ -337,11 +337,14 @@ impl Drop for Terminals {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     type Log = (String, Vec<Value>, Vec<usize>);
 
+    #[cfg(target_os = "linux")]
     #[derive(Clone, Default)]
     pub(super) struct Seen(Arc<Mutex<Log>>);
 
+    #[cfg(target_os = "linux")]
     impl Seen {
         pub(super) fn follow(terminals: &Terminals, id: &str) -> Self {
             let seen = Self::default();
@@ -405,14 +408,19 @@ mod tests {
         t.open(80.0, 24.0).unwrap()["id"].as_str().unwrap().to_owned()
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) const WAIT: Duration = Duration::from_secs(5);
+    #[cfg(target_os = "linux")]
     pub(super) const STARTUP: Duration = Duration::from_secs(30);
+    #[cfg(target_os = "linux")]
     pub(super) const READY: &str = "echo SHELL-READY-$((40+2))\n";
 
+    #[cfg(target_os = "linux")]
     pub(super) fn is_ready(text: &str) -> bool {
         text.contains("SHELL-READY-42")
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn started(t: &Terminals) -> String {
         let id = open(t);
         let ready = Arc::new(std::sync::atomic::AtomicBool::new(false));

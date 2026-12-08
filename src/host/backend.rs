@@ -83,10 +83,6 @@ fn scheme_request(to: &Dial, path: String, headers: Vec<Vec<String>>) -> Result<
     crate::host::schemes::backend_request(&path, headers).map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))
 }
 
-pub(crate) fn in_native_app() -> bool {
-    STATE.with(|state| state.borrow().app.as_deref().is_some_and(crate::host::app_backend::is_route))
-}
-
 pub(crate) fn adopt(Config { sockets, app, window }: Config) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();

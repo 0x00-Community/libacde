@@ -98,8 +98,8 @@ mod tests {
         let tap = Mutex::new(Tap::default());
         for q in 0..64 {
             let mut input = [[0.0; QUANTUM]; 2];
-            for i in 0..QUANTUM {
-                input[0][i] = (((q * QUANTUM + i) as f32) * 2.0 * std::f32::consts::PI * 1500.0 / 48000.0).sin();
+            for (i, x) in input[0].iter_mut().enumerate() {
+                *x = (((q * QUANTUM + i) as f32) * 2.0 * std::f32::consts::PI * 1500.0 / 48000.0).sin();
             }
             Tap::record(&tap, &input, true, false);
         }

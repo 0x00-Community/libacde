@@ -36,16 +36,17 @@ fn call(work: impl FnOnce(Arc<dyn Input>) -> Result<Json, String> + Send + 'stat
     Ok(Value::Later(Later::new("acde-input-call", move || work(input).map(Value::json_or_undefined).map_err(Error::reply))))
 }
 
-fn with_ime(mut state: Json) -> Json {
+fn with_ime(state: Json) -> Json {
     cfg_select! {
         target_os = "linux" => {
+            let mut state = state;
             if let Some(fields) = state.as_object_mut() {
                 fields.insert("ime".into(), crate::runtime::ime_state(&crate::runtime::Fcitx));
             }
+            state
         }
-        _ => {}
+        _ => state,
     }
-    state
 }
 
 fn split(mut patch: Json) -> (Json, Option<Json>) {

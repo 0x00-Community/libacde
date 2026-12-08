@@ -39,10 +39,12 @@ impl LentFile {
         Ok(Self { label, ..self })
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn identity(&self) -> io::Result<(u64, u64)> {
         save::identity(&self.file)
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn modified_ms(&self) -> io::Result<i64> {
         Ok(self.file.metadata()?.modified_ms())
     }

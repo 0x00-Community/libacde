@@ -96,6 +96,7 @@ impl FinderRoot {
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn identity(&self) -> io::Result<(u64, u64)> {
         beneath::identity(&self.open()?)
     }
@@ -434,17 +435,15 @@ impl WorkspaceFs {
     }
 
     fn is_hidden(entry: &cap_std::fs::DirEntry) -> bool {
-        if entry.file_name().to_string_lossy().starts_with('.') {
-            return true;
-        }
+        let dotted = entry.file_name().to_string_lossy().starts_with('.');
         cfg_select! {
             windows => {
                 use cap_std::fs::MetadataExt;
                 use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM};
                 let hidden = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
-                entry.metadata().is_ok_and(|m| m.file_attributes() & hidden != 0)
+                dotted || entry.metadata().is_ok_and(|m| m.file_attributes() & hidden != 0)
             }
-            _ => false,
+            _ => dotted,
         }
     }
 

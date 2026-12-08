@@ -166,9 +166,12 @@ impl Seen {
     }
 }
 
+/// A case: its name, the SVG, and the pixels to look at with what each shows.
+type Case<'a> = (&'a str, &'a str, &'a [(u32, u32, Seen)]);
+
 #[test]
 fn pattern_fills_tile_as_in_chrome() {
-    let cases: &[(&str, &str, &[(u32, u32, Seen)])] = &[
+    let cases: &[Case] = &[
         (
             "user",
             concat!(

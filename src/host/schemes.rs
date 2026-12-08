@@ -61,16 +61,13 @@ pub fn list() -> Vec<AppScheme> {
     SCHEMES.with(|s| s.borrow().clone())
 }
 
-pub fn clear() {
+#[cfg(test)]
+fn clear() {
     SCHEMES.with(|s| s.borrow_mut().clear());
 }
 
 pub fn find(scheme: &str) -> Option<AppScheme> {
     SCHEMES.with(|s| s.borrow().iter().find(|known| known.name.eq_ignore_ascii_case(scheme)).cloned())
-}
-
-pub fn is_app_url(url: &str) -> bool {
-    url.split_once(':').is_some_and(|(scheme, _)| find(scheme).is_some())
 }
 
 /// The origin of `url` when it is a URL of a standard app scheme (or a blob: URL made by one): its scheme, host and port.
@@ -142,8 +139,6 @@ mod tests {
         assert_eq!(origin_of(&url("blob:app://obsidian.md/0000")).as_deref(), Some("app://obsidian.md"));
         assert_eq!(origin_of(&url("plain://x/y")), None, "a scheme that is not standard keeps an opaque origin");
         assert_eq!(origin_of(&url("other://x/y")), None);
-        assert!(is_app_url("app://obsidian.md/"));
-        assert!(!is_app_url("other://x/"));
 
         let page =
             vec![vec!["acde-scheme".to_owned(), "forged".to_owned()], vec!["Host".to_owned(), "evil".to_owned()], vec!["accept".to_owned(), "*/*".to_owned()]];

@@ -1,10 +1,11 @@
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::host::binding::{Args, Error, ErrorKind, Value};
 use crate::host::capabilities::{self, hardware};
-
 
 thread_local! {
     static SYSTEM: RefCell<System> = RefCell::new(System::default());

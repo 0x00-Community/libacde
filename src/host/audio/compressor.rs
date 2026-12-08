@@ -243,8 +243,8 @@ mod tests {
         let mut peak = 0.0f32;
         for q in 0..375 {
             let mut input = [[0.0; QUANTUM]; 2];
-            for i in 0..QUANTUM {
-                input[0][i] = (((q * QUANTUM + i) as f32) * 2.0 * std::f32::consts::PI * 440.0 / 48000.0).sin();
+            for (i, x) in input[0].iter_mut().enumerate() {
+                *x = (((q * QUANTUM + i) as f32) * 2.0 * std::f32::consts::PI * 440.0 / 48000.0).sin();
             }
             compressor.process(&input, true, params, rate, &mut out);
             if q > 300 {

@@ -227,6 +227,7 @@ impl GpuImage {
         peniko::ImageBrush { image: self.image(), sampler: peniko::ImageSampler::default() }
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn in_set(&self, set: &Arc<ImageSet>) -> bool {
         Weak::as_ptr(&self.set) == Arc::as_ptr(set)
     }

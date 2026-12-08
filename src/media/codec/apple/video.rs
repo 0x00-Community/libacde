@@ -161,7 +161,7 @@ fn rgba(pixels: &CVPixelBuffer) -> Option<Picture> {
         let source = unsafe { std::slice::from_raw_parts(base, stride * h) };
         let mut out = vec![0u8; w * h * 4];
         for (row, dest) in source.chunks_exact(stride).zip(out.chunks_exact_mut(w * 4)) {
-            for (px, d) in row[..w * 4].as_chunks::<4>().0.iter().zip(dest.chunks_exact_mut(4)) {
+            for (px, d) in row[..w * 4].as_chunks::<4>().0.iter().zip(dest.as_chunks_mut::<4>().0) {
                 d.copy_from_slice(&[px[2], px[1], px[0], px[3]]);
             }
         }

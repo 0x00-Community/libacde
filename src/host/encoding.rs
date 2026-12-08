@@ -93,8 +93,7 @@ fn chunk(id: u32, bytes: &[u8], last: bool) -> Result<String, Error> {
 }
 
 fn close(id: u32) {
-    let stream = STREAMS.with(|s| s.borrow_mut().remove(&id));
-    drop(stream);
+    _ = STREAMS.with(|s| s.borrow_mut().remove(&id));
 }
 
 crate::host::binding::natives! { pub(crate) ENCODING:
@@ -117,7 +116,6 @@ crate::host::binding::natives! { pub(crate) ENCODING:
         Ok(Value::Undefined)
     }
 }
-
 
 #[cfg(test)]
 mod tests {

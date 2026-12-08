@@ -29,6 +29,7 @@ pub(crate) use canvas::limits as canvas_limits;
 pub(crate) use canvas::{CanvasFrame, OffscreenCanvases, Spacing};
 pub use capture::Capture;
 pub use commands::Commands;
+#[cfg(target_os = "linux")]
 pub(crate) use damage::draw_bounds;
 pub use decoration::{
     Bar, ButtonSide, ControlsShown, Decoration, Dot, FrameButton, FrameColors, FrameMetrics, FrameStyle, FrameTheme, MenuList, MenuPlace, MenuRow, Rgba,

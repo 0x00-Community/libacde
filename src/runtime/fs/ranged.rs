@@ -391,7 +391,8 @@ fn sweep(dir: &Dir) {
 }
 
 fn watch(open: &Arc<Mutex<Open>>) {
-    static WATCHED: OnceLock<Arc<Mutex<Vec<Weak<Mutex<Open>>>>>> = OnceLock::new();
+    type Watched = Arc<Mutex<Vec<Weak<Mutex<Open>>>>>;
+    static WATCHED: OnceLock<Watched> = OnceLock::new();
     let mut first = false;
     let watched = WATCHED.get_or_init(|| {
         first = true;

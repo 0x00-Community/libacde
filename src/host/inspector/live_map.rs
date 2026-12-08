@@ -11,7 +11,6 @@ pub(super) struct Rendered {
     spans: Vec<Span>,
 }
 
-#[derive(Clone)]
 struct Span {
     source: Range<usize>,
     generated: usize,
@@ -36,10 +35,6 @@ impl Rendered {
         let generated = self.text.len();
         self.text.push_str(&source[range.clone()]);
         self.spans.push(Span { source: range, generated });
-    }
-
-    pub fn positions(&self, source: &str) -> Positions {
-        Positions { input: Lines::new(source), output: Lines::new(&self.text), spans: self.spans.clone() }
     }
 
     pub fn finish(mut self, url: &str, source: &str, original: Option<&SourceMap>) -> String {
@@ -133,22 +128,6 @@ pub(super) fn original(url: &str, source: &str) -> Option<SourceMap> {
         rebased.add(token.get_dst_line(), token.get_dst_col(), token.get_src_line(), token.get_src_col(), source, token.get_name(), token.is_range());
     }
     Some(rebased.into_sourcemap())
-}
-
-pub(super) struct Positions {
-    input: Lines,
-    output: Lines,
-    spans: Vec<Span>,
-}
-
-impl Positions {
-    pub fn source_position(&self, line: u32, column: u32) -> Option<(u32, u32)> {
-        let byte = self.output.offset_at(line, column)?;
-        let index = self.spans.partition_point(|span| span.generated + span.source.len() <= byte);
-        let span = self.spans.get(index)?;
-        let offset = byte.checked_sub(span.generated)?;
-        self.input.position(span.source.start + offset)
-    }
 }
 
 struct Lines {

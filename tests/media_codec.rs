@@ -821,27 +821,6 @@ fn opus_encoder(rate: u32, channels: u32, frame_duration: Option<u32>) -> Config
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn lag(reference: &[f32], decoded: &[f32]) -> (i64, f32) {
-    let window = &reference[4800..9600];
-    (-1000i64..1000)
-        .map(|offset| {
-            let error = window
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    let at = 4800 + i as i64 + offset;
-                    let d = if at >= 0 && (at as usize) < decoded.len() { decoded[at as usize] } else { 0.0 };
-                    (v - d) * (v - d)
-                })
-                .sum::<f32>()
-                / window.len() as f32;
-            (offset, error)
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap()
-}
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn noise(rate: u32, channels: u32) -> Vec<Sound> {
     let per = rate / 100;
     let mut state = 12345u32;

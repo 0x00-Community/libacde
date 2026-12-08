@@ -31,10 +31,10 @@ impl Delay {
 
     pub fn write(&mut self, input: &Bus, mono: bool) {
         let len = self.lines[0].len();
-        for c in 0..2 {
+        for (c, line) in self.lines.iter_mut().enumerate() {
             let from = if mono { 0 } else { c };
-            for i in 0..QUANTUM {
-                self.lines[c][(self.write + i) % len] = input[from][i];
+            for (i, &x) in input[from].iter().enumerate() {
+                line[(self.write + i) % len] = x;
             }
         }
     }

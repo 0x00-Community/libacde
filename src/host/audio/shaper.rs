@@ -248,17 +248,17 @@ mod tests {
         let mut input = [[0.0; QUANTUM]; 2];
         let mut outputs = Vec::new();
         for q in 0..8 {
-            for i in 0..QUANTUM {
-                input[0][i] = (((q * QUANTUM + i) as f32) * 0.05).sin() * 0.5;
+            for (i, x) in input[0].iter_mut().enumerate() {
+                *x = (((q * QUANTUM + i) as f32) * 0.05).sin() * 0.5;
             }
             let mut out = [[0.0; QUANTUM]; 2];
             shaper.process(&input, true, &mut out);
             outputs.extend_from_slice(&out[0]);
         }
         let latency = UP_KERNEL / 2 + DOWN_KERNEL / 4;
-        for n in 400..800 {
+        for (n, &got) in outputs.iter().enumerate().take(800).skip(400) {
             let expected = (((n - latency) as f32) * 0.05).sin() * 0.5;
-            assert!((outputs[n] - expected).abs() < 2e-3, "{n}: {} vs {expected}", outputs[n]);
+            assert!((got - expected).abs() < 2e-3, "{n}: {got} vs {expected}");
         }
         assert_eq!(shaper.tail_frames(), (UP_KERNEL + DOWN_KERNEL) as u64);
         shaper.set_curve(Some(vec![0.5, 0.5].into()));

@@ -2,7 +2,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::ops::Range;
-use std::rc::Rc;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -15,7 +14,7 @@ use oxc_syntax::scope::ScopeFlags;
 
 use crate::host::realm::realm_local;
 
-use super::live_map::{self, Positions, Rendered};
+use super::live_map::{self, Rendered};
 
 pub(super) const SPECIFIER: &str = "acde:dev-live-edit";
 
@@ -129,7 +128,6 @@ struct Script {
     source: String,
     shape: Sites,
     by_id: Vec<usize>,
-    positions: Option<Rc<Positions>>,
     lookup: String,
     revision: u32,
 }
@@ -165,7 +163,7 @@ impl Script {
             site.method = shape.methods.binary_search(&site.header).is_ok();
         }
         let by_id = (0..shape.sites.len()).collect();
-        Ok(Self { source: source.into(), shape, by_id, positions: None, lookup, revision: 0 })
+        Ok(Self { source: source.into(), shape, by_id, lookup, revision: 0 })
     }
 
     fn outline(&self, range: Range<usize>, children: &[usize]) -> Vec<&str> {
@@ -245,7 +243,6 @@ impl Script {
         );
         let encoded_url = serde_json::to_string(url).unwrap();
         self.render_scope(&encoded_url, start..self.source.len(), &self.shape.roots, false, &mut out);
-        self.positions = Some(Rc::new(out.positions(&self.source)));
         out.finish(url, &self.source, live_map::original(url, &self.source).as_ref())
     }
 
@@ -284,7 +281,6 @@ impl Script {
 
     fn update(&self, url: &str, source: &str) -> Result<(Self, Vec<usize>), String> {
         let mut next = Self::parse(source, self.lookup.clone())?;
-        next.positions = self.positions.clone();
         next.revision = self.revision.checked_add(1).ok_or("too many source edits")?;
         if source.contains(&self.lookup) {
             return Err("the edit conflicts with a live-edit binding".into());
@@ -372,12 +368,6 @@ fn parsed_module(source: &[u8]) -> Option<Script> {
     (!script.shape.sites.is_empty()).then_some(script)
 }
 
-fn remember(url: &str, mut script: Script) -> String {
-    let text = script.render(url);
-    SCRIPTS.with(|scripts| scripts.borrow_mut().insert(url.into(), script));
-    text
-}
-
 pub(super) fn prepare_j8(url: &str, source: &[u8]) -> Option<String> {
     let mut script = parsed_module(source)?;
     let text = script.render(url);
@@ -403,14 +393,6 @@ pub(super) fn body_j8<'s>(a: &mut j8::frame::Scope<'s, '_>, _: j8::frame::Value<
     Ok(replacement(&url, index as usize, version as u32).map_or(j8::frame::Value::Undefined, |text| a.string(&text).into()))
 }
 
-pub(super) fn source_position(url: &str, line: u32, column: u32) -> Option<(u32, u32)> {
-    SCRIPTS.with(|scripts| scripts.borrow().get(url)?.positions.as_ref()?.source_position(line, column))
-}
-
-pub(super) fn is_editable(url: &str) -> bool {
-    SCRIPTS.with(|scripts| scripts.borrow().contains_key(url))
-}
-
 pub(super) fn source(url: &str) -> Option<String> {
     SCRIPTS.with(|scripts| scripts.borrow().get(url).map(|script| script.source.clone()))
 }
@@ -418,7 +400,8 @@ pub(super) fn source(url: &str) -> Option<String> {
 pub(super) fn edit_j8(url: &str, source: &str, dry_run: bool) -> Result<(), String> {
     let (next, generators_changed) =
         SCRIPTS.with(|scripts| scripts.borrow().get(url).ok_or_else(|| format!("no editable module {url}"))?.update(url, source))?;
-    j8::executor::CodeCache::default().module(&j8::frame::Source { text: source, file: url }, Default::default())
+    j8::executor::CodeCache::default()
+        .module(&j8::frame::Source { text: source, file: url }, Default::default())
         .map_err(|error| format!("compile error: {error}"))?;
     if !generators_changed.is_empty() {
         return Err("j8 cannot determine whether edited generator instances are suspended".into());

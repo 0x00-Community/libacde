@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use crate::host::binding::Post;
 #[cfg(target_os = "linux")]
 use crate::host::binding::Runner;
-use crate::host::binding::{Callback, Error, ErrorKind, Later, Slab, Value};
+#[cfg(target_os = "linux")]
+use crate::host::binding::Slab;
+use crate::host::binding::{Callback, Error, ErrorKind, Later, Value};
 
 #[derive(Default)]
 struct State {

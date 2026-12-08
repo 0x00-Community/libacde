@@ -15,6 +15,7 @@ mod device;
 mod dom;
 mod encoding;
 mod gpuwatch;
+#[allow(clippy::module_inception, reason = "host::host is the natives of the page's `host` object, called as host::host::* across the crate")]
 mod host;
 mod iframe;
 pub mod ink;

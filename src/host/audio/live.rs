@@ -97,8 +97,8 @@ impl LiveOut {
                 self.position += step;
             }
             self.position -= QUANTUM as f64;
-            for c in 0..CHANNELS {
-                self.last[c] = sample(c, QUANTUM - 1);
+            for (c, last) in self.last.iter_mut().enumerate() {
+                *last = sample(c, QUANTUM - 1);
             }
         }
         self.writer.audio(&self.chunk);

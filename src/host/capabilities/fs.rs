@@ -4,7 +4,9 @@ use std::sync::{Arc, OnceLock};
 
 use crate::runtime::{FsCall, FsError, FsReply, Workspace};
 
-use crate::host::binding::{Args, Error, ErrorKind, Executor, Later, Slab, Value};
+#[cfg(target_os = "linux")]
+use crate::host::binding::Slab;
+use crate::host::binding::{Args, Error, ErrorKind, Executor, Later, Value};
 use crate::host::offload;
 
 const READERS: usize = 4;

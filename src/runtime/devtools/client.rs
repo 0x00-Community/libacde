@@ -14,10 +14,12 @@ const WRITE_WAIT: Duration = Duration::from_secs(10);
 #[derive(Clone)]
 pub struct Client(Arc<Connection>);
 
+type Queue = Mutex<Option<SyncSender<(u8, Vec<u8>)>>>;
+
 struct Connection {
     id: u64,
     target: Option<DevToolsTarget>,
-    queue: Mutex<Option<SyncSender<(u8, Vec<u8>)>>>,
+    queue: Queue,
     socket: TcpStream,
 }
 
