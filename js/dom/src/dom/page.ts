@@ -8,6 +8,7 @@ import { noteMarkup, parsed, type Element } from './element'
 import type { Node } from './node'
 import { documentBase, env, resolveUrl } from './env'
 import { documentState, writing } from './document'
+import { refreshLoaded, refreshReset } from './refresh'
 import { documents } from './namespaces'
 import { HTMLScriptElement } from './html'
 import { detach, documentId, dom, ID, lifecycle, roots, strongIds, treeChanged, wrap, type Wrapper } from './realm'
@@ -203,6 +204,7 @@ async function load(source: string, contentType: string, written: boolean): Prom
   const times = written ? null : navigationTimes()
   if (times) times.responseEnd = clockNow()
   documentState.readyState = 'loading'
+  refreshReset()
   const scripts = parsePage(source, contentType)
   for (const script of scripts) if (kind(script) === 'importmap') runImportMap(script)
   for (const script of scripts) {
@@ -227,6 +229,7 @@ async function load(source: string, contentType: string, written: boolean): Prom
     if (times) times.loadEventEnd = clockNow()
     fire(G as unknown as EventTarget, new Event('pageshow'))
   }
+  refreshLoaded()
   for (const hook of loadedHooks) hook()
 }
 

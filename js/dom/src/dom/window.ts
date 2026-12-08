@@ -88,6 +88,11 @@ function navigate(url: string, replace: boolean): void {
   })
 }
 
+/** a navigation that replaces the current entry, as location.replace does (meta refresh) */
+export function replaceLocation(url: string): void {
+  navigate(url, true)
+}
+
 function saves(url: string): boolean {
   return url.startsWith('blob:') || url.startsWith('data:')
 }
