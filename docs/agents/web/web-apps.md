@@ -544,6 +544,10 @@
     认领到的窗口不是宿主窗口, 尺寸是 `<iframe>` 内容盒的大小 (CSS 像素取整, 缩放同父页面), 事件从一个 `Inbox` 来.
   - 来源: 有 `srcdoc` 用它; 否则 `src` 按父页面地址解析, 应用自己的文件直接读, 别的地址 `fetch`; 都没有是空文档.
     子文档没有 `sys`, 也不注入 `acde:` 模块和后端; 主题、语言、`navigator` 取父页面启动时的值.
+    所以子文档**只能**载入应用包里的文件或 `srcdoc`: 子文档没有后端传输, `backendTarget` 对任何地址都回 null, `src` 是只有应用后端才有的路径
+    (后端渲染的页面) 或任何 http(s) 网络地址时取不到, `<iframe>` 里显示 `PageSource.served` 的说明 `<地址>: Failed to fetch`, 后端收不到请求;
+    子页面自己导航到这样的地址也一样. 要嵌后端或网上的页面, 现在只能在父页面里自己 `fetch` 再给 `srcdoc`. (paperless 的 bootstrap 注释说
+    窗口不支持 iframe, 实际是这一条.)
   - 画面: 子文档出的帧由父文档的 render 取走, 画在 `<iframe>` 的内容盒里; `requestAnimationFrame` 和 CSS 动画跟父页面的帧走, `<iframe>`
     内容盒变了时子页面收到 `resize` (见 `docs/agents/graphics/render.md`「嵌套文档」).
   - 输入: 父页面的页面胶水 (`page/src/iframe/input.ts` 的 `FrameInput`, `Host` 每批事件先过它) 把落在 `<iframe>` 上的指针事件 (移动、按下、
