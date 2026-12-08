@@ -90,16 +90,22 @@ test('an app page gets them only when its tier lists them', () => {
   assert.equal('session' in bridge.value && 'desktops' in bridge.value, true)
 })
 
-test('the lock page gets acde:lock and no shell modules; user and unlock go out over rpc', () => {
+test('the lock page gets acde:lock and no shell modules; its calls go out over rpc', () => {
   const { bridge, sent } = bridged({ kind: 'desktop', lock: true })
   assert.deepEqual(Object.keys(bridge.value).sort(), ['lock', 'services'])
-  type Lock = { user(): Promise<unknown>; unlock(password: string): Promise<unknown>; answer(reply: { allow: boolean }): Promise<unknown> }
+  type Lock = {
+    user(): Promise<unknown>; unlock(password: string): Promise<unknown>; answer(reply: { allow: boolean }): Promise<unknown>
+    recovery(step: object): Promise<unknown>
+  }
   const lock = bridge.value['lock'] as Lock
   void lock.user()
   void lock.unlock('secret')
   void lock.answer({ allow: true })
+  void lock.recovery({ password: 'secret' })
   const calls = sent.map((m) => { const c = m as { service: string; method: string; args: unknown[] }; return [c.service, c.method, c.args] })
-  assert.deepEqual(calls, [['lock', 'user', []], ['lock', 'unlock', ['secret']], ['lock', 'answer', [{ allow: true }]]])
+  assert.deepEqual(calls, [
+    ['lock', 'user', []], ['lock', 'unlock', ['secret']], ['lock', 'answer', [{ allow: true }]], ['lock', 'recovery', [{ password: 'secret' }]],
+  ])
 })
 
 test('session.lock goes out over rpc like the other session calls', () => {

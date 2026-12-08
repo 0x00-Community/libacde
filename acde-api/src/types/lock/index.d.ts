@@ -32,12 +32,28 @@ export type LockFailure =
 
 export type LockError = Error & LockFailure
 
+export type LockRecoveryStep = { readonly password: string } | { readonly groups: readonly string[] }
+
+export interface LockRecoveryReply {
+  readonly recovery?: string
+  readonly confirm?: readonly number[]
+  readonly done?: true
+}
+
+export type LockRecoveryFailure =
+  | LockFailure
+  | { readonly code: 'wrong_recovery_key'; readonly status: 403 }
+  | { readonly code: 'locked'; readonly status: 423; readonly retryAfter?: number }
+
+export type LockRecoveryError = Error & LockRecoveryFailure
+
 export interface AcdeLock {
   user(): Promise<LockUser>
   unlock(password: string, options?: LockUnlockOptions): Promise<void>
   cancel?(): Promise<void>
   status?(): Promise<LockStatus>
   answer?(reply: { readonly allow: boolean }): Promise<void>
+  recovery?(step: LockRecoveryStep): Promise<LockRecoveryReply>
 }
 
 export interface LockUnlockOptions {
