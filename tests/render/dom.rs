@@ -1,5 +1,6 @@
 use acde::render::{Document, Dom, NONE, Options};
 
+mod adopted;
 mod layout;
 mod semantics;
 mod style;
