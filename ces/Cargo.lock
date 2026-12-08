@@ -2797,7 +2797,7 @@ checksum = "744a4c881f502e98c2241d2e5f50040ac73b30194d64452bb6260393b53f0dc9"
 
 [[package]]
 name = "libacde"
-version = "1.1.1-ces.6"
+version = "1.1.1-ces.7"
 dependencies = [
  "acde-blitz-dom",
  "acde-blitz-paint",

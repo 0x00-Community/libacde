@@ -7,7 +7,7 @@
 [package]
 edition = "2024"
 name = "libacde"
-version = "1.1.1-ces.6"
+version = "1.1.1-ces.7"
 build = "build.rs"
 links = "acde"
 include = [
