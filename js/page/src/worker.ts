@@ -107,10 +107,12 @@ async function boot(natives: WebNatives): Promise<void> {
   host.requestFrame = () => surface.requestFrame()
 
   const htmlEntry = init.kind === 'window' && !!init.app && PageSource.isHtml(init.app.entry)
-  const hasBackend = init.sockets !== undefined || init.channel === true
-  const askBackend =
-    htmlEntry && files && hasBackend && !PageSource.isServer(init.app!.entry) && PageSource.fromBackend(init.app!.entry, init.url, init.resources)
-  let ownIsEntry = !askBackend
+  // the backend a page reaches is the one its fetch is routed to (installBackendTransport below): the app declares it and
+  // the runtime gave the page the transport. init.sockets / channel are the launcher's, and not every launch passes them
+  const reachable = init.kind === 'window' && !!init.app?.backend && natives.backend !== undefined
+  // whether the page at init.url comes from the backend is decided once acde-dom is installed (below): PageSource reads
+  // URLs with the page's URL class, which the page's global has only from then on. Until then the own URL reads as the entry
+  let ownIsEntry = true
   if (htmlEntry) {
     const read = host.readAsset.bind(host)
     const entry = `${PageSource.ORIGIN}${init.app!.entry}`
@@ -152,6 +154,13 @@ async function boot(natives: WebNatives): Promise<void> {
     ...(natives.device && { device: permits.device(natives.device, access) }),
     ...(init.screen && { screen: init.screen }),
   })
+  const askBackend = htmlEntry && files && PageSource.asksBackend(init.app!.entry, init.url, init.resources, reachable)
+  ownIsEntry = !askBackend
+  if (htmlEntry && init.url && !PageSource.isServer(init.app!.entry)) {
+    const backend = reachable ? 'reachable' : `none (declared ${!!init.app?.backend}, transport ${natives.backend !== undefined})`
+    const where = init.resources.map((r) => r.prefix).join(' ')
+    Log.write(Level.Info, 'acde_host', `[${init.name}] page ${init.url}: entry ${init.app!.entry} (files ${files}; resources ${where}), backend ${backend}, ${askBackend ? 'asks the backend' : 'opens the packaged page'}`)
+  }
   const routes = natives.env['ACDE_DEV'] ? new DevRoutes(init.devRoutes ?? [], (id) => port.post({ devroute: id })) : null
   const dialogs: { accept: boolean; text?: string }[] = []
   let network: NetworkDomain | null = null

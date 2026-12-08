@@ -36,6 +36,23 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
 <script type="module">import self from 'acde:window'; const app = (await import(${JSON.stringify(app.entry)})).default; self.mount(app)</script></body></html>`
   }
 
+  /** the URL class of this global: a page's is acde-dom's, there only once it is installed. Missing, it is an error
+   * of the caller's order, not an invalid URL (a try around a parse would read it as one, and quietly answer wrong) */
+  static #URL(): typeof globalThis.URL {
+    const given = (globalThis as { URL?: typeof globalThis.URL }).URL
+    if (typeof given !== 'function') throw new Error('PageSource: this global has no URL yet (a page has one once acde-dom is installed)')
+    return given
+  }
+
+  static #parse(url: string, base?: string): URL | null {
+    const Url = PageSource.#URL()
+    try {
+      return new Url(url, base)
+    } catch {
+      return null
+    }
+  }
+
   static isHtml(entry: string): boolean {
     return /\.html?$/i.test(entry.split(/[?#]/)[0]!) || PageSource.isServer(entry)
   }
@@ -69,20 +86,25 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
 
   /**
    * whether a window whose entry is a packaged page asks the app's backend for the document at url, as a browser asks
-   * the server: url is on the app's origin, is no file of the app's packages, and is not the entry's own page URL
+   * the server: the page can reach a backend (reachable: the app declares one and the page has the backend transport,
+   * the same that routes its fetch to it), and url is a page of the backend (fromBackend)
    */
+  static asksBackend(
+    entry: string,
+    url: string | null | undefined,
+    resources: readonly { prefix: string; dirs: readonly string[] }[],
+    reachable: boolean,
+  ): boolean {
+    return reachable && PageSource.isHtml(entry) && !PageSource.isServer(entry) && PageSource.fromBackend(entry, url, resources)
+  }
+
+  /** url is on the app's origin, is no file of the app's packages, and is not the entry's own page URL */
   static fromBackend(entry: string, url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): boolean {
     if (!url) return false
-    let path: string
-    try {
-      const parsed = new globalThis.URL(url)
-      if (parsed.origin !== PageSource.ORIGIN) return false
-      path = parsed.pathname
-    } catch {
-      return false
-    }
-    if (path === new globalThis.URL(PageSource.pageUrl(entry, resources)).pathname) return false
-    return PageSource.file(path, resources) === null
+    const parsed = PageSource.#parse(url)
+    if (!parsed || parsed.origin !== PageSource.ORIGIN) return false
+    if (parsed.pathname === PageSource.#parse(PageSource.pageUrl(entry, resources))?.pathname) return false
+    return PageSource.file(parsed.pathname, resources) === null
   }
 
   static #notice(url: string, message: string): { text: string; type: string; url: string } {
@@ -105,7 +127,7 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
       const response = await window.fetch(at, { redirect: 'manual', headers: { accept: PageSource.#ACCEPT } })
       const location = PageSource.#REDIRECTS.has(response.status) ? response.headers.get('location') : null
       if (location === null) return { response, url: at }
-      const next = new globalThis.URL(location, at)
+      const next = new (PageSource.#URL())(location, at)
       if (/^https?:$/.test(next.protocol) && next.origin !== PageSource.ORIGIN) {
         window.open(next.href)
         return { away: next.href }
@@ -145,12 +167,8 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
 
   static htmlFor(entry: string, url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
     if (!url) return entry
-    let path: string
-    try {
-      path = new globalThis.URL(url).pathname
-    } catch {
-      return entry
-    }
+    const path = PageSource.#parse(url)?.pathname
+    if (path === undefined) return entry
     return PageSource.isHtml(path) && PageSource.file(path, resources) ? path : entry
   }
 

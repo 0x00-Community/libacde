@@ -82,3 +82,35 @@ test('a backend that has no such page (404) leaves the document to the app entry
     url: 'http://acde.local/accounts/signup/step1',
   })
 })
+
+test('navstatic: an installed app with a lifetime "app" backend asks it for the page a navigation went to', () => {
+  // as acdes installs it: the entry under /app/<id>/, its files there; the launcher passed no sockets or channel, the
+  // page has the backend transport (the init after `location.href = "/backend-only/"`)
+  bindNatives({
+    host: { logEnabled: () => false },
+    sys: { platform: 'linux', argv: [], pid: 1, stat: (path: string) => (path === '/pkg/navstatic/index.html' ? { isFile: true } : null) },
+  } as never)
+  const entry = '/app/navstatic/index.html'
+  for (const resources of [[{ prefix: '/app/navstatic/', dirs: ['/pkg/navstatic'] }], PageSource.rooted(entry, [{ prefix: '/app/navstatic/', dirs: ['/pkg/navstatic'] }])]) {
+    assert.equal(PageSource.asksBackend(entry, 'http://acde.local/backend-only/', resources, true), true, JSON.stringify(resources))
+    assert.equal(PageSource.asksBackend(entry, 'http://acde.local/spa-route/', resources, true), true)
+    assert.equal(PageSource.asksBackend(entry, 'http://acde.local/', resources, true), false, "the entry's own page")
+    assert.equal(PageSource.asksBackend(entry, undefined, resources, true), false, 'the first page of a window has no url')
+    assert.equal(PageSource.asksBackend(entry, 'http://acde.local/backend-only/', resources, false), false, 'no backend to ask')
+  }
+  assert.equal(PageSource.asksBackend('/app/navserver/', 'http://acde.local/x/', [], true), false, 'a server entry is always served')
+})
+
+test("without the page's URL class (acde-dom not installed yet) PageSource says so, rather than answer as for a bad URL", () => {
+  const resources = packaged(['/pkg/web/bootstrap.html'])
+  const URL = globalThis.URL
+  // a page's global before acde-dom's install: r7 decided there, every URL read as invalid, and the backend was never asked
+  delete (globalThis as { URL?: unknown }).URL
+  try {
+    assert.throws(() => PageSource.fromBackend('/bootstrap.html', 'http://acde.local/accounts/signup/', resources), /no URL yet/)
+    assert.throws(() => PageSource.htmlFor('/bootstrap.html', 'http://acde.local/about.html', resources), /no URL yet/)
+  } finally {
+    globalThis.URL = URL
+  }
+  assert.equal(PageSource.fromBackend('/bootstrap.html', 'http://acde.local/accounts/signup/', resources), true)
+})
