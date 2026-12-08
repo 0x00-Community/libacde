@@ -48,6 +48,11 @@
   **地址别名** (`acde:window` `alias(from, to)`, 已过时, 改用 `serveScheme`): `from` 是 `<scheme>://…` 前缀 (不能是 http(s)、ws(s)、file、data、blob、javascript、acde), `to` 是本页同源的路径;
   之后以 `from` 开头的地址都从 `ORIGIN + to + 余下部分` 取: 模块 (`modules.rs` `mapped` 解析完再换, `import` 的入口也换; 表在线程里, 页面和它的隔离世界共用) 和
   `core/net` `route` (fetch、XHR、样式表、图片、字体都经它). 同一个 `from` 再设就换掉旧的; 最长前缀优先. 表按线程: 页面开 Worker 时把当时的别名随 `WorkerEnv.aliases` 交给它 (`urlAliases`), Worker 线程里照设一遍; 脚本地址本身是别名地址的也先换掉.
+  `document.write` (`dom/document.ts`): 页面解析中 (`readyState` 是 `loading`) 写的直接加到 body 末尾, `open()` 不做事; 页面载完后
+  `open()` 开一份新文档, `write()` / `writeln()` 只记下, `close()` 时 (页面没调 `close` 就在这个任务结束时; 不先 `open` 就 `write` 也一样) 把写下的
+  当新文档载入 (`dom/page.ts` `loadWritten`, 同 `loadPage`: 换掉整个文档, 新的 `<title>` 生效, 里面的脚本照常执行, 发 `readystatechange` 和
+  `DOMContentLoaded`), 但不再发窗口的 `load` / `pageshow` (旧页面的 `load` 监听若再写一次就会一直循环). 以前写的标记一律追加到 body,
+  标题不变、脚本不执行.
 - **代码缓存** (src/host `code_cache.rs` 存取, 和引擎无关; `modules.rs` 的 `lookup` / `settled` / `produce_owed` 是 V8 这边), 同 Chromium 给 V8 的
   `CachedData`: 页面从地址取来的模块 (本地文件或后端供的) 和 classic `<script src>` (`host.runScriptBytes`, 没有它的引擎照旧 `runScript` 文字),
   源码至少 1 KiB 的, 第一次编译后把 V8 的代码缓存写到盘上, 下次同样的源码直接反序列化, 不再解析. 内联脚本、内联模块、`blob:` / `data:`、Worker 不缓存.

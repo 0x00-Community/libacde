@@ -3,7 +3,7 @@ import { appSchemes } from '../core/schemes'
 import { URL } from '../core/url'
 import { cookies } from '../core/backend'
 import { DOMException, guard } from '../core/exception'
-import { G, getters, tag } from '../core/host'
+import { G, getters, host, tag } from '../core/host'
 import { loadResource } from '../core/resources'
 import { NONE, NodeType, Ns } from '../native'
 import { animationsOf, documentTimeline, type Animation } from './animation'
@@ -27,6 +27,21 @@ import { adoptedSheetsOf, adoptedStyleSheets } from './adopted'
 import { NodeIterator, TreeWalker } from './traversal'
 import { createExpression, createNSResolver, evaluate, xpathArguments, type XPathExpression, type XPathResult } from './xpath/evaluator'
 import { exitPointerLock, pointerLockElement } from './pointerlock'
+
+export const writing: { written: string[] | null; load: ((source: string) => void) | null } = { written: null, load: null }
+
+function openWriting(): void {
+  if (writing.written !== null) return
+  writing.written = []
+  host.setTimer(0, closeWriting)
+}
+
+function closeWriting(): void {
+  if (writing.written === null) return
+  const source = writing.written.join('')
+  writing.written = null
+  writing.load?.(source)
+}
 
 export const documentState = {
   readyState: 'loading' as 'loading' | 'interactive' | 'complete',
@@ -440,10 +455,18 @@ export class Document extends Node {
   }
 
   open(): this {
+    if (this.#live && documentState.readyState !== 'loading') openWriting()
     return this
   }
-  close(): void {}
+  close(): void {
+    if (this.#live) closeWriting()
+  }
   write(...markup: string[]): void {
+    if (this.#live && documentState.readyState !== 'loading') {
+      openWriting()
+      writing.written!.push(markup.join(''))
+      return
+    }
     const body = this.body ?? this.documentElement
     if (!body) return
     body.insertAdjacentHTML('beforeend', markup.join(''))
