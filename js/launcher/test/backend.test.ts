@@ -28,6 +28,19 @@ describe('the debugger of an app backend', () => {
   })
 })
 
+describe('the environment of an app backend', () => {
+  test('only the ENV keys of the launcher, and none that is empty', () => {
+    const launcher: Record<string, string> = { HOME: '/home/a', PATH: '/bin', LANG: '', SECRET: 'x', LD_PRELOAD: '/evil.so' }
+    assert.deepEqual(BackendPlace.passed((key) => launcher[key]), { HOME: '/home/a', PATH: '/bin' })
+  })
+
+  test("on NixOS, nix-ld's libraries are the backend's LD_LIBRARY_PATH", () => {
+    const launcher: Record<string, string> = { PATH: '/bin', NIX_LD_LIBRARY_PATH: '/run/current-system/sw/share/nix-ld/lib', LD_LIBRARY_PATH: '/other' }
+    assert.deepEqual(BackendPlace.passed((key) => launcher[key]), { PATH: '/bin', LD_LIBRARY_PATH: '/run/current-system/sw/share/nix-ld/lib' })
+    assert.deepEqual(BackendPlace.passed((key) => ({ PATH: '/bin', NIX_LD_LIBRARY_PATH: '' })[key]), { PATH: '/bin' })
+  })
+})
+
 function group(survivesTerm: boolean): { signals: string[] } {
   const seen = { signals: [] as string[] }
   let members = 2

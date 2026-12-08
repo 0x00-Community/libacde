@@ -53,6 +53,23 @@ export const BackendPlace = {
     return name === undefined ? undefined : env[name]
   },
 
+  /**
+   * The part of the launcher's environment a backend gets: the ENV keys, and on NixOS the libraries nix-ld
+   * gives programs (NIX_LD_LIBRARY_PATH) as LD_LIBRARY_PATH, so the prebuilt native addons a backend loads
+   * (Prisma's engines, sharp) find libstdc++ and the rest under bun or node from the Nix store, which nix-ld
+   * does not cover. A backend cannot set LD_LIBRARY_PATH itself, so nothing of its own is overridden.
+   */
+  passed(get: (key: string) => string | undefined): Record<string, string> {
+    const env: Record<string, string> = {}
+    for (const key of BackendPlace.ENV) {
+      const value = get(key)
+      if (value) env[key] = value
+    }
+    const nixLd = get('NIX_LD_LIBRARY_PATH')
+    if (nixLd) env['LD_LIBRARY_PATH'] = nixLd
+    return env
+  },
+
   mode(argv: readonly string[]): Mode {
     return /(^|[\\/])node(\.exe)?$/i.test(argv[0] ?? '') ? 'channel' : 'sockets'
   },
@@ -221,11 +238,7 @@ export class AppBackend implements BackendHandle {
   }
 
   #env(): Record<string, string> {
-    const env: Record<string, string> = {}
-    for (const key of BackendPlace.ENV) {
-      const value = BackendPlace.env(key)
-      if (value) env[key] = value
-    }
+    const env = BackendPlace.passed((key) => BackendPlace.env(key))
     const { id, backend } = this.#app
     Object.assign(env, sys().proxyEnv(), { ACDE_APP_ID: id, ACDE_APP_DATA: BackendPlace.dataDir(id), PORT: String(backend!.port), NODE_ENV: 'production' })
     if (!BackendPlace.windows()) env['ACDE_APP_SOCKETS'] = BackendPlace.socketDir(id)
