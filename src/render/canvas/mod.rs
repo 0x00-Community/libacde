@@ -1229,6 +1229,88 @@ mod tests {
         assert_eq!(&all[(30 * 160 + 31) * 4..(30 * 160 + 31) * 4 + 4], &[255, 0, 0, 255], "the band has the tile");
     }
 
+    fn fill_rect(rgba: [f32; 4], rect: [f32; 4]) -> Vec<u8> {
+        let mut ops = vec![4, 0];
+        rgba.iter().for_each(|v| ops.extend(v.to_le_bytes()));
+        ops.extend([43, 0]);
+        rect.iter().for_each(|v| ops.extend(v.to_le_bytes()));
+        ops
+    }
+
+    fn line(from: (f32, f32), to: (f32, f32)) -> Vec<u8> {
+        let mut ops = vec![20, 21];
+        ops.extend(from.0.to_le_bytes());
+        ops.extend(from.1.to_le_bytes());
+        ops.push(22);
+        ops.extend(to.0.to_le_bytes());
+        ops.extend(to.1.to_le_bytes());
+        ops.push(41);
+        ops
+    }
+
+    #[test]
+    fn the_work_of_a_command_is_what_it_covers_on_the_canvas() {
+        use crate::gpu::PaintScene;
+        use kurbo::{Affine, Line, Stroke};
+        let canvas = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let mut scene = crate::gpu::Scene::new();
+        scene.fill(peniko::Fill::NonZero, Affine::IDENTITY, peniko::Color::BLACK, None, &Rect::new(-10.0, -10.0, 110.0, 110.0));
+        scene.fill(peniko::Fill::NonZero, Affine::IDENTITY, peniko::Color::BLACK, None, &Rect::new(200.0, 0.0, 300.0, 100.0));
+        scene.stroke(&Stroke::new(1.0), Affine::IDENTITY, peniko::Color::BLACK, None, &Line::new((0.0, 0.0), (100.0, 100.0)));
+        scene.stroke(&Stroke::new(1.0), Affine::scale(2.0), peniko::Color::BLACK, None, &Line::new((0.0, 0.0), (50.0, 50.0)));
+        let work: Vec<f64> = scene.commands.iter().map(|c| super::work(c, canvas)).collect();
+        assert_eq!(work[0], super::COMMAND_PX + 10_000.0, "a fill: the canvas pixels it covers");
+        assert_eq!(work[1], super::COMMAND_PX, "a fill off the canvas: only the command");
+        let along = 2.0_f64.sqrt() * 100.0 * 2.0 * (1.5 + super::TILE_PX);
+        assert!((work[2] - super::COMMAND_PX - along).abs() < 1.0, "a thin diagonal line: its length, not its box: {}", work[2]);
+        assert!(work[3] > work[2] && work[3] < work[2] * 1.5, "a scaled line counts its scaled length and width: {} vs {}", work[3], work[2]);
+    }
+
+    #[test]
+    fn only_work_that_outlives_a_frame_is_carried_and_a_clear_forgets_it() {
+        let mut canvas = Canvas::new((100.0, 100.0));
+        canvas.run(&mut NoEnv, &fill_rect([1.0, 0.0, 0.0, 0.5], [0.0, 0.0, 50.0, 50.0]), &[]).expect("fill");
+        assert_eq!(canvas.work, super::COMMAND_PX + 2500.0);
+        assert_eq!(canvas.carried, 0.0, "nothing carried before a frame");
+        canvas.run(&mut NoEnv, &line((0.0, 0.0), (10.0, 0.0)), &[]).expect("stroke");
+        assert_eq!(canvas.carried, 0.0, "a second run in the same frame carries nothing either");
+        canvas.carry();
+        assert_eq!(canvas.carried, canvas.work);
+        let mut clear = vec![43, 2];
+        [0.0f32, 0.0, 100.0, 100.0].iter().for_each(|v| clear.extend(v.to_le_bytes()));
+        canvas.run(&mut NoEnv, &clear, &[]).expect("clearRect");
+        assert_eq!((canvas.work, canvas.carried, canvas.scene.commands.len()), (0.0, 0.0, 0), "a full clear drops the commands and their work");
+    }
+
+    #[test]
+    fn gpu_a_flatten_keeps_the_pixels_but_for_rounding_to_eight_bits() {
+        let Some(mut flattened) = gpu_canvas(64) else { return eprintln!("no ACDE_TEST_GPU / GPU: skipped") };
+        let Some(mut kept) = gpu_canvas(64) else { return };
+        let mut flattens = 0;
+        for i in 0..40u16 {
+            let f = f32::from(i);
+            let mut ops = fill_rect([0.9, 0.2, 0.1, 0.3], [0.0, 0.0, 64.0, 64.0]);
+            ops.extend(fill_rect([0.1, 0.5, 0.9, 0.2], [0.0, 0.0, 64.0, 64.0]));
+            ops.extend(fill_rect([0.0, 0.0, 0.0, 0.08], [0.0, 0.0, 64.0, 64.0]));
+            ops.extend(fill_rect([0.2, 0.8, 0.3, 0.6], [(f * 7.0) % 60.0, (f * 5.0) % 60.0, 5.5, 3.25]));
+            ops.extend(line(((f * 3.0) % 64.0, 0.0), (64.0 - (f * 11.0) % 64.0, 64.0)));
+            let before = flattened.scene.commands.len();
+            flattened.run(&mut NoEnv, &ops, &[]).expect("draw");
+            kept.run(&mut NoEnv, &ops, &[]).expect("draw");
+            flattens += usize::from(flattened.scene.commands.len() < before);
+            flattened.carry();
+        }
+        assert!(flattens >= 5, "the canvas carried over frames was flattened ({flattens} times)");
+        assert!(kept.scene.commands.len() > 150, "the canvas without frames kept its commands");
+        let premultiplied = |rgba: Vec<u8>| -> Vec<u8> {
+            rgba.chunks_exact(4).flat_map(|p| [0, 1, 2].map(|i| ((u32::from(p[i]) * u32::from(p[3]) + 127) / 255) as u8).into_iter().chain([p[3]])).collect()
+        };
+        let a = premultiplied(flattened.pixels([0, 0, 64, 64]).expect("read"));
+        let b = premultiplied(kept.pixels([0, 0, 64, 64]).expect("read"));
+        let worst = a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(0);
+        assert!(worst <= 2, "the flattened canvas differs by {worst} (premultiplied): more than rounding each flatten to 8 bits");
+    }
+
     fn tile_rgba() -> Vec<u8> {
         (0..20 * 20).flat_map(|i| if i % 20 < 10 { [255, 0, 0, 255] } else { [0, 255, 0, 255] }).collect()
     }
