@@ -325,7 +325,7 @@ test('attachShadow is a flattened root: CodeMirror-style use works', async () =>
       origin, adopted: 'adoptedStyleSheets' in document, isRoot: root instanceof ShadowRoot, editable: editable.isContentEditable,
     }
   })()`)
-  assert.deepEqual(result, { same: true, nodeType: 11, host: true, kids: 3, active: true, selection: true, origin: true, adopted: false, isRoot: true, editable: true })
+  assert.deepEqual(result, { same: true, nodeType: 11, host: true, kids: 3, active: true, selection: true, origin: true, adopted: true, isRoot: true, editable: true })
 })
 
 test('custom elements: define, create, upgrade, callbacks', async () => {

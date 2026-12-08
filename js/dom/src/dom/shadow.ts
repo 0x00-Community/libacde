@@ -7,7 +7,8 @@ import { SHADOW_ROOT } from './events'
 import { focusedElement } from './focus'
 import { pointerLockElement } from './pointerlock'
 import { DocumentFragment } from './node'
-import { CONNECTED, ID } from './realm'
+import { CONNECTED, ID, idOf, inner } from './realm'
+import { adoptedStyleSheets } from './adopted'
 import { getSelection, type Selection } from './range'
 
 const HOST = Symbol('host')
@@ -73,6 +74,7 @@ Object.defineProperty(ShadowRoot.prototype, CONNECTED, {
   set() {},
   configurable: true,
 })
+adoptedStyleSheets(ShadowRoot.prototype, (root) => idOf(inner((root as ShadowRoot)[HOST], 'ownerDocument')), 'ShadowRoot')
 tag(ShadowRoot)
 
 export function attachShadow(host: Element, init: { mode?: string; delegatesFocus?: boolean }): ShadowRoot {

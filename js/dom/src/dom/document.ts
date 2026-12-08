@@ -20,6 +20,7 @@ import { HTML_NS, KNOWN, SVG_NS, validateAndExtract, validElementLocalName, docu
 import { CaretPosition, getSelection, Range, type Selection } from './range'
 import { bodyId, classes, CONNECTED, construct, constructing, documentElementOf, documentId, dom, headId, ID, inner, nodeConstructing, rootElementId, wrap } from './realm'
 import { CSSStyleSheet, fontFaceTexts, StyleSheetList } from './style'
+import { adoptedSheetsOf, adoptedStyleSheets } from './adopted'
 import { NodeIterator, TreeWalker } from './traversal'
 import { exitPointerLock, pointerLockElement } from './pointerlock'
 
@@ -242,7 +243,7 @@ export class Document extends Node {
     return documentTimeline
   }
   get fonts(): FontFaceSet {
-    fontFaces.rules ??= () => Array.from(this.styleSheets as unknown as Iterable<CSSStyleSheet>, fontFaceTexts).flat()
+    fontFaces.rules ??= () => [...Array.from(this.styleSheets as unknown as Iterable<CSSStyleSheet>), ...adoptedSheetsOf(this)].flatMap(fontFaceTexts)
     return fontFaces
   }
   get implementation(): DOMImplementation {
@@ -498,6 +499,7 @@ getters(Document.prototype, { referrer: '', characterSet: 'UTF-8', charset: 'UTF
 mixin(Document, ParentNodeMixin)
 defineHandlers(Document.prototype, [...HANDLER_TYPES, 'readystatechange', 'visibilitychange', 'fullscreenchange', 'fullscreenerror', 'pointerlockchange', 'pointerlockerror', 'freeze', 'resume'])
 nodeKind(Document, NodeType.Document)
+adoptedStyleSheets(Document.prototype, (root) => root[ID], 'Document')
 tag(Document)
 export interface Document extends ParentNodeMixin {}
 documentClass.cls = Document as never

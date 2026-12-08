@@ -26,7 +26,11 @@ test('CodeMirror 6 in a shadow root: mounts, styles itself, edits by transaction
   web.frame()
   assert.equal(web.run('view.dom.isConnected'), true)
   assert.equal(web.run('document.querySelectorAll(".cm-line").length'), 2)
-  assert.equal(web.run('!!document.querySelector("style")'), true, 'style-mod falls back to a <style> element (no adoptedStyleSheets)')
+  assert.equal(web.run('!!document.querySelector("style")'), false, 'style-mod adopts its sheet instead of inserting a <style> element')
+  assert.equal(web.run('host.shadowRoot.adoptedStyleSheets.length'), 1)
+  const adopted = web.dom.adoptedSheets.get(web.internals.idOf(web.run('host')))!
+  assert.equal(adopted.length, 1, 'the runtime has the sheet the shadow root adopts')
+  assert.match(web.dom.constructedSheets.get(adopted[0]!)!.text, /\.cm-line \{display: block/, 'the rules style-mod inserted reach it')
   web.run(`view.dispatch({ changes: { from: 0, to: 4, insert: 'LINE' } })`)
   assert.equal(web.run('view.state.doc.toString()'), 'LINE one\nline two')
   assert.equal(web.run('view.contentDOM.querySelector(".cm-line").textContent'), 'LINE one')
