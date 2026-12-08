@@ -110,10 +110,22 @@
     解开符号链接后核对仍在那个目录里 (`render/net.rs` `within`; 借出目录里指向外面的链接也这样挡住), 不在就当没有.
   - 同源非资源路径、有后端时的 `localhost:<port>` (和 127.0.0.1、[::1]、0.0.0.0) → 自己应用的 unix socket (`Dial::Socket`, `init.sockets`; 没出现或
     拒绝连接时重试 10 秒). 没有后端的 web 同源非资源路径失败, `localhost` 走下面的网络.
+    响应在报文自己的长度上结束: 定长 (`Content-Length`) 的收满就发 `End`, 不等后端关连接 (后端不关也一样), 分块的到 0 长度块.
+    ntex 4.11 及以前的客户端配上 ntex-io 4.10.0 (2026-11-29) 起的版本时, 定长响应的末尾要从空的读缓冲里解出来, 而 ntex-io 不对空缓冲调解码器,
+    只能等读到 EOF; Linux 上 ntex 用 epoll 时 (容器里 io_uring 常被 seccomp 挡掉, 就退到 epoll), unix socket 的对端一关就报 `EPOLLHUP`,
+    ntex-net 不读到 EOF 就停了这条流, 于是收满了也报 `A payload reached EOF, but is not complete` (acdev #56). ntex 4.12.0 起客户端先看
+    负载是否已完 (`PlStream` 的 `is_finished`), 所以钉 4.12.3. 测试: runtime `fetch/tests.rs` 的
+    `a_fixed_length_body_ends_while_the_backend_keeps_the_connection_open` (各平台都测得出) 和 `bodies_written_after_their_head_end_whole_every_time`
+    (定长、定长加 `Connection: close`、分块各 60 次, 只在 epoll 上测得出).
+    WebSocket 也一样: ntex-io 的 `read_more` 在流停了以后就答 `None`, 哪怕同一次读刚把后端最后的字节 (如关闭帧) 放进缓冲, 所以 runtime `http.rs`
+    `Messages::next` 收到 `None` 先把缓冲里的再解一遍, 解不出才算连接关了 (epoll 上 `websocket_echo_and_client_close` 靠它).
+    还没有: 同在 epoll 上, 读暂停时 (读缓冲到 1 MiB 背压, 页面还没取走) 后端写完就关, `EPOLLHUP` 让 ntex-net 直接停流 (`polling/stream.rs`
+    `event()`: 暂停时的可读事件不读, 随后的 HUP 就 `stop` 并摘掉这条流), 内核里还没读的尾巴丢了: 比 1 MiB 稍大的响应 (定长、分块都有)
+    偶尔被截断, 报同样的错. 要在 ntex-net 里修.
   - 别的主机 (`Dial::Url`, http / https / ws / wss) → 宿主的网络: 系统 DNS, TCP, https / wss 用 `http.rs` 的 `tls()` (只给 http/1.1 的 ALPN,
     验证证书和主机名). 不自动解压 (不发 `Accept-Encoding`).
     rustls 的加密实现: 本库自己建的 TLS 配置 (`tls()`, 代理隧道, 豆包语音的 wss) 都显式用 ring (`builder_with_provider`), 不看进程默认.
-    但 ntex 4.9 的 `Client::builder()` 不论用不用都先按进程默认建一份 rustls 配置 (`ClientBuilder::new`, 之后才被 `.rustls(..)` 换掉),
+    但 ntex 4.12 的 `Client::builder()` 不论用不用都先按进程默认建一份 rustls 配置 (`ClientBuilder::new`, 之后才被 `.rustls(..)` 换掉),
     而前端 (如 acdes) 的依赖同时开了 ring 和 aws-lc-rs 时 rustls 不会自己选默认, 这一步就 panic.
     所以建 ntex 客户端之前 (`http::client()`、fetch 拨到后端用的客户端) 先调 `http::default_provider()`: 进程还没有默认时装上 ring,
     已有 (前端自己装了) 就不动. `WsClient::new` 的默认连接器只有 TCP, 不建 rustls 配置; wss 照旧显式 `.rustls(tls())`.
