@@ -5,7 +5,7 @@ import { globals, host, KEY, report, setReport } from './core/host'
 import { observer, type PageErrorKind } from './core/observe'
 import { EventSource } from './core/net/eventsource'
 import { Headers } from './core/net/headers'
-import { fetch, moduleSource, net, Request, Response } from './core/net'
+import { fetch, importFetching, moduleSource, net, Request, Response } from './core/net'
 import { installWorkers, Worker, workerFrames, type WorkersNative } from './core/worker'
 import { installIframes, type IframesNative } from './dom/iframe/element'
 import { WebSocket } from './core/net/websocket'
@@ -309,6 +309,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   onCssEventsWanted(() => frames.request())
   loadedHooks.push(() => frames.request())
   host.setModuleSource?.(moduleSource)
+  host.setModuleImporter?.((url) => importFetching(url, () => host.importModule(url)))
   inner(document, 'addEventListener').call(document, 'pointerdown', (event: Event) => lightDismiss(event.target as never), true)
   inner(document, 'addEventListener').call(document, 'keydown', (event: Event & { readonly key?: string }) => {
     if (event.key === 'Escape' && !event.defaultPrevented) escape()

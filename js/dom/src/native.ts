@@ -301,6 +301,7 @@ export interface HostNative {
   defineModule(url: string, exports: object): void
   refuseModule(url: string, reason: string): void
   setModuleSource?(source: ((url: string) => string | null) | null): void
+  setModuleImporter?(importer: ((url: string) => Promise<unknown>) | null): void
   runModule(source: string, url: string): Promise<unknown>
   runScript(source: string, url: string): unknown
 

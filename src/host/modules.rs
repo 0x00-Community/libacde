@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::host::realm::{self, realm_local};
@@ -17,6 +17,7 @@ struct Map {
     builtins: HashMap<String, v8::Global<v8::Object>>,
     refused: HashMap<String, String>,
     inline_source: Option<v8::Global<v8::Function>>,
+    importer: Option<v8::Global<v8::Function>>,
 }
 
 realm_local! {
@@ -184,32 +185,71 @@ fn compile<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Opt
     Some(module)
 }
 
-fn compile_graph<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Module>> {
+/// Compiles the module at url and everything it imports. A module compiled earlier but never instantiated (an
+/// import of it failed, such as one fetched afterwards) has its imports walked again, once per graph (`seen`).
+fn compile_graph<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, seen: &mut HashSet<String>) -> Option<v8::Local<'s, v8::Module>> {
     if let Some(module) = cached(scope, url) {
+        let pending = module.is_source_text_module() && module.get_status() == v8::ModuleStatus::Uninstantiated;
+        if pending && seen.insert(url.to_owned()) {
+            imports(scope, module, url, seen)?;
+        }
         return Some(module);
     }
     if let Some(exports) = builtin(scope, url) {
         return synthetic(scope, url, exports);
     }
+    seen.insert(url.to_owned());
     let source = match url.starts_with("blob:") || url.starts_with("data:") {
         true => inline_source(scope, url)?,
-        false => thrown(scope, loader().and_then(|loader| loader.load(url)))?,
+        false => match loader().and_then(|loader| loader.load(url)) {
+            Ok(source) => source,
+            Err(e) => fetched_source(scope, url, e)?,
+        },
     };
     let module = compile(scope, url, &source)?;
-    imports(scope, module, url)?;
+    imports(scope, module, url, seen)?;
     Some(module)
 }
 
-fn imports(scope: &mut v8::PinScope, module: v8::Local<v8::Module>, url: &str) -> Option<()> {
+fn imports(scope: &mut v8::PinScope, module: v8::Local<v8::Module>, url: &str, seen: &mut HashSet<String>) -> Option<()> {
     let requests = module.get_module_requests();
     for i in 0..requests.length() {
         let request = requests.get(scope, i)?;
         let request = v8::Local::<v8::ModuleRequest>::try_from(request).ok()?;
         let specifier = request.get_specifier().to_rust_string_lossy(scope);
         let target = refused(scope, &specifier, target(&specifier, url))?;
-        compile_graph(scope, &target)?;
+        compile_graph(scope, &target, seen)?;
     }
     Some(())
+}
+
+/// The property of the error that says which module the page has to fetch (from the app's backend) before it imports
+/// again: module loading here is synchronous, fetching is not.
+pub const FETCH: &str = "acdeFetch";
+
+/// An http(s) module the loader has no file for: the source the page fetched for it (through the module source
+/// function), or an error naming it for the page to fetch.
+fn fetched_source(scope: &mut v8::PinScope, url: &str, missing: String) -> Option<String> {
+    if !(url.starts_with("http:") || url.starts_with("https:")) {
+        return thrown(scope, Err(missing));
+    }
+    if let Some(function) = MAP.with(|m| m.borrow().inline_source.clone()) {
+        let function = v8::Local::new(scope, function);
+        let receiver = v8::undefined(scope).into();
+        let arg = v8::String::new(scope, url)?.into();
+        let source = function.call(scope, receiver, &[arg])?;
+        if !source.is_null_or_undefined() {
+            return Some(source.to_rust_string_lossy(scope));
+        }
+    }
+    let text = crate::host::bind::string(scope, &missing);
+    let error = v8::Exception::type_error(scope, text);
+    if let Ok(object) = v8::Local::<v8::Object>::try_from(error) {
+        let url = crate::host::bind::string(scope, url);
+        crate::host::bind::set(scope, object, FETCH, url.into());
+    }
+    scope.throw_exception(error);
+    None
 }
 
 fn resolve_callback<'s>(
@@ -230,6 +270,20 @@ fn resolve_callback<'s>(
 
 pub fn set_inline_source(function: Option<v8::Global<v8::Function>>) {
     MAP.with(|m| m.borrow_mut().inline_source = function);
+}
+
+/// The page's own import(url): it fetches what the graph lacks and imports again. Dynamic imports go through it.
+pub fn set_importer(function: Option<v8::Global<v8::Function>>) {
+    MAP.with(|m| m.borrow_mut().importer = function);
+}
+
+fn imported<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Promise>> {
+    let Some(function) = MAP.with(|m| m.borrow().importer.clone()) else { return import(scope, url) };
+    let function = v8::Local::new(scope, function);
+    let receiver = v8::undefined(scope).into();
+    let arg = v8::String::new(scope, url)?.into();
+    let result = function.call(scope, receiver, &[arg])?;
+    v8::Local::<v8::Promise>::try_from(result).ok().or_else(|| import(scope, url))
 }
 
 fn inline_source(scope: &mut v8::PinScope, url: &str) -> Option<String> {
@@ -308,13 +362,14 @@ fn namespace_after<'s>(
 }
 
 pub fn import<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str) -> Option<v8::Local<'s, v8::Promise>> {
-    evaluate(scope, |tc| compile_graph(tc, url))
+    evaluate(scope, |tc| compile_graph(tc, url, &mut HashSet::new()))
 }
 
 pub fn run<'s>(scope: &mut v8::PinScope<'s, '_>, url: &str, source: &str) -> Option<v8::Local<'s, v8::Promise>> {
     evaluate(scope, |tc| {
         let module = compile(tc, url, source)?;
-        imports(tc, module, url)?;
+        let mut seen = HashSet::from([url.to_owned()]);
+        imports(tc, module, url, &mut seen)?;
         Some(module)
     })
 }
@@ -361,7 +416,7 @@ pub fn dynamic_import<'s>(
     let specifier = specifier.to_rust_string_lossy(scope);
     let referrer = resource.to_rust_string_lossy(scope);
     realm::enter(realm::v8::here(scope), || match target(&specifier, &referrer) {
-        Ok(url) => import(scope, &url),
+        Ok(url) => imported(scope, &url),
         Err(e) => {
             let resolver = v8::PromiseResolver::new(scope)?;
             let error = import_error(scope, &specifier, &e);
@@ -386,5 +441,97 @@ mod tests {
     fn a_refused_acde_module_is_forbidden_unless_its_service_stopped() {
         assert_eq!(super::refusal("libacde: 'acde:network' is not given to page.js (the capabilities in its manifest)"), ("forbidden", 403));
         assert_eq!(super::refusal("acde:desks: the service that provided it is no longer running"), ("service_not_running", 503));
+    }
+}
+
+#[cfg(test)]
+mod fetched {
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use crate::host::platform::Headless;
+    use crate::host::rt::Runtime;
+
+    struct Files(HashMap<&'static str, &'static str>);
+
+    impl super::Loader for Files {
+        fn resolve(&self, specifier: &str, referrer: &str) -> Result<String, String> {
+            url::Url::parse(referrer).and_then(|base| base.join(specifier)).map(String::from).map_err(|e| e.to_string())
+        }
+
+        fn load(&self, url: &str) -> Result<String, String> {
+            self.0.get(url).map(|source| source.to_string()).ok_or_else(|| format!("libacde: module {url} is not a local file"))
+        }
+    }
+
+    fn js<'s>(scope: &mut v8::PinScope<'s, '_>, source: &str) -> v8::Local<'s, v8::Value> {
+        let code = v8::String::new(scope, source).expect(source);
+        v8::Script::compile(scope, code, None).and_then(|script| script.run(scope)).expect(source)
+    }
+
+    fn text(scope: &mut v8::PinScope, source: &str) -> String {
+        js(scope, source).to_rust_string_lossy(scope)
+    }
+
+    fn function(scope: &mut v8::PinScope, source: &str) -> Option<v8::Global<v8::Function>> {
+        let value = js(scope, source);
+        v8::Local::<v8::Function>::try_from(value).ok().map(|f| v8::Global::new(scope, f))
+    }
+
+    fn settled<'s>(scope: &mut v8::PinScope<'s, '_>, promise: v8::Local<'s, v8::Promise>) -> (v8::PromiseState, v8::Local<'s, v8::Value>) {
+        scope.perform_microtask_checkpoint();
+        (promise.state(), promise.result(scope))
+    }
+
+    fn prop(scope: &mut v8::PinScope, value: v8::Local<v8::Value>, key: &str) -> String {
+        let object = v8::Local::<v8::Object>::try_from(value).expect("an object");
+        let key = crate::host::bind::key(scope, key);
+        object.get(scope, key.into()).map(|v| v.to_rust_string_lossy(scope)).unwrap_or_default()
+    }
+
+    const MAIN: &str = "http://acde.local/app/main.js";
+
+    #[test]
+    fn a_module_the_package_lacks_is_named_for_the_page_to_fetch_and_then_loads_from_what_it_fetched() {
+        let mut rt = Runtime::new(None, "modules", Arc::new(Headless));
+        rt.task(|scope| {
+            super::set_loader(Rc::new(Files(HashMap::from([
+                (MAIN, "import { two } from './two.js'; export const four = two * 2"),
+                ("http://acde.local/app/one.js", "export const one = 1"),
+            ]))));
+            js(scope, "globalThis.fetched = {}");
+            super::set_inline_source(function(scope, "(url) => fetched[url] ?? null"));
+
+            let first = super::import(scope, MAIN).expect("a promise");
+            let (state, error) = settled(scope, first);
+            assert_eq!(state, v8::PromiseState::Rejected);
+            assert_eq!(prop(scope, error, super::FETCH), "http://acde.local/app/two.js", "the error names the module to fetch");
+            assert!(error.to_rust_string_lossy(scope).contains("is not a local file"), "with the loader's own message");
+
+            text(scope, "fetched['http://acde.local/app/two.js'] = \"import { one } from './one.js'; export const two = one * 2\"");
+            let again = super::import(scope, MAIN).expect("a promise");
+            let (state, namespace) = settled(scope, again);
+            assert_eq!(state, v8::PromiseState::Fulfilled, "main, compiled before, walks its imports again");
+            assert_eq!(prop(scope, namespace, "four"), "4", "and a fetched module imports a local one");
+        });
+    }
+
+    #[test]
+    fn only_http_modules_are_fetched_and_dynamic_imports_go_through_the_page_importer() {
+        let mut rt = Runtime::new(None, "modules", Arc::new(Headless));
+        rt.task(|scope| {
+            super::set_loader(Rc::new(Files(HashMap::new())));
+            let missing = super::import(scope, "file:///nowhere/a.js").expect("a promise");
+            let (state, error) = settled(scope, missing);
+            assert_eq!(state, v8::PromiseState::Rejected);
+            assert_eq!(prop(scope, error, super::FETCH), "undefined", "not a URL a page fetches");
+
+            super::set_importer(function(scope, "(url) => { globalThis.asked = url; return Promise.resolve({ via: 'importer' }) }"));
+            let page = super::run(scope, MAIN, "globalThis.got = (await import('./lazy.js')).via").expect("a promise");
+            let (state, _) = settled(scope, page);
+            assert_eq!(state, v8::PromiseState::Fulfilled);
+            assert_eq!(text(scope, "asked + ' ' + got"), "http://acde.local/app/lazy.js importer");
+        });
     }
 }

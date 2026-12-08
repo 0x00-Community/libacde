@@ -49,6 +49,8 @@ const FAKE = `(() => {
         if (backend.connections === 1) answer(on, 200, [['content-type', 'text/event-stream']], ['\\uFEFFretry: 20\\n: comment\\n', 'data: one\\n\\n', 'event: ping\\nid: 7\\ndata: a\\r\\ndata: b\\r', '\\n\\r\\ndata: unfinished'])
         else later(1, () => { on({ type: 'head', status: 200, statusText: 'OK', headers: [['content-type', 'text/event-stream; charset=utf-8']] }); on({ type: 'chunk', data: enc.encode('data: again ' + call.headers['last-event-id'] + '\\n\\n') }) })
       } else if (p === '/not-events') answer(on, 200, [['content-type', 'text/html']], ['<p>'])
+      else if (p === '/app/two.js') answer(on, 200, [['content-type', 'text/javascript; charset=utf-8']], ['export const two = 2'])
+      else if (p === '/app/page.html') answer(on, 200, [['content-type', 'text/html']], ['<p>not a module</p>'])
       else answer(on, 404, [['content-type', 'text/plain']], ['not found: ' + path])
       return id
     },
@@ -606,6 +608,30 @@ test("an app's own resources get page loading types; documents and unknown names
     '/app/data.json': 'application/json', '/app/report.docx': 'application/octet-stream', '/app/notes.md': 'application/octet-stream',
     '/app/table.csv': 'application/octet-stream', '/app/blob.zzz': 'application/octet-stream',
   })
+})
+
+test('module imports: a module the package lacks is fetched from the app backend, on the page origin and as JavaScript only', async () => {
+  using web = await webWithBackend()
+  const host = web.host
+  const imports: string[] = []
+  host.importModule = async (url: string) => {
+    imports.push(url)
+    const source = host.moduleSource!(url)
+    if (source === null) throw Object.assign(new TypeError(`libacde: module ${url} is not a local file`), { acdeFetch: url })
+    return { source }
+  }
+  const origin = web.run('location.origin') as string
+  assert.deepEqual(await host.moduleImporter!(`${origin}/app/two.js`), { source: 'export const two = 2' })
+  assert.deepEqual(imports, [`${origin}/app/two.js`, `${origin}/app/two.js`], 'imported again once fetched')
+  assert.equal(host.moduleSource!(`${origin}/app/two.js`), 'export const two = 2', 'the loader reads what was fetched')
+  const asked = (web.json('backend.calls') as { path?: string }[]).filter((call) => call.path === '/app/two.js')
+  assert.equal(asked.length, 1, 'from the backend, once')
+
+  await assert.rejects(host.moduleImporter!(`${origin}/app/page.html`), /expected a JavaScript module script, but .*page\.html has the MIME type "text\/html"/)
+  await assert.rejects(host.moduleImporter!('https://cdn.example.com/x.js'), /a module from another origin/)
+  assert.equal((web.json('backend.calls') as { url?: string }[]).some((call) => call.url?.startsWith('https://cdn.example.com')), false)
+  host.importModule = async () => { throw new SyntaxError('broken module') }
+  await assert.rejects(host.moduleImporter!(`${origin}/app/three.js`), /broken module/, 'other errors are not fetched for')
 })
 
 test('moduleSource: the text of blob: and data: modules, for JavaScript MIME types only', async () => {

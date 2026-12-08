@@ -83,6 +83,10 @@ export class MockHost implements HostNative {
   setModuleSource(source: ((url: string) => string | null) | null): void {
     this.moduleSource = source
   }
+  moduleImporter: ((url: string) => Promise<unknown>) | null = null
+  setModuleImporter(importer: ((url: string) => Promise<unknown>) | null): void {
+    this.moduleImporter = importer
+  }
 
   refuseModule(url: string): void {
     throw new Error(`modules are not supported in tests: ${url}`)

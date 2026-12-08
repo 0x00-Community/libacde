@@ -101,7 +101,13 @@ const JAVASCRIPT_TYPES = new Set([
   'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript',
 ])
 
+const fetchedModules = new Map<string, string>()
+
+/** the source of a blob: or data: module, or of a module of the page's origin fetched by importFetching */
 export function moduleSource(url: string): string | null {
+  const fetched = fetchedModules.get(url)
+  if (fetched !== undefined) return fetched
+  if (!url.startsWith('blob:') && !url.startsWith('data:')) return null
   const found = inline(url)
   if (!found) return null
   const essence = found.type.split(';')[0]!.trim().toLowerCase()
@@ -630,6 +636,41 @@ async function fetchBackend(request: Request, target: Target, signal: SignalLike
     }
     signal?.addEventListener?.('abort', onAbort)
   })
+}
+
+/**
+ * import(url) that also loads modules the app's backend serves: the module loader reads only the app's files and
+ * says which module it lacks (the error's acdeFetch); a module of the page's own origin is fetched from the backend,
+ * as a <script src> is, and the import runs again. Anything else fails as it did.
+ */
+export async function importFetching<T>(url: string, imports: () => Promise<T>): Promise<T> {
+  for (;;) {
+    try {
+      return await imports()
+    } catch (error) {
+      const missing = (error as { acdeFetch?: unknown } | null)?.acdeFetch
+      if (typeof missing !== 'string' || fetchedModules.has(missing)) throw error
+      await fetchModule(missing, url)
+    }
+  }
+}
+
+async function fetchModule(url: string, importer: string): Promise<void> {
+  const failed = (why: string) => new TypeError(`Failed to load module script ${url} (from ${importer}): ${why}`)
+  if (new URL(url).origin !== net.origin()) throw failed('a module from another origin')
+  const routed = route(url, 'GET')
+  if (!routed) throw failed(unreachable(url))
+  if ('asset' in routed) {
+    fetchedModules.set(url, host.decode(routed.asset.bytes, 'utf-8', false, false))
+    return
+  }
+  const response = await fetchBackend(new Request(url), routed.target, null, 'script')
+  if (!response.ok) throw failed(`HTTP ${response.status}`)
+  const type = response.headers.get('content-type') ?? ''
+  if (!JAVASCRIPT_TYPES.has(type.split(';')[0]!.trim().toLowerCase())) {
+    throw new TypeError(`Failed to load module script: expected a JavaScript module script, but ${url} has the MIME type "${type}"`)
+  }
+  fetchedModules.set(url, await response.text())
 }
 
 export async function scriptSource(url: string): Promise<string> {

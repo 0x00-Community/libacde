@@ -2,7 +2,7 @@ import { Event, fire, microtaskCheckpoint, type EventTarget } from '../core/even
 import { G, host, report } from '../core/host'
 import { now as clockNow } from '../core/clock'
 import { PERFORMANCE_INTERNALS, type Performance } from '../core/performance'
-import { scriptSource } from '../core/net'
+import { importFetching, scriptSource } from '../core/net'
 import { URL } from '../core/url'
 import { noteMarkup, parsed, type Element } from './element'
 import type { Node } from './node'
@@ -138,8 +138,13 @@ function blocking(script: Script): boolean {
 async function runModule(script: Script): Promise<void> {
   const src = dom.getAttribute(script[ID], 'src')
   try {
-    if (src !== null) await host.importModule(resolveUrl(src))
-    else await host.runModule(inlineSource(script), inlineUrl())
+    if (src !== null) {
+      const url = resolveUrl(src)
+      await importFetching(url, () => host.importModule(url))
+    } else {
+      const source = inlineSource(script), url = inlineUrl()
+      await importFetching(url, () => host.runModule(source, url))
+    }
     if (src !== null) fire(script, new Event('load'))
   } catch (error) {
     report(error)
