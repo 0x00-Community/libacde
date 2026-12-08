@@ -370,3 +370,29 @@ fn a_fixed_child_of_a_scrolled_fixed_box_paints_above_the_boxs_scrollbar() {
     let not_green = pixels(&doc, (W, H), (0, 0, 100, 40), |p| !green(p));
     assert_eq!(not_green, 0, "the fixed child (containing block: the viewport) covers its parent and the parent's thumb, as a sibling would");
 }
+
+#[test]
+fn layers_without_z_index_paint_and_hit_above_an_earlier_z_index_zero_sibling() {
+    let (w, h) = (600, 140);
+    let doc = page(
+        w,
+        h,
+        "<style>.box { position: relative; width: 600px; height: 140px; }
+         #bg { position: absolute; inset: 0; z-index: 0; background: #f00; }
+         .row { display: flex; gap: 20px; padding: 20px; } .card { width: 160px; height: 100px; }
+         .fill { width: 100%; height: 100%; background: #0f0; }</style>
+         <div class=box><div id=bg></div><div class=row>
+         <div class=card style='backdrop-filter: blur(4px)'><div class=fill id=c0></div></div>
+         <div class=card style='opacity: 0.99'><div class=fill id=c1></div></div>
+         <div class=card style='position: relative'><div class=fill id=c2></div></div>
+         </div></div>",
+    );
+    for (i, card) in ["backdrop-filter: blur(4px)", "opacity: 0.99", "position: relative"].into_iter().enumerate() {
+        let x0 = 20 + 180 * i as u32;
+        let green = pixels(&doc, (w, h), (x0 + 10, 30, x0 + 150, 110), green);
+        assert!(green >= 140 * 80 * 9 / 10, "{card}: {green} green px: the card follows the z-index: 0 box in tree order and paints above it");
+        let centre = (x0 + 80) as f64;
+        assert_eq!(doc.dom.hit_test(centre, 70.0), Some(id(&doc, &format!("c{i}"))), "{card}: the card takes the hit, as it paints on top");
+    }
+    assert_eq!(doc.dom.hit_test(5.0, 5.0), Some(id(&doc, "bg")), "the z-index: 0 box takes hits beside the cards");
+}
