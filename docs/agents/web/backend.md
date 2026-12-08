@@ -11,7 +11,8 @@
   `<端口>.sock` 的路径超过 `sun_path` (macOS 104 字节, Linux 108) 时不起, 打一行 warn. Linux 上没有 `XDG_RUNTIME_DIR` 时用
   `/run/user/<uid>`; `sys.pid` 给出运行时的 pid; 只扫纯数字的目录, 同一处的 `acde/` (旧布局、`exec`) 不动), 指定端口的 UDP bind 拒绝; 原生扩展开的端口管不到.
 - **后端的寿命** (清单 `backend.lifetime`, `manifest/index.ts` `Manifest.#backend`; 启动器 `js/launcher/src/backend/backend.ts` 的 `AppBackend.of`):
-  - `'window'` (缺省, 上面说的): 每个窗口 (应用实例, 一个启动器) 起自己的后端, 页面 `location.reload()` 和导航 (`location` 赋值) 都先停后端再起.
+  - `'window'` (缺省, 上面说的): 每个窗口 (应用实例, 一个启动器) 起自己的后端, 页面 `location.reload()` 先停后端再起; 导航 (`location` 赋值、同源链接) 只换页面, 后端留着
+    (页面发 `reload` 时带 `{navigation: true}`, `js/page/src/webapp.ts` `NAVIGATION`, 启动器 `app/reload.ts` `restartsBackend`): 加载页等后端就绪后再跳到正文的应用 (paperless), 导航时重起后端会又回到加载页, 一直转.
   - `'app'`: 同一个进程里这个应用的所有窗口共用一个后端 (`SharedBackend`, 按应用编号计数): 第一个窗口起它, 页面重载和导航不动它, 最后一个窗口关掉才停;
     `acdev dev` 的 `devreload` 照旧按后端产物变没变决定重起, 几个窗口同时要重起只起一次. 用途: 一个后端管几个窗口的程序 (Electron 应用的主进程, 见 acdev 的 Electron 框架).
     只在启动器同处一个进程时共用: 宿主上的本地会话 (`acdev dev`、Dopame.app) 是; acdes 会话里每个实例一个进程, 仍各起各的.

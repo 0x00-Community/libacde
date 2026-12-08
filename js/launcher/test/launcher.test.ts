@@ -4,6 +4,7 @@ import { bindNatives } from '../../page/src/sys/natives.ts'
 import { AppLookup, appIconFile, hostNavigator, webInit } from '../src/app/app.ts'
 import { LaunchArgs } from '../src/args.ts'
 import { route, unsupported } from '../src/app/calls.ts'
+import { navigated, restartsBackend } from '../src/app/reload.ts'
 import {
   APP_PAGE_EVENTS, nativeArgs, rejectingCalls, sessionOf, windowGrant, windowSize, withCallbacks, withoutUndefined, type Welcome,
 } from '../src/manager/manager.ts'
@@ -582,5 +583,16 @@ describe('the wall tone of the window', () => {
     walls.take({ wallTones: { 'HDMI-1': 'light' } })
     assert.deepEqual(told, ['light', 'dark', null])
     assert.equal(walls.tone, null)
+  })
+})
+
+describe('a navigation keeps the backend, a reload starts a window backend again', () => {
+  test('location.href to the same origin is a navigation; reload, F5 and a bare url are reloads', () => {
+    assert.equal(navigated({ navigation: true }), true)
+    for (const given of [undefined, null, {}, { navigation: 'yes' }, true]) assert.equal(navigated(given), false)
+    assert.equal(restartsBackend(true, false), false, 'a navigation never restarts a lifetime "window" backend')
+    assert.equal(restartsBackend(false, false), true, 'a reload does')
+    assert.equal(restartsBackend(false, true), false, 'a lifetime "app" backend stays on a reload too')
+    assert.equal(restartsBackend(true, true), false)
   })
 })

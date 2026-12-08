@@ -38,6 +38,7 @@ import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePo
 import { PagePort } from './manager/pageport'
 import { LentCallbacks } from './manager/lent'
 import type { AnchorWire } from '../../page/src/pinanchor'
+import { navigated, restartsBackend } from './app/reload'
 import type { Grant, GrantOptions, LauncherShell } from './shell'
 
 interface LauncherNatives extends Natives {
@@ -439,7 +440,7 @@ class Launcher {
         if (method === 'requestState' && args[0] !== 'minimized') throw unsupported(service, `${method}(${String(args[0])})`)
         return this.#rpc!.call('window', 'minimize')
       case 'reload':
-        return this.#reload(args[0])
+        return this.#reload(args[0], navigated(args[1]))
       case 'devreload':
         return void this.#devReload(false, true)
       case 'capabilities':
@@ -463,13 +464,13 @@ class Launcher {
     }
   }
 
-  #reload(url: unknown): boolean {
+  #reload(url: unknown, navigation = false): boolean {
     const given = url === undefined || url === null ? null : String(url)
     if (this.#closing || this.#reloading || (given !== null && !given.startsWith(`${PageSource.ORIGIN}/`))) return false
     if (given !== null) this.#init = { ...this.#init!, url: given }
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
-    if (!this.#backend?.keepsOnReload) void this.#backend?.restart()
+    if (restartsBackend(navigation, this.#backend?.keepsOnReload === true)) void this.#backend?.restart()
     this.#thread?.terminate()
     return true
   }

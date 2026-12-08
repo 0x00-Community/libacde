@@ -5,6 +5,9 @@ import type { Rpc } from './rpc'
 import type { DialogNatives } from './native'
 import { Level, Log } from './log'
 
+/** What the page tells the launcher when it follows a same-origin link: a navigation, which keeps the backend. */
+export const NAVIGATION = { navigation: true } as const
+
 interface WindowEvents {
   on(name: 'beforeclose', handler: () => unknown): () => boolean
 }
@@ -85,7 +88,8 @@ export class WebAppPage {
 
   #navigate(url: string, target: string): void {
     if (url.startsWith(`${PageSource.ORIGIN}/`)) {
-      if (this.#leave()) this.#afterTask('reload', url)
+      // a navigation, not a reload: the launcher loads the new page but keeps the backend it is talking to
+      if (this.#leave()) this.#afterTask('reload', url, NAVIGATION)
       return
     }
     if (/^https?:\/\//i.test(url)) return this.#call('openUrl', url)

@@ -27,7 +27,7 @@ test('a navigation reaches the launcher after the task that asked for it, not in
   env.navigate('http://acde.local/next.html', '_self')
   assert.deepEqual(calls, [], 'nothing is sent while the task runs: its other replies go out first')
   await nextTask()
-  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/next.html']]])
+  assert.deepEqual(calls, [['window', 'reload', ['http://acde.local/next.html', { navigation: true }]]], 'marked a navigation')
 })
 
 test('reload and close wait for the task to end too', async () => {
