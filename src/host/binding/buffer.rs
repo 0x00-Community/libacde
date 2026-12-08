@@ -29,6 +29,12 @@ impl Store {
         Self::External(External { ptr, len, owner })
     }
 
+    /// Bytes someone else allocated, kept alive by `owner`.
+    ///
+    /// # Safety
+    ///
+    /// Unless `len` is 0, `ptr` points to `len` bytes that are readable and writable, from any thread, for as long as
+    /// `owner` lives, and nothing else writes them while the store or what [`External::into_parts`] gives uses them.
     pub unsafe fn from_raw(ptr: *mut u8, len: usize, owner: Box<dyn Send>) -> Self {
         Self::External(External { ptr: NonNull::new(ptr).unwrap_or(NonNull::dangling()), len, owner })
     }

@@ -145,15 +145,46 @@ extern "C" {
 
 uint32_t acde_api_level(void);
 
+/**
+ * The version line for `program` (NULL means `acde`), to be freed with [`acde_string_free`].
+ *
+ * # Safety
+ *
+ * `program` is NULL or a NUL-terminated string that stays readable for the call.
+ */
 char *acde_version(const char *program);
 
+/**
+ * Frees a string libacde returned.
+ *
+ * # Safety
+ *
+ * `text` is NULL or a string from [`acde_version`] that has not been freed; it is not used afterwards.
+ */
 void acde_string_free(char *text);
 
+/**
+ * Starts the runtime: the script, or the broker when `script` is NULL.
+ *
+ * # Safety
+ *
+ * `script` is NULL or a NUL-terminated string that stays readable for the call. `argv` is NULL or points to `argc` entries, each NULL or
+ * a NUL-terminated string, readable for the call. `platform` is NULL or points to an [`AcdePlatform`], which is copied:
+ * its `ctx` and callbacks must stay valid, from any thread, until libacde calls its `release`.
+ */
 int32_t acde_start(const char *script,
                    size_t argc,
                    const char *const *argv,
                    const struct AcdePlatform *platform);
 
+/**
+ * Runs the subcommands every front end shares (`run SCRIPT …`, and `desktops`, `sessions`, `applications`, `open` through
+ * the broker) from the whole command line: true, with the exit code in `*code`, when it ran one.
+ *
+ * # Safety
+ *
+ * As for [`acde_start`] for `argv` and `platform`; `code` is NULL or points to a writable `int32_t`.
+ */
 bool acde_common(size_t argc,
                  const char *const *argv,
                  const struct AcdePlatform *platform,
@@ -161,30 +192,128 @@ bool acde_common(size_t argc,
 
 void acde_exit(int32_t code);
 
-void acde_strings_push(struct AcdeStrings *strings, const char *text);
+/**
+ * Adds a string to the list libacde handed to a callback.
+ *
+ * # Safety
+ *
+ * `strings` is NULL or the `AcdeStrings` libacde passed to the running callback, used before that callback returns.
+ * `text` is NULL or a NUL-terminated string that stays readable for the call.
+ */
+void acde_strings_push(struct AcdeStrings *strings,
+                       const char *text);
 
 struct AcdeEvent acde_event_init(void);
 
-void acde_events_push(struct AcdeEvents *events, const struct AcdeEvent *event);
+/**
+ * Queues an event for the window being pumped.
+ *
+ * # Safety
+ *
+ * `events` is NULL or the `AcdeEvents` libacde passed to the running `pump`, used before it returns. `event` is NULL or
+ * points to an [`AcdeEvent`] (best started from [`acde_event_init`]) whose pointers are NULL or valid as their fields
+ * say: `kind` a NUL-terminated string, `data_keys` and `data_values` `data_len` strings each; all readable for the call.
+ */
+void acde_events_push(struct AcdeEvents *events,
+                      const struct AcdeEvent *event);
 
+/**
+ * Wakes the window's loop. Any thread may call it.
+ *
+ * # Safety
+ *
+ * `waker` is NULL or a waker libacde handed over through `set_waker` that [`acde_waker_free`] has not freed.
+ */
 void acde_waker_wake(const struct AcdeWaker *waker);
 
+/**
+ * Frees a waker.
+ *
+ * # Safety
+ *
+ * `waker` is NULL or a waker libacde handed over that has not been freed; it is not used afterwards.
+ */
 void acde_waker_free(struct AcdeWaker *waker);
 
-void acde_reply_send(struct AcdeReply *reply, const char *text);
+/**
+ * Answers a command that carries a reply (`READ_CLIPBOARD`), which frees the reply.
+ *
+ * # Safety
+ *
+ * `reply` is NULL or the reply of a command that has been neither sent nor freed; it is not used afterwards (each reply
+ * gets exactly one [`acde_reply_send`] or [`acde_reply_free`]). `text` is NULL or a NUL-terminated string that stays readable for the call.
+ */
+void acde_reply_send(struct AcdeReply *reply,
+                     const char *text);
 
+/**
+ * Drops a reply without answering it.
+ *
+ * # Safety
+ *
+ * `reply` is NULL or the reply of a command that has been neither sent nor freed; it is not used afterwards.
+ */
 void acde_reply_free(struct AcdeReply *reply);
 
-void acde_render_tick(const struct AcdeRender *render, double now_ms);
+/**
+ * Queues a tick at `now_ms` (milliseconds).
+ *
+ * # Safety
+ *
+ * `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
+ */
+void acde_render_tick(const struct AcdeRender *render,
+                      double now_ms);
 
-void acde_render_pointer(const struct AcdeRender *render, float x, float y);
+/**
+ * Queues the pointer's position (`x`, `y`).
+ *
+ * # Safety
+ *
+ * `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
+ */
+void acde_render_pointer(const struct AcdeRender *render,
+                         float x,
+                         float y);
 
-void acde_render_scroll_at(const struct AcdeRender *render, float x, float y, double dx, double dy);
+/**
+ * Queues a scroll by (`dx`, `dy`) at (`x`, `y`).
+ *
+ * # Safety
+ *
+ * `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
+ */
+void acde_render_scroll_at(const struct AcdeRender *render,
+                           float x,
+                           float y,
+                           double dx,
+                           double dy);
 
+/**
+ * Queues a commit and returns its number (0 when `render` is NULL).
+ *
+ * # Safety
+ *
+ * `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
+ */
 uint64_t acde_render_commit(const struct AcdeRender *render);
 
+/**
+ * Queues an invalidation, so the next frame is drawn again.
+ *
+ * # Safety
+ *
+ * `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
+ */
 void acde_render_invalidate(const struct AcdeRender *render);
 
+/**
+ * Frees a render handle.
+ *
+ * # Safety
+ *
+ * `render` is NULL or the `AcdeRender` libacde passed to `claim` that has not been freed; it is not used afterwards.
+ */
 void acde_render_free(struct AcdeRender *render);
 
 #ifdef __cplusplus

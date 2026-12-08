@@ -585,12 +585,22 @@ pub extern "C" fn acde_api_level() -> u32 {
     API_LEVEL
 }
 
+/// The version line for `program` (NULL means `acde`), to be freed with [`acde_string_free`].
+///
+/// # Safety
+///
+/// `program` is NULL or a NUL-terminated string that stays readable for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_version(program: *const c_char) -> *mut c_char {
     let program = Option::from(Text(program)).unwrap_or_else(|| String::from("acde"));
     CString::new(crate::host::version(&program)).map_or(null_mut(), CString::into_raw)
 }
 
+/// Frees a string libacde returned.
+///
+/// # Safety
+///
+/// `text` is NULL or a string from [`acde_version`] that has not been freed; it is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_string_free(text: *mut c_char) {
     if !text.is_null() {
@@ -598,6 +608,13 @@ pub unsafe extern "C" fn acde_string_free(text: *mut c_char) {
     }
 }
 
+/// Starts the runtime: the script, or the broker when `script` is NULL.
+///
+/// # Safety
+///
+/// `script` is NULL or a NUL-terminated string that stays readable for the call. `argv` is NULL or points to `argc` entries, each NULL or
+/// a NUL-terminated string, readable for the call. `platform` is NULL or points to an [`AcdePlatform`], which is copied:
+/// its `ctx` and callbacks must stay valid, from any thread, until libacde calls its `release`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_start(script: *const c_char, argc: usize, argv: *const *const c_char, platform: *const AcdePlatform) -> i32 {
     let Launch { args, platform } = unsafe { Launch::new(argc, argv, platform) };
@@ -605,6 +622,12 @@ pub unsafe extern "C" fn acde_start(script: *const c_char, argc: usize, argv: *c
     crate::host::start(entry, &args, platform)
 }
 
+/// Runs the subcommands every front end shares (`run SCRIPT …`, and `desktops`, `sessions`, `applications`, `open` through
+/// the broker) from the whole command line: true, with the exit code in `*code`, when it ran one.
+///
+/// # Safety
+///
+/// As for [`acde_start`] for `argv` and `platform`; `code` is NULL or points to a writable `int32_t`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_common(argc: usize, argv: *const *const c_char, platform: *const AcdePlatform, code: *mut i32) -> bool {
     let Launch { args, platform } = unsafe { Launch::new(argc, argv, platform) };
@@ -622,6 +645,12 @@ pub extern "C" fn acde_exit(code: i32) -> ! {
     crate::host::exit(code)
 }
 
+/// Adds a string to the list libacde handed to a callback.
+///
+/// # Safety
+///
+/// `strings` is NULL or the `AcdeStrings` libacde passed to the running callback, used before that callback returns.
+/// `text` is NULL or a NUL-terminated string that stays readable for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_strings_push(strings: *mut AcdeStrings, text: *const c_char) {
     if let (Some(strings), Some(text)) = (unsafe { strings.as_mut() }, Option::from(Text(text))) {
@@ -634,6 +663,13 @@ pub extern "C" fn acde_event_init() -> AcdeEvent {
     AcdeEvent::default()
 }
 
+/// Queues an event for the window being pumped.
+///
+/// # Safety
+///
+/// `events` is NULL or the `AcdeEvents` libacde passed to the running `pump`, used before it returns. `event` is NULL or
+/// points to an [`AcdeEvent`] (best started from [`acde_event_init`]) whose pointers are NULL or valid as their fields
+/// say: `kind` a NUL-terminated string, `data_keys` and `data_values` `data_len` strings each; all readable for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_events_push(events: *mut AcdeEvents, event: *const AcdeEvent) {
     if let (Some(events), Some(event)) = unsafe { (events.as_mut(), event.as_ref()) } {
@@ -641,6 +677,11 @@ pub unsafe extern "C" fn acde_events_push(events: *mut AcdeEvents, event: *const
     }
 }
 
+/// Wakes the window's loop. Any thread may call it.
+///
+/// # Safety
+///
+/// `waker` is NULL or a waker libacde handed over through `set_waker` that [`acde_waker_free`] has not freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_waker_wake(waker: *const AcdeWaker) {
     if let Some(AcdeWaker(wake)) = unsafe { waker.as_ref() } {
@@ -648,6 +689,11 @@ pub unsafe extern "C" fn acde_waker_wake(waker: *const AcdeWaker) {
     }
 }
 
+/// Frees a waker.
+///
+/// # Safety
+///
+/// `waker` is NULL or a waker libacde handed over that has not been freed; it is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_waker_free(waker: *mut AcdeWaker) {
     if !waker.is_null() {
@@ -655,6 +701,12 @@ pub unsafe extern "C" fn acde_waker_free(waker: *mut AcdeWaker) {
     }
 }
 
+/// Answers a command that carries a reply (`READ_CLIPBOARD`), which frees the reply.
+///
+/// # Safety
+///
+/// `reply` is NULL or the reply of a command that has been neither sent nor freed; it is not used afterwards (each reply
+/// gets exactly one [`acde_reply_send`] or [`acde_reply_free`]). `text` is NULL or a NUL-terminated string that stays readable for the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_reply_send(reply: *mut AcdeReply, text: *const c_char) {
     if !reply.is_null() {
@@ -663,6 +715,11 @@ pub unsafe extern "C" fn acde_reply_send(reply: *mut AcdeReply, text: *const c_c
     }
 }
 
+/// Drops a reply without answering it.
+///
+/// # Safety
+///
+/// `reply` is NULL or the reply of a command that has been neither sent nor freed; it is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_reply_free(reply: *mut AcdeReply) {
     if !reply.is_null() {
@@ -670,6 +727,11 @@ pub unsafe extern "C" fn acde_reply_free(reply: *mut AcdeReply) {
     }
 }
 
+/// Queues a tick at `now_ms` (milliseconds).
+///
+/// # Safety
+///
+/// `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_render_tick(render: *const AcdeRender, now_ms: f64) {
     if let Some(AcdeRender(render)) = unsafe { render.as_ref() } {
@@ -677,6 +739,11 @@ pub unsafe extern "C" fn acde_render_tick(render: *const AcdeRender, now_ms: f64
     }
 }
 
+/// Queues the pointer's position (`x`, `y`).
+///
+/// # Safety
+///
+/// `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_render_pointer(render: *const AcdeRender, x: f32, y: f32) {
     if let Some(AcdeRender(render)) = unsafe { render.as_ref() } {
@@ -684,6 +751,11 @@ pub unsafe extern "C" fn acde_render_pointer(render: *const AcdeRender, x: f32, 
     }
 }
 
+/// Queues a scroll by (`dx`, `dy`) at (`x`, `y`).
+///
+/// # Safety
+///
+/// `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_render_scroll_at(render: *const AcdeRender, x: f32, y: f32, dx: f64, dy: f64) {
     if let Some(AcdeRender(render)) = unsafe { render.as_ref() } {
@@ -691,11 +763,21 @@ pub unsafe extern "C" fn acde_render_scroll_at(render: *const AcdeRender, x: f32
     }
 }
 
+/// Queues a commit and returns its number (0 when `render` is NULL).
+///
+/// # Safety
+///
+/// `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_render_commit(render: *const AcdeRender) -> u64 {
     unsafe { render.as_ref() }.map_or(0, |AcdeRender(render)| render.commit())
 }
 
+/// Queues an invalidation, so the next frame is drawn again.
+///
+/// # Safety
+///
+/// `render` is NULL or the `AcdeRender` libacde passed to `claim` that [`acde_render_free`] has not freed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_render_invalidate(render: *const AcdeRender) {
     if let Some(AcdeRender(render)) = unsafe { render.as_ref() } {
@@ -703,6 +785,11 @@ pub unsafe extern "C" fn acde_render_invalidate(render: *const AcdeRender) {
     }
 }
 
+/// Frees a render handle.
+///
+/// # Safety
+///
+/// `render` is NULL or the `AcdeRender` libacde passed to `claim` that has not been freed; it is not used afterwards.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn acde_render_free(render: *mut AcdeRender) {
     if !render.is_null() {
