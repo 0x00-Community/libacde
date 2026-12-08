@@ -90,10 +90,8 @@ jobs:
           dbus-daemon --version | head -1
           cat /sys/module/apparmor/parameters/enabled 2>/dev/null || echo 'apparmor: no module parameter'
 
-      # reports only until the existing clippy debt is cleared (claude/libacde-clippy), then it blocks again
-      - name: Clippy (reports only, does not block until the existing debt is cleared)
+      - name: Clippy
         id: clippy
-        continue-on-error: true
         shell: bash
         run: rustup run stable cargo clippy --workspace --all-targets --all-features --locked --keep-going -- -D warnings
 
