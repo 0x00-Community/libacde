@@ -55,6 +55,36 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     }
   }
 
+  /** as served, but null when the backend has no page at url (404), so the caller can open the app's entry instead */
+  static async servedIfFound(window: DocumentFetch, url: string): Promise<{ text: string; type: string; url: string } | null> {
+    try {
+      const fetched = await PageSource.#document(window, url)
+      if ('away' in fetched) return PageSource.#notice(url, `went on to ${fetched.away}, which opens outside this app`)
+      if (fetched.response.status === 404) return null
+      return { text: await fetched.response.text(), type: fetched.response.headers.get('content-type') ?? 'text/html', url: fetched.url }
+    } catch (error) {
+      return PageSource.#notice(url, String((error as Error)?.message ?? error))
+    }
+  }
+
+  /**
+   * whether a window whose entry is a packaged page asks the app's backend for the document at url, as a browser asks
+   * the server: url is on the app's origin, is no file of the app's packages, and is not the entry's own page URL
+   */
+  static fromBackend(entry: string, url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): boolean {
+    if (!url) return false
+    let path: string
+    try {
+      const parsed = new globalThis.URL(url)
+      if (parsed.origin !== PageSource.ORIGIN) return false
+      path = parsed.pathname
+    } catch {
+      return false
+    }
+    if (path === new globalThis.URL(PageSource.pageUrl(entry, resources)).pathname) return false
+    return PageSource.file(path, resources) === null
+  }
+
   static #notice(url: string, message: string): { text: string; type: string; url: string } {
     const esc = PageSource.escape
     const head = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(url)}</title></head>`

@@ -107,11 +107,15 @@ async function boot(natives: WebNatives): Promise<void> {
   host.requestFrame = () => surface.requestFrame()
 
   const htmlEntry = init.kind === 'window' && !!init.app && PageSource.isHtml(init.app.entry)
+  const hasBackend = init.sockets !== undefined || init.channel === true
+  const askBackend =
+    htmlEntry && files && hasBackend && !PageSource.isServer(init.app!.entry) && PageSource.fromBackend(init.app!.entry, init.url, init.resources)
+  let ownIsEntry = !askBackend
   if (htmlEntry) {
     const read = host.readAsset.bind(host)
     const entry = `${PageSource.ORIGIN}${init.app!.entry}`
     const own = (init.url ?? `${PageSource.ORIGIN}/`).split(/[?#]/)[0]
-    host.readAsset = (url) => read(url) ?? (url.split(/[?#]/)[0] === own ? read(entry) : null)
+    host.readAsset = (url) => read(url) ?? (ownIsEntry && url.split(/[?#]/)[0] === own ? read(entry) : null)
   }
   const maps = new SourceMaps(
     (url) => host.readAsset(url),
@@ -349,7 +353,12 @@ async function boot(natives: WebNatives): Promise<void> {
   const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null
   const asset = htmlEntry && !files ? host.readAsset(`${PageSource.ORIGIN}${init.app!.entry}`) : null
   const served = htmlEntry && PageSource.isServer(init.app!.entry)
-  const fetched = served ? await PageSource.served(page.window as never, init.url ?? `${PageSource.ORIGIN}/`) : null
+  const fetched = served
+    ? await PageSource.served(page.window as never, init.url ?? `${PageSource.ORIGIN}/`)
+    : askBackend
+      ? await PageSource.servedIfFound(page.window as never, init.url!)
+      : null
+  if (askBackend && !fetched) ownIsEntry = true
   const html =
     init.kind === 'desktop'
       ? init.standalone

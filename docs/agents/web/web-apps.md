@@ -14,6 +14,10 @@
   后端对这个请求回重定向时按导航而不是 `fetch` 的规矩跟 (`PageSource.#document` 用 `redirect: 'manual'` 自己跟, 最多 20 跳):
   到别的 http(s) 源的不去取 (导航不受 CORS 管), 而是像点了指向它的链接一样 `window.open` 出去 (窗口里交给系统浏览器), `served` 回一页说明去了哪里;
   同源的照常接着取.
+  entry 是 HTML 的应用导航 (`location` 赋值、同源链接) 到别的地址时, 应用包里有那个 HTML 文件就开它; 不是文件、也不是 entry 自己的地址时,
+  应用有后端 (`init.sockets` / `init.channel`) 就像浏览器问服务器一样向后端取那一页 (`PageSource.fromBackend` / `servedIfFound`, worker 里这时
+  不再把本页地址当 entry 读), 后端回 404 或应用没有后端才开 entry (单页应用的回退, `PageSource.htmlFor`). 以前一律开 entry: paperless
+  (entry 是包里的 `bootstrap.html`, 页面要后端的 `/accounts/signup/`) 每次导航都回到 bootstrap, 一直转.
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
   内联脚本照浏览器以页面地址为名、位置按 HTML 算: 解析器记下每个 `<script>` 开始标签结束的那一行 (`render/parse.rs` 的 `set_current_line`,
