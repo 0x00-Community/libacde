@@ -676,6 +676,29 @@ impl Dom {
             e.doc.stylesheet_delete_rule(e.n(id)?, &[], index as usize).map_err(|err| fail(err.dom_exception_name(), format!("cannot delete rule {index}")))
         })
     }
+
+    pub fn constructed_sheet(&self, key: u32, text: &str, media: &str, disabled: bool, base_url: Option<&str>) -> Result<()> {
+        self.update(|e| e.doc.set_constructed_sheet(key, text, media, disabled, base_url))
+    }
+
+    pub fn drop_constructed_sheet(&self, key: u32) -> Result<()> {
+        self.update(|e| e.doc.drop_constructed_sheet(key))
+    }
+
+    pub fn adopt_sheets(&self, root: u32, keys: &[u32]) -> Result<()> {
+        self.write(|e| {
+            let tree = e.adopting_tree(root)?;
+            e.doc.set_adopted_sheets(tree, keys);
+            Ok(())
+        })
+    }
+
+    pub fn adopted_sheets(&self, root: u32) -> Result<Vec<u32>> {
+        self.read(|e| {
+            let tree = e.adopting_tree(root)?;
+            Ok(e.doc.adopted_sheet_keys(tree))
+        })
+    }
 }
 
 fn font_faces_at(doc: &BaseDocument, node: NodeId, path: &mut Vec<usize>, faces: &mut Vec<String>) {

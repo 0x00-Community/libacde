@@ -1,10 +1,11 @@
 import { DOMException, guard } from '../core/exception'
-import { constants, getters, listClass, tag } from '../core/host'
+import { constants, getters, host, listClass, tag } from '../core/host'
 import { setAttribute, type Element } from './element'
 import { parseDescriptors, serializeDescriptors } from './descriptors'
 import { counterStyleName, counterStyleParts, counterStyleSettable, counterStyleText, identOf, type CounterStyleDescriptor } from './counter-style'
+import { documentBase } from './env'
 import { computedStyleOf } from './layout'
-import { changed, dom, ID, version } from './realm'
+import { changed, documentId, dom, ID, version } from './realm'
 
 const INLINE = Symbol('inlineStyle')
 
@@ -554,6 +555,15 @@ const NO_SERIAL = -2
 
 let ruleCount: (sheet: CSSStyleSheet) => number
 export let fontFaceTexts: (sheet: CSSStyleSheet) => string[]
+export let adoptable: (value: unknown, document: number, what: string) => CSSStyleSheet
+export let sheetKey: (sheet: CSSStyleSheet) => number
+
+let keys = 0
+const droppedSheets = new FinalizationRegistry<number>((key) => dom.dropConstructedSheet(key))
+
+function withoutImports(rules: string[]): string[] {
+  return rules.filter((rule) => !/^@import\b/i.test(rule))
+}
 
 function ruleOf(text: string, sheet: CSSStyleSheet | null, parent: CSSGroupingRule | null): CSSRule {
   const start = text.trimStart()
@@ -570,13 +580,26 @@ export class CSSStyleSheet implements RuleOwner {
   readonly #serial: number = NO_SERIAL
   readonly #href: string | null = null
   readonly #opaque: boolean = false
+  readonly #document: number = -1
+  readonly #mediaText: string = ''
+  readonly #baseUrl: string | null = null
   #list: CSSRuleList | null = null
   #disabled = false
+  #key = 0
 
-  constructor(options?: { media?: string; disabled?: boolean }, owner: Element | null = null) {
+  constructor(options?: { media?: string | { mediaText: string }; disabled?: boolean; baseURL?: string }, owner: Element | null = null) {
     this.#owner = owner
-    if (!owner) this.#disabled = !!options?.disabled
-    if (!owner || dom.localName(owner[ID]) !== 'link') return
+    if (!owner) {
+      const media = options?.media
+      const baseURL = options?.baseURL
+      this.#disabled = !!options?.disabled
+      this.#document = documentId
+      this.#mediaText = media !== null && typeof media === 'object' ? String(media.mediaText) : String(media ?? '')
+      this.#baseUrl = baseURL === undefined ? documentBase.url() : (host.parseUrl(String(baseURL), documentBase.url())?.href ?? null)
+      if (this.#baseUrl === null) throw new DOMException(`Failed to construct 'CSSStyleSheet': The base URL '${baseURL}' is not valid.`, 'NotAllowedError')
+      return
+    }
+    if (dom.localName(owner[ID]) !== 'link') return
     this.#serial = dom.sheetSerial(owner[ID])
     this.#href = dom.sheetUrl(owner[ID])
     this.#opaque = dom.sheetOpaque(owner[ID])
@@ -588,6 +611,7 @@ export class CSSStyleSheet implements RuleOwner {
   set disabled(value: boolean) {
     if (!this.#owner) {
       this.#disabled = !!value
+      this.#adopted()
       return
     }
     dom.setSheetDisabled(this.#owner[ID], !!value)
@@ -601,7 +625,7 @@ export class CSSStyleSheet implements RuleOwner {
     return this.#href
   }
   get media(): { mediaText: string; length: number } {
-    const text = (this.#owner ? dom.getAttribute(this.#owner[ID], 'media') : null) ?? ''
+    const text = (this.#owner ? dom.getAttribute(this.#owner[ID], 'media') : this.#mediaText) ?? ''
     return { mediaText: text, length: text.trim() ? text.split(',').length : 0 }
   }
 
@@ -658,6 +682,23 @@ export class CSSStyleSheet implements RuleOwner {
       sheet.#flush()
       rule[TEXT] = text
     }
+    adoptable = (value, document, what) => {
+      if (!(value instanceof CSSStyleSheet)) {
+        const tag = value !== null && typeof value === 'object' ? Object.prototype.toString.call(value) : ''
+        if (tag === '[object CSSStyleSheet]') throw new DOMException(`${what}: Sharing constructed stylesheets in multiple documents is not allowed`, 'NotAllowedError')
+        throw new TypeError(`${what}: Failed to convert value to 'CSSStyleSheet'.`)
+      }
+      if (value.#owner) throw new DOMException(`${what}: Can't adopt non-constructed stylesheets.`, 'NotAllowedError')
+      if (value.#document !== document) throw new DOMException(`${what}: Sharing constructed stylesheets in multiple documents is not allowed`, 'NotAllowedError')
+      return value
+    }
+    sheetKey = (sheet) => {
+      if (sheet.#key) return sheet.#key
+      sheet.#key = ++keys
+      droppedSheets.register(sheet, sheet.#key)
+      sheet.#adopted()
+      return sheet.#key
+    }
     fontFaceTexts = (sheet) => {
       const owner = sheet.#owner
       const live = owner !== null && sheet.#serial !== NO_SERIAL && dom.sheetSerial(owner[ID]) === sheet.#serial
@@ -697,6 +738,7 @@ export class CSSStyleSheet implements RuleOwner {
     const rules = this.#text()
     const trimmed = text.trim()
     if (!trimmed || splitRules(trimmed).length !== 1) throw new DOMException(`Failed to execute 'insertRule' on 'CSSStyleSheet': Failed to parse the rule '${rule}'.`, 'SyntaxError')
+    if (!this.#owner && withoutImports([trimmed]).length === 0) throw new DOMException(`Failed to execute 'insertRule' on 'CSSStyleSheet': Can't insert @import rules into a constructed stylesheet.`, 'SyntaxError')
     if (at > rules.length) throw new DOMException(`Failed to execute 'insertRule' on 'CSSStyleSheet': The index provided (${index}) is larger than the maximum index (${rules.length}).`, 'IndexSizeError')
     rules.splice(at, 0, trimmed)
     this.#flush()
@@ -731,19 +773,28 @@ export class CSSStyleSheet implements RuleOwner {
 
   replaceSync(text: string): void {
     this.#constructed('replaceSync')
-    this.#rules = splitRules(String(text))
+    this.#rules = withoutImports(splitRules(String(text)))
     this.#cache.clear()
+    this.#adopted()
   }
 
   async replace(text: string): Promise<CSSStyleSheet> {
     this.#constructed('replace')
-    this.#rules = splitRules(String(text))
+    this.#rules = withoutImports(splitRules(String(text)))
     this.#cache.clear()
+    this.#adopted()
     return this
   }
 
   #flush(): void {
-    if (this.#owner && this.#serial === NO_SERIAL) (this.#owner as unknown as { textContent: string }).textContent = this.#rules.join('\n')
+    if (!this.#owner) return this.#adopted()
+    if (this.#serial === NO_SERIAL) (this.#owner as unknown as { textContent: string }).textContent = this.#rules.join('\n')
+  }
+
+  #adopted(): void {
+    if (!this.#key) return
+    dom.constructedSheet(this.#key, this.#rules.join('\n'), this.#mediaText, this.#disabled, this.#baseUrl)
+    changed()
   }
 }
 getters(CSSStyleSheet.prototype, { type: 'text/css', title: null, parentStyleSheet: null, ownerRule: null })

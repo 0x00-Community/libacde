@@ -391,6 +391,17 @@ dom_table! {
         dom.sheet_delete_rule(id, index)
     }
     "sheetDisabled" => fn sheet_disabled(args, dom) { let id = args.id(0); dom.sheet_disabled(id) }
+    "constructedSheet" => fn constructed_sheet(args, dom) {
+        let (key, text, media, disabled, base) = (args.u32(0), args.string(1), args.string(2), args.bool(3), args.text(4));
+        dom.constructed_sheet(key, &text, &media, disabled, base.as_deref())
+    }
+    "dropConstructedSheet" => fn drop_constructed_sheet(args, dom) { let key = args.u32(0); dom.drop_constructed_sheet(key) }
+    "adoptSheets" => fn adopt_sheets(args, dom) {
+        let root = args.id(0);
+        let keys: Vec<u32> = args.bytes(1).map(|bytes| bytes.as_chunks::<4>().0.iter().map(|c| u32::from_ne_bytes(*c)).collect())
+            .unwrap_or_default();
+        dom.adopt_sheets(root, &keys)
+    }
     "setSheetDisabled" => fn set_sheet_disabled(args, dom) {
         let (id, disabled) = (args.id(0), args.bool(1));
         dom.set_sheet_disabled(id, disabled)
