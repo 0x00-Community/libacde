@@ -165,8 +165,9 @@ class Worker {
       headless: true,
       force: true,
       timeout: 20000,
+      acdevWin: RUNTIME,
       env: {
-        ACDEV_RUNTIME: RUNTIME, ...(values.app ? { ACDE_APP: values.app } : {}),
+        ...(values.app ? { ACDE_APP: values.app } : {}),
         XDG_DATA_HOME: data, XDG_CONFIG_HOME: join(data, 'config'), XDG_CACHE_HOME: join(data, 'cache'),
       },
     })
