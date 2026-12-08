@@ -91,7 +91,7 @@ bitflags = "=2.13.2"
 jiff = "=0.2.46"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["preserve_order", "float_roundtrip"] }
-ntex = { version = "=4.9.3", features = ["rustls"] }
+ntex = { version = "=4.12.3", features = ["rustls"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-platform-verifier = "=0.7.1"
 aes = "=0.9.4"
