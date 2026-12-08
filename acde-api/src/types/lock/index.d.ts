@@ -29,6 +29,7 @@ export type LockFailure =
   | { readonly code: 'auth'; readonly status: 403 }
   | { readonly code: 'busy'; readonly status: 409 }
   | { readonly code: 'throttled'; readonly status: 429; readonly retryAfter: number }
+  | { readonly code: 'locked'; readonly status: 423; readonly retryAfter?: number }
 
 export type LockError = Error & LockFailure
 
@@ -40,10 +41,7 @@ export interface LockRecoveryReply {
   readonly done?: true
 }
 
-export type LockRecoveryFailure =
-  | LockFailure
-  | { readonly code: 'wrong_recovery_key'; readonly status: 403 }
-  | { readonly code: 'locked'; readonly status: 423; readonly retryAfter?: number }
+export type LockRecoveryFailure = LockFailure | { readonly code: 'wrong_recovery_key'; readonly status: 403 }
 
 export type LockRecoveryError = Error & LockRecoveryFailure
 
