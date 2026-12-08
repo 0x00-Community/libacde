@@ -848,4 +848,71 @@ mod tests {
         assert_eq!(crop(&rgba, 3, [1, 0, 2, 2]), [1, 1, 1, 255, 2, 2, 2, 255, 4, 4, 4, 255, 5, 5, 5, 255]);
         assert_eq!(crop(&rgba, 3, [0, 0, 3, 2]), rgba);
     }
+
+    struct NoEnv;
+
+    impl super::Shaper for NoEnv {
+        fn shape(&mut self, _: &str, _: &super::Font, _: f32, _: f32) -> super::TextLayout {
+            unreachable!("no text in these tests")
+        }
+    }
+
+    impl super::Env for NoEnv {
+        fn source(&self, _: u8, _: u32) -> Option<super::Source> {
+            None
+        }
+    }
+
+    fn fill_rect(rgba: [f32; 4], rect: [f32; 4]) -> Vec<u8> {
+        let mut ops = vec![4, 0];
+        rgba.iter().for_each(|v| ops.extend(v.to_le_bytes()));
+        ops.extend([43, 0]);
+        rect.iter().for_each(|v| ops.extend(v.to_le_bytes()));
+        ops
+    }
+
+    fn line(from: (f32, f32), to: (f32, f32)) -> Vec<u8> {
+        let mut ops = vec![20, 21];
+        ops.extend(from.0.to_le_bytes());
+        ops.extend(from.1.to_le_bytes());
+        ops.push(22);
+        ops.extend(to.0.to_le_bytes());
+        ops.extend(to.1.to_le_bytes());
+        ops.push(41);
+        ops
+    }
+
+    #[test]
+    fn the_work_of_a_command_is_what_it_covers_on_the_canvas() {
+        use crate::gpu::PaintScene;
+        use kurbo::{Affine, Line, Rect, Stroke};
+        let canvas = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let mut scene = crate::gpu::Scene::new();
+        scene.fill(peniko::Fill::NonZero, Affine::IDENTITY, peniko::Color::BLACK, None, &Rect::new(-10.0, -10.0, 110.0, 110.0));
+        scene.fill(peniko::Fill::NonZero, Affine::IDENTITY, peniko::Color::BLACK, None, &Rect::new(200.0, 0.0, 300.0, 100.0));
+        scene.stroke(&Stroke::new(1.0), Affine::IDENTITY, peniko::Color::BLACK, None, &Line::new((0.0, 0.0), (100.0, 100.0)));
+        scene.stroke(&Stroke::new(1.0), Affine::scale(2.0), peniko::Color::BLACK, None, &Line::new((0.0, 0.0), (50.0, 50.0)));
+        let work: Vec<f64> = scene.commands.iter().map(|c| super::work(c, canvas)).collect();
+        assert_eq!(work[0], super::COMMAND_PX + 10_000.0, "a fill: the canvas pixels it covers");
+        assert_eq!(work[1], super::COMMAND_PX, "a fill off the canvas: only the command");
+        let along = 2.0_f64.sqrt() * 100.0 * 2.0 * (1.5 + super::TILE_PX);
+        assert!((work[2] - super::COMMAND_PX - along).abs() < 1.0, "a thin diagonal line: its length, not its box: {}", work[2]);
+        assert!(work[3] > work[2] && work[3] < work[2] * 1.5, "a scaled line counts its scaled length and width: {} vs {}", work[3], work[2]);
+    }
+
+    #[test]
+    fn only_work_that_outlives_a_frame_is_carried_and_a_clear_forgets_it() {
+        let mut canvas = super::Canvas::new((100.0, 100.0));
+        canvas.run(&mut NoEnv, &fill_rect([1.0, 0.0, 0.0, 0.5], [0.0, 0.0, 50.0, 50.0])).expect("fill");
+        assert_eq!(canvas.work, super::COMMAND_PX + 2500.0);
+        assert_eq!(canvas.carried, 0.0, "nothing carried before a frame");
+        canvas.run(&mut NoEnv, &line((0.0, 0.0), (10.0, 0.0))).expect("stroke");
+        assert_eq!(canvas.carried, 0.0, "a second run in the same frame carries nothing either");
+        canvas.carry();
+        assert_eq!(canvas.carried, canvas.work);
+        let mut clear = vec![43, 2];
+        [0.0f32, 0.0, 100.0, 100.0].iter().for_each(|v| clear.extend(v.to_le_bytes()));
+        canvas.run(&mut NoEnv, &clear).expect("clearRect");
+        assert_eq!((canvas.work, canvas.carried, canvas.scene.commands.len()), (0.0, 0.0, 0), "a full clear drops the commands and their work");
+    }
 }
