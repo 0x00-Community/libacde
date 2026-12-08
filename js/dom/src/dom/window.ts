@@ -61,6 +61,10 @@ function navigate(url: string, replace: boolean): void {
   beginNavigation({ url: next.href, history: replace ? 'replace' : 'auto', user: 'none' })
 }
 
+export function replaceLocation(url: string): void {
+  navigate(url, true)
+}
+
 const SELF_TARGETS = new Set(['', '_self', '_parent', '_top'])
 const named = new Map<string, OpenedWindow>()
 const current = { window: null as unknown, name: '' }

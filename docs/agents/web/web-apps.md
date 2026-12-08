@@ -53,6 +53,11 @@
   当新文档载入 (`dom/page.ts` `loadWritten`, 同 `loadPage`: 换掉整个文档, 新的 `<title>` 生效, 里面的脚本照常执行, 发 `readystatechange` 和
   `DOMContentLoaded`), 但不再发窗口的 `load` / `pageshow` (旧页面的 `load` 监听若再写一次就会一直循环). 以前写的标记一律追加到 body,
   标题不变、脚本不执行.
+  `<meta http-equiv="refresh" content="N[;url=…]">` (`dom/document/refresh.ts`, HTML 的 shared declarative refresh steps): 解析器、`innerHTML`
+  或脚本把它放进文档时, 照标准读 content (秒数可带小数部分但只取整数; `url=` 可省、可加引号; 读不懂就不算); 一个文档只认第一个读懂的;
+  文档载完 (`load` 之后) 满 N 秒, 照 `location.replace` 导航到那个地址 (没写地址就是本页, 即重新载入; 同一页的 `#片段` 只滚动). 期间换了文档
+  (导航、`document.open`) 就作废. 服务端起动时先给一页 meta refresh 的应用 (calibreweb) 靠它等到真正的页面. HTTP 的 `Refresh` 头不读;
+  沙箱 `<iframe>` 的 automatic features 标志也不查.
 - **代码缓存** (src/host `code_cache.rs` 存取, 和引擎无关; `modules.rs` 的 `lookup` / `settled` / `produce_owed` 是 V8 这边), 同 Chromium 给 V8 的
   `CachedData`: 页面从地址取来的模块 (本地文件或后端供的) 和 classic `<script src>` (`host.runScriptBytes`, 没有它的引擎照旧 `runScript` 文字),
   源码至少 1 KiB 的, 第一次编译后把 V8 的代码缓存写到盘上, 下次同样的源码直接反序列化, 不再解析. 内联脚本、内联模块、`blob:` / `data:`、Worker 不缓存.
