@@ -278,8 +278,8 @@ impl Nm {
                 let setting = self.proxy(connection.as_str(), SETTING).map_err(bus)?;
                 let mut settings: HashMap<String, HashMap<String, OwnedValue>> = setting.call("GetSettings", &()).map_err(bus)?;
                 let security = settings.entry("802-11-wireless-security".into()).or_default();
-                security.insert("key-mgmt".into(), Variant::from("wpa-psk").try_into().map_err(|e: zbus::wire::Error| bus(e.into()))?);
-                security.insert("psk".into(), Variant::from(password).try_into().map_err(|e: zbus::wire::Error| bus(e.into()))?);
+                security.insert("key-mgmt".into(), Variant::from("wpa-psk").try_into().map_err(bus)?);
+                security.insert("psk".into(), Variant::from(password).try_into().map_err(bus)?);
                 setting.call::<_, _, ()>("Update", &(settings,)).map_err(bus)?;
                 nm.call::<_, _, OwnedObjectPath>("ActivateConnection", &(&connection, &device, &ap.path)).map_err(bus)?;
             }
@@ -299,7 +299,7 @@ impl Nm {
 
     fn activate(&self, iface: &str) -> Result<()> {
         let device = self.device_by_iface(iface)?;
-        let none = ObjectPath::try_from("/").map_err(|e| bus(e.into()))?;
+        let none = ObjectPath::try_from("/").map_err(bus)?;
         self.proxy(NM_PATH, NM).map_err(bus)?.call::<_, _, OwnedObjectPath>("ActivateConnection", &(&none, &device, &none)).map_err(bus)?;
         Ok(())
     }

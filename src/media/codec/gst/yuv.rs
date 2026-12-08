@@ -66,7 +66,7 @@ pub(super) fn rgba(sample: &gst::Sample) -> Option<(u32, u32, Vec<u8>)> {
     for (row, pixels) in out.chunks_exact_mut(width * 4).enumerate() {
         let ys = luma.get(row * y_stride..row * y_stride + width)?;
         let chroma_row = row / 2;
-        for (x, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+        for (x, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let (u, v) = match interleaved {
                 Some(first) => {
                     let at = chroma_row * u_stride + (x / 2) * 2;
@@ -110,7 +110,7 @@ pub(super) fn i420(rgba: &[u8], info: &gst_video::VideoInfo) -> Option<gst::Buff
         let strides: Vec<usize> = frame.info().stride().iter().map(|s| *s as usize).collect();
         let luma = frame.plane_data_mut(0).ok()?;
         for (row, pixels) in rgba.chunks_exact(width * 4).enumerate() {
-            for (x, px) in pixels.chunks_exact(4).enumerate() {
+            for (x, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
                 let (r, g, b) = (i32::from(px[0]), i32::from(px[1]), i32::from(px[2]));
                 luma[row * strides[0] + x] = (((yr * r + yg * g + yb * b + HALF) >> 16) + 16).clamp(0, 255) as u8;
             }
@@ -183,7 +183,7 @@ mod tests {
                 let caps = info.to_caps().expect("caps");
                 let sample = gst::Sample::builder().buffer(&buffer).caps(&caps).build();
                 let (_, _, back) = super::rgba(&sample).expect("back");
-                for (a, b) in back.chunks_exact(4).flat_map(|p| p[..3].to_vec()).zip(rgba.chunks_exact(4).flat_map(|p| p[..3].to_vec())) {
+                for (a, b) in back.as_chunks::<4>().0.iter().flat_map(|p| p[..3].to_vec()).zip(rgba.as_chunks::<4>().0.iter().flat_map(|p| p[..3].to_vec())) {
                     assert!(a.abs_diff(b) <= 1, "{colorimetry} {colour:?}: {a} vs {b}");
                 }
             }
