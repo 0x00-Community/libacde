@@ -150,11 +150,11 @@ impl Compressor {
         let attack_frames = attack.max(0.001) * rate;
         let release_frames = rate * release;
         let sat_release_frames = SAT_RELEASE * rate;
-        let a = release_frames * polynomial([0.999_999_999_999_999_8, 1.843_221_968_432_392_3e-16, -1.937_339_435_167_642_3e-16, 8.824_516_011_816_245e-18]);
-        let b = release_frames * polynomial([-1.578_832_035_284_588_8, 2.330_583_703_207_428_6, -0.914_119_420_484_042_9, 0.162_367_752_561_203_2]);
-        let c = release_frames * polynomial([0.533_414_286_910_642_4, -1.272_736_789_213_631, 0.925_885_604_220_751_2, -0.186_563_101_917_762_26]);
-        let d = release_frames * polynomial([0.087_834_631_382_072_34, -0.169_416_296_792_562_2, 0.085_880_579_515_952_72, -0.004_298_914_105_462_83]);
-        let e = release_frames * polynomial([-0.042_416_883_008_123_074, 0.111_569_382_798_760_2, -0.097_646_763_252_658_72, 0.028_494_263_462_021_576]);
+        let a = release_frames * polynomial([0.999_999_999_999_999_8, 1.843_221_9e-16, -1.937_339_4e-16, 8.824_516e-18]);
+        let b = release_frames * polynomial([-1.578_832, 2.330_583_8, -0.914_119_4, 0.162_367_75]);
+        let c = release_frames * polynomial([0.533_414_3, -1.272_736_8, 0.925_885_6, -0.186_563_1]);
+        let d = release_frames * polynomial([0.087_834_634, -0.169_416_3, 0.085_880_58, -0.004_298_914]);
+        let e = release_frames * polynomial([-0.042_416_88, 0.111_569_38, -0.097_646_765, 0.028_494_263]);
         let pre_delay_frames = ((PRE_DELAY * rate) as usize).min(MAX_PRE_DELAY_FRAMES - 1);
         if self.last_pre_delay != Some(pre_delay_frames) {
             self.last_pre_delay = Some(pre_delay_frames);
