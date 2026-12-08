@@ -573,3 +573,91 @@ fn every_load_attempt_is_reported_once_even_when_its_state_does_not_change() {
     assert_eq!(dom.image_state(copy).unwrap(), [2.0, 3.0, 1.0]);
     assert!(dom.take_loaded().is_empty(), "and only once");
 }
+
+const PRELOAD: &str = "https://cdn.example.com/later.css";
+
+fn preloaded(attrs: &str) -> (Document, Dom, Loads, u32, u32) {
+    let (doc, dom, loads) = page(&format!("<head><link id=l rel=preload {attrs} href='{PRELOAD}'></head><body><p id=p>x</p></body>"));
+    let (link, p) = (by_id(&dom, "l"), by_id(&dom, "p"));
+    (doc, dom, loads, link, p)
+}
+
+fn asked(loads: &Loads) -> Vec<(String, &'static str, bool)> {
+    loads.lock().unwrap().iter().map(|l| (l.url.clone(), l.destination, l.preload)).collect()
+}
+
+#[test]
+fn a_preload_link_fetches_for_its_as_and_reports_the_answer_without_using_it() {
+    let (_doc, dom, loads, link, p) = preloaded("as=style");
+    assert_eq!(asked(&loads), [(PRELOAD.to_owned(), "style", true)]);
+    assert_eq!(dom.sheet_state(link).unwrap(), 0, "loading");
+    take(&loads, PRELOAD).finish(Some(b"p { color: rgb(255, 0, 0) }".to_vec()));
+    assert_eq!(dom.take_loaded(), vec![link]);
+    assert_eq!(dom.sheet_state(link).unwrap(), 1, "loaded");
+    assert_eq!(dom.sheet_rule_count(link).unwrap(), None, "a preload has no sheet");
+    assert_eq!(color(&dom, p), "rgb(0, 0, 0)", "and its rules do not apply");
+    assert!(dom.take_loaded().is_empty(), "reported once");
+
+    dom.set_attribute(link, "href", "https://cdn.example.com/gone.css").unwrap();
+    assert_eq!(dom.sheet_state(link).unwrap(), 0);
+    drop(take(&loads, "https://cdn.example.com/gone.css"));
+    assert_eq!((dom.take_loaded(), dom.sheet_state(link).unwrap()), (vec![link], 2), "no answer is an error");
+}
+
+#[test]
+fn a_preload_link_fetches_only_for_an_as_a_type_and_a_media_it_can_use() {
+    for (attrs, destination) in [("as=script", "script"), ("as=FONT", "font"), ("as=image type=image/png", "image"), ("as=fetch", ""), ("as=track", "track")] {
+        let (_doc, _dom, loads, _link, _p) = preloaded(attrs);
+        assert_eq!(asked(&loads), [(PRELOAD.to_owned(), destination, true)], "{attrs}");
+    }
+    for attrs in ["", "as=audio", "as=document", "as=bogus", "as=style type=text/plain", "as=image type=image/foobar", "as=style media=print"] {
+        let (_doc, dom, loads, link, _p) = preloaded(attrs);
+        assert!(asked(&loads).is_empty(), "{attrs}: nothing is fetched");
+        assert_eq!(dom.sheet_state(link).unwrap(), 3, "{attrs}: and nothing is reported");
+    }
+    let (_doc, dom, loads) = page("<head><link id=l rel=preload as=style href=''></head><body></body>");
+    assert!(asked(&loads).is_empty(), "an empty href fetches nothing");
+    assert_eq!(dom.sheet_state(by_id(&dom, "l")).unwrap(), 3);
+}
+
+#[test]
+fn changing_rel_as_type_or_media_of_a_connected_link_fetches_again() {
+    let (_doc, dom, loads, link, p) = preloaded("as=bogus");
+    assert!(asked(&loads).is_empty());
+    dom.set_attribute(link, "as", "style").unwrap();
+    take(&loads, PRELOAD).finish(Some(Vec::new()));
+    assert_eq!((dom.take_loaded(), dom.sheet_state(link).unwrap()), (vec![link], 1), "as became one it preloads");
+    dom.set_attribute(link, "as", "style").unwrap();
+    assert!(asked(&loads).is_empty(), "the same as again changes nothing");
+    dom.set_attribute(link, "as", "image").unwrap();
+    assert_eq!(asked(&loads), [(PRELOAD.to_owned(), "image", true)]);
+    dom.set_attribute(link, "type", "text/plain").unwrap();
+    assert_eq!(dom.sheet_state(link).unwrap(), 3, "a type it cannot use forgets the fetch");
+    drop(take(&loads, PRELOAD));
+    assert!(dom.take_loaded().is_empty(), "and nothing is reported for it");
+    dom.remove_attribute(link, "type").unwrap();
+    assert_eq!(asked(&loads), [(PRELOAD.to_owned(), "image", true)], "a type removed allows it again");
+    dom.set_attribute(link, "media", "print").unwrap();
+    assert_eq!(dom.sheet_state(link).unwrap(), 3, "a media that does not match forgets it");
+    drop(take(&loads, PRELOAD));
+    dom.remove_attribute(link, "media").unwrap();
+    take(&loads, PRELOAD).finish(Some(png()));
+    assert_eq!(dom.take_loaded(), vec![link]);
+
+    dom.set_attribute(link, "rel", "stylesheet").unwrap();
+    assert_eq!(asked(&loads), [(PRELOAD.to_owned(), "style", false)], "now a stylesheet, whatever its as");
+    take(&loads, PRELOAD).finish(Some(b"p { color: rgb(255, 0, 0) }".to_vec()));
+    assert_eq!((dom.take_loaded(), color(&dom, p)), (vec![link], "rgb(255, 0, 0)".to_owned()));
+    dom.set_attribute(link, "rel", "preload").unwrap();
+    assert_eq!((dom.sheet_rule_count(link).unwrap(), color(&dom, p)), (None, "rgb(0, 0, 0)".to_owned()), "back to a preload: the sheet goes");
+    assert_eq!(asked(&loads), [(PRELOAD.to_owned(), "image", true)]);
+
+    let holder = dom.create_element(Ns::Html, "div").unwrap();
+    dom.insert_before(holder, link, NONE).unwrap();
+    assert_eq!(dom.sheet_state(link).unwrap(), 3, "a link out of the document has no fetch");
+    take(&loads, PRELOAD).finish(Some(png()));
+    assert!(dom.take_loaded().is_empty());
+    let head = dom.query_selector(dom.document(), "head").unwrap();
+    dom.insert_before(head, link, NONE).unwrap();
+    assert_eq!(asked(&loads), [(PRELOAD.to_owned(), "image", true)], "inserted again, it fetches again");
+}
