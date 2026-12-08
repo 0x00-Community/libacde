@@ -85,10 +85,12 @@
   子文档的光标 (`on_cursor`, 经 `Cmd::NestedCursor`) 在指针悬在它上面时就是父文档的光标.
 - `Dom::capture(id, scale)`: 单独录一个元素 (拖动图标), 单边超过 2048 缩小; JS 拿 `picture` 编号 (`dom.rs`, 每个 web 留最后一个).
 - canvas 2D (acde-dom `dom/canvas.ts` 编成命令流, `Dom::canvas`): 要像素的都在 GPU 上 (render `gpu.rs`, 用 `acde::gpu::Gpu::publish` 登记的设备):
-  超过 20000 条命令 (`ACDE_CANVAS_MAX_COMMANDS`) 画成纹理再接着记, canvas 当图片源是 `GpuImage`, `shadowBlur` 用 `blur.wgsl`,
+  历史太长时压平成一张图再接着记 (见下一条), canvas 当图片源是 `GpuImage`, `shadowBlur` 用 `blur.wgsl`,
   `getImageData` / `toDataURL` (`toBlob` 经它) 同步读回. 没有设备 (`Gpu::publish(None)`, 如 acdes 用 CPU 画页面时) 画布没有纹理, 这两个改由
   `acde::render::gpu::set_cpu_raster` 登记的 CPU 光栅器把画布的场景画成整张 RGBA8 (非预乘、逐行、宽 × 高 × 4 字节, 长度不对当作没画出) 再裁出要的区域;
-  谁也没登记时照旧给全透明 / `data:,` (`toBlob` 得到 0 字节). 提交都拿 `Gpu::submit_lock`. `drawImage` 一张 SVG 的 `<img>` 时按它的自然尺寸画成场景
+  谁也没登记时照旧给全透明 / `data:,` (`toBlob` 得到 0 字节). 光栅器的反预乘和预乘要互逆: 它给的直通像素当直通的图 (`ImageAlphaType::Alpha`)
+  原样画回去要得到同样的预乘值 (反预乘四舍五入即可); 否则每次压平都让半透明的像素漂一点 (vello 的近似反预乘反复 50 次最多漂 10).
+  提交都拿 `Gpu::submit_lock`. `drawImage` 一张 SVG 的 `<img>` 时按它的自然尺寸画成场景
   (blitz-paint `svg_picture`, 和 `<img>` 同一画法). 路径在 render `canvas/path.rs` 里按变换建好; 没有子路径时 `closePath` 什么也不做 (HTML 规范; kurbo 的路径不能以 ClosePath 开头, 否则描边时 panic). `ctx.filter`: acde-dom 解析 `<filter-value-list>` (无效的值不改, 长度只认 px),
   命令 14 送效果 (blur、brightness、contrast、grayscale、hue-rotate、invert、opacity、saturate、sepia、drop-shadow; url() 不支持);
   有滤镜时每次绘制先把它的范围 (加上效果外扩, 裁到画布) 画进一张图, src/vello `Offscreen::filtered` 依次做 (`blur.wgsl` 的
@@ -114,6 +116,18 @@
   画路径多的页面 (选区的蚂蚁线、套索的活线) 页面线程忙的时间里有 5–9 % 花在这里. 属性的所有写法 (`setAttribute`、属性赋值、`Attr.value`、
   `toggleAttribute`、`removeAttribute`) 都经 `dom/element.ts` 的 `setAttribute` / `setAttributeExact`, 它们都调 `[ATTRIBUTE_CHANGED]`;
   只有带命名空间的写法不调, 而 `width` / `height` 属性在空命名空间.
+- canvas 2D 的压平 (render `canvas/mod.rs` `settle` / `flatten`): 画布记的是命令, 页面每帧把留着的命令整段重画一遍; 历史一直不清
+  (不清屏、半透明拖尾、`clearRect(0, 0, 0, 0)`) 时把它压平成一张图再接着记, 内存和每帧的开销才有上限.
+  - 怎么压: 有离屏设备时画成纹理 (`gpu::draw` → `restart`); 没有时用登记的 CPU 光栅器画成整张 RGBA8, 留作画布的位图 (`restart_cpu`,
+    读回和当图片源直接用它). 两个都没有时压不了, 命令留着, 警告一次, 再攒够一次的量才重试.
+  - 什么时候压: 跨过帧边界还留着的工作量超过一个画布面积加 256×256 像素时, 在下一次送来的命令记完后压. 帧边界是文档出一帧
+    (`Engine::paint`) 和离屏画布 present (`OffscreenCanvases::frames`), 都调 `Canvas::carry`.
+  - 工作量 (`work`): 每条命令盖住的画布像素加 1024; 描边取「长度 × (线宽 + 两个 4 像素的瓦片)」和外框里小的那个, 文字是字数 × 字号².
+    盖满画布的 `clearRect` / 不透明 `fillRect` 把命令连同工作量丢掉, 所以每帧清屏的画布从不压平, 一帧分几次送来 (换着写几个画布) 也一样.
+  - 条数上限 20000 (`ACDE_CANVAS_MAX_COMMANDS`): 每条命令后都查, 数的是上次压平 (或压平失败) 以后新记的条数, 不算压平后重开的裁剪层;
+    所以一次送来很多命令也有上限, 比上限还深的裁剪栈也不会每条都压. 设成 0 完全不压平 (只为诊断).
+  - 像素: GPU 上压平按 8 位取整一次 (预乘值差 2 以内), 同浏览器的 8 位画布: `rgba(0,0,0,0.08)` 的拖尾不压平时 alpha 到 255,
+    压平后停在 253 左右 (Chrome 硬件画布 249、软件画布 244). CPU 上 vello_cpu 每次合成本来就是 8 位, 光栅器换算互逆时压平不改像素.
 - `createImageBitmap` / `ImageBitmap` (acde-dom `dom/bitmap.ts`): 把 `<img>`、`Blob`、`ImageData`、canvas、`OffscreenCanvas`、`ImageBitmap` 画进一个
   `OffscreenCanvas`, 支持裁剪矩形、`resizeWidth` / `resizeHeight`、`imageOrientation: 'flipY'`、`premultiplyAlpha` (WebGL 上传时按它, 不看
   `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源报 `NotSupportedError`. 2D `drawImage` 和 WebGPU 外部拷贝收它.
