@@ -44,33 +44,37 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     return entry.split(/[?#]/)[0]!.endsWith('/')
   }
 
-  static async served(window: DocumentFetch, url: string): Promise<{ text: string; type: string }> {
+  /** the page the app's backend serves at url, and the URL it ends at after redirects: the document's URL */
+  static async served(window: DocumentFetch, url: string): Promise<{ text: string; type: string; url: string }> {
     try {
       const fetched = await PageSource.#document(window, url)
       if ('away' in fetched) return PageSource.#notice(url, `went on to ${fetched.away}, which opens outside this app`)
-      return { text: await fetched.text(), type: fetched.headers.get('content-type') ?? 'text/html' }
+      return { text: await fetched.response.text(), type: fetched.response.headers.get('content-type') ?? 'text/html', url: fetched.url }
     } catch (error) {
       return PageSource.#notice(url, String((error as Error)?.message ?? error))
     }
   }
 
-  static #notice(url: string, message: string): { text: string; type: string } {
+  static #notice(url: string, message: string): { text: string; type: string; url: string } {
     const esc = PageSource.escape
     const head = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(url)}</title></head>`
     const body = `<body style="font: 14px/1.5 system-ui, sans-serif; padding: 24px"><p>${esc(url)}: ${esc(message)}</p></body></html>`
-    return { text: head + body, type: 'text/html' }
+    return { text: head + body, type: 'text/html', url }
   }
 
   static readonly #REDIRECTS = new Set([301, 302, 303, 307, 308])
   static readonly #MAX_REDIRECTS = 20
   static readonly #ACCEPT = 'text/html,application/xhtml+xml,*/*;q=0.8'
 
-  static async #document(window: DocumentFetch, url: string): Promise<DocumentResponse | { readonly away: string }> {
+  static async #document(
+    window: DocumentFetch,
+    url: string,
+  ): Promise<{ readonly response: DocumentResponse; readonly url: string } | { readonly away: string }> {
     let at = url
     for (let hops = 0; hops <= PageSource.#MAX_REDIRECTS; hops++) {
       const response = await window.fetch(at, { redirect: 'manual', headers: { accept: PageSource.#ACCEPT } })
       const location = PageSource.#REDIRECTS.has(response.status) ? response.headers.get('location') : null
-      if (location === null) return response
+      if (location === null) return { response, url: at }
       const next = new globalThis.URL(location, at)
       if (/^https?:$/.test(next.protocol) && next.origin !== PageSource.ORIGIN) {
         window.open(next.href)

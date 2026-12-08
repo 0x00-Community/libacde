@@ -398,6 +398,9 @@ async function boot(natives: WebNatives): Promise<void> {
       page.reportError(error)
     }
   }
+  // a backend that redirects its entry (/ to /app/) serves the page at the URL it ends at, and the page's relative
+  // URLs (./assets/index.js) are relative to that, as in a browser
+  if (fetched) page.env.url = fetched.url
   await page.loadPage(html, fetched?.type)
   launched?.hand(page.window as never)
   if (init.kind === 'window' && Frame.height(init.app, init.titlebar) > 0) Frame.followScheme(page.window as never, surface, (run) => void setTimeout(run, 50))
