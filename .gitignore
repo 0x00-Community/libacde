@@ -12,3 +12,5 @@ logs/
 
 # dependencies resolve afresh on every build (AGENTS.md)
 Cargo.lock
+# except the lock the CES crate ships with (scripts/release/ces-crate.sh packages with --locked)
+!ces/Cargo.lock

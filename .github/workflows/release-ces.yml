@@ -1,0 +1,86 @@
+name: release CES
+
+# A v<version> tag on ces (for example v1.1.1-ces.7) publishes libacde <version> to crates.io; the tag must
+# match the version in ces/Cargo.toml. `package` checks the tag and the release manifest, then packages
+# and builds the crate. `publish`, the only job that may ask for a token, gets a short-lived one through
+# crates.io trusted publishing, publishes the same commit's crate and compares what crates.io serves with
+# it. Nothing goes to R2: libacde ships only as a crate.
+on:
+  push:
+    tags:
+      - 'v*-ces.*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-ces
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  RUST_VERSION: '1.100.1'
+  BUN_VERSION: '1.4.4'
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch ces and the annotated tag
+        run: git fetch --force origin "+refs/heads/ces:refs/remotes/origin/ces" "+refs/tags/$TAG:refs/tags/$TAG"
+      - name: Install the Linux build libraries
+        run: |
+          sudo -n apt-get update -q
+          sudo -n apt-get install -y -q --no-install-recommends \
+            clang libclang-dev llvm pkg-config libglib2.0-dev libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev libpipewire-0.3-dev libspa-0.2-dev libfontconfig-dev
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target-ces" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Check, stage and verify the crate
+        run: bash scripts/release/ces-crate.sh check "$TAG"
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch ces and the annotated tag
+        run: git fetch --force origin "+refs/heads/ces:refs/remotes/origin/ces" "+refs/tags/$TAG:refs/tags/$TAG"
+      - run: echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target-ces" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Obtain a short-lived crates.io publish token
+        id: registry-auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish the tagged crate and compare it with crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.registry-auth.outputs.token }}
+        run: bash scripts/release/ces-crate.sh publish "$TAG"

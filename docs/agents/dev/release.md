@@ -12,3 +12,15 @@
 - 升 acde-scene: 先推 acde-scene, 再改 blitz 里它的 `rev` 并更新 blitz 的 `Cargo.lock`, 推 blitz, 最后在本仓库改 `acde-scene` 的 `rev`
   并把子模块指到新的 blitz 提交, 一个提交里改.
 - 升 acss: 先推 acss, 再改 blitz 里 acss 的 `rev` 和锁文件, 推 blitz, 最后改本仓库的子模块.
+
+## CES 分支: crates.io 上的 libacde
+
+ces 分支例外: 它以 crates.io 包 `libacde` (版本形如 `1.1.1-ces.N`) 发布, acdev 和 acdes 的 CES 版本钉这个版本.
+只经 CI 发: 在 ces 上推带注释的标签 `v<版本>` (和 `ces/Cargo.toml` 的 `version` 一致, 如 `v1.1.1-ces.7`), `.github/workflows/release-ces.yml` 跑 `scripts/release/ces-crate.sh`,
+先打包并编译 (`check`), 再用 crates.io 的 trusted publishing 换短期令牌发布 (`publish`), 最后把 crates.io 上的包和标签提交打的包逐字节比对. 不在本机 `cargo publish`.
+
+- 包的清单是 `ces/Cargo.toml` 和锁文件 `ces/Cargo.lock`, 不是根 `Cargo.toml`: 根清单的 git 和 path 依赖 (acde-scene、acde-dirs、acde-wire、blitz fork)
+  在这里写成它们发在 crates.io 上的版本 (blitz fork 是 `acde-blitz-*`), 其余依赖和 features 必须和根清单一字不差, 脚本发布前会比对.
+- `[package.metadata.ces] source-commit` 在 git 里留空, 脚本填标签所在的提交; acdev 的 `ces-provenance.ts` 以它对子模块提交.
+- 发一个版本: 一个提交改 `ces/Cargo.toml` 的 `version` 和 `ces/Cargo.lock` 里 libacde 的版本 (根清单的依赖变了就一起改这两个文件), 推到 ces, 再打标签.
+- 标签不能重推. 推之前在本机跑 `scripts/release/ces-crate.sh check <标签>` (要先在本地打好标签).
