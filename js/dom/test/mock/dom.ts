@@ -342,10 +342,10 @@ export class MockDom extends MockTree implements DomNative {
     this.#loaded = []
     return out
   }
-  loader: ((id: number, url: string, destination: string, cors: string, served?: boolean, cached?: boolean) => void) | null = null
+  loader: ((id: number, url: string, destination: string, cors: string, served?: boolean, cached?: boolean, preload?: boolean) => void) | null = null
   loads = new Map<number, Uint8Array | null>()
   #sheetLoads = new Map<number, { link: number; url: string }>()
-  setLoader(load: ((id: number, url: string, destination: string, cors: string, served?: boolean, cached?: boolean) => void) | null): void {
+  setLoader(load: ((id: number, url: string, destination: string, cors: string, served?: boolean, cached?: boolean, preload?: boolean) => void) | null): void {
     this.loader = load
   }
   opaqueLoads = new Set<number>()
@@ -360,6 +360,12 @@ export class MockDom extends MockTree implements DomNative {
     this.#sheetLoads.set(id, { link, url })
     this.sheets.set(link, 0)
     this.loader!(id, url, 'style', cors)
+  }
+  _preload(link: number, url: string, destination: string): void {
+    const id = 1000 + this.#sheetLoads.size
+    this.#sheetLoads.set(id, { link, url })
+    this.sheets.set(link, 0)
+    this.loader!(id, url, destination, '', false, false, true)
   }
   canvas(id: number, commands: Uint8Array, attached?: ArrayBufferView): void {
     this._node(id)
