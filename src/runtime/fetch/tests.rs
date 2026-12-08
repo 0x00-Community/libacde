@@ -402,6 +402,77 @@ fn early_end_is_an_error() {
 }
 
 #[test]
+fn a_fixed_length_body_ends_while_the_backend_keeps_the_connection_open() {
+    let (socket, server) = serve("3002.sock", |mut stream| {
+        let (_, mut reader) = read_head(&stream);
+        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello").expect("answer");
+        let mut rest = Vec::new();
+        reader.read_to_end(&mut rest).expect("the client closes");
+    });
+    let (sender, events) = channel();
+    let client = FetchClient::default();
+    client.exchange(request(&socket, "GET", "/", &[], None), sender);
+    assert!(matches!(next(&events), Event::Head { status: 200, .. }));
+    assert_eq!(next(&events), Event::Chunk(b"hello".to_vec()));
+    assert_eq!(next(&events), Event::End);
+    server.join().expect("server");
+}
+
+#[test]
+fn bodies_written_after_their_head_end_whole_every_time() {
+    const ROUNDS: usize = 60;
+    const FRAMINGS: [&str; 3] = ["Content-Length", "Content-Length and Connection: close", "chunked"];
+    let body: Vec<u8> = (0..3020u32).map(|i| b'a' + (i % 26) as u8).collect();
+    let sent = body.clone();
+    let path = scratch().join("3003.sock");
+    let listener = Listener::bind(&path);
+    let server = std::thread::spawn(move || {
+        for round in 0..ROUNDS * FRAMINGS.len() {
+            let (mut stream, _) = listener.accept().expect("accept");
+            read_head(&stream);
+            let framing = match round % FRAMINGS.len() {
+                0 => format!("Content-Length: {}\r\n", sent.len()),
+                1 => format!("Content-Length: {}\r\nConnection: close\r\n", sent.len()),
+                _ => "Transfer-Encoding: chunked\r\n".to_owned(),
+            };
+            stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{framing}\r\n").as_bytes()).expect("head");
+            std::thread::sleep(Duration::from_millis(1));
+            if round % FRAMINGS.len() == 2 {
+                stream.write_all(format!("{:x}\r\n", sent.len()).as_bytes()).expect("chunk size");
+                stream.write_all(&sent).expect("chunk");
+                stream.write_all(b"\r\n0\r\n\r\n").expect("last chunk");
+            } else {
+                stream.write_all(&sent).expect("body");
+            }
+        }
+    });
+    let client = FetchClient::default();
+    let mut whole = [0; FRAMINGS.len()];
+    let mut failures = Vec::new();
+    for round in 0..ROUNDS * FRAMINGS.len() {
+        let (sender, events) = channel();
+        client.exchange(request(&path.to_string_lossy(), "GET", "/", &[], None), sender);
+        assert!(matches!(next(&events), Event::Head { status: 200, .. }));
+        let mut received = Vec::new();
+        loop {
+            match next(&events) {
+                Event::Chunk(data) => received.extend(data),
+                Event::End if received == body => {
+                    whole[round % FRAMINGS.len()] += 1;
+                    break;
+                }
+                other => {
+                    failures.push(format!("{} after {} bytes: {other:?}", FRAMINGS[round % FRAMINGS.len()], received.len()));
+                    break;
+                }
+            }
+        }
+    }
+    server.join().expect("server");
+    assert_eq!(whole, [ROUNDS; FRAMINGS.len()], "{failures:?}");
+}
+
+#[test]
 fn options_are_checked() {
     let options = |headers: Vec<Vec<String>>, path: &str| Exchange::new(Dial::Socket(missing("x.sock")), "GET".into(), path.into(), headers, None);
     let pair = |n: &str, v: &str| vec![n.to_owned(), v.to_owned()];
