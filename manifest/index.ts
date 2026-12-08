@@ -58,9 +58,12 @@ export interface ConfiguredService extends DesktopServiceGrant {
   readonly module: string
 }
 
+/** A backend as the page side resolves it: localPorts is acdes's to read and forward, not the launcher's. */
+export type ResolvedBackend = Required<Omit<AppBackend, 'localPorts'>>
+
 export type AppManifest = Required<Omit<AppEntry, 'backend' | 'size' | 'sensitive' | 'window' | 'lifecycle'>> & {
   readonly lifecycle: Required<AppLifecycle>
-  readonly backend: Required<AppBackend> | null
+  readonly backend: ResolvedBackend | null
   readonly size: readonly [number, number] | null
   readonly window: { readonly material: WindowMaterial | null; readonly preload?: string; readonly hidden?: boolean; readonly world?: 'main' | 'isolated' }
 }
@@ -540,7 +543,7 @@ export class Manifest {
       : undefined
   }
 
-  static #backend(raw: unknown): Required<AppBackend> | null | string {
+  static #backend(raw: unknown): ResolvedBackend | null | string {
     if (raw === undefined || raw === null) return null
     if (typeof raw !== 'object' || Array.isArray(raw)) return 'backend must be an object {entry, port?, lifetime?}'
     const { entry, port = 3000, lifetime = 'window' } = raw as { entry?: unknown; port?: unknown; lifetime?: unknown }
