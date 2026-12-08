@@ -181,6 +181,12 @@ mod tests {
     use j8::frame::{ScriptKind, Source};
     use std::num::NonZeroUsize;
 
+    static TZ: Mutex<()> = Mutex::new(());
+
+    fn tz_held() -> std::sync::MutexGuard<'static, ()> {
+        TZ.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn module_refusal_preserves_the_error_and_does_not_cache_denial_after_grant() {
         let platform = WebPlatform::new(Sources::of(Vec::new()));
@@ -234,6 +240,7 @@ globalThis.checked = JSON.stringify([denied, granted, gone]);
 
     #[test]
     fn a_page_takes_the_time_zone_of_tz_when_it_starts() {
+        let _tz = tz_held();
         let before = std::env::var("TZ").ok();
         unsafe { std::env::set_var("TZ", "Asia/Shanghai") };
         let shanghai = page_zone();
@@ -249,6 +256,7 @@ globalThis.checked = JSON.stringify([denied, granted, gone]);
 
     #[test]
     fn a_page_started_without_tz_takes_the_zone_etc_localtime_links_to() {
+        let _tz = tz_held();
         let before = std::env::var("TZ").ok();
         unsafe { std::env::remove_var("TZ") };
         let system = crate::runtime::time_zone::local_zone();
