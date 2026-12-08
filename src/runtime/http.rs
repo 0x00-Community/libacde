@@ -68,18 +68,20 @@ fn build_client() -> ntex::client::Client {
 
 #[cfg(target_os = "linux")]
 pub(crate) async fn take(io: &Io, raw: &mut Vec<u8>) -> std::io::Result<bool> {
-    loop {
-        let moved = io.with_read_dst(|buf| {
+    let mut drain = || {
+        io.with_read_dst(|buf| {
             raw.extend_from_slice(buf);
             let moved = buf.len();
             buf.clear();
             moved
-        });
-        if moved > 0 {
+        })
+    };
+    loop {
+        if drain() > 0 {
             return Ok(true);
         }
         if io.read_more().await?.is_none() {
-            return Ok(false);
+            return Ok(drain() > 0);
         }
     }
 }
@@ -108,7 +110,10 @@ impl Messages {
                 break frame;
             }
             if io.read_more().await.map_err(|e| e.to_string())?.is_none() {
-                return Ok(None);
+                match io.decode(codec).map_err(|e| e.to_string())? {
+                    Some(frame) => break frame,
+                    None => return Ok(None),
+                }
             }
         };
         let (text, data) = match frame {
