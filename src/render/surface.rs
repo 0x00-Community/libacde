@@ -119,8 +119,8 @@ impl WindowLook {
         let count = Some(count as usize).filter(|n| *n <= Self::MOST_LAYERS)?;
         let length = count.checked_mul(Self::LAYER).filter(|n| *n <= rest.len())?;
         let (layers, rest) = rest.split_at(length);
-        let shadow = |l: &[f64]| WindowShadow { x: l[0], y: l[1], blur: l[2], spread: l[3], color: (l[4] as u32).to_be_bytes() };
-        Some((layers.chunks_exact(Self::LAYER).map(shadow).collect(), rest))
+        let shadow = |l: &[f64; Self::LAYER]| WindowShadow { x: l[0], y: l[1], blur: l[2], spread: l[3], color: (l[4] as u32).to_be_bytes() };
+        Some((layers.as_chunks::<{ Self::LAYER }>().0.iter().map(shadow).collect(), rest))
     }
 }
 

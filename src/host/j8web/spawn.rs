@@ -49,10 +49,10 @@ pub(crate) struct Stop {
 impl Stop {
     pub(crate) fn kill(&self, mailbox: &Mailbox) {
         self.stopping.store(true, Ordering::SeqCst);
-        if let Ok(halt) = self.halt.lock() {
-            if let Some(isolate) = &halt.isolate {
-                isolate.terminate();
-            }
+        if let Ok(halt) = self.halt.lock()
+            && let Some(isolate) = &halt.isolate
+        {
+            isolate.terminate();
         }
         Inbox::close(mailbox);
     }

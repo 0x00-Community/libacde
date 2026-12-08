@@ -64,6 +64,47 @@ impl MediaSource for LiveSound {
     }
 }
 
+pub struct LiveOut {
+    writer: Writer,
+    position: f64,
+    last: [f32; CHANNELS],
+    chunk: Vec<f32>,
+}
+
+impl LiveOut {
+    pub fn new(writer: Writer) -> LiveOut {
+        LiveOut { writer, position: 0.0, last: [0.0; CHANNELS], chunk: Vec::with_capacity(QUANTUM * CHANNELS * 2) }
+    }
+
+    pub fn write(&mut self, input: &Bus, mono: bool, silent: bool, rate: f64) {
+        let sample = |c: usize, i: usize| if silent { 0.0 } else { input[if mono { 0 } else { c }][i] };
+        self.chunk.clear();
+        if (rate - f64::from(RATE)).abs() < 0.5 {
+            for i in 0..QUANTUM {
+                self.chunk.extend((0..CHANNELS).map(|c| sample(c, i)));
+            }
+        } else {
+            let step = rate / f64::from(RATE);
+            let at = |c: usize, i: isize, last: &[f32; CHANNELS]| if i < 0 { last[c] } else { sample(c, i as usize) };
+            while self.position < (QUANTUM - 1) as f64 {
+                let i = self.position.floor();
+                let t = (self.position - i) as f32;
+                let i = i as isize;
+                for c in 0..CHANNELS {
+                    let (a, b) = (at(c, i, &self.last), at(c, i + 1, &self.last));
+                    self.chunk.push(a + (b - a) * t);
+                }
+                self.position += step;
+            }
+            self.position -= QUANTUM as f64;
+            for c in 0..CHANNELS {
+                self.last[c] = sample(c, QUANTUM - 1);
+            }
+        }
+        self.writer.audio(&self.chunk);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicU64;
@@ -166,46 +207,5 @@ mod tests {
         let mut samples = vec![0.0; tap.available()];
         tap.take(&mut samples);
         assert!(samples[CHANNELS * 10..].iter().all(|s| (*s - 0.5).abs() < 1e-6));
-    }
-}
-
-pub struct LiveOut {
-    writer: Writer,
-    position: f64,
-    last: [f32; CHANNELS],
-    chunk: Vec<f32>,
-}
-
-impl LiveOut {
-    pub fn new(writer: Writer) -> LiveOut {
-        LiveOut { writer, position: 0.0, last: [0.0; CHANNELS], chunk: Vec::with_capacity(QUANTUM * CHANNELS * 2) }
-    }
-
-    pub fn write(&mut self, input: &Bus, mono: bool, silent: bool, rate: f64) {
-        let sample = |c: usize, i: usize| if silent { 0.0 } else { input[if mono { 0 } else { c }][i] };
-        self.chunk.clear();
-        if (rate - f64::from(RATE)).abs() < 0.5 {
-            for i in 0..QUANTUM {
-                self.chunk.extend((0..CHANNELS).map(|c| sample(c, i)));
-            }
-        } else {
-            let step = rate / f64::from(RATE);
-            let at = |c: usize, i: isize, last: &[f32; CHANNELS]| if i < 0 { last[c] } else { sample(c, i as usize) };
-            while self.position < (QUANTUM - 1) as f64 {
-                let i = self.position.floor();
-                let t = (self.position - i) as f32;
-                let i = i as isize;
-                for c in 0..CHANNELS {
-                    let (a, b) = (at(c, i, &self.last), at(c, i + 1, &self.last));
-                    self.chunk.push(a + (b - a) * t);
-                }
-                self.position += step;
-            }
-            self.position -= QUANTUM as f64;
-            for c in 0..CHANNELS {
-                self.last[c] = sample(c, QUANTUM - 1);
-            }
-        }
-        self.writer.audio(&self.chunk);
     }
 }

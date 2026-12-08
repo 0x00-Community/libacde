@@ -133,7 +133,12 @@ pub(crate) fn hold(a: &mut Scope<'_, '_>) -> Hold {
     let (release, released) = futures_channel::oneshot::channel::<()>();
     let closed = shared().closed.clone();
     let held = futures_lite::future::or(async move { _ = released.await }, async move { _ = closed.recv().await });
-    if Glue::spawn(a, async move { Glue::settle(held.await) }).is_err() {
+    if Glue::spawn(a, async move {
+        held.await;
+        Glue::settle(())
+    })
+    .is_err()
+    {
         _ = a.take_exception();
     }
     Hold::new(move || drop(release))

@@ -200,6 +200,7 @@ impl Default for AcdeEvent {
 }
 
 impl From<&AcdeEvent> for Event {
+    #[cfg_attr(feature = "napi", expect(clippy::useless_conversion, reason = "EventName is a String under napi and a Cow otherwise"))]
     fn from(event: &AcdeEvent) -> Self {
         let float = |value: f64| (!value.is_nan()).then_some(value);
         let count = |value: i64| u32::try_from(value).ok();
@@ -446,10 +447,10 @@ impl Window for CWindow {
     }
 
     fn send(&self, command: SurfaceCommand) {
-        if let Some(call) = self.0.send {
-            if let Some(outgoing) = Outgoing::of(command) {
-                unsafe { call(self.0.ctx, &outgoing.command) };
-            }
+        if let Some(call) = self.0.send
+            && let Some(outgoing) = Outgoing::of(command)
+        {
+            unsafe { call(self.0.ctx, &outgoing.command) };
         }
     }
 

@@ -75,7 +75,7 @@ fn untagged_as_709(format: CFRetained<CMFormatDescription>) -> CFRetained<CMForm
         return format;
     }
     let mut pairs: Vec<(String, Retained<AnyObject>)> =
-        existing.map(|e| e.keys().into_iter().filter_map(|k| Some((k.to_string(), e.objectForKey(&k)?))).collect()).unwrap_or_default();
+        existing.map(|e| e.keys().filter_map(|k| Some((k.to_string(), e.objectForKey(&k)?))).collect()).unwrap_or_default();
     for (key, value) in defaults {
         if !has(key) {
             let value = unsafe { Retained::retain((value as *const CFString).cast::<AnyObject>().cast_mut()) }.expect("a CFString");
@@ -161,7 +161,7 @@ fn rgba(pixels: &CVPixelBuffer) -> Option<Picture> {
         let source = unsafe { std::slice::from_raw_parts(base, stride * h) };
         let mut out = vec![0u8; w * h * 4];
         for (row, dest) in source.chunks_exact(stride).zip(out.chunks_exact_mut(w * 4)) {
-            for (px, d) in row[..w * 4].chunks_exact(4).zip(dest.chunks_exact_mut(4)) {
+            for (px, d) in row[..w * 4].as_chunks::<4>().0.iter().zip(dest.chunks_exact_mut(4)) {
                 d.copy_from_slice(&[px[2], px[1], px[0], px[3]]);
             }
         }

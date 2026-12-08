@@ -109,14 +109,14 @@ pub(crate) fn event_value(event: Event) -> Vec<(&'static str, Value)> {
     let strings = [("key", event.key), ("title", event.title), ("appId", event.app_id), ("state", event.state), ("previous", event.previous)];
     fields.extend(strings.into_iter().filter_map(|(name, value)| Some((name, value?.into()))));
     if let Some(mime) = event.mime {
-        fields.push(("mime", mime.into_iter().map(String::from).collect::<Vec<String>>().into()));
+        fields.push(("mime", mime.into_iter().collect::<Vec<String>>().into()));
     }
     if let Some(data) = event.data {
         let data: serde_json::Map<String, serde_json::Value> = data.into_iter().map(|(kind, text)| (kind.to_string(), text.to_string().into())).collect();
         fields.push(("data", Value::Json(data.into())));
     }
     if let Some(files) = event.files {
-        fields.push(("files", files.into_iter().map(String::from).collect::<Vec<String>>().into()));
+        fields.push(("files", files.into_iter().collect::<Vec<String>>().into()));
     }
     if let Some(pen) = event.pen {
         let pen = vec![

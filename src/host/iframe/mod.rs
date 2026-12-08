@@ -6,7 +6,6 @@ use crate::host::realm::realm_local;
 use crate::model::{Event, Inbox};
 
 #[path = "j8.rs"]
-
 mod engine;
 mod link;
 mod window;
@@ -72,6 +71,7 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     }
 }
 
+#[cfg_attr(feature = "napi", expect(clippy::useless_conversion, reason = "EventName is a String under napi and a Cow otherwise"))]
 fn event_of(given: &serde_json::Value) -> Event {
     let number = |name: &str| given.get(name).and_then(serde_json::Value::as_f64);
     let text = |name: &str| given.get(name).and_then(serde_json::Value::as_str).map(str::to_owned);

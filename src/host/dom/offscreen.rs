@@ -61,7 +61,10 @@ fn with<T: Into<Value>>(f: impl FnOnce(&mut OffscreenCanvases) -> crate::render:
 crate::host::binding::natives! { pub(crate) OFFSCREEN_CANVAS:
     "resize" => fn resize(args) {
         let (id, width, height) = (args.u32(0), args.u32(1), args.u32(2));
-        with(|o| Ok(o.resize(id, width, height)))
+        with(|o| {
+            o.resize(id, width, height);
+            Ok(())
+        })
     }
     "parseColor" => fn parse_color(args) {
         let text = args.string(0);
@@ -70,7 +73,10 @@ crate::host::binding::natives! { pub(crate) OFFSCREEN_CANVAS:
     "canvasLimits" => fn canvas_limits(args) { Ok(super::natives::canvas_limits_floats().into()) }
     "attach" => fn attach(args) {
         let (id, placeholder) = (args.u32(0), args.u32(1));
-        with(|o| Ok(o.attach(id, placeholder)))
+        with(|o| {
+            o.attach(id, placeholder);
+            Ok(())
+        })
     }
     "present" => fn present(args) {
         OFFSCREEN.with(|o| {
@@ -83,7 +89,7 @@ crate::host::binding::natives! { pub(crate) OFFSCREEN_CANVAS:
         });
         Ok(Value::Undefined)
     }
-    "release" => fn release(args) { let id = args.u32(0); with(|o| Ok(o.release(id))) }
+    "release" => fn release(args) { let id = args.u32(0); with(|o| { o.release(id); Ok(()) }) }
     "canvas" => fn canvas(args) {
         let (id, ops) = (args.u32(0), args.bytes(1).unwrap_or_default());
         with(|o| o.run(id, &ops))

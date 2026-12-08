@@ -872,7 +872,7 @@ mod tests {
         let max_dec_frame_buffering = ue(4);
         out += &max_dec_frame_buffering;
         out += "1";
-        while out.len() % 8 != 0 {
+        while !out.len().is_multiple_of(8) {
             out.push('0');
         }
         let bytes: Vec<u8> = (0..out.len()).step_by(8).map(|i| u8::from_str_radix(&out[i..i + 8], 2).unwrap()).collect();

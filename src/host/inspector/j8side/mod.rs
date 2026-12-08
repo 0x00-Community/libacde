@@ -93,7 +93,7 @@ impl Bell {
                 return;
             }
             ring.rung = false;
-            interrupter.interrupt(|exe, a| dispatch(exe, a));
+            interrupter.interrupt(dispatch);
         }
     }
 }
@@ -340,16 +340,21 @@ fn answer(target: &mut Target<'_, '_, '_, '_, '_>, session: u32, method: &str, p
         "Debugger.stepOut" => step(Action::StepOut),
         "Debugger.getScriptSource" => {
             let script = with(|s| {
-                text("scriptId").parse::<usize>().ok().and_then(|i| s.scripts.get(i.checked_sub(1)?))
+                text("scriptId")
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| s.scripts.get(i.checked_sub(1)?))
                     .map(|x| live_edit::source(&x.url).unwrap_or_else(|| x.source.clone()))
-            }).flatten();
+            })
+            .flatten();
             let source = script;
             source.map(|source| json!({"scriptSource": source})).ok_or((FAILED, String::from("No script for id")))
         }
         "Debugger.setScriptSource" => {
             let id = text("scriptId");
             let url = with(|s| id.parse::<usize>().ok().and_then(|i| s.scripts.get(i.checked_sub(1)?)).map(|script| script.url.clone()))
-                .flatten().ok_or((FAILED, "No script for id".into()))?;
+                .flatten()
+                .ok_or((FAILED, "No script for id".into()))?;
             change_script(target, &url, id, text("scriptSource"), params["dryRun"].as_bool().unwrap_or(false))
         }
         "Debugger.evaluateOnCallFrame" => match target {
@@ -389,7 +394,7 @@ fn answer(target: &mut Target<'_, '_, '_, '_, '_>, session: u32, method: &str, p
 fn set_inspected_node(a: &mut Scope<'_, '_>, session: u32, params: &Value) -> Answer {
     let id = params["nodeId"].as_u64().or_else(|| params["backendNodeId"].as_u64());
     let missing = || (FAILED, String::from("No node with given id found"));
-    let id = id.filter(|id| *id <= (1 << 53) - 1).ok_or_else(missing)?;
+    let id = id.filter(|id| *id < (1 << 53)).ok_or_else(missing)?;
     let source = format!("globalThis[Symbol.for('acde.devtools.node')]?.({id})");
     let found = match a.eval_code(&source, CodeKind::Eval) {
         Ok(value) if value.as_object().is_some() => value,
@@ -399,10 +404,12 @@ fn set_inspected_node(a: &mut Scope<'_, '_>, session: u32, params: &Value) -> An
         }
         _ => return Err(missing()),
     };
-    with(|s| s.sessions.get_mut(&session).map(|s| {
-        s.inspected.truncate(4);
-        s.inspected.push_front(a.global(found));
-    }))
+    with(|s| {
+        s.sessions.get_mut(&session).map(|s| {
+            s.inspected.truncate(4);
+            s.inspected.push_front(a.global(found));
+        })
+    })
     .flatten()
     .ok_or_else(missing)?;
     Ok(json!({}))
@@ -418,7 +425,8 @@ fn evaluate<'s>(a: &mut Scope<'s, '_>, session: u32, expression: &str, include: 
         let first = a.local(values.next()?);
         let [second, third, fourth, fifth] = std::array::from_fn(|_| values.next().map_or(JsValue::Undefined, |node| a.local(node)));
         Some([first, second, third, fourth, fifth])
-    }).flatten();
+    })
+    .flatten();
     let Some([first, second, third, fourth, fifth]) = selected else {
         return a.eval_code(expression, CodeKind::Eval);
     };
@@ -501,8 +509,7 @@ fn evaluated<'s>(a: &mut Scope<'s, '_>, r: Result<JsValue<'s>, JsError>, params:
         Err(JsError::Exception) => {
             let v = a.take_exception();
             let fallback = a.describe(v);
-            let text = a.get_named(v, "message").ok().and_then(|message| message.as_string())
-                .map_or(fallback, |message| String::from(&**message));
+            let text = a.get_named(v, "message").ok().and_then(|message| message.as_string()).map_or(fallback, |message| String::from(&**message));
             let exception = with(|s| s.objects.remote(a, v, group, false)).unwrap_or_default();
             json!({"result": exception, "exceptionDetails": {"exceptionId": 1, "text": text, "lineNumber": 0, "columnNumber": 0, "exception": exception}})
         }
@@ -549,7 +556,10 @@ fn paused(p: &mut Paused<'_, '_, '_, '_>) -> Action {
     let event = paused_event(p);
     with(|s| broadcast(s, "Debugger.paused", &event));
     let action = loop {
-        let next = with(|s| s.action.take().or_else(|| (!s.sessions.values().any(|x| x.debugger) || released() || s.isolate.is_terminating()).then_some(Action::Continue))).flatten();
+        let next = with(|s| {
+            s.action.take().or_else(|| (!s.sessions.values().any(|x| x.debugger) || released() || s.isolate.is_terminating()).then_some(Action::Continue))
+        })
+        .flatten();
         if let Some(action) = next {
             break action;
         }
@@ -829,11 +839,19 @@ mod tests {
         const NEXT: &str = "let n = 0; globalThis.callback = () => (n += 4);";
         struct Module;
         impl Pool for Module {
-            fn threads(&self) -> usize { 1 }
-            fn run(&self, jobs: Vec<Task<'_>>) { for job in jobs { job(); } }
+            fn threads(&self) -> usize {
+                1
+            }
+            fn run(&self, jobs: Vec<Task<'_>>) {
+                for job in jobs {
+                    job();
+                }
+            }
         }
         impl Platform for Module {
-            fn now(&self) -> Duration { Duration::ZERO }
+            fn now(&self) -> Duration {
+                Duration::ZERO
+            }
             fn print(&self, _line: &str) {}
             fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), Error> {
                 super::editable_module(a, specifier).ok_or_else(|| a.module_not_found(referrer, specifier))
@@ -867,7 +885,9 @@ mod tests {
                     answer["result"]["result"]["value"].clone()
                 };
                 assert_eq!(evaluate(&mut client), 1);
-                let edit = |client: &mut Client, source: &str, dry_run| client.call("Debugger.setScriptSource", json!({"scriptId":id, "scriptSource":source, "dryRun":dry_run}));
+                let edit = |client: &mut Client, source: &str, dry_run| {
+                    client.call("Debugger.setScriptSource", json!({"scriptId":id, "scriptSource":source, "dryRun":dry_run}))
+                };
                 assert_eq!(edit(&mut client, REVISED, false)["result"]["status"], "Ok");
                 assert_eq!(evaluate(&mut client), 3);
                 assert_eq!(edit(&mut client, NEXT, true)["result"]["status"], "Ok");
@@ -881,5 +901,4 @@ mod tests {
             });
         });
     }
-
 }

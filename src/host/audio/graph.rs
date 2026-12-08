@@ -1929,7 +1929,7 @@ pub(crate) mod tests {
         let mut g = Graph::new(RATE, 1);
         impulse_source(&mut g, 2);
         g.add(3, Kind::Delay, Arc::new(Shared::new(Kind::Delay)));
-        g.node(3, NodeOp::Delay(Box::new(Delay::new(1.0, RATE as f64, &Arc::new(Budget::default())).unwrap())));
+        g.node(3, NodeOp::Delay(Box::new(Delay::new(1.0, RATE, &Arc::new(Budget::default())).unwrap())));
         g.node(3, NodeOp::Param(0, ParamOp::Value(0.015625)));
         g.connect(2, 3, None);
         g.connect(3, 1, None);
@@ -1947,7 +1947,7 @@ pub(crate) mod tests {
         let mut g = Graph::new(RATE, 1);
         impulse_source(&mut g, 2);
         g.add(3, Kind::Delay, Arc::new(Shared::new(Kind::Delay)));
-        g.node(3, NodeOp::Delay(Box::new(Delay::new(1.0, RATE as f64, &Arc::new(Budget::default())).unwrap())));
+        g.node(3, NodeOp::Delay(Box::new(Delay::new(1.0, RATE, &Arc::new(Budget::default())).unwrap())));
         g.node(3, NodeOp::Param(0, ParamOp::Value(0.0078125)));
         g.add(4, Kind::Gain, Arc::new(Shared::new(Kind::Gain)));
         g.node(4, NodeOp::Param(0, ParamOp::Value(0.5)));

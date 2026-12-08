@@ -381,7 +381,7 @@ mod tests {
         let mut h = Hrtf::new(&model);
         let spot = Spot { azimuth, elevation: 0.0, gain: 1.0 };
         let (mut l, mut r) = (Vec::new(), Vec::new());
-        for chunk in input.chunks_exact(QUANTUM) {
+        for chunk in input.as_chunks::<QUANTUM>().0 {
             let mut bus = [[0.0; QUANTUM]; 2];
             bus[0].copy_from_slice(chunk);
             let mut out = [[0.0; QUANTUM]; 2];

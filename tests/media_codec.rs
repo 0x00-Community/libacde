@@ -106,7 +106,7 @@ fn decode(config: Config, chunks: &[Chunk]) -> Result<Vec<acde::media::codec::Pi
 fn mean(rgba: &[u8]) -> [u32; 3] {
     let n = (rgba.len() / 4) as u32;
     let mut sum = [0u32; 3];
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         for c in 0..3 {
             sum[c] += u32::from(px[c]);
         }

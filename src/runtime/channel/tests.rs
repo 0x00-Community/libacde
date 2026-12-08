@@ -249,7 +249,7 @@ fn the_registry_keeps_the_current_generation() {
     assert!(lookup("chan.test").is_none(), "a closed generation is not dialled");
     unregister("chan.test", second);
     let third = register("chan.test", Route::Sockets(PathBuf::from("dir")));
-    assert!(matches!(lookup("chan.test"), Some(Route::Sockets(dir)) if dir == PathBuf::from("dir")));
+    assert!(matches!(lookup("chan.test"), Some(Route::Sockets(dir)) if dir == *"dir"));
     unregister("chan.test", third);
     assert!(lookup("chan.test").is_none());
 }

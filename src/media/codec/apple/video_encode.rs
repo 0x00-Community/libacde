@@ -242,7 +242,7 @@ impl VideoEncoder {
         if !base.is_null() && stride >= width * 4 {
             let rows = unsafe { std::slice::from_raw_parts_mut(base, stride * picture.height as usize) };
             for (row, source) in rows.chunks_exact_mut(stride).zip(picture.rgba.chunks_exact(width * 4)) {
-                for (d, px) in row[..width * 4].chunks_exact_mut(4).zip(source.chunks_exact(4)) {
+                for (d, px) in row[..width * 4].as_chunks_mut::<4>().0.iter_mut().zip(source.chunks_exact(4)) {
                     d.copy_from_slice(&[px[2], px[1], px[0], px[3]]);
                 }
             }

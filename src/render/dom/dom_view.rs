@@ -237,13 +237,8 @@ impl Dom {
     }
 
     pub fn inline_style_edit(&self, id: u32, edits: &[String]) -> Result<Option<String>> {
-        let edits: Vec<acdom::InlineEdit<'_>> = edits
-            .chunks_exact(3)
-            .filter_map(|edit| match edit {
-                [name, value, important] => Some(acdom::InlineEdit::Set(name, value, important == "1")),
-                _ => None,
-            })
-            .collect();
+        let edits: Vec<acdom::InlineEdit<'_>> =
+            edits.as_chunks::<3>().0.iter().map(|[name, value, important]| acdom::InlineEdit::Set(name, value, important == "1")).collect();
         self.write(|e| {
             let node = e.n(id)?;
             Ok(e.doc.edit_inline_style(node, &edits))

@@ -77,7 +77,7 @@ fn close(id: u32) {
 }
 
 crate::host::binding::natives! { pub(crate) COMPRESSION:
-    "open" => fn open_native(args) { open(&args.string(0), args.bool(1)).map(|id| Value::from(id)) }
+    "open" => fn open_native(args) { open(&args.string(0), args.bool(1)).map(Value::from) }
     "push" => fn push_native(args) {
         let id = args.u32(0);
         let mut pushed = None;

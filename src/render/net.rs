@@ -297,7 +297,7 @@ mod tests {
         std::fs::create_dir_all(&hidden).unwrap();
         std::fs::write(hidden.join("x.png"), b"png").unwrap();
         let rest = hidden.join("x.png").to_string_lossy().trim_start_matches('/').to_owned();
-        assert!(system_file_among(&[hidden.clone()], &rest).is_some(), "~/.icons is an icon folder, its dot is fine");
+        assert!(system_file_among(std::slice::from_ref(&hidden), &rest).is_some(), "~/.icons is an icon folder, its dot is fine");
         let icon = icon_dirs().into_iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().map(|e| e.path()).find(|p| p.is_file());
         if let Some(icon) = icon {
             assert_eq!(net.path(&icons(&icon)), std::fs::canonicalize(&icon).ok(), "an icon under an icon folder: {}", icon.display());

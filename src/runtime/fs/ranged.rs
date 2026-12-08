@@ -342,10 +342,10 @@ impl Writes {
 
 fn grow(session: &Session, end: u64) -> Outcome<()> {
     let size = session.file.metadata()?.len();
-    if end > size {
-        if let Target::Beneath(beneath) = &session.target {
-            room(&beneath.dir, end - size)?;
-        }
+    if end > size
+        && let Target::Beneath(beneath) = &session.target
+    {
+        room(&beneath.dir, end - size)?;
     }
     Ok(())
 }

@@ -112,7 +112,7 @@ fn payload_of(buf: &[u8], key: &Key) -> Result<Range<usize>, Unusable> {
         return Err(Unusable::Damaged("not a code cache file of this format"));
     }
     let header_len = read.u32()? as usize;
-    if header_len % 8 != 0 || header_len > buf.len() {
+    if !header_len.is_multiple_of(8) || header_len > buf.len() {
         return Err(Unusable::Damaged("the header length is wrong"));
     }
     let kind = read.take(1)?[0];

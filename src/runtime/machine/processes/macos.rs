@@ -105,7 +105,7 @@ fn sysctl_value<T: Copy>(name: &CStr) -> Option<T> {
 
 fn kinfo_all() -> Vec<KinfoProc> {
     let Some(bytes) = sysctl_bytes(&mut [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL, 0]) else { return Vec::new() };
-    bytes.chunks_exact(size_of::<KinfoProc>()).map(|chunk| unsafe { std::ptr::read_unaligned(chunk.as_ptr().cast::<KinfoProc>()) }).collect()
+    bytes.as_chunks::<{ size_of::<KinfoProc>() }>().0.iter().map(|chunk| unsafe { std::ptr::read_unaligned(chunk.as_ptr().cast::<KinfoProc>()) }).collect()
 }
 
 fn kinfo(pid: i32) -> Option<KinfoProc> {
