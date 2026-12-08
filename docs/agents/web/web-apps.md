@@ -20,6 +20,11 @@
   (entry 是包里的 `bootstrap.html`, 页面要后端的 `/accounts/signup/`) 每次导航都回到 bootstrap, 一直转.
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
+  `document.write` (`dom/document.ts`): 页面解析中 (`readyState` 是 `loading`) 写的直接加到 body 末尾, `open()` 不做事; 页面载完后
+  `open()` 开一份新文档, `write()` / `writeln()` 只记下, `close()` 时 (页面没调 `close` 就在这个任务结束时; 不先 `open` 就 `write` 也一样) 把写下的
+  当新文档载入 (`dom/page.ts` `loadWritten`, 同 `loadPage`: 换掉整个文档, 新的 `<title>` 生效, 里面的脚本照常执行, 发 `readystatechange` 和
+  `DOMContentLoaded`), 但不再发窗口的 `load` / `pageshow` (旧页面的 `load` 监听若再写一次就会一直循环). 以前写的标记一律追加到 body,
+  标题不变、脚本不执行.
   内联脚本照浏览器以页面地址为名、位置按 HTML 算: 解析器记下每个 `<script>` 开始标签结束的那一行 (`render/parse.rs` 的 `set_current_line`,
   dom 原生方法 `scriptLine`; 不是解析器建的是 0), `dom/page.ts` 的 `inlineSource` 在源码前补这么多换行、首行再补到列 (内容跨行时用这行末尾的
   那段算, 单行时找 `>内容</`), 末尾加 `//# sourceURL=<页面地址>` (作者自己写了就不加). 引擎不另给行列偏移的接口, 所以这样补位.

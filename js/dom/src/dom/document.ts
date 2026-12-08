@@ -2,7 +2,7 @@ import { CustomEvent, defineHandlers, Event, EventTarget } from '../core/event'
 import { URL } from '../core/url'
 import { cookies } from '../core/backend'
 import { DOMException, guard } from '../core/exception'
-import { G, getters, tag } from '../core/host'
+import { G, getters, host, tag } from '../core/host'
 import { loadResource } from '../core/resources'
 import { NONE, NodeType, Ns } from '../native'
 import { animationsOf, documentTimeline, type Animation } from './animation'
@@ -22,6 +22,22 @@ import { bodyId, classes, CONNECTED, construct, constructing, documentElementOf,
 import { CSSStyleSheet, fontFaceTexts, StyleSheetList } from './style'
 import { NodeIterator, TreeWalker } from './traversal'
 import { exitPointerLock, pointerLockElement } from './pointerlock'
+
+/** the document being written after load (document.open); page.ts sets load (it imports this module) */
+export const writing: { written: string[] | null; load: ((source: string) => void) | null } = { written: null, load: null }
+
+function openWriting(): void {
+  if (writing.written !== null) return
+  writing.written = []
+  host.setTimer(0, closeWriting)
+}
+
+function closeWriting(): void {
+  if (writing.written === null) return
+  const source = writing.written.join('')
+  writing.written = null
+  writing.load?.(source)
+}
 
 export const documentState = {
   readyState: 'loading' as 'loading' | 'interactive' | 'complete',
@@ -414,11 +430,24 @@ export class Document extends Node {
     return animationsOf(null)
   }
 
+  /**
+   * After the page has loaded, open() starts a new document: what write() gives is kept and becomes the document at
+   * close() (or at the end of the task, for a page that never closes it), loaded like a page: its title, its body,
+   * its scripts run. While the page is still parsed, open() does nothing and write() puts the markup in at once.
+   */
   open(): this {
+    if (this.#live && documentState.readyState !== 'loading') openWriting()
     return this
   }
-  close(): void {}
+  close(): void {
+    if (this.#live) closeWriting()
+  }
   write(...markup: string[]): void {
+    if (this.#live && documentState.readyState !== 'loading') {
+      openWriting()
+      writing.written!.push(markup.join(''))
+      return
+    }
     const body = this.body ?? this.documentElement
     if (!body) return
     body.insertAdjacentHTML('beforeend', markup.join(''))

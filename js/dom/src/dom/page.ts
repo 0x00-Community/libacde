@@ -7,7 +7,7 @@ import { URL } from '../core/url'
 import { noteMarkup, parsed, type Element } from './element'
 import type { Node } from './node'
 import { documentBase, env, resolveUrl } from './env'
-import { documentState } from './document'
+import { documentState, writing } from './document'
 import { documents } from './namespaces'
 import { HTMLScriptElement } from './html'
 import { detach, documentId, dom, ID, lifecycle, roots, strongIds, treeChanged, wrap, type Wrapper } from './realm'
@@ -185,10 +185,22 @@ function navigationTimes(): ReturnType<Performance[typeof PERFORMANCE_INTERNALS]
   return performance[PERFORMANCE_INTERNALS].navigation(env.url ?? '', 'navigate')
 }
 
-export async function loadPage(source: string, contentType = 'text/html'): Promise<void> {
+export function loadPage(source: string, contentType = 'text/html'): Promise<void> {
+  return load(source, contentType, false)
+}
+
+/** what document.open / write / close wrote after load: the new document. The window's load event is not fired again
+ * (the old page's load handler would run again, and may write again) */
+function loadWritten(source: string): void {
+  void load(source, 'text/html', true)
+}
+
+writing.load = loadWritten
+
+async function load(source: string, contentType: string, written: boolean): Promise<void> {
   const old = strongIds().filter((id) => id !== documentId)
   if (old.length) detach(old)
-  const times = navigationTimes()
+  const times = written ? null : navigationTimes()
   if (times) times.responseEnd = clockNow()
   documentState.readyState = 'loading'
   const scripts = parsePage(source, contentType)
@@ -209,10 +221,12 @@ export async function loadPage(source: string, contentType = 'text/html'): Promi
   documentState.readyState = 'complete'
   if (times) times.domComplete = clockNow()
   fire(document, new Event('readystatechange'))
-  if (times) times.loadEventStart = clockNow()
-  fire(G as unknown as EventTarget, new Event('load'))
-  if (times) times.loadEventEnd = clockNow()
-  fire(G as unknown as EventTarget, new Event('pageshow'))
+  if (!written) {
+    if (times) times.loadEventStart = clockNow()
+    fire(G as unknown as EventTarget, new Event('load'))
+    if (times) times.loadEventEnd = clockNow()
+    fire(G as unknown as EventTarget, new Event('pageshow'))
+  }
   for (const hook of loadedHooks) hook()
 }
 
