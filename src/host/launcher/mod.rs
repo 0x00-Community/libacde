@@ -12,6 +12,7 @@ use crate::host::j8web::tasks::{self, TaskNatives};
 use crate::host::j8web::{self, dom};
 use crate::host::modules::Loader;
 use crate::host::sys::{self, Entry, FileLoader};
+use crate::runtime::time_zone::LocalZone;
 
 j8::runtime! {
     J8Launcher {
@@ -19,7 +20,7 @@ j8::runtime! {
     }
 }
 
-struct Files(DefaultPlatform, String);
+struct Files(DefaultPlatform, LocalZone);
 
 impl Pool for Files {
     fn threads(&self) -> usize {
@@ -41,7 +42,7 @@ impl Platform for Files {
     }
 
     fn time_zone(&self) -> Option<String> {
-        Some(self.1.clone())
+        Some(self.1.get())
     }
 
     fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), JsError> {
@@ -81,7 +82,7 @@ fn install(a: &mut Scope<'_, '_>, argv: &[String], platform: crate::host::platfo
 }
 
 fn launch(argv: &[String], platform: crate::host::platform::Shared, script: Option<String>) -> Result<i32, String> {
-    let files = J8Launcher::platform(Files(DefaultPlatform::default(), crate::runtime::time_zone::local_zone()));
+    let files = J8Launcher::platform(Files(DefaultPlatform::default(), LocalZone::new()));
     j8::EventLoopSet::scope(&files, NonZeroUsize::MIN, |set| {
         let rt = J8Launcher::runtime(set, j8::executor::Executor::default()).map_err(|e| format!("j8: {e}"))?;
         let argv = argv.to_vec();

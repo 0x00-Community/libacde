@@ -6,6 +6,8 @@ use std::time::Duration;
 use j8::frame::{Error, ErrorKind, JsObject, Platform, Pool, Scope, Task, Value};
 use j8::platform::DefaultPlatform;
 
+use crate::runtime::time_zone::LocalZone;
+
 #[derive(Default)]
 pub(super) struct Sources {
     resources: Vec<crate::render::Resource>,
@@ -111,12 +113,12 @@ fn acde(a: &mut Scope<'_, '_>, url: &str, name: &str) -> Result<(String, String)
 pub(super) struct WebPlatform {
     inner: DefaultPlatform,
     sources: Arc<Mutex<Sources>>,
-    zone: String,
+    zone: LocalZone,
 }
 
 impl WebPlatform {
     pub(super) fn new(sources: Arc<Mutex<Sources>>) -> Self {
-        Self { inner: DefaultPlatform::default(), sources, zone: crate::runtime::time_zone::local_zone() }
+        Self { inner: DefaultPlatform::default(), sources, zone: LocalZone::new() }
     }
 }
 
@@ -136,7 +138,7 @@ impl Platform for WebPlatform {
     }
 
     fn time_zone(&self) -> Option<String> {
-        Some(self.zone.clone())
+        Some(self.zone.get())
     }
 
     fn now(&self) -> Duration {
@@ -239,7 +241,7 @@ globalThis.checked = JSON.stringify([denied, granted, gone]);
     }
 
     #[test]
-    fn a_page_takes_the_time_zone_of_tz_when_it_starts() {
+    fn a_page_takes_the_time_zone_of_tz() {
         let _tz = tz_held();
         let before = std::env::var("TZ").ok();
         unsafe { std::env::set_var("TZ", "Asia/Shanghai") };
@@ -272,30 +274,47 @@ globalThis.checked = JSON.stringify([denied, granted, gone]);
         assert_eq!(seen, Some(format!("{offset} {} {name}", local.hour())), "the system zone is {system}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_open_page_follows_the_zone_its_link_names_within_a_period() {
+        let _tz = tz_held();
+        let dir = std::env::temp_dir().join(format!("acde-page-zone-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = dir.join("localtime");
+        std::os::unix::fs::symlink("/usr/share/zoneinfo/Asia/Shanghai", &link).unwrap();
+        let before = std::env::var("TZ").ok();
+        unsafe { std::env::set_var("TZ", &link) };
+        let platform = WebPlatform::new(Sources::of(Vec::new()));
+        let seen = j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let runtime = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            let started = zone_in(&runtime);
+            std::fs::remove_file(&link).unwrap();
+            std::os::unix::fs::symlink("/usr/share/zoneinfo/America/New_York", &link).unwrap();
+            std::thread::sleep(crate::runtime::time_zone::FOLLOW_EVERY);
+            (started, zone_in(&runtime))
+        });
+        match before {
+            Some(tz) => unsafe { std::env::set_var("TZ", tz) },
+            None => unsafe { std::env::remove_var("TZ") },
+        }
+        _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(seen.0.as_deref(), Some("-480 12 Asia/Shanghai"));
+        assert_eq!(seen.1.as_deref(), Some("300 23 America/New_York"));
+    }
+
     fn page_zone() -> Option<String> {
         let platform = WebPlatform::new(Sources::of(Vec::new()));
-        let mut seen = Vec::new();
-        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
-            let runtime = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
-            let zone = || {
-                let text = "(() => { const d = new Date(Date.UTC(2026, 0, 1, 4, 32)); \
-                    return [d.getTimezoneOffset(), d.getHours(), new Intl.DateTimeFormat().resolvedOptions().timeZone].join(' ') })()";
-                let value = runtime.eval(&Source { text, file: "zone.js" }, ScriptKind::Classic).expect("the zone was read");
-                runtime.enter(|a| {
-                    let value = a.local(&value);
-                    a.text_of(value).map(|text| text.to_string()).ok()
-                })
-            };
-            seen.push(zone());
-            let started = std::env::var("TZ").ok();
-            unsafe { std::env::set_var("TZ", "Europe/London") };
-            seen.push(zone());
-            match started {
-                Some(tz) => unsafe { std::env::set_var("TZ", tz) },
-                None => unsafe { std::env::remove_var("TZ") },
-            }
-        });
-        assert_eq!(seen[0], seen[1], "an open page keeps the zone it started with");
-        seen.remove(0)
+        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| zone_in(&set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins)))
+    }
+
+    fn zone_in(runtime: &j8::EventLoop<'_>) -> Option<String> {
+        let text = "(() => { const d = new Date(Date.UTC(2026, 0, 1, 4, 32)); \
+            return [d.getTimezoneOffset(), d.getHours(), new Intl.DateTimeFormat().resolvedOptions().timeZone].join(' ') })()";
+        let value = runtime.eval(&Source { text, file: "zone.js" }, ScriptKind::Classic).expect("the zone was read");
+        runtime.enter(|a| {
+            let value = a.local(&value);
+            a.text_of(value).map(|text| text.to_string()).ok()
+        })
     }
 }

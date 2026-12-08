@@ -15,6 +15,7 @@ use crate::host::{
     binding::{Callback, Error, ErrorKind, Hold, Input, Later, Value},
     bundle, j8web::{dom, natives, tasks}, modules,
 };
+use crate::runtime::time_zone::LocalZone;
 
 const PREFIX: &str = "app-backend:";
 const SCHEME: &str = "acde-app-backend";
@@ -283,7 +284,7 @@ j8::runtime! {
 struct BackendPlatform {
     clock: DefaultPlatform,
     loader: Loader,
-    zone: String,
+    zone: LocalZone,
 }
 
 impl Pool for BackendPlatform {
@@ -299,7 +300,7 @@ impl Pool for BackendPlatform {
 impl Platform for BackendPlatform {
     fn now(&self) -> Duration { self.clock.now() }
     fn wall_clock(&self) -> Duration { self.clock.wall_clock() }
-    fn time_zone(&self) -> Option<String> { Some(self.zone.clone()) }
+    fn time_zone(&self) -> Option<String> { Some(self.zone.get()) }
 
     fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), JsError> {
         use modules::Loader as _;
@@ -318,7 +319,7 @@ impl Platform for BackendPlatform {
 }
 
 fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoint>, on_exit: Callback, hold: Hold) {
-    let platform = BackendRuntime::platform(BackendPlatform { clock: DefaultPlatform::default(), loader, zone: crate::runtime::time_zone::local_zone() });
+    let platform = BackendRuntime::platform(BackendPlatform { clock: DefaultPlatform::default(), loader, zone: LocalZone::new() });
     let mut code = 0;
     if !endpoint.stopping.load(Ordering::Acquire) {
         let info = serde_json::json!({

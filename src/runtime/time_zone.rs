@@ -1,4 +1,8 @@
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+pub(crate) const FOLLOW_EVERY: Duration = Duration::from_secs(1);
 
 const ZONEINFO: &str = "zoneinfo/";
 const LOCALTIME: &str = "/etc/localtime";
@@ -7,6 +11,32 @@ const UTC: &str = "UTC";
 
 pub fn local_zone() -> String {
     zone(std::env::var("TZ").ok().as_deref(), Path::new(LOCALTIME), Path::new(TIMEZONE))
+}
+
+pub(crate) struct LocalZone {
+    read: Box<dyn Fn() -> String + Send + Sync>,
+    every: Duration,
+    last: Mutex<(Instant, String)>,
+}
+
+impl LocalZone {
+    pub(crate) fn new() -> LocalZone {
+        LocalZone::reading(local_zone, FOLLOW_EVERY)
+    }
+
+    pub(crate) fn reading(read: impl Fn() -> String + Send + Sync + 'static, every: Duration) -> LocalZone {
+        let zone = read();
+        LocalZone { read: Box::new(read), every, last: Mutex::new((Instant::now(), zone)) }
+    }
+
+    pub(crate) fn get(&self) -> String {
+        let now = Instant::now();
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if now.saturating_duration_since(last.0) >= self.every {
+            *last = (now, (self.read)());
+        }
+        last.1.clone()
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -137,6 +167,46 @@ mod tests {
         assert_eq!(etc.zone(None), "UTC");
         etc.localtime("/somewhere/else");
         assert_eq!(etc.zone(None), "UTC");
+    }
+
+    #[test]
+    fn a_local_zone_reads_again_once_a_period_is_up_and_not_before() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let reads = Arc::new(AtomicUsize::new(0));
+        let current = Arc::new(Mutex::new("Asia/Shanghai".to_owned()));
+        let source = |reads: &Arc<AtomicUsize>, current: &Arc<Mutex<String>>| {
+            let (reads, current) = (reads.clone(), current.clone());
+            move || {
+                reads.fetch_add(1, Ordering::Relaxed);
+                current.lock().unwrap().clone()
+            }
+        };
+        let held = LocalZone::reading(source(&reads, &current), Duration::from_secs(3600));
+        *current.lock().unwrap() = "America/New_York".to_owned();
+        assert!((0..10_000).all(|_| held.get() == "Asia/Shanghai"));
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        reads.store(0, Ordering::Relaxed);
+        let period = Duration::from_millis(20);
+        let followed = LocalZone::reading(source(&reads, &current), period);
+        *current.lock().unwrap() = "Europe/Berlin".to_owned();
+        std::thread::sleep(period);
+        assert_eq!(followed.get(), "Europe/Berlin");
+        assert_eq!(reads.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn a_local_zone_follows_a_new_localtime_link() {
+        let etc = Etc::new("follow");
+        etc.localtime("/usr/share/zoneinfo/Asia/Shanghai");
+        let (localtime, timezone) = (etc.0.join("localtime"), etc.0.join("timezone"));
+        let period = Duration::from_millis(20);
+        let followed = LocalZone::reading(move || zone(None, &localtime, &timezone), period);
+        assert_eq!(followed.get(), "Asia/Shanghai");
+        std::fs::remove_file(etc.0.join("localtime")).unwrap();
+        etc.localtime("/usr/share/zoneinfo/America/New_York");
+        std::thread::sleep(period);
+        assert_eq!(followed.get(), "America/New_York");
     }
 
     #[test]
