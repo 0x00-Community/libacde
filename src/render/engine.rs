@@ -388,6 +388,7 @@ impl Engine {
                 (id, rect, Commands::new(Vec::new(), pieces.collect()))
             })
             .collect();
+        self.ids.canvases.values_mut().for_each(crate::render::canvas::Canvas::carry);
         let cache = framer.paint_cache.stats;
         self.stats.fragments_recorded = cache.recorded;
         self.stats.fragments_reused = cache.reused;
