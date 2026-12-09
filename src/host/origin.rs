@@ -347,6 +347,10 @@ pub(crate) fn is_app_owned() -> bool {
     current().is_app_owned()
 }
 
+pub(crate) fn sandbox_allows(token: &str) -> bool {
+    allows(current().sandbox(), token)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

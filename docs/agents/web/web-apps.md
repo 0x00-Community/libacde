@@ -707,7 +707,10 @@
     否则不许, `open` 要 `allow-popups`. 子页面自己导航时这份权限记下, 父页面给这个 `<iframe>` 换子文档时按它取文档. 嵌套文档在父文档的 render 里按挂上的先后编号,
     旧子文档摘下时不会摘掉同一个 `<iframe>` 上的新子文档 (`Cmd::Unnest` 带编号).
   - `sandbox` (最小支持, 照开子文档时的属性值, 之后改了下次导航才算): 没有 `allow-scripts` 时子文档不跑脚本 (`<script>` 不执行, `on…` 属性不编译;
-    acde-dom 的 `env.scripting`); 没有 `allow-same-origin` 时子文档的源是不透明的 `null` (`window.origin`、它发出的 `message` 的 `origin`;
+    acde-dom 的 `env.scripting`), Rust 也按 realm 的 `sandbox` 拒绝把页面文字变成代码的入口: `runScript`、`runSealed`、`moduleSource` 和
+    `acde:` 以外的模块加载 (`j8web/natives.rs` `scripted`、`modules.rs` `load_module`), 所以页面脚本一行也跑不起来, 胶水改不动, 它的其余检查才可信;
+    引擎自带的 `Function` / `eval` Rust 拦不住 (j8 没有禁止从字符串生成代码的开关), 只有胶水自己用 (`on…` 属性, 已按 `env.scripting` 跳过),
+    没有页面脚本就没人能让它用别的文字. 没有 `allow-modals` 时 `dialog.token` 回 `NotAllowedError` (子文档本来也没有显示对话框的路). 没有 `allow-same-origin` 时子文档的源是不透明的 `null` (`window.origin`、它发出的 `message` 的 `origin`;
     父页面只有 `targetOrigin` 为 `*` 的消息送得到; `location.origin` 照规范仍是地址的源). 标志在子文档的 `env.sandbox` 里, 链接和表单照
     HTML「allowed by sandboxing to navigate」选目标 (`chooseNavigable`, 不许就打一行日志、什么也不做, 同 Chrome): 没有 `allow-forms` 不提交表单
     (在派 `submit` 之前就停, `submit()` / `requestSubmit()` / 按钮 / 回车都一样); 导航顶层窗口 (`_top`, 父页面是顶层时的 `_parent`) 要
@@ -718,7 +721,7 @@
     到顶层要 `allow-top-navigation`, 或者 `…-by-user-activation` 加上父页面 5 秒内转给这个框架的输入 (按下指针、Escape 以外的按键;
     acde-page `iframe/input.ts` 调 `frameActivated`, 框架换文档时清掉); `open` 要 `allow-popups`.
   - 还没有: 输入法的提交和预编辑、拖放、指针锁定转给子页面; `postMessage` 的转移列表 (照常克隆, 不分离)、`MessagePort`;
-    嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; `contentWindow.location`; 子文档的历史 (`history` 只记它自己的, 父页面的后退不经过它)、`beforeunload`; `sandbox` 的其余标志 (模态框、指针锁定、下载)、有 `sandbox` 的框架开的新窗口不带它的限制 (规范要继承, 除非 `allow-popups-to-escape-sandbox`)、不透明源对存储和 `fetch` 的限制; 子文档的图层 (毛玻璃等) 压平成一张图;
+    嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; `contentWindow.location`; 子文档的历史 (`history` 只记它自己的, 父页面的后退不经过它)、`beforeunload`; `sandbox` 的其余标志 (指针锁定; 下载: 子文档没有下载的路, 没有 `PageCalls`, 端口不通往启动器)、有 `sandbox` 的框架开的新窗口不带它的限制 (规范要继承, 除非 `allow-popups-to-escape-sandbox`)、不透明源对存储和 `fetch` 的限制; 子文档的图层 (毛玻璃等) 压平成一张图;
     `contentDocument` 一直是 null (同源同步访问不做, 子文档在另一个 isolate); `srcdoc` 和空文档的 `location` 是父页面的地址 (规范是
     `about:srcdoc` / `about:blank`, 基准地址和源继承父页面).
 - **MessageChannel / MessagePort** (acde-dom `core/message.ts`): 同一个页面里两端互发, `postMessage` 当场结构化克隆; 没有 `start()` 也没设

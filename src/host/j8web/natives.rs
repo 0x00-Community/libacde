@@ -101,11 +101,13 @@ impl HostNatives {
     }
 
     fn run_script<'scope>(a: &mut Scope<'scope, '_>, source: String, url: String) -> Result<Value<'scope>, Error> {
+        scripted(a, "runScript")?;
         let named = if url.is_empty() || source.contains("//# sourceURL=") { source } else { format!("{source}\n//# sourceURL={url}") };
         a.eval_code(&named, CodeKind::Script)
     }
 
     fn run_sealed<'scope>(a: &mut Scope<'scope, '_>, handle: f64, url: String) -> Result<(), Error> {
+        scripted(a, "runSealed")?;
         let numbered = handle.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&handle);
         let sealed = numbered.then(|| crate::host::sealed::take(handle as u32, crate::runtime::FetchDestination::Script)).flatten();
         let Some(sealed) = sealed else { return Err(a.throw(ErrorKind::Type, "runSealed: no script of another origin is held under that handle")) };
@@ -129,8 +131,10 @@ impl HostNatives {
         Err(a.throw(ErrorKind::Error, "Script error."))
     }
 
-    fn module_source(url: String, source: String) {
+    fn module_source(a: &mut Scope<'_, '_>, url: String, source: String) -> Result<(), Error> {
+        scripted(a, "moduleSource")?;
         super::modules::define(url, source);
+        Ok(())
     }
 
     fn define_module<'scope>(a: &mut Scope<'scope, '_>, url: String, exports: Value<'scope>) -> Result<(), Error> {
@@ -144,6 +148,15 @@ impl HostNatives {
     fn random_uuid() -> String {
         crate::host::host::uuid_v4()
     }
+}
+
+pub(super) const SCRIPTLESS: &str = "this frame's sandbox has no 'allow-scripts', so it runs no script";
+
+fn scripted(a: &mut Scope<'_, '_>, what: &str) -> Result<(), Error> {
+    if crate::host::origin::sandbox_allows("allow-scripts") {
+        return Ok(());
+    }
+    Err(a.throw(ErrorKind::Error, &format!("{what}: {SCRIPTLESS}")))
 }
 
 fn told_quietly<'scope>(a: &Scope<'scope, '_>, thrown: Value<'scope>) -> String {

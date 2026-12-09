@@ -310,3 +310,46 @@ fn an_opaque_frame_of_an_app_page_reads_none_of_the_apps_files_but_its_no_cors_s
     assert!(seen["cors"].as_str().is_some_and(|cors| cors.starts_with("error")), "a CORS read of the package fails: {seen}");
     assert!(seen["backend"].as_str().is_some_and(|said| said.contains("opaque origin")), "{seen}");
 }
+
+const SCRIPTED: &str = r#"
+export default async function (n) {
+  const tried = (f) => { try { f(); return 'ran' } catch (error) { return 'refused' } }
+  const script = tried(() => n.host.runScript('globalThis.ran = 1', 'http://acde.local/x.js'))
+  const defined = tried(() => n.host.moduleSource('http://acde.local/inline.mjs', 'globalThis.mod = 1; export default 1'))
+  const module = await import('http://acde.local/inline.mjs').then(() => 'ran', () => 'refused')
+  const modal = tried(() => n.dialog.token())
+  globalThis.seen = JSON.stringify({ script, defined, module, modal, ran: globalThis.ran ?? null, mod: globalThis.mod ?? null })
+}
+"#;
+
+#[test]
+fn a_frame_sandboxed_without_allow_scripts_runs_no_page_script_and_shows_no_dialog() {
+    use crate::host::origin::{Origin, Realm, Sandbox};
+    let probe = Probe::new("scriptless");
+    let mut init = probe.init();
+    init["kind"] = "frame".into();
+    let parent = super::entitled::Entitled::launched(&probe.init()).package;
+    let top = Realm::window(&probe.init());
+    let framed = |tokens: &[&str]| top.frame(Some(Sandbox::parse(tokens.iter().copied()))).with_origin(Origin::home(), true);
+    let run = |child: Realm, entry: &str| {
+        let entitled = super::entitled::Entitled::frame(child.origin(), child.is_from_app(), parent.clone());
+        seen_by(start_as(&init, false, entitled, child.held()), entry)
+    };
+    let seen = run(framed(&[]), SCRIPTED);
+    assert_eq!(seen["script"], "refused", "{seen}");
+    assert_eq!(seen["module"], "refused", "{seen}");
+    assert_eq!((&seen["ran"], &seen["mod"]), (&serde_json::Value::Null, &serde_json::Value::Null), "{seen}");
+    assert_eq!(seen["modal"], "refused", "no 'allow-modals', no dialog: {seen}");
+    let quiet =
+        SANDBOXED.replace("n.host.runSealed(handle, 'http://acde.local/sbx.js')", "try { n.host.runSealed(handle, 'http://acde.local/sbx.js') } catch {}");
+    let seen = run(framed(&[]), &quiet);
+    assert_eq!(seen["handle"], "number", "{seen}");
+    assert_eq!(seen["ran"], serde_json::Value::Null, "nor a no-cors script it fetched: {seen}");
+    let seen = run(framed(&["allow-scripts"]), SCRIPTED);
+    assert_eq!((&seen["script"], &seen["module"], &seen["ran"], &seen["mod"]), (&"ran".into(), &"ran".into(), &1.into(), &1.into()), "{seen}");
+    assert_eq!(seen["modal"], "refused", "{seen}");
+    let seen = run(framed(&["allow-scripts", "allow-modals"]), SCRIPTED);
+    assert_eq!(seen["modal"], "ran", "{seen}");
+    let seen = seen_by(start(&probe.init(), true, super::entitled::Entitled::launched(&probe.init())), SCRIPTED);
+    assert_eq!((&seen["script"], &seen["module"], &seen["modal"]), (&"ran".into(), &"ran".into(), &"ran".into()), "an unsandboxed window: {seen}");
+}

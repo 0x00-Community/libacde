@@ -209,6 +209,9 @@ impl Platform for WebPlatform {
     }
 
     fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), j8::frame::Error> {
+        if !crate::host::origin::sandbox_allows("allow-scripts") {
+            return Err(a.throw(ErrorKind::Error, &format!("{specifier}: {}", super::natives::SCRIPTLESS)));
+        }
         let url = resolve(referrer, specifier).ok_or_else(|| a.module_not_found(referrer, specifier))?;
         let aliased = with_sources(&self.sources, |s| s.aliases.find(url.as_str()));
         let url = match aliased {

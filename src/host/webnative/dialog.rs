@@ -105,6 +105,9 @@ fn idle<T>(wait: impl FnOnce() -> T) -> T {
 
 crate::host::binding::natives! { pub(crate) DIALOG:
     "token" => fn dialog_token(args) {
+        if !crate::host::origin::sandbox_allows("allow-modals") {
+            return Err(Error::failure("dialog: this frame's sandbox has no 'allow-modals'", None, "NotAllowedError"));
+        }
         Ok(dialogs()?.issue().into())
     }
     "wait" => fn dialog_wait(args) {
