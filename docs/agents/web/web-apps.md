@@ -253,8 +253,11 @@
   `createHTMLDocument` / `new Document()` 的文档和类型): 插入时 adopt 到父节点的文档, `importNode` / `adoptNode` 改, `ownerDocument` 跟着;
   属性名和 `getElementsByTagName` 只在 HTML 文档里的 HTML 元素上转小写, `tagName` 同理. XML 文档里元素的 `innerHTML` / `outerHTML` 用 XML
   序列化 (require well-formed, 不良构抛 `InvalidStateError`), 赋值用 XML 片段解析 (上下文元素的命名空间声明都在作用域里, 出错 `SyntaxError`).
-  `XMLSerializer` 照 DOM Parsing 的 XML 序列化 (命名空间前缀表、`ns1` 生成前缀、空元素 `/>`), 和 WPT 记的浏览器行为一致的几处: 去掉没有命名空间的
-  `xmlns` 属性、命名空间相同的元素也保留显式的 `xmlns=""`、属性的命名空间没声明过时总是生成新前缀. WPT macOS 上 `domparsing`
+  `XMLSerializer` 照 DOM Parsing 现在的编辑稿 (2026-11) 的 XML 序列化 (命名空间前缀表、`ns1` 生成前缀、空元素 `/>`): 元素的命名空间和继承的
+  相同时去掉它自己的默认命名空间声明 (包括 `xmlns=""`), 属性的前缀在本元素没声明过时照留 (`xlink:href`), 否则生成 `ns1`. 这两条和
+  WPT 里两个旧的子测试不一致 (`prefix bound to an empty namespace URI`、`prefix of an attribute is NOT preserved`), 和 Chrome 各对一条
+  (Chrome 留着所有 `xmlns` 属性, 前缀在祖先声明过时换 `ns1`). HTML 里的内联 SVG 的 `xmlns` 属性解析成没有前缀的声明 (html5ever 给的是
+  空串前缀), 不再序列化成 `<xmlns:svg>`. WPT macOS 上 `domparsing`
   147 → 277 / 2369 (`DOMParser-parseFromString-xml-parsererror` 23 / 23、`XMLSerializer-serializeToString` 29 / 33、实体、CDATA、往返全过;
   剩下的大多是 `innerHTML` 的 Trusted Types、`createContextualFragment`、`positional-methods` 那批和 iframe); `dom/nodes` 3066 → 4114 / 6112
   (62 个文件变好, 没有变差的; `createElementNS`、`createDocument`、`*NS` 的属性和集合、处理指令、选择器大小写).
