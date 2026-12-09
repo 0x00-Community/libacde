@@ -185,8 +185,8 @@ handler 收 SDK `FsWatchEvent {root, path, changes}`, 每项 `FsChange {type, pa
 **大文件** (runtime `fs/ranged.rs`): `readText` / `readBytes` / `writeFile` 和整读整写仍限 64 MiB. 更大的文件主路径是标准接口:
 句柄的 `getFile()` 超过 64 MiB 时给按需读的 `File` (acde-dom `core/blob.ts` `RangedSource`), `slice()` 不读, `stream()` 每次读 4 MiB,
 `text()` / `arrayBuffer()` 才整读; 打开时记下 `version`, 之后文件变了读是 `NotReadableError` (同 Chromium). 按需读的 `Blob` (和它的 `slice()`) 照标准
-是任何地方都能用的 `Blob`: `fetch` / `Request` / `Response` / XHR 的请求体 (acde-dom `net/index.ts` `extractBody` 给 `blob.stream()`, 发送前
-和别的流式请求体一样读成整块, `Content-Type` 取 `blob.type`, 长度由传输按字节数给), 表单的 multipart (`multipart` 把各段拼成一个 `Blob`,
+是任何地方都能用的 `Blob`: `fetch` / `Request` / `Response` / XHR 的请求体 (acde-dom `net/index.ts` `extractBody` 给 `blob.stream()`, 边读边发,
+不整读, 见 `backend.md` 的「请求体边读边发」; `Content-Type` 取 `blob.type`, `Content-Length` 是 `size`; `stream()` 给出读到的块本身, 不再复制), 表单的 multipart (`multipart` 把各段拼成一个 `Blob`,
 全在内存时照旧一块字节, 否则给它的流), `blob:` URL 的 `fetch` (`fetchObject`: 响应体是 `blob.stream()`, `Content-Length` 是 `size`,
 `Content-Type` 是 `type`)、异步 XHR 和图片 / 样式 / 字体资源 (`resources.ts` `loadResource`, 先整读), WebSocket 的 `send(blob)` (`websocket.ts`:
 读完才发, 之后的 `send` 排在它后面按顺序发, 排队的字节计入 `bufferedAmount`、发出去再减; 排队时 `close()` 的关闭帧也排在后面; 读失败时连接失败,

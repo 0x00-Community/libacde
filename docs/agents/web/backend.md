@@ -85,4 +85,15 @@
     页面的同步请求不发到网络 (`src/host/backend.rs` 拒绝 `Dial::Url`, 抛 `NetworkError`). 用途: Electron 应用的 `ipcRenderer.sendSync`.
   - body (acde-dom `core/net/index.ts` `Body`): 读 body (`text()` 等) 用流的 reader 读完且不放锁 (规范的 fully read), 之后 `body.locked` 是 true;
     null body 读了不算 `bodyUsed`. `Response.clone()` 保留 `error` / `opaque` 的 status 0 和 type. URL 带用户名或密码的 `Request` 抛 TypeError.
+  - 请求体边读边发, 不整块攒 (libacde#59): 页面交给运行时的是 `Upload` (runtime `fetch/upload.rs`): 内存里的字节 (字符串、`ArrayBuffer`、全在内存的
+    `Blob` / `FormData`) 一块给; 按需读的 `File`、含它的 `FormData` 和 `ReadableStream` 给流, 有大小的 (`File`、`Blob`、`FormData`) 带长度,
+    `ReadableStream` 没有. 页面 (acde-dom `net/index.ts` `pump`) 切成最多 1 MiB 的块经 `write` 交出, 同时最多 2 块在途, 一块被对端取走 `write` 才
+    兑现, 所以读文件的速度跟着对端; 发完 `finish`, 流出错 `finish(id, 原因)`, 请求失败. 网络上有长度的发 `Content-Length`, 没有的分块
+    (`chunked`). 应用后端: 不超过 1 MiB 的体直接给, 更大的在后端里是按需拉的 `ReadableStream` (`readBody` / `dropBody`, 后端读一块才取一块),
+    没有大小上限 (以前超 128 MiB 回 413); 后端不读就答了的, 页面那边停发. 体比声明的长或短、流半路断都让这次请求失败, 下一次照常.
+    307 / 308 重发请求体时 `Blob` 重新打开, `ReadableStream` 只能发一次 (`TypeError`, 同浏览器). 同步 XHR 仍整块发, 不收按需读的和流的体.
+    XHR 的 `upload` 照 Chrome 发 `loadstart` (send 里, 带总长) → `progress` (至多每 50 ms) → 发完 `progress` / `load` / `loadend` (在响应的
+    readyState 2 以前); 发送中中止、出错、超时是 `abort` / `error` / `timeout` + `loadend`, 带已报过的字节数 (还没报过是 0/0); 空体只有 `loadstart`.
+    内存: 用过的块在页面和后端里要到下一次回收才放, 而 j8 0.6.3 决定回收时不算 `ArrayBuffer` 的内存 (`Heap::used` 和回收阈值只算 GC 堆),
+    所以 macOS 上把 1 GiB 的文件发给后端峰值约 1.8 GiB, 两边各回收一次后回到约 0.3 GiB; 后端的 384 MiB 堆上限也管不到 `arrayBuffer()` 整读的体.
   - 经典 `<script src>` 从别的主机取时不查 CORS (和浏览器一样, 不带 `crossorigin` 的脚本照样执行): `page.ts` 经 `core/net/` 的内部 `scriptSource`, 不是页面能用的接口.
