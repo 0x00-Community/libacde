@@ -8,10 +8,13 @@ export const FORMATS = ['raw', 'spki', 'pkcs8', 'jwk'] as const
 export type KeyFormat = (typeof FORMATS)[number]
 
 export class Failure {
-  constructor(readonly method: string) {}
+  constructor(
+    readonly method: string,
+    readonly iface = 'SubtleCrypto',
+  ) {}
 
   type(what: string): TypeError {
-    return new TypeError(`Failed to execute '${this.method}' on 'SubtleCrypto': ${what}`)
+    return new TypeError(`Failed to execute '${this.method}' on '${this.iface}': ${what}`)
   }
 }
 
@@ -87,13 +90,22 @@ export function keyFormat(value: unknown, failure: Failure): KeyFormat {
   return format as KeyFormat
 }
 
-export function isTypedUint8(value: unknown): value is Uint8Array {
-  if (!ArrayBuffer.isView(value)) return false
+export function typedArrayName(value: unknown): string | undefined {
+  if (!ArrayBuffer.isView(value)) return undefined
   try {
-    return typedArrayTag.call(value) === 'Uint8Array'
+    return typedArrayTag.call(value)
   } catch {
-    return false
+    return undefined
   }
+}
+
+export function isTypedUint8(value: unknown): value is Uint8Array {
+  return typedArrayName(value) === 'Uint8Array'
+}
+
+export function arrayBufferView(value: unknown, failure: Failure, what: string): ArrayBufferView {
+  if (ArrayBuffer.isView(value) && plain(value.buffer)) return value
+  throw failure.type(`${what} is not of type 'ArrayBufferView'.`)
 }
 
 export function dictionary(value: unknown, failure: Failure, what: string): Record<string, unknown> {

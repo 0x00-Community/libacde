@@ -166,6 +166,42 @@ test('crypto.subtle.digest: SHA-1/256/384/512 off the page thread, input copied 
   })
 })
 
+test('crypto.getRandomValues and randomUUID: WebIDL conversion, integer arrays only, 65536-byte quota, brand checks', async () => {
+  using web = await page()
+  const result = web.run<string>(`(() => {
+    const why = (f) => { try { f(); return 'returned' } catch (e) { return [e.constructor.name, e.name, e.quota ?? null, e.requested ?? null] } }
+    class Bytes extends Uint8Array {}
+    return JSON.stringify({
+      float16: why(() => crypto.getRandomValues(new Float16Array(4))),
+      float32: why(() => crypto.getRandomValues(new Float32Array(4))),
+      view: why(() => crypto.getRandomValues(new DataView(new ArrayBuffer(4)))),
+      quota: why(() => crypto.getRandomValues(new Uint32Array(16385))),
+      max: crypto.getRandomValues(new Uint8Array(65536)).length,
+      none: why(() => crypto.getRandomValues()),
+      plain: why(() => crypto.getRandomValues([1, 2])),
+      shared: why(() => crypto.getRandomValues(new Uint8Array(new SharedArrayBuffer(4)))),
+      subclass: crypto.getRandomValues(new Bytes(8)) instanceof Bytes,
+      unbound: [why(() => Crypto.prototype.getRandomValues.call(null, new Uint8Array(1))), why(() => Crypto.prototype.randomUUID.call({}))],
+      construct: why(() => new Crypto()),
+      lengths: [Crypto.prototype.getRandomValues.length, Crypto.prototype.randomUUID.length],
+    })
+  })()`)
+  assert.deepEqual(JSON.parse(result), {
+    float16: ['DOMException', 'TypeMismatchError', null, null],
+    float32: ['DOMException', 'TypeMismatchError', null, null],
+    view: ['DOMException', 'TypeMismatchError', null, null],
+    quota: ['QuotaExceededError', 'QuotaExceededError', null, null],
+    max: 65536,
+    none: ['TypeError', 'TypeError', null, null],
+    plain: ['TypeError', 'TypeError', null, null],
+    shared: ['TypeError', 'TypeError', null, null],
+    subclass: true,
+    unbound: [['TypeError', 'TypeError', null, null], ['TypeError', 'TypeError', null, null]],
+    construct: ['TypeError', 'TypeError', null, null],
+    lengths: [1, 0],
+  })
+})
+
 test('crypto.subtle keys: CryptoKey slots, usage order, JWK and raw round trips, errors in WebCrypto order', async () => {
   using web = await page()
   const result = await web.run<Promise<string>>(`(async () => {
