@@ -1,11 +1,14 @@
 mod canvas;
 mod desc;
+#[cfg(test)]
+mod mapped_tests;
 mod pass;
 
 pub use canvas::CANVAS;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::gpu::Gpu;
@@ -40,18 +43,71 @@ pub(crate) struct Device {
 
 type Mapped = Arc<std::sync::Mutex<Option<wgpu::BufferViewMut>>>;
 
+pub(crate) const MAPPED_AT_CREATION_BUDGET: u64 = 256 << 20;
+
+struct Charge {
+    held: Rc<Cell<u64>>,
+    bytes: u64,
+}
+
+impl Charge {
+    fn take(held: &Rc<Cell<u64>>, bytes: u64) -> Option<Charge> {
+        let total = held.get().checked_add(bytes).filter(|total| *total <= MAPPED_AT_CREATION_BUDGET)?;
+        held.set(total);
+        Some(Charge { held: held.clone(), bytes })
+    }
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.held.set(self.held.get() - self.bytes);
+    }
+}
+
 pub(crate) struct Buffer {
     pub buffer: wgpu::Buffer,
     device: Id,
     map: Map,
     request: u32,
     views: Vec<Mapped>,
+    ranges: Vec<(u64, u64)>,
+    charge: Option<Charge>,
 }
 
 impl Buffer {
     fn lent(&self) -> bool {
         self.views.iter().any(|view| view.lock().is_ok_and(|view| view.is_some()))
     }
+
+    fn lend_range(&mut self, offset: u64, size: u64) -> bool {
+        let end = offset + size;
+        if self.ranges.iter().any(|&(at, until)| offset < until && at < end) {
+            return false;
+        }
+        self.ranges.push((offset, end));
+        true
+    }
+
+    fn release_mapping(&mut self) {
+        self.ranges.clear();
+        self.charge = None;
+    }
+}
+
+fn zeroed_store(size: u64) -> Result<Store, Throw> {
+    let mut bytes = Vec::new();
+    usize::try_from(size)
+        .ok()
+        .and_then(|size| bytes.try_reserve_exact(size).ok().map(|()| bytes.resize(size, 0)))
+        .ok_or_else(|| Throw::Range(format!("getMappedRange: {size} bytes could not be allocated")))?;
+    Ok(Store::Owned(bytes))
+}
+
+fn copied_store(view: &[u8]) -> Result<Store, Throw> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(view.len()).map_err(|_| Throw::Range(format!("getMappedRange: {} bytes could not be allocated", view.len())))?;
+    bytes.extend_from_slice(view);
+    Ok(Store::Owned(bytes))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,6 +151,7 @@ pub(crate) struct State {
     adapter_waiting: Vec<Settle>,
     lost_listener: Option<u64>,
     pub canvases: HashMap<Id, canvas::Context>,
+    mapped_at_creation: Rc<Cell<u64>>,
 }
 
 impl State {
@@ -560,9 +617,12 @@ natives! { pub GPU:
     "destroyDevice" => fn destroy_device(args) {
         let device = args.u32(0);
         with_state(|s| {
-            for obj in s.objects.values() {
+            for obj in s.objects.values_mut() {
                 match obj {
-                    Obj::Buffer(b) if b.device == device && !b.lent() => b.buffer.destroy(),
+                    Obj::Buffer(b) if b.device == device && !b.lent() => {
+                        b.buffer.destroy();
+                        b.release_mapping();
+                    }
                     Obj::Texture(t) if t.device == device && t.canvas.is_none() => t.texture.destroy(),
                     Obj::QuerySet(q) if q.device == device => q.set.destroy(),
                     _ => {}
@@ -625,9 +685,18 @@ natives! { pub GPU:
             report(device, Kind::Validation, format!("invalid GPUBufferUsage {:#x}", desc.usage));
             return Ok(0.into());
         };
+        let charge = match desc.mapped_at_creation {
+            true => Some(with_state(|s| Charge::take(&s.mapped_at_creation, desc.size)).ok_or_else(|| {
+                Throw::Range(format!(
+                    "createBuffer: buffers mapped at creation in this realm hold at most {MAPPED_AT_CREATION_BUDGET} bytes until they are unmapped, so {} more do not fit",
+                    desc.size
+                ))
+            })?),
+            false => None,
+        };
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: desc::label(&desc.label), size: desc.size, usage, mapped_at_creation: desc.mapped_at_creation });
         let map = if desc.mapped_at_creation { Map::Mapped { write: true, created: true, offset: 0, size: desc.size } } else { Map::Unmapped };
-        Ok(with_state(|s| s.insert(Obj::Buffer(Buffer { buffer, device, map, request: 0, views: Vec::new() }))).into())
+        Ok(with_state(|s| s.insert(Obj::Buffer(Buffer { buffer, device, map, request: 0, views: Vec::new(), ranges: Vec::new(), charge }))).into())
     }
 
     "destroyBuffer" => fn destroy_buffer(args) {
@@ -639,6 +708,7 @@ natives! { pub GPU:
             {
                 b.buffer.destroy();
                 b.map = Map::Unmapped;
+                b.release_mapping();
             }
         });
         Ok(().into())
@@ -696,14 +766,21 @@ natives! { pub GPU:
             if offset % 8 != 0 || size % 4 != 0 || offset < at || offset.checked_add(size).is_none_or(|end| end > at + len) {
                 return Err(Throw::Error(format!("OperationError: range {offset}+{size} is outside the mapping")));
             }
-            if created || size == 0 {
-                return Ok(Store::Owned(vec![0; size as usize]));
+            if !b.lend_range(offset, size) {
+                return Err(Throw::Error(format!("OperationError: range {offset}+{size} overlaps a range already handed out")));
+            }
+            if size == 0 {
+                return Ok(Store::Owned(Vec::new()));
             }
             let slice = b.buffer.slice(offset..offset + size);
             if !write {
-                return Ok(Store::Owned(slice.get_mapped_range().map_err(|e| Throw::Error(format!("OperationError: {e}")))?.to_vec()));
+                return copied_store(&slice.get_mapped_range().map_err(|e| Throw::Error(format!("OperationError: {e}")))?);
             }
-            let mut view = slice.get_mapped_range_mut().map_err(|e| Throw::Error(format!("OperationError: {e}")))?;
+            let mut view = match slice.get_mapped_range_mut() {
+                Ok(view) => view,
+                Err(_) if created => return zeroed_store(size),
+                Err(e) => return Err(Throw::Error(format!("OperationError: {e}"))),
+            };
             let ptr = view.slice(..).as_raw_ptr().as_ptr().cast::<u8>();
             let mapped: Mapped = Arc::new(std::sync::Mutex::new(Some(view)));
             b.views.push(mapped.clone());
@@ -715,25 +792,8 @@ natives! { pub GPU:
     "unmap" => fn unmap(args) {
         let (device, id) = (args.u32(0), args.u32(1));
         enter(device);
-        let offsets: Vec<u64> = args.input(2).items().iter().map(|o| if let crate::host::binding::Input::Number(n) = o { *n as u64 } else { 0 }).collect();
-        let created = with_state(|s| match s.objects.get(&id) {
-            Some(Obj::Buffer(b)) => matches!(b.map, Map::Mapped { created: true, .. }),
-            _ => false,
-        });
-        for (k, offset) in offsets.iter().enumerate() {
-            if created {
-                with_state(|s| {
-                    let Some(Obj::Buffer(b)) = s.objects.get(&id) else { return };
-                    args.read(3 + k, |data| {
-                        let len = data.len() as u64;
-                        if len > 0
-                            && let Ok(mut view) = b.buffer.slice(*offset..*offset + len).get_mapped_range_mut()
-                        {
-                            view.slice(..).copy_from_slice(data);
-                        }
-                    });
-                });
-            }
+        let ranges = args.input(2).items().len();
+        for k in 0..ranges {
             args.detach(3 + k);
         }
         with_state(|s| {
@@ -747,6 +807,7 @@ natives! { pub GPU:
                 b.buffer.unmap();
             }
             b.map = Map::Unmapped;
+            b.release_mapping();
         });
         Ok(Value::Undefined)
     }
