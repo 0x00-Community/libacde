@@ -1,4 +1,6 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 
 use crate::host::binding::Value;
 use crate::host::origin::{self, HOME, Held, Origin, Realm};
@@ -6,6 +8,7 @@ use crate::render::Resource;
 use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect};
 
 const MAX_BYTES: usize = 64 << 20;
+const POLL: std::time::Duration = std::time::Duration::from_millis(50);
 const ACCEPT: &str = "text/html,application/xhtml+xml,*/*;q=0.8";
 
 pub(super) struct Load {
@@ -29,30 +32,49 @@ fn refused(url: &str, why: &str) -> Document {
     Document::Failed { url: url.to_owned(), error: why.to_owned() }
 }
 
+pub(super) enum Step {
+    Done(Document),
+    Fetch(url::Url),
+}
+
 impl Load {
+    #[cfg(test)]
     pub(super) fn run(self, child: &Held, client: &FetchClient) -> (Document, Vec<Resource>) {
-        let document = self.document(child, client);
-        let resources = if origin::read(child).is_app_owned() { self.resources } else { Vec::new() };
-        (document, resources)
+        let document = match self.begin(child) {
+            Step::Done(document) => document,
+            Step::Fetch(url) => self.fetched(url, child, client, &AtomicBool::new(false)),
+        };
+        (document, self.resources(child))
     }
 
-    fn document(&self, child: &Held, client: &FetchClient) -> Document {
+    pub(super) fn resources(self, child: &Held) -> Vec<Resource> {
+        if origin::read(child).is_app_owned() { self.resources } else { Vec::new() }
+    }
+
+    pub(super) fn begin(&self, child: &Held) -> Step {
+        Step::Done(match self.document(child) {
+            Ok(document) => document,
+            Err(url) => return Step::Fetch(url),
+        })
+    }
+
+    fn document(&self, child: &Held) -> Result<Document, url::Url> {
         let initiator = self.initiator.origin().clone();
         if let Some(text) = &self.srcdoc {
             origin::settle(child, initiator);
-            return Document::Inline { url: self.url.clone(), text: text.clone() };
+            return Ok(Document::Inline { url: self.url.clone(), text: text.clone() });
         }
         if self.url.is_empty() || self.url.eq_ignore_ascii_case("about:blank") {
             origin::settle(child, initiator);
-            return Document::Inline { url: "about:blank".into(), text: String::new() };
+            return Ok(Document::Inline { url: "about:blank".into(), text: String::new() });
         }
-        let Ok(url) = url::Url::parse(&self.url) else { return refused(&self.url, "not a URL") };
+        let Ok(url) = url::Url::parse(&self.url) else { return Ok(refused(&self.url, "not a URL")) };
         let schemes = self.initiator.app_schemes();
         let target = Origin::of(&url, schemes);
-        match url.scheme() {
+        Ok(match url.scheme() {
             _ if self.initiator.owns(&target) => {
                 if !self.initiator.is_app_owned() {
-                    return refused(&self.url, "a document of another origin may not frame the app's own pages");
+                    return Ok(refused(&self.url, "a document of another origin may not frame the app's own pages"));
                 }
                 origin::settle(child, target);
                 Document::Page { url: self.url.clone() }
@@ -62,12 +84,12 @@ impl Load {
                 origin::settle(child, target);
                 Document::Page { url: self.url.clone() }
             }
-            "http" | "https" => self.fetched(url, child, client),
+            "http" | "https" => return Err(url),
             _ => refused(&self.url, "a frame loads http(s), data: and same-origin blob: documents and the app's own pages"),
-        }
+        })
     }
 
-    fn fetched(&self, url: url::Url, child: &Held, client: &FetchClient) -> Document {
+    pub(super) fn fetched(&self, url: url::Url, child: &Held, client: &FetchClient, stopping: &AtomicBool) -> Document {
         let policy = FetchPolicy {
             origin: self.initiator.origin().tuple().map(str::to_owned),
             mode: FetchMode::Navigate,
@@ -82,12 +104,21 @@ impl Load {
         let asked = url.to_string();
         let (tx, rx) = std::sync::mpsc::channel::<(Event, futures_channel::oneshot::Sender<()>)>();
         let deliver: Deliver = Arc::new(move |event, taken| tx.send((event, taken)).is_ok());
-        if let Err(error) = client.request(Dial::Web { url: asked.clone(), policy }, "GET".into(), String::new(), headers, None, deliver) {
-            return refused(&asked, &error);
-        }
+        let connection = match client.request(Dial::Web { url: asked.clone(), policy }, "GET".into(), String::new(), headers, None, deliver) {
+            Ok(connection) => connection,
+            Err(error) => return refused(&asked, &error),
+        };
         let (mut landed, mut status, mut kind, mut bytes) = (asked.clone(), 0, None, Vec::new());
         loop {
-            let Ok((event, taken)) = rx.recv() else { return refused(&asked, "the connection closed before the document ended") };
+            if stopping.load(Ordering::SeqCst) {
+                client.abort(connection);
+                return refused(&asked, "the frame closed");
+            }
+            let (event, taken) = match rx.recv_timeout(POLL) {
+                Ok(received) => received,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return refused(&asked, "the connection closed before the document ended"),
+            };
             _ = taken.send(());
             match event {
                 Event::Response { status: answered, headers, url, .. } => {

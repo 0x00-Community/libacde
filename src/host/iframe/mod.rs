@@ -236,9 +236,15 @@ fn document_native() -> Result<Value, Error> {
     let Some((load, child)) = link::load() else {
         return Err(Error::new(ErrorKind::Error, "iframes.document: this is not a frame, or its document was already asked for"));
     };
+    let url = match load.begin(&child) {
+        document::Step::Done(done) => return Ok(document::value((done, load.resources(&child)))),
+        document::Step::Fetch(url) => url,
+    };
+    let stopping = crate::host::webnative::page_stopping().unwrap_or_default();
     Ok(Value::Later(crate::host::binding::Later::new("acde-frame-document", move || {
         let client = crate::runtime::FetchClient::default();
-        Ok(document::value(load.run(&child, &client)))
+        let done = load.fetched(url, &child, &client, &stopping);
+        Ok(document::value((done, load.resources(&child))))
     })))
 }
 
