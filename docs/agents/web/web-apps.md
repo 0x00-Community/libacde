@@ -98,8 +98,24 @@
     reload / traverse 回到记下的位置.
   - 用户代理发起的导航 (地址栏、Electron 的 `loadURL` / `reload`; `acde:window` 的 `load(url, {history})` / `reload()`, `WebInternals.userAgentNavigate`) 照规范的
     `browser UI` 不派 `navigate`, 页面拦不住 (`beforeunload` 照问).
-  - 还没有: 子框架 (`<iframe>`) 的历史仍是它自己一份、不进窗口的历史, 父页面拿不到 `contentWindow.navigation`; bfcache; `formData` (表单提交不导航);
-    `sourceElement` 只有链接; `pageswap` / `pagereveal` 事件.
+  - 表单提交 (acde-dom `dom/forms.ts` `submitForm` 照 HTML 的 form submission 算法, 编码在 `dom/submission.ts`): `submit()` 不验证、不派 `submit`;
+    `requestSubmit()` / 点提交按钮 / 回车 (隐式提交, 照 Chrome: 第一个可用的提交按钮被点, 禁用的默认按钮挡住文本框的回车, 没有按钮时只有一个挡隐式
+    提交的字段才提交) 先验证再派 `SubmitEvent`, 派的过程中再次提交被忽略. 条目列表照「constructing the entry list」(图片按钮的坐标、`_charset_`、
+    `dirname`、空文件、`formdata` 事件可以改, 构造期间 `new FormData(form)` 抛 `InvalidStateError`), 名字和值转成标量值串; 编码时换行统一成 CRLF.
+    方法 / 地址 / 编码类型 / 目标先看提交按钮的 `formmethod` / `formaction` / `formenctype` / `formtarget`, 再看表单的, 目标最后看 `<base target>`.
+    GET 把 `application/x-www-form-urlencoded` 串换掉地址的 query (`data:` 也是), `mailto:` 照规范拼 query 或 `body=`; POST 按
+    `application/x-www-form-urlencoded` / `multipart/form-data` / `text/plain` 编出请求体. 导航放在任务里 (planned navigation), 后一次提交替换还没走的
+    前一次; 文档还没 `load` 完时用 replace. POST 的请求体 (`PostResource`) 记在会话历史的条目上 (`HandedEntry.resource`, base64), 随历史交给下一个
+    文档; 那个文档 (`page/src/worker.ts`) 不读入口文件, 用 POST 向后端取 (`PageSource.served`, 路径是根或包里的文件也一样), 303 和 POST 的 301 / 302
+    改成不带体的 GET 并把条目上的请求体去掉 (之后刷新是 GET), 307 / 308 照带; 后端回什么 (含 4xx / 5xx) 就显示什么, 发不出去显示原因. 刷新和回到这条
+    历史会再 POST (不问用户). 带请求体的导航不走「同文档片段」的捷径; `navigate` 事件的 `formData` 是这次的条目列表 (只有 POST).
+    目标是这个文档里有名字的 `<iframe>` 时 (表单的 `target` / `formtarget`, `dom/iframe/element.ts` `navigateNamedFrame`)
+    GET 在那个框架里打开, 窗口不动; 别的目标交给 `env.navigate(url, target)`.
+  - 还没有: 子框架 (`<iframe>`) 的历史仍是它自己一份、不进窗口的历史, 父页面拿不到 `contentWindow.navigation`; bfcache;
+    `sourceElement` 只有链接和表单; `pageswap` / `pagereveal` 事件; 有名字的 `<iframe>` 只找这个文档自己的 (不找别的框架和窗口里的). 表单: 提交到
+    有名字的 `<iframe>` 或别的窗口 (`target`) 的 POST 不发 (打一行日志, 框架只用 GET 取文档, 别的窗口拿不到请求体); 框架里的页面 POST 也不发; POST 到这个窗口载不了的地址
+    (别的源, 不是应用自己的文档地址) 不发; 只有 UTF-8 (`accept-charset` 的旧编码不认); 刷新 POST 的结果不先问用户; 入口是 JS 的窗口应用 (不是 HTML)
+    没有会话历史, 表单导航和链接一样只能回到入口.
 - **样式表和别的子资源** (`<link rel=stylesheet>`、`<img>`、`@font-face`、CSS 背景图): 应用包里的文件 render 直接读盘; 读不到的 http / https /
   `blob:` 地址 render 的 `Loader` 发到页面线程, 经页面的网络栈取 (acde-dom `core/resources.ts` `loadResource`: 和 `fetch` 同一套路由、代理、
   证书、重定向, `acdev network` 里是 `image` / `stylesheet` / `font`). 规则按 destination 照浏览器: 图片和样式表 no-cors (不带 `Origin`, body 照用),

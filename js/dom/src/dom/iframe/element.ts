@@ -6,7 +6,7 @@ import { activeHooks } from '../focus'
 import { HTMLElement, register } from '../html'
 import { bool, string } from '../reflect'
 import { loadedHooks } from '../page'
-import { dom, existing, ID, lifecycle, wrap } from '../realm'
+import { documentId, dom, existing, ID, lifecycle, wrap } from '../realm'
 import { deliver, ownOrigin, RemoteWindow } from './remote'
 
 export interface FrameSource {
@@ -167,6 +167,17 @@ function open(frame: HTMLIFrameElement): void {
 function close(frame: HTMLIFrameElement): void {
   stop(frame)
   frame[WINDOW] = null
+}
+
+export function navigateNamedFrame(name: string, url: string): boolean {
+  if (!name) return false
+  for (const id of dom.querySelectorAll(documentId, 'iframe[name]')) {
+    const frame = wrap<HTMLIFrameElement>(id)
+    if (!frame || dom.getAttribute(id, 'name') !== name || frame[FRAME] === null) continue
+    navigate(frame, { ...source(frame), url, srcdoc: null })
+    return true
+  }
+  return false
 }
 
 function navigate(frame: HTMLIFrameElement, given: FrameSource): void {

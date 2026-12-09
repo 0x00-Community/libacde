@@ -4,7 +4,7 @@ import { DOMException } from '../core/exception'
 import { G, host } from '../core/host'
 import { NONE, NodeType } from '../native'
 import type { Element } from './element'
-import { KeyboardEvent, MouseEvent, PointerEvent, WheelEvent } from './events'
+import { KeyboardEvent, MouseEvent, PointerEvent, unpositioned, WheelEvent } from './events'
 import { focus, focusable, focusedElement, setFocus } from './focus'
 import { activate } from './activation'
 import { HTMLButtonElement } from './forms'
@@ -130,9 +130,13 @@ export class Input {
   }
 
   #fire(target: Element, type: string, init: Record<string, unknown>, Kind: new (type: string, init: Record<string, unknown>) => Event = MouseEvent as never): boolean {
+    return fireFromTask(target, this.#event(type, init, Kind))
+  }
+
+  #event(type: string, init: Record<string, unknown>, Kind: new (type: string, init: Record<string, unknown>) => Event): Event {
     const event = new Kind(type, { bubbles: true, cancelable: true, composed: true, view: G, ...init })
     if (this.#time !== undefined) eventTime(event, this.#time)
-    return fireFromTask(target, event)
+    return event
   }
 
   #coalesced(target: Element, x: number, y: number, options: PointerOptions): PointerEvent[] {
@@ -403,7 +407,9 @@ export class Input {
   }
 
   #keyboardClick(target: Element, modifiers: Modifiers | undefined): void {
-    this.#fire(target, 'click', { pointerId: -1, ...mods(modifiers) }, PointerEvent as never)
+    const event = this.#event('click', { pointerId: -1, ...mods(modifiers) }, PointerEvent as never)
+    unpositioned.add(event)
+    fireFromTask(target, event)
   }
 
   tab(back: boolean): void {

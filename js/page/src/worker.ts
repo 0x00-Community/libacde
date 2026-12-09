@@ -379,13 +379,18 @@ async function boot(natives: WebNatives): Promise<void> {
   const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null
   const asset = htmlEntry && !files ? host.readAsset(`${PageSource.ORIGIN}${init.app!.entry}`) : null
   const schemeDocument = htmlEntry && !!init.app?.backend && !!init.url && appSchemes.documentUrl(init.url)
-  const served = htmlEntry && (PageSource.isServer(init.app!.entry) || schemeDocument)
+  // a form's POST: the document is the answer to it, whatever the path, and never the entry file
+  const post = htmlEntry ? page.documentResource() : null
+  const served = htmlEntry && (PageSource.isServer(init.app!.entry) || schemeDocument || !!post)
   const fromBackend = !served && htmlEntry && !!init.app?.backend && PageSource.fromBackend(init.url, isAsset)
   // asking the backend must not read the page's own URL as the entry; it does again if the backend gives no page
-  if (fromBackend || schemeDocument) ownIsEntry = false
+  if (fromBackend || schemeDocument || post) ownIsEntry = false
   const asked = init.url ?? `${PageSource.ORIGIN}/`
-  const fetched = served ? await PageSource.served(page.window as never, asked) : fromBackend ? await PageSource.backendPage(page.window as never, asked) : null
+  const answered = served ? await PageSource.served(page.window as never, asked, post) : null
+  const fetched = answered ?? (fromBackend ? await PageSource.backendPage(page.window as never, asked) : null)
   if (fromBackend && !fetched) ownIsEntry = true
+  // redirected to a GET (303, or 301 / 302 after a POST): reloading this document asks with a GET again
+  if (post && !answered?.posted) page.dropDocumentResource()
   // the backend redirected the window's first request: the document is at the address it landed on, before any script
   // runs (the preload's location.href and the page's base URL both name it), as a browser's document has its response's URL
   if (fetched && fetched.url !== asked) page.window.history.replaceState(null, '', fetched.url)

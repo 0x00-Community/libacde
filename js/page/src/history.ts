@@ -26,6 +26,8 @@ export class SessionHistory {
     const text = (v: unknown) => typeof v === 'string'
     const bytes = (v: unknown) => v === null || v === undefined || typeof v === 'string'
     if (!text(e['url']) || !text(e['key']) || !text(e['id']) || !text(e['doc']) || !bytes(e['classic']) || !bytes(e['state'])) return null
+    const resource = SessionHistory.#resource(e['resource'])
+    if (resource === undefined) return null
     const scroll = Array.isArray(e['scroll']) && e['scroll'].length === 2 && e['scroll'].every((n) => typeof n === 'number' && Number.isFinite(n)) ? ([e['scroll'][0], e['scroll'][1]] as const) : null
     return {
       url: e['url'] as string,
@@ -35,6 +37,14 @@ export class SessionHistory {
       classic: (e['classic'] as string | null | undefined) ?? null,
       state: (e['state'] as string | null | undefined) ?? null,
       scroll,
+      resource,
     }
+  }
+
+  static #resource(value: unknown): Handed['resource'] | undefined {
+    if (value === null || value === undefined) return null
+    if (typeof value !== 'object') return undefined
+    const { body, type } = value as Record<string, unknown>
+    return typeof body === 'string' && typeof type === 'string' ? { body, type } : undefined
   }
 }

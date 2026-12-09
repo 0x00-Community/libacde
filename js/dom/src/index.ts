@@ -93,9 +93,12 @@ import {
   NavigationTransition,
   reloadDocument,
   beginNavigation,
+  documentResource,
+  dropDocumentResource,
   startSession,
   type SessionHandoff,
 } from './dom/navigation'
+import type { PostResource } from './dom/submission'
 import { handedOver, outgoingOf, pickedOf, type Mode, type OutgoingFile } from './dom/picker'
 import { AbstractRange, CaretPosition, getSelection, Range, Selection, StaticRange } from './dom/range'
 import { bindDom, changed, documentId, dom, existing, idOf, moved, rootElementId, version, wrap, wrapperGroup, wrapperStats, inner } from './dom/realm'
@@ -140,6 +143,7 @@ export type {
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
 export type { OutgoingFile } from './dom/picker'
+export type { PostResource } from './dom/submission'
 export { allows, frameOf, type FrameSource, type IframesNative } from './dom/iframe/element'
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
 export { NO_NETWORK } from './core/net'
@@ -193,6 +197,8 @@ export interface WebInternals {
   nodeOf(id: number): unknown
   loadPage(source: string, contentType?: string): Promise<void>
   userAgentNavigate(url: string | null, history: 'push' | 'replace'): void
+  documentResource(): PostResource | null
+  dropDocumentResource(): void
   frame(time: number): void
   endTask(): void
   resize(): void
@@ -366,6 +372,8 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
       if (url === null) reloadDocument({ user: 'browser UI' })
       else beginNavigation({ url, history, user: 'browser UI' })
     },
+    documentResource,
+    dropDocumentResource,
     frame() {
       frames.wanted = false
       let animating = false

@@ -1,6 +1,6 @@
 import { File } from '../core/blob'
 import { serializable } from '../core/clone'
-import { eventPath, hooks, type Event, Event as BaseEvent, type EventInit, type EventTarget } from '../core/event'
+import { eventPath, fireFromTask, hooks, type Event, Event as BaseEvent, type EventInit, type EventTarget } from '../core/event'
 import { constants, G, listClass, queueTask, tag } from '../core/host'
 import { NodeType } from '../native'
 import { Element, flags, handlerOf, handlerSet, windowHandlerOf, windowHandlerSet } from './element'
@@ -362,6 +362,14 @@ for (const name of ['tiltX', 'tiltY', 'altitudeAngle', 'azimuthAngle'] as const)
   })
 }
 tag(PointerEvent)
+
+export const unpositioned = new WeakSet<Event>()
+
+export function keyboardClick(target: EventTarget): boolean {
+  const event = new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, view: G as never, pointerId: -1 })
+  unpositioned.add(event)
+  return fireFromTask(target, event)
+}
 
 export class WheelEvent extends MouseEvent {
   declare readonly deltaX: number

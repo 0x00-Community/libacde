@@ -14,6 +14,7 @@ import { env } from './env'
 import { HashChangeEvent, PopStateEvent } from './events'
 import { focus, focusedElement, setFocus } from './focus'
 import { rootScroll } from './layout'
+import type { PostResource } from './submission'
 import { documentId, dom, rootElementId, wrap } from './realm'
 
 export type NavigationType = 'push' | 'replace' | 'reload' | 'traverse'
@@ -28,6 +29,7 @@ export interface HandedEntry {
   readonly classic: string | null
   readonly state: string | null
   readonly scroll?: readonly [number, number] | null
+  readonly resource?: { readonly body: string; readonly type: string } | null
 }
 
 export interface SessionHandoff {
@@ -45,6 +47,7 @@ class SessionEntry {
   classic: Uint8Array | null
   state: Uint8Array | null
   scroll: [number, number] | null
+  resource: PostResource | null = null
 
   constructor(url: string, key: string, doc: string, classic: Uint8Array | null, state: Uint8Array | null, id = host.randomUUID()) {
     this.url = url
@@ -59,6 +62,8 @@ class SessionEntry {
   static from(handed: HandedEntry): SessionEntry {
     const entry = new SessionEntry(handed.url, handed.key, handed.doc, bytes(handed.classic), bytes(handed.state), handed.id)
     entry.scroll = handed.scroll ? [handed.scroll[0], handed.scroll[1]] : null
+    const body = handed.resource ? bytes(handed.resource.body) : null
+    entry.resource = handed.resource && body ? { body, type: handed.resource.type } : null
     return entry
   }
 
@@ -71,6 +76,7 @@ class SessionEntry {
       classic: this.classic && base64(this.classic),
       state: this.state && base64(this.state),
       scroll: this.scroll,
+      resource: this.resource && { body: base64(this.resource.body), type: this.resource.type },
     }
   }
 }
@@ -615,6 +621,8 @@ export interface NavigationRequest {
   readonly download?: string | null
   readonly state?: Uint8Array | null
   readonly tracker?: Tracker | null
+  readonly resource?: PostResource | null
+  readonly formData?: object | null
 }
 
 let navInit: (navigation: Navigation, type: NavigationType, from: SessionEntry | null) => void
@@ -851,7 +859,7 @@ class Navigation extends EventTarget {
       userInitiated: request.user !== 'none',
       hashChange,
       signal: controller.signal,
-      formData: null,
+      formData: request.formData ?? null,
       downloadRequest: request.download ?? null,
       info: tracker?.info,
       cancelable,
@@ -1056,6 +1064,7 @@ interface FireRequest {
   readonly download?: string | null
   readonly classic?: Uint8Array | null
   readonly apply?: () => void
+  readonly formData?: object | null
 }
 
 
@@ -1091,6 +1100,7 @@ function commitSameDocument(href: string, type: 'push' | 'replace', classic: Uin
   const old = current()
   keepScroll(old)
   const entry = new SessionEntry(href, type === 'replace' ? old.key : host.randomUUID(), documentKey(), classic, state)
+  entry.resource = old.resource
   let dropped: SessionEntry[] = []
   if (type === 'push') {
     dropped = session.entries.splice(session.index + 1)
@@ -1135,21 +1145,24 @@ export function beginNavigation(request: NavigationRequest): void {
   let type: 'push' | 'replace'
   if ((request.history ?? 'auto') === 'auto') type = url.href === now.href && (user === 'browser UI' || url.origin === now.origin) ? 'replace' : 'push'
   else type = request.history as 'push' | 'replace'
+  const resource = request.resource ?? null
   const sameDoc = url.hash !== '' || url.href.endsWith('#')
-  if (sameDoc && withoutFragment(url) === withoutFragment(now)) return fragment(url, type, request)
+  if (!resource && sameDoc && withoutFragment(url) === withoutFragment(now)) return fragment(url, type, request)
   if (user !== 'browser UI' && sameOrigin(url.href, now.href) && fires(url)) {
-    const step = navFire(navigation, { type, destination: { url, entry: null, state: request.state ?? null, sameDocument: false }, sameDocument: false, user, source: request.source ?? null, download: request.download ?? null })
+    const destination = { url, entry: null, state: request.state ?? null, sameDocument: false }
+    const step = navFire(navigation, { type, destination, sameDocument: false, user, source: request.source ?? null, download: request.download ?? null, formData: request.formData ?? null })
     if (step !== 'continue') return
   }
-  leaveFor(url.href, type, request.state ?? null)
+  leaveFor(url.href, type, request.state ?? null, resource)
 }
 
-function leaveFor(href: string, type: 'push' | 'replace', state: Uint8Array | null): void {
+function leaveFor(href: string, type: 'push' | 'replace', state: Uint8Array | null, resource: PostResource | null): void {
   const old = current()
   keepScroll(old)
   let entries: SessionEntry[]
   let index: number
   const fresh = new SessionEntry(href, type === 'replace' ? old.key : host.randomUUID(), '', null, state)
+  fresh.resource = resource
   if (type === 'push') {
     entries = [...session.entries.slice(0, session.index + 1), fresh]
     index = entries.length - 1
@@ -1172,6 +1185,7 @@ export function reloadDocument(request: { user: UserInvolvement; state?: Uint8Ar
   const entries = [...session.entries]
   const again = new SessionEntry(old.url, old.key, '', old.classic, request.state === undefined ? old.state : request.state, old.id)
   again.scroll = old.scroll
+  again.resource = old.resource
   entries[session.index] = again
   env.reload(handoff(entries, session.index, 'reload', old))
 }
@@ -1230,6 +1244,14 @@ export function navigationLeaving(): void {
 
 export function navigationStays(): void {
   leaving.value = false
+}
+
+export function documentResource(): PostResource | null {
+  return current().resource
+}
+
+export function dropDocumentResource(): void {
+  current().resource = null
 }
 
 export function upcomingTracker(): unknown {

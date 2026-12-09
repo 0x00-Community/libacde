@@ -26,7 +26,10 @@ export function frameOpener(native: IframesNative, from: Inherited): IframesNati
 
 function followInParent(page: WebInternals, native: IframesNative, host: FrameNatives['host']): void {
   const send = (kind: string, url: string) => native.postParent(kind, page.window.location.origin, host.encodeUtf8(url))
-  page.env.navigate = (url, target) => send(target === '_self' ? 'navigate' : 'open', url)
+  page.env.navigate = (url, target, session) => {
+    if (session?.entries[session.index]?.resource) return host.print(1, `acde-dom: a form POST to ${url.slice(0, 120)} is not sent: a frame loads its documents with GET only`)
+    send(target === '_self' ? 'navigate' : 'open', url)
+  }
   page.env.reload = () => send('navigate', page.env.url)
 }
 

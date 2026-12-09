@@ -59,7 +59,7 @@ test('a document the backend redirected to lives at the address it landed on, if
   assert.equal((await PageSource.backendPage(landing('', true), start))?.url, start)
   assert.deepEqual(asked, ['1', '1', '1', '1'], 'the backend hears that this runtime takes the address a redirect lands on')
   const root = 'http://acde.local/'
-  assert.deepEqual(await PageSource.served(landing('http://acde.local/app/page.html', true), root), { text: '<p>page</p>', type: 'text/html', url: 'http://acde.local/app/page.html' })
+  assert.deepEqual(await PageSource.served(landing('http://acde.local/app/page.html', true), root), { text: '<p>page</p>', type: 'text/html', url: 'http://acde.local/app/page.html', posted: false })
   assert.equal((await PageSource.served(landing('https://example.com/', true), root)).url, root, 'a server-rendered entry too, never another origin')
   const failing = { fetch: async () => Promise.reject(new Error('refused')) }
   const failed = await PageSource.served(failing as never, root)
@@ -79,4 +79,45 @@ test('the address a redirect landed on is one of the app\'s HTML files, or not',
   assert.equal(PageSource.htmlFile('http://acde.local/__acde_electron/protocol/app/~x/page.html', resources), null)
   assert.equal(PageSource.htmlFile('http://acde.local/', resources), null)
   assert.equal(PageSource.htmlFile('https://example.com/index.html', resources), null)
+})
+
+function poster(answers: Record<string, { status: number; location?: string; type?: string; text?: string }>) {
+  const requests: { url: string; method: string; type: string | null; body: string | null }[] = []
+  return {
+    requests,
+    open: () => {},
+    fetch: async (url: string, init?: object) => {
+      const { method, headers, body } = init as { method?: string; headers: Record<string, string>; body?: Uint8Array }
+      requests.push({ url, method: method ?? 'GET', type: headers['content-type'] ?? null, body: body ? new TextDecoder().decode(body) : null })
+      const answer = answers[`${method ?? 'GET'} ${url}`] ?? { status: 404, text: 'missing' }
+      const get = (name: string) => (name === 'location' ? (answer.location ?? null) : name === 'content-type' ? (answer.type ?? 'text/html') : null)
+      return { ok: answer.status < 300, status: answer.status, headers: { get }, text: async () => answer.text ?? '' }
+    },
+  }
+}
+
+test('a form POST asks for the document with its body; 303, 301 and 302 turn it into a GET, 307 and 308 keep it', async () => {
+  const post = { body: new TextEncoder().encode('a=1&b=%0D%0A'), type: 'application/x-www-form-urlencoded' }
+  const at = 'http://acde.local/submit'
+  const done = 'http://acde.local/done'
+  const answered = poster({ [`POST ${at}`]: { status: 200, text: '<p>thanks</p>' } })
+  assert.deepEqual(await PageSource.served(answered, at, post), { text: '<p>thanks</p>', type: 'text/html', url: at, posted: true })
+  assert.deepEqual(answered.requests, [{ url: at, method: 'POST', type: post.type, body: 'a=1&b=%0D%0A' }])
+  for (const status of [301, 302, 303]) {
+    const app = poster({ [`POST ${at}`]: { status, location: '/done' }, [`GET ${done}`]: { status: 200, text: '<p>done</p>' } })
+    const page = await PageSource.served(app, at, post)
+    assert.deepEqual([page.url, page.text, page.posted], [done, '<p>done</p>', false], `${status}`)
+    assert.deepEqual(app.requests.map((r) => [r.method, r.type, r.body]), [['POST', post.type, 'a=1&b=%0D%0A'], ['GET', null, null]], `${status}`)
+  }
+  for (const status of [307, 308]) {
+    const app = poster({ [`POST ${at}`]: { status, location: '/done' }, [`POST ${done}`]: { status: 200, text: '<p>kept</p>' } })
+    const page = await PageSource.served(app, at, post)
+    assert.deepEqual([page.url, page.text, page.posted], [done, '<p>kept</p>', true], `${status}`)
+    assert.deepEqual(app.requests.map((r) => [r.method, r.body]), [['POST', 'a=1&b=%0D%0A'], ['POST', 'a=1&b=%0D%0A']], `${status}`)
+  }
+  const refused = poster({ [`POST ${at}`]: { status: 500, text: '<p>broken</p>' } })
+  assert.deepEqual((await PageSource.served(refused, at, post)).text, '<p>broken</p>', 'an error answer is the document, as in a browser')
+  const failing = { fetch: async () => Promise.reject(new Error('no backend')), open: () => {} }
+  const failed = await PageSource.served(failing, at, post)
+  assert.deepEqual([failed.text.includes('no backend'), failed.posted], [true, true], 'a POST that could not be sent shows why, and a reload tries it again')
 })

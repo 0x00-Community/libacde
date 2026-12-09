@@ -3,7 +3,21 @@ import { dirname, join, normalize } from './sys/path'
 
 /** what a window asks its backend for its document with (the page's own fetch) */
 interface DocumentFetch {
-  fetch(url: string, init?: object): Promise<{ ok: boolean; url?: string; redirected?: boolean; headers: { get(name: string): string | null }; text(): Promise<string> }>
+  fetch(url: string, init?: object): Promise<DocumentResponse>
+}
+
+type DocumentResponse = { ok: boolean; status?: number; url?: string; redirected?: boolean; headers: { get(name: string): string | null }; text(): Promise<string> }
+
+export interface DocumentPost {
+  readonly body: Uint8Array
+  readonly type: string
+}
+
+export interface ServedDocument {
+  readonly text: string
+  readonly type: string
+  readonly url: string
+  readonly posted: boolean
 }
 
 export class PageSource {
@@ -40,22 +54,40 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
 
   /** The document a server-rendered app's backend answers for `url` (whatever it is), or a page that says why there is
    * none. `url` is where it lives, as for `backendPage`. */
-  static async served(window: DocumentFetch, url: string): Promise<{ text: string; type: string; url: string }> {
+  static async served(window: DocumentFetch, url: string, post: DocumentPost | null = null): Promise<ServedDocument> {
     try {
-      const response = await PageSource.#document(window, url)
-      return { text: await response.text(), type: response.headers.get('content-type') ?? 'text/html', url: PageSource.#landed(url, response) }
+      const { response, landed, posted } = await PageSource.#document(window, url, post)
+      return { text: await response.text(), type: response.headers.get('content-type') ?? 'text/html', url: landed, posted }
     } catch (error) {
       const esc = PageSource.escape
       const head = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(url)}</title></head>`
       const reason = esc(String((error as Error)?.message ?? error))
       const body = `<body style="font: 14px/1.5 system-ui, sans-serif; padding: 24px"><p>${esc(url)}: ${reason}</p></body></html>`
-      return { text: head + body, type: 'text/html', url }
+      return { text: head + body, type: 'text/html', url, posted: post !== null }
     }
   }
 
+  static readonly #REDIRECTS = new Set([301, 302, 303, 307, 308])
+  static readonly #ACCEPT = 'text/html,application/xhtml+xml,*/*;q=0.8'
+
   /** a window's request for its document: the runtime follows a redirect and the document takes the address it lands on */
-  static #document(window: DocumentFetch, url: string): ReturnType<DocumentFetch['fetch']> {
-    return window.fetch(url, { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8', [PageSource.DOCUMENT_HEADER]: '1' } })
+  static async #document(window: DocumentFetch, url: string, post: DocumentPost | null = null): Promise<{ response: DocumentResponse; landed: string; posted: boolean }> {
+    const headers = { accept: PageSource.#ACCEPT, [PageSource.DOCUMENT_HEADER]: '1' }
+    if (!post) {
+      const response = await window.fetch(url, { headers })
+      return { response, landed: PageSource.#landed(url, response), posted: false }
+    }
+    let at = url
+    let body: DocumentPost | null = post
+    for (let hops = 0; hops <= 20; hops++) {
+      const init = body ? { method: 'POST', body: body.body, headers: { ...headers, 'content-type': body.type } } : { headers }
+      const response = await window.fetch(at, { ...init, redirect: 'manual' })
+      const location = PageSource.#REDIRECTS.has(response.status ?? 0) ? response.headers.get('location') : null
+      if (location === null) return { response, landed: PageSource.#landed(url, { redirected: at !== url, url: at }), posted: body !== null }
+      if (response.status === 301 || response.status === 302 || response.status === 303) body = null
+      at = new globalThis.URL(location, at).href
+    }
+    throw new Error('too many redirects')
   }
 
   /** Whether a window of an app with a backend should ask the backend for the document at `url`: a page URL of the
@@ -81,10 +113,10 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
    * origin (a browser's document has its response's URL), otherwise the one asked for. */
   static async backendPage(window: DocumentFetch, url: string): Promise<{ text: string; type: string; url: string } | null> {
     try {
-      const response = await PageSource.#document(window, url)
+      const { response, landed } = await PageSource.#document(window, url)
       const type = response.headers.get('content-type') ?? ''
       if (!response.ok || !/^(text\/html|application\/xhtml\+xml)\b/i.test(type)) return null
-      return { text: await response.text(), type, url: PageSource.#landed(url, response) }
+      return { text: await response.text(), type, url: landed }
     } catch {
       return null
     }

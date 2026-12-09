@@ -3,7 +3,7 @@ import { defineHandlers, Event, EventTarget, fire, getHandler } from '../core/ev
 import { G, getters, host, queueTask, tag } from '../core/host'
 import { URL } from '../core/url'
 import { NONE, NodeType, Ns } from '../native'
-import { ACTIVATION, activation, MouseEvent, ToggleEvent } from './events'
+import { ACTIVATION, activation, MouseEvent, ToggleEvent, unpositioned } from './events'
 import { customClass, customName } from './custom'
 import {
   ATTRIBUTE_CHANGED, BODY_WINDOW_TYPES, dataset, Element, HANDLER_TYPES, LOCAL, NS, pendingElement, reflectsWindow, setAttribute, setWindowHandler,
@@ -174,7 +174,9 @@ export class HTMLElement extends Element {
     if (clicking.has(this) || (dom.hasAttribute(this[ID], 'disabled') && /^(button|input|select|textarea|fieldset|option|optgroup)$/.test(this[LOCAL]))) return
     clicking.add(this)
     try {
-      EventTarget.prototype.dispatchEvent.call(this, new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: G }))
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: G })
+      unpositioned.add(event)
+      EventTarget.prototype.dispatchEvent.call(this, event)
     } finally {
       clicking.delete(this)
     }

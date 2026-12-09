@@ -232,19 +232,23 @@ function isFormData(value: unknown): value is FormDataLike {
 
 export type BodyInit = string | ArrayBuffer | ArrayBufferView | Blob | URLSearchParams | ReadableStream<Uint8Array> | FormDataLike | null | undefined
 
-function multipart(form: FormDataLike): { bytes: Uint8Array | null; stream: ReadableStream<Uint8Array> | null; type: string } {
+export function crlf(text: string): string {
+  return text.replace(/\r\n|\r|\n/g, '\r\n')
+}
+
+export function multipart(entries: Iterable<[string, string | Blob]>): { bytes: Uint8Array | null; stream: ReadableStream<Uint8Array> | null; type: string } {
   const random = new Uint8Array(12)
   host.randomBytes(random)
   const boundary = `----acdeFormBoundary${[...random].map((b) => b.toString(16).padStart(2, '0')).join('')}`
   const quote = (text: string) => text.replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22')
   const parts: (Uint8Array | Blob)[] = []
-  for (const [name, value] of form.entries()) {
-    let head = `--${boundary}\r\nContent-Disposition: form-data; name="${quote(name)}"`
+  for (const [name, value] of entries) {
+    let head = `--${boundary}\r\nContent-Disposition: form-data; name="${quote(crlf(name))}"`
     if (value instanceof Blob) {
       const filename = (value as Blob & { name?: string }).name ?? 'blob'
       head += `; filename="${quote(filename)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}\r\n\r\n`
       parts.push(host.encodeUtf8(head), value, host.encodeUtf8('\r\n'))
-    } else parts.push(host.encodeUtf8(`${head}\r\n\r\n${String(value).replace(/\r?\n|\r/g, '\r\n')}\r\n`))
+    } else parts.push(host.encodeUtf8(`${head}\r\n\r\n${crlf(String(value))}\r\n`))
   }
   parts.push(host.encodeUtf8(`--${boundary}--\r\n`))
   const whole = new Blob(parts)
@@ -261,7 +265,7 @@ export function extractBody(body: BodyInit): { bytes: Uint8Array | null; stream:
   }
   if (body instanceof URLSearchParams) return { bytes: host.encodeUtf8(body.toString()), stream: null, type: 'application/x-www-form-urlencoded;charset=UTF-8' }
   if (body instanceof ReadableStream) return { bytes: null, stream: body, type: null }
-  if (isFormData(body)) return multipart(body)
+  if (isFormData(body)) return multipart(body.entries())
   return { bytes: bytesOf(body as ArrayBuffer).slice(), stream: null, type: null }
 }
 

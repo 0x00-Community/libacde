@@ -116,4 +116,9 @@ test('a window keeps the schemes its pages serve; it loads documents of them and
   assert.equal(SessionHistory.kept({ entries: [entry], index: 0, type: 'jump', from: null }), null)
   const long = SessionHistory.kept({ entries: Array.from({ length: 60 }, (_, i) => ({ ...entry, key: `k${i}` })), index: 59, type: 'push', from: null })!
   assert.deepEqual([long.entries.length, long.index, long.entries[0]!.key], [50, 49, 'k10'])
+  const resource = { body: 'YT0x', type: 'application/x-www-form-urlencoded' }
+  assert.deepEqual(SessionHistory.kept({ entries: [{ ...entry, resource }], index: 0, type: 'push', from: null })!.entries[0]!.resource, resource, "a form POST's body rides along")
+  assert.equal(SessionHistory.kept({ entries: [entry], index: 0, type: 'push', from: null })!.entries[0]!.resource, null)
+  assert.equal(SessionHistory.kept({ entries: [{ ...entry, resource: { body: 1, type: 'x' } }], index: 0, type: 'push', from: null }), null)
+  assert.equal(SessionHistory.kept({ entries: [{ ...entry, resource: 'a=1' }], index: 0, type: 'push', from: null }), null)
 })

@@ -1,11 +1,17 @@
 import { DOMException } from '../core/exception'
 import { Event, fire } from '../core/event'
 import { getters, host, queueTask, tag } from '../core/host'
-import { File } from '../core/blob'
+import { Blob, File } from '../core/blob'
 import { NONE } from '../native'
 import { legacy } from './legacy'
 import { invokePopover, popoverTarget } from './popover'
-import { ACTIVATION, activation, FileList, SubmitEvent } from './events'
+import { URL } from '../core/url'
+import { appSchemes } from '../core/schemes'
+import { ACTIVATION, activation, FileList, FormDataEvent, keyboardClick, MouseEvent, SubmitEvent, unpositioned } from './events'
+import { navigateNamedFrame } from './iframe/element'
+import { documentState } from './document'
+import { beginNavigation, here, type UserInvolvement } from './navigation'
+import { entityBody, enctypeOf, methodOf, namePairs, scalar, textPlain, urlencoded, type Entry, type PostResource } from './submission'
 import { ATTRIBUTE_CHANGED, flags, LOCAL, setAttribute, tokenList, type Element, type DOMTokenList } from './element'
 import { env, resolveUrl } from './env'
 import { focusable, setFocus } from './focus'
@@ -501,7 +507,7 @@ export class HTMLInputElement extends HTMLElement {
     if (this.type === 'file') pickFiles(this)
   }
 
-  [ACTIVATION](): { run(): void; cancel(): void } | null {
+  [ACTIVATION](event?: Event): { run(): void; cancel(): void } | null {
     if (disabledControl(this)) return null
     const type = this.type
     if (type === 'file') return activation(() => pickFiles(this))
@@ -533,7 +539,8 @@ export class HTMLInputElement extends HTMLElement {
         },
       }
     }
-    if (type === 'submit' || type === 'image') return activation(() => submitFrom(this))
+    if (type === 'image') imageCoordinates.set(this, selectedCoordinate(event))
+    if (type === 'submit' || type === 'image') return activation(() => submitFrom(this, event))
     if (type === 'reset') return activation(() => resetFrom(this))
     return null
   }
@@ -546,7 +553,7 @@ export class HTMLInputElement extends HTMLElement {
     }
   }
 }
-for (const name of ['name', 'placeholder', 'min', 'max', 'step', 'pattern', 'autocomplete', 'accept', 'alt', 'dirName', 'formAction', 'formEnctype', 'formMethod', 'formTarget', 'useMap', 'align']) string(HTMLInputElement.prototype, name, name === 'dirName' ? 'dirname' : name.toLowerCase())
+for (const name of ['name', 'placeholder', 'min', 'max', 'step', 'pattern', 'autocomplete', 'accept', 'alt', 'dirName', 'formTarget', 'useMap', 'align']) string(HTMLInputElement.prototype, name, name === 'dirName' ? 'dirname' : name.toLowerCase())
 for (const name of ['disabled', 'required', 'readOnly', 'multiple', 'formNoValidate', 'webkitdirectory']) bool(HTMLInputElement.prototype, name, name.toLowerCase())
 long(HTMLInputElement.prototype, 'maxLength', -1, 'maxlength', 0)
 long(HTMLInputElement.prototype, 'minLength', -1, 'minlength', 0)
@@ -828,18 +835,34 @@ export class HTMLButtonElement extends HTMLElement {
     setAttribute(this, 'type', String(value))
   }
 
-  [ACTIVATION](): { run(): void; cancel(): void } | null {
+  [ACTIVATION](event?: Event): { run(): void; cancel(): void } | null {
     if (disabledControl(this)) return null
     const type = this.type
-    if (type === 'submit' && this.form) return activation(() => submitFrom(this))
+    if (type === 'submit' && this.form) return activation(() => submitFrom(this, event))
     if (type === 'reset' && this.form) return activation(() => resetFrom(this))
     if (popoverTarget(this as never)) return activation(() => invokePopover(this as never))
-    if (type === 'submit') return activation(() => submitFrom(this))
+    if (type === 'submit') return activation(() => submitFrom(this, event))
     if (type === 'reset') return activation(() => resetFrom(this))
     return activation(() => {})
   }
 }
-for (const name of ['name', 'value', 'formAction', 'formEnctype', 'formMethod', 'formTarget', 'popoverTargetAction', 'command']) string(HTMLButtonElement.prototype, name, name.toLowerCase())
+for (const name of ['name', 'value', 'formTarget', 'popoverTargetAction', 'command']) string(HTMLButtonElement.prototype, name, name.toLowerCase())
+for (const proto of [HTMLButtonElement.prototype, HTMLInputElement.prototype]) {
+  const reflect = (prop: string, attr: string, read: (raw: string | null) => string) =>
+    Object.defineProperty(proto, prop, {
+      get(this: Element) {
+        return read(dom.getAttribute(this[ID], attr))
+      },
+      set(this: Element, value: unknown) {
+        setAttribute(this, attr, String(value))
+      },
+      enumerable: true,
+      configurable: true,
+    })
+  reflect('formAction', 'formaction', documentAction)
+  reflect('formEnctype', 'formenctype', (raw) => (raw === null ? '' : enctypeOf(raw)))
+  reflect('formMethod', 'formmethod', (raw) => (raw === null ? '' : methodOf(raw)))
+}
 string(HTMLInputElement.prototype, 'popoverTargetAction', 'popovertargetaction')
 for (const proto of [HTMLButtonElement.prototype, HTMLInputElement.prototype]) {
   Object.defineProperty(proto, 'popoverTargetElement', {
@@ -861,6 +884,7 @@ export interface HTMLButtonElement extends ConstraintValidation {}
 
 const LISTED = 'button, fieldset, input, object, output, select, textarea'
 const FORM_LISTED = 'button, fieldset, input:not([type="image" i]), object, output, select, textarea'
+const SUBMITTABLE = 'button, input, select, textarea'
 
 function radio(id: number): boolean {
   return dom.localName(id) === 'input' && dom.getAttribute(id, 'type')?.toLowerCase() === 'radio'
@@ -992,8 +1016,7 @@ const formShape = legacy<HTMLFormElement>({
 })
 
 function formMethod(form: number): string {
-  const raw = dom.getAttribute(form, 'method')?.toLowerCase()
-  return raw === 'post' || raw === 'dialog' ? raw : 'get'
+  return methodOf(dom.getAttribute(form, 'method'))
 }
 
 function formValid(form: number): boolean {
@@ -1005,17 +1028,199 @@ function formValid(form: number): boolean {
   return valid
 }
 
-function submitForm(form: HTMLFormElement, submitter: Element | null): void {
-  const id = form[ID]
-  if (submitter && formOwnerId(submitter[ID]) !== id) throw new DOMException("Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element.", 'NotFoundError')
-  const noValidate = dom.hasAttribute(id, 'novalidate') || (submitter ? dom.hasAttribute(submitter[ID], 'formnovalidate') : false)
-  if (!noValidate && !formValid(id)) return
-  const event = new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter })
-  if (!fire(form, event)) return
-  if (formMethod(id) === 'dialog') {
-    const dialog = dom.closest(id, 'dialog')
-    if (dialog !== NONE) (wrap<HTMLElement>(dialog) as unknown as { close(v?: string): void }).close(submitter ? ((submitter as unknown as { value?: string }).value ?? undefined) : undefined)
+const firing = new WeakSet<HTMLFormElement>()
+const constructing = new WeakSet<HTMLFormElement>()
+const planned = new WeakMap<HTMLFormElement, object>()
+const imageCoordinates = new WeakMap<Element, readonly [number, number]>()
+
+function selectedCoordinate(event: Event | undefined): readonly [number, number] {
+  if (!(event instanceof MouseEvent) || unpositioned.has(event)) return [0, 0]
+  return [Math.trunc(event.offsetX), Math.trunc(event.offsetY)]
+}
+
+function cannotNavigate(form: HTMLFormElement): boolean {
+  return !inner(form, 'isConnected')
+}
+
+function submitterAttribute(submitter: Element | null, name: string): string | null {
+  return submitter && submitButton(submitter) ? dom.getAttribute(submitter[ID], name) : null
+}
+
+function documentAction(raw: string | null): string {
+  return raw === null || raw === '' ? env.url : resolveUrl(raw)
+}
+
+function processedTarget(value: string): string {
+  const stripped = value.replace(/[\t\n\r]/g, '')
+  return /[\n\t\r]/.test(value) && stripped.includes('<') ? '_blank' : stripped
+}
+
+function targetOf(form: HTMLFormElement, submitter: Element | null): string {
+  const given = submitterAttribute(submitter, 'formtarget') ?? dom.getAttribute(form[ID], 'target')
+  if (given !== null) return processedTarget(given)
+  const base = dom.querySelector(documentId, 'base[target]')
+  return base === NONE ? '' : processedTarget(dom.getAttribute(base, 'target') ?? '')
+}
+
+const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u
+const STRONG = /[A-Za-z\u00C0-\u02B8\u0370-\u03FF\u0400-\u052F\u0590-\u08FF\u0900-\u1FFF\u2C00-\uFB1C\uFB1D-\uFDFF\uFE70-\uFEFF]/u
+
+function directionality(control: Element, value: string): 'ltr' | 'rtl' {
+  for (let id = control[ID]; id !== NONE && dom.nodeType(id) === 1; id = dom.parent(id)) {
+    const dir = dom.getAttribute(id, 'dir')?.toLowerCase()
+    if (dir === 'ltr' || dir === 'rtl') return dir
+    if (dir === 'auto') {
+      const strong = id === control[ID] ? STRONG.exec(value)?.[0] : STRONG.exec(dom.textContent(id))?.[0]
+      return strong && RTL.test(strong) ? 'rtl' : 'ltr'
+    }
   }
+  return 'ltr'
+}
+
+const DIRNAME_INPUTS = new Set(['hidden', 'text', 'search', 'tel', 'url', 'email', 'password', 'submit', 'reset', 'button'])
+
+function entryValue(value: string | Blob): string | File {
+  if (typeof value === 'string') return scalar(value)
+  if (value instanceof File) return value
+  return new File([value], 'blob', { type: value.type })
+}
+
+export function constructEntryList(form: HTMLFormElement, submitter: Element | null): Entry[] | null {
+  if (constructing.has(form)) return null
+  constructing.add(form)
+  try {
+    const list: Entry[] = []
+    const add = (name: string, value: string | Blob) => void list.push([scalar(name), entryValue(value)])
+    for (const id of owned(form[ID], SUBMITTABLE)) {
+      const control = wrap<Element>(id)!
+      const local = control[LOCAL]
+      if (dom.closest(id, 'datalist') !== NONE || disabledControl(control)) continue
+      const type = local === 'input' ? (control as unknown as HTMLInputElement).type : ''
+      const button = local === 'button' || type === 'submit' || type === 'image' || type === 'reset' || type === 'button'
+      if (button && control !== submitter) continue
+      if ((type === 'checkbox' || type === 'radio') && !(control as unknown as HTMLInputElement).checked) continue
+      const name = dom.getAttribute(id, 'name')
+      if (type === 'image') {
+        const prefix = name ? `${name}.` : ''
+        const [x, y] = imageCoordinates.get(control) ?? [0, 0]
+        add(`${prefix}x`, String(x))
+        add(`${prefix}y`, String(y))
+        continue
+      }
+      if (!name) continue
+      if (local === 'select') {
+        for (const option of optionIds(id)) {
+          if (dom.optionSelected(option) && !dom.hasAttribute(option, 'disabled')) add(name, wrap<HTMLOptionElement>(option)!.value)
+        }
+      } else if (type === 'checkbox' || type === 'radio') add(name, dom.getAttribute(id, 'value') ?? 'on')
+      else if (type === 'file') {
+        const files = filesOf(control as unknown as HTMLInputElement)
+        if (files.length === 0) add(name, new File([], '', { type: 'application/octet-stream' }))
+        for (const file of files) add(name, file)
+      } else if (type === 'hidden' && name.toLowerCase() === '_charset_') add(name, 'UTF-8')
+      else add(name, (control as unknown as { value: string }).value)
+      const dirname = local === 'textarea' || DIRNAME_INPUTS.has(type) ? dom.getAttribute(id, 'dirname') : null
+      if (dirname) add(dirname, directionality(control, (control as unknown as { value: string }).value))
+    }
+    const formData = new FormData()
+    adoptEntries(formData, list)
+    fire(form, new FormDataEvent('formdata', { bubbles: true, formData }))
+    return entriesOf(formData).map(([name, value]) => [name, value])
+  } finally {
+    constructing.delete(form)
+  }
+}
+
+function sendsEntityBody(url: URL): boolean {
+  return url.protocol === 'http:' || url.protocol === 'https:' || appSchemes.standard(url.protocol)
+}
+
+function mailtoQuery(url: URL, pairs: [string, string][], body: string | null): void {
+  const headers = urlencoded(pairs).replace(/\+/g, '%20')
+  if (body === null) url.search = headers
+  else url.search = `${url.search ? `${url.search.slice(1)}&` : ''}body=${encodeURIComponent(body)}`
+}
+
+function submitForm(form: HTMLFormElement, submitter: Element | null, fromSubmitMethod: boolean, user: UserInvolvement): void {
+  if (cannotNavigate(form) || constructing.has(form)) return
+  const id = form[ID]
+  if (!fromSubmitMethod) {
+    if (firing.has(form)) return
+    firing.add(form)
+    let proceed = false
+    try {
+      const noValidate = dom.hasAttribute(id, 'novalidate') || (submitter ? dom.hasAttribute(submitter[ID], 'formnovalidate') : false)
+      if (!noValidate && !formValid(id)) return
+      proceed = fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }))
+    } finally {
+      firing.delete(form)
+    }
+    if (!proceed || cannotNavigate(form)) return
+  }
+  const entries = constructEntryList(form, submitter)
+  if (!entries || cannotNavigate(form)) return
+  const method = methodOf(submitterAttribute(submitter, 'formmethod') ?? dom.getAttribute(id, 'method'))
+  if (method === 'dialog') {
+    const dialog = dom.closest(id, 'dialog')
+    if (dialog === NONE) return
+    let result: string | undefined
+    if (submitter && submitter[LOCAL] === 'input' && (submitter as unknown as HTMLInputElement).type === 'image') {
+      const [x, y] = imageCoordinates.get(submitter) ?? [0, 0]
+      result = `${x},${y}`
+    } else if (submitter) result = dom.getAttribute(submitter[ID], 'value') ?? undefined
+    ;(wrap<HTMLElement>(dialog) as unknown as { close(v?: string): void }).close(result)
+    return
+  }
+  const action = documentAction(submitterAttribute(submitter, 'formaction') ?? dom.getAttribute(id, 'action'))
+  let url: URL
+  try {
+    url = new URL(action, env.url)
+  } catch {
+    return
+  }
+  const enctype = enctypeOf(submitterAttribute(submitter, 'formenctype') ?? dom.getAttribute(id, 'enctype'))
+  const target = targetOf(form, submitter)
+  const history = documentState.readyState !== 'complete' ? 'replace' : 'auto'
+  const pairs = () => namePairs(entries)
+  let body: Promise<PostResource> | null = null
+  if (url.protocol === 'mailto:') {
+    if (method === 'get') mailtoQuery(url, pairs(), null)
+    else mailtoQuery(url, [], enctype === 'text/plain' ? textPlain(pairs()) : urlencoded(pairs()).replace(/\+/g, '%20'))
+  } else if (method === 'get' && (sendsEntityBody(url) || url.protocol === 'data:')) url.search = urlencoded(pairs())
+  else if (method === 'post' && sendsEntityBody(url)) {
+    if (!canPost(url, target)) return
+    body = entityBody(entries, enctype)
+  }
+  const formData = body ? new FormData() : null
+  if (formData) adoptEntries(formData, entries.map(([name, value]) => [name, value]))
+  const token = {}
+  planned.set(form, token)
+  const navigate = (resource: PostResource | null) => {
+    if (planned.get(form) !== token) return
+    planned.delete(form)
+    const where = target.trim().toLowerCase()
+    if (where && where !== '_self' && where !== '_parent' && where !== '_top') return void (navigateNamedFrame(target, url.href) || env.navigate(url.href, target))
+    beginNavigation({ url: url.href, history, user, source: submitter ?? form, resource, formData })
+  }
+  if (!body) return queueTask(() => navigate(null))
+  body.then(
+    (resource) => queueTask(() => navigate(resource)),
+    (error) => {
+      if (planned.get(form) === token) planned.delete(form)
+      host.print(1, `acde-dom: the form was not submitted: its body could not be read (${String((error as Error)?.message ?? error)})`)
+    },
+  )
+}
+
+function canPost(url: URL, target: string): boolean {
+  const where = target.trim().toLowerCase()
+  if (where && where !== '_self' && where !== '_parent' && where !== '_top') {
+    host.print(1, `acde-dom: a form POST to ${url.href.slice(0, 120)} is not sent: target "${target}" is a frame or another window, which loads documents with GET only`)
+    return false
+  }
+  if (url.origin === here().origin || appSchemes.documentUrl(url.href)) return true
+  host.print(1, `acde-dom: a form POST to ${url.href.slice(0, 120)} is not sent: this window loads documents only from its app`)
+  return false
 }
 
 function resetForm(form: HTMLFormElement): void {
@@ -1033,9 +1238,9 @@ function resetForm(form: HTMLFormElement): void {
   }
 }
 
-function submitFrom(submitter: Element): void {
+function submitFrom(submitter: Element, event: Event | undefined): void {
   const form = formOwner(submitter)
-  if (form) submitForm(form, submitter)
+  if (form) submitForm(form, submitter, false, event?.isTrusted ? 'activation' : 'none')
 }
 
 function resetFrom(control: Element): void {
@@ -1043,9 +1248,32 @@ function resetFrom(control: Element): void {
   if (form) resetForm(form)
 }
 
-export function submitImplicitly(field: Element): void {
-  const form = formOwner(field)
-  if (form) submitForm(form, null)
+const BLOCKS_IMPLICIT_SUBMISSION = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number'])
+
+function blocksImplicitSubmission(control: Element): boolean {
+  return control[LOCAL] === 'input' && BLOCKS_IMPLICIT_SUBMISSION.has((control as unknown as HTMLInputElement).type)
+}
+
+function submitButton(control: Element): boolean {
+  if (control[LOCAL] === 'button') return (control as unknown as HTMLButtonElement).type === 'submit'
+  if (control[LOCAL] !== 'input') return false
+  const type = (control as unknown as HTMLInputElement).type
+  return type === 'submit' || type === 'image'
+}
+
+export function submitImplicitly(control: Element): void {
+  const form = formOwner(control)
+  if (!form) return
+  const field = blocksImplicitSubmission(control)
+  let blocking = 0
+  for (const id of formControls(form[ID])) {
+    const listed = wrap<Element>(id)!
+    if (submitButton(listed)) {
+      if (!disabledControl(listed)) return void keyboardClick(listed)
+      if (field) return
+    } else if (blocksImplicitSubmission(listed)) blocking++
+  }
+  if (field && blocking === 1) submitForm(form, null, false, 'activation')
 }
 
 export class HTMLFormElement extends HTMLElement {
@@ -1071,8 +1299,7 @@ export class HTMLFormElement extends HTMLElement {
   }
 
   get action(): string {
-    const raw = dom.getAttribute(this[ID], 'action')
-    return raw === null || raw === '' ? resolveUrl('') : resolveUrl(raw)
+    return documentAction(dom.getAttribute(this[ID], 'action'))
   }
   set action(value: string) {
     setAttribute(this, 'action', String(value))
@@ -1085,10 +1312,30 @@ export class HTMLFormElement extends HTMLElement {
     setAttribute(this, 'method', String(value))
   }
 
-  submit(): void {}
+  get enctype(): string {
+    return enctypeOf(dom.getAttribute(this[ID], 'enctype'))
+  }
+  set enctype(value: string) {
+    setAttribute(this, 'enctype', String(value))
+  }
+
+  get encoding(): string {
+    return enctypeOf(dom.getAttribute(this[ID], 'enctype'))
+  }
+  set encoding(value: string) {
+    setAttribute(this, 'enctype', String(value))
+  }
+
+  submit(): void {
+    submitForm(this, null, true, 'none')
+  }
 
   requestSubmit(submitter?: Element | null): void {
-    submitForm(this, submitter ?? null)
+    if (submitter !== undefined && submitter !== null) {
+      if (!submitButton(submitter)) throw new TypeError("Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not a submit button.")
+      if (formOwnerId(submitter[ID]) !== this[ID]) throw new DOMException("Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element.", 'NotFoundError')
+    }
+    submitForm(this, submitter ?? null, false, 'none')
   }
 
   reset(): void {
@@ -1104,7 +1351,6 @@ export class HTMLFormElement extends HTMLElement {
   }
 }
 for (const name of ['name', 'target', 'acceptCharset', 'autocomplete', 'rel']) string(HTMLFormElement.prototype, name, name === 'acceptCharset' ? 'accept-charset' : name.toLowerCase())
-for (const name of ['enctype', 'encoding']) string(HTMLFormElement.prototype, name, 'enctype')
 bool(HTMLFormElement.prototype, 'noValidate', 'novalidate')
 register(HTMLFormElement, 'form')
 
@@ -1244,81 +1490,61 @@ numberSetters(HTMLMeterElement, ['min', 'max', 'value', 'low', 'high', 'optimum'
 mixin(HTMLMeterElement, ConstraintValidation, ['labels'])
 register(HTMLMeterElement, 'meter')
 
-type Entry = [string, string | File]
+let adoptEntries: (formData: FormData, list: Entry[]) => void
+let entriesOf: (formData: FormData) => Entry[]
 
 export class FormData {
   #entries: Entry[] = []
 
+  static {
+    adoptEntries = (formData, list) => void (formData.#entries = list)
+    entriesOf = (formData) => formData.#entries
+  }
+
   constructor(form?: HTMLFormElement, submitter?: Element | null) {
     if (form === undefined) return
     if (!(form instanceof HTMLFormElement)) throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.")
-    for (const id of formControls(form[ID])) {
-      const control = wrap<Element>(id)!
-      if (disabledControl(control) || dom.closest(id, 'datalist') !== NONE) continue
-      const name = dom.getAttribute(id, 'name')
-      const local = control[LOCAL]
-      if (local === 'button') {
-        if (control === submitter && name) this.#entries.push([name, (control as unknown as { value: string }).value])
-        continue
-      }
-      if (local === 'input') {
-        const input = control as unknown as HTMLInputElement
-        const type = input.type
-        if ((type === 'submit' || type === 'image') && control !== submitter) continue
-        if (type === 'reset' || type === 'button') continue
-        if ((type === 'checkbox' || type === 'radio') && !input.checked) continue
-        if (!name) continue
-        if (type === 'file') {
-          const files = filesOf(input)
-          if (files.length === 0) this.#entries.push([name, new File([], '', { type: 'application/octet-stream' })])
-          for (const file of files) this.#entries.push([name, file])
-          continue
-        }
-        this.#entries.push([name, input.value])
-      } else if (local === 'select') {
-        if (!name) continue
-        for (const option of optionIds(id)) {
-          const o = wrap<HTMLOptionElement>(option)!
-          if (dom.optionSelected(option) && !dom.hasAttribute(option, 'disabled')) this.#entries.push([name, o.value])
-        }
-      } else if (local === 'textarea') {
-        if (name) this.#entries.push([name, (control as unknown as HTMLTextAreaElement).value.replace(/\r?\n/g, '\r\n')])
-      }
+    if (submitter !== undefined && submitter !== null) {
+      if (!submitButton(submitter)) throw new TypeError("Failed to construct 'FormData': The specified element is not a submit button.")
+      if (formOwnerId(submitter[ID]) !== form[ID]) throw new DOMException("Failed to construct 'FormData': The specified element is not owned by this form element.", 'NotFoundError')
     }
+    const list = constructEntryList(form, submitter ?? null)
+    if (!list) throw new DOMException("Failed to construct 'FormData': The form is constructing its entry list already.", 'InvalidStateError')
+    this.#entries = list
   }
 
   static #value(value: unknown, filename?: string): string | File {
-    if (value instanceof File) return filename === undefined ? value : new File([value], filename, { type: value.type, lastModified: value.lastModified })
-    if (value !== null && typeof value === 'object' && 'arrayBuffer' in (value as object) && 'size' in (value as object)) return new File([value as never], filename ?? 'blob', { type: (value as { type?: string }).type })
-    return String(value)
+    if (value instanceof File) return filename === undefined ? value : new File([value], scalar(String(filename)), { type: value.type, lastModified: value.lastModified })
+    if (value instanceof Blob) return new File([value], filename === undefined ? 'blob' : scalar(String(filename)), { type: value.type })
+    return scalar(String(value))
   }
 
   append(name: string, value: unknown, filename?: string): void {
-    this.#entries.push([String(name), FormData.#value(value, filename)])
+    this.#entries.push([scalar(String(name)), FormData.#value(value, filename)])
   }
 
   delete(name: string): void {
-    const n = String(name)
+    const n = scalar(String(name))
     this.#entries = this.#entries.filter(([k]) => k !== n)
   }
 
   get(name: string): string | File | null {
-    const n = String(name)
+    const n = scalar(String(name))
     return this.#entries.find(([k]) => k === n)?.[1] ?? null
   }
 
   getAll(name: string): (string | File)[] {
-    const n = String(name)
+    const n = scalar(String(name))
     return this.#entries.filter(([k]) => k === n).map(([, v]) => v)
   }
 
   has(name: string): boolean {
-    const n = String(name)
+    const n = scalar(String(name))
     return this.#entries.some(([k]) => k === n)
   }
 
   set(name: string, value: unknown, filename?: string): void {
-    const n = String(name)
+    const n = scalar(String(name))
     const v = FormData.#value(value, filename)
     const at = this.#entries.findIndex(([k]) => k === n)
     if (at < 0) this.#entries.push([n, v])
