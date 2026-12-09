@@ -34,6 +34,7 @@ import { standalone } from './standalone'
 import { DesktopPanels, rect } from './panels'
 import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
+import { singleApp, type SingleAppParts } from './single/session'
 import { Frame } from '../../page/src/frame'
 import { WindowFrames } from '../../page/src/windowframe'
 import { AppBackend, BackendReload, SharedBackend, type BackendHandle, type ReloadCause } from './backend/backend'
@@ -191,6 +192,16 @@ class Launcher {
     }
   }
 
+  static singleParts(natives: LauncherNatives, args: LaunchArgs): SingleAppParts {
+    return {
+      shell: (title, icon) => Launcher.shell(natives, title, icon),
+      ...(natives.native.DevTools && { devtools: natives.native.DevTools }),
+      ...(natives.native.Appearance && { nativeAppearance: natives.native.Appearance }),
+      launcher: (session, seat) => new Launcher(natives, session, null, args, seat),
+      signals: Launcher.SIGNALS,
+    }
+  }
+
   static shell(natives: LauncherNatives, title: string, icon: string | null = null): LauncherShell {
     const { Windows, Shell } = natives.native
     if (Windows) return Windows.connect()
@@ -281,7 +292,7 @@ class Launcher {
       scale: this.args.scale,
       languages: SessionLanguage.of(process.env, sys().languages()),
       navigator: hostNavigator(process.platform),
-      host: { platform: process.platform, mode: this.#seat ? 'desktop' : this.manager ? 'session' : 'standalone' },
+      host: { platform: process.platform, mode: this.#seat ? (this.#seat.mode ?? 'desktop') : this.manager ? 'session' : 'standalone' },
       ...this.#look,
     }
   }
@@ -382,7 +393,8 @@ class Launcher {
     const services = this.#services
     const dev = this.#dev.prepare(given.name, app, given.app?.actions)
     const anchors = this.#desktop && this.#shell.anchors === true ? { anchors: true } : {}
-    const extra = { ...this.#backend?.init(), ...this.#port?.init(), ...anchors, session, ...lock, ...(state ? { devState: state } : {}) }
+    const opens = !this.#desktop && this.#seat !== null && this.session.found?.app.multiple === true ? { opens: true } : {}
+    const extra = { ...this.#backend?.init(), ...this.#port?.init(), ...anchors, ...opens, session, ...lock, ...(state ? { devState: state } : {}) }
     const init: WebInit = { ...given, services, ...dev, ...extra }
     const rpc = new Rpc((message) => thread.post(message))
     rpc.serve((service, method, args) => this.#serve(service, method, args))
@@ -418,7 +430,7 @@ class Launcher {
   }
 
   #serve(service: string, method: string, args: unknown[]): unknown {
-    const caller = { window: this.#window, desktop: this.#desktop, managed: this.manager !== null }
+    const caller = { window: this.#window, desktop: this.#desktop, managed: this.manager !== null, opens: this.#seat?.opens !== undefined }
     switch (route(service, method, args, caller)) {
       case 'acknowledge':
         return undefined
@@ -431,6 +443,8 @@ class Launcher {
         return this.#pages.call(method, args)
       case 'actions':
         return this.#dev.actionEvent(args[0])
+      case 'open':
+        return this.#seat!.opens!(service, method, args)
       case 'dialog':
         return askDialog(args[0], this.manager, (token, answer) => sys().dialogAnswer?.(token, answer))
       case 'close':
@@ -750,8 +764,15 @@ class Launcher {
   }
 
   #deliver(event: ManagerEvent): void {
-    const handed = this.#seat ? ((event['request'] as Record<string, unknown> | undefined) ?? null) : this.#lending.request(event)
-    void this.#rpc?.call('window', 'request', [handed]).catch(() => undefined)
+    this.deliver(this.#seat ? ((event['request'] as Record<string, unknown> | undefined) ?? null) : this.#lending.request(event))
+  }
+
+  deliver(request: Record<string, unknown> | null): void {
+    void this.#rpc?.call('window', 'request', [request]).catch(() => undefined)
+  }
+
+  tell(event: Record<string, unknown> & { type: string }): void {
+    if (!this.#reloading) this.#thread?.post(event)
   }
 
   page(): { window: number; rpc: Rpc | null; record: { kind: 'web'; app: string | null; title: string | null } } {
@@ -814,6 +835,7 @@ export default async function launch(natives: LauncherNatives): Promise<void> {
     }
     if (manager && args.kind === 'lock') throw new Error('lock is the lock page preview of acdev dev; in a session the manager opens the lock page')
     if (!manager && args.kind === 'desktop') process.exit(await localDesktop(args, Launcher.localParts(natives, args)))
+    if (!manager && args.kind === 'app') process.exit(await singleApp(args, Launcher.singleParts(natives, args), () => standalone(args)))
     const session = manager ? sessionOf(manager.welcome, args.kind as 'app' | 'desktop') : standalone(args)
     const launcher = new Launcher(natives, session, manager, args)
     launcher.start()

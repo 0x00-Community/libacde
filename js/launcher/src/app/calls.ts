@@ -23,9 +23,11 @@ export type Route =
   | 'page'
   | 'dialog'
   | 'actions'
+  | 'open'
   | 'unsupported'
 
 const ACKNOWLEDGED = new Set(['window.ready', 'page.shown'])
+const OPENS = new Set(['apps.open', 'window.open', 'window.opened', 'window.openUrl'])
 const PAGE = new Set(['open', 'save', 'folder', 'choose', 'unlend', 'dropped', 'notify'])
 const PICKERS = new Set(['open', 'save', 'folder', 'choose', 'unlend', 'dropped'])
 const LOCAL: Readonly<Record<string, Route>> = {
@@ -46,6 +48,7 @@ export interface Caller {
   readonly window: number
   readonly desktop: boolean
   readonly managed: boolean
+  readonly opens?: boolean
 }
 
 export function route(service: string, method: string, args: readonly unknown[], caller: Caller): Route {
@@ -58,6 +61,7 @@ export function route(service: string, method: string, args: readonly unknown[],
   if (service === 'page' && PICKERS.has(method)) return 'page'
   if (call === 'window.dialog') return 'dialog'
   if (caller.managed) return 'manager'
+  if (caller.opens && OPENS.has(call)) return 'open'
   if (call === 'actions.event') return 'actions'
   if (service === 'session' || service === 'desktops') return 'session'
   if (service === 'lock') return 'lock'

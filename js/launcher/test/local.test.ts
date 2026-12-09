@@ -214,6 +214,18 @@ class FakeLauncher implements SeatedLauncher {
   page() {
     return { window: this.window, rpc: null, record: { kind: 'web' as const, app: this.session.found?.app.id ?? null, title: this.session.label } }
   }
+
+  readonly told: Record<string, unknown>[] = []
+
+  tell(event: Record<string, unknown> & { type: string }): void {
+    this.told.push(event)
+  }
+
+  readonly delivered: (Record<string, unknown> | null)[] = []
+
+  deliver(request: Record<string, unknown> | null): void {
+    this.delivered.push(request)
+  }
 }
 
 class FakeService implements ServiceRunner {
@@ -371,6 +383,31 @@ describe('the local session of acdev dev: a desktop and its apps in one host win
     const srv = launchers.at(-1)!
     await srv.link.call('apps', 'open', ['srv', null, { newWindow: true, path: '/?bw=4' }])
     assert.equal(launchers.at(-1)!.session.path, '/?bw=4', 'a server-rendered app asks its backend for that page')
+    local.end(0)
+  })
+
+  test('window.open: a multiple app opens a page of its origin in a new window that only its opener controls (#50)', async () => {
+    const multi = { ...TREE, '/work/appc/package.json': pkg('appc', { apps: [app('appc', { multiple: true, capabilities: { open: ['appc'] } })] }) }
+    const { desktop, launchers, fake, local } = await started(multi)
+    await desktop.link.call('apps', 'open', ['appc'])
+    const appc = launchers[1]!
+    const { window } = (await appc.link.call('window', 'open', ['http://acde.local/second.html?q=1#part'])) as { window: number }
+    const popup = launchers[2]!
+    assert.deepEqual([popup.window, popup.session.path, popup.seat.grant!()], [window, '/second.html?q=1#part', { mode: 'free' }])
+    assert.ok(desktop.link.pump().some((e) => e.type === 'windowopen' && e['window'] === window && e['web'] === 'appc#2'))
+    await assert.rejects(appc.link.call('window', 'open', ['https://example.com/']), { status: 400 } as never)
+    await assert.rejects(desktop.link.call('window', 'open', ['http://acde.local/x.html']), { status: 403 } as never)
+    await desktop.link.call('apps', 'open', ['appa'])
+    await assert.rejects(launchers[3]!.link.call('window', 'open', ['http://acde.local/x.html']), { status: 409, code: 'not_multiple' } as never)
+    await assert.rejects(launchers[3]!.link.call('window', 'opened', [window, 'focus']), { status: 404 } as never)
+    await appc.link.call('window', 'opened', [window, 'focus'])
+    assert.deepEqual(fake.focused, [window])
+    await appc.link.call('window', 'opened', [window, 'navigate', 'http://acde.local/third.html', false])
+    assert.deepEqual(popup.told, [{ type: 'navigate', url: 'http://acde.local/third.html', replace: false }])
+    await appc.link.call('window', 'opened', [window, 'close'])
+    assert.deepEqual(popup.closes, [false])
+    await tick()
+    assert.deepEqual(appc.told, [{ type: 'openedclosed', window }])
     local.end(0)
   })
 

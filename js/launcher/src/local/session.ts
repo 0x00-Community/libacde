@@ -28,6 +28,8 @@ import { HostStrings, SessionLanguage } from '../../../page/src/language'
 import { SessionDevTools } from './dev/devtools'
 import { gatherPages, gatherWebs } from './dev/gather'
 import { HostOperations } from './dev/operate'
+import { openedCall, openedGone } from '../app/opened'
+import { ownWindowPath, pagePath, placingOf, UNPLACED, WindowPlaces, type Placing } from '../app/placing'
 
 export interface SeatedPage {
   readonly window: number
@@ -50,6 +52,8 @@ export interface Seat {
   readonly windows: SessionWindows
   readonly appearance?: AppearancePortal
   readonly backend?: BackendHost
+  readonly mode?: 'desktop' | 'standalone'
+  readonly opens?: (service: string, method: string, args: readonly unknown[]) => unknown
   fresh(): Fresh | null
 }
 
@@ -65,6 +69,8 @@ export interface SeatedLauncher {
   close(force: boolean): Promise<boolean>
   devAnswer(request: Record<string, unknown>): Promise<unknown>
   page(): SeatedPage
+  tell(event: Record<string, unknown> & { type: string }): void
+  deliver(request: Record<string, unknown> | null): void
 }
 
 export interface ServiceRunner {
@@ -88,15 +94,6 @@ export interface LocalHost {
   readonly nativeAppearance?: AppearancePortal
 }
 
-interface Placing {
-  readonly size: readonly [number, number] | null
-  readonly parent: number | null
-  readonly modal: boolean
-  readonly hidden?: boolean
-  /** the page the new window opens at instead of the app's entry */
-  readonly path?: string
-}
-
 interface Running {
   readonly peer: Peer
   readonly link: LocalLink
@@ -107,6 +104,7 @@ interface Running {
   title: string
   menus: unknown
   web: string
+  readonly opener: number | null
 }
 
 const SERVICE_READY_MS = 5000
@@ -137,7 +135,7 @@ export class LocalSession implements PeerSide {
   readonly #instances = new Map<string, number>()
   #desktop: Running | null = null
   readonly #refs = new Map<number, string>()
-  readonly #places = new Map<number, readonly [number, number, number, number]>()
+  readonly #places = new WindowPlaces()
   readonly #devtools: SessionDevTools
   readonly #lentFolders = new Map<number, Map<string, string>>()
   readonly #backendHosts = new Map<string, BackendHost>()
@@ -287,7 +285,7 @@ export class LocalSession implements PeerSide {
       appearance: this.#appearance.portalFor(peer.id), fresh: () => null,
     }
     const launcher = this.host.launcher(sessionOf(welcome, 'desktop'), link, seat)
-    const running: Running = { peer, link, view, launcher, app: null, window: 0, title: desktop.desktop.name, menus: null, web: 'desktop' }
+    const running: Running = { peer, link, view, launcher, app: null, window: 0, title: desktop.desktop.name, menus: null, web: 'desktop', opener: null }
     this.#desktop = running
     launcher.start()
     running.window = [...view.windows][0] ?? 0
@@ -347,13 +345,7 @@ export class LocalSession implements PeerSide {
   }
 
   #route(event: ShellEvent, owner: ShellView | null): void {
-    if ((event.type === 'windowgone' || event.type === 'windowgeometry') && typeof event.window === 'number') {
-      const { x, y, width, height } = event as { x?: unknown; y?: unknown; width?: unknown; height?: unknown }
-      const rect = [x, y, width, height]
-      const normal = event.type === 'windowgone' || this.host.shell.windows().find((r) => (r.window ?? r.id) === event.window)?.state === 'normal'
-      if (normal && rect.every((n) => typeof n === 'number' && Number.isFinite(n))) this.#places.set(event.window, rect as [number, number, number, number])
-      if (event.type === 'windowgone') return
-    }
+    if (this.#places.take(event, this.host.shell)) return
     switch (event.type) {
       case 'devrequest':
         return void this.#devRequest(String(event['key'] ?? ''))
@@ -626,6 +618,10 @@ export class LocalSession implements PeerSide {
       }
       case 'window.openUrl':
         return this.#openLink(String(args[0] ?? ''), null, false, this.#nativesFor(peer))
+      case 'window.open':
+        return this.#openWindow(me, args)
+      case 'window.opened':
+        return openedCall({ find: (window) => this.#apps().find((r) => r.window === window) ?? null, focus: (window) => this.host.shell.focus(window) }, peer.id, args)
       case 'page.notify': {
         const options = (args[0] ?? {}) as Record<string, unknown>
         const clip = (value: unknown, max: number) => (typeof value === 'string' ? value.slice(0, max) : '')
@@ -722,35 +718,22 @@ export class LocalSession implements PeerSide {
       if (typeof kind !== 'string') throw refusal(400, 'untyped_request', `a request to ${target} needs a kind`)
       if (!app.app.requests.includes(kind)) throw refusal(409, 'not_accepted', `${target} does not accept ${kind} requests (its manifest's requests)`)
     }
-    const path = LocalSession.#path(peer, app, options?.['path'])
-    return this.#start(app, request, newWindow, root?.dir ?? null, { ...this.#placing(peer, options, target), ...(path !== null && { path }) })
+    const caller = { desktop, app: peer.app }
+    const ownerOf = (window: number) => {
+      const owner = this.#all().find((r) => r.window === window)
+      return owner ? (owner.app?.app.id ?? null) : undefined
+    }
+    const path = pagePath(caller, app.app, options?.['path'])
+    return this.#start(app, request, newWindow, root?.dir ?? null, { ...placingOf(caller, options, target, ownerOf), ...(path !== null && { path }) })
   }
 
-  #placing(peer: Peer, options: Record<string, unknown> | undefined, target: string): Placing {
-    const size = options?.['size']
-    const sized =
-      Array.isArray(size) && size.length === 2 && size.every((n) => Number.isInteger(n) && n > 0) ? ([size[0], size[1]] as const) : null
-    if (size !== undefined && sized === null) throw badRequest('options.size is [width, height] in whole logical pixels')
-    const hidden = options?.['hidden']
-    if (hidden !== undefined && typeof hidden !== 'boolean') throw badRequest('options.hidden is true or false')
-    if (hidden === true && peer.kind !== 'desktop' && peer.app !== target) throw forbidden('only the desktop or the app itself opens a window hidden')
-    const shown = hidden === undefined ? {} : { hidden }
-    const parent = options?.['parent']
-    if (parent === undefined || parent === null) return { size: sized, parent: null, modal: false, ...shown }
-    if (typeof parent !== 'number' || !Number.isInteger(parent)) throw badRequest('options.parent is a window number')
-    const owner = this.#all().find((r) => r.window === parent)
-    if (!owner) throw notFound(`no window ${parent}`)
-    if (peer.kind !== 'desktop' && owner.app?.app.id !== peer.app) throw forbidden(`window ${parent} is not one of ${peer.app ?? 'this caller'}'s`)
-    return { size: sized, parent, modal: options?.['modal'] === true, ...shown }
-  }
-
-  /** `options.path`: an app opens a new window of its own at one of its pages instead of its entry (`/…` of its origin) */
-  static #path(peer: Peer, app: LocalApp, given: unknown): string | null {
-    if (given === undefined || given === null) return null
-    if (peer.kind !== 'app' || peer.app !== app.app.id) throw forbidden('only an app opens a window of its own at a page (options.path)')
-    if (!PageSource.isHtml(app.app.entry)) throw badRequest(`options.path: ${app.app.id}'s entry is not an HTML page`)
-    if (PageSource.ownPage(given) === null) throw badRequest("options.path is a page of the app's own origin: /…, no fragment")
-    return given as string
+  #openWindow(me: Running | null, args: readonly unknown[]): unknown {
+    const app = me?.app
+    if (!me || !app) throw forbidden('window.open: only an app window opens windows of its own')
+    const path = ownWindowPath(app.app, args[0])
+    if (!app.app.multiple) throw refusal(409, 'not_multiple', `window.open: ${app.app.id} is not "multiple" in its manifest, so it has one window`)
+    const opened = this.#start(app, null, true, null, { ...UNPLACED, path }, me.peer.id) as { window: number }
+    return { window: opened.window }
   }
 
   static #folder(given: unknown): { dir: string } {
@@ -913,7 +896,7 @@ export class LocalSession implements PeerSide {
 
   #start(
     app: LocalApp, request: Record<string, unknown> | null, newWindow: boolean, folder: string | null = null,
-    placing: Placing = { size: null, parent: null, modal: false },
+    placing: Placing = UNPLACED, opener: number | null = null,
   ): unknown {
     const id = app.app.id
     const fresh = newWindow && app.app.multiple
@@ -943,7 +926,7 @@ export class LocalSession implements PeerSide {
     let record: Running | null = null
     const grant = (): GrantOptions => {
       this.hub.flush()
-      const place = record && record.window !== 0 ? this.#places.get(record.window) : undefined
+      const place = record ? this.#places.rect(record.window) : undefined
       return place && placing.parent === null ? { ...sized, rect: [...place] } : sized
     }
     const seat: Seat = {
@@ -958,7 +941,7 @@ export class LocalSession implements PeerSide {
     }
     const launcher = this.host.launcher(sessionOf(welcome, 'app'), link, seat)
     const web = `${id}#${instance}`
-    record = { peer, link, view, launcher, app, window: 0, title: app.app.label, menus: null, web }
+    record = { peer, link, view, launcher, app, window: 0, title: app.app.label, menus: null, web, opener }
     this.#running.push(record)
     try {
       launcher.start()
@@ -1020,10 +1003,11 @@ export class LocalSession implements PeerSide {
     record.link.close()
     record.view.releaseAll()
     this.#refs.delete(record.window)
-    this.#places.delete(record.window)
+    this.#places.forget(record.window)
     this.#lentFolders.delete(record.peer.id)
     this.#devtools.forget(record.peer.id)
     if (record.window && !this.#ending) this.#toDesktop({ type: 'windowclose', window: record.window })
+    if (!this.#ending) openedGone(record, this.#apps().find((r) => r.peer.id === record.opener) ?? null)
   }
 
   frame(peer: Peer, frame: Record<string, unknown>): void {
