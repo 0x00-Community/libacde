@@ -368,7 +368,7 @@ function rsa(name: 'RSASSA-PKCS1-v1_5' | 'RSA-PSS' | 'RSA-OAEP', allowed: Asymme
       const modulusLength = alg.modulusLength as number
       const publicExponent = alg.publicExponent as Bytes
       if (!validExponent(publicExponent, modulusLength)) throw dom('OperationError', 'The RSA key generation parameters are not valid.')
-      return { modulusLength, publicExponent }
+      return { modulusLength, publicExponent, hash: hashName(alg) }
     },
     checkImport(format, data, alg, extractable, usages) {
       const hash = hashName(alg)
