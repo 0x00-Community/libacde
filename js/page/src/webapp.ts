@@ -131,7 +131,7 @@ export class WebAppPage {
     let bound: OpenedPeer | null = null
     let closed = false
     return {
-      send: (data) => bound?.send(data),
+      send: (data, target) => bound?.send(data, target),
       origin: () => PageSource.ORIGIN,
       open: () => !closed && (bound === null || bound.open()),
       focus: () => bound?.focus(),

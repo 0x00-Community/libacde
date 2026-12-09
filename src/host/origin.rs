@@ -151,9 +151,17 @@ impl Realm {
         self.sandbox.as_ref()
     }
 
-    pub(crate) fn is_app_owned(&self) -> bool {
-        let Origin::Tuple(origin) = &self.origin else { return false };
+    pub(crate) fn app_schemes(&self) -> &[String] {
+        &self.app_schemes
+    }
+
+    pub(crate) fn owns(&self, origin: &Origin) -> bool {
+        let Origin::Tuple(origin) = origin else { return false };
         origin == HOME || self.app_schemes.iter().any(|scheme| origin.strip_prefix(scheme.as_str()).is_some_and(|rest| rest.starts_with("://")))
+    }
+
+    pub(crate) fn is_app_owned(&self) -> bool {
+        self.owns(&self.origin)
     }
 
     pub(crate) fn may_reach_private_networks(&self) -> bool {

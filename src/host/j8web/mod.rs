@@ -109,6 +109,7 @@ fn adopt(a: &mut j8::frame::Scope<'_, '_>, mut start: Start, sources: std::sync:
     }
     crate::host::rt::name_page(Some(start.name.clone()));
     crate::host::origin::adopt(start.origin.clone());
+    start.platform.started();
     crate::host::webnative::watch_stopping(start.stop.stopping());
     START.with(|s| *s.borrow_mut() = Some(start));
     if let Some(grants) = grants {

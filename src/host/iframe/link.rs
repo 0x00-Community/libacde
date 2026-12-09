@@ -2,12 +2,16 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::host::binding::{Args, Callback, Value};
+use crate::host::origin::{self, Held};
 use crate::host::realm::realm_local;
 
 pub(super) struct Link {
     frame: u32,
     depth: u32,
     parent: Option<Callback>,
+    parent_origin: Held,
+    child_origin: Held,
+    load: Mutex<Option<super::document::Load>>,
     child: Mutex<Mailbox>,
 }
 
@@ -17,42 +21,74 @@ struct Mailbox {
     queued: Vec<Vec<Value>>,
 }
 
+pub(super) struct Letter {
+    pub(super) kind: String,
+    pub(super) target: String,
+    pub(super) data: Option<Vec<u8>>,
+}
+
 realm_local! {
     static LISTENER: RefCell<Option<Callback>> = const { RefCell::new(None) };
     static UP: RefCell<Option<Arc<Link>>> = const { RefCell::new(None) };
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(super) fn addressed(letter: Letter, receiver: &Held) -> Option<Vec<Value>> {
+    let sender = origin::current();
+    let receiver = origin::read(receiver);
+    if !receiver.origin().matches_target(&letter.target, sender.origin()) {
+        log::debug!(
+            "{}: a '{}' letter for {} is not delivered to a frame of {}",
+            crate::host::rt::web_name(),
+            letter.kind,
+            letter.target,
+            receiver.origin().serialized()
+        );
+        return None;
+    }
+    Some(vec![letter.kind.into(), sender.origin().serialized().into(), letter.data.into()])
+}
+
 impl Link {
-    pub(super) fn new(frame: u32, depth: u32) -> Arc<Self> {
+    pub(super) fn new(frame: u32, depth: u32, child_origin: Held, load: super::document::Load) -> Arc<Self> {
         let parent = LISTENER.with(|l| l.borrow().clone());
-        Arc::new(Self { frame, depth, parent, child: Mutex::default() })
+        let parent_origin = origin::held().unwrap_or_else(|| origin::Realm::unset().held());
+        Arc::new(Self { frame, depth, parent, parent_origin, child_origin, load: Mutex::new(Some(load)), child: Mutex::default() })
     }
 
-    pub(super) fn to_child(&self, letter: Vec<Value>) {
-        let mut mailbox = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+    pub(super) fn to_child(&self, letter: Letter) {
+        let Some(letter) = addressed(letter, &self.child_origin) else { return };
+        let mut mailbox = lock(&self.child);
         match &mailbox.listener {
             Some(listener) => _ = listener.call(letter),
             None => mailbox.queued.push(letter),
         }
     }
 
-    fn to_parent(&self, letter: Vec<Value>) {
-        if let Some(parent) = &self.parent {
-            parent.call(std::iter::once(self.frame.into()).chain(letter).collect());
-        }
+    fn to_parent(&self, letter: Letter) {
+        let Some(parent) = &self.parent else { return };
+        let Some(letter) = addressed(letter, &self.parent_origin) else { return };
+        parent.call(std::iter::once(self.frame.into()).chain(letter).collect());
     }
 
     fn listen(&self, listener: Callback) {
-        let mut mailbox = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut mailbox = lock(&self.child);
         for letter in std::mem::take(&mut mailbox.queued) {
             listener.call(letter);
         }
         mailbox.listener = Some(listener);
     }
+
+    fn take_load(&self) -> Option<(super::document::Load, Held)> {
+        lock(&self.load).take().map(|load| (load, self.child_origin.clone()))
+    }
 }
 
-pub(super) fn letter(args: &mut dyn Args, from: usize) -> Vec<Value> {
-    vec![args.string(from).into(), args.string(from + 1).into(), args.bytes(from + 2).into()]
+pub(super) fn letter(args: &mut dyn Args, from: usize) -> Letter {
+    Letter { kind: args.string(from), target: args.string(from + 1), data: args.bytes(from + 2) }
 }
 
 pub(super) fn enter(link: Arc<Link>) {
@@ -61,6 +97,10 @@ pub(super) fn enter(link: Arc<Link>) {
 
 pub(super) fn depth() -> u32 {
     UP.with(|u| u.borrow().as_ref().map_or(0, |link| link.depth))
+}
+
+pub(super) fn load() -> Option<(super::document::Load, Held)> {
+    UP.with(|u| u.borrow().clone()).and_then(|link| link.take_load())
 }
 
 pub(super) fn listen_frames(listener: Option<Callback>) {
@@ -73,7 +113,7 @@ pub(super) fn listen_parent(listener: Callback) {
     }
 }
 
-pub(super) fn to_parent(letter: Vec<Value>) {
+pub(super) fn to_parent(letter: Letter) {
     if let Some(link) = UP.with(|u| u.borrow().clone()) {
         link.to_parent(letter);
     }

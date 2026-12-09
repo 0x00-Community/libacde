@@ -133,7 +133,6 @@ export interface FrameInit {
   readonly height: number
   readonly scale: number
   readonly dark: boolean
-  readonly resources: { prefix: string; dirs: string[] }[]
   readonly languages: Languages
   readonly navigator: PageNavigator
   readonly url: string

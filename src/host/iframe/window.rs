@@ -13,8 +13,11 @@ pub(super) struct Embedding {
 }
 
 impl Platform for Embedding {
-    fn claim(&self, _: u64, render: RenderHandle, _: crate::render::WindowFrame, _: Option<String>) -> Result<Box<dyn Window>, String> {
+    fn started(&self) {
         super::link::enter(self.link.clone());
+    }
+
+    fn claim(&self, _: u64, render: RenderHandle, _: crate::render::WindowFrame, _: Option<String>) -> Result<Box<dyn Window>, String> {
         let nesting = self.parent.nest(self.element, render, self.page.clone(), self.size).map_err(|e| e.to_string())?;
         Ok(Box::new(FrameWindow { inbox: self.page.clone(), nesting, size: self.size }))
     }

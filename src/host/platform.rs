@@ -80,6 +80,8 @@ pub trait Display: Send + Sync {
 }
 
 pub trait Platform: Send + Sync {
+    fn started(&self) {}
+
     fn claim(&self, token: u64, render: RenderHandle, frame: WindowFrame, app: Option<String>) -> Result<Box<dyn Window>, String>;
 
     fn exports(&self) -> crate::host::binding::Values {

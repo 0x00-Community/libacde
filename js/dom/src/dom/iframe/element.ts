@@ -9,27 +9,38 @@ import { bool, string } from '../reflect'
 import { beginNavigation } from '../navigation'
 import { loadedHooks } from '../page'
 import { documentId, dom, existing, ID, lifecycle, wrap } from '../realm'
-import { deliver, ownOrigin, RemoteWindow } from './remote'
+import { deliver, RemoteWindow } from './remote'
 import { openAuxiliary } from '../window'
 
 export interface FrameSource {
   readonly url: string
   readonly srcdoc: string | null
-  readonly parentOrigin: string
   readonly sandbox: readonly string[] | null
-  readonly inFrame: boolean
 }
 
-type Letter = [kind: string, origin: string, data: Uint8Array | null]
+export interface FrameDocument {
+  readonly url: string
+  readonly text?: string
+  readonly page?: true
+  readonly status?: number
+  readonly type?: string | null
+  readonly bytes?: Uint8Array
+  readonly error?: string
+  readonly resources: { prefix: string; dirs: string[] }[]
+}
+
+type Sent = [kind: string, targetOrigin: string, data: Uint8Array | null]
+type Received = [kind: string, origin: string, data: Uint8Array | null]
 
 export interface IframesNative {
   open(element: number, source: FrameSource): number | null
   close(frame: number): void
   input(frame: number, event: { readonly type: string }): void
-  post(frame: number, ...letter: Letter): void
-  onEvent(listener: (frame: number, ...letter: Letter) => void): void
-  postParent(...letter: Letter): void
-  onParent(listener: (...letter: Letter) => void): void
+  post(frame: number, ...letter: Sent): void
+  onEvent(listener: (frame: number, ...letter: Received) => void): void
+  postParent(...letter: Sent): void
+  onParent(listener: (...letter: Received) => void): void
+  document(): Promise<FrameDocument>
 }
 
 let iframes: IframesNative | null = null
@@ -45,8 +56,7 @@ export function installIframes(global: EventTarget, native: IframesNative | unde
   })
   if (parentOrigin === null) return null
   const parent: RemoteWindow = new RemoteWindow({
-    send: (data) => own.postParent('message', ownOrigin(), data),
-    origin: () => parentOrigin,
+    send: (data, target) => own.postParent('message', target, data),
     open: () => true,
     focus: () => {},
     up: () => parent,
@@ -54,14 +64,13 @@ export function installIframes(global: EventTarget, native: IframesNative | unde
   own.onParent((kind, origin, data) => {
     if (kind === 'message') deliver(global, origin, data, parent)
   })
-  loadedHooks.push(() => own.postParent('load', ownOrigin(), null))
+  loadedHooks.push(() => own.postParent('load', '*', null))
   return parent
 }
 
 const SANDBOX = Symbol('sandbox')
 const FRAME = Symbol('frame')
 const WINDOW = Symbol('window')
-const ORIGIN = Symbol('origin')
 const SANDBOXED = Symbol('sandboxed')
 const ACTIVATED = Symbol('activated')
 const SANDBOX_TOKENS = [
@@ -74,7 +83,6 @@ const STRINGS = ['srcdoc', 'name', 'allow', 'width', 'height', 'loading', 'refer
 export class HTMLIFrameElement extends HTMLElement {
   [FRAME]: number | null = null;
   [WINDOW]: RemoteWindow | null = null;
-  [ORIGIN] = 'null';
   [SANDBOXED]: readonly string[] | null = null;
   [ACTIVATED] = -Infinity
 
@@ -127,11 +135,9 @@ function inherited(own: readonly string[] | null): readonly string[] | null {
 function source(frame: HTMLIFrameElement): FrameSource {
   const srcdoc = frame.getAttribute('srcdoc')
   const src = frame.getAttribute('src')
-  const parentOrigin = ownOrigin()
   const sandbox = inherited(frame.hasAttribute('sandbox') ? [...frame.sandbox] : null)
-  const inFrame = env.parent !== null
-  if (srcdoc === null && src) return { url: resolveUrl(src), srcdoc: null, parentOrigin, sandbox, inFrame }
-  return { url: env.url, srcdoc: srcdoc ?? '', parentOrigin, sandbox, inFrame }
+  if (srcdoc === null && src) return { url: resolveUrl(src), srcdoc: null, sandbox }
+  return { url: env.url, srcdoc: srcdoc ?? '', sandbox }
 }
 
 function arrived(global: EventTarget, element: HTMLIFrameElement, kind: string, origin: string, data: Uint8Array | null): void {
@@ -143,18 +149,11 @@ function arrived(global: EventTarget, element: HTMLIFrameElement, kind: string, 
   else if (kind === 'open' && allows(element[SANDBOXED], 'allow-popups')) openAuxiliary(url(), '_blank', true)
 }
 
-function originOf(given: FrameSource): string {
-  if (!allows(given.sandbox, 'allow-same-origin')) return 'null'
-  if (given.srcdoc !== null) return given.parentOrigin
-  return host.parseUrl(given.url, null)?.origin ?? 'null'
-}
-
 function remote(frame: HTMLIFrameElement, own: IframesNative): RemoteWindow {
   return new RemoteWindow({
-    send: (data) => {
-      if (frame[FRAME] !== null) own.post(frame[FRAME], 'message', ownOrigin(), data)
+    send: (data, target) => {
+      if (frame[FRAME] !== null) own.post(frame[FRAME], 'message', target, data)
     },
-    origin: () => frame[ORIGIN],
     open: () => frame[FRAME] !== null,
     focus: () => frame.focus(),
     up: () => G,
@@ -168,7 +167,6 @@ function start(frame: HTMLIFrameElement, given: FrameSource): void {
   frame[FRAME] = id
   frame[SANDBOXED] = given.sandbox
   frame[ACTIVATED] = -Infinity
-  frame[ORIGIN] = originOf(given)
   frame[WINDOW] ??= remote(frame, iframes)
   opened.set(id, frame)
 }

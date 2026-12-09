@@ -159,15 +159,16 @@ function parentFrames(): { native: IframesNative; send: (frame: number, kind: st
     },
     postParent: () => {},
     onParent: () => {},
+    document: async () => ({ url: '', resources: [] }),
   }
   return { native, opened, send: (frame, kind, url) => listener!(frame, kind, 'http://acde.local', new TextEncoder().encode(url)) }
 }
 
-test('the parent checks the frame element\'s sandbox again before a frame navigates it, and tells a frame whether it is nested', async () => {
+test('the parent checks the frame element\'s sandbox again before a frame navigates it', async () => {
   const { native, send, opened } = parentFrames()
   using web = await page(`<!doctype html><html><body><iframe sandbox="allow-scripts"></iframe><iframe sandbox="allow-scripts allow-top-navigation"></iframe></body></html>`, { iframes: native })
   const left = leaves(web)
-  assert.deepEqual(JSON.parse(JSON.stringify(opened.map((s) => [s.sandbox, s.inFrame]))), [[['allow-scripts'], false], [['allow-scripts', 'allow-top-navigation'], false]])
+  assert.deepEqual(JSON.parse(JSON.stringify(opened.map((s) => s.sandbox))), [['allow-scripts'], ['allow-scripts', 'allow-top-navigation']])
   send(1, 'top', 'http://acde.local/one')
   send(1, 'parent', 'http://acde.local/two')
   await web.wait(5)
@@ -230,6 +231,6 @@ test('a frame inside a sandboxed frame keeps its parent\'s restrictions: its tok
   using web = await page(`<!doctype html><html><body><iframe srcdoc="<p>a</p>"></iframe><iframe sandbox="allow-scripts allow-forms allow-popups" srcdoc="<p>b</p>"></iframe></body></html>`, {
     iframes: native, parentOrigin: 'http://acde.local', sandbox: ['allow-scripts', 'allow-popups'],
   })
-  assert.deepEqual(JSON.parse(JSON.stringify(opened.map((s) => [s.sandbox, s.inFrame]))), [[['allow-scripts', 'allow-popups'], true], [['allow-scripts', 'allow-popups'], true]])
+  assert.deepEqual(JSON.parse(JSON.stringify(opened.map((s) => s.sandbox))), [['allow-scripts', 'allow-popups'], ['allow-scripts', 'allow-popups']])
   web.close()
 })
