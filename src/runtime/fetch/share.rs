@@ -7,8 +7,8 @@ const PAGE_MOST: usize = 128 << 20;
 const PAGE_RESERVE: usize = 32 << 20;
 const IDLE: Duration = Duration::from_secs(20);
 const WHOLE: Duration = Duration::from_secs(120);
-const HEAD: Duration = Duration::from_secs(120);
-const STREAM_IDLE: Duration = Duration::from_secs(120);
+const HEAD: Duration = Duration::from_secs(300);
+const STREAM_IDLE: Duration = Duration::from_secs(300);
 pub(super) const PAGE_CONNECTIONS: usize = 32;
 
 pub struct Pool {
