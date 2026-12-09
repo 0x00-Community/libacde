@@ -42,10 +42,9 @@ impl Assets {
             return Some(file);
         }
         let (name, dirs) = self.0.iter().filter_map(|r| Some((path.strip_prefix(r.prefix.as_str())?, &r.dirs))).min_by_key(|(name, _)| name.len())?;
-        if name.ends_with(".map") != map {
-            return None;
-        }
-        crate::render::resource_file(dirs, name)
+        let file = crate::render::resource_file(dirs, name)?;
+        let source_map = file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("map"));
+        (source_map == map).then_some(file)
     }
 }
 

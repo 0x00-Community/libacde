@@ -120,4 +120,23 @@ mod tests {
         assert!(served(Vec::new()).is_none(), "no roots, nothing served");
         _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn a_source_map_is_never_an_asset_however_its_name_is_written() {
+        let root = std::path::PathBuf::from(format!("/tmp/j8probe/or/package-map-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.js"), "a()").unwrap();
+        std::fs::write(root.join("a.js.map"), "J8PROBE-MAP").unwrap();
+        let roots = vec![Resource { prefix: "/".into(), dirs: vec![format!("{}/", root.display())] }];
+        let at = |path: &str| found(&roots, &Url::parse(&format!("http://acde.local{path}")).unwrap());
+        assert!(matches!(at("/a.js"), Found::File { .. }));
+        for path in ["/a.js.map", "/a.js%2emap", "/a.js%2Emap", "/a%2ejs%2emap", "/a.js.%6dap"] {
+            assert!(matches!(at(path), Found::Missing), "{path}");
+        }
+        let assets = super::super::Assets(roots.clone());
+        assert!(assets.file("http://acde.local/a.js%2emap", true).is_some(), "a source map is read as one");
+        assert!(assets.file("http://acde.local/a.js", true).is_none(), "a script is not a source map");
+        _ = std::fs::remove_dir_all(&root);
+    }
 }
