@@ -155,6 +155,12 @@ fn scheme_request(to: &Dial, path: String, headers: Vec<Vec<String>>) -> Result<
     crate::host::schemes::backend_request(&path, headers).map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))
 }
 
+fn outgoing(to: &Dial, path: String, headers: Vec<Vec<String>>, credentials: Option<&Credentials>) -> Result<(String, Vec<Vec<String>>), Error> {
+    let headers = with_cookies(headers, credentials);
+    let (path, headers) = scheme_request(to, path, headers)?;
+    Ok((path, stamped(to, headers)))
+}
+
 pub(crate) fn adopt(Config { sockets, app, window }: Config) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
@@ -457,9 +463,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
             return Err(Error::new(ErrorKind::Type, format!("{NAME}: the body is a Uint8Array, the size of a streamed body (-1 when unknown) or null")));
         };
         let credentials = credentials(&to, &path, args.bool(6));
-        let headers = with_cookies(headers, credentials.as_ref());
-        let (path, headers) = scheme_request(&to, path, headers)?;
-        let headers = stamped(&to, headers);
+        let (path, headers) = outgoing(&to, path, headers, credentials.as_ref())?;
         let on_event = args.callback(5);
         open(on_event, false, upload, credentials, |client, deliver| client.request(to, method, path, headers, body, deliver))
     }
@@ -516,9 +520,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
             None
         };
         let credentials = credentials(&to, &path, args.bool(5));
-        let headers = with_cookies(headers, credentials.as_ref());
-        let (path, headers) = scheme_request(&to, path, headers)?;
-        let headers = stamped(&to, headers);
+        let (path, headers) = outgoing(&to, path, headers, credentials.as_ref())?;
         let started = std::time::Instant::now();
         let shown = log::log_enabled!(target: "perf::sync", log::Level::Debug).then(|| path.clone());
         let events = idle_while(page, || blocking(to, method, path, headers, body, &stopping, credentials.as_ref()));
@@ -537,9 +539,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
             return Err(Error::new(ErrorKind::Type, format!("{NAME}: protocols are strings")));
         };
         let credentials = credentials(&to, &path, args.bool(5));
-        let headers = with_cookies(headers, credentials.as_ref());
-        let (path, headers) = scheme_request(&to, path, headers)?;
-        let headers = stamped(&to, headers);
+        let (path, headers) = outgoing(&to, path, headers, credentials.as_ref())?;
         let on_event = args.callback(4);
         open(on_event, true, None, credentials, |client, deliver| client.websocket(to, path, headers, protocols, deliver))
     }
