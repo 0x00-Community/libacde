@@ -4,6 +4,15 @@ import { StructuredClone } from '../../src/j8/clone.ts'
 
 const round = <T>(value: T): T => StructuredClone.deserialize(StructuredClone.serialize(value)) as T
 
+function planted(touched: string[], undo: (() => void)[]): void {
+  const keys = ['value', 'get', 'set', 'enumerable', 'writable']
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!
+    Reflect.defineProperty(Object.prototype, key, { __proto__: null, configurable: true, get: () => void (touched[touched.length] = `Object.prototype.${key}`) } as PropertyDescriptor)
+    undo[undo.length] = () => Reflect.deleteProperty(Object.prototype, key)
+  }
+}
+
 function patching(meddle: (args: unknown[]) => void) {
   const { apply, defineProperty, getOwnPropertyDescriptor, getPrototypeOf } = Reflect
   const touched: string[] = []
@@ -139,6 +148,10 @@ describe('StructuredClone', () => {
     spy(RegExp, Symbol.hasInstance, 'RegExp hasInstance')
     spy(Error, Symbol.hasInstance, 'Error hasInstance')
     spy(Promise, Symbol.hasInstance, 'Promise hasInstance')
+    spy(Reflect, 'setPrototypeOf', 'Reflect.setPrototypeOf')
+    spy(Object, 'hasOwn', 'Object.hasOwn')
+    spy(globalThis, 'String', 'String')
+    planted(touched, undo)
     let bytes: Uint8Array
     try {
       bytes = StructuredClone.serialize(message)
@@ -158,7 +171,7 @@ describe('StructuredClone', () => {
   })
 
   test('builtins the page patched neither see nor change what is deserialized', () => {
-    const bytes = StructuredClone.serialize({ rpc: 'result', id: 2, value: { ok: true, list: [1, new Map([[1, 2]]), new Set([3]), new Float64Array([1.5]), new TypeError('e')] } })
+    const bytes = StructuredClone.serialize({ rpc: 'result', id: 2, value: { ok: true, list: [1, new Map([[1, 2]]), new Set([3]), new Float64Array([1.5]), new TypeError('e'), [7, 8]] } })
     const { touched, undo, spy: swap, restore } = patching(() => {})
     swap(Object, 'defineProperty', 'Object.defineProperty')
     swap(Map.prototype, 'set', 'Map set')
@@ -171,6 +184,9 @@ describe('StructuredClone', () => {
     swap(Math, 'min', 'Math.min')
     swap(globalThis, 'Float64Array', 'Float64Array')
     swap(globalThis, 'TypeError', 'TypeError')
+    swap(Reflect, 'construct', 'Reflect.construct')
+    swap(Reflect, 'setPrototypeOf', 'Reflect.setPrototypeOf')
+    planted(touched, undo)
     let back: { value: { ok: boolean; list: unknown[] } }
     try {
       back = StructuredClone.deserialize(bytes) as typeof back
@@ -183,6 +199,8 @@ describe('StructuredClone', () => {
     assert.ok((back.value.list[2] as Set<number>).has(3))
     assert.ok(back.value.list[3] instanceof Float64Array)
     assert.ok(back.value.list[4] instanceof TypeError)
+    assert.equal((back.value.list[4] as Error).message, 'e')
+    assert.deepEqual(back.value.list[5], [7, 8])
   })
 
   test('platform objects go through the clone hooks; the payload comes from the runtime\'s writer, not from the object', () => {

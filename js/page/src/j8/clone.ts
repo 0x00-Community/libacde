@@ -26,26 +26,26 @@ const enum Tag {
   Reference,
 }
 
-const { apply, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, ownKeys } = Reflect
+const { apply, construct, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, ownKeys } = Reflect
+const { hasOwn } = Object
 const { isArray } = Array
 const { isView } = ArrayBuffer
 const { fromCharCode } = String
 const { max, min } = Math
+const StringOf = String
+const stringSlice = String.prototype.slice
 const charCodeAt = String.prototype.charCodeAt
 const bigintToString = BigInt.prototype.toString
 const callOn = <R>(target: unknown, method: (...args: never[]) => R, ...args: unknown[]): R => apply(method as (...a: unknown[]) => R, target, args)
 
-function bare<T extends object>(object: T): T {
-  Reflect.setPrototypeOf(object, null)
-  return object
-}
-
 function getter(proto: object, name: PropertyKey): ((this: unknown) => unknown) | null {
-  return (getOwnPropertyDescriptor(proto, name)?.get as ((this: unknown) => unknown) | undefined) ?? null
+  const found = getOwnPropertyDescriptor(proto, name)
+  return found && hasOwn(found, 'get') ? ((found.get as (this: unknown) => unknown) ?? null) : null
 }
 
 function method<K extends PropertyKey>(proto: object, name: K): (...args: never[]) => unknown {
-  return getOwnPropertyDescriptor(proto, name)!.value as (...args: never[]) => unknown
+  const found = getOwnPropertyDescriptor(proto, name)!
+  return (hasOwn(found, 'value') ? found.value : undefined) as unknown as (...args: never[]) => unknown
 }
 
 const VIEWS = [
@@ -66,7 +66,7 @@ const VIEWS = [
 
 type ViewMaker = new (buffer: ArrayBuffer, offset: number, length?: number) => object
 
-const VIEW_INDEX: Record<string, number> = bare({})
+const VIEW_INDEX = { __proto__: null } as unknown as Record<string, number>
 const VIEW_MAKERS: (ViewMaker | undefined)[] = []
 for (let i = 0; i < VIEWS.length; i++) {
   VIEW_INDEX[VIEWS[i]!] = i
@@ -75,7 +75,7 @@ for (let i = 0; i < VIEWS.length; i++) {
 
 const ERRORS = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'] as const
 
-const ERROR_MAKERS: Record<string, ErrorConstructor> = bare({})
+const ERROR_MAKERS = { __proto__: null } as unknown as Record<string, ErrorConstructor>
 for (let i = 0; i < ERRORS.length; i++) ERROR_MAKERS[ERRORS[i]!] = (globalThis as unknown as Record<string, ErrorConstructor>)[ERRORS[i]!]!
 
 const Bytes = Uint8Array
@@ -145,7 +145,7 @@ function failure(message: string): Error {
 }
 
 function data(value: unknown): PropertyDescriptor {
-  return bare({ value, writable: true, enumerable: true, configurable: true })
+  return { __proto__: null, value, writable: true, enumerable: true, configurable: true } as PropertyDescriptor
 }
 
 function branded(read: ((this: unknown, ...args: never[]) => unknown) | null | undefined, value: object, ...args: unknown[]): boolean {
@@ -169,13 +169,13 @@ function isArrayBuffer(value: object): value is ArrayBuffer {
 
 function viewIndex(value: object): number {
   const kind = viewKind ? callOn(value, viewKind) : undefined
-  if (typeof kind === 'string') return getOwnPropertyDescriptor(VIEW_INDEX, kind) ? VIEW_INDEX[kind]! : -1
+  if (typeof kind === 'string') return hasOwn(VIEW_INDEX, kind) ? VIEW_INDEX[kind]! : -1
   return branded(viewLength, value) ? VIEW_INDEX['DataView']! : -1
 }
 
 class CloneWriter {
   #bytes = new Bytes(256)
-  #view = new View(this.#bytes.buffer)
+  #view = new View(callOn(this.#bytes, typedBuffer) as ArrayBuffer)
   #length = 0
 
   #reserve(more: number): void {
@@ -375,7 +375,7 @@ function writeObject(out: CloneWriter, object: object, memory: Memory): void {
     out.byte(Tag.Host)
     return write(out, payload, memory)
   }
-  if (isUncloneable(object)) throw failure(`${(callOn(object, objectTag) as string).slice(8, -1)} object could not be cloned.`)
+  if (isUncloneable(object)) throw failure(`${callOn(callOn(object, objectTag), stringSlice, 8, -1) as string} object could not be cloned.`)
   if (isArray(object)) {
     out.byte(Tag.Array)
     out.u32(object.length)
@@ -394,7 +394,8 @@ function writeProperties(out: CloneWriter, object: object, memory: Memory): void
   const keys: string[] = []
   for (let i = 0; i < all.length; i++) {
     const key = all[i]!
-    if (typeof key === 'string' && getOwnPropertyDescriptor(object, key)?.enumerable) defineProperty(keys, keys.length, data(key))
+    const found = typeof key === 'string' ? getOwnPropertyDescriptor(object, key) : undefined
+    if (found && hasOwn(found, 'enumerable') && found.enumerable === true) defineProperty(keys, keys.length, data(key))
   }
   out.u32(keys.length)
   for (let i = 0; i < keys.length; i++) {
@@ -431,7 +432,7 @@ function writeView(out: CloneWriter, view: ArrayBufferView, memory: Memory): voi
 function own(object: object, key: string): unknown {
   for (let at: object | null = object; at !== null; at = getPrototypeOf(at)) {
     const found = getOwnPropertyDescriptor(at, key)
-    if (found) return 'value' in found ? found.value : undefined
+    if (found) return hasOwn(found, 'value') ? found.value : undefined
   }
   return undefined
 }
@@ -439,11 +440,11 @@ function own(object: object, key: string): unknown {
 function writeError(out: CloneWriter, error: Error): void {
   out.byte(Tag.Error)
   const name = own(error, 'name')
-  out.string(typeof name === 'string' && getOwnPropertyDescriptor(ERROR_MAKERS, name) ? name : 'Error')
+  out.string(typeof name === 'string' && hasOwn(ERROR_MAKERS, name) ? name : 'Error')
   const message = getOwnPropertyDescriptor(error, 'message')
-  if (message && 'value' in message) {
+  if (message && hasOwn(message, 'value')) {
     out.byte(1)
-    out.string(typeof message.value === 'string' ? message.value : String(message.value))
+    out.string(typeof message.value === 'string' ? message.value : StringOf(message.value))
   } else {
     out.byte(0)
   }
@@ -515,7 +516,7 @@ function readObject(tag: number, input: CloneReader, memory: unknown[], hosts: [
       const offset = input.f64()
       const length = input.f64()
       const Maker = VIEW_MAKERS[index]
-      if (!Maker) throw failure(`${String(name)} is not available here.`)
+      if (!Maker) throw failure(`${StringOf(name)} is not available here.`)
       return keep(length < 0 ? new Maker(buffer, offset) : new Maker(buffer, offset, length))
     }
     case Tag.Map: {
@@ -535,9 +536,9 @@ function readObject(tag: number, input: CloneReader, memory: unknown[], hosts: [
     }
     case Tag.Error: {
       const name = input.string()
-      const Maker = getOwnPropertyDescriptor(ERROR_MAKERS, name) ? ERROR_MAKERS[name]! : ERROR_MAKERS['Error']!
-      const error = keep(Reflect.construct(Object, [], Maker) as Error)
-      if (input.byte() === 1) defineProperty(error, 'message', bare({ value: input.string(), writable: true, enumerable: false, configurable: true }))
+      const Maker = hasOwn(ERROR_MAKERS, name) ? ERROR_MAKERS[name]! : ERROR_MAKERS['Error']!
+      const error = keep(construct(ObjectOf, [], Maker) as Error)
+      if (input.byte() === 1) defineProperty(error, 'message', { __proto__: null, value: input.string(), writable: true, enumerable: false, configurable: true } as PropertyDescriptor)
       return error
     }
     case Tag.Host: {
@@ -547,7 +548,7 @@ function readObject(tag: number, input: CloneReader, memory: unknown[], hosts: [
     }
     case Tag.Array: {
       const array: unknown[] = keep([])
-      defineProperty(array, 'length', bare({ value: input.u32() }))
+      defineProperty(array, 'length', { __proto__: null, value: input.u32() } as PropertyDescriptor)
       readProperties(input, array, memory, hosts)
       return array
     }
