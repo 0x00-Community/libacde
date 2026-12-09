@@ -186,10 +186,10 @@
     `std::fs::read`, 相对路径从工作目录算), `data:` 图最多解 32 MiB, 没有资源目录.
   - **canvas taint** (Rust 里定、Rust 里拒): 画过别的源的图 (`drawImage` 不透明的 `<img>`、`createPattern` 用它、画过这种图的 canvas /
     OffscreenCanvas / `ImageBitmap`) 的 canvas 记在 `Ids.foreign` / `OffscreenCanvases.foreign`, 只在 canvas 释放时清; 从此 `getImageData` /
-    `toDataURL` / `toBlob` / `convertToBlob`、拿它当 WebGL `texImage2D` / `texSubImage2D` 的来源、`createImageBitmap` / `transferToImageBitmap`
-    读像素、`new VideoFrame(canvas)`、WebGPU `copyExternalImageToTexture` 都在 Rust 里回 `SecurityError` (`render::Error::foreign`). 不透明的 `<img>`
-    本身当来源也一样. 包里的文件、`data:`、同源和过了 CORS 的图可读. 限制: `createImageBitmap` 对 tainted 来源直接拒 (规范是给一个不 origin-clean 的位图),
-    结构化克隆 tainted 位图报 `SecurityError` (规范是 `DataCloneError`); `captureStream()` 调用时不报, 它的帧读不出来. `dom.capture` (拖拽图标的
+    `toDataURL` / `toBlob` / `convertToBlob`、拿它当 WebGL `texImage2D` / `texSubImage2D` 的来源、
+    `new VideoFrame(canvas)`、WebGPU `copyExternalImageToTexture` 都在 Rust 里回 `SecurityError` (`render::Error::foreign`). 不透明的 `<img>`
+    本身当来源也一样. 包里的文件、`data:`、同源和过了 CORS 的图可读. `createImageBitmap` / `transferToImageBitmap` 照规范
+    不拒, 给的位图带着 taint (`copyOf` 经同一套记账), 画它的 canvas 也 tainted. 限制: 结构化克隆 tainted 位图报 `SecurityError` (规范是 `DataCloneError`); `captureStream()` 调用时不报, 它的帧读不出来. `dom.capture` (拖拽图标的
     画面句柄) 不查: 它只交给宿主当拖拽图标, 页面拿不到像素.
 - **别的源的经典脚本** (`<script src>` 不带 `crossorigin`、worker 的 `importScripts`): no-cors 取 (`SCRIPT_REQUEST`, destination `script`),
   Rust 过 ORB 和脚本的 MIME 检查后封存, 页面只拿到句柄, `host.runSealed(handle, url)` 在 Rust 里按响应的字符集 (BOM 优先) 解码、当经典脚本跑,

@@ -23,9 +23,9 @@ A page asks for a frame (`requestAnimationFrame`, a style change, an animation) 
 - `drawImage` of an SVG `<img>` draws the SVG at its natural size, as `<img>` does.
 - `imageSmoothingEnabled = false` scales images and patterns up as sharp blocks (nearest neighbour); `imageSmoothingQuality = "high"` samples bicubically. SVG images, and canvases drawn without a GPU device, are not affected.
 - `createImageBitmap` accepts `<img>`, `Blob`, `ImageData`, canvases and other bitmaps, with crop rectangles, resizing, `imageOrientation: 'flipY'` and `premultiplyAlpha`; `<video>` is not accepted yet.
-- A canvas that has drawn a cross-origin image without CORS approval (directly, through a pattern, or through another tainted canvas or bitmap) is tainted: reading it back (`getImageData`, `toDataURL`, `toBlob`, `convertToBlob`, `createImageBitmap`, `new VideoFrame(canvas)`, or using it as a WebGL or WebGPU texture source) throws `SecurityError`. Images from the app package, `data:` URLs, the same origin, and `<img crossorigin>` with a matching `Access-Control-Allow-Origin` stay readable.
+- A canvas that has drawn a cross-origin image without CORS approval (directly, through a pattern, or through another tainted canvas or bitmap) is tainted: reading it back (`getImageData`, `toDataURL`, `toBlob`, `convertToBlob`, `new VideoFrame(canvas)`, or using it as a WebGL or WebGPU texture source) throws `SecurityError`. `createImageBitmap` and `transferToImageBitmap` still give a bitmap, but it carries the taint: a canvas that draws it is tainted too. Images from the app package, `data:` URLs, the same origin, and `<img crossorigin>` with a matching `Access-Control-Allow-Origin` stay readable.
 - An SVG drawn as an image loads nothing from outside itself: `<image>` and `<feImage>` take only `data:` URLs.
-- Known gaps: `createPattern` takes its picture at first use rather than at creation. `createImageBitmap` of a tainted source is refused instead of giving a tainted bitmap.
+- Known gaps: `createPattern` takes its picture at first use rather than at creation.
 
 ## WebGL 1 and 2
 
