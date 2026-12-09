@@ -34,19 +34,10 @@ const DROP_KEPT: std::time::Duration = std::time::Duration::from_secs(5);
 thread_local! {
     static PICKER: RefCell<Option<Picker>> = const { RefCell::new(None) };
     static DROPPED: RefCell<Option<(Vec<String>, std::time::Instant)>> = const { RefCell::new(None) };
-    static ACTIVATED: RefCell<Option<std::time::Instant>> = const { RefCell::new(None) };
 }
 
 pub fn note_drop(files: &[String]) {
     DROPPED.with(|dropped| *dropped.borrow_mut() = Some((files.to_vec(), std::time::Instant::now())));
-}
-
-pub fn note_input() {
-    ACTIVATED.with(|at| *at.borrow_mut() = Some(std::time::Instant::now()));
-}
-
-fn activated() -> bool {
-    ACTIVATED.with(|at| at.borrow().is_some_and(|at| at.elapsed() < DROP_KEPT))
 }
 
 pub(crate) fn export(key: &str) -> Option<crate::runtime::Outgoing> {
@@ -156,7 +147,7 @@ crate::host::binding::natives! { pub(crate) PICKER_NATIVES:
     }
     "pasted" => fn pasted(args) {
         let picker = PICKER.with(|p| p.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, "picker: not given to this web"))?;
-        if !activated() {
+        if !crate::host::activation::transient() {
             return Ok(Value::Array(Vec::new()));
         }
         let (later, settle) = Later::deferred();

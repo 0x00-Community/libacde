@@ -13,6 +13,7 @@ export interface FileStat {
 export interface WebThreadHandle {
   post(message: unknown): void
   answerDialog(token: number, answer: string): void
+  activate(): void
   terminate(): void
   busyMs(): number
   cpuMs(): number

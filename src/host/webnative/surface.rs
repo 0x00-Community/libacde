@@ -8,6 +8,7 @@ use crate::host::surface::{DragImage, Event, PanelOpening, Surface};
 use crate::render::{ClipboardEntry, WindowFrame};
 
 use super::{STATE, traced};
+use crate::host::activation;
 
 const CLIPBOARD_WAIT: Duration = Duration::from_secs(2);
 
@@ -261,12 +262,9 @@ crate::host::binding::natives! { pub(crate) SURFACE:
     }
     "pump" => fn surface_pump(a) {
         let events = surface(Surface::pump)?;
-        for event in &events {
-            match &*event.kind {
-                "dnddrop" => crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default()),
-                "keydown" | "pointerdown" => crate::host::picker::note_input(),
-                _ => {}
-            }
+        activation::note(&events);
+        for event in events.iter().filter(|event| event.kind == "dnddrop") {
+            crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default());
         }
         traced(&events);
         let list = events
@@ -332,6 +330,9 @@ crate::host::binding::natives! { pub(crate) SURFACE:
     }
     "requestState" => fn surface_request_state(a) {
         let state = a.string(0).parse::<crate::model::WindowState>().map_err(|e| type_error(format!("requestState: {e}")))?;
+        if state == crate::model::WindowState::Fullscreen {
+            activation::consume("requestState(fullscreen)")?;
+        }
         surface(|surface| surface.request_state(state as u32))?;
         Ok(Value::Undefined)
     }
@@ -379,11 +380,13 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         Ok(Value::Undefined)
     }
     "requestActivate" => fn surface_request_activate(a) {
+        activation::require("requestActivate")?;
         surface(Surface::request_activate)?;
         Ok(Value::Undefined)
     }
     "requestGrab" => fn surface_request_grab(a) {
         let kind = grab(a)?;
+        activation::require("requestGrab")?;
         surface(|surface| surface.request_grab(kind, true))?;
         Ok(Value::Undefined)
     }
@@ -394,6 +397,10 @@ crate::host::binding::natives! { pub(crate) SURFACE:
     }
     "lockPointer" => fn surface_lock_pointer(a) {
         let on = a.bool(0);
+        match on {
+            true => activation::lock_pointer("lockPointer")?,
+            false => activation::unlock_pointer(),
+        }
         surface(|surface| surface.lock_pointer(on))?;
         Ok(Value::Undefined)
     }
@@ -467,6 +474,7 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         Ok(Value::Undefined)
     }
     "setClipboard" => fn surface_set_clipboard(a) {
+        activation::require("setClipboard")?;
         let entries = clipboard(&a.input(0));
         let uris = ClipboardEntry::find(&entries, ClipboardEntry::URI_LIST).map(|entry| String::from_utf8_lossy(&entry.data).into_owned());
         let files = outgoing(uris.as_deref(), &a.input(1));
@@ -474,12 +482,14 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         Ok(Value::Undefined)
     }
     "clipboardTypes" => fn surface_clipboard_types(a) {
+        activation::require_focused("clipboardTypes")?;
         let (later, settle) = Later::deferred();
         let reply = answer_within(settle, CLIPBOARD_WAIT, Vec::new(), |types: Vec<String>| types.into());
         surface(|surface| surface.clipboard_types(Box::new(reply)))?;
         Ok(Value::Later(later))
     }
     "readClipboard" => fn surface_read_clipboard(a) {
+        activation::require_focused("readClipboard")?;
         let mime = a.string(0);
         let (later, settle) = Later::deferred();
         let reply = answer_within(settle, CLIPBOARD_WAIT, None, |data: Option<Vec<u8>>| data.map_or(Value::Null, Value::from));
@@ -487,6 +497,7 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         Ok(Value::Later(later))
     }
     "startDrag" => fn surface_start_drag(a) {
+        activation::drag("startDrag")?;
         let data: HashMap<String, String> = match a.input(0) {
             Input::Object(fields) => fields.into_iter().filter_map(|(name, value)| match value {
                 Input::String(text) => Some((name, text)),
@@ -517,5 +528,199 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         });
         surface(|surface| surface.set_text_input(state))?;
         Ok(Value::Undefined)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use crate::host::activation::{Realm, User};
+    use crate::host::platform::Window;
+    use crate::host::surface::Surface;
+    use crate::model::{Event, Waker};
+    use crate::render::SurfaceCommand;
+
+    #[derive(Default)]
+    struct Heard {
+        events: Mutex<Vec<Event>>,
+        commands: Mutex<Vec<&'static str>>,
+    }
+
+    impl Heard {
+        fn commands(&self) -> Vec<&'static str> {
+            self.commands.lock().unwrap().clone()
+        }
+
+        fn input(&self, kind: &str, key: Option<&str>) {
+            self.push(Event { kind: kind.to_owned().into(), key: key.map(str::to_owned), ..Default::default() });
+        }
+
+        fn push(&self, event: Event) {
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    struct Recording(Arc<Heard>);
+
+    impl Window for Recording {
+        fn window(&self) -> u32 {
+            1
+        }
+
+        fn content_offset(&self) -> (f64, f64) {
+            (0.0, 0.0)
+        }
+
+        fn pump(&self) -> Vec<Event> {
+            std::mem::take(&mut *self.0.events.lock().unwrap())
+        }
+
+        fn has_events(&self) -> bool {
+            !self.0.events.lock().unwrap().is_empty()
+        }
+
+        fn set_waker(&self, _: Option<Waker>) {}
+
+        fn send(&self, command: SurfaceCommand) {
+            let name = match command {
+                SurfaceCommand::ReadClipboard { reply, .. } => {
+                    reply(Some(b"secret".to_vec()));
+                    "readClipboard"
+                }
+                SurfaceCommand::ClipboardTypes(reply) => {
+                    reply(vec!["text/plain".to_owned()]);
+                    "clipboardTypes"
+                }
+                SurfaceCommand::SetClipboard(_) => "setClipboard",
+                SurfaceCommand::StartDrag(..) => "startDrag",
+                SurfaceCommand::State(_) => "requestState",
+                SurfaceCommand::Activate => "requestActivate",
+                SurfaceCommand::Grab(_, true) => "requestGrab",
+                SurfaceCommand::Grab(_, false) => "releaseGrab",
+                SurfaceCommand::PointerLock(true) => "lockPointer",
+                SurfaceCommand::PointerLock(false) => "unlockPointer",
+                _ => "other",
+            };
+            self.0.commands.lock().unwrap().push(name);
+        }
+    }
+
+    fn with_window<R>(realm: Realm, run: impl FnOnce(&Heard, &dyn Fn(&str) -> String, &Arc<User>) -> R) -> R {
+        let heard = Arc::new(Heard::default());
+        let user = Arc::new(User::new(realm));
+        let (window, adopted) = (heard.clone(), user.clone());
+        let setup = move || {
+            super::super::adopt(None, Arc::new(crate::host::platform::Headless), Arc::default());
+            crate::host::activation::adopt(adopted);
+            super::STATE.with(|s| s.borrow_mut().surface = Some(Surface::of(Box::new(Recording(window)))));
+        };
+        crate::host::j8web::test_page(&[("surface", super::SURFACE)], setup, |eval| {
+            eval(&format!("var attempt = {TRY}"));
+            run(&heard, eval, &user)
+        })
+    }
+
+    const TRY: &str = "(call) => { try { call(); return 'sent' } catch (error) { return error.code ?? error.message } }";
+
+    #[test]
+    fn a_page_reads_the_clipboard_only_after_real_input() {
+        with_window(Realm::Window, |heard, eval, _| {
+            assert_eq!(eval("attempt(() => surface.readClipboard('text/plain'))"), "NotAllowedError");
+            assert_eq!(eval("attempt(() => surface.clipboardTypes())"), "NotAllowedError");
+            assert!(heard.commands().is_empty(), "nothing reached the clipboard: {:?}", heard.commands());
+            heard.input("keydown", Some("v"));
+            eval("surface.pump()");
+            assert_eq!(eval("attempt(() => surface.clipboardTypes())"), "sent");
+            assert_eq!(eval("attempt(() => surface.readClipboard('text/plain'))"), "sent");
+            assert_eq!(heard.commands(), ["clipboardTypes", "readClipboard"], "one paste reads more than once");
+            heard.input("deactivate", None);
+            eval("surface.pump()");
+            assert_eq!(eval("attempt(() => surface.readClipboard('text/plain'))"), "NotAllowedError", "a window in the background reads nothing");
+        });
+    }
+
+    #[test]
+    fn a_page_writes_the_clipboard_after_a_key_press_or_a_menu_click() {
+        with_window(Realm::Window, |heard, eval, user| {
+            let write = "attempt(() => surface.setClipboard([{ type: 'text/plain', data: 'x' }]))";
+            assert_eq!(eval(write), "NotAllowedError");
+            heard.input("keydown", Some("c"));
+            eval("surface.pump()");
+            assert_eq!(eval(write), "sent", "copy from a key press");
+            user.grant();
+            assert_eq!(eval(write), "sent", "copy from a host menu the launcher handed over");
+            assert_eq!(heard.commands(), ["setClipboard", "setClipboard"]);
+        });
+    }
+
+    #[test]
+    fn a_page_starts_a_drag_only_while_the_pointer_is_held() {
+        with_window(Realm::Window, |heard, eval, _| {
+            let drag = "attempt(() => surface.startDrag({ 'text/plain': 'x' }))";
+            heard.input("keydown", Some("a"));
+            eval("surface.pump()");
+            assert_eq!(eval(drag), "NotAllowedError");
+            heard.input("pointerdown", None);
+            eval("surface.pump()");
+            assert_eq!(eval(drag), "sent");
+            assert_eq!(eval(drag), "NotAllowedError", "one press, one drag");
+            assert_eq!(heard.commands(), ["startDrag"]);
+        });
+    }
+
+    #[test]
+    fn window_requests_the_web_gates_need_a_gesture() {
+        with_window(Realm::Window, |heard, eval, _| {
+            for call in ["surface.requestState('fullscreen')", "surface.requestGrab('pointer')", "surface.requestActivate()", "surface.lockPointer(true)"] {
+                assert_eq!(eval(&format!("attempt(() => {call})")), "NotAllowedError", "{call}");
+            }
+            for call in ["surface.requestState('minimized')", "surface.releaseGrab('pointer')", "surface.lockPointer(false)"] {
+                assert_eq!(eval(&format!("attempt(() => {call})")), "sent", "{call}");
+            }
+            heard.input("pointerdown", None);
+            eval("surface.pump()");
+            assert_eq!(eval("attempt(() => surface.requestGrab('pointer'))"), "sent");
+            assert_eq!(eval("attempt(() => surface.lockPointer(true))"), "sent");
+            assert_eq!(eval("attempt(() => surface.requestState('fullscreen'))"), "sent");
+            assert_eq!(eval("attempt(() => surface.requestState('fullscreen'))"), "NotAllowedError", "full screen used the gesture up");
+            assert_eq!(eval("attempt(() => surface.requestActivate())"), "NotAllowedError");
+            let commands = ["requestState", "releaseGrab", "unlockPointer", "requestGrab", "lockPointer", "requestState"];
+            assert_eq!(heard.commands(), commands);
+        });
+    }
+
+    #[test]
+    fn a_page_relocks_the_pointer_after_releasing_it_itself() {
+        with_window(Realm::Window, |heard, eval, _| {
+            heard.input("pointerdown", None);
+            eval("surface.pump()");
+            assert_eq!(eval("attempt(() => surface.requestState('fullscreen'))"), "sent");
+            heard.push(Event { kind: "pointerlock".to_owned().into(), code: Some(1), ..Default::default() });
+            eval("surface.pump()");
+            assert_eq!(eval("attempt(() => surface.lockPointer(true))"), "NotAllowedError", "full screen used the gesture up");
+            assert_eq!(eval("attempt(() => surface.lockPointer(false))"), "sent");
+            assert_eq!(eval("attempt(() => surface.lockPointer(true))"), "sent", "the page released the lock itself");
+        });
+    }
+
+    #[test]
+    fn the_desktop_and_frames_keep_their_own_rules() {
+        with_window(Realm::Desktop, |heard, eval, _| {
+            assert_eq!(eval("attempt(() => surface.setClipboard([{ type: 'text/plain', data: 'x' }]))"), "sent");
+            assert_eq!(eval("attempt(() => surface.requestGrab('pointer'))"), "sent");
+            assert_eq!(eval("attempt(() => surface.reservePanel(1, 1, 30))"), "sent");
+            assert_eq!(heard.commands(), ["setClipboard", "requestGrab", "other"]);
+        });
+        with_window(Realm::Frame, |heard, eval, _| {
+            heard.input("pointerdown", None);
+            eval("surface.pump()");
+            assert_eq!(
+                eval("attempt(() => surface.setClipboard([{ type: 'text/plain', data: 'x' }]))"),
+                "NotAllowedError",
+                "input into a frame gives it no activation"
+            );
+            assert_eq!(eval("attempt(() => surface.claim('0', {}))"), "claimSurface: this web has no document yet");
+        });
     }
 }

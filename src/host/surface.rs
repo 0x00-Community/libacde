@@ -30,6 +30,11 @@ macro_rules! commands {
 }
 
 impl Surface {
+    #[cfg(test)]
+    pub(crate) fn of(window: Box<dyn crate::host::platform::Window>) -> Self {
+        Surface(window)
+    }
+
     pub fn claim(
         platform: &crate::host::platform::Shared,
         token: u64,

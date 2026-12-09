@@ -72,7 +72,7 @@ export class TextEntry {
     this.#page.env.clipboard = {
       writeText: async (text: string) => this.#write([TextEntry.#text(String(text))]),
       readText: async () => TextEntry.#decode(await this.#read(TextEntry.TEXT)),
-      types: async () => (await this.#shell?.clipboardTypes()) ?? [],
+      types: () => this.#types(),
       read: (type: string) => this.#read(type),
       write: async (entries) => this.#write(entries),
     }
@@ -90,16 +90,45 @@ export class TextEntry {
     return data ? new globalThis.TextDecoder().decode(data) : ''
   }
 
+  static #quiet(error: unknown): void {
+    const { code, name } = (typeof error === 'object' && error !== null ? error : {}) as { code?: unknown; name?: unknown }
+    if (code !== 'NotAllowedError' && name !== 'NotAllowedError') throw error
+  }
+
+  static #refused(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'NotAllowedError'
+  }
+
+  #denied(error: unknown, what: 'Read' | 'Write'): unknown {
+    return TextEntry.#refused(error) ? new this.#window.DOMException(`${what} permission denied.`, 'NotAllowedError') : error
+  }
+
   #write(entries: readonly ClipboardBytes[]): void {
-    this.#shell?.setClipboard(entries)
+    try {
+      this.#shell?.setClipboard(entries)
+    } catch (error) {
+      throw this.#denied(error, 'Write')
+    }
   }
 
   async #read(type: string): Promise<Uint8Array | null> {
-    return (await this.#shell?.readClipboard(type)) ?? null
+    try {
+      return (await this.#shell?.readClipboard(type)) ?? null
+    } catch (error) {
+      throw this.#denied(error, 'Read')
+    }
+  }
+
+  async #types(): Promise<string[]> {
+    try {
+      return (await this.#shell?.clipboardTypes()) ?? []
+    } catch (error) {
+      throw this.#denied(error, 'Read')
+    }
   }
 
   async #pasted(data: DataTransfer): Promise<void> {
-    const types = (await this.#shell?.clipboardTypes()) ?? []
+    const types = await this.#types()
     for (const type of types.includes(TextEntry.TEXT) ? types : [TextEntry.TEXT, ...types]) {
       const bytes = await this.#read(type)
       if (!bytes) continue
@@ -113,7 +142,7 @@ export class TextEntry {
     const data = new this.#window.DataTransfer()
     const type = key === 'c' ? 'copy' : key === 'x' ? 'cut' : 'paste'
     if (type !== 'paste' && TextEntry.secret(target)) return
-    if (type === 'paste') await this.#pasted(data as never)
+    if (type === 'paste') await this.#pasted(data as never).catch((error: unknown) => TextEntry.#quiet(error))
     const event = new this.#window.ClipboardEvent(type, { bubbles: true, cancelable: true, composed: true, clipboardData: data } as never)
     const handled = !target.dispatchEvent(event as unknown as Event)
     if (type === 'paste') {
@@ -125,7 +154,11 @@ export class TextEntry {
     const uris = handled ? data.getData(TextEntry.URI_LIST) : ''
     const entries = [...(text ? [TextEntry.#text(text)] : []), ...(uris ? [TextEntry.#text(uris, TextEntry.URI_LIST)] : [])]
     const files = handled ? this.#page.handles.outgoing(data) : []
-    if (entries.length || files.length) this.#shell?.setClipboard(entries, files)
+    try {
+      if (entries.length || files.length) this.#shell?.setClipboard(entries, files)
+    } catch (error) {
+      TextEntry.#quiet(error)
+    }
     if (type === 'cut' && !handled && text) this.#editing.insertText(target as never, '', 'deleteByCut')
   }
 

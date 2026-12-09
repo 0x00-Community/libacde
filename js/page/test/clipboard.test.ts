@@ -56,6 +56,42 @@ test('navigator.clipboard.write puts every type of a ClipboardItem on the host; 
   await assert.rejects(web.run(`navigator.clipboard.write([new ClipboardItem({ 'text/html': '<b>x</b>' })])`), /not supported on write/)
 })
 
+class RefusingClipboard implements Shell {
+  static refused(): Error {
+    return Object.assign(new Error('readClipboard: the page has no user activation'), { code: 'NotAllowedError' })
+  }
+
+  setClipboard(): void {
+    throw RefusingClipboard.refused()
+  }
+
+  async clipboardTypes(): Promise<string[]> {
+    throw RefusingClipboard.refused()
+  }
+
+  async readClipboard(): Promise<Uint8Array | null> {
+    throw RefusingClipboard.refused()
+  }
+}
+
+test('a clipboard the runtime refuses rejects the web API with NotAllowedError and keeps key presses quiet', async () => {
+  const web = await page('<!doctype html><html><body><div id="editor" tabindex="0"></div></body></html>')
+  using _ = web
+  const entry = new TextEntry(web.internals, web.dom as never)
+  entry.attach(new RefusingClipboard())
+  for (const call of ['navigator.clipboard.readText()', "navigator.clipboard.writeText('x')", 'navigator.clipboard.read()']) {
+    const name = await web.run<Promise<string>>(`${call}.then(() => 'resolved', (error) => error instanceof DOMException ? error.name : String(error))`)
+    assert.equal(name, 'NotAllowedError', call)
+  }
+  web.run(`globalThis.__pasted = null
+    const editor = document.getElementById('editor')
+    editor.addEventListener('paste', (e) => { globalThis.__pasted = e.clipboardData.getData('text/plain') })
+    editor.addEventListener('copy', (e) => { e.clipboardData.setData('text/plain', 'x'); e.preventDefault() })`)
+  await entry.clipboard(web.run('document.getElementById("editor")'), 'v')
+  await entry.clipboard(web.run('document.getElementById("editor")'), 'c')
+  assert.equal(web.json('globalThis.__pasted'), '', 'the paste event still fires, with nothing in it')
+})
+
 test('paste hands the image to the page as a file item next to the text', async () => {
   const { web, host, entry } = await attached()
   using _ = web

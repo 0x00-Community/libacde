@@ -15,6 +15,7 @@ interface J8Webs {
   ): number
   postWeb(id: number, bytes: Uint8Array): void
   dialogAnswer(id: number, token: number, answer: string): void
+  activateWeb(id: number): void
   terminateWeb(id: number): void
   webBusyMs(id: number): number
   webCpuMs(id: number): number
@@ -45,6 +46,7 @@ function webs(n: J8Webs) {
     return {
       post: (message) => n.postWeb(id, StructuredClone.serialize(message)),
       answerDialog: (token, answer) => n.dialogAnswer(id, token, answer),
+      activate: () => n.activateWeb(id),
       terminate: () => n.terminateWeb(id),
       busyMs: () => n.webBusyMs(id),
       cpuMs: () => n.webCpuMs(id),

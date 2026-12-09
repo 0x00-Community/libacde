@@ -1,3 +1,4 @@
+mod activation;
 pub(crate) mod app_backend;
 mod audio;
 mod backend;
