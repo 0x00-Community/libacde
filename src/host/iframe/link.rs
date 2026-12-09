@@ -89,7 +89,26 @@ impl Link {
         }
     }
 
+    fn sandbox_lets(&self, kind: &str) -> bool {
+        let realm = origin::current();
+        let sandbox = realm.sandbox();
+        let top = || {
+            origin::allows(sandbox, "allow-top-navigation")
+                || (origin::allows(sandbox, "allow-top-navigation-by-user-activation") && crate::host::activation::transient())
+        };
+        match kind {
+            "top" => top(),
+            "parent" => sandbox.is_none() || (self.depth == 1 && top()),
+            "open" => origin::allows(sandbox, "allow-popups"),
+            _ => true,
+        }
+    }
+
     fn to_parent(&self, letter: Letter, relayed: Option<&Authority>) {
+        if NAVIGATING.contains(&letter.kind.as_str()) && !self.sandbox_lets(&letter.kind) {
+            log::warn!("{}: a sandboxed frame's '{}' is refused: its sandbox does not allow it", crate::host::rt::web_name(), letter.kind);
+            return;
+        }
         if NAVIGATING.contains(&letter.kind.as_str()) {
             let authority = Authority::of(&origin::current()).meet(relayed);
             let url = letter.data.as_deref().map(String::from_utf8_lossy).unwrap_or_default();

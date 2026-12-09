@@ -281,6 +281,46 @@ fn a_frame_asking_its_ancestors_to_navigate_has_only_its_own_authority() {
     origin::clear();
 }
 
+#[test]
+fn a_sandboxed_frame_navigates_only_itself_unless_its_sandbox_says_more() {
+    let app = window("http://acde.local/index.html");
+    let asks = |tokens: &[&str], kind: &str, url: &str| {
+        let (listener, got) = heard();
+        origin::adopt(app.clone().held());
+        link::listen_frames(Some(listener));
+        let child = app.frame(Some(Sandbox::parse(tokens.iter().copied()))).with_origin(Origin::home(), true);
+        let frame = linked(1, 1, child.clone().held(), load(&app, "http://acde.local/sb.html", None));
+        link::listen_frames(None);
+        origin::adopt(child.held());
+        link::enter(frame);
+        link::to_parent(asked(kind, url), None);
+        link::clear();
+        origin::clear();
+        let passed = !got.lock().expect("lock").is_empty();
+        passed
+    };
+    let page = "http://acde.local/other.html";
+    assert!(asks(&["allow-scripts"], "navigate", page), "a sandboxed app frame may go to another of the app's pages itself");
+    for kind in ["top", "parent", "open"] {
+        assert!(!asks(&["allow-scripts"], kind, page), "{kind} without its sandbox flag");
+        assert!(!asks(&["allow-scripts"], kind, "https://example.com/"), "{kind} elsewhere without its sandbox flag");
+    }
+    assert!(asks(&["allow-scripts", "allow-top-navigation"], "top", page));
+    assert!(asks(&["allow-scripts", "allow-top-navigation"], "parent", page), "the parent of a frame one deep is the top");
+    assert!(asks(&["allow-scripts", "allow-popups"], "open", page));
+}
+
+#[test]
+fn a_data_frame_of_the_app_may_open_the_apps_pages_at_the_apps_origin() {
+    let app = window("http://acde.local/index.html");
+    let data = app.frame(None).with_origin(Origin::opaque(), true);
+    let (document, child) = opened(&data, None, load(&data, "http://acde.local/page.html", None));
+    assert_eq!((document, child.origin()), (Document::Page { url: "http://acde.local/page.html".into() }, &Origin::home()));
+    let remote = app.frame(None).with_origin(Origin::opaque(), false);
+    let (document, _) = opened(&remote, None, load(&remote, "http://acde.local/page.html", None));
+    assert!(matches!(document, Document::Failed { .. }), "an opaque document from the network may not: {document:?}");
+}
+
 fn as_text(value: &Value) -> &str {
     match value {
         Value::String(text) => text,

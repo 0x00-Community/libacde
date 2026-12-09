@@ -685,8 +685,10 @@
     链接和表单的 `target` 是 `_parent` / `_top` 时 (acde-dom `dom/targets.ts` `chooseNavigable`) 交给父页面 (`postParent('parent' / 'top')`), 父页面导航它自己,
     `top` 而父页面也在框架里时再往上交; 子页面知道父页面是不是也在框架里 (Rust 定的 `FrameInit.inFrame` → `env.parent`).
     `navigate` / `parent` / `top` / `open` 发出时 Rust 先查权限 (`origin.rs` `Authority`): 发送方 realm 的, 再和它的子框架之前交来、还没用掉的
-    `parent` / `top` 请求的取最小 (经手的每一层都算); 去应用自己的页面要应用自己的源, 去 IP 字面量或 `localhost` 要够得着那个地址空间 (见
-    `backend.md`「地址空间」), 不够就不交给父页面. 子页面自己导航时这份权限记下, 父页面给这个 `<iframe>` 换子文档时按它取文档. 嵌套文档在父文档的 render 里按挂上的先后编号,
+    `parent` / `top` 请求的取最小 (经手的每一层都算); 去应用自己的页面要应用自己的源或应用给的文档 (`from_app`), 去 IP 字面量或 `localhost` 要够得着那个地址空间 (见
+    `backend.md`「地址空间」), 不够就不交给父页面. 发送方在 sandbox 里时 Rust 还查它的标志 (`link.rs` `sandbox_lets`): 自己导航总可以, `top` 要
+    `allow-top-navigation` (或 `allow-top-navigation-by-user-activation` 加上它自己的用户激活), `parent` 只在父页面就是顶层时按 `top` 算、
+    否则不许, `open` 要 `allow-popups`. 子页面自己导航时这份权限记下, 父页面给这个 `<iframe>` 换子文档时按它取文档. 嵌套文档在父文档的 render 里按挂上的先后编号,
     旧子文档摘下时不会摘掉同一个 `<iframe>` 上的新子文档 (`Cmd::Unnest` 带编号).
   - `sandbox` (最小支持, 照开子文档时的属性值, 之后改了下次导航才算): 没有 `allow-scripts` 时子文档不跑脚本 (`<script>` 不执行, `on…` 属性不编译;
     acde-dom 的 `env.scripting`); 没有 `allow-same-origin` 时子文档的源是不透明的 `null` (`window.origin`、它发出的 `message` 的 `origin`;
