@@ -148,7 +148,9 @@
   别的源的 body 不经 JS: `loadResource` 带上 `destination`, Rust 过 ORB 后把它封存, 页面拿到句柄, `loaded(id, handle)` 在 Rust 里按句柄取出 body
   并按不透明结束这次加载, canvas 的 taint 也就在 Rust 里定), 字体 cors (no-cors 的字体拿不到 body); 样式表要 2xx 的 `text/css`, 图片不看状态码; 失败在 console 报 `Failed to load resource: <url>: <原因>` (别的源的 no-cors 响应页面看不到状态码, 不报). `<link crossorigin>` 是 CORS
   请求 (空值和别的值不带凭据, `use-credentials` 带), 没过 CORS 检查算失败; 改 `crossorigin` 和改 `href` / `rel` 一样重取.
-  `document.fonts` 列的是各表的 `@font-face` (acde-dom `fontFaceTexts`, 内部读 render 的规则, 跨源 (opaque) 的表也算, 像浏览器), 页面读这种表的 `cssRules` 仍是 `SecurityError`.
+  `document.fonts` 列的是各表的 `@font-face` (acde-dom `fontFaceTexts`, 内部读 render 的规则, 跨源 (opaque) 的表也算, 像浏览器), 页面读这种表的 `cssRules` 仍是 `SecurityError`
+  (Rust 里查: render 的 `sheetRule` / `sheetRuleCount` / `sheetInsertRule` / `sheetDeleteRule` 对不透明的表回 `SecurityError`; `sheetFontFaces` 对每张表
+  只给 `@font-face` 的字体描述符 (family、weight、unicode-range 等), 不给 `src`, 和 `FontFace` 能看到的一样).
   `document.fonts` 里页面自己 `add` 的 `FontFace` (CSS Font Loading): 构造时给字节的当场解析 (render `fontFaceValid`, 不是字体是 `error`, `loaded` 以 `SyntaxError` 拒绝), 给 `url()` 的在 `load()` 时按顺序取到第一个是字体的; 在集合里且已加载的面交给 render (`fontFaceAdd`, 按 `family` 和 weight / style / stretch 描述符注册进文档的字体, 文字和 canvas 文字都用), `delete` / `clear` 时注销 (`fontFaceRemove`). `document.fonts.check(font, text)` / `load(font, text)` 照规范找匹配的面: `font` 按 `font` 简写解析 (render 的 `styleSet` / `styleGet`, 不是字体时抛 / 拒绝 `SyntaxError`), 族名 (不分大小写) 相同且 `unicodeRange` 盖住 `text` 里某个字 (默认一个空格) 的面; `check` 在这些面都已加载 (一个没有也算) 时为真, `load` 加载它们. 不按 weight / style 挑面; `display` 不起作用. SVG `<text>` 的字体库也有这些面 (按字体文件自己的族名, 同 `@font-face` 的面).
   - `<link>` 的 `load` / `error`: blitz fork 给每个 link 记它当前这一次取 (`SheetLoad`, 连同表里 `@import` 的表, 都答了才算完), render 的
     `take_loaded` 把取完的 link 和图片一起报, `sheetState` 说成败. 成了 (取到并进了 stylist) 派 `load`; 取不到、状态码或类型不对、`@import` 的表有

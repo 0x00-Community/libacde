@@ -84,7 +84,7 @@
     句柄只能用一次, 只在同一 destination 的 Rust 消费者那里兑现: 图片和样式表是 `domNative.loaded(id, handle)` (按这次加载的 destination 取,
     不合的句柄作废、加载失败), 脚本是 `host.runSealed(handle, url)`. `destination` 由页面给, 但只决定 body 封给谁, 页面给假的也拿不到字节
     (`fetch()` 的 destination 是空, 只有头). realm 关闭时 (`clear`) 整张表清掉.
-    重定向最多 20 次, 301 / 302 的 POST 和 303 改 GET, 换到第三个源后 `Origin: null`. 跨源请求不带也不存 cookie; 同源 (后端) 的 cookie 照旧.
+    重定向最多 20 次, 301 / 302 的 POST 和 303 改 GET, 换到第三个源后 `Origin: null`; 跳到别的源时去掉 `Authorization`. 跨源请求不带也不存 cookie; 同源 (后端) 的 cookie 照旧.
     应用自己的源 (`http://acde.local`) 由运行时供, 从不经网络 (WebSocket 的 `ws://acde.local` 也一样). JS 的 CORS (acde-dom `core/cors.ts`)
     只剩应用各源之间的请求 (`crossApp`) 用.
   - 地址空间 (照 Private Network Access): 本机 (环回、`0.0.0.0`、IPv4 映射或内嵌的环回) > 私有网络 (RFC 1918、链路本地、ULA、CGNAT 等) > 公网.
