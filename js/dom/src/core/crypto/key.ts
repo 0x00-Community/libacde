@@ -23,6 +23,8 @@ export interface KeyState extends SealedKey {
 
 export interface KeyHandle extends SealedKey {
   readonly alg: string
+  readonly hash?: string
+  readonly curve?: string
 }
 
 let pending: KeyState | null = null
@@ -94,7 +96,8 @@ export function stateOf(key: CryptoKey): KeyState {
 
 export function keyHandle(key: CryptoKey): KeyHandle {
   const state = read(key)
-  return { sealed: state.sealed, type: state.type, extractable: state.extractable, alg: state.algorithm.name, usages: state.usages }
+  const { name, hash, namedCurve } = state.algorithm as { name: string; hash?: { name: string }; namedCurve?: string }
+  return { sealed: state.sealed, type: state.type, extractable: state.extractable, alg: name, usages: state.usages, hash: hash?.name, curve: namedCurve }
 }
 
 export function makeKey(algorithm: KeyAlgorithm, sealed: SealedKey): CryptoKey {

@@ -94,6 +94,14 @@ impl Curve {
         }
     }
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Curve::P256 => "P-256",
+            Curve::P384 => "P-384",
+            Curve::P521 => "P-521",
+        }
+    }
+
     fn oid(self) -> der::asn1::ObjectIdentifier {
         match self {
             Curve::P256 => SECP256R1,

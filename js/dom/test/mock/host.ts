@@ -361,17 +361,18 @@ function mockCrypto(context: () => vm.Context | null): CryptoNative {
   }
   const sealedKeys = new Map<string, { material: Uint8Array; meta: string }>()
   const ordered = (usages: readonly string[]) => KEY_USAGES.filter((usage) => usages.includes(usage))
-  const metaOf = (type: string, extractable: boolean, alg: string, usages: readonly string[]) => JSON.stringify([type, extractable, alg, ordered(usages)])
-  const seal = (type: string, extractable: boolean, alg: string, usages: readonly string[], material: Uint8Array, extra: Record<string, unknown>) => {
+  const metaOf = (type: string, extractable: boolean, alg: string, usages: readonly string[], hash: unknown) =>
+    JSON.stringify([type, extractable, alg, ordered(usages), hash ?? null])
+  const seal = (type: string, extractable: boolean, alg: string, usages: readonly string[], material: Uint8Array, extra: Record<string, unknown>, hash?: unknown) => {
     if (type !== 'public' && ordered(usages).length === 0) throw new MockCryptoError('Usages cannot be empty when creating a key', 'SyntaxError')
     const sealed = randomFillSync(new Uint8Array(16))
-    sealedKeys.set(Buffer.from(sealed).toString('hex'), { material: material.slice(), meta: metaOf(type, extractable, alg, usages) })
+    sealedKeys.set(Buffer.from(sealed).toString('hex'), { material: material.slice(), meta: metaOf(type, extractable, alg, usages, hash) })
     return { type, extractable, usages: ordered(usages), sealed, ...extra }
   }
   const open = (request: Record<string, unknown>, usage: string | null) => {
-    const handle = request.key as { sealed: Uint8Array; type: string; extractable: boolean; alg: string; usages: string[] }
+    const handle = request.key as { sealed: Uint8Array; type: string; extractable: boolean; alg: string; usages: string[]; hash?: string }
     const entry = sealedKeys.get(Buffer.from(handle.sealed).toString('hex'))
-    if (!entry || entry.meta !== metaOf(handle.type, handle.extractable, handle.alg, handle.usages)) throw new MockCryptoError('The key was not sealed here', 'DataError')
+    if (!entry || entry.meta !== metaOf(handle.type, handle.extractable, handle.alg, handle.usages, handle.hash)) throw new MockCryptoError('The key was not sealed here', 'DataError')
     if (usage !== null && (handle.alg !== request.alg || !handle.usages.includes(usage))) throw new MockCryptoError(`The key cannot ${usage}`, 'InvalidAccessError')
     return { ...handle, material: entry.material }
   }
@@ -394,29 +395,30 @@ function mockCrypto(context: () => vm.Context | null): CryptoNative {
         const alg = (request.alg ?? (request.key as { alg?: string } | undefined)?.alg) as string
         const extractable = request.extractable as boolean
         const usages = request.usages as string[]
-        const mac = (key: Uint8Array) => createHmac(HASHES[request.hash as string]!, key).update(request.data as Uint8Array).digest()
+        const mac = (key: { material: Uint8Array; hash?: string }) => createHmac(HASHES[key.hash!]!, key.material).update(request.data as Uint8Array).digest()
+        const bound = alg === 'HMAC' ? request.hash : undefined
         if (op === 'generate' && (alg === 'HMAC' || alg.startsWith('AES-'))) {
           const bits = request.length as number
-          return seal('secret', extractable, alg, usages, secretBits(bits), { length: bits })
+          return seal('secret', extractable, alg, usages, secretBits(bits), { length: bits }, bound)
         }
         if (op === 'import' && secret(alg)) {
           const keyData = request.keyData as Uint8Array
           const bytes = request.format === 'jwk' ? new Uint8Array(Buffer.from(JSON.parse(Buffer.from(keyData).toString('utf8')).k, 'base64url')) : keyData
           const bits = alg === 'HMAC' ? ((request.length as number | undefined) ?? bytes.length * 8) : bytes.length * 8
           const extra = alg === 'HKDF' || alg === 'PBKDF2' ? {} : { length: bits }
-          return seal('secret', extractable, alg, usages, bytes.slice(0, Math.ceil(bits / 8)), extra)
+          return seal('secret', extractable, alg, usages, bytes.slice(0, Math.ceil(bits / 8)), extra, bound)
         }
         if (op === 'export' && secret(alg)) {
           const key = open(request, null)
           if (!key.extractable) throw new MockCryptoError('The key is not extractable', 'InvalidAccessError')
           if (request.format === 'raw') return buffer(key.material)
           const k = Buffer.from(key.material).toString('base64url')
-          return { alg: jwkAlg(alg, key.material.length * 8, request.hash), ext: key.extractable, k, key_ops: ordered(key.usages), kty: 'oct' }
+          return { alg: jwkAlg(alg, key.material.length * 8, key.hash), ext: key.extractable, k, key_ops: ordered(key.usages), kty: 'oct' }
         }
-        if (op === 'sign' && alg === 'HMAC') return buffer(mac(open(request, 'sign').material))
+        if (op === 'sign' && alg === 'HMAC') return buffer(mac(open(request, 'sign')))
         if (op === 'verify' && alg === 'HMAC') {
           const signature = request.signature as Uint8Array
-          const expected = mac(open(request, 'verify').material)
+          const expected = mac(open(request, 'verify'))
           return signature.length === expected.length && timingSafeEqual(expected, signature)
         }
         if ((op === 'encrypt' || op === 'decrypt') && alg === 'AES-GCM') return buffer(aesGcm(open(request, op).material, request, op === 'encrypt'))

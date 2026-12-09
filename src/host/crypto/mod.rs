@@ -169,7 +169,8 @@ fn first_bits(secret: Vec<u8>, length: Option<u32>) -> Result<Vec<u8>, Failure> 
     Ok(truncate(secret, bits))
 }
 
-fn cipher(alg: &str, r: &Request, key: &[u8], encrypt: bool, data: &[u8]) -> Result<Vec<u8>, Failure> {
+fn cipher(alg: &str, r: &Request, sealed: &Key, encrypt: bool, data: &[u8]) -> Result<Vec<u8>, Failure> {
+    let key = sealed.material.as_slice();
     match alg {
         "AES-CBC" if encrypt => aes::cbc_encrypt(key, r.bytes("iv")?, data),
         "AES-CBC" => aes::cbc_decrypt(key, r.bytes("iv")?, data),
@@ -181,7 +182,7 @@ fn cipher(alg: &str, r: &Request, key: &[u8], encrypt: bool, data: &[u8]) -> Res
         "AES-KW" if encrypt => aes::kw_wrap(key, data),
         "AES-KW" => aes::kw_unwrap(key, data),
         "RSA-OAEP" => {
-            let (hash, label) = (r.hash()?, r.optional("label").unwrap_or_default());
+            let (hash, label) = (sealed.hash()?, r.optional("label").unwrap_or_default());
             if encrypt { rsa::encrypt(&rsa::from_spki(key)?, hash, label, data) } else { rsa::decrypt(&rsa::from_pkcs8(key)?, hash, label, data) }
         }
         _ => Err(not_supported(format!("{alg} cannot encrypt or decrypt"))),
@@ -195,7 +196,7 @@ fn crypt(r: &Request, encrypt: bool) -> Result<Vec<u8>, Failure> {
     }
     let key = r.key("key")?;
     key.require(alg, if encrypt { Usage::Encrypt } else { Usage::Decrypt }, keys::role(alg, !encrypt)?)?;
-    cipher(alg, r, &key.material, encrypt, r.bytes("data")?)
+    cipher(alg, r, &key, encrypt, r.bytes("data")?)
 }
 
 fn wrap(r: &Request) -> Result<Vec<u8>, Failure> {
@@ -204,14 +205,14 @@ fn wrap(r: &Request) -> Result<Vec<u8>, Failure> {
     wrapping.require(alg, Usage::WrapKey, keys::role(alg, false)?)?;
     let target = r.part("export")?;
     let exported = keys::export(&target, &target.key("key")?)?.into_bytes()?;
-    cipher(alg, r, &wrapping.material, true, &exported)
+    cipher(alg, r, &wrapping, true, &exported)
 }
 
 fn unwrap(r: &Request) -> Result<Value, Failure> {
     let alg = r.text("alg")?;
     let unwrapping = r.key("key")?;
     unwrapping.require(alg, Usage::UnwrapKey, keys::role(alg, true)?)?;
-    let plain = cipher(alg, r, &unwrapping.material, false, r.bytes("data")?)?;
+    let plain = cipher(alg, r, &unwrapping, false, r.bytes("data")?)?;
     keys::import(&r.part("import")?, &plain)
 }
 
@@ -226,14 +227,14 @@ fn sign(r: &Request) -> Result<Vec<u8>, Failure> {
     let alg = r.text("alg")?;
     let key = r.key("key")?;
     key.require(alg, Usage::Sign, keys::role(alg, true)?)?;
-    let (key, data) = (key.material.as_slice(), r.bytes("data")?);
+    let (sealed, key, data) = (&key, key.material.as_slice(), r.bytes("data")?);
     match alg {
-        "HMAC" => Ok(r.hash()?.mac(key, data)),
+        "HMAC" => Ok(sealed.hash()?.mac(key, data)),
         "ECDSA" => {
-            let curve = r.curve()?;
+            let curve = sealed.curve()?;
             ec::Private::from_pkcs8(curve, key)?.sign(curve, r.hash()?, data)
         }
-        "RSASSA-PKCS1-v1_5" | "RSA-PSS" => rsa::sign(&rsa::from_pkcs8(key)?, rsa_scheme(alg, r)?, r.hash()?, data),
+        "RSASSA-PKCS1-v1_5" | "RSA-PSS" => rsa::sign(&rsa::from_pkcs8(key)?, rsa_scheme(alg, r)?, sealed.hash()?, data),
         "Ed25519" => Okp::Ed25519.sign(&Okp::Ed25519.read_pkcs8(key)?, data),
         _ => Err(not_supported(format!("{alg} cannot sign"))),
     }
@@ -243,26 +244,30 @@ fn verify(r: &Request) -> Result<bool, Failure> {
     let alg = r.text("alg")?;
     let key = r.key("key")?;
     key.require(alg, Usage::Verify, keys::role(alg, false)?)?;
-    let (key, data, signature) = (key.material.as_slice(), r.bytes("data")?, r.bytes("signature")?);
+    let (sealed, key, data, signature) = (&key, key.material.as_slice(), r.bytes("data")?, r.bytes("signature")?);
     match alg {
-        "HMAC" => Ok(r.hash()?.mac_matches(key, data, signature)),
+        "HMAC" => Ok(sealed.hash()?.mac_matches(key, data, signature)),
         "ECDSA" => {
-            let curve = r.curve()?;
+            let curve = sealed.curve()?;
             ec::verify(curve, &ec::Public::from_spki(curve, key)?, r.hash()?, data, signature)
         }
-        "RSASSA-PKCS1-v1_5" | "RSA-PSS" => Ok(rsa::verify(&rsa::from_spki(key)?, rsa_scheme(alg, r)?, r.hash()?, data, signature)),
+        "RSASSA-PKCS1-v1_5" | "RSA-PSS" => Ok(rsa::verify(&rsa::from_spki(key)?, rsa_scheme(alg, r)?, sealed.hash()?, data, signature)),
         "Ed25519" => Ok(Okp::Ed25519.verify(&Okp::Ed25519.read_spki(key)?, data, signature)),
         _ => Err(not_supported(format!("{alg} cannot verify"))),
     }
 }
 
-fn peer(alg: &str, r: &Request) -> Result<Key, Failure> {
+fn peer(base: &Key, r: &Request) -> Result<Key, Failure> {
+    let alg = base.meta.alg.as_str();
     let peer = r.key("public")?;
     if peer.meta.kind != KeyType::Public {
         return Err(invalid_access("The public member is not a public key"));
     }
     if peer.meta.alg != alg {
         return Err(invalid_access(format!("The public key is not an {alg} key")));
+    }
+    if peer.meta.params.curve != base.meta.params.curve {
+        return Err(invalid_access("The keys are on different curves"));
     }
     Ok(peer)
 }
@@ -278,14 +283,14 @@ fn derive(r: &Request, usage: Usage) -> Result<Vec<u8>, Failure> {
         "HKDF" => kdf::hkdf(r.hash()?, key, r.bytes("salt")?, r.bytes("info")?, needed()?),
         "PBKDF2" => kdf::pbkdf2(r.hash()?, key, r.bytes("salt")?, r.count("iterations")?, needed()?),
         "ECDH" => {
-            let curve = r.curve()?;
-            let public = peer(alg, r)?;
+            let curve = base.curve()?;
+            let public = peer(&base, r)?;
             let secret = ec::Private::from_pkcs8(curve, key)?.agree(curve, &ec::Public::from_spki(curve, &public.material)?)?;
             first_bits(secret, length)
         }
         "X25519" => {
             let private = Okp::X25519.read_pkcs8(key)?;
-            let public = Okp::X25519.read_spki(&peer(alg, r)?.material)?;
+            let public = Okp::X25519.read_spki(&peer(&base, r)?.material)?;
             first_bits(Okp::X25519.agree(&private, &public)?, length)
         }
         _ => Err(not_supported(format!("{alg} cannot derive bits"))),
@@ -394,6 +399,10 @@ mod tests {
         ])
     }
 
+    fn bound(created: &Value, alg: &str, param: &str, value: &str) -> Input {
+        with(handle(created, alg), param, text(value))
+    }
+
     fn with(mut handle: Input, name: &str, value: Input) -> Input {
         if let Input::Object(fields) = &mut handle {
             fields.retain(|(key, _)| key != name);
@@ -419,7 +428,7 @@ mod tests {
             ],
         )
         .unwrap();
-        handle(&created, alg)
+        if alg == "HMAC" { bound(&created, alg, "hash", "SHA-256") } else { handle(&created, alg) }
     }
 
     fn holds(value: &Value, needle: &[u8]) -> bool {
@@ -502,8 +511,8 @@ mod tests {
                     vec![
                         ("alg", text("ECDH")),
                         ("curve", text("P-384")),
-                        ("key", handle(field(mine, "privateKey"), "ECDH")),
-                        ("public", handle(field(theirs, "publicKey"), "ECDH")),
+                        ("key", bound(field(mine, "privateKey"), "ECDH", "curve", "P-384")),
+                        ("public", bound(field(theirs, "publicKey"), "ECDH", "curve", "P-384")),
                         ("length", Input::Number(100.0)),
                     ],
                 )
@@ -517,8 +526,8 @@ mod tests {
         let swapped = vec![
             ("alg", text("ECDH")),
             ("curve", text("P-384")),
-            ("key", handle(field(&a, "privateKey"), "ECDH")),
-            ("public", handle(field(&b, "privateKey"), "ECDH")),
+            ("key", bound(field(&a, "privateKey"), "ECDH", "curve", "P-384")),
+            ("public", bound(field(&b, "privateKey"), "ECDH", "curve", "P-384")),
         ];
         assert_eq!(code(call("deriveBits", swapped)).as_deref(), Some("InvalidAccessError"));
     }
@@ -611,6 +620,58 @@ mod tests {
         assert_eq!(code(import("raw", vec![7; 65537])).as_deref(), Some("DataError"));
         let jwk = format!(r#"{{"kty":"oct","k":"{}"}}"#, jwk::encode(&[7; 65537]).as_str().unwrap());
         assert_eq!(code(import("jwk", jwk.into_bytes())).as_deref(), Some("DataError"));
+    }
+
+    #[test]
+    fn a_keys_hash_and_curve_are_the_ones_it_was_made_with() {
+        let mac = import_raw("HMAC", b"key", true, &["sign"]);
+        let sign = |key: Input, hash: &str| call("sign", vec![("alg", text("HMAC")), ("hash", text(hash)), ("key", key), ("data", bytes(b"m"))]);
+        for asked in ["SHA-1", "SHA-512"] {
+            assert_eq!(output(sign(copy(&mac), asked).unwrap()), Hash::Sha256.mac(b"key", b"m"), "{asked}");
+            assert_eq!(code(sign(with(copy(&mac), "hash", text(asked)), asked)).as_deref(), Some("DataError"), "{asked}");
+        }
+        let Value::Json(jwk) = call("export", vec![("key", copy(&mac)), ("format", text("jwk")), ("hash", text("SHA-1"))]).unwrap() else {
+            panic!("not a jwk")
+        };
+        assert_eq!(jwk["alg"], "HS256");
+        let rsa = "RSASSA-PKCS1-v1_5";
+        let pair = call(
+            "generate",
+            vec![
+                ("alg", text(rsa)),
+                ("modulusLength", Input::Number(1024.0)),
+                ("publicExponent", bytes(&[1, 0, 1])),
+                ("hash", text("SHA-256")),
+                ("extractable", Input::Bool(true)),
+                ("usages", usages(&["sign", "verify"])),
+            ],
+        )
+        .unwrap();
+        let (signer, checker) = (bound(field(&pair, "privateKey"), rsa, "hash", "SHA-256"), bound(field(&pair, "publicKey"), rsa, "hash", "SHA-256"));
+        let signature = output(call("sign", vec![("alg", text(rsa)), ("hash", text("SHA-1")), ("key", copy(&signer)), ("data", bytes(b"m"))]).unwrap());
+        let verify = |hash: &str| {
+            call("verify", vec![("alg", text(rsa)), ("hash", text(hash)), ("key", copy(&checker)), ("data", bytes(b"m")), ("signature", bytes(&signature))])
+        };
+        assert!(matches!(verify("SHA-256").unwrap(), Value::Bool(true)), "the SHA-1 request signed with SHA-1");
+        assert!(matches!(verify("SHA-1").unwrap(), Value::Bool(true)));
+        let relabelled = with(copy(&signer), "hash", text("SHA-1"));
+        assert_eq!(
+            code(call("sign", vec![("alg", text(rsa)), ("hash", text("SHA-1")), ("key", relabelled), ("data", bytes(b"m"))])).as_deref(),
+            Some("DataError")
+        );
+        let pair = call(
+            "generate",
+            vec![("alg", text("ECDSA")), ("curve", text("P-256")), ("extractable", Input::Bool(true)), ("usages", usages(&["sign", "verify"]))],
+        )
+        .unwrap();
+        let signer = bound(field(&pair, "privateKey"), "ECDSA", "curve", "P-256");
+        let ecdsa = |key: Input, curve: &str| {
+            call("sign", vec![("alg", text("ECDSA")), ("curve", text(curve)), ("hash", text("SHA-256")), ("key", key), ("data", bytes(b"m"))])
+        };
+        assert_eq!(output(ecdsa(copy(&signer), "P-384").unwrap()).len(), 64);
+        assert_eq!(code(ecdsa(with(copy(&signer), "curve", text("P-384")), "P-384")).as_deref(), Some("DataError"));
+        let Value::Json(jwk) = call("export", vec![("key", signer), ("format", text("jwk")), ("curve", text("P-521"))]).unwrap() else { panic!("not a jwk") };
+        assert_eq!(jwk["crv"], "P-256");
     }
 
     #[test]
@@ -779,7 +840,7 @@ mod tests {
             let unwrapped = unwrap_with(format, &["sign"], false).unwrap();
             assert!(!holds(&unwrapped, &material), "{format}");
             assert!(!holds(&unwrapped, jwk::encode(&material).as_str().unwrap().as_bytes()), "{format}");
-            let key = handle(&unwrapped, "HMAC");
+            let key = bound(&unwrapped, "HMAC", "hash", "SHA-256");
             let tag = output(call("sign", vec![("alg", text("HMAC")), ("hash", text("SHA-256")), ("key", copy(&key)), ("data", bytes(b"m"))]).unwrap());
             assert_eq!(tag, Hash::Sha256.mac(&material, b"m"));
             assert_eq!(code(call("export", vec![("key", key), ("format", text("raw"))])).as_deref(), Some("InvalidAccessError"));
@@ -839,7 +900,7 @@ mod tests {
             vec![("alg", text("ECDSA")), ("curve", text("P-256")), ("extractable", Input::Bool(true)), ("usages", usages(&["sign", "verify"]))],
         )
         .unwrap();
-        let private = handle(field(&pair, "privateKey"), "ECDSA");
+        let private = bound(field(&pair, "privateKey"), "ECDSA", "curve", "P-256");
         let Value::Json(exported) = call("export", vec![("key", private), ("format", text("jwk")), ("curve", text("P-256"))]).unwrap() else {
             panic!("not a jwk")
         };

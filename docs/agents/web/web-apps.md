@@ -793,7 +793,7 @@
     `CryptoKey` 能结构化克隆 (postMessage、IndexedDB): `clone.ts` 的 `sealedSerializable` 让序列化走 `cloneHooks` 的第三个参数 (只有运行时的序列化器拿得到的
     `write`), 原型上的标记函数只抛 `DataCloneError`, 页面拿不到密钥字节; 别的对象伪造的 `CryptoKey` 载荷也报 `DataCloneError`.
     密钥材料不在 JS 里: `CryptoKey` 的槽存的是 Rust 封好的密文 (`src/host/crypto/seal.rs`: 版本字节、12 字节随机数、AES-256-GCM,
-    附加数据是密钥的 type、extractable、算法名和用途集合; 封装密钥每个用户一份, `$XDG_DATA_HOME/acde/webcrypto-seal.key`, 0600, 不覆盖地建一次 (已有的文件每次读时去掉组和其他人的权限),
+    附加数据是密钥的 type、extractable、算法名、用途集合和造它时定下的散列 (HMAC、RSA) 与曲线 (ECDSA、ECDH), 句柄把散列和曲线也带上 (`keyHandle`); 用这把密钥时 Rust 只用封进去的散列和曲线, 请求里的不算 (HMAC-SHA-256 的密钥当不了 SHA-1, ECDSA 的签名散列和 HKDF / PBKDF2 的散列照规范仍按每次请求); 封装密钥每个用户一份, `$XDG_DATA_HOME/acde/webcrypto-seal.key`, 0600, 不覆盖地建一次 (已有的文件每次读时去掉组和其他人的权限),
     建不了时这次进程用内存里的一把并记警告). 克隆、`postMessage`、IndexedDB 带的也是这份密文. 改了元数据的密文打不开 (`DataError`).
     封的时候不直接用这把主密钥, 而是按应用派生 (版本 2): HKDF-SHA256, info 是标签加 realm 的封装范围, 范围是启动器给的存储分区名
     (`app-<id>`、`desktop-<id>`、`backend-<id>`、`lock`, 经 grants 的 `seal` 进 realm; frame 随父 realm, worker 随页面, 所以同一个 web 里互传的密钥都打得开,

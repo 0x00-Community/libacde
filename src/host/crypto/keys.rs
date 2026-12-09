@@ -5,7 +5,7 @@ use super::hash::Hash;
 use super::jwk::{Exported, Jwk, Use};
 use super::okp::{self, Okp};
 use super::rsa;
-use super::seal::{Key, KeyType, Meta, Usage, Usages};
+use super::seal::{Key, KeyType, Meta, Params, Usage, Usages};
 use super::{Failure, Request, buffer, data, invalid_access, malformed, not_supported, operation, random_bits, syntax, truncate};
 use crate::host::binding::Value;
 
@@ -74,6 +74,14 @@ fn spec(alg: &str) -> Result<Spec, Failure> {
         "RSASSA-PKCS1-v1_5" | "RSA-PSS" => pair(Family::Rsa, &[Verify], &[Sign]),
         "RSA-OAEP" => pair(Family::Rsa, &[Encrypt, WrapKey], &[Decrypt, UnwrapKey]),
         _ => return Err(not_supported(format!("{alg} is not a supported algorithm"))),
+    })
+}
+
+fn params(family: Family, r: &Request) -> Result<Params, Failure> {
+    Ok(match family {
+        Family::Hmac | Family::Rsa => Params { hash: Some(r.hash()?), curve: None },
+        Family::Ec => Params { hash: None, curve: Some(r.curve()?) },
+        Family::Aes(_) | Family::Kdf | Family::Okp => Params::default(),
     })
 }
 
@@ -194,7 +202,7 @@ pub fn import(r: &Request, key_data: &[u8]) -> Result<Value, Failure> {
     if created.kind != KeyType::Public {
         not_empty(wanted.usages)?;
     }
-    let meta = Meta { kind: created.kind, extractable: wanted.extractable, alg: alg.to_owned(), usages: wanted.usages };
+    let meta = Meta { kind: created.kind, extractable: wanted.extractable, alg: alg.to_owned(), usages: wanted.usages, params: params(wanted.spec.family, r)? };
     Key { meta, material: created.material }.sealed(r.sealer(), created.extra)
 }
 
@@ -446,7 +454,7 @@ pub fn generate(r: &Request) -> Result<Value, Failure> {
             if ![128, 192, 256].contains(&length) {
                 return Err(operation("AES key length must be 128, 192 or 256 bits"));
             }
-            secret_key(r, alg, extractable, usages, random_bits(length), length)
+            secret_key(r, alg, Params::default(), extractable, usages, random_bits(length), length)
         }
         Family::Hmac => {
             only(usages, spec.secret)?;
@@ -458,38 +466,42 @@ pub fn generate(r: &Request) -> Result<Value, Failure> {
             if length as usize > HMAC_BYTES * 8 {
                 return Err(operation(format!("HMAC keys are at most {} bits", HMAC_BYTES * 8)));
             }
-            secret_key(r, alg, extractable, usages, random_bits(length), length)
+            secret_key(r, alg, Params { hash: Some(hash), curve: None }, extractable, usages, random_bits(length), length)
         }
         Family::Kdf => Err(not_supported(format!("{alg} cannot generate keys"))),
         Family::Ec => {
             only(usages, both)?;
             let curve = r.curve()?;
             let key = ec::Private::generate(curve);
-            key_pair(r, alg, &spec, extractable, usages, ec::Public(key.point.clone()).spki(curve)?, key.pkcs8(curve)?)
+            let params = Params { hash: None, curve: Some(curve) };
+            key_pair(r, alg, params, extractable, usages, ec::Public(key.point.clone()).spki(curve)?, key.pkcs8(curve)?)
         }
         Family::Okp => {
             only(usages, both)?;
             let okp = okp_of(alg)?;
             let private = okp.generate();
-            key_pair(r, alg, &spec, extractable, usages, okp.spki(&okp.public_of(&private))?, okp.pkcs8(&private)?)
+            key_pair(r, alg, Params::default(), extractable, usages, okp.spki(&okp.public_of(&private))?, okp.pkcs8(&private)?)
         }
         Family::Rsa => {
             only(usages, both)?;
+            let params = Params { hash: Some(r.hash()?), curve: None };
             let (public, private) = rsa::generate(r.count("modulusLength")?, r.bytes("publicExponent")?)?;
-            key_pair(r, alg, &spec, extractable, usages, public, private)
+            key_pair(r, alg, params, extractable, usages, public, private)
         }
     }
 }
 
-fn secret_key(r: &Request, alg: &str, extractable: bool, usages: Usages, material: Vec<u8>, length: u32) -> Result<Value, Failure> {
+fn secret_key(r: &Request, alg: &str, params: Params, extractable: bool, usages: Usages, material: Vec<u8>, length: u32) -> Result<Value, Failure> {
     not_empty(usages)?;
-    Key { meta: Meta { kind: KeyType::Secret, extractable, alg: alg.to_owned(), usages }, material }.sealed(r.sealer(), vec![("length", Value::from(length))])
+    let meta = Meta { kind: KeyType::Secret, extractable, alg: alg.to_owned(), usages, params };
+    Key { meta, material }.sealed(r.sealer(), vec![("length", Value::from(length))])
 }
 
-fn key_pair(r: &Request, alg: &str, spec: &Spec, extractable: bool, usages: Usages, public: Vec<u8>, private: Vec<u8>) -> Result<Value, Failure> {
+fn key_pair(r: &Request, alg: &str, params: Params, extractable: bool, usages: Usages, public: Vec<u8>, private: Vec<u8>) -> Result<Value, Failure> {
+    let spec = spec(alg)?;
     let private_usages = usages.and(spec.private);
     not_empty(private_usages)?;
-    let meta = |kind, extractable, usages| Meta { kind, extractable, alg: alg.to_owned(), usages };
+    let meta = |kind, extractable, usages| Meta { kind, extractable, alg: alg.to_owned(), usages, params };
     let public = Key { meta: meta(KeyType::Public, true, usages.and(spec.public)), material: public }.sealed(r.sealer(), Vec::new())?;
     let private = Key { meta: meta(KeyType::Private, extractable, private_usages), material: private }.sealed(r.sealer(), Vec::new())?;
     Ok(Value::Object(vec![("publicKey", public), ("privateKey", private)]))
@@ -532,7 +544,7 @@ pub fn export(r: &Request, key: &Key) -> Result<ExportedKey, Failure> {
     match (spec.family, format) {
         (Family::Aes(_) | Family::Hmac, Format::Raw) => Ok(ExportedKey::Bytes(material.to_vec())),
         (Family::Aes(suffix), Format::Jwk) => jwk(Exported::new("oct").bytes("k", material).text("alg", &format!("A{}{suffix}", material.len() * 8))),
-        (Family::Hmac, Format::Jwk) => jwk(Exported::new("oct").bytes("k", material).text("alg", hmac_jwk_alg(r.hash()?))),
+        (Family::Hmac, Format::Jwk) => jwk(Exported::new("oct").bytes("k", material).text("alg", hmac_jwk_alg(key.hash()?))),
         (Family::Ec | Family::Okp | Family::Rsa, Format::Spki) => {
             key.require_type(KeyType::Public)?;
             Ok(ExportedKey::Bytes(material.to_vec()))
@@ -543,14 +555,14 @@ pub fn export(r: &Request, key: &Key) -> Result<ExportedKey, Failure> {
         }
         (Family::Ec, Format::Raw) => {
             key.require_type(KeyType::Public)?;
-            Ok(ExportedKey::Bytes(ec::Public::from_spki(r.curve()?, material)?.0))
+            Ok(ExportedKey::Bytes(ec::Public::from_spki(key.curve()?, material)?.0))
         }
         (Family::Okp, Format::Raw) => {
             key.require_type(KeyType::Public)?;
             Ok(ExportedKey::Bytes(okp_of(alg)?.read_spki(material)?.to_vec()))
         }
         (Family::Ec, Format::Jwk) => {
-            let curve = r.curve()?;
+            let curve = key.curve()?;
             let (point, scalar) = if private {
                 let key = ec::Private::from_pkcs8(curve, material)?;
                 (key.point, Some(key.scalar))
@@ -559,7 +571,7 @@ pub fn export(r: &Request, key: &Key) -> Result<ExportedKey, Failure> {
             };
             let public = ec::Public(point);
             let (x, y) = public.coordinates(curve);
-            let exported = Exported::new("EC").text("crv", r.text("curve")?).bytes("x", x).bytes("y", y);
+            let exported = Exported::new("EC").text("crv", curve.name()).bytes("x", x).bytes("y", y);
             jwk(match scalar {
                 Some(d) => exported.bytes("d", &d),
                 None => exported,
@@ -584,7 +596,7 @@ pub fn export(r: &Request, key: &Key) -> Result<ExportedKey, Failure> {
         }
         (Family::Rsa, Format::Jwk) => {
             let parts = if private { rsa::private_components(&rsa::from_pkcs8(material)?)? } else { rsa::public_components(&rsa::from_spki(material)?) };
-            let mut exported = Exported::new("RSA").text("alg", rsa_jwk_alg(alg, r.hash()?)).bytes("n", &parts.n).bytes("e", &parts.e);
+            let mut exported = Exported::new("RSA").text("alg", rsa_jwk_alg(alg, key.hash()?)).bytes("n", &parts.n).bytes("e", &parts.e);
             if let Some(members) = parts.private {
                 for (name, value) in ["d", "p", "q", "dp", "dq", "qi"].into_iter().zip(members) {
                     exported = exported.bytes(name, &value);

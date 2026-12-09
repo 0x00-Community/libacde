@@ -2,6 +2,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use super::ec::Curve;
+use super::hash::Hash;
 use super::{Failure, aes, data, invalid_access, malformed};
 use crate::host::binding::{Input, Value};
 
@@ -161,12 +163,48 @@ impl Usages {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Params {
+    pub hash: Option<Hash>,
+    pub curve: Option<Curve>,
+}
+
+impl Params {
+    fn tags(self) -> [u8; 2] {
+        let hash = match self.hash {
+            None => 0,
+            Some(Hash::Sha1) => 1,
+            Some(Hash::Sha256) => 2,
+            Some(Hash::Sha384) => 3,
+            Some(Hash::Sha512) => 4,
+        };
+        let curve = match self.curve {
+            None => 0,
+            Some(Curve::P256) => 1,
+            Some(Curve::P384) => 2,
+            Some(Curve::P521) => 3,
+        };
+        [hash, curve]
+    }
+
+    fn read(input: &Input) -> Result<Params, Failure> {
+        let named = |name: &str| match input.get(name) {
+            None | Some(Input::Undefined) => Ok(None),
+            Some(given) => given.as_str().map(Some).ok_or_else(|| malformed(format!("crypto: the key {name} is not a string"))),
+        };
+        let hash = named("hash")?.map(|name| Hash::named(name).ok_or_else(|| malformed("crypto: the key hash is not known"))).transpose()?;
+        let curve = named("curve")?.map(|name| Curve::named(name).ok_or_else(|| malformed("crypto: the key curve is not known"))).transpose()?;
+        Ok(Params { hash, curve })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Meta {
     pub kind: KeyType,
     pub extractable: bool,
     pub alg: String,
     pub usages: Usages,
+    pub params: Params,
 }
 
 impl Meta {
@@ -178,6 +216,7 @@ impl Meta {
         out.extend_from_slice(&(self.alg.len() as u32).to_be_bytes());
         out.extend_from_slice(self.alg.as_bytes());
         out.extend_from_slice(&self.usages.0.to_be_bytes());
+        out.extend_from_slice(&self.params.tags());
         out
     }
 
@@ -188,7 +227,7 @@ impl Meta {
             _ => return Err(malformed("crypto: the key extractable flag is not a boolean")),
         };
         let alg = input.get("alg").and_then(Input::as_str).ok_or_else(|| malformed("crypto: the key algorithm is not a string"))?;
-        Ok(Meta { kind, extractable, alg: alg.to_owned(), usages: Usages::read(input.get("usages"))? })
+        Ok(Meta { kind, extractable, alg: alg.to_owned(), usages: Usages::read(input.get("usages"))?, params: Params::read(input)? })
     }
 }
 
@@ -214,6 +253,14 @@ impl Key {
             return Err(invalid_access(format!("The key does not support the '{}' operation", usage.name())));
         }
         self.require_type(kind)
+    }
+
+    pub fn hash(&self) -> Result<Hash, Failure> {
+        self.meta.params.hash.ok_or_else(|| data(format!("The {} key has no hash", self.meta.alg)))
+    }
+
+    pub fn curve(&self) -> Result<Curve, Failure> {
+        self.meta.params.curve.ok_or_else(|| data(format!("The {} key has no curve", self.meta.alg)))
     }
 
     pub fn require_type(&self, kind: KeyType) -> Result<(), Failure> {
@@ -352,7 +399,13 @@ mod tests {
     use crate::storage::testing::TempDir;
 
     fn meta() -> Meta {
-        Meta { kind: KeyType::Secret, extractable: false, alg: "AES-GCM".into(), usages: Usages::of(&[Usage::Encrypt, Usage::Decrypt]) }
+        Meta {
+            kind: KeyType::Secret,
+            extractable: false,
+            alg: "AES-GCM".into(),
+            usages: Usages::of(&[Usage::Encrypt, Usage::Decrypt]),
+            params: Params::default(),
+        }
     }
 
     fn unscoped() -> Sealer {
@@ -373,6 +426,8 @@ mod tests {
             Meta { alg: "AES-CBC".into(), ..meta() },
             Meta { usages: Usages::of(&[Usage::Encrypt]), ..meta() },
             Meta { usages: Usages::of(&[Usage::Encrypt, Usage::Decrypt, Usage::WrapKey]), ..meta() },
+            Meta { params: Params { hash: Some(Hash::Sha256), curve: None }, ..meta() },
+            Meta { params: Params { hash: None, curve: Some(Curve::P256) }, ..meta() },
         ];
         for changed in tampered {
             assert_eq!(unseal(&sealer, &changed, &sealed).err().unwrap().code.as_deref(), Some("DataError"), "{changed:?}");
