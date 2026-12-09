@@ -1,6 +1,8 @@
 extern crate alloc;
 
 
+#[cfg(test)]
+mod alloc_probe;
 mod ffi;
 pub mod gpu;
 mod host;
