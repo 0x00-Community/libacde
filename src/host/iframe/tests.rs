@@ -566,3 +566,22 @@ fn keys_and_typed_text_go_to_the_focused_frame_and_the_parent_never_sees_them() 
     assert_eq!(focused(), None, "a press that lands in no frame focuses the parent");
     super::clear();
 }
+
+#[test]
+fn a_page_and_all_its_frames_hold_at_most_max_frames_at_once() {
+    link::clear();
+    let mut seats: Vec<link::Seat> = (0..super::MAX_FRAMES).map(|_| link::tree().seat(super::MAX_FRAMES).expect("a seat")).collect();
+    assert!(link::tree().seat(super::MAX_FRAMES).is_none(), "one frame too many");
+    let app = window("http://acde.local/");
+    let child = linked(1, 1, app.frame(None).held(), load(&app, "", Some("<p>x</p>")));
+    let nested = std::thread::spawn(move || {
+        link::enter(child);
+        link::tree().seat(super::MAX_FRAMES).is_some()
+    });
+    assert!(!nested.join().expect("the frame's thread"), "a frame's own frames count against its page");
+    seats.pop();
+    let first = link::tree().seat(super::MAX_FRAMES);
+    assert!(first.is_some(), "a closed frame frees its seat");
+    drop((seats, first));
+    link::clear();
+}

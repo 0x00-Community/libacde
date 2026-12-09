@@ -661,7 +661,8 @@
 - **iframe** (src/host `iframe/`, acde-dom `dom/iframe/`, 页面胶水 `page/src/iframe/`):
   - 每个连进文档的 `<iframe>` 一个子文档, 跑在父页面起的自己的线程上 (V8 `acde-frame`, 8 MiB 栈; j8 构建里是 j8 页面线程), 自己的 isolate、
     事件循环和渲染文档; 名字 `<web>/iframe-<n>` 进日志. 元素连进文档 (插入或解析出来) 时 `iframes.open(元素, {url, srcdoc})` 起, 断开时 `close` 停,
-    父页面结束时全部停. 最多嵌套 8 层, 再深的不加载 (日志里记一条).
+    父页面结束时全部停. 最多嵌套 8 层, 再深的不加载 (日志里记一条); 一个页面连同它所有层的 frame 同时最多 64 个 (每个 frame 一条线程, 带页面那么大的堆预算),
+    多出的 `<iframe>` 也不加载、记一条, 关掉一个就空出一个 (`link.rs` 的 `Tree` / `Seat`, 整棵树共用一个计数).
   - 子文档和父页面用同一个页面胶水 (`worker.ts` 的入口按 `init.kind` 分到 `bootFrame`), 它的 `Platform` 是 `iframe/window.rs` 的 `Embedding`:
     认领到的窗口不是宿主窗口, 尺寸是 `<iframe>` 内容盒的大小 (CSS 像素取整, 缩放同父页面), 事件从一个 `Inbox` 来.
   - 源和来源都在 Rust 定 (`iframe/document.rs`, 子文档的源在 `src/host/origin.rs` 的 realm 里): 父页面只给 `url`、`srcdoc`、自己要的

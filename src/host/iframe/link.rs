@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::host::binding::{Args, Callback, Value};
@@ -16,6 +17,25 @@ pub(super) struct Link {
     navigation: Mutex<Option<Authority>>,
     ancestor: Mutex<Option<Authority>>,
     child: Mutex<Mailbox>,
+    tree: Arc<Tree>,
+}
+
+#[derive(Default)]
+pub(super) struct Tree(AtomicUsize);
+
+impl Tree {
+    pub(super) fn seat(self: &Arc<Self>, most: usize) -> Option<Seat> {
+        self.0.try_update(Ordering::AcqRel, Ordering::Acquire, |held| (held < most).then_some(held + 1)).ok()?;
+        Some(Seat(self.clone()))
+    }
+}
+
+pub(super) struct Seat(Arc<Tree>);
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 #[derive(Default)]
@@ -35,6 +55,7 @@ pub(super) const NAVIGATING: [&str; 4] = ["navigate", "parent", "top", "open"];
 realm_local! {
     static LISTENER: RefCell<Option<Callback>> = const { RefCell::new(None) };
     static UP: RefCell<Option<Arc<Link>>> = const { RefCell::new(None) };
+    static ROOT: RefCell<Option<Arc<Tree>>> = const { RefCell::new(None) };
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -76,6 +97,7 @@ impl Link {
             navigation: Mutex::default(),
             ancestor: Mutex::default(),
             child: Mutex::default(),
+            tree: tree(),
         })
     }
 
@@ -172,6 +194,10 @@ pub(super) fn ancestors() -> Vec<Held> {
     std::iter::once(own).chain(above).collect()
 }
 
+pub(super) fn tree() -> Arc<Tree> {
+    UP.with(|u| u.borrow().as_ref().map(|link| link.tree.clone())).unwrap_or_else(|| ROOT.with(|r| r.borrow_mut().get_or_insert_with(Arc::default).clone()))
+}
+
 pub(super) fn depth() -> u32 {
     UP.with(|u| u.borrow().as_ref().map_or(0, |link| link.depth))
 }
@@ -199,4 +225,5 @@ pub(super) fn to_parent(letter: Letter, relayed: Option<&Authority>) {
 pub(super) fn clear() {
     LISTENER.with(|l| l.borrow_mut().take());
     UP.with(|u| u.borrow_mut().take());
+    ROOT.with(|r| r.borrow_mut().take());
 }
