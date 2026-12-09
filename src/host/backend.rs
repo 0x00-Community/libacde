@@ -155,10 +155,90 @@ fn scheme_request(to: &Dial, path: String, headers: Vec<Vec<String>>) -> Result<
     crate::host::schemes::backend_request(&path, headers).map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))
 }
 
-fn outgoing(to: &Dial, path: String, headers: Vec<Vec<String>>, credentials: Option<&Credentials>) -> Result<(String, Vec<Vec<String>>), Error> {
-    let headers = with_cookies(headers, credentials);
-    let (path, headers) = scheme_request(to, path, headers)?;
-    Ok((path, stamped(to, headers)))
+struct Asked {
+    host: Option<String>,
+    origin: Option<String>,
+    referer: bool,
+    preflight: Vec<Vec<String>>,
+}
+
+fn is_preflight_value(name: &str, value: &str) -> bool {
+    match name {
+        "access-control-request-method" => crate::runtime::is_token(value),
+        _ => value.split(',').map(str::trim).all(crate::runtime::is_token),
+    }
+}
+
+fn asked(method: Option<&str>, headers: &mut Vec<Vec<String>>) -> Asked {
+    let mut asked = Asked { host: None, origin: None, referer: false, preflight: Vec::new() };
+    let options = method.is_some_and(|method| method.eq_ignore_ascii_case("OPTIONS"));
+    headers.retain(|pair| {
+        let [name, value] = pair.as_slice() else { return true };
+        let lower = name.to_ascii_lowercase();
+        match lower.as_str() {
+            "host" => asked.host = Some(value.trim().to_owned()),
+            "origin" => asked.origin = Some(value.trim().to_owned()),
+            "referer" => asked.referer = true,
+            "access-control-request-method" | "access-control-request-headers" if options && is_preflight_value(&lower, value.trim()) => {
+                asked.preflight.push(vec![lower.clone(), value.trim().to_owned()]);
+            }
+            _ => return !crate::runtime::forbidden_header(name, value),
+        }
+        false
+    });
+    asked
+}
+
+fn backend_host(asked: Option<&str>, port: Option<u16>) -> String {
+    let with_port = port.map(|port| format!("localhost:{port}"));
+    match asked {
+        Some(host) if with_port.as_deref() == Some(host) => host.to_owned(),
+        _ => "localhost".to_owned(),
+    }
+}
+
+fn backend_origin(realm: &crate::host::origin::Realm, scheme: bool, host: &str, asked: Option<&str>) -> String {
+    let own = realm.origin().serialized();
+    let home = !scheme && realm.origin().tuple() == Some(crate::host::origin::HOME);
+    match asked {
+        Some("null") => "null".to_owned(),
+        Some(given) if home && given == crate::host::origin::HOME => given.to_owned(),
+        _ if home => format!("http://{host}"),
+        _ => own,
+    }
+}
+
+fn outgoing(
+    to: &Dial,
+    port: Option<u16>,
+    method: Option<&str>,
+    path: String,
+    mut headers: Vec<Vec<String>>,
+    credentials: Option<&Credentials>,
+) -> Result<(String, Vec<Vec<String>>), Error> {
+    if !is_backend(to) {
+        let (path, headers) = scheme_request(to, path, with_cookies(headers, credentials))?;
+        return Ok((path, stamped(to, headers)));
+    }
+    let asked = asked(method, &mut headers);
+    let scheme = !(path.is_empty() || path.starts_with('/'));
+    let (path, headers) = scheme_request(to, path, with_cookies(headers, credentials))?;
+    let mut headers = stamped(to, headers);
+    if !scheme {
+        headers.push(vec!["host".to_owned(), backend_host(asked.host.as_deref(), port)]);
+    }
+    let host = headers.iter().rev().find(|pair| pair[0].eq_ignore_ascii_case("host")).map(|pair| pair[1].clone()).unwrap_or_default();
+    let realm = crate::host::origin::current();
+    let safe = method.is_some_and(|method| method.eq_ignore_ascii_case("GET") || method.eq_ignore_ascii_case("HEAD"));
+    if asked.origin.is_some() || !safe {
+        headers.push(vec!["origin".to_owned(), backend_origin(&realm, scheme, &host, asked.origin.as_deref())]);
+    }
+    let own = realm.origin().serialized();
+    if asked.referer && own != "null" {
+        headers.push(vec!["referer".to_owned(), format!("{own}/")]);
+    }
+    headers.extend(asked.preflight);
+    Ok((path, headers))
 }
 
 pub(crate) fn adopt(Config { sockets, app, window }: Config) {
@@ -213,10 +293,10 @@ fn policy(options: &serde_json::Value) -> FetchPolicy {
     }
 }
 
-fn dial(args: &mut dyn Args, i: usize, options: Option<usize>) -> Result<Dial, Error> {
+fn dial(args: &mut dyn Args, i: usize, options: Option<usize>) -> Result<(Dial, Option<u16>), Error> {
     if args.is_string(i) {
         let given = options.filter(|&at| args.given(at)).and_then(|at| args.json(at)).unwrap_or_default();
-        return Ok(Dial::Web { url: args.string(i), policy: policy(&given) });
+        return Ok((Dial::Web { url: args.string(i), policy: policy(&given) }, None));
     }
     let port = args.f64(i);
     if !(0.0..=65535.0).contains(&port) || port.fract() != 0.0 {
@@ -226,12 +306,12 @@ fn dial(args: &mut dyn Args, i: usize, options: Option<usize>) -> Result<Dial, E
         return Err(Error::new(ErrorKind::Type, format!("{NAME}: a document of an opaque origin does not reach the app's backend")));
     }
     if let Some(app) = STATE.with(|s| s.borrow().app.clone()) {
-        return Ok(Dial::App { app, port: port as u16 });
+        return Ok((Dial::App { app, port: port as u16 }, Some(port as u16)));
     }
     let Some(sockets) = STATE.with(|s| s.borrow().sockets.clone()) else {
         return Err(Error::new(ErrorKind::Type, format!("{NAME}: this app has no backend")));
     };
-    Ok(Dial::Socket(sockets.join(format!("{port}.sock")).to_string_lossy().into_owned()))
+    Ok((Dial::Socket(sockets.join(format!("{port}.sock")).to_string_lossy().into_owned()), Some(port as u16)))
 }
 
 fn headers(args: &mut dyn Args, i: usize) -> Result<Vec<Vec<String>>, Error> {
@@ -447,7 +527,7 @@ fn connection(args: &mut dyn Args, websocket: bool) -> Option<u32> {
 
 crate::host::binding::natives! { pub(crate) BACKEND:
     "request" => fn request(args) {
-        let to = dial(args, 0, Some(7))?;
+        let (to, port) = dial(args, 0, Some(7))?;
         let method = args.string(1);
         let path = args.string(2);
         let headers = headers(args, 3)?;
@@ -463,7 +543,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
             return Err(Error::new(ErrorKind::Type, format!("{NAME}: the body is a Uint8Array, the size of a streamed body (-1 when unknown) or null")));
         };
         let credentials = credentials(&to, &path, args.bool(6));
-        let (path, headers) = outgoing(&to, path, headers, credentials.as_ref())?;
+        let (path, headers) = outgoing(&to, port, Some(&method), path, headers, credentials.as_ref())?;
         let on_event = args.callback(5);
         open(on_event, false, upload, credentials, |client, deliver| client.request(to, method, path, headers, body, deliver))
     }
@@ -499,7 +579,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         Ok(Value::Undefined)
     }
     "requestSync" => fn request_sync(args) {
-        let to = dial(args, 0, Some(6))?;
+        let (to, port) = dial(args, 0, Some(6))?;
         let (stopping, page) = match crate::host::worker::stopping() {
             Some(stopping) => (stopping, false),
             None => match crate::host::webnative::page_stopping() {
@@ -520,7 +600,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
             None
         };
         let credentials = credentials(&to, &path, args.bool(5));
-        let (path, headers) = outgoing(&to, path, headers, credentials.as_ref())?;
+        let (path, headers) = outgoing(&to, port, Some(&method), path, headers, credentials.as_ref())?;
         let started = std::time::Instant::now();
         let shown = log::log_enabled!(target: "perf::sync", log::Level::Debug).then(|| path.clone());
         let events = idle_while(page, || blocking(to, method, path, headers, body, &stopping, credentials.as_ref()));
@@ -532,14 +612,14 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         Ok(Value::Array(events.into_iter().map(event_value).collect()))
     }
     "websocket" => fn websocket(args) {
-        let to = dial(args, 0, None)?;
+        let (to, port) = dial(args, 0, None)?;
         let path = args.string(1);
         let headers = headers(args, 2)?;
         let Some(protocols) = args.strings(3) else {
             return Err(Error::new(ErrorKind::Type, format!("{NAME}: protocols are strings")));
         };
         let credentials = credentials(&to, &path, args.bool(5));
-        let (path, headers) = outgoing(&to, path, headers, credentials.as_ref())?;
+        let (path, headers) = outgoing(&to, port, None, path, headers, credentials.as_ref())?;
         let on_event = args.callback(4);
         open(on_event, true, None, credentials, |client, deliver| client.websocket(to, path, headers, protocols, deliver))
     }

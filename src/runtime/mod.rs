@@ -63,7 +63,7 @@ pub use fetch::{
     BLOCKED, Deliver, Destination as FetchDestination, Dial, Event as FetchEvent, FetchClient, Found as FetchFound, Mode as FetchMode, NETWORK_ERROR,
     PIECES_IN_FLIGHT, Piece, Policy as FetchPolicy, Redirect as FetchRedirect, Sent, Served as FetchServed, Space as AddressSpace, Tainting, Upload, pieces,
 };
-pub(crate) use fetch::{Chunks, is_loopback_name, space as address_space};
+pub(crate) use fetch::{Chunks, forbidden_header, is_loopback_name, is_token, space as address_space};
 #[cfg(unix)]
 pub use fs::hand_fds;
 pub use fs::{Dropped, EntryKind, Files, Finder, FsCall, FsError, FsReply, LentFile, LentRoot, MAX_CHUNK, Opened, Outgoing, PickedFolders, Range, Workspace};

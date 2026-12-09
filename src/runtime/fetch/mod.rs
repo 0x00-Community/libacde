@@ -29,6 +29,7 @@ use std::{
 };
 pub(crate) use upload::Chunks;
 pub use upload::{PIECES_IN_FLIGHT, Piece, Sent, Upload, pieces};
+pub(crate) use web::forbidden as forbidden_header;
 pub use web::{BLOCKED, Destination, Found, Mode, NETWORK_ERROR, Policy, Redirect, Served, Tainting};
 
 const HANDSHAKE: Seconds = Seconds(30);
@@ -169,7 +170,7 @@ thread_local! {
     };
 }
 
-fn is_token(text: &str) -> bool {
+pub(crate) fn is_token(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 

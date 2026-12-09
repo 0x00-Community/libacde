@@ -414,3 +414,121 @@ fn a_crypto_key_made_by_one_app_is_refused_by_another() {
     assert_eq!(seen_by(start_in(&init, "app-a"), &used(&sealed)), "used", "the app that made it uses it");
     assert_eq!(seen_by(start_in(&init, "app-b"), &used(&sealed)), "DataError", "another app cannot");
 }
+
+#[cfg(unix)]
+fn backend_heads(dir: &Path, wanted: usize) -> std::thread::JoinHandle<Vec<String>> {
+    use std::io::{BufRead, Write};
+    let listener = std::os::unix::net::UnixListener::bind(dir.join("3000.sock")).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut heads = Vec::new();
+        while heads.len() < wanted && std::time::Instant::now() < deadline {
+            let Ok((stream, _)) = listener.accept() else {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let (mut head, mut line) = (String::new(), String::new());
+            while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                head.push_str(&line.to_ascii_lowercase());
+                line.clear();
+            }
+            let mut stream = stream;
+            _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n");
+            heads.push(head);
+        }
+        heads
+    })
+}
+
+#[cfg(unix)]
+const BACKEND_HEADERS: &str = r#"
+const FORGED = [['Host', 'evil.example'], ['Origin', 'https://evil.example'], ['Referer', 'https://evil.example/x'], ['Via', '1.1 evil'], ['x-kept', '1']]
+const ASKED = [
+  ['POST', '/forged', FORGED],
+  ['POST', '/no-origin', []],
+  ['GET', '/get', []],
+  ['OPTIONS', '/preflight', [['origin', 'http://acde.local'], ['access-control-request-method', 'PUT'], ['access-control-request-headers', 'x-a']]],
+  ['GET', '/not-preflight', [['access-control-request-method', 'PUT'], ['access-control-request-headers', 'x-a']]],
+  ['POST', '/null', [['origin', 'null']]],
+  ['POST', '/home-claim', [['host', 'localhost'], ['origin', 'http://localhost']]],
+]
+export default async function (n) {
+  n.backend.websocket(3000, '/socket', [['host', 'localhost:3000']], [], () => {}, false)
+  const answers = ASKED.map(([method, path, headers]) => {
+    try {
+      return n.backend.requestSync(3000, method, path, headers, null, false).map((event) => event.type).join()
+    } catch (error) {
+      return String(error)
+    }
+  })
+  globalThis.seen = JSON.stringify(answers)
+}
+"#;
+
+#[cfg(unix)]
+fn backend_start(init: &serde_json::Value, url: &str, dir: &Path) -> super::Start {
+    let realm = crate::host::origin::Realm::window(&serde_json::json!({ "kind": "window", "url": url })).held();
+    let mut start = start_as(init, false, super::entitled::Entitled::launched(init), realm);
+    let backend = serde_json::json!({ "kind": "window", "sockets": dir.display().to_string() });
+    start.grants = Some(crate::host::web::grants_of(&backend, &serde_json::json!({})));
+    start
+}
+
+#[cfg(unix)]
+fn head_of<'a>(heads: &'a [String], path: &str) -> &'a str {
+    heads.iter().find(|head| head.split(' ').nth(1) == Some(path)).map_or("", String::as_str)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_runtime_writes_host_origin_and_referer_on_requests_to_the_apps_backend() {
+    let probe = Probe::new("backend");
+    let init = probe.init();
+    let mut wrong = Vec::new();
+    for (url, own, socket) in
+        [("http://acde.local/", "http://localhost", "http://localhost:3000"), ("https://evil.example/", "https://evil.example", "https://evil.example")]
+    {
+        let dir = PathBuf::from("/tmp").join(format!("acde-bh-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = backend_heads(&dir, 8);
+        let answers = seen_by(backend_start(&init, url, &dir), BACKEND_HEADERS);
+        assert!(answers.as_array().is_some_and(|all| all.iter().all(|one| one == "head,end")), "{answers}");
+        let heads = server.join().unwrap();
+        _ = std::fs::remove_dir_all(&dir);
+        let referer = format!("referer: {}/\r\n", url.trim_end_matches('/'));
+        let rows: Vec<(&str, Vec<String>, Vec<&str>)> = vec![
+            (
+                "/forged",
+                vec!["host: localhost\r\n".into(), format!("origin: {own}\r\n"), referer.clone(), "x-kept: 1\r\n".into()],
+                vec!["host: evil.example", "evil.example/x", "via:"],
+            ),
+            ("/no-origin", vec![format!("origin: {own}\r\n")], vec!["referer:"]),
+            ("/get", vec![], vec!["origin:", "referer:"]),
+            ("/not-preflight", vec![], vec!["access-control-request"]),
+            ("/null", vec!["origin: null\r\n".into()], vec![]),
+            ("/home-claim", vec![format!("origin: {own}\r\n")], vec![]),
+            ("/socket", vec!["host: localhost:3000\r\n".into(), format!("origin: {socket}\r\n")], vec![]),
+        ];
+        for (path, present, absent) in rows {
+            let head = head_of(&heads, path);
+            for line in &present {
+                if !head.contains(line.as_str()) {
+                    wrong.push(format!("{url} {path}: no {line:?} in {head:?}"));
+                }
+            }
+            for text in absent {
+                if head.contains(text) {
+                    wrong.push(format!("{url} {path}: {text:?} in {head:?}"));
+                }
+            }
+        }
+        let preflight = head_of(&heads, "/preflight");
+        if !preflight.contains("access-control-request-method: put\r\n") || !preflight.contains("access-control-request-headers: x-a\r\n") {
+            wrong.push(format!("{url} /preflight lost its request headers: {preflight:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

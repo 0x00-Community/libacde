@@ -210,7 +210,7 @@ impl Policy {
     }
 }
 
-pub(super) fn forbidden(name: &str, value: &str) -> bool {
+pub(crate) fn forbidden(name: &str, value: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     FORBIDDEN.contains(&lower.as_str())
         || lower.starts_with("proxy-")

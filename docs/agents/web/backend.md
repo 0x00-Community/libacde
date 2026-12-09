@@ -110,6 +110,12 @@
     `acde.window.id` (worker 用开它的页面的; 桌面页不加); 页面自己设的同名头先被去掉, 所以后端可以信它分辨请求来自哪个窗口. 发往网络的请求不加.
     窗口向后端要自己的文档时 (后端渲染的入口、不是资源的同源地址) 还带 `acde-document: 1`: 运行时跟重定向, 文档的地址是落到的那个 (同源时),
     见 `web-apps.md`「入口」; 这个头是页面也能设的普通头, 只说运行时会这样做, 不说请求是谁发的.
+  - 到自己应用后端的请求 (HTTP、同步 XHR、WebSocket) 的 `Host`、`Origin`、`Referer` 由原生层写 (`backend.rs` `outgoing`), 页面给的不算 (胶水可被页面改):
+    先去掉页面给的被禁的头 (同网络请求那张表), 再加 cookie、scheme 和窗口头. `Host`: scheme 的地址照地址; 路径请求是 `localhost`, 页面要的是
+    `localhost:<拨的端口>` 时用它. `Origin`: 非 GET/HEAD 和 WebSocket 总带, GET/HEAD 只在页面带了时带 (CORS); 值是 realm 真正的源, 应用主页
+    (`http://acde.local`) 的路径请求写成后端眼里的自己 `http://<Host>` (页面要 `http://acde.local` 也行), 页面要 `null` 就是 `null`, 别的值一律不认;
+    所以导航到别的源的页面 (和它的 worker) 到后端时报的是自己的源, 不能再冒充 `http://localhost`. `Referer`: 页面带了才带, 值是 `<源>/`.
+    `Access-Control-Request-Method` / `-Headers` 只在 `OPTIONS` 上留, 且要是合法的 token (列表), 别的请求上去掉. 响应的 CORS 检查仍在胶水里.
   - 被禁的请求头 (Host、Cookie、Origin、Referer、Accept-Encoding、`Sec-*`、`Proxy-*` …) 页面设了也不发. 同步 XHR: 包里的文件当场读; 到自己应用后端的 (同源非资源路径、`localhost:<port>`) 走阻塞的 `requestSync` (`js/dom/src/core/net/xhr.ts` `#backendSync`, 同 `exchangeSync`:
     重定向、Cookie、CORS 都照异步的走), 页面线程一直等到响应完 (等的时候不算忙, 卡死检测不报; 窗口关掉或页面线程要停时放弃, 抛 `NetworkError`), 响应上限同 worker 的 `importScripts`;
     页面的同步请求不发到网络 (`src/host/backend.rs` 拒绝 `Dial::Url`, 抛 `NetworkError`). 用途: Electron 应用的 `ipcRenderer.sendSync`.
