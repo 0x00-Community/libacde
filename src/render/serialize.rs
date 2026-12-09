@@ -339,7 +339,7 @@ impl XmlSerializer<'_> {
         let qualified;
         out.push('<');
         if inherited == ns {
-            if default.as_deref().is_some_and(|d| !d.is_empty()) {
+            if default.is_some() {
                 ignore_default = true;
             }
             qualified = match ns.as_deref() == Some(XML_NS) {
@@ -452,8 +452,14 @@ impl XmlSerializer<'_> {
                         candidate = Some("xmlns".to_owned());
                     }
                 } else if candidate.is_none() {
-                    let chosen = format!("ns{index}");
-                    *index += 1;
+                    let own = attr_prefix.as_deref().filter(|p| !locals.iter().any(|(k, _)| k == p));
+                    let chosen = match own {
+                        Some(p) => p.to_owned(),
+                        None => {
+                            *index += 1;
+                            format!("ns{}", *index - 1)
+                        }
+                    };
                     add(map, &ns, &chosen);
                     locals.push((chosen.clone(), ns.clone()));
                     out.push_str(" xmlns:");

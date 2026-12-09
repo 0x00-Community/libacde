@@ -82,7 +82,7 @@ fn xhtml_elements_are_html_elements() {
     assert_eq!(
         dom.outer_html(p).unwrap(),
         concat!(
-            r#"<p xmlns="http://www.w3.org/1999/xhtml" xmlns:ns1="http://www.idpf.org/2007/ops" ns1:type="footnote" CLASS="a">x&#160;中&amp;<![CDATA[<raw>]]>"#,
+            r#"<p xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" epub:type="footnote" CLASS="a">x&#160;中&amp;<![CDATA[<raw>]]>"#,
             r#"<?pi data?></p>"#,
         )
         .replace("&#160;", "\u{a0}")
@@ -180,6 +180,33 @@ fn inline_svg_parsed_from_html_serializes_with_its_default_namespace() {
     let html = dom.create_element(Ns::Html, "style").unwrap();
     dom.insert_before(copy, html, NONE).unwrap();
     assert!(dom.serialize_xml(copy).unwrap().ends_with(r#"</g></g><style xmlns="http://www.w3.org/1999/xhtml"></style></svg>"#));
+}
+
+#[test]
+fn redundant_default_namespaces_drop_and_attribute_prefixes_stay_when_free() {
+    let (_d, dom) = page();
+    for (text, expected) in [
+        ("<root><child xmlns=''/></root>", "<root><child/></root>"),
+        ("<root xmlns=''><child xmlns=''/></root>", "<root><child/></root>"),
+        ("<root xmlns='u1'><child xmlns='u1'/></root>", r#"<root xmlns="u1"><child/></root>"#),
+        ("<root xmlns='urn:bar'><outer xmlns=''><inner>v</inner></outer></root>", r#"<root xmlns="urn:bar"><outer xmlns=""><inner>v</inner></outer></root>"#),
+    ] {
+        let doc = dom.parse_xml(text, "application/xml", "http://acde.local/").unwrap();
+        assert_eq!(dom.serialize_xml(doc).unwrap(), expected, "{text}");
+    }
+    let doc = dom.parse_xml("<root/>", "application/xml", "http://acde.local/").unwrap();
+    let r = root(&dom, doc);
+    dom.set_attribute_ns(r, "http://www.w3.org/1999/xlink", "xl", "type", "v").unwrap();
+    dom.set_attribute_ns(r, "urn:x", "", "plain", "p").unwrap();
+    dom.set_attribute_ns(r, "urn:y", "xl", "taken", "t").unwrap();
+    assert_eq!(
+        dom.serialize_xml(r).unwrap(),
+        r#"<root xmlns:xl="http://www.w3.org/1999/xlink" xl:type="v" xmlns:ns1="urn:x" ns1:plain="p" xmlns:ns2="urn:y" ns2:taken="t"/>"#
+    );
+    let doc = dom.parse_xml("<r xmlns:p='u1'><c/></r>", "application/xml", "http://acde.local/").unwrap();
+    let c = dom.first_child(root(&dom, doc)).unwrap();
+    dom.set_attribute_ns(c, "u2", "p", "a", "1").unwrap();
+    assert_eq!(dom.serialize_xml(doc).unwrap(), r#"<r xmlns:p="u1"><c xmlns:p="u2" p:a="1"/></r>"#);
 }
 
 #[test]
