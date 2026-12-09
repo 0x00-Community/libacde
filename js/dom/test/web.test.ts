@@ -281,6 +281,10 @@ test('CryptoKey clones through structuredClone; the page can neither read key by
     const marks = Object.getOwnPropertySymbols(CryptoKey.prototype).filter((s) => typeof CryptoKey.prototype[s] === 'function')
     out.sealed = marks.map((s) => { try { aes[s](); return 'leaked' } catch (e) { return e.name } })
     out.forged = await why((async () => structuredClone({ [marks[0]]: () => ['CryptoKey', 'secret', true, { name: 'AES-GCM', length: 128 }, ['encrypt'], new Uint8Array(16)] }))())
+    let reads = 0
+    const shifty = [null, 'secret', true, { name: 'AES-GCM', length: 128 }, ['encrypt'], new Uint8Array(16)]
+    Object.defineProperty(shifty, 0, { get: () => (reads++ ? 'CryptoKey' : 'Nope'), enumerable: true })
+    out.shifty = await why((async () => structuredClone({ [marks[0]]: () => shifty }))())
     return JSON.stringify(out)
   })()`)
   assert.deepEqual(JSON.parse(result), {
@@ -288,6 +292,7 @@ test('CryptoKey clones through structuredClone; the page can neither read key by
     works: '1,2,3',
     sealed: ['DataCloneError'],
     forged: ['DOMException', 'DataCloneError'],
+    shifty: ['DOMException', 'DataCloneError'],
   })
 })
 

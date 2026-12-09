@@ -5,6 +5,8 @@ import { DOMException } from './exception'
 import { host } from './host'
 
 const CLONE = Symbol('clone')
+const isArray = Array.isArray
+const defineProperty = Object.defineProperty
 
 type Payload = readonly unknown[]
 
@@ -67,9 +69,15 @@ function writeHost(object: object): unknown {
   }
   const writer = (object as Record<symbol, unknown>)[CLONE]
   if (typeof writer !== 'function') throw new DOMException('The object could not be cloned.', 'DataCloneError')
-  const payload = writer.call(object) as Payload
-  if (sealed.has(String(payload?.[0]))) throw new DOMException('The object could not be cloned.', 'DataCloneError')
-  return payload
+  const payload = writer.call(object) as unknown
+  if (!isArray(payload)) throw new DOMException('The object could not be cloned.', 'DataCloneError')
+  const length = payload.length
+  const kind = String(payload[0])
+  if (sealed.has(kind)) throw new DOMException('The object could not be cloned.', 'DataCloneError')
+  const copy: unknown[] = []
+  defineProperty(copy, 0, { value: kind, writable: true, enumerable: true, configurable: true })
+  for (let i = 1; i < length; i++) defineProperty(copy, i, { value: payload[i], writable: true, enumerable: true, configurable: true })
+  return copy
 }
 
 export function unserializable(cls: { prototype: object; name: string }): void {
