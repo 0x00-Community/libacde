@@ -10,6 +10,7 @@ use super::{Failure, data, operation};
 
 const SMALLEST: usize = 256;
 const LARGEST: usize = 16384;
+const GENERATED: std::ops::RangeInclusive<usize> = 1024..=8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scheme {
@@ -75,8 +76,8 @@ pub fn generate(bits: u32, exponent: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Failur
         _ => return Err(operation("The RSA public exponent must be 3 or 65537")),
     };
     let bits = bits as usize;
-    if !(1024..=LARGEST).contains(&bits) || !bits.is_multiple_of(8) {
-        return Err(operation("The RSA modulus length is not supported"));
+    if !GENERATED.contains(&bits) || !bits.is_multiple_of(8) {
+        return Err(operation("The RSA modulus length must be a multiple of 8 bits from 1024 to 8192"));
     }
     let exponent = BoxedUint::from(exponent);
     let key = PrivateKey::new_with_exp(&mut rand::rng(), bits, exponent).map_err(|_| operation("The RSA key could not be generated"))?;
@@ -238,6 +239,14 @@ mod tests {
             let given = exponent.to_vec();
             assert_eq!(within(10, move || generate(1024, &given)), Some(Some("OperationError".to_owned())), "{exponent:?}");
         }
+    }
+
+    #[test]
+    fn generation_stops_at_chromes_largest_modulus() {
+        for bits in [8200, 16384] {
+            assert_eq!(within(5, move || generate(bits, &[1, 0, 1])), Some(Some("OperationError".to_owned())), "{bits}");
+        }
+        assert_eq!(within(5, || generate(1020, &[1, 0, 1])), Some(Some("OperationError".to_owned())));
     }
 
     #[test]
