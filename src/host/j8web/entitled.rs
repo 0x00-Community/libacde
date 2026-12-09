@@ -103,8 +103,11 @@ mod tests {
     #[test]
     fn a_frame_gets_its_parents_roots_only_at_the_apps_origin() {
         let parent = || vec![crate::render::Resource { prefix: "/".into(), dirs: vec!["/apps/x/".into()] }];
-        assert_eq!(resources(&Entitled::frame(Some("http://acde.local/sub/frame.html"), parent())).len(), 1);
-        for url in [Some("https://example.com/"), Some("http://acde.local.evil/"), Some("app://acde.local/"), Some("about:blank"), Some("not a url"), None] {
+        for url in ["http://acde.local/sub/frame.html", "http://acde.local:80/", "blob:http://acde.local/5f0c"] {
+            assert_eq!(resources(&Entitled::frame(Some(url), parent())).len(), 1, "{url}");
+        }
+        let others = ["https://example.com/", "http://acde.local.evil/", "http://acde.local:8080/", "app://acde.local/", "blob:https://example.com/5f0c"];
+        for url in others.into_iter().chain(["about:blank", "about:srcdoc", "data:text/html,<p>", "not a url"]).map(Some).chain([None]) {
             let entitled = Entitled::frame(url, parent());
             assert!(entitled.resources.is_empty() && entitled.page.is_none() && !entitled.serves_schemes, "{url:?}");
         }
