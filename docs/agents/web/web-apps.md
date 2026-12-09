@@ -656,9 +656,9 @@
     叫醒, 不轮询); 页面和它的 worker 之间在路上 (发出还没送达)
     的消息合计最多 1 GiB, 超了 `postMessage` 抛 `DataCloneError` (和 Chrome 序列化内存不够时一样). 页面有堆上限 (`heapMb`) 时, 堆跟着位子走:
     每个位子带一份起步的堆 (worker 16 MB, frame 24 MB: 空白 frame 在 j8 上起来就要 17 MB 多, 空 worker 约 5 MB; 不超过 `heapMb`), 不占共用的;
-    堆快满时 (j8 的堆上限回调, `HeapShare::grow`) 再从应用的 frame 和 worker 共用的一份 `2 × heapMb` 里领当前的一半 (至少 8 MB), 单个 realm 不超过
-    `heapMb`, 领不到就只停这一个 (worker 报 `memory`), 结束时还回去. 所以一个应用的 frame 和 worker 的 JS 堆合计最多 `64 × 24 MB + 2 × heapMb`
-    (默认 2 GB; 以前每个 frame 各有 `heapMb`、每个 realm 的 worker 又各有一份 `heapMb`, 没有总数), 每个窗口的页面另有自己的 `heapMb`.
+    堆快满时 (j8 的堆上限回调, `HeapShare::grow`) 再从应用的 frame 和 worker 共用的一份 `8 × heapMb` 里领当前的一半 (至少 8 MB), 单个 realm 不超过
+    `heapMb`, 领不到就只停这一个 (worker 报 `memory`), 结束时还回去. 所以一个应用的 frame 和 worker 的 JS 堆合计最多 `64 × 24 MB + 8 × heapMb`
+    (默认 3.5 GB, 每个 frame 堆约 50 MB 时能有三十来个; 以前每个 frame 各有 `heapMb`、每个 realm 的 worker 又各有一份 `heapMb`, 没有总数), 每个窗口的页面另有自己的 `heapMb`.
     这只算 JS 堆, `ArrayBuffer` 不在里面. worker 线程的 CPU (包括已经结束的) 算进这个 web 的 `cpuMs`.
   - 对 Chrome: 同一页测试 (早到的消息、`name` / `location` / `navigator`、worker 里 `fetch` 和 `importScripts`、Float32Array 转移 300 次来回、错误
     事件、`close`、模块 worker、`blob:` worker 里跑 wasm、`terminate` 打断死循环、各种拒绝) 结果一致; 256 KB 转移来回一次 0.016 ms (Chrome 0.017).

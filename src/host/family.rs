@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use crate::host::worker::HeapShare;
 
 pub(crate) const SEATS: usize = 64;
-const HEAPS_PER_PAGE: usize = 2;
+const HEAPS_PER_APP: usize = 8;
 
 type Wake = Box<dyn FnOnce() + Send>;
 
@@ -30,7 +30,7 @@ static FAMILIES: LazyLock<Mutex<HashMap<Arc<str>, Weak<Family>>>> = LazyLock::ne
 
 impl Family {
     pub(crate) fn new(most: usize, heap_mb: Option<usize>) -> Self {
-        let heap = heap_mb.map(|mb| HeapShare::budget(mb.saturating_mul(HEAPS_PER_PAGE)));
+        let heap = heap_mb.map(|mb| HeapShare::budget(mb.saturating_mul(HEAPS_PER_APP)));
         Self { most, seats: Mutex::default(), heap }
     }
 
