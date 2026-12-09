@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { bindHost } from '../src/core/host.ts'
 import { carriesCookies, installBackendTransport, requestHeaders, crossApp, type BackendTarget } from '../src/core/backend.ts'
 import { WebSocket } from '../src/core/net/websocket.ts'
-import { net, route } from '../src/core/net/index.ts'
+import { net, ownOrigin, route } from '../src/core/net/index.ts'
 import { MockHost } from './mock/host.ts'
 
 const mock = new MockHost()
@@ -95,5 +95,23 @@ test('a folder of the app answers with its index, and without its slash it moves
   } finally {
     net.base = base
     mock.assets.delete('/docs/')
+  }
+})
+
+test('an opaque-origin document of the app asks Rust for the app\'s files as another origin, never reads them, and has no backend', () => {
+  installBackendTransport({ port: 3000 } as never)
+  mock.assets.set('/jz/sbx.js', 'sbx()')
+  const { base, opaque } = net
+  try {
+    net.base = () => 'http://acde.local/jz/sb.html'
+    assert.deepEqual(route('http://acde.local/jz/sbx.js', 'GET'), { asset: { bytes: new TextEncoder().encode('sbx()'), type: 'text/javascript' } }, 'the app\'s own document reads its file')
+    net.opaque = () => true
+    assert.equal(ownOrigin(), 'null')
+    assert.deepEqual(route('http://acde.local/jz/sbx.js', 'GET'), { target: { url: 'http://acde.local/jz/sbx.js', origin: 'http://acde.local' } }, 'a request of another origin, which Rust answers')
+    assert.deepEqual(route('http://acde.local/api/x', 'POST'), { target: { url: 'http://acde.local/api/x', origin: 'http://acde.local' } }, 'not the app\'s backend')
+  } finally {
+    Object.assign(net, { base, opaque })
+    installBackendTransport(null)
+    mock.assets.delete('/jz/sbx.js')
   }
 })

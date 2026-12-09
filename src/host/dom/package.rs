@@ -4,7 +4,7 @@ use url::Url;
 
 use crate::host::realm::realm_local;
 use crate::render::Resource;
-use crate::runtime::FetchFound as Found;
+use crate::runtime::{FetchFound as Found, FetchServed as Served};
 
 const TYPES: [(&str, &str); 27] = [
     ("html", "text/html"),
@@ -73,6 +73,10 @@ pub(crate) fn found(roots: &[Resource], url: &Url) -> Found {
     if read(&folder).is_some() { Found::Moved(folder) } else { Found::Missing }
 }
 
+pub(crate) fn served(roots: Vec<Resource>) -> Option<Served> {
+    (!roots.is_empty()).then(|| Served::new(super::ORIGIN, move |url| found(&roots, url)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +117,7 @@ mod tests {
             assert!(matches!(at(path), Found::Missing), "{path}");
         }
         assert!(matches!(found(&roots, &Url::parse("https://acde.local/a.js").unwrap()), Found::Missing), "another origin");
+        assert!(served(Vec::new()).is_none(), "no roots, nothing served");
         _ = std::fs::remove_dir_all(&root);
     }
 }

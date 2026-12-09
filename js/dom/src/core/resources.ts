@@ -2,7 +2,7 @@ import type { Header } from './backend'
 import { blobRead } from './blob'
 import { concat } from './encoding'
 import { host } from './host'
-import { aliasedUrl, assetHead, exchange, headerOf, net, onDemandObject, route, typeOfName, unreachable } from './net'
+import { aliasedUrl, assetHead, exchange, headerOf, net, onDemandObject, ownOrigin, route, typeOfName, unreachable } from './net'
 import { observer, Tracked, type RequestKind } from './observe'
 import { URL } from './url'
 
@@ -84,7 +84,7 @@ export function loadResource(given: string, destination: string, cors: string, d
   const credentials = font || cors === 'anonymous' ? 'same-origin' : 'include'
   const request = { url, method: 'GET', headers, body: null, redirect: 'follow', credentials, mode: font || cors ? 'cors' : 'script', destination }
   const chunks: Uint8Array[] = []
-  const own = new URL(net.base()).origin
+  const own = ownOrigin()
   let wrong: string | null = null
   let opaque = false
   let hidden = false

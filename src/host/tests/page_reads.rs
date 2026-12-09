@@ -32,6 +32,7 @@ impl Probe {
         std::fs::write(app.join("index.html"), "<p>own</p>").unwrap();
         std::fs::write(app.join("own.mjs"), "export default 'own'").unwrap();
         std::fs::write(app.join("own.js.map"), "{}").unwrap();
+        std::fs::write(app.join("sbx.js"), "globalThis.sbx = 'ran'").unwrap();
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.join("secret.txt"), app.join("link.txt")).unwrap();
@@ -57,6 +58,10 @@ impl Drop for Probe {
 }
 
 fn start(init: &serde_json::Value, sys: bool, entitled: super::entitled::Entitled) -> super::Start {
+    start_as(init, sys, entitled, crate::host::origin::Realm::window(init).held())
+}
+
+fn start_as(init: &serde_json::Value, sys: bool, entitled: super::entitled::Entitled, origin: crate::host::origin::Held) -> super::Start {
     let none = serde_json::json!({});
     super::Start {
         name: "probe".into(),
@@ -71,7 +76,7 @@ fn start(init: &serde_json::Value, sys: bool, entitled: super::entitled::Entitle
         heap_mb: None,
         sys,
         entitled,
-        origin: crate::host::origin::Realm::window(init).held(),
+        origin,
     }
 }
 
@@ -235,4 +240,55 @@ fn a_desktop_page_that_leaves_its_asset_folders_is_not_read() {
         let seen = seen_by(start(&init, true, super::entitled::Entitled::launched(&init)), read);
         assert_eq!(seen["page"], serde_json::Value::Null, "{}: {seen}", page.display());
     }
+}
+
+const SANDBOXED: &str = r#"
+const answer = async (n, options) => {
+  let sealed = null
+  let answered = null
+  n.backend.request('http://acde.local/sbx.js', 'GET', '', [], null, (event) => {
+    if (event.type === 'sealed') sealed = event.handle
+    if (event.type === 'end') answered = sealed === null ? 'no sealed body' : sealed
+    if (event.type === 'error') answered = `error ${event.message}`
+  }, false, options)
+  while (answered === null) {
+    const next = await n.tasks.next(true)
+    if (next[0] === 1) next[1]?.(...next.slice(2))
+    if (next[0] === 3) return 'closed'
+  }
+  return answered
+}
+export default async function (n) {
+  const read = n.host.readAsset('http://acde.local/sbx.js')
+  const handle = await answer(n, { mode: 'script', destination: 'script' })
+  if (typeof handle === 'number') n.host.runSealed(handle, 'http://acde.local/sbx.js')
+  const cors = await answer(n, { mode: 'cors' })
+  let backend = 'dialed'
+  try { n.backend.request(3000, 'GET', '/x', [], null, () => {}, false) } catch (error) { backend = String(error?.message ?? error) }
+  globalThis.seen = JSON.stringify({ read, handle: typeof handle, ran: globalThis.sbx ?? null, cors, backend })
+}
+"#;
+
+#[test]
+fn an_opaque_frame_of_an_app_page_reads_none_of_the_apps_files_but_its_no_cors_script_runs() {
+    use crate::host::origin::{Origin, Realm, Sandbox};
+    let probe = Probe::new("sandboxed");
+    let mut init = probe.init();
+    init["kind"] = "frame".into();
+    let parent = super::entitled::Entitled::launched(&probe.init()).package;
+    let top = Realm::window(&probe.init());
+    let child = top.frame(Some(Sandbox::parse(["allow-scripts"]))).with_origin(Origin::home(), true);
+    assert!(child.origin().is_opaque() && child.is_from_app());
+    let entitled = || super::entitled::Entitled::frame(child.origin(), child.is_from_app(), parent.clone());
+    let seen = seen_by(start_as(&init, false, entitled(), child.clone().held()), PROBE);
+    assert_eq!(seen["leaks"], serde_json::json!([]), "{seen}");
+    assert_eq!(seen["ownSeen"], false, "an opaque frame reads none of the app's files: {seen}");
+    assert_eq!(seen["ownMap"], false, "{seen}");
+    assert_ne!(seen["ownModule"], "own", "nor imports its modules, which are CORS reads: {seen}");
+    let seen = seen_by(start_as(&init, false, entitled(), child.clone().held()), SANDBOXED);
+    assert_eq!(seen["read"], serde_json::Value::Null, "{seen}");
+    assert_eq!(seen["handle"], "number", "the package answers a no-cors script with a sealed body: {seen}");
+    assert_eq!(seen["ran"], "ran", "which runs: {seen}");
+    assert!(seen["cors"].as_str().is_some_and(|cors| cors.starts_with("error")), "a CORS read of the package fails: {seen}");
+    assert!(seen["backend"].as_str().is_some_and(|said| said.contains("opaque origin")), "{seen}");
 }

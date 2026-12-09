@@ -195,7 +195,7 @@ fn policy(options: &serde_json::Value) -> FetchPolicy {
         reach: realm.reach(),
         tainted: options.get("tainted").and_then(serde_json::Value::as_bool) == Some(true),
         unreachable: vec![crate::host::origin::HOME.to_owned()],
-        served: None,
+        served: realm.is_from_app().then(|| crate::host::dom::package_served(crate::host::dom::package())).flatten(),
     }
 }
 
@@ -207,6 +207,9 @@ fn dial(args: &mut dyn Args, i: usize, options: Option<usize>) -> Result<Dial, E
     let port = args.f64(i);
     if !(0.0..=65535.0).contains(&port) || port.fract() != 0.0 {
         return Err(Error::new(ErrorKind::Range, format!("{NAME}: a port is 0 to 65535")));
+    }
+    if crate::host::origin::held().is_some_and(|held| crate::host::origin::read(&held).origin().is_opaque()) {
+        return Err(Error::new(ErrorKind::Type, format!("{NAME}: a document of an opaque origin does not reach the app's backend")));
     }
     if let Some(app) = STATE.with(|s| s.borrow().app.clone()) {
         return Ok(Dial::App { app, port: port as u16 });
@@ -916,6 +919,36 @@ mod tests {
         assert_eq!(cross_origin(unlabeled, no_cors("script")), blocked, "nosniff needs a JavaScript MIME type");
         let plain_script = answer("content-type: text/plain\r\n", b"window.legacy = function () {}");
         assert!(matches!(&cross_origin(plain_script, no_cors("script"))[..], [_, Event::Sealed { .. }, Event::End]), "it parses as a script");
+    }
+
+    #[test]
+    fn an_opaque_frame_the_app_supplied_gets_the_package_only_no_cors_and_sealed() {
+        use crate::host::origin::{Origin, Realm, Sandbox};
+        let root = std::path::PathBuf::from(format!("/tmp/j8probe/or/backend-package-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("folder");
+        std::fs::write(root.join("lib.js"), "globalThis.ran = 1").expect("file");
+        std::fs::write(root.join("data.json"), r#"{"secret": "J8PROBE"}"#).expect("file");
+        crate::host::dom::adopt_package(vec![crate::render::Resource { prefix: "/".into(), dirs: vec![format!("{}/", root.display())] }]);
+        let top = Realm::window(&serde_json::json!({ "kind": "window", "url": "http://acde.local/" }));
+        let sandboxed = top.frame(Some(Sandbox::parse(["allow-scripts"])));
+        let ask = |realm: Realm, path: &str, options: serde_json::Value| {
+            crate::host::origin::adopt(realm.held());
+            let events = fetched(format!("http://acde.local{path}"), vec![], options);
+            crate::host::origin::clear();
+            events
+        };
+        let script = serde_json::json!({ "mode": "script", "destination": "script" });
+        let events = ask(sandboxed.with_origin(Origin::home(), true), "/lib.js", script.clone());
+        assert!(
+            matches!(&events[..], [Event::Response { status: 0, .. }, Event::Sealed { body, .. }, Event::End] if body == b"globalThis.ran = 1"),
+            "{events:?}"
+        );
+        let read = ask(sandboxed.with_origin(Origin::home(), true), "/data.json", serde_json::json!({ "mode": "cors" }));
+        assert_eq!(read, vec![Event::Error(crate::runtime::BLOCKED.into())], "a CORS read of the package from an opaque origin");
+        let remote = ask(top.frame(None).with_origin(Origin::Tuple("https://site.example".into()), false), "/lib.js", script);
+        assert_eq!(remote, vec![Event::Error(crate::runtime::BLOCKED.into())], "a document the app did not supply never reaches the package");
+        crate::host::dom::adopt_package(Vec::new());
+        _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

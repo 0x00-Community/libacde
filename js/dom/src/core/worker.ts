@@ -3,7 +3,7 @@ import { backendPort } from './backend'
 import { DOMException } from './exception'
 import { G, host, report, tag } from './host'
 import { cloneFailure, MessagePort, transferList, transferring } from './message'
-import { moduleSource, net, scriptSource } from './net'
+import { moduleSource, net, ownOrigin, scriptSource } from './net'
 import { URL } from './url'
 
 export interface WorkersNative {
@@ -58,7 +58,7 @@ function environment(url: string, name: string): WorkerEnv {
   return {
     url,
     name,
-    origin: parsed.protocol === 'data:' ? 'null' : parsed.protocol === 'blob:' ? new URL(net.base()).origin : parsed.origin,
+    origin: parsed.protocol === 'data:' ? 'null' : parsed.protocol === 'blob:' ? ownOrigin() : parsed.origin,
     userAgent: String(navigator.userAgent ?? ''),
     platform: String(navigator.platform ?? ''),
     language: String(navigator.language ?? 'en-US'),
@@ -90,7 +90,7 @@ export class Worker extends EventTarget {
     } catch {
       throw new DOMException(`${what}: The script URL ${href} is invalid.`, 'SyntaxError')
     }
-    const own = new URL(net.base()).origin
+    const own = ownOrigin()
     if (url.protocol !== 'blob:' && url.protocol !== 'data:' && url.origin !== own) {
       throw new DOMException(`${what}: Script at '${url.href}' cannot be accessed from origin '${own}'.`, 'SecurityError')
     }
