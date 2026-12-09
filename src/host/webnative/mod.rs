@@ -8,7 +8,7 @@ use crate::host::surface::{Event, Surface};
 mod dialog;
 mod surface;
 
-pub(crate) use dialog::{DIALOG, DIALOG_ANSWER, page_stopping, watch_stopping};
+pub(crate) use dialog::{DIALOG, Dialogs, page_stopping, watch_stopping};
 pub(crate) use surface::{SURFACE, clipboard_files};
 
 #[derive(Default)]
@@ -25,17 +25,19 @@ realm_local! {
 }
 
 
-pub(crate) fn adopt(app: Option<String>, platform: crate::host::platform::Shared) {
+pub(crate) fn adopt(app: Option<String>, platform: crate::host::platform::Shared, dialogs: Arc<Dialogs>) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.app = app;
         s.platform = Some(platform);
     });
+    dialog::adopt(dialogs);
 }
 
 pub fn clear() {
     let state = STATE.with(|s| std::mem::take(&mut *s.borrow_mut()));
     drop(state);
+    dialog::clear();
 }
 
 fn traced(events: &[Event]) {

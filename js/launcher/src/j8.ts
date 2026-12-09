@@ -14,6 +14,7 @@ interface J8Webs {
     grants: WebGrants,
   ): number
   postWeb(id: number, bytes: Uint8Array): void
+  dialogAnswer(id: number, token: number, answer: string): void
   terminateWeb(id: number): void
   webBusyMs(id: number): number
   webCpuMs(id: number): number
@@ -43,6 +44,7 @@ function webs(n: J8Webs) {
     const id = n.spawnWeb(name, wire, heapMb, env, (bytes) => onMessage(StructuredClone.deserialize(bytes)), onExit, grants)
     return {
       post: (message) => n.postWeb(id, StructuredClone.serialize(message)),
+      answerDialog: (token, answer) => n.dialogAnswer(id, token, answer),
       terminate: () => n.terminateWeb(id),
       busyMs: () => n.webBusyMs(id),
       cpuMs: () => n.webCpuMs(id),

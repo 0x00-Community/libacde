@@ -397,7 +397,7 @@ class Launcher {
     const extra = { ...this.#backend?.init(), ...this.#port?.init(), ...anchors, ...opens, session, ...lock, ...(state ? { devState: state } : {}) }
     const init: WebInit = { ...given, services, ...dev, ...extra }
     const rpc = new Rpc((message) => thread.post(message))
-    rpc.serve((service, method, args) => this.#serve(service, method, args))
+    rpc.serve((service, method, args) => this.#serve(service, method, args, thread))
     const env = { ...Launcher.env(), ...(this.#shell.socketName && { WAYLAND_DISPLAY: this.#shell.socketName }) }
     const grants = this.#grants ?? this.session.grants ?? {} as WebGrants
     this.#storage.hold(grants.storage)
@@ -429,7 +429,7 @@ class Launcher {
     )
   }
 
-  #serve(service: string, method: string, args: unknown[]): unknown {
+  #serve(service: string, method: string, args: unknown[], thread: WebThreadHandle): unknown {
     const caller = { window: this.#window, desktop: this.#desktop, managed: this.manager !== null, opens: this.#seat?.opens !== undefined }
     switch (route(service, method, args, caller)) {
       case 'acknowledge':
@@ -446,7 +446,7 @@ class Launcher {
       case 'open':
         return this.#seat!.opens!(service, method, args)
       case 'dialog':
-        return askDialog(args[0], this.manager, (token, answer) => sys().dialogAnswer?.(token, answer))
+        return askDialog(args[0], this.manager, (token, answer) => thread.answerDialog(token, answer))
       case 'close':
         void this.close(true)
         return true

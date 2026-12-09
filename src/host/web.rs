@@ -71,6 +71,7 @@ struct System {
 
 pub(crate) struct Grants {
     pub(crate) app: Option<String>,
+    pub(crate) dialogs: Arc<crate::host::webnative::Dialogs>,
     pub(crate) backend: crate::host::backend::Config,
     pub(crate) storage: Option<crate::storage::Place>,
     pub(crate) fs: Option<crate::runtime::Workspace>,
@@ -154,6 +155,7 @@ impl System {
             Err(roots) => Some(workspace.scoped(roots, app.as_deref())),
         });
         Grants {
+            dialogs: Arc::default(),
             backend: Default::default(),
             storage: crate::host::storage::place(wanted),
             #[cfg(target_os = "linux")]

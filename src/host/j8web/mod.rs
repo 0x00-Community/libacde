@@ -154,3 +154,36 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
         })
     })
 }
+
+#[cfg(test)]
+pub(crate) fn test_page<R>(
+    tables: &[(&str, &'static crate::host::binding::Table)],
+    setup: impl FnOnce() + Send,
+    run: impl FnOnce(&dyn Fn(&str) -> String) -> R,
+) -> R {
+    use j8::frame::{CodeKind, ScriptKind, Source};
+
+    let platform = J8Web::platform(modules::WebPlatform::new(modules::Sources::of(Vec::new())));
+    j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+        let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+        js.enter(|a| {
+            <J8Web as j8::Host>::install(a);
+            let global = a.eval_code("globalThis", CodeKind::Eval).expect("the global object");
+            for &(name, table) in tables {
+                let object = a.object();
+                dom::install(a, object, table).expect("the natives were installed");
+                a.set_named(global, name, object.into()).expect("the natives were named");
+            }
+            setup();
+        });
+        let eval = |text: &str| {
+            let value = js.eval(&Source { text, file: "test-page.js" }, ScriptKind::Classic).expect("the script ran");
+            js.enter(|a| {
+                let value = a.local(&value);
+                a.text_of(value).map(|text| text.to_string()).unwrap_or_default()
+            })
+        };
+        run(&eval)
+    })
+}
+

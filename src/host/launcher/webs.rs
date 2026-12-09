@@ -7,6 +7,7 @@ use crate::host::j8web::spawn::{Inbox, Mailbox, Stats, Stop};
 
 struct Page {
     mailbox: Mailbox,
+    dialogs: Arc<crate::host::webnative::Dialogs>,
     stats: Arc<Stats>,
     stop: Arc<Stop>,
     _hold: Hold,
@@ -35,6 +36,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
         return Err(Error::new(ErrorKind::Type, "spawnWeb: onMessage and onExit must be functions"));
     };
     let grants = crate::host::web::grants_of(&init, &args.json(6).unwrap_or_default());
+    let dialogs = grants.dialogs.clone();
     let platform = crate::host::sys::platform()?;
     let (mailbox, stats, stop) = (Mailbox::default(), Arc::new(Stats::default()), Arc::new(Stop::default()));
     let id = PAGES.with(|p| p.borrow_mut().next_id());
@@ -61,7 +63,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
     };
     j8web::spawn::start(start, ended).map_err(|e| Error::new(ErrorKind::Error, format!("spawnWeb: {e}")))?;
     let hold = args.hold();
-    PAGES.with(|p| p.borrow_mut().insert(id, Page { mailbox, stats, stop, _hold: hold }));
+    PAGES.with(|p| p.borrow_mut().insert(id, Page { mailbox, dialogs, stats, stop, _hold: hold }));
     Ok(id.into())
 }
 
@@ -77,6 +79,11 @@ crate::host::binding::natives! { pub(super) WEBS:
     "postWeb" => fn post_web(args) {
         let message = args.bytes(1).unwrap_or_default();
         page(args, |p| Inbox::deliver(&p.mailbox, vec![message.into()]));
+        Ok(Value::Undefined)
+    }
+    "dialogAnswer" => fn dialog_answer(args) {
+        let (token, answer) = (args.u32(1), args.string(2));
+        page(args, |p| p.dialogs.answer(token, answer));
         Ok(Value::Undefined)
     }
     "terminateWeb" => fn terminate_web(args) {
