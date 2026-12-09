@@ -34,6 +34,25 @@ pub struct AppScheme {
 thread_local! {
     /// The schemes the app's backend serves in this thread's web (`acde:window` `serveScheme`, handed to the page at boot and to its workers).
     static SCHEMES: RefCell<Vec<AppScheme>> = const { RefCell::new(Vec::new()) };
+    static SERVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn adopt(given: &[AppScheme], serves: bool) {
+    SCHEMES.with(|s| s.borrow_mut().clear());
+    for scheme in given {
+        if let Err(e) = register(&scheme.name, scheme.standard) {
+            log::warn!("app scheme {e}");
+        }
+    }
+    SERVES.with(|s| s.set(serves));
+}
+
+fn add_from_page(name: &str, standard: bool) -> Result<(), String> {
+    let known = find(name).is_some_and(|known| known.standard || !standard);
+    if !known && !SERVES.with(std::cell::Cell::get) {
+        return Err(format!("{name}: this page serves no app schemes of its own"));
+    }
+    register(name, standard)
 }
 
 /// Lets URLs of `name` be the app's: documents and every load of them go to the app's backend; a `standard` scheme's URLs have
@@ -64,6 +83,7 @@ pub fn list() -> Vec<AppScheme> {
 #[cfg(test)]
 fn clear() {
     SCHEMES.with(|s| s.borrow_mut().clear());
+    SERVES.with(|s| s.set(false));
 }
 
 pub fn find(scheme: &str) -> Option<AppScheme> {
@@ -113,7 +133,7 @@ pub fn backend_request(target: &str, mut headers: Vec<Vec<String>>) -> Result<(S
 
 crate::host::binding::natives! { pub(crate) SCHEMES_NATIVE:
     "addAppScheme" => fn add_app_scheme(args) {
-        register(&args.string(0), args.bool(1)).map_err(|message| Error::new(ErrorKind::Type, message))?;
+        add_from_page(&args.string(0), args.bool(1)).map_err(|message| Error::new(ErrorKind::Type, message))?;
         Ok(Value::Undefined)
     }
     "appSchemes" => fn app_schemes(_args) {
@@ -157,6 +177,24 @@ mod tests {
         assert!(!headers.iter().any(|h| h[0] == "acde-scheme"), "a page cannot name the scheme");
         assert!(backend_request("other://x/y", page.clone()).is_err(), "only the app's schemes reach its backend");
         assert!(backend_request("https://example.com/", page).is_err());
+        clear();
+    }
+
+    #[test]
+    fn only_a_page_that_serves_schemes_adds_one_and_the_rest_keep_what_they_were_given() {
+        clear();
+        adopt(&[AppScheme { name: "app".into(), standard: true }, AppScheme { name: "plain".into(), standard: false }], false);
+        assert!(add_from_page("app", true).is_ok(), "a scheme it was given is there already");
+        assert!(add_from_page("APP", false).is_ok());
+        assert!(add_from_page("plain", false).is_ok());
+        assert!(add_from_page("plain", true).is_err(), "nor can it make a given scheme standard");
+        assert!(add_from_page("evil", true).is_err(), "a frame or worker adds no scheme");
+        assert_eq!(find("evil"), None);
+        adopt(&[], true);
+        assert!(list().is_empty(), "a page starts with only what it was given");
+        add_from_page("vscode-file", true).unwrap();
+        assert!(add_from_page("http", true).is_err(), "the reserved schemes stay refused");
+        assert_eq!(find("vscode-file"), Some(AppScheme { name: "vscode-file".into(), standard: true }));
         clear();
     }
 }

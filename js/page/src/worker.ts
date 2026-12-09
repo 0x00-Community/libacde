@@ -185,7 +185,7 @@ async function boot(natives: WebNatives): Promise<void> {
   const output = WindowSelf.output(init.screen?.width ?? 0, init.screen?.height ?? 0, init.scale, init.screen?.workArea)
   const alias = (from: string, path: string) => {
     if (!host.addUrlAlias) throw new TypeError('acde.window.alias: this runtime has no URL aliases')
-    host.addUrlAlias(from, `${PageSource.ORIGIN}${path}`, PageSource.ORIGIN)
+    host.addUrlAlias(from, `${PageSource.ORIGIN}${path}`)
   }
   const frames = new WindowFrames(surface, titlebar, choice, (chosen, offset) => {
     contentOffset = offset

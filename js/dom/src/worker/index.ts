@@ -316,7 +316,7 @@ export function installWorkerScope(
       const { url, source, module, env: given } = payload as { url: string; source: string; module: boolean; env: string }
       const env = JSON.parse(given) as WorkerEnv
       for (const [name, standard] of env.schemes ?? []) hostNative.addAppScheme?.(name, standard)
-      for (const [from, to] of env.aliases ?? []) hostNative.addUrlAlias?.(from, to, new URL(to).origin)
+      for (const [from, to] of env.aliases ?? []) hostNative.addUrlAlias?.(from, to)
       void scope.load({ ...env, url, module }, source)
       return
     }

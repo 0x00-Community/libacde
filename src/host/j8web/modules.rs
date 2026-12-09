@@ -119,8 +119,14 @@ pub(super) fn define(url: String, source: String) {
     _ = with_current(|s| s.inline.insert(url, source));
 }
 
-pub(super) fn add_url_alias(from: &str, to: &str, origin: &str) -> Result<(), String> {
-    with_current(|s| s.aliases.add(from, to, origin)).unwrap_or_else(|| Err(String::from("alias: no page")))
+pub(super) fn add_url_alias(from: &str, to: &str) -> Result<(), String> {
+    with_current(|s| {
+        if s.resources.is_empty() {
+            return Err(format!("alias: {from}: this page has no files of the app's own to alias to"));
+        }
+        s.aliases.add(from, to, crate::host::dom::ORIGIN)
+    })
+    .unwrap_or_else(|| Err(String::from("alias: no page")))
 }
 
 pub(super) fn url_alias(url: &str) -> Option<String> {

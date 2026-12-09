@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use j8::frame::{CodeKind, Error, ErrorKind, Scope, Value};
@@ -5,6 +6,21 @@ use j8::{Bytes, Json};
 
 thread_local! {
     static STARTED: (Instant, f64) = (Instant::now(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0));
+    static RAW_LOG_TARGETS: Cell<bool> = const { Cell::new(false) };
+}
+
+const PAGE_LOG_TARGET: &str = "js";
+
+pub(crate) fn trust_log_targets() {
+    RAW_LOG_TARGETS.with(|raw| raw.set(true));
+}
+
+fn log_target(given: &str) -> String {
+    if RAW_LOG_TARGETS.with(Cell::get) {
+        return given.to_owned();
+    }
+    let named: String = given.chars().take(64).map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    if named.is_empty() { PAGE_LOG_TARGET.to_owned() } else { format!("{PAGE_LOG_TARGET}::{named}") }
 }
 
 pub(crate) struct HostNatives;
@@ -39,7 +55,7 @@ impl HostNatives {
 
     fn log(level: f64, target: String, text: String) {
         if let Some(level) = crate::host::host::log_level(level) {
-            log::log!(target: &target, level, "{text}");
+            log::log!(target: &log_target(&target), level, "{text}");
         }
     }
 
@@ -48,11 +64,11 @@ impl HostNatives {
     }
 
     fn log_enabled(level: f64, target: String) -> bool {
-        crate::host::host::log_level(level).is_some_and(|level| log::log_enabled!(target: &target, level))
+        crate::host::host::log_level(level).is_some_and(|level| log::log_enabled!(target: &log_target(&target), level))
     }
 
-    fn add_url_alias(a: &mut Scope<'_, '_>, from: String, to: String, origin: String) -> Result<(), Error> {
-        super::modules::add_url_alias(&from, &to, &origin).map_err(|message| a.throw(ErrorKind::Type, &message))
+    fn add_url_alias(a: &mut Scope<'_, '_>, from: String, to: String) -> Result<(), Error> {
+        super::modules::add_url_alias(&from, &to).map_err(|message| a.throw(ErrorKind::Type, &message))
     }
 
     fn url_alias(url: String) -> Option<String> {
@@ -226,5 +242,15 @@ mod tests {
         assert_eq!(host_keys(|_| {}), "", "the app backend and the launcher");
         assert_eq!(host_keys(super::install_assets), "readAsset", "a worker");
         assert_eq!(host_keys(super::install_document), "createDocument,readAsset,readSourceMap,readPage", "a page or frame");
+    }
+
+    #[test]
+    fn a_page_logs_under_the_js_target_and_the_launcher_under_its_own() {
+        assert_eq!(super::log_target("acde_host"), "js::acde_host");
+        assert_eq!(super::log_target("acde::security\nI 0.0 forged"), "js::acde__security_I_0_0_forged");
+        assert_eq!(super::log_target(""), "js");
+        assert_eq!(super::log_target(&"x".repeat(100)).len(), "js::".len() + 64);
+        super::trust_log_targets();
+        assert_eq!(super::log_target("acde_launcher"), "acde_launcher");
     }
 }

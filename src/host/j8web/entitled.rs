@@ -1,9 +1,13 @@
 use std::path::PathBuf;
 
+use crate::host::schemes::AppScheme;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Entitled {
     pub resources: Vec<crate::render::Resource>,
     pub page: Option<PathBuf>,
+    pub schemes: Vec<AppScheme>,
+    pub serves_schemes: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -25,11 +29,23 @@ fn resources_of(init: &serde_json::Value) -> Vec<crate::render::Resource> {
     }
 }
 
+fn schemes_of(init: &serde_json::Value) -> Vec<AppScheme> {
+    let Some(list) = init.get("schemes").and_then(serde_json::Value::as_array) else { return Vec::new() };
+    list.iter()
+        .filter_map(|pair| {
+            let name = pair.get(0)?.as_str()?.to_ascii_lowercase();
+            Some(AppScheme { name, standard: pair.get(1).and_then(serde_json::Value::as_bool).unwrap_or(false) })
+        })
+        .collect()
+}
+
 impl Entitled {
     pub(crate) fn launched(init: &serde_json::Value) -> Self {
         let kind = init.get("kind").and_then(serde_json::Value::as_str);
+        let window = kind == Some("window");
         let page = (kind == Some("desktop")).then(|| init.get("page").and_then(serde_json::Value::as_str).map(PathBuf::from)).flatten();
-        Self { resources: resources_of(init), page }
+        let app = init.get("app").is_some_and(serde_json::Value::is_object);
+        Self { resources: resources_of(init), page, schemes: if window { schemes_of(init) } else { Vec::new() }, serves_schemes: window && app }
     }
 
     pub(crate) fn frame(url: Option<&str>, parent: Vec<crate::render::Resource>) -> Self {
@@ -47,7 +63,7 @@ mod tests {
     }
 
     #[test]
-    fn a_launched_page_takes_its_roots_and_page_from_the_launcher_init() {
+    fn a_launched_page_takes_its_roots_page_and_schemes_from_the_launcher_init() {
         let init = serde_json::json!({
             "kind": "window", "app": { "id": "x" },
             "resources": [{ "prefix": "/", "dirs": ["/apps/x/"] }, { "prefix": "/media/", "dirs": ["/lent/"] }],
@@ -57,8 +73,11 @@ mod tests {
         let entitled = Entitled::launched(&init);
         assert_eq!(resources(&entitled), vec![("/".into(), vec!["/apps/x/".into()]), ("/media/".into(), vec!["/lent/".into()])]);
         assert_eq!(entitled.page, None, "only a desktop has a page file");
+        assert_eq!(entitled.schemes.iter().map(|s| (s.name.as_str(), s.standard)).collect::<Vec<_>>(), vec![("app", true), ("plain", false)]);
+        assert!(entitled.serves_schemes);
         let desktop = Entitled::launched(&serde_json::json!({ "kind": "desktop", "page": "/d/index.html", "schemes": [["app", true]] }));
         assert_eq!(desktop.page.as_deref(), Some(std::path::Path::new("/d/index.html")));
+        assert!(desktop.schemes.is_empty() && !desktop.serves_schemes, "a desktop serves no app schemes");
         assert!(Entitled::launched(&serde_json::json!({ "kind": "window", "resources": "/" })).resources.is_empty());
     }
 
@@ -68,7 +87,7 @@ mod tests {
         assert_eq!(resources(&Entitled::frame(Some("http://acde.local/sub/frame.html"), parent())).len(), 1);
         for url in [Some("https://example.com/"), Some("http://acde.local.evil/"), Some("app://acde.local/"), Some("about:blank"), Some("not a url"), None] {
             let entitled = Entitled::frame(url, parent());
-            assert!(entitled.resources.is_empty() && entitled.page.is_none(), "{url:?}");
+            assert!(entitled.resources.is_empty() && entitled.page.is_none() && !entitled.serves_schemes, "{url:?}");
         }
     }
 }
