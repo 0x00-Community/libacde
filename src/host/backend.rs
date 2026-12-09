@@ -312,8 +312,8 @@ fn dial(args: &mut dyn Args, i: usize, options: Option<usize>) -> Result<(Dial, 
     if !(0.0..=65535.0).contains(&port) || port.fract() != 0.0 {
         return Err(Error::new(ErrorKind::Range, format!("{NAME}: a port is 0 to 65535")));
     }
-    if crate::host::origin::held().is_some_and(|held| crate::host::origin::read(&held).origin().is_opaque()) {
-        return Err(Error::new(ErrorKind::Type, format!("{NAME}: a document of an opaque origin does not reach the app's backend")));
+    if crate::host::origin::held().is_some_and(|held| !crate::host::origin::read(&held).is_app_owned()) {
+        return Err(Error::new(ErrorKind::Type, format!("{NAME}: only a document of the app's own origin reaches the app's backend")));
     }
     if let Some(app) = STATE.with(|s| s.borrow().app.clone()) {
         return Ok((Dial::App { app, port: port as u16 }, Some(port as u16)));
@@ -690,6 +690,9 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         }
     }
 }
+
+#[cfg(test)]
+mod dial_tests;
 
 #[cfg(all(test, unix))]
 mod share_tests;

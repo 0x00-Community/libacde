@@ -308,7 +308,7 @@ fn an_opaque_frame_of_an_app_page_reads_none_of_the_apps_files_but_its_no_cors_s
     assert_eq!(seen["handle"], "number", "the package answers a no-cors script with a sealed body: {seen}");
     assert_eq!(seen["ran"], "ran", "which runs: {seen}");
     assert!(seen["cors"].as_str().is_some_and(|cors| cors.starts_with("error")), "a CORS read of the package fails: {seen}");
-    assert!(seen["backend"].as_str().is_some_and(|said| said.contains("opaque origin")), "{seen}");
+    assert!(seen["backend"].as_str().is_some_and(|said| said.contains("only a document of the app's own origin")), "{seen}");
 }
 
 const SCRIPTED: &str = r#"
@@ -488,9 +488,7 @@ fn the_runtime_writes_host_origin_and_referer_on_requests_to_the_apps_backend() 
     let probe = Probe::new("backend");
     let init = probe.init();
     let mut wrong = Vec::new();
-    for (url, own, socket) in
-        [("http://acde.local/", "http://localhost", "http://localhost:3000"), ("https://evil.example/", "https://evil.example", "https://evil.example")]
-    {
+    for (url, own, socket) in [("http://acde.local/", "http://localhost", "http://localhost:3000")] {
         let dir = PathBuf::from("/tmp").join(format!("acde-bh-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]));
         std::fs::create_dir_all(&dir).unwrap();
         let server = backend_heads(&dir, 8);

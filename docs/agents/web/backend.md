@@ -96,8 +96,9 @@
     (封存), CORS 读 (`fetch` / XHR、模块脚本、字体) 都失败. 只有应用给的不透明文档的策略带它, 见下一条.
   - 应用给的不透明文档 (sandbox 没有 `allow-same-origin` 的应用页面、它的 `srcdoc` / `about:blank` / `data:` 子框架; Rust 的 realm 记着
     `from_app`, `origin.rs`) 读不了应用的文件 (没有可读的资源目录, `readAsset` 是 null), 但它发往 `http://acde.local` 的请求由上一条的 `Served`
-    答 (`backend.rs` `policy`, 包目录是 realm 的 `dom::package()`); 网络上的文档 (远程页面) 不带, 照旧到不了 `http://acde.local`. 不透明源的
-    文档也拨不了应用后端的端口 (`backend.rs` `dial` 拒, 不管页面怎么路由). acde-dom 里这种文档的 `ownOrigin()` 是 `null` (`net.opaque`,
+    答 (`backend.rs` `policy`, 包目录是 realm 的 `dom::package()`); 网络上的文档 (远程页面) 不带, 照旧到不了 `http://acde.local`. 只有应用自己
+    源的文档 (和它的 worker) 拨得了应用后端的端口 (`backend.rs` `dial` 查 realm 的 `is_app_owned`, 不管页面怎么路由), 不透明源的文档和导航到别的源的页面都拨不了.
+    acde-dom 里这种文档的 `ownOrigin()` 是 `null` (`net.opaque`,
     `install` 按 `opaqueOrigin` 设), 应用的地址当别的源路由 (`route` 给远程目标, 不读文件、不走后端), Worker 照规范拒同地址的脚本.
   - 地址空间 (照 Private Network Access): 本机 (环回、`0.0.0.0`、IPv4 映射或内嵌的环回) > 私有网络 (RFC 1918、链路本地、ULA、CGNAT 等) > 公网.
     一个源能到它自己那一层和更公开的: 主机是 `localhost` / `*.localhost` 或环回地址的页面能到本机和私有网络; 主机是私有地址的页面只能到私有网络和
@@ -114,7 +115,7 @@
     先去掉页面给的被禁的头 (同网络请求那张表), 再加 cookie、scheme 和窗口头. `Host`: scheme 的地址照地址; 路径请求是 `localhost`, 页面要的是
     `localhost:<拨的端口>` 时用它. `Origin`: 非 GET/HEAD 和 WebSocket 总带, GET/HEAD 只在页面带了时带 (CORS); 值是 realm 真正的源, 应用主页
     (`http://acde.local`) 的路径请求写成后端眼里的自己 `http://<Host>` (页面要 `http://acde.local` 也行), 页面要 `null` 就是 `null`, 别的值一律不认;
-    所以导航到别的源的页面 (和它的 worker) 到后端时报的是自己的源, 不能再冒充 `http://localhost`. `Referer`: 页面带了才带, 值是 `<源>/`.
+    导航到别的源的页面 (和它的 worker) 根本到不了后端 (见上, `dial` 拒), 也就冒充不了 `http://localhost`. `Referer`: 页面带了才带, 值是 `<源>/`.
     `Access-Control-Request-Method` / `-Headers` 只在 `OPTIONS` 上留, 且要是合法的 token (列表), 别的请求上去掉. 响应的 CORS 检查仍在胶水里.
   - 被禁的请求头 (Host、Cookie、Origin、Referer、Accept-Encoding、`Sec-*`、`Proxy-*` …) 页面设了也不发. 同步 XHR: 包里的文件当场读; 到自己应用后端的 (同源非资源路径、`localhost:<port>`) 走阻塞的 `requestSync` (`js/dom/src/core/net/xhr.ts` `#backendSync`, 同 `exchangeSync`:
     重定向、Cookie、CORS 都照异步的走), 页面线程一直等到响应完 (等的时候不算忙, 卡死检测不报; 窗口关掉或页面线程要停时放弃, 抛 `NetworkError`), 响应上限同 worker 的 `importScripts`;
