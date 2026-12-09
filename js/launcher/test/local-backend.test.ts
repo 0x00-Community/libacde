@@ -49,9 +49,19 @@ class FakeProcesses implements BackendProcesses {
     return true
   }
 
-  stop(pid: number): void {
+  readonly ended: number[] = []
+  groupEnds: Promise<boolean> = Promise.resolve(true)
+  exitsOnClose = true
+
+  close(pid: number): void {
     this.stopped.push(pid)
-    queueMicrotask(() => this.die(pid, null, 15))
+    if (this.exitsOnClose) queueMicrotask(() => this.die(pid, 0, null))
+  }
+
+  end(pid: number): Promise<boolean> {
+    this.ended.push(pid)
+    if (!this.#dead.has(pid)) queueMicrotask(() => this.die(pid, null, 15))
+    return this.groupEnds
   }
 
   die(pid: number, code: number | null, signal: number | null): void {
@@ -227,6 +237,50 @@ describe('the desktop backend of acdev dev\'s local session (#59)', () => {
     assert.match(logs.at(-1)!, /desktop backend ended \(exit 1\); starting it again in 1000 ms/)
     await host.stop()
     assert.equal(processes.spawned.length, 1, 'stop cancels the pending start')
+  })
+
+  test('what it left in its process group when it exited is ended before it starts again (#70)', async () => {
+    const { host, processes, logs } = served()
+    let groupEnded!: (ended: boolean) => void
+    processes.groupEnds = new Promise((done) => (groupEnded = done))
+    processes.die(100, 1, null)
+    assert.deepEqual(processes.ended, [100], 'the group of the backend that exited is ended')
+    await new Promise((later) => setTimeout(later, 1100))
+    assert.equal(processes.spawned.length, 1, 'not started again while its old group is still ending')
+    groupEnded(false)
+    await new Promise((later) => setTimeout(later, 0))
+    assert.equal(processes.spawned.length, 2, 'started again once the old group is gone')
+    assert.ok(logs.some((line) => /processes of its group \(100\) outlived SIGKILL/.test(line)), 'a group that outlives SIGKILL is said')
+    processes.groupEnds = Promise.resolve(true)
+    await host.stop()
+  })
+
+  test('a stop waits for the process group of a backend that exited on its own, so a reload never overlaps the two', async () => {
+    const { host, processes } = served()
+    let groupEnded!: (ended: boolean) => void
+    processes.groupEnds = new Promise((done) => (groupEnded = done))
+    processes.die(100, 1, null)
+    let stopped = false
+    const stopping = host.stop().then(() => (stopped = true))
+    await new Promise((later) => setTimeout(later, 0))
+    assert.equal(stopped, false)
+    groupEnded(true)
+    await stopping
+    assert.equal(processes.spawned.length, 1, 'the cancelled restart does not come back')
+  })
+
+  test('a stop ends what is left of its group as soon as it exits, and the whole group when it ignores its closed stdin', async () => {
+    const quick = served()
+    const at = Date.now()
+    await quick.host.stop()
+    assert.deepEqual([quick.processes.stopped, quick.processes.ended], [[100], [100]])
+    assert.ok(Date.now() - at < 1000, 'no grace period once it has exited')
+    const stubborn = served()
+    stubborn.processes.exitsOnClose = false
+    const started = Date.now()
+    await stubborn.host.stop()
+    assert.deepEqual(stubborn.processes.ended, [100])
+    assert.ok(Date.now() - started >= 2900, 'its group is signalled after the 3 s it has to end on its own')
   })
 
   test('stop closes its stdin and waits for it; a reload starts it again only when the program changed', async () => {

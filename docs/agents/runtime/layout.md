@@ -187,8 +187,13 @@
     - 连接: 有角色的服务的 `ctx.backend.connect()` 经 `LocalLink.connectBackend`; 后台没登记时 503 `service_not_running`, 清单没有 `program` 时 501.
       给得出时先推给后台 `{type: 'event', event: {type: 'connection', role, peer, conn}}` (`peer` 同 acdes: `{kind: 'service', desktop, package, name, pid}`,
       角色只取清单给这个服务的), 再把连接交给服务; 后台先发来的字节攒到服务 `onData` 时一次交出. 服务结束时它的连接一并关掉 (给后台发 `end`).
-    - 生命周期绑在管道上: 会话结束时先关后台的标准输入 (后台读到结束自己退出), 3 秒后对进程组 SIGTERM、再 3 秒 SIGKILL; acdev 被强杀时管道随之关闭.
-      后台退出时有角色的服务收到 `up: false`, 连接都结束, 隔 1 秒起退避重起 (每次翻倍, 最多 30 秒, 跑满 60 秒再结束的从头计, 同 acdes `launch/revive.rs`).
+    - 生命周期绑在管道上: 会话结束时先关后台的标准输入 (后台读到结束自己退出); 后台一退出, 或 3 秒后还没退, 就结束它的整个进程组
+      (`endGroup`: 整组 SIGTERM, 3 秒后还在的 SIGKILL), 组里全空才算停完. acdev 被强杀时管道随之关闭.
+    - 后台退出时有角色的服务收到 `up: false`, 连接都结束; 它组里剩下的子进程同样结束, 组空了才隔 1 秒起退避重起 (每次翻倍, 最多 30 秒,
+      跑满 60 秒再结束的从头计, 同 acdes `launch/revive.rs`), 新后台不会和旧后台的子进程抢同一份数据或端口 (libacde #70).
+    - SIGKILL 后组里还有进程 (不可中断的等待) 时记一行 `processes of its group (<pid>) outlived SIGKILL`. 子进程自己 `setsid` / `setpgid`
+      换了进程组的 (守护进程、Node 的 `detached: true`) 不在组里, 结束不了.
+      Windows 上没有进程组: 结束只结束后台本身, 它起的进程都在 acde 的一个作业对象里, acde 退出时才一起结束 (`src/host/child.rs` 的 `adopt`).
       桌面包的开发重载: `entry` 改过 (修改时间变了) 或没在跑时重起后台, 否则留着.
   - 宿主窗口的事件 (`local/hub.ts`): 一个 `Shell`, 每个启动器一个视图, 视图授予的窗口记在它名下. 带窗口号的 `windowcloserequest`、`menuselect`、
     `devtools` 和作用域是 `app` / `menu` 的 `shortcut` 给窗口的主人, `devrequest` / `devreload` / `devbuild` / `hostopen` / `quit` 由会话处理, 其余给桌面.

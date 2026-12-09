@@ -51,7 +51,7 @@ test('ending a backend group: SIGTERM, then SIGKILL for whatever in it outlives 
   assert.deepEqual(stubborn.signals, ['SIGTERM', 'SIGKILL'], 'a child that ignores SIGTERM is killed even after the backend is gone')
 
   const polite = group(false)
-  await endGroup(42, 100)
+  assert.equal(await endGroup(42, 100), true)
   assert.deepEqual(polite.signals, ['SIGTERM'])
 })
 
@@ -64,6 +64,14 @@ test("an app backend gets the session's temp folder and places, so its own paths
     HOME: '/Users/me', PATH: '/bin', TMPDIR: '/var/folders/x/T/', ACDE_PLACES: '/Users/me/Dopame', XDG_DOCUMENTS_DIR: '/Users/me/Dopame/Documents',
     XDG_DOWNLOAD_DIR: '/Users/me/Dopame/Downloads',
   })
+})
+
+test('ending a backend group says when something in it outlives SIGKILL', async () => {
+  const signals: string[] = []
+  const kill = (_pid: number, signal: string) => signal === '0' || signals.push(signal) > 0
+  bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, env: () => ({}), stderr: () => undefined, kill } } as never)
+  assert.equal(await endGroup(42, 50), false)
+  assert.deepEqual([...new Set(signals)], ['SIGTERM', 'SIGKILL'])
 })
 
 describe('the lifetime of an app backend', () => {

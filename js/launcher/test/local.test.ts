@@ -626,10 +626,11 @@ describe('the desktop backend in the local session (#59)', () => {
         return 77
       },
       write: (_pid: number, line: string) => written.push(line) > 0,
-      stop: (pid: number) => {
+      close: (pid: number) => {
         stopped.push(pid)
         queueMicrotask(() => exits[0]!(0, null))
       },
+      end: () => Promise.resolve(true),
     }
     const exits: ((c: number | null, s: number | null) => void)[] = []
     const { services, local, running } = await started(tree, { desktopBackend: { processes, bun: () => '/bin/bun', env: { HOME: '/home/dev', XDG_RUNTIME_DIR: '/run/user/501' } } })
@@ -658,7 +659,8 @@ describe('the desktop backend in the local session (#59)', () => {
     const processes = {
       spawn: (_argv: readonly string[], _env: unknown, _cwd: string, _exit: unknown, line: (l: string) => void) => (lines.push(line), 78),
       write: (_pid: number, line: string) => written.push(line) > 0,
-      stop: () => {},
+      close: () => {},
+      end: () => Promise.resolve(true),
     }
     const kept = { text: null as string | null }
     const appearanceStore = { read: () => kept.text, write: (text: string) => void (kept.text = text) }
@@ -690,7 +692,8 @@ describe('the desktop backend in the local session (#59)', () => {
     const processes = {
       spawn: (_argv: readonly string[], _env: unknown, _cwd: string, _exit: unknown, line: (l: string) => void) => (lines.push(line), 79),
       write: (_pid: number, line: string) => written.push(line) > 0,
-      stop: () => {},
+      close: () => {},
+      end: () => Promise.resolve(true),
     }
     const { desktop, launchers, local, fake } = await started(tree, { desktopBackend: { processes, bun: () => '/bin/bun', env: { HOME: '/home/dev', XDG_RUNTIME_DIR: '/run/user/501' } } })
     const frames = () => written.splice(0).map((l) => JSON.parse(l) as Record<string, unknown>)
