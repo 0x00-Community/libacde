@@ -36,6 +36,13 @@ pub(crate) fn give<'s>(a: &mut Scope<'s, '_>, url: String, exports: Value<'s>) -
         return Err(a.throw(ErrorKind::Type, &format!("{url}: a module's exports are an object")));
     };
     a.set_integrity_level(object, j8::frame::Integrity::Frozen)?;
+    for key in a.own_property_keys(object)? {
+        if let Some(j8::frame::Property { slot: Slot::Data(value), .. }) = a.get_own_property(object, key.key())?
+            && let Some(member) = value.as_object()
+        {
+            a.set_integrity_level(member, j8::frame::Integrity::Frozen)?;
+        }
+    }
     let exports = a.global(exports);
     let previous = GIVEN.with(|g| g.borrow_mut().insert(url, Given::Exports(exports)));
     drop(previous);
@@ -279,11 +286,14 @@ const exports = {default: 42, sample: 42};
 give('acde:sample', exports);
 const namespace = await tryImport();
 const granted = [namespace.default, Object.keys(namespace).join(), Object.isFrozen(exports)];
+const api = {run() { return 'host' }};
+give('acde:api', {default: api, api});
+const swapped = await import('acde:api').then((m) => { try { m.default.run = () => 'page' } catch (e) { return [e.name, m.api.run()] } return 'assigned' });
 refuse('acde:sample', 'sample: the service that provided it is no longer running');
 const gone = await tryImport();
 give('acde:getter', {default: 1, get getter() { return 2 }});
 const getter = await import('acde:getter').then(() => 'loaded', (e) => e.name);
-globalThis.checked = JSON.stringify([denied, granted, gone, getter]);
+globalThis.checked = JSON.stringify([denied, granted, gone, getter, swapped]);
 "#;
             runtime.eval(&Source { text, file: "http://acde.local/refused.mjs" }, ScriptKind::Module).unwrap();
             runtime.run().unwrap();
@@ -294,7 +304,7 @@ globalThis.checked = JSON.stringify([denied, granted, gone, getter]);
             });
             assert_eq!(
                 checked,
-                r#"[["AcdeError","forbidden",403,"sample"],[42,"default,sample",true],["AcdeError","service_not_running",503,"sample"],"TypeError"]"#
+                r#"[["AcdeError","forbidden",403,"sample"],[42,"default,sample",true],["AcdeError","service_not_running",503,"sample"],"TypeError",["TypeError","host"]]"#
             );
             runtime.enter(|_| clear_given());
         });
