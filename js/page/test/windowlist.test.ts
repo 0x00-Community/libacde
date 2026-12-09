@@ -129,6 +129,28 @@ test('requests that come before the page listens all reach its first request han
   assert.deepEqual(seen.slice(3), [{ kind: 'greet', n: 2 }, ['second', { kind: 'greet', n: 2 }]])
 })
 
+test('the request a window was opened for is handed over once: the launcher hears it was taken before the handler runs (#60)', async () => {
+  const sent: { method?: string }[] = []
+  const order: string[] = []
+  const rpc = new Rpc((message) => {
+    sent.push(message as { method?: string })
+    order.push(`rpc ${(message as { method?: string }).method}`)
+  })
+  const self = new WindowSelf(rpc, {} as never, {} as never, { kind: 'open-file', file: 'a.txt' }, WindowSelf.output(800, 600, 1))
+  self.api.on('request', () => void order.push('handler'))
+  self.api.on('request', () => void order.push('second'))
+  await Promise.resolve()
+  assert.deepEqual(order, ['rpc requestTaken', 'handler'], 'one notice, ahead of anything the handler sends (a reload)')
+  self.deliver({ kind: 'greet' })
+  assert.equal(sent.filter((m) => m.method === 'requestTaken').length, 1, 'later requests are not the launcher\'s to forget')
+
+  const plain: unknown[] = []
+  const unopened = new WindowSelf(new Rpc((message) => void plain.push(message)), {} as never, {} as never, null, WindowSelf.output(800, 600, 1))
+  unopened.api.on('request', () => {})
+  unopened.deliver({ kind: 'greet' })
+  assert.deepEqual(plain, [], 'a window opened for no request says nothing')
+})
+
 test('accent() is the system accent the page started with, null when the system sets none', () => {
   assert.equal(window(null).api.accent(), null)
   assert.equal(window('#d0249f').api.accent(), '#d0249f')

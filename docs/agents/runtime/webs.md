@@ -134,7 +134,10 @@
     `window` 快照和 `windowopen` 带了就记在行上, 后来的事件不带时保留, 推出的 `open` 也带上; 合成器不给时没有这个字段), `acde:inspect` 的窗口 (driver 用的) 带 `state`.
   - window web: 清单给的服务和能力; `acde.window` (标题、菜单、关闭、最小化、`requestMode` / `setGrabHint` / `setBackdrop` / `setMaterial` (背景材质, 经 surface 的 `set_material` 交给宿主, 见 `docs/agents/acde-api.md`) /
     `requestActivate` / `requestGrab` / `releaseGrab`、app 级 `shortcut(combo)`; `beforeclose` 返回 false 留住窗口; `request` 是别的应用
-    `acde.open(<id>, {…})` 要它打开的东西, 要对方清单的 `open` 允许, 为一个请求开的窗口把它交给第一个 `request` 处理函数, 只给一次;
+    `acde.open(<id>, {…})` 要它打开的东西, 要对方清单的 `open` 允许, 为一个请求开的窗口把它交给第一个 `request` 处理函数, 只给一次:
+    这个请求在启动器的 web 初始化里 (`init.request`), 页面第一次注册 `request` 处理函数、把它交出去时先发 `window.requestTaken`, 启动器从初始化里去掉它,
+    整页加载 (刷新、导航、devtools 重载) 后的新页面不再收到 (libacde #60); 交出前页面就导航走了的, 请求留着给下一页的第一个处理函数.
+    还没有: 窗口开着时后来投递的请求 (`window.request`) 到得比页面注册处理函数早、页面又在注册前导航走了, 这个请求就丢了;
     `acde.window.id` 是自己的窗口号). **系统请求** (SDK `SystemRequest`): `{kind: 'open-link', url}` 和 `{kind: 'open-file', url}`
     (`url` 是 file URL 或绝对路径). `acde.open(request)` 不写目标时运行时挑应用 (`open.ts` `Opener.request`): 链接先给清单 `schemes` 里有这个
     scheme 的应用, 再按今天的 `x-scheme-handler` 默认和原生程序, http / https 最后交给系统默认程序; 文件按 `mimeTypes` 和今天的默认. 要调用方声明
