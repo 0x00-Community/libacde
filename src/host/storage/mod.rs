@@ -31,7 +31,12 @@ fn place_of(storage: &serde_json::Value) -> Option<Place> {
     Some(Place { key, dir: path("dir"), legacy: path("legacy") })
 }
 
-pub(crate) fn adopt(place: Place) -> Lease {
+pub(crate) fn adopt(place: Place) -> Option<Lease> {
+    if !crate::host::origin::is_app_owned() {
+        let origin = crate::host::origin::current().origin().serialized();
+        log::warn!("{}: a document of {origin} gets none of the app's storage", crate::host::rt::web_name());
+        return None;
+    }
     let lease = Lease::open(place);
     let on_change: Arc<Mutex<Option<Callback>>> = Arc::default();
     let listener = on_change.clone();
@@ -42,7 +47,7 @@ pub(crate) fn adopt(place: Place) -> Lease {
         }
     });
     STATE.with(|s| *s.borrow_mut() = Some(State { lease: lease.clone(), subscription, on_change }));
-    lease
+    Some(lease)
 }
 
 pub fn clear() {
@@ -195,5 +200,33 @@ crate::host::binding::natives! { pub(crate) STORAGE:
                 Err(Error::new(ErrorKind::Error, "UnknownError: the private folder cannot be opened"))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored_in(init: serde_json::Value) -> bool {
+        crate::host::origin::adopt(crate::host::origin::Realm::window(&init).held());
+        let lease = adopt(Place { key: "app".into(), dir: None, legacy: None });
+        let stored = lease.is_some();
+        jar().store("sid=1", "/", crate::storage::Access::Script, crate::storage::now_ms());
+        let seen = jar().header("/", crate::storage::Access::Script, crate::storage::now_ms());
+        clear();
+        UNSTORED_COOKIES.with(|jar| jar.borrow_mut().take());
+        crate::host::origin::clear();
+        assert_eq!(seen, "sid=1");
+        stored
+    }
+
+    #[test]
+    fn only_a_document_of_the_apps_own_origins_gets_its_storage() {
+        assert!(stored_in(serde_json::json!({ "kind": "window", "url": "http://acde.local/index.html" })));
+        assert!(stored_in(serde_json::json!({ "kind": "window", "url": "app://main/", "schemes": [["app", true]] })));
+        assert!(!stored_in(serde_json::json!({ "kind": "window", "url": "https://bank.example/" })), "a remote document");
+        assert!(!stored_in(serde_json::json!({ "kind": "window", "url": "app://main/", "schemes": [["app", false]] })), "an opaque origin");
+        crate::host::origin::clear();
+        assert!(adopt(Place { key: "app".into(), dir: None, legacy: None }).is_none(), "a realm with no origin");
     }
 }

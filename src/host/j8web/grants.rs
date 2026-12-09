@@ -47,8 +47,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     }
     crate::host::picker::adopt_picker(grants.picker);
     _ = add(a, natives, "picker", crate::host::picker::PICKER_NATIVES);
-    if let Some(place) = grants.storage {
-        let lease = crate::host::storage::adopt(place);
+    if let Some(lease) = grants.storage.and_then(crate::host::storage::adopt) {
         let storage = add(a, natives, "storage", crate::host::storage::STORAGE);
         _ = add(a, storage, "local", crate::host::storage::LOCAL);
         crate::host::storage::idb::adopt(lease.clone());
