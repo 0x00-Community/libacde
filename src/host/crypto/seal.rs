@@ -14,6 +14,16 @@ const SEAL_KEY_FILE: &str = "webcrypto-seal.key";
 
 type SealKey = [u8; SEAL_KEY_SIZE];
 
+pub struct Sealer {
+    key: SealKey,
+}
+
+impl Sealer {
+    pub fn of(_scope: Option<&str>) -> Sealer {
+        Sealer { key: *seal_key() }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyType {
     Secret,
@@ -173,11 +183,11 @@ pub struct Key {
 }
 
 impl Key {
-    pub fn open(input: Option<&Input>) -> Result<Key, Failure> {
+    pub fn open(input: Option<&Input>, sealer: &Sealer) -> Result<Key, Failure> {
         let input = input.filter(|input| input.is_object()).ok_or_else(|| malformed("crypto: the key is not a sealed key"))?;
         let meta = Meta::read(input)?;
         let sealed = input.get("sealed").and_then(Input::bytes).ok_or_else(|| malformed("crypto: the sealed key is not a buffer"))?;
-        let material = unseal(&meta, sealed)?;
+        let material = unseal(sealer, &meta, sealed)?;
         Ok(Key { meta, material })
     }
 
@@ -198,8 +208,8 @@ impl Key {
         Ok(())
     }
 
-    pub fn sealed(self, extra: Vec<(&'static str, Value)>) -> Result<Value, Failure> {
-        let sealed = seal(&self.meta, &self.material)?;
+    pub fn sealed(self, sealer: &Sealer, extra: Vec<(&'static str, Value)>) -> Result<Value, Failure> {
+        let sealed = seal(sealer, &self.meta, &self.material)?;
         let usages = self.meta.usages.names().into_iter().map(Value::from).collect();
         let mut fields = vec![
             ("type", Value::from(self.meta.kind.name())),
@@ -212,10 +222,10 @@ impl Key {
     }
 }
 
-pub fn seal(meta: &Meta, material: &[u8]) -> Result<Vec<u8>, Failure> {
+pub fn seal(sealer: &Sealer, meta: &Meta, material: &[u8]) -> Result<Vec<u8>, Failure> {
     let mut nonce = [0u8; NONCE_SIZE];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce);
-    let body = aes::gcm_encrypt(seal_key(), &nonce, &meta.aad(), TAG_BITS, material)?;
+    let body = aes::gcm_encrypt(&sealer.key, &nonce, &meta.aad(), TAG_BITS, material)?;
     let mut out = Vec::with_capacity(1 + NONCE_SIZE + body.len());
     out.push(VERSION);
     out.extend_from_slice(&nonce);
@@ -223,12 +233,12 @@ pub fn seal(meta: &Meta, material: &[u8]) -> Result<Vec<u8>, Failure> {
     Ok(out)
 }
 
-fn unseal(meta: &Meta, sealed: &[u8]) -> Result<Vec<u8>, Failure> {
+fn unseal(sealer: &Sealer, meta: &Meta, sealed: &[u8]) -> Result<Vec<u8>, Failure> {
     let not_sealed_here = || data("The key was not sealed by this runtime or its metadata was changed");
     match sealed.split_first() {
         Some((&VERSION, rest)) if rest.len() >= NONCE_SIZE + TAG_BITS as usize / 8 => {
             let (nonce, body) = rest.split_at(NONCE_SIZE);
-            aes::gcm_decrypt(seal_key(), nonce, &meta.aad(), TAG_BITS, body).map_err(|_| not_sealed_here())
+            aes::gcm_decrypt(&sealer.key, nonce, &meta.aad(), TAG_BITS, body).map_err(|_| not_sealed_here())
         }
         _ => Err(not_sealed_here()),
     }
@@ -313,13 +323,18 @@ mod tests {
         Meta { kind: KeyType::Secret, extractable: false, alg: "AES-GCM".into(), usages: Usages::of(&[Usage::Encrypt, Usage::Decrypt]) }
     }
 
+    fn unscoped() -> Sealer {
+        Sealer::of(None)
+    }
+
     #[test]
     fn sealed_material_opens_only_with_the_same_metadata() {
+        let sealer = unscoped();
         let material = [7u8; 16];
-        let sealed = seal(&meta(), &material).unwrap();
+        let sealed = seal(&sealer, &meta(), &material).unwrap();
         assert_eq!(sealed[0], VERSION);
         assert!(!sealed.windows(material.len()).any(|w| w == material));
-        assert_eq!(unseal(&meta(), &sealed).unwrap(), material);
+        assert_eq!(unseal(&sealer, &meta(), &sealed).unwrap(), material);
         let tampered = [
             Meta { extractable: true, ..meta() },
             Meta { kind: KeyType::Private, ..meta() },
@@ -328,13 +343,13 @@ mod tests {
             Meta { usages: Usages::of(&[Usage::Encrypt, Usage::Decrypt, Usage::WrapKey]), ..meta() },
         ];
         for changed in tampered {
-            assert_eq!(unseal(&changed, &sealed).err().unwrap().code.as_deref(), Some("DataError"), "{changed:?}");
+            assert_eq!(unseal(&sealer, &changed, &sealed).err().unwrap().code.as_deref(), Some("DataError"), "{changed:?}");
         }
         let mut flipped = sealed.clone();
         *flipped.last_mut().unwrap() ^= 1;
-        assert!(unseal(&meta(), &flipped).is_err());
-        assert!(unseal(&meta(), &material).is_err());
-        assert!(unseal(&meta(), &[]).is_err());
+        assert!(unseal(&sealer, &meta(), &flipped).is_err());
+        assert!(unseal(&sealer, &meta(), &material).is_err());
+        assert!(unseal(&sealer, &meta(), &[]).is_err());
     }
 
     #[test]

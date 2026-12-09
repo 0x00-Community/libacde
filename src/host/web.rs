@@ -76,6 +76,7 @@ pub(crate) struct Grants {
     pub(crate) claim: Option<u64>,
     pub(crate) backend: crate::host::backend::Config,
     pub(crate) storage: Option<crate::storage::Place>,
+    pub(crate) seal: Option<Arc<str>>,
     pub(crate) fs: Option<crate::runtime::Workspace>,
     pub(crate) picker: crate::host::picker::Picker,
     pub(crate) capture: crate::host::capture::Allowed,
@@ -158,12 +159,15 @@ impl System {
             Ok(files) => app.as_deref().map(|app| workspace.files(files, app)),
             Err(roots) => Some(workspace.scoped(roots, app.as_deref())),
         });
+        let storage = crate::host::storage::place(wanted);
+        let seal = storage.as_ref().map(|place| Arc::from(place.key.as_str()));
         Grants {
             dialogs: Arc::default(),
             user: Arc::default(),
             claim: None,
             backend: Default::default(),
-            storage: crate::host::storage::place(wanted),
+            storage,
+            seal,
             #[cfg(target_os = "linux")]
             office: system.office.as_ref().filter(|_| office).map(|service| service.for_web(fs.clone())),
             fs,

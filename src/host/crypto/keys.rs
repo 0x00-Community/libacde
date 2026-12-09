@@ -195,7 +195,7 @@ pub fn import(r: &Request, key_data: &[u8]) -> Result<Value, Failure> {
         not_empty(wanted.usages)?;
     }
     let meta = Meta { kind: created.kind, extractable: wanted.extractable, alg: alg.to_owned(), usages: wanted.usages };
-    Key { meta, material: created.material }.sealed(created.extra)
+    Key { meta, material: created.material }.sealed(r.sealer(), created.extra)
 }
 
 fn import_aes(wanted: &Wanted, suffix: &str, key_data: &[u8]) -> Result<Created, Failure> {
@@ -446,7 +446,7 @@ pub fn generate(r: &Request) -> Result<Value, Failure> {
             if ![128, 192, 256].contains(&length) {
                 return Err(operation("AES key length must be 128, 192 or 256 bits"));
             }
-            secret_key(alg, extractable, usages, random_bits(length), length)
+            secret_key(r, alg, extractable, usages, random_bits(length), length)
         }
         Family::Hmac => {
             only(usages, spec.secret)?;
@@ -458,40 +458,40 @@ pub fn generate(r: &Request) -> Result<Value, Failure> {
             if length as usize > HMAC_BYTES * 8 {
                 return Err(operation(format!("HMAC keys are at most {} bits", HMAC_BYTES * 8)));
             }
-            secret_key(alg, extractable, usages, random_bits(length), length)
+            secret_key(r, alg, extractable, usages, random_bits(length), length)
         }
         Family::Kdf => Err(not_supported(format!("{alg} cannot generate keys"))),
         Family::Ec => {
             only(usages, both)?;
             let curve = r.curve()?;
             let key = ec::Private::generate(curve);
-            key_pair(alg, &spec, extractable, usages, ec::Public(key.point.clone()).spki(curve)?, key.pkcs8(curve)?)
+            key_pair(r, alg, &spec, extractable, usages, ec::Public(key.point.clone()).spki(curve)?, key.pkcs8(curve)?)
         }
         Family::Okp => {
             only(usages, both)?;
             let okp = okp_of(alg)?;
             let private = okp.generate();
-            key_pair(alg, &spec, extractable, usages, okp.spki(&okp.public_of(&private))?, okp.pkcs8(&private)?)
+            key_pair(r, alg, &spec, extractable, usages, okp.spki(&okp.public_of(&private))?, okp.pkcs8(&private)?)
         }
         Family::Rsa => {
             only(usages, both)?;
             let (public, private) = rsa::generate(r.count("modulusLength")?, r.bytes("publicExponent")?)?;
-            key_pair(alg, &spec, extractable, usages, public, private)
+            key_pair(r, alg, &spec, extractable, usages, public, private)
         }
     }
 }
 
-fn secret_key(alg: &str, extractable: bool, usages: Usages, material: Vec<u8>, length: u32) -> Result<Value, Failure> {
+fn secret_key(r: &Request, alg: &str, extractable: bool, usages: Usages, material: Vec<u8>, length: u32) -> Result<Value, Failure> {
     not_empty(usages)?;
-    Key { meta: Meta { kind: KeyType::Secret, extractable, alg: alg.to_owned(), usages }, material }.sealed(vec![("length", Value::from(length))])
+    Key { meta: Meta { kind: KeyType::Secret, extractable, alg: alg.to_owned(), usages }, material }.sealed(r.sealer(), vec![("length", Value::from(length))])
 }
 
-fn key_pair(alg: &str, spec: &Spec, extractable: bool, usages: Usages, public: Vec<u8>, private: Vec<u8>) -> Result<Value, Failure> {
+fn key_pair(r: &Request, alg: &str, spec: &Spec, extractable: bool, usages: Usages, public: Vec<u8>, private: Vec<u8>) -> Result<Value, Failure> {
     let private_usages = usages.and(spec.private);
     not_empty(private_usages)?;
     let meta = |kind, extractable, usages| Meta { kind, extractable, alg: alg.to_owned(), usages };
-    let public = Key { meta: meta(KeyType::Public, true, usages.and(spec.public)), material: public }.sealed(Vec::new())?;
-    let private = Key { meta: meta(KeyType::Private, extractable, private_usages), material: private }.sealed(Vec::new())?;
+    let public = Key { meta: meta(KeyType::Public, true, usages.and(spec.public)), material: public }.sealed(r.sealer(), Vec::new())?;
+    let private = Key { meta: meta(KeyType::Private, extractable, private_usages), material: private }.sealed(r.sealer(), Vec::new())?;
     Ok(Value::Object(vec![("publicKey", public), ("privateKey", private)]))
 }
 

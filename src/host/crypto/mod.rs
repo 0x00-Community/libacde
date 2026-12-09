@@ -9,6 +9,7 @@ mod okp;
 mod rsa;
 mod seal;
 
+use std::cell::RefCell;
 use std::sync::{Arc, OnceLock};
 
 use crate::host::binding::{Buffer, Error, ErrorKind, Executor, Input, Later, Store, Value, View};
@@ -17,11 +18,27 @@ use crate::host::offload;
 use ec::Curve;
 use hash::Hash;
 use okp::Okp;
-use seal::{Key, KeyType, Usage, Usages};
+use seal::{Key, KeyType, Sealer, Usage, Usages};
 
 const WORKERS: usize = 2;
 
 const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
+
+crate::host::realm::realm_local! {
+    static SCOPE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn adopt(scope: Option<Arc<str>>) {
+    SCOPE.with(|s| *s.borrow_mut() = scope);
+}
+
+pub(crate) fn scope() -> Option<Arc<str>> {
+    SCOPE.with(|s| s.borrow().clone())
+}
+
+pub(crate) fn clear() {
+    adopt(None);
+}
 
 fn workers() -> Arc<dyn Executor> {
     static LANES: OnceLock<Arc<offload::Lanes>> = OnceLock::new();
@@ -59,7 +76,7 @@ fn buffer(bytes: Vec<u8>) -> Value {
 }
 
 #[derive(Clone, Copy)]
-struct Request<'a>(&'a Input);
+struct Request<'a>(&'a Input, &'a Sealer);
 
 impl<'a> Request<'a> {
     fn text(&self, name: &str) -> Result<&'a str, Failure> {
@@ -86,11 +103,15 @@ impl<'a> Request<'a> {
     }
 
     fn key(&self, name: &str) -> Result<Key, Failure> {
-        Key::open(self.0.get(name))
+        Key::open(self.0.get(name), self.1)
+    }
+
+    fn sealer(&self) -> &'a Sealer {
+        self.1
     }
 
     fn part(&self, name: &str) -> Result<Request<'a>, Failure> {
-        self.0.get(name).filter(|part| part.is_object()).map(Request).ok_or_else(|| malformed(format!("crypto: {name} is not an object")))
+        self.0.get(name).filter(|part| part.is_object()).map(|part| Request(part, self.1)).ok_or_else(|| malformed(format!("crypto: {name} is not an object")))
     }
 
     fn number(&self, name: &str) -> Option<f64> {
@@ -303,7 +324,8 @@ crate::host::binding::natives! { pub(crate) CRYPTO:
     "run" => fn run_native(args) {
         let op = args.string(0);
         let request = args.input(1);
-        Ok(Value::Later(Later::on(workers(), move || run(&op, &Request(&request)))))
+        let scope = scope();
+        Ok(Value::Later(Later::on(workers(), move || run(&op, &Request(&request, &Sealer::of(scope.as_deref()))))))
     }
 }
 
@@ -316,7 +338,7 @@ mod tests {
     }
 
     fn call(op: &str, fields: Vec<(&str, Input)>) -> Result<Value, Failure> {
-        run(op, &Request(&object(fields)))
+        run(op, &Request(&object(fields), &Sealer::of(None)))
     }
 
     fn copy(input: &Input) -> Input {

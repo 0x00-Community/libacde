@@ -153,7 +153,8 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let id = FRAMES.with(|f| f.borrow_mut().next_id());
     let name = format!("{}/iframe-{id}", crate::host::rt::web_name());
     let none = serde_json::Value::Object(Default::default());
-    let grants = crate::host::web::grants_of(&none, &none);
+    let mut grants = crate::host::web::grants_of(&none, &none);
+    grants.seal = crate::host::crypto::scope();
     let page = Arc::<Inbox>::default();
     let request = Request::of(&given);
     let parent_realm = crate::host::origin::current();

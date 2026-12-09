@@ -77,6 +77,7 @@ struct Start {
     threads: Option<Arc<crate::host::web::Threads>>,
     heap: Option<Arc<AtomicUsize>>,
     origin: crate::host::origin::Held,
+    seal: Option<Arc<str>>,
 }
 
 j8::runtime! {
@@ -179,6 +180,7 @@ fn start_waiting() {
             threads: super::spawn::threads(),
             heap: PAGE.with(|p| p.borrow().heap.clone()),
             origin,
+            seal: crate::host::crypto::scope(),
         };
         if let Err(e) = std::thread::Builder::new().name("acde-worker".into()).stack_size(STACK).spawn(move || start.run()) {
             log::error!("worker: {e}");
@@ -349,7 +351,7 @@ impl Start {
     }
 
     fn work(self) -> Result<(), String> {
-        let Start { id, name, mailbox, stop, events, done: _, resources, schemes, offscreen, backend, threads: _, heap, origin } = self;
+        let Start { id, name, mailbox, stop, events, done: _, resources, schemes, offscreen, backend, threads: _, heap, origin, seal } = self;
         if stop.stopping() {
             return Ok(());
         }
@@ -374,6 +376,7 @@ impl Start {
                 super::natives::install_assets(a);
                 crate::host::rt::name_page(Some(name));
                 crate::host::origin::adopt(origin);
+                crate::host::crypto::adopt(seal);
                 super::modules::adopt(sources);
                 crate::host::dom::adopt_resources(resources);
                 crate::host::schemes::adopt_page(schemes);
@@ -404,6 +407,7 @@ impl Start {
                 crate::host::webgl::clear();
                 crate::host::dom::adopt_resources(Vec::new());
                 crate::host::origin::clear();
+                crate::host::crypto::clear();
                 crate::host::rt::name_page(None);
             });
             if stop.out_of_memory.load(Ordering::SeqCst) {

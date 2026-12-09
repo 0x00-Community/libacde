@@ -25,6 +25,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::webnative::adopt(grants.app.clone(), platform, grants.claim, grants.dialogs.clone());
     }
     crate::host::activation::adopt(grants.user.clone());
+    crate::host::crypto::adopt(grants.seal.clone());
     add(a, natives, "surface", crate::host::webnative::SURFACE);
     add(a, natives, "dialog", crate::host::webnative::DIALOG);
     if grants.capture.any() {
@@ -121,6 +122,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
 
 pub(super) fn clear() {
     crate::host::codecs::clear();
+    crate::host::crypto::clear();
     crate::host::iframe::clear();
     crate::host::webnative::clear();
     crate::host::activation::clear();
