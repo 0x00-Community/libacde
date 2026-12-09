@@ -203,6 +203,7 @@ struct Errors {
 
 pub(crate) enum Throw {
     Type(String),
+    Range(String),
     Error(String),
 }
 
@@ -295,6 +296,7 @@ impl From<Throw> for Error {
     fn from(throw: Throw) -> Self {
         match throw {
             Throw::Type(message) => Error::new(ErrorKind::Type, message),
+            Throw::Range(message) => Error::new(ErrorKind::Range, message),
             Throw::Error(message) => Error::new(ErrorKind::Error, message),
         }
     }
@@ -615,6 +617,10 @@ natives! { pub GPU:
         let device = args.u32(0);
         let desc: desc::BufferDesc = json(args, 1)?;
         let Some(gpu) = live(device)? else { return Ok(0.into()) };
+        let most = gpu.device.limits().max_buffer_size;
+        if desc.mapped_at_creation && desc.size > most {
+            return Err(Throw::Range(format!("createBuffer: a buffer mapped at creation is at most {most} bytes, not {}", desc.size)));
+        }
         let Some(usage) = wgpu::BufferUsages::from_bits(desc.usage) else {
             report(device, Kind::Validation, format!("invalid GPUBufferUsage {:#x}", desc.usage));
             return Ok(0.into());
@@ -1264,4 +1270,36 @@ fn map_done(id: Id, request: u32, ok: bool, write: bool, offset: u64, size: u64)
             Some("OperationError: the mapping failed")
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    crate::host::binding::natives! { TEARDOWN:
+        "clear" => fn clear(args) {
+            super::clear();
+            Ok(crate::host::binding::Value::Undefined)
+        }
+    }
+
+    #[test]
+    fn a_buffer_mapped_at_creation_is_no_larger_than_the_device_allows() {
+        let Some(gpu) = crate::gpu::Gpu::shared() else {
+            eprintln!("no GPU adapter here: the mapped-at-creation cap is unverified");
+            return;
+        };
+        let most = gpu.device.limits().max_buffer_size;
+        let setup = move || super::with_state(|s| s.gpu = Some(Some(gpu)));
+        crate::host::j8web::test_page(&[("gpu", super::GPU), ("teardown", &TEARDOWN)], setup, |eval| {
+            eval("var dev = gpu.createDevice([], {}, () => {}, () => {})");
+            eval(
+                "var mapped = (size) => { try { const b = gpu.createBuffer(dev, JSON.stringify({ size, usage: 6, mappedAtCreation: true })); return String(gpu.getMappedRange(b, 0, size)?.byteLength) } catch (e) { return `${e.name}: ${e.message}` } }",
+            );
+            assert_eq!(eval("mapped(16)"), "16");
+            for size in [1 << 52, most.next_multiple_of(4) + 4] {
+                let said = eval(&format!("mapped({size})"));
+                assert!(said.starts_with("RangeError: "), "{size}: {said}");
+            }
+            eval("teardown.clear()");
+        });
+    }
 }
