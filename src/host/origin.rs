@@ -140,13 +140,20 @@ impl Realm {
 
     pub(crate) fn window(init: &serde_json::Value) -> Self {
         let app_schemes = standard_schemes(init);
-        let url = (init.get("kind").and_then(serde_json::Value::as_str) == Some("window"))
-            .then(|| init.get("url").and_then(serde_json::Value::as_str))
-            .flatten()
-            .unwrap_or(HOME);
-        let origin = Origin::of_url(url, &app_schemes);
+        let origin = match window_url(init) {
+            None => Origin::home(),
+            Some(url) if is_apps_window(init) => Origin::of_url(url, &app_schemes),
+            Some(_) => Origin::opaque(),
+        };
         let from_app = owned(&origin, &app_schemes);
         Self { origin, app_schemes, sandbox: None, from_app }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at(url: &str) -> Self {
+        let origin = Origin::of_url(url, &[]);
+        let from_app = owned(&origin, &[]);
+        Self { origin, app_schemes: Vec::new(), sandbox: None, from_app }
     }
 
     pub(crate) fn origin(&self) -> &Origin {
@@ -277,17 +284,33 @@ fn host_space(url: &url::Url) -> Space {
     }
 }
 
-fn standard_schemes(init: &serde_json::Value) -> Vec<String> {
-    let Some(schemes) = init.get("schemes").and_then(serde_json::Value::as_array) else { return Vec::new() };
+fn app_schemes(init: &serde_json::Value) -> impl Iterator<Item = (String, bool)> + '_ {
+    let schemes = init.get("schemes").and_then(serde_json::Value::as_array).map(Vec::as_slice).unwrap_or_default();
     schemes
         .iter()
         .filter_map(|pair| {
             let pair = pair.as_array()?;
             let name = pair.first()?.as_str()?.to_ascii_lowercase();
-            (pair.get(1).and_then(serde_json::Value::as_bool) == Some(true)).then_some(name)
+            Some((name, pair.get(1).and_then(serde_json::Value::as_bool) == Some(true)))
         })
-        .filter(|name| crate::host::schemes::may_be_app_scheme(name))
-        .collect()
+        .filter(|(name, _)| crate::host::schemes::may_be_app_scheme(name))
+}
+
+fn standard_schemes(init: &serde_json::Value) -> Vec<String> {
+    app_schemes(init).filter_map(|(name, standard)| standard.then_some(name)).collect()
+}
+
+fn window_url(init: &serde_json::Value) -> Option<&str> {
+    (init.get("kind").and_then(serde_json::Value::as_str) == Some("window")).then(|| init.get("url").and_then(serde_json::Value::as_str)).flatten()
+}
+
+pub(crate) fn is_apps_window(init: &serde_json::Value) -> bool {
+    let Some(url) = window_url(init) else { return true };
+    let Ok(url) = url::Url::parse(url) else { return false };
+    match url.scheme() {
+        "http" => url.origin().ascii_serialization() == HOME,
+        scheme => app_schemes(init).any(|(name, _)| name == scheme),
+    }
 }
 
 pub(crate) fn read(held: &Held) -> Realm {
@@ -346,9 +369,29 @@ mod tests {
         let plain = window(serde_json::json!({ "kind": "window", "url": "plain://x/y", "schemes": [["plain", false]] }));
         assert!(plain.origin().is_opaque() && !plain.is_app_owned());
         let remote = window(serde_json::json!({ "kind": "window", "url": "https://bank.example/" }));
-        assert_eq!(remote.origin(), &Origin::Tuple("https://bank.example".into()));
+        assert!(remote.origin().is_opaque(), "a window never takes a web origin the launcher names");
         assert!(!remote.is_app_owned());
         assert_eq!((home.reach(), scheme.reach(), remote.reach(), plain.reach()), (Space::Local, Space::Local, Space::Public, Space::Public));
+        for url in ["http://127.0.0.1:5173/", "http://localhost:3000/", "http://192.168.1.2/", "http://acde.local:8080/", "file:///etc/", "data:text/html,x"] {
+            let page = window(serde_json::json!({ "kind": "window", "url": url }));
+            assert!(page.origin().is_opaque() && !page.is_from_app(), "{url}");
+            assert_eq!((page.is_app_owned(), page.reach()), (false, Space::Public), "{url}");
+            assert!(!is_apps_window(&serde_json::json!({ "kind": "window", "url": url })), "{url}");
+        }
+        for scheme in ["https", "http", "file", "blob", "acde"] {
+            let init = serde_json::json!({ "kind": "window", "url": format!("{scheme}://bank.example/"), "schemes": [[scheme, true]] });
+            let reserved = window(init.clone());
+            assert!(reserved.origin().is_opaque() && !reserved.is_app_owned() && !is_apps_window(&init), "{scheme} is never the app's own");
+        }
+        assert!(is_apps_window(&serde_json::json!({ "kind": "window", "url": "plain://x/y", "schemes": [["plain", false]] })));
+        assert!(is_apps_window(&serde_json::json!({ "kind": "desktop", "url": "https://elsewhere.example/" })));
+        assert!(is_apps_window(&serde_json::json!({ "kind": "window" })));
+        assert_eq!((home.is_from_app(), scheme.is_from_app(), remote.is_from_app(), plain.is_from_app()), (true, true, false, false));
+    }
+
+    #[test]
+    fn a_document_takes_the_address_space_of_its_origins_host() {
+        let top = window(serde_json::json!({ "kind": "window", "url": "http://acde.local/" }));
         for (url, reach) in [
             ("http://127.0.0.1:5173/", Space::Local),
             ("http://localhost:3000/", Space::Local),
@@ -358,12 +401,9 @@ mod tests {
             ("http://[fd00::2]/", Space::Private),
             ("http://router.example/", Space::Public),
         ] {
-            let page = window(serde_json::json!({ "kind": "window", "url": url }));
+            let page = top.frame(None).with_origin(Origin::of_url(url, &[]), false);
             assert_eq!((page.is_app_owned(), page.reach()), (false, reach), "{url}");
         }
-        let reserved = window(serde_json::json!({ "kind": "window", "url": "https://bank.example/", "schemes": [["https", true]] }));
-        assert!(!reserved.is_app_owned(), "a web scheme is never the app's own");
-        assert_eq!((home.is_from_app(), scheme.is_from_app(), remote.is_from_app(), plain.is_from_app()), (true, true, false, false));
     }
 
     #[test]

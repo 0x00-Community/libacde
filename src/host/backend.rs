@@ -757,7 +757,7 @@ mod tests {
     }
 
     fn in_window(url: &str, run: impl FnOnce() -> Vec<Event>) -> Vec<Event> {
-        crate::host::origin::adopt(crate::host::origin::Realm::window(&serde_json::json!({ "kind": "window", "url": url })).held());
+        crate::host::origin::adopt(crate::host::origin::Realm::at(url).held());
         let events = run();
         crate::host::origin::clear();
         events

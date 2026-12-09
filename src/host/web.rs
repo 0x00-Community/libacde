@@ -193,12 +193,13 @@ impl System {
 }
 
 pub(crate) fn grants_of(init: &serde_json::Value, wanted: &serde_json::Value) -> Grants {
-    let mut grants = SYSTEM.with(|s| s.borrow_mut().grants(wanted));
-    grants.backend = crate::host::backend::config_of(init);
+    let apps = crate::host::origin::is_apps_window(init);
+    let mut grants = SYSTEM.with(|s| s.borrow_mut().grants(if apps { wanted } else { &serde_json::Value::Null }));
+    grants.backend = if apps { crate::host::backend::config_of(init) } else { crate::host::backend::Config::default() };
     grants.user = Arc::new(crate::host::activation::User::new(crate::host::activation::Realm::of(init)));
     grants.claim = init.get("token").and_then(serde_json::Value::as_str).and_then(|token| token.parse().ok());
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if init["tier"]["system"] == true {
+    if apps && init["tier"]["system"] == true {
         grants.system = grants.system.map(|_| capabilities::system::Access::Change);
     }
     grants

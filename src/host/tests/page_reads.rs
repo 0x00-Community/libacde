@@ -196,6 +196,24 @@ fn no_reader_a_page_reaches_leaves_its_app_package() {
 }
 
 #[test]
+fn a_window_the_launcher_points_at_a_web_origin_is_opaque_and_reads_none_of_the_apps_files() {
+    let probe = Probe::new("forged");
+    let mut init = probe.init();
+    init["url"] = "http://127.0.0.1:59836/".into();
+    init["schemes"] = serde_json::json!([["http", true], ["given", true]]);
+    let realm = crate::host::origin::Realm::window(&init);
+    assert!(realm.origin().is_opaque() && !realm.is_from_app(), "{realm:?}");
+    let grants = crate::host::web::grants_of(&init, &serde_json::json!({ "terminal": true, "fs": true, "camera": true }));
+    assert!(grants.terminal.is_none() && grants.fs.is_none() && !grants.capture.camera, "no capability the launcher asked for");
+    let seen = seen_by(start(&init, true, super::entitled::Entitled::launched(&init)), PROBE);
+    assert_eq!(seen["leaks"], serde_json::json!([]), "{seen}");
+    assert_eq!(seen["ownSeen"], false, "{seen}");
+    assert_eq!(seen["ownMap"], false, "{seen}");
+    assert_eq!(seen["given"], serde_json::Value::Null, "{seen}");
+    assert_eq!(seen["served"], serde_json::Value::Null, "{seen}");
+}
+
+#[test]
 fn a_frame_of_another_origin_reads_none_of_the_apps_files_whatever_its_init_says() {
     let probe = Probe::new("frame");
     let mut init = probe.init();

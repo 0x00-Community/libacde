@@ -42,6 +42,9 @@ fn schemes_of(init: &serde_json::Value) -> Vec<AppScheme> {
 
 impl Entitled {
     pub(crate) fn launched(init: &serde_json::Value) -> Self {
+        if !crate::host::origin::is_apps_window(init) {
+            return Self::default();
+        }
         let kind = init.get("kind").and_then(serde_json::Value::as_str);
         let window = kind == Some("window");
         let page = (kind == Some("desktop")).then(|| init.get("page").and_then(serde_json::Value::as_str).map(PathBuf::from)).flatten();
@@ -96,6 +99,34 @@ mod tests {
         assert_eq!(desktop.page.as_deref(), Some(std::path::Path::new("/d/index.html")));
         assert!(desktop.schemes.is_empty() && !desktop.serves_schemes, "a desktop serves no app schemes");
         assert!(Entitled::launched(&serde_json::json!({ "kind": "window", "resources": "/" })).resources.is_empty());
+    }
+
+    #[test]
+    fn a_window_the_launcher_points_at_a_url_the_app_does_not_serve_gets_none_of_the_apps_roots() {
+        let at = |url: &str, schemes: serde_json::Value| {
+            Entitled::launched(&serde_json::json!({
+                "kind": "window", "app": { "id": "x" }, "url": url, "schemes": schemes,
+                "resources": [{ "prefix": "/", "dirs": ["/apps/x/"] }],
+            }))
+        };
+        for (url, schemes) in [
+            ("http://127.0.0.1:59836/", serde_json::json!([["http", true]])),
+            ("https://bank.example/", serde_json::json!([["https", true], ["app", true]])),
+            ("http://acde.local:8080/", serde_json::json!([])),
+            ("file:///etc/passwd", serde_json::json!([["file", true]])),
+        ] {
+            let entitled = at(url, schemes);
+            assert!(entitled.resources.is_empty() && entitled.package.is_empty(), "{url}");
+            assert!(entitled.schemes.is_empty() && !entitled.serves_schemes, "{url}");
+        }
+        for (url, schemes) in [
+            ("http://acde.local/index.html", serde_json::json!([])),
+            ("app://main/index.html", serde_json::json!([["app", true]])),
+            ("plain://main/index.html", serde_json::json!([["plain", false]])),
+        ] {
+            let entitled = at(url, schemes);
+            assert_eq!((entitled.resources.len(), entitled.package.len(), entitled.serves_schemes), (1, 1, true), "{url}");
+        }
     }
 
     #[test]

@@ -26,7 +26,7 @@ fn site(reply: impl FnOnce(u16) -> String + Send + 'static) -> (u16, std::thread
 }
 
 fn window(url: &str) -> Realm {
-    Realm::window(&serde_json::json!({ "kind": "window", "url": url }))
+    Realm::at(url)
 }
 
 fn load(parent: &Realm, url: &str, srcdoc: Option<&str>) -> Load {
