@@ -38,6 +38,11 @@ pub trait Args {
 
     fn detach(&mut self, i: usize) -> bool;
 
+    fn reserve(&mut self, bytes: usize) -> bool {
+        _ = bytes;
+        true
+    }
+
     fn u32(&mut self, i: usize) -> u32 {
         let n = self.f64(i);
         if n.is_finite() && n >= 0.0 { n as u32 } else { 0 }
@@ -73,6 +78,50 @@ pub trait Args {
 
     fn given_json(&mut self, i: usize) -> Option<serde_json::Value> {
         if self.given(i) { self.json(i) } else { None }
+    }
+}
+
+pub trait ByteSource {
+    fn size(&mut self) -> Option<usize>;
+
+    fn with(&mut self, f: &mut dyn FnMut(&[u8]));
+
+    fn reserve(&mut self, bytes: usize) -> bool;
+}
+
+pub struct ArgBytes<'a> {
+    pub args: &'a mut dyn Args,
+    pub at: usize,
+}
+
+impl ByteSource for ArgBytes<'_> {
+    fn size(&mut self) -> Option<usize> {
+        let mut len = 0;
+        self.args.with_bytes(self.at, &mut |bytes| len = bytes.len()).then_some(len)
+    }
+
+    fn with(&mut self, f: &mut dyn FnMut(&[u8])) {
+        self.args.with_bytes(self.at, f);
+    }
+
+    fn reserve(&mut self, bytes: usize) -> bool {
+        self.args.reserve(bytes)
+    }
+}
+
+pub struct GivenBytes<'a>(pub &'a [u8]);
+
+impl ByteSource for GivenBytes<'_> {
+    fn size(&mut self) -> Option<usize> {
+        Some(self.0.len())
+    }
+
+    fn with(&mut self, f: &mut dyn FnMut(&[u8])) {
+        f(self.0);
+    }
+
+    fn reserve(&mut self, _: usize) -> bool {
+        true
     }
 }
 

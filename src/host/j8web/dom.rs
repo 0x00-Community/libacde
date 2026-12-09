@@ -27,9 +27,12 @@ pub(super) fn clear() {
     crate::host::dom::clear_loads();
 }
 
+pub(super) const RESERVED_FROM: usize = 1 << 20;
+
 struct J8Args<'a, 's, 'x> {
     a: &'a mut Scope<'s, 'x>,
     args: &'a [JsValue<'s>],
+    held: Vec<j8::frame::ExternalCharge>,
 }
 
 impl<'s> J8Args<'_, 's, '_> {
@@ -134,6 +137,15 @@ impl Args for J8Args<'_, '_, '_> {
 
     fn detach(&mut self, i: usize) -> bool {
         self.take(i).is_some()
+    }
+
+    fn reserve(&mut self, bytes: usize) -> bool {
+        if bytes < RESERVED_FROM {
+            return true;
+        }
+        let Some(charge) = self.a.try_charge_external(bytes) else { return false };
+        self.held.push(charge);
+        true
     }
 
     fn post(&mut self) -> crate::host::binding::Post {
@@ -382,7 +394,7 @@ fn dispatch<'s>(a: &mut Scope<'s, '_>, _: JsValue<'s>, args: &[JsValue<'s>]) -> 
     let key = args.first().and_then(|key| key.as_number()).unwrap_or(f64::NAN);
     let Some(native) = native_of(key) else { return Err(a.throw(JsErrorKind::Type, "libacde: no such native")) };
     let rest = args.get(1..).unwrap_or_default();
-    let result = native(&mut J8Args { a: &mut *a, args: rest });
+    let result = native(&mut J8Args { a: &mut *a, args: rest, held: Vec::new() });
     if a.stop.is_terminating() {
         return Err(JsError::Terminated);
     }
@@ -443,7 +455,65 @@ mod tests {
 
     use super::super::tasks::{Next, Waiting};
     use super::{J8Args, Off};
-    use crate::host::binding::{Args, Executor, Input, Later, Value};
+    use crate::host::binding::{Args, ErrorKind, Executor, Input, Later, Table, Value};
+
+    const MIB: usize = 1 << 20;
+
+    fn native_named(table: &Table, name: &str) -> crate::host::binding::Native {
+        table.iter().find(|(named, _)| *named == name).map(|(_, native)| *native).expect("the native is in its table")
+    }
+
+    fn with_little_room<R>(f: impl FnOnce(&j8::EventLoop<'_>) -> R) -> R {
+        let platform = j8::platform::DefaultPlatform::default();
+        j8::EventLoopSet::scope(&platform, std::num::NonZeroUsize::MIN, |set| {
+            let runtime = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            runtime.set_heap_limit(std::num::NonZeroUsize::new(64 * MIB), None);
+            runtime.set_heap_room(Some(Box::new(|room, want| if want <= 24 * MIB { want } else { room })));
+            f(&runtime)
+        })
+    }
+
+    #[test]
+    fn decoding_text_past_the_room_left_is_refused_before_it_is_built() {
+        with_little_room(|runtime| {
+            let value = |text: &str| runtime.eval(&j8::frame::Source { file: "value.js", text }, j8::frame::ScriptKind::Classic).expect("the value is made");
+            let bytes = value("new Uint8Array(16 * 2 ** 20).fill(0x80)");
+            let (label, no) = (value("'windows-1252'"), value("false"));
+            let decode = native_named(crate::host::encoding::ENCODING, "decode");
+            let (decoded, largest) = runtime.enter(|a| {
+                let args = [a.local(&bytes), a.local(&label), a.local(&no), a.local(&no)];
+                crate::alloc_probe::largest_allocation(|| decode(&mut J8Args { a, args: &args, held: Vec::new() }).map(|_| ()))
+            });
+            assert_eq!(decoded.map_err(|e| e.kind).err(), Some(ErrorKind::Range), "16 MiB of windows-1252 is up to 48 MiB of text, past the room left");
+            assert!(largest < 16 * MIB, "no block for the text was taken: {largest}");
+        });
+    }
+
+    #[test]
+    fn decompressing_past_the_room_left_is_refused_before_it_is_built() {
+        use std::io::Write;
+        let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        packed.write_all(&vec![0; 64 * MIB]).expect("packs");
+        let packed = packed.finish().expect("packs");
+        with_little_room(|runtime| {
+            let value = |text: &str| runtime.eval(&j8::frame::Source { file: "value.js", text }, j8::frame::ScriptKind::Classic).expect("the value is made");
+            let bytes = value(&format!("new Uint8Array({})", packed.len()));
+            let (format, no) = (value("'gzip'"), value("false"));
+            let table = crate::host::compression::COMPRESSION;
+            let (open, push) = (native_named(table, "open"), native_named(table, "push"));
+            let (pushed, largest) = runtime.enter(|a| {
+                let args = [a.local(&bytes)];
+                assert!(J8Args { a, args: &args, held: Vec::new() }.with_bytes_mut(0, &mut |b| b.copy_from_slice(&packed)));
+                let args = [a.local(&format), a.local(&no)];
+                let id = open(&mut J8Args { a, args: &args, held: Vec::new() }).expect("opens");
+                let id = super::to_j8(a, id).expect("a number");
+                let args = [id, a.local(&bytes)];
+                crate::alloc_probe::largest_allocation(|| push(&mut J8Args { a, args: &args, held: Vec::new() }).map(|_| ()))
+            });
+            assert_eq!(pushed.map_err(|e| e.kind).err(), Some(ErrorKind::Range), "{} bytes that unpack to 64 MiB, past the room left", packed.len());
+            assert!(largest < 32 * MIB, "the unpacked bytes stopped at the room: {largest}");
+        });
+    }
 
     #[test]
     fn an_immutable_buffer_view_can_be_read_but_not_borrowed_for_writing() {
@@ -460,7 +530,7 @@ mod tests {
                 .unwrap();
             runtime.enter(|a| {
                 let args = [a.local(&view)];
-                let mut native = J8Args { a, args: &args };
+                let mut native = J8Args { a, args: &args, held: Vec::new() };
                 assert!(native.with_bytes(0, &mut |bytes| assert_eq!(bytes, [2, 3])));
                 assert!(matches!(native.input(0), Input::Bytes(bytes) if bytes == [2, 3]));
                 assert!(!native.with_bytes_mut(0, &mut |_| panic!("immutable buffer was writable")));
@@ -488,7 +558,7 @@ Object.defineProperty(Object.prototype, 'hidden', { get() { seen.push('inherited
             let value = runtime.eval(&Source { file: "patched.js", text }, ScriptKind::Classic).unwrap();
             runtime.enter(|a| {
                 let args = [a.local(&value)];
-                let mut native = J8Args { a, args: &args };
+                let mut native = J8Args { a, args: &args, held: Vec::new() };
                 let Input::Object(fields) = native.input(0) else { panic!("an object") };
                 let names: Vec<_> = fields.iter().map(|(name, _)| name.as_str()).collect();
                 assert_eq!(names, ["key", "list"]);

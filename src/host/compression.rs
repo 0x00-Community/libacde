@@ -4,19 +4,26 @@ use std::io::{self, Write};
 use flate2::Compression;
 use flate2::write::{DeflateDecoder, DeflateEncoder, GzDecoder, GzEncoder, ZlibDecoder, ZlibEncoder};
 
-use crate::host::binding::{Error, ErrorKind, Slab, Value};
+use crate::host::binding::{ArgBytes, ByteSource, Error, ErrorKind, Slab, Value};
 
 trait Coder {
-    fn push(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>>;
+    fn write_some(&mut self, bytes: &[u8]) -> io::Result<usize>;
+    fn out(&mut self) -> &mut Vec<u8>;
     fn finish(self: Box<Self>) -> io::Result<Vec<u8>>;
 }
+
+const PIECE: usize = 64 << 10;
+const STEP: usize = 4 << 20;
 
 macro_rules! coder {
     ($($kind:ident),*) => {$(
         impl Coder for $kind<Vec<u8>> {
-            fn push(&mut self, bytes: &[u8]) -> io::Result<Vec<u8>> {
-                self.write_all(bytes)?;
-                Ok(std::mem::take(self.get_mut()))
+            fn write_some(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.write(bytes)
+            }
+
+            fn out(&mut self) -> &mut Vec<u8> {
+                self.get_mut()
             }
 
             fn finish(self: Box<Self>) -> io::Result<Vec<u8>> {
@@ -54,20 +61,58 @@ fn open(format: &str, compress: bool) -> Result<u32, Error> {
     Ok(CODERS.with(|c| c.borrow_mut().add(coder)))
 }
 
-fn push(id: u32, bytes: &[u8]) -> Result<Vec<u8>, Error> {
-    let pushed = CODERS.with(|c| c.borrow_mut().get_mut(&id).map(|coder| coder.push(bytes)));
-    match pushed {
-        Some(Ok(out)) => Ok(out),
-        Some(Err(e)) => {
-            close(id);
-            Err(failed(&e))
-        }
-        None => Err(Error::new(ErrorKind::Type, "The stream is closed")),
+fn closed() -> Error {
+    Error::new(ErrorKind::Type, "The stream is closed")
+}
+
+fn pump(coder: &mut dyn Coder, bytes: &[u8], done: &mut usize, allowed: usize) -> io::Result<()> {
+    let room = allowed.saturating_sub(coder.out().len());
+    if coder.out().try_reserve_exact(room).is_err() {
+        return Err(io::ErrorKind::OutOfMemory.into());
     }
+    while *done < bytes.len() && coder.out().len().saturating_add(PIECE) <= allowed {
+        let end = bytes.len().min(done.saturating_add(PIECE));
+        match coder.write_some(&bytes[*done..end])? {
+            0 => return Err(io::ErrorKind::WriteZero.into()),
+            read => *done += read,
+        }
+    }
+    Ok(())
+}
+
+fn push(id: u32, source: &mut dyn ByteSource) -> Result<Vec<u8>, Error> {
+    let Some(len) = source.size() else {
+        close(id);
+        return Err(Error::new(ErrorKind::Type, "The chunk is not a BufferSource"));
+    };
+    let mut done = 0;
+    let mut allowed = 0;
+    let mut more = len.saturating_add(PIECE);
+    loop {
+        if !source.reserve(more) {
+            close(id);
+            return Err(Error::new(ErrorKind::Range, "The output of this chunk does not fit in memory"));
+        }
+        allowed += more;
+        let mut pumped = Err(closed());
+        source.with(&mut |bytes| {
+            pumped = CODERS.with(|c| c.borrow_mut().get_mut(&id).map(|coder| pump(&mut **coder, bytes, &mut done, allowed)).ok_or_else(closed));
+        });
+        match pumped {
+            Ok(Ok(())) if done >= len => break,
+            Ok(Ok(())) => more = STEP.max(allowed / 2),
+            Ok(Err(e)) => {
+                close(id);
+                return Err(failed(&e));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    CODERS.with(|c| c.borrow_mut().get_mut(&id).map(|coder| std::mem::take(coder.out()))).ok_or_else(closed)
 }
 
 fn finish(id: u32) -> Result<Vec<u8>, Error> {
-    let coder = CODERS.with(|c| c.borrow_mut().remove(&id)).ok_or_else(|| Error::new(ErrorKind::Type, "The stream is closed"))?;
+    let coder = CODERS.with(|c| c.borrow_mut().remove(&id)).ok_or_else(closed)?;
     coder.finish().map_err(|e| failed(&e))
 }
 
@@ -80,13 +125,7 @@ crate::host::binding::natives! { pub(crate) COMPRESSION:
     "open" => fn open_native(args) { open(&args.string(0), args.bool(1)).map(Value::from) }
     "push" => fn push_native(args) {
         let id = args.u32(0);
-        let mut pushed = None;
-        args.with_bytes(1, &mut |bytes| pushed = Some(push(id, bytes)));
-        pushed.unwrap_or_else(|| {
-            close(id);
-            Err(Error::new(ErrorKind::Type, "The chunk is not a BufferSource"))
-        })
-        .map(Value::from)
+        push(id, &mut ArgBytes { args, at: 1 }).map(Value::from)
     }
     "finish" => fn finish_native(args) { finish(args.u32(0)).map(Value::from) }
     "close" => fn close_native(args) {
@@ -98,12 +137,13 @@ crate::host::binding::natives! { pub(crate) COMPRESSION:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::binding::GivenBytes;
 
     fn run(format: &str, compress: bool, chunks: &[&[u8]]) -> Result<Vec<u8>, Error> {
         let id = open(format, compress)?;
         let mut out = Vec::new();
         for chunk in chunks {
-            out.extend(push(id, chunk)?);
+            out.extend(push(id, &mut GivenBytes(chunk))?);
         }
         out.extend(finish(id)?);
         Ok(out)

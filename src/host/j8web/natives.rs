@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use j8::frame::{CodeKind, Error, ErrorKind, Scope, Value};
+use j8::frame::{CodeKind, Error, ErrorKind, JsString, Scope, Value};
 use j8::{Bytes, Json};
 
 thread_local! {
@@ -92,8 +92,12 @@ impl HostNatives {
         )
     }
 
-    fn encode_utf8(text: String) -> Bytes {
-        Bytes(text.into_bytes())
+    fn encode_utf8<'scope>(a: &mut Scope<'scope, '_>, text: JsString<'scope>) -> Result<Bytes, Error> {
+        let text: &str = &text;
+        let held = if text.len() < super::dom::RESERVED_FROM { None } else { Some(a.charge_external(text.len())?) };
+        let bytes = Bytes(text.as_bytes().to_vec());
+        drop(held);
+        Ok(bytes)
     }
 
     fn random(a: &mut Scope<'_, '_>, len: f64) -> Result<Bytes, Error> {
@@ -295,6 +299,39 @@ mod tests {
                 a.text_of(seen).map(|text| text.to_string()).unwrap_or_default()
             })
         })
+    }
+
+    #[test]
+    fn encoding_text_past_the_room_left_is_refused_before_it_is_copied() {
+        let platform = j8::platform::DefaultPlatform::default();
+        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            js.enter(|a| {
+                <HostOnly as j8::Host>::install(a);
+                super::install_tables(a);
+                super::super::seal(a)
+            })
+            .expect("the host natives were installed");
+            let text = "export default function (n) { globalThis.encode = n.host.encodeUtf8 }";
+            js.eval(&Source { text, file: "http://acde.local/entry.mjs" }, ScriptKind::Entry).expect("the entry ran");
+            js.set_heap_limit(NonZeroUsize::new(96 << 20), None);
+            js.set_heap_room(Some(Box::new(|room, want| if want <= 8 << 20 { want } else { room })));
+            js.eval(&Source { text: "globalThis.big = 'a'.repeat(48 * 2 ** 20)", file: "big.js" }, ScriptKind::Classic).expect("the text is made");
+            let encode = |what: &str| {
+                let code = format!("(() => {{ try {{ return 'encoded ' + encode({what}).length }} catch (e) {{ return e.name }} }})()");
+                js.enter(|a| {
+                    crate::alloc_probe::largest_allocation(|| {
+                        let seen = a.eval_code(&code, j8::frame::CodeKind::Script).ok();
+                        seen.and_then(|seen| a.text_of(seen).ok().map(|text| text.to_string()))
+                    })
+                })
+            };
+            let (seen, largest) = encode("big");
+            assert_eq!(seen.as_deref(), Some("RangeError"), "48 MiB of text is past the 8 MiB of room");
+            assert!(largest < 48 << 20, "the text was not copied: {largest}");
+            let (seen, _) = encode("big.slice(0, 4 * 2 ** 20)");
+            assert_eq!(seen.as_deref(), Some("encoded 4194304"), "4 MiB fits");
+        });
     }
 
     #[test]
