@@ -65,6 +65,18 @@ export function disabledControl(element: Element): boolean {
   return disabledNode(element[ID])
 }
 
+const READ_ONLY_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number'])
+
+export function readOnlyControl(element: Element): boolean {
+  if (!dom.hasAttribute(element[ID], 'readonly')) return false
+  if (element[LOCAL] === 'textarea') return true
+  return element[LOCAL] === 'input' && READ_ONLY_TYPES.has((element as unknown as HTMLInputElement).type)
+}
+
+export function mutableControl(element: Element): boolean {
+  return !disabledControl(element) && !readOnlyControl(element)
+}
+
 const VALIDITY = ['valueMissing', 'typeMismatch', 'patternMismatch', 'tooShort', 'rangeUnderflow', 'rangeOverflow'] as const
 
 let validityOwner: (state: ValidityState) => Element

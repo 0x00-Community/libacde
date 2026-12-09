@@ -341,6 +341,36 @@ test('editing history: typing runs, deletes and pastes undo and redo with their 
   assert.deepEqual(log(), [])
 })
 
+test('a read-only or disabled text field takes no typing, deleting, pasting or undo, and execCommand says so', async () => {
+  using web = createWeb()
+  await web.internals.loadPage(`<!doctype html><html><body>
+    <input id="ro" value="fixed" readonly><textarea id="rt" readonly>note</textarea><input id="off" value="off" disabled>
+    <fieldset disabled><input id="inside" value="inside"></fieldset><input id="free" value="free">
+  </body></html>`)
+  web.run(`globalThis.__log = []
+    for (const id of ['ro', 'rt', 'off', 'inside', 'free']) for (const type of ['beforeinput', 'input'])
+      document.getElementById(id).addEventListener(type, (e) => __log.push([id, type, e.inputType]))`)
+  const el = (id: string) => web.run<never>(`document.getElementById('${id}')`)
+  for (const id of ['ro', 'rt', 'off', 'inside', 'free']) {
+    web.internals.editing.editKey(el(id), 'Enter', false)
+    web.internals.editing.editKey(el(id), 'Delete', false)
+    web.internals.editing.editKey(el(id), 'x', false)
+    web.internals.editing.editKey(el(id), 'Backspace', false)
+    web.internals.editing.insertText(el(id), 'pasted', 'insertFromPaste')
+    web.internals.editing.deleteSurrounding(el(id), -1, 1)
+    web.internals.editing.undo(el(id))
+  }
+  web.run(`document.getElementById('ro').focus(); document.getElementById('ro').setSelectionRange(5, 5)`)
+  const command = web.run(`document.execCommand('insertText', false, 'Q')`)
+  assert.deepEqual(web.json(`[...['ro', 'rt', 'off', 'inside'].map((id) => document.getElementById(id).value), __log.filter(([id]) => id !== 'free')]`),
+    ['fixed', 'note', 'off', 'inside', [['ro', 'beforeinput', 'insertText'], ['rt', 'beforeinput', 'insertText']]])
+  assert.equal(command, false)
+  assert.notEqual(web.json(`document.getElementById('free').value`), 'free', 'a field without readonly or disabled still takes the same edits')
+  web.run(`document.getElementById('ro').removeAttribute('readonly')`)
+  web.internals.editing.editKey(el('ro'), 'y', false)
+  assert.equal(web.json(`document.getElementById('ro').value`), 'fixedy', 'removing readonly makes it editable again')
+})
+
 test('a control in the first legend of a disabled fieldset is not disabled', async () => {
   using web = createWeb()
   await web.internals.loadPage(`<!doctype html><html><body>
@@ -350,4 +380,18 @@ test('a control in the first legend of a disabled fieldset is not disabled', asy
   </body></html>`)
   assert.deepEqual(web.json(`['first', 'second', 'body', 'nested', 'deep'].map((id) => document.getElementById(id).willValidate)`), [true, false, false, false, false])
   assert.deepEqual(web.json(`['first', 'second', 'body', 'nested', 'deep'].map((id) => (document.getElementById(id).focus(), document.activeElement.id))`), ['first', 'first', 'first', 'first', 'first'])
+})
+
+test('editing follows the same rules: the first legend\'s field takes typing, readonly does not apply to a range', async () => {
+  using web = createWeb()
+  await web.internals.loadPage(`<!doctype html><html><body>
+    <fieldset disabled><legend><input id="first" value="a"></legend><input id="body" value="c"></fieldset>
+    <input id="level" type="range" readonly value="5">
+  </body></html>`)
+  const el = (id: string) => web.run<never>(`document.getElementById('${id}')`)
+  web.run(`document.getElementById('first').setSelectionRange(1, 1)`)
+  web.internals.editing.editKey(el('first'), 'x', false)
+  web.internals.editing.editKey(el('body'), 'x', false)
+  assert.deepEqual(web.json(`[document.getElementById('first').value, document.getElementById('body').value]`), ['ax', 'c'])
+  assert.deepEqual([web.internals.editing.readOnlyControl(el('level')), web.internals.editing.disabledControl(el('first'))], [false, false])
 })

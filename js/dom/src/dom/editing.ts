@@ -3,12 +3,14 @@ import { NONE, NodeType } from '../native'
 import { LOCAL, noteMarkup, type Element } from './element'
 import { InputEvent } from './events'
 import { EDITING_HOST } from './focus'
-import { fieldSelection, replaceFieldText, setFieldSelection, submitImplicitly, type TextField } from './forms'
+import { disabledControl, fieldSelection, mutableControl, replaceFieldText, setFieldSelection, submitImplicitly, type TextField } from './forms'
 import * as history from './history'
 import type { HTMLElement } from './html'
 import { Text } from './node'
 import { getSelection, type Range } from './range'
 import { dom, ID, wrap, inner } from './realm'
+
+export { disabledControl, readOnlyControl } from './forms'
 
 const TEXT_TYPES = new Set(['text', 'search', 'url', 'email', 'password', 'tel', 'number'])
 
@@ -62,6 +64,10 @@ function editRange(target: Element, inputType: string, data: string | null, befo
 export function insertText(target: Element, text: string, inputType = 'insertText', before = true): boolean {
   const field = textField(target)
   if (field) {
+    if (!mutableControl(field)) {
+      if (before && inputType === 'insertText' && !disabledControl(field)) beforeInput(field, inputType, dataOf(inputType, text))
+      return false
+    }
     if (field[LOCAL] === 'input' && (inputType === 'insertLineBreak' || inputType === 'insertParagraph')) return false
     const { start, end } = fieldSelection(field)
     replaceField(field, text, start, end, inputType, before)
@@ -101,6 +107,7 @@ export function deleteText(target: Element, forward: boolean, before = true): bo
   const inputType = forward ? 'deleteContentForward' : 'deleteContentBackward'
   const field = textField(target)
   if (field) {
+    if (!mutableControl(field)) return false
     const { start, end } = fieldSelection(field)
     const length = field.value.length
     if (start !== end) replaceField(field, '', start, end, inputType, before)
@@ -127,7 +134,7 @@ export function deleteText(target: Element, forward: boolean, before = true): bo
 
 export function deleteSurrounding(target: Element, offset: number, length: number): void {
   const field = textField(target)
-  if (!field) return
+  if (!field || !mutableControl(field)) return
   const cursor = fieldSelection(field).end
   const from = Math.max(0, cursor + offset)
   replaceField(field, '', from, Math.min(field.value.length, from + length), 'deleteContent', true)
@@ -146,22 +153,22 @@ export function selectAll(target: Element): boolean {
 
 export function undo(target: Element, before = true): boolean {
   const field = textField(target)
-  return !!field && history.undo(field, before)
+  return !!field && mutableControl(field) && history.undo(field, before)
 }
 
 export function redo(target: Element, before = true): boolean {
   const field = textField(target)
-  return !!field && history.redo(field, before)
+  return !!field && mutableControl(field) && history.redo(field, before)
 }
 
 export function canUndo(target: Element): boolean {
   const field = textField(target)
-  return !!field && history.canUndo(field)
+  return !!field && mutableControl(field) && history.canUndo(field)
 }
 
 export function canRedo(target: Element): boolean {
   const field = textField(target)
-  return !!field && history.canRedo(field)
+  return !!field && mutableControl(field) && history.canRedo(field)
 }
 
 export function editKey(target: Element, key: string, ctrl: boolean, shift = false): boolean {
