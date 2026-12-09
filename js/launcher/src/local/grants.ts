@@ -40,7 +40,7 @@ export class LocalGrants {
       app: app?.app.id ?? null, fs, network: has('network'), audio: has('audio'),
       processes: trusted && has('processes') ? { signal: app !== null && Manifest.signals(app.app.capabilities) } : null,
       ...Object.fromEntries(PRIVILEGED.map((capability) => [capability, privileged(capability)])),
-      camera: app !== null && has('camera'), microphone: app !== null && has('microphone'),
+      camera: app !== null && has('camera'), microphone: app !== null && has('microphone'), idleDetection: has('idleDetection'),
       storage: { key, dir: join(root, key), legacy: null },
     }
   }
@@ -77,7 +77,7 @@ export class LocalGrants {
     const resources = [{ prefix: '/', dirs: [join(ask.dir, '/')] }, ...(ask.media ? [{ prefix: '/media/', dirs: [join(ask.media, '/')] }] : [])]
     const nothing = Object.fromEntries(PRIVILEGED.map((capability) => [capability, false]))
     const grants = {
-      app: app.id, fs: null, network: false, audio: false, processes: null, ...nothing, camera: false, microphone: false,
+      app: app.id, fs: null, network: false, audio: false, processes: null, ...nothing, camera: false, microphone: false, idleDetection: false,
       storage: { key: `backend-${ask.id}`, dir: '', legacy: null },
     }
     return {

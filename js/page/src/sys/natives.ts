@@ -140,6 +140,7 @@ export interface WebGrants {
   readonly office: boolean
   readonly camera: boolean
   readonly microphone: boolean
+  readonly idleDetection: boolean
   readonly storage: StoragePlace
 }
 

@@ -77,6 +77,7 @@ pub(crate) struct Grants {
     pub(crate) fs: Option<crate::runtime::Workspace>,
     pub(crate) picker: crate::host::picker::Picker,
     pub(crate) capture: crate::host::capture::Allowed,
+    pub(crate) idle: bool,
     pub(crate) terminal: Option<std::sync::Arc<dyn crate::terminal::TerminalHost>>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(crate) network: Option<crate::runtime::Networks>,
@@ -123,6 +124,7 @@ impl System {
         };
         let app = wanted.get("app").and_then(serde_json::Value::as_str).map(str::to_owned);
         let capture = crate::host::capture::Allowed { camera: on("camera"), microphone: on("microphone") };
+        let idle = on("idleDetection");
         let terminal = on("terminal");
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let network = on("network");
@@ -162,6 +164,7 @@ impl System {
             office: system.office.as_ref().filter(|_| office).map(|service| service.for_web(fs.clone())),
             fs,
             capture,
+            idle,
             app,
             picker,
             terminal: terminal.then(|| system.terminals.get_or_insert_with(crate::terminal::host).clone()),

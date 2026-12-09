@@ -10,6 +10,7 @@ use crate::host::binding::{Callback, Error, ErrorKind, Later, Value};
 
 #[derive(Default)]
 struct State {
+    idle_granted: bool,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     battery: Option<Callback>,
     #[cfg(target_os = "linux")]
@@ -24,6 +25,18 @@ crate::host::realm::realm_local! {
 
 pub fn clear() {
     STATE.with(|s| std::mem::take(&mut *s.borrow_mut()));
+}
+
+pub(crate) fn adopt(idle_granted: bool) {
+    STATE.with(|s| s.borrow_mut().idle_granted = idle_granted);
+}
+
+#[cfg_attr(all(not(target_os = "linux"), not(test)), expect(dead_code, reason = "the idle natives are Linux-only"))]
+fn idle_granted(what: &str) -> Result<(), Error> {
+    match STATE.with(|s| s.borrow().idle_granted) {
+        true => Ok(()),
+        false => Err(Error::failure(format!("{what}: this app is not granted idleDetection"), None, "NotAllowedError")),
+    }
 }
 
 fn status() -> serde_json::Value {
@@ -97,15 +110,32 @@ crate::host::binding::natives! { pub(crate) DEVICE:
     }
     #[cfg(target_os = "linux")]
     "idle" => fn idle(args) {
+        idle_granted("idle")?;
         let status = || crate::runtime::Idle::open()?.status();
         Ok(Value::Later(Later::new("acde-idle", move || status().map(Value::Json).map_err(Error::reply))))
     }
     #[cfg(target_os = "linux")]
     "watchIdle" => fn watch_idle(args) {
         let callback = callback_arg(args, "watchIdle")?;
+        idle_granted("watchIdle")?;
         if STATE.with(|s| s.borrow_mut().idle.replace(callback).is_none()) {
             watching("acde-idle", args.post(), |s| s.idle.as_ref(), |sink| crate::runtime::Idle::open().and_then(|idle| idle.watch(sink)));
         }
         Ok(Value::Undefined)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_detection_needs_the_app_s_grant() {
+        clear();
+        assert_eq!(idle_granted("idle").map_err(|e| e.code), Err(Some("NotAllowedError".to_owned())));
+        adopt(true);
+        assert!(idle_granted("watchIdle").is_ok());
+        clear();
+        assert!(idle_granted("idle").is_err(), "a cleared realm has no grant");
     }
 }

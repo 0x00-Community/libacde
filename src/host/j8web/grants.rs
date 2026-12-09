@@ -30,6 +30,7 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         crate::host::capture::adopt(grants.capture, grants.app.as_deref());
         add(a, natives, "capture", crate::host::capture::CAPTURE);
     }
+    crate::host::device::adopt(grants.idle);
     add(a, natives, "device", crate::host::device::DEVICE);
     let audio = add(a, natives, "audio", crate::host::audio::AUDIO);
     set_values(a, audio, crate::host::audio::values(), "audio");

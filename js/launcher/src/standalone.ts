@@ -23,7 +23,7 @@ function grantsFor(found: Found): WebGrants {
   return {
     app: app.id, fs: filesFor(found), terminal: false, network: !!app.capabilities.network, system: false, processes: null, bluetooth: false,
     audio: !!app.capabilities.audio, devices: false, power: false, input: false, display: false, office: false, camera: false, microphone: false,
-    storage: { key: `app-${app.id}`, dir: root ? join(root, `app-${app.id}`) : null, legacy: null },
+    idleDetection: false, storage: { key: `app-${app.id}`, dir: root ? join(root, `app-${app.id}`) : null, legacy: null },
   }
 }
 
@@ -47,7 +47,8 @@ function lockPreview(args: LaunchArgs): Session {
   if (!entry) throw new Error(`desktop ${found.desktop.id} has no lock page (lock in its package.json)`)
   const grants: WebGrants = {
     app: null, fs: null, terminal: false, network: false, system: false, processes: null, bluetooth: false, audio: false, devices: false, power: false,
-    input: false, display: false, office: false, camera: false, microphone: false, storage: { key: 'lock', dir: null, legacy: null },
+    input: false, display: false, office: false, camera: false, microphone: false, idleDetection: false,
+    storage: { key: 'lock', dir: null, legacy: null },
   }
   return {
     kind: 'desktop', found: null, page: join(found.dir, entry), resources: found.resources, label: `${found.desktop.name} (lock)`,
