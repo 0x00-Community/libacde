@@ -69,7 +69,7 @@ html5ever = "=0.40.1"
 data-url = "=0.3.2"
 png = "=0.18.1"
 # host/ink.rs: how light a wallpaper is (the version acdom and acdes use)
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 # render: canvas measureText ink bounds from glyph boxes (the version acdom uses)
 skrifa = "=0.50.0"
 bytemuck = "=1.25.2"

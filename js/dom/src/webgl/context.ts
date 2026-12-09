@@ -44,7 +44,7 @@ export class WebGLContextBase {
     }
     contextHooks.drawn = (gl) => gl.#drawn
     contextHooks.pixels = (gl) => (gl.#lost ? null : native.pixels(gl.#c))
-    contextHooks.png = (gl) => (gl.#lost ? null : (native.png(gl.#c)?.rgba ?? null))
+    contextHooks.encode = (gl, type, quality) => (gl.#lost ? null : native.encode(gl.#c, type, quality))
     contextHooks.resize = (gl) => {
       if (gl.#lost) return
       native.resize(gl.#c, gl.canvas.width, gl.canvas.height)

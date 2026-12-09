@@ -236,8 +236,38 @@ fn measure_text_actual_bounding_box_is_the_ink() {
 fn to_data_url_is_a_png() {
     let page = Page::new();
     Ops::default().fill_style(RED).fill_rect(0.0, 0.0, 10.0, 10.0).apply(&page.doc, page.canvas);
-    let url = page.doc.to_data_url(page.canvas, "image/png").unwrap();
+    let url = page.doc.to_data_url(page.canvas, "image/png", f64::NAN).unwrap();
     assert!(url.starts_with("data:image/png;base64,iVBORw0KGgo"), "{}", &url[..40.min(url.len())]);
+}
+
+fn decoded(url: &str, mime: &str) -> (Vec<u8>, image::RgbaImage) {
+    let data = url.strip_prefix(&format!("data:{mime};base64,")).unwrap_or_else(|| panic!("{mime}: {}", &url[..40.min(url.len())]));
+    let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data).unwrap();
+    let image = image::load_from_memory(&bytes).unwrap().to_rgba8();
+    (bytes, image)
+}
+
+#[test]
+fn to_data_url_encodes_jpeg_onto_black_and_webp_by_the_type_asked_for() {
+    let page = Page::new();
+    let green = [128.0 / 255.0, 1.0, 128.0 / 255.0, 0.5];
+    Ops::default().fill_style(green).fill_rect(0.0, 0.0, W as f32, H as f32).apply(&page.doc, page.canvas);
+    let url = |kind: &str, quality: f64| page.doc.to_data_url(page.canvas, kind, quality).unwrap();
+    let (_, jpeg) = decoded(&url("image/jpeg", f64::NAN), "image/jpeg");
+    let [r, g, b, a] = jpeg.get_pixel(jpeg.width() / 2, jpeg.height() / 2).0;
+    assert!(r.abs_diff(64) <= 8 && g.abs_diff(128) <= 8 && b.abs_diff(64) <= 8 && a == 255, "{:?}", [r, g, b, a]);
+    let (high, _) = decoded(&url("image/jpeg", 0.99), "image/jpeg");
+    let (low, _) = decoded(&url("image/jpeg", 0.01), "image/jpeg");
+    assert!(high.len() > low.len(), "{} <= {}", high.len(), low.len());
+    let (default, _) = decoded(&url("image/jpeg", f64::NAN), "image/jpeg");
+    let (out_of_range, _) = decoded(&url("image/jpeg", 1.5), "image/jpeg");
+    assert_eq!(default, out_of_range, "a quality outside 0..1 is the default");
+    decoded(&url("IMAGE/JPEG", f64::NAN), "image/jpeg");
+    decoded(&url("image/jpg", f64::NAN), "image/png");
+    decoded(&url("image/bogus", f64::NAN), "image/png");
+    let (_, webp) = decoded(&url("image/webp", 0.5), "image/webp");
+    let (_, png) = decoded(&url("image/png", f64::NAN), "image/png");
+    assert_eq!(webp, png, "webp is lossless: the same pixels, alpha kept");
 }
 
 #[test]
@@ -636,6 +666,6 @@ fn a_canvas_past_the_limits_has_no_bitmap() {
     let c = sized_canvas(doc, (side + 1, 10));
     Ops::default().fill_style(RED).fill_rect(0.0, 0.0, 100.0, 10.0).apply(doc, c);
     assert_eq!(pixel(doc, c, 5.0, 5.0), [0, 0, 0, 0]);
-    assert_eq!(doc.to_data_url(c, "image/png").unwrap(), "data:,");
+    assert_eq!(doc.to_data_url(c, "image/png", f64::NAN).unwrap(), "data:,");
     assert!(doc.get_image_data(c, 0.0, 0.0, 16385.0, 16385.0).is_err());
 }

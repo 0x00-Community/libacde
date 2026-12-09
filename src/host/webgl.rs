@@ -339,10 +339,10 @@ crate::host::binding::natives! { pub(crate) WEBGL:
         let id = a.u32(0);
         Ok(front_pixels(id).map_or(Value::Null, pixels_value))
     }
-    "png" => fn png(a) {
-        let id = a.u32(0);
-        let png = front_pixels(id).and_then(|(w, h, rgba)| crate::render::encode_png(w, h, &rgba).map(|png| (w, h, png)));
-        Ok(png.map_or(Value::Null, pixels_value))
+    "encode" => fn encode(a) {
+        let (id, kind, quality) = (a.u32(0), a.string(1), a.f64(2));
+        let encoded = front_pixels(id).and_then(|(w, h, rgba)| crate::render::encode_image(w, h, &rgba, &kind, quality));
+        Ok(encoded.map_or(Value::Null, Value::from))
     }
     "onLost" => fn on_lost(a) {
         if let Some(callback) = a.callback(0) {

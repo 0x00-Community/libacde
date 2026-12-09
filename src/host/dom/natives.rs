@@ -413,8 +413,8 @@ dom_table! {
         dom.measure_text_spaced(id, &font, &text, letter, word, units)
     }
     "toDataURL" => fn to_data_url(args, dom) {
-        let id = args.id(0); let kind = args.string(1);
-        dom.to_data_url(id, &kind)
+        let id = args.id(0); let kind = args.string(1); let quality = args.f64(2);
+        dom.to_data_url(id, &kind, quality)
     }
     "getImageData" => fn get_image_data(args, dom) {
         let (id, x, y, w, h) = (args.id(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));

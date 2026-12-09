@@ -104,6 +104,12 @@ impl From<Vec<u8>> for Value {
     }
 }
 
+impl From<crate::render::Encoded> for Value {
+    fn from(encoded: crate::render::Encoded) -> Self {
+        Self::Object(vec![("type", encoded.mime.into()), ("bytes", encoded.bytes.into())])
+    }
+}
+
 impl From<super::Buffer> for Value {
     fn from(buffer: super::Buffer) -> Self {
         Self::Buffer(buffer)

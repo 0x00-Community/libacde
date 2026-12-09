@@ -727,13 +727,13 @@ export const contexts = {
     const context = byCanvas.get(canvas)
     return context && native.pixels(flushed(context))
   },
-  dataURL(canvas: CanvasLike): string | null {
+  encode(canvas: CanvasLike, type: string, quality: number): { type: string; bytes: Uint8Array } | null | undefined {
     const context = byCanvas.get(canvas)
-    return context ? `data:image/png;base64,${base64(native.png(flushed(context), canvas.width, canvas.height))}` : null
+    return context && native.encode(flushed(context), canvas.width, canvas.height, type, quality)
   },
-  png(canvas: CanvasLike): Promise<Uint8Array> | null {
+  encodeAsync(canvas: CanvasLike, type: string, quality: number): Promise<{ type: string; bytes: Uint8Array } | null> | null {
     const context = byCanvas.get(canvas)
-    return context ? native.pngAsync(flushed(context), canvas.width, canvas.height) : null
+    return context ? native.encodeAsync(flushed(context), canvas.width, canvas.height, type, quality) : null
   },
   waiting: new Set<GPUCanvasContext>(),
   of(canvas: CanvasLike, node: number): GPUCanvasContext | null {

@@ -204,7 +204,7 @@ export interface DomNative {
   loaded(id: number, bytes: Uint8Array | null, opaque: boolean): void
   canvas(id: number, commands: Uint8Array): void
   measureText(id: number, font: string, text: string, letterSpacing?: number, wordSpacing?: number, spacingUnits?: number): Float64Array
-  toDataURL(id: number, type: string): string
+  toDataURL(id: number, type: string, quality: number): string
   getImageData(id: number, x: number, y: number, width: number, height: number): Uint8Array
   canvasLimits(): Float64Array
   capture(
@@ -401,8 +401,8 @@ export interface GpuNative {
   currentTexture(node: number, width: number, height: number): number
   present(node: number): void
   pixels(node: number): { width: number; height: number; rgba: Uint8Array } | null
-  png(node: number, width: number, height: number): Uint8Array
-  pngAsync(node: number, width: number, height: number): Promise<Uint8Array>
+  encode(node: number, width: number, height: number, type: string, quality: number): { type: string; bytes: Uint8Array } | null
+  encodeAsync(node: number, width: number, height: number, type: string, quality: number): Promise<{ type: string; bytes: Uint8Array } | null>
 }
 
 export interface GpuAdapterInfo {

@@ -100,8 +100,8 @@ crate::host::binding::natives! { pub(crate) OFFSCREEN_CANVAS:
         with(|o| Ok(o.measure(&font, &text, spacing)))
     }
     "toDataURL" => fn to_data_url(args) {
-        let id = args.u32(0);
-        with(|o| Ok(o.canvas(id)?.data_url().unwrap_or_else(|| "data:,".into())))
+        let (id, kind, quality) = (args.u32(0), args.string(1), args.f64(2));
+        with(|o| Ok(o.canvas(id)?.data_url(&kind, quality)))
     }
     "getImageData" => fn get_image_data(args) {
         let (id, x, y, w, h) = (args.u32(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));

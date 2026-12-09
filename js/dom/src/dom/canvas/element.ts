@@ -8,6 +8,7 @@ import { webglContexts, type WebGLContextBase } from '../../webgl/index'
 import { ATTRIBUTE_CHANGED, setAttribute } from '../element'
 import { createHtml, HTMLElement, register } from '../html'
 import { dom, ID } from '../realm'
+import { exportQuality } from './surface'
 import { offscreen, placeholders, type OffscreenCanvas } from '../bitmap'
 import { CanvasContext2d, canvases, SURFACE, type CanvasElement, type Surface } from '../canvas'
 
@@ -57,24 +58,26 @@ export class HTMLCanvasElement extends HTMLElement {
     return null
   }
 
-  toDataURL(type = 'image/png', _quality?: number): string {
-    const webgl = webglContexts.png(this)
-    if (webgl !== undefined) return webgl ? `data:image/png;base64,${base64(webgl)}` : 'data:,'
-    return gpuContexts.dataURL(this) ?? canvases.toDataURL(this as unknown as CanvasElement, String(type))
+  toDataURL(type = 'image/png', quality?: unknown): string {
+    const kind = String(type), level = exportQuality(quality)
+    const encoded = webglContexts.encode(this, kind, level) ?? gpuContexts.encode(this, kind, level)
+    if (encoded !== undefined) return encoded ? `data:${encoded.type};base64,${base64(encoded.bytes)}` : 'data:,'
+    return canvases.toDataURL(this as unknown as CanvasElement, kind, level)
   }
 
-  toBlob(callback: (blob: Blob | null) => void, type = 'image/png', quality?: number): void {
-    const webgl = webglContexts.png(this)
+  toBlob(callback: (blob: Blob | null) => void, type = 'image/png', quality?: unknown): void {
+    const kind = String(type), level = exportQuality(quality)
+    const webgl = webglContexts.encode(this, kind, level)
     if (webgl !== undefined) {
-      host.setTimer(0, () => callback(webgl ? new Blob([webgl], { type: 'image/png' }) : null))
+      host.setTimer(0, () => callback(webgl ? new Blob([webgl.bytes], { type: webgl.type }) : null))
       return
     }
-    const png = gpuContexts.png(this)
-    if (png) {
-      png.then((bytes) => callback(new Blob([bytes], { type: 'image/png' })), () => callback(null))
+    const gpu = gpuContexts.encodeAsync(this, kind, level)
+    if (gpu) {
+      gpu.then((encoded) => callback(encoded ? new Blob([encoded.bytes], { type: encoded.type }) : null), () => callback(null))
       return
     }
-    const url = this.toDataURL(type, quality)
+    const url = canvases.toDataURL(this as unknown as CanvasElement, kind, level)
     if (url === 'data:,') {
       host.setTimer(0, () => callback(null))
       return

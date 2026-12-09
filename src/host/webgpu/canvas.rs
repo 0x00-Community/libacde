@@ -377,19 +377,20 @@ super::natives! { pub CANVAS:
         Ok(pixels_value(read))
     }
 
-    "png" => fn png(args) {
+    "encode" => fn encode(args) {
         let (node, width, height) = (args.u32(0), args.u32(1), args.u32(2));
-        let png = png_of(front_pixels(node)?, width, height);
-        Ok(png.into())
+        let format = Format { kind: args.string(3), quality: args.f64(4), width, height };
+        Ok(format.encode(front_pixels(node)?).map_or(Value::Null, Value::from))
     }
 
-    "pngAsync" => fn png_async(args) {
+    "encodeAsync" => fn encode_async(args) {
         let (node, width, height) = (args.u32(0), args.u32(1), args.u32(2));
+        let format = Format { kind: args.string(3), quality: args.f64(4), width, height };
         let (later, settle) = Later::deferred();
         with_state(|s| -> Result<(), Throw> {
             let gpu = s.gpu()?;
             let Some(image) = s.canvases.get(&node).and_then(|c| c.front.clone()) else {
-                encode_then_resolve(settle, None, (width, height), || None);
+                encode_then_resolve(settle, None, format, || None);
                 return Ok(());
             };
             image.settle();
@@ -400,7 +401,7 @@ super::natives! { pub CANVAS:
             held.hold_poll();
             buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {
                 let ok = result.is_ok();
-                encode_then_resolve(settle, Some(device), (width, height), move || if ok { read.pixels() } else { None });
+                encode_then_resolve(settle, Some(device), format, move || if ok { read.pixels() } else { None });
                 held.release_poll();
             });
             Ok(())
@@ -418,22 +419,31 @@ fn front_pixels(node: Id) -> Result<Option<(u32, u32, Vec<u8>)>, Throw> {
     })
 }
 
-fn png_of(pixels: Option<(u32, u32, Vec<u8>)>, width: u32, height: u32) -> Vec<u8> {
-    let (w, h) = (width.max(1), height.max(1));
-    let (w, h, rgba) = pixels.unwrap_or_else(|| (w, h, vec![0; w as usize * h as usize * 4]));
-    crate::render::encode_png(w, h, &rgba).unwrap_or_default()
+struct Format {
+    kind: String,
+    quality: f64,
+    width: u32,
+    height: u32,
 }
 
-fn encode_then_resolve(settle: Settle, device: Option<Id>, (width, height): (u32, u32), pixels: impl FnOnce() -> Option<(u32, u32, Vec<u8>)> + Send + 'static) {
-    _ = std::thread::Builder::new().name("acde-gpu-png".into()).spawn(move || {
+impl Format {
+    fn encode(&self, pixels: Option<(u32, u32, Vec<u8>)>) -> Option<crate::render::Encoded> {
+        let (w, h) = (self.width.max(1), self.height.max(1));
+        let (w, h, rgba) = pixels.unwrap_or_else(|| (w, h, vec![0; w as usize * h as usize * 4]));
+        crate::render::encode_image(w, h, &rgba, &self.kind, self.quality)
+    }
+}
+
+fn encode_then_resolve(settle: Settle, device: Option<Id>, format: Format, pixels: impl FnOnce() -> Option<(u32, u32, Vec<u8>)> + Send + 'static) {
+    _ = std::thread::Builder::new().name("acde-gpu-encode".into()).spawn(move || {
         let pixels = pixels();
         let failed = device.filter(|_| pixels.is_none());
-        let png = png_of(pixels, width, height);
+        let encoded = format.encode(pixels);
         settle.then(move || {
             if let Some(device) = failed {
                 report(device, Kind::Internal, "reading the canvas back failed".into());
             }
-            Ok(png.into())
+            Ok(encoded.map_or(Value::Null, Value::from))
         });
     });
 }

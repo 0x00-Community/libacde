@@ -152,7 +152,7 @@ fn canvas_and_capture() {
     assert_eq!(pixels.len(), 20 * 10 * 4);
     assert_eq!(&pixels[..4], &[255, 0, 0, 255]);
     assert_eq!(&pixels[(10 * 4)..(10 * 4 + 4)], &[0, 0, 0, 0]);
-    assert!(dom.to_data_url(c, "image/png").unwrap().starts_with("data:image/png;base64,"));
+    assert!(dom.to_data_url(c, "image/png", f64::NAN).unwrap().starts_with("data:image/png;base64,"));
     assert!(dom.measure_text(c, "10px sans-serif", "hello").unwrap().width > 10.0);
     assert_eq!(error_name(dom.canvas(by_id(&dom, "d"), &ops)), "InvalidStateError");
     let shot = dom.capture(by_id(&dom, "d"), 1.0).unwrap().unwrap();

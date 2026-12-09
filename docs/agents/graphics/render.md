@@ -90,7 +90,10 @@
   `acde::render::gpu::set_cpu_raster` 登记的 CPU 光栅器把画布的场景画成整张 RGBA8 (非预乘、逐行、宽 × 高 × 4 字节, 长度不对当作没画出) 再裁出要的区域;
   谁也没登记时照旧给全透明 / `data:,` (`toBlob` 得到 0 字节). 光栅器的反预乘和预乘要互逆: 它给的直通像素当直通的图 (`ImageAlphaType::Alpha`)
   原样画回去要得到同样的预乘值 (反预乘四舍五入即可); 否则每次压平都让半透明的像素漂一点 (vello 的近似反预乘反复 50 次最多漂 10).
-  提交都拿 `Gpu::submit_lock`. `drawImage` 一张 SVG 的 `<img>` 时按它的自然尺寸画成场景
+  编码按要的类型 (`render::encode_image`, 类型不分大小写):
+  `image/jpeg` 照 Chrome 先叠到黑底上再编, 质量取 0..1 的数 (其余用默认 0.92); `image/webp` 只有无损 (image 0.25 的编码器不支持有损,
+  质量参数不起作用; Chrome 给有损的); 别的类型 (含 `image/jpg`) 给 PNG. 2D、WebGL (`webgl.encode`)、WebGPU (`encode` / `encodeAsync`)、
+  `OffscreenCanvas.convertToBlob` 都走它, `Blob.type` 是实际编出的类型. 提交都拿 `Gpu::submit_lock`. `drawImage` 一张 SVG 的 `<img>` 时按它的自然尺寸画成场景
   (blitz-paint `svg_picture`, 和 `<img>` 同一画法). 路径在 render `canvas/path.rs` 里按变换建好; 没有子路径时 `closePath` 什么也不做 (HTML 规范; kurbo 的路径不能以 ClosePath 开头, 否则描边时 panic). `ctx.filter`: acde-dom 解析 `<filter-value-list>` (无效的值不改, 长度只认 px),
   命令 14 送效果 (blur、brightness、contrast、grayscale、hue-rotate、invert、opacity、saturate、sepia、drop-shadow; url() 不支持);
   有滤镜时每次绘制先把它的范围 (加上效果外扩, 裁到画布) 画进一张图, src/vello `Offscreen::filtered` 依次做 (`blur.wgsl` 的
@@ -130,7 +133,7 @@
   V8 和 j8 的 Worker 都装), 画布放在本线程的 `render::OffscreenCanvases` 里, 图片来源只有本线程的画布, 文字用起 Worker 时传进来的页面字体
   (blitz `CanvasTextShaper`, 共用页面文档的 `FontContext`); WebGL 交出的画面经 `OffscreenCanvases::show` 换成这块画布的内容 (`Canvas::image`:
   一张图的场景, 位图就是那张图), 2D `drawImage`、`ImageBitmap`、占位读的都是它. `transferToImageBitmap` 复制一份再清空 (2D 用命令 47,
-  WebGL 把面按原大小重置); `convertToBlob` 经 `toDataURL`, WebGL 的给 PNG.
+  WebGL 把面按原大小重置); `convertToBlob` 经 `toDataURL`, 照要的类型编码 (WebGL 的也是).
   没有上下文的 `OffscreenCanvas` 可以转移给 Worker (只带宽高); Worker 里 `createImageBitmap` 还不能解码 `Blob`.
   `<canvas>.transferControlToOffscreen()` 把画布变成占位 (之后 `getContext`、改宽高都报 `InvalidStateError`), 交出的 `OffscreenCanvas` 带着占位的节点编号;
   转移到 Worker 后 `offscreen.attach` 把它记在 `OffscreenCanvases` 里. Worker 每个任务结束 (`onTaskEnd`) 先送出命令再 `offscreen.present()`:

@@ -41,6 +41,46 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+const JPEG_QUALITY: f64 = 0.92;
+
+pub struct Encoded {
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+impl Encoded {
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &self.bytes))
+    }
+}
+
+pub fn encode_image(width: u32, height: u32, rgba: &[u8], kind: &str, quality: f64) -> Option<Encoded> {
+    let quality = (0.0..=1.0).contains(&quality).then_some(quality);
+    match kind.to_ascii_lowercase().as_str() {
+        "image/jpeg" => encode_jpeg(width, height, rgba, quality.unwrap_or(JPEG_QUALITY)).map(|bytes| Encoded { mime: "image/jpeg", bytes }),
+        "image/webp" => encode_webp(width, height, rgba).map(|bytes| Encoded { mime: "image/webp", bytes }),
+        _ => encode_png(width, height, rgba).map(|bytes| Encoded { mime: "image/png", bytes }),
+    }
+}
+
+fn encode_jpeg(width: u32, height: u32, rgba: &[u8], quality: f64) -> Option<Vec<u8>> {
+    let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
+    for pixel in rgba.as_chunks::<4>().0 {
+        let alpha = u32::from(pixel[3]);
+        rgb.extend(pixel[..3].iter().map(|&c| ((u32::from(c) * alpha + 127) / 255) as u8));
+    }
+    let level = ((quality * 100.0).round() as u8).max(1);
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, level).encode(&rgb, width, height, image::ExtendedColorType::Rgb8).ok()?;
+    Some(out)
+}
+
+fn encode_webp(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut out).encode(rgba, width, height, image::ExtendedColorType::Rgba8).ok()?;
+    Some(out)
+}
+
 fn crop(rgba: &[u8], width: u32, [x, y, w, h]: [u32; 4]) -> Vec<u8> {
     let (stride, row) = (width as usize * 4, w as usize * 4);
     (y as usize..(y + h) as usize).flat_map(|line| &rgba[line * stride + x as usize * 4..][..row]).copied().collect()
@@ -397,10 +437,10 @@ impl Canvas {
         (attr("width", 300.0), attr("height", 150.0))
     }
 
-    pub(crate) fn data_url(&self) -> Option<String> {
-        let (w, h) = self.pixel_size()?;
-        let png = encode_png(w, h, &self.pixels([0, 0, w, h])?)?;
-        Some(format!("data:image/png;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png)))
+    pub(crate) fn data_url(&self, kind: &str, quality: f64) -> String {
+        self.pixel_size()
+            .and_then(|(w, h)| encode_image(w, h, &self.pixels([0, 0, w, h])?, kind, quality))
+            .map_or_else(|| "data:,".into(), |encoded| encoded.data_url())
     }
 
     fn pixel_size(&self) -> Option<(u32, u32)> {

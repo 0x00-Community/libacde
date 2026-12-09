@@ -27,7 +27,7 @@ export interface WebglNative {
   draw(...args: unknown[]): void
   clear(context: number, mask: number): void
   readPixels(...args: unknown[]): void
-  png(context: number): { rgba: Uint8Array } | null
+  encode(context: number, type: string, quality: number): { type: string; bytes: Uint8Array } | null
   resize(context: number, width: number, height: number): void
   getError(context: number): number
   [name: string]: ((...args: any[]) => any) | undefined
@@ -96,9 +96,9 @@ export const webglContexts = {
     const gl = byCanvas.get(canvas)
     return gl && contextHooks.pixels(gl)
   },
-  png(canvas: object): Uint8Array | null | undefined {
+  encode(canvas: object, type: string, quality: number): { type: string; bytes: Uint8Array } | null | undefined {
     const gl = byCanvas.get(canvas)
-    return gl && contextHooks.png(gl)
+    return gl && contextHooks.encode(gl, type, quality)
   },
 }
 

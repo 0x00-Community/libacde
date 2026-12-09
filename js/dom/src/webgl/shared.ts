@@ -100,7 +100,7 @@ export const contextHooks = {} as {
   present(gl: WebGLContextBase): boolean
   drawn(gl: WebGLContextBase): boolean
   pixels(gl: WebGLContextBase): { width: number; height: number; rgba: Uint8Array } | null
-  png(gl: WebGLContextBase): Uint8Array | null
+  encode(gl: WebGLContextBase, type: string, quality: number): { type: string; bytes: Uint8Array } | null
   resize(gl: WebGLContextBase): void
   lose(gl: WebGLContextBase): void
   restore(gl: WebGLContextBase): void

@@ -23,10 +23,19 @@ export const canvasSources = {
   },
 }
 
+export interface EncodedImage {
+  readonly type: string
+  readonly bytes: Uint8Array
+}
+
+export function exportQuality(quality: unknown): number {
+  return typeof quality === 'number' ? quality : NaN
+}
+
 export interface CanvasNative {
   canvas(id: number, commands: Uint8Array): void
   measureText(id: number, font: string, text: string, letterSpacing: number, wordSpacing: number, spacingUnits: number): ArrayLike<number>
-  toDataURL(id: number, type: string): string
+  toDataURL(id: number, type: string, quality: number): string
   getImageData(id: number, x: number, y: number, width: number, height: number): Uint8Array | null
 }
 

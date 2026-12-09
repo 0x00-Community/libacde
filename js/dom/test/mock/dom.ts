@@ -338,7 +338,7 @@ export class MockDom extends MockTree implements DomNative {
   measureText(_id: number, _font: string, text: string): Float64Array {
     return Float64Array.of(text.length * 6, 0, text.length * 6, 8, 2, 9, 3)
   }
-  toDataURL(_id: number, _type: string): string {
+  toDataURL(_id: number, _type: string, _quality: number): string {
     return 'data:image/png;base64,iVBORw0KGgo='
   }
   getImageData(_id: number, _x: number, _y: number, width: number, height: number): Uint8Array {

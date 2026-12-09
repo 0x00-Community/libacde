@@ -474,8 +474,8 @@ impl Dom {
         self.read(|e| Ok(e.doc.font_context())).ok()
     }
 
-    pub fn to_data_url(&self, id: u32, _type: &str) -> Result<String> {
-        self.on(id, |e, node| e.with_canvas(id, node, |c| c.data_url().unwrap_or_else(|| "data:,".into())))
+    pub fn to_data_url(&self, id: u32, kind: &str, quality: f64) -> Result<String> {
+        self.on(id, |e, node| e.with_canvas(id, node, |c| c.data_url(kind, quality)))
     }
 
     pub fn get_image_data(&self, id: u32, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>> {

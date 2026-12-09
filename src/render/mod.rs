@@ -24,9 +24,9 @@ mod xml;
 
 pub use acdom;
 pub use acrender;
-pub use canvas::encode_png;
 pub(crate) use canvas::limits as canvas_limits;
 pub(crate) use canvas::{CanvasFrame, OffscreenCanvases, Spacing};
+pub use canvas::{Encoded, encode_image, encode_png};
 pub use capture::Capture;
 pub use commands::Commands;
 #[cfg(target_os = "linux")]

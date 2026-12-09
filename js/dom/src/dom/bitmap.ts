@@ -7,7 +7,7 @@ import { tag } from '../core/host'
 import { ImageData } from '../core/imagedata'
 import { inTransfer, transferable } from '../core/message'
 import { canvases, canvasSources, OffscreenContext2d, SURFACE, type CanvasNative, type Surface } from './canvas'
-import { canvasRealm } from './canvas/surface'
+import { canvasRealm, exportQuality } from './canvas/surface'
 import { webglContexts, type WebGLContextBase } from '../webgl/index'
 
 const TOKEN = Symbol('token')
@@ -133,12 +133,13 @@ export class OffscreenCanvas extends EventTarget {
   async convertToBlob(options: { type?: string; quality?: number } = {}): Promise<Blob> {
     this.#live()
     if (!this.#width || !this.#height) throw new DOMException('The OffscreenCanvas has no pixels', 'IndexSizeError')
-    const webgl = webglContexts.png(this)
+    const kind = String(options.type ?? 'image/png'), level = exportQuality(options.quality)
+    const webgl = webglContexts.encode(this, kind, level)
     if (webgl !== undefined) {
       if (!webgl) throw new DOMException('The OffscreenCanvas could not be encoded', 'EncodingError')
-      return new Blob([webgl], { type: 'image/png' })
+      return new Blob([webgl.bytes], { type: webgl.type })
     }
-    const url = canvases.toDataURL(this, String(options.type ?? 'image/png'))
+    const url = canvases.toDataURL(this, kind, level)
     const mime = /^data:([^;,]*)/.exec(url)?.[1] || 'image/png'
     const bytes = unbase64(url.slice(url.indexOf(',') + 1))
     if (!bytes) throw new DOMException('The OffscreenCanvas could not be encoded', 'EncodingError')

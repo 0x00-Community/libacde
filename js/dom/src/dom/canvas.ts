@@ -764,10 +764,10 @@ class CanvasContexts {
     return native.getImageData(id, sx, sy, sw, sh)
   }
 
-  toDataURL(canvas: CanvasElement, type: string): string {
+  toDataURL(canvas: CanvasElement, type: string, quality: number): string {
     this.flush()
     const { id, native } = canvas[SURFACE]
-    return native.toDataURL(id, type)
+    return native.toDataURL(id, type, quality)
   }
 
   wipe(canvas: CanvasElement): void {
