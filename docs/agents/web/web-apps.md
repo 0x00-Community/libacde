@@ -100,6 +100,24 @@
   还没有: ① `srcdoc` 和没 `src` 的 `<iframe>` 的子文档按规范以父文档的基地址为后备基地址, 现在交给子文档的只有父文档地址 (`iframe/element.ts` `source`,
   `page/src/contract.ts` 的 `FrameSource` 没有放后备基地址的字段), 所以那里的相对地址按父文档地址解析.
   ② 内联脚本里的动态 `import()` 和内联模块的相对 `import` 仍按文档地址 (脚本以 `文档地址#inline-N` 登记), 规范是按基地址; 要让宿主分开脚本名和解析基址.
+- **新窗口** (`window.open`、带 `target` 的链接; acde-dom `dom/window.ts` `openWindow` / `openAuxiliary`, `dom/opened.ts`; 照 HTML 的 window open steps, libacde#50):
+  - `window.open(url?, target?, features?)`: `url` 按基地址解析, 解析不了抛 `SyntaxError` (DOMException, 不是 TypeError); `target` 空是 `_blank`;
+    `features` 按规范的分词 (`tokenizeFeatures`: 分隔符、`=` 两边空白、`screenx` → `left` 这类旧名、小写) 只看 `noopener` / `noreferrer` (`yes` / `true` / 空 / 非零整数为真).
+    `_self` / `_parent` / `_top` 和窗口自己的 `name` 导航当前窗口, 回当前 `window`; 这个页面开过、还没关的同名窗口再用 (有 `url` 就导航它); 否则经 `env.open(url, noopener)`
+    开新窗口. `noopener` / `noreferrer` 时照常开, 但回 null. 开不了新窗口的环境 (`env.open` 回 null) 按规范「选当前的 navigable」: 导航当前窗口, 回 `window`.
+  - 回的是跨 agent cluster 的 `WindowProxy` (`OpenedWindow`, 继承 iframe 的 `RemoteWindow`): `closed`、`close()`、`focus()`、`blur()`、`window` / `self` / `frames`、
+    `parent` / `top` 是它自己、`opener` 是开它的窗口、`location` 只能写 (`href` 赋值、`assign`、`replace`, 按开它的页面的基地址解析, 不合法抛 `SyntaxError`),
+    读 `location.href` 抛 `SecurityError` (Chrome 对跨 agent cluster 一样). 新窗口在另一个线程和 isolate, 同源也不能同步访问它的 DOM.
+  - 链接 (`<a>` / `<area>`) 的 `target` 不是当前窗口时同样走 `openAuxiliary`: `_blank` 默认 noopener, `rel=opener` 才不是; `rel` 有 `noopener` / `noreferrer` 一律是.
+  - 窗口的页面 (`page/src/webapp.ts` `WebAppPage.#open`): 应用源上的页 (`http://acde.local/…`) 在会话给了 `WebInit.opens` 时经 rpc `window.open [url]` 开应用自己的新窗口
+    (会话怎么开见 `docs/agents/runtime/layout.md`「单应用会话」), 句柄的 `close` / `focus` / `location` 经 `window.opened [window, op, …]` 交给会话 (窗口号回来之前的先排着);
+    会话推 `openedclosed` 时句柄变成 `closed`; 被开的页面收 `navigate` 就照页面自己设 `location` 那样导航. `window.open('')` / `about:blank` 先给一个还没开的句柄,
+    开它的页面给它设了地址才真开 (常见的「先开空窗口再写地址」不会留下一个空白窗口); 没设就关掉的什么都不开. 别的 http(s) 地址交系统浏览器 (`window.openUrl`),
+    回一个已经 `closed` 的句柄 (同 COOP 断开的 `WindowProxy`: 打开了, 但拿不到它). 没有 `opens` 时 (应用不是 `multiple`, 或 acdes 会话) 应用源上的页和应用 scheme 的文档
+    回 null, 按上面的规矩在当前窗口打开. `<iframe>` 里的页面开新窗口交给父页面 (`postParent('open')`, 父页面以 noopener 开), 它自己拿到断开的句柄.
+  - 还没有: 开的窗口和开它的窗口之间的 `postMessage` (发出去丢掉, `opener.postMessage` 也没有) 和被开的页面里的 `window.opener` (是 null);
+    新窗口的 `name` (同名再用只认这个页面开过的); `features` 里的 `popup` / `width` / `height` / `left` / `top` (新窗口用清单的 `size`); 应用 scheme 的文档开新窗口
+    (在当前窗口打开); 表单的 `target` / `formtarget` (提交仍在当前窗口); acdes 会话里开新窗口 (见 `docs/agents/runtime/desktop.md`「还没有的」).
 - **会话历史和 Navigation API** (acde-dom `dom/navigation.ts`, 照 HTML 规范的 navigate / 「触发 navigate 事件」/ 遍历算法, 行为对 Chromium):
   - 会话历史是窗口的: 每条记 URL、Navigation API 的 key / id、所属文档、`history.pushState` 的状态和 `navigation` 的状态 (都是存储用的序列化字节)、离开时的滚动位置.
     文档内的 (锚点、`pushState`、`intercept()` 过的导航) 在页面里改; 跨文档的 (`location`、链接、`navigation.navigate()` 没被拦、`reload`、遍历到别的文档的条目)
@@ -760,7 +778,7 @@
     子文档的 `load` 事件之后父页面的 `<iframe>` 上发 `load`. 子文档的源: `src` 的源, `srcdoc` 和空文档继承父页面的源.
   - 导航: 连着的 `<iframe>` 改了 `src` / `srcdoc` 就换子文档 (旧线程停掉, 同一个 `<iframe>` 起新的, `contentWindow` 还是那个对象). 子页面自己导航
     (`location` 赋值、`reload()`、链接) 交给父页面 (`postParent('navigate')`), 父页面照新地址给这个 `<iframe>` 换子文档 (`src` 属性不变),
-    新文档加载完同样发 `load`; 链接要开到别处 (`target` 是 `_blank` 这类) 交给父页面的 `navigate`. 嵌套文档在父文档的 render 里按挂上的先后编号,
+    新文档加载完同样发 `load`; 链接和 `window.open` 要开新窗口 (`target` 是 `_blank` 这类) 交给父页面 (`postParent('open')`), 父页面照「新窗口」以 noopener 开. 嵌套文档在父文档的 render 里按挂上的先后编号,
     旧子文档摘下时不会摘掉同一个 `<iframe>` 上的新子文档 (`Cmd::Unnest` 带编号).
   - `sandbox` (最小支持, 照开子文档时的属性值, 之后改了下次导航才算): 没有 `allow-scripts` 时子文档不跑脚本 (`<script>` 不执行, `on…` 属性不编译;
     acde-dom 的 `env.scripting`); 没有 `allow-same-origin` 时子文档的源是不透明的 `null` (`window.origin`、它发出的 `message` 的 `origin`;
