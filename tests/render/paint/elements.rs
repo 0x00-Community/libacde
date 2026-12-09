@@ -357,3 +357,82 @@ fn parsed_scripts_keep_the_line_their_text_starts_on() {
     let made = dom.create_element(acde::render::Ns::Html, "script").unwrap();
     assert_eq!(dom.script_line(made).unwrap(), 0, "not from the parser");
 }
+
+#[test]
+fn progress_and_meter_are_inline_blocks_of_the_html_sizes() {
+    let doc = page(
+        "<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif; }</style>
+         <div>a<progress id=p value=30 max=100><span id=fallback>30%</span></progress>b<meter id=m value=0.6>60%</meter>c<progress id=i></progress>
+         <span id=ref style='display: inline-block; width: 10px; height: 16px; vertical-align: -0.2em'></span></div>",
+    );
+    let [p, m, i] = ["p", "m", "i"].map(|id| rect(&doc, id));
+    assert_eq!((p.width, p.height, m.width, m.height, i.width, i.height), (160.0, 16.0, 80.0, 16.0, 160.0, 16.0), "10em x 1em and 5em x 1em");
+    assert!(near(p.y, m.y) && near(p.y, i.y), "{p:?} {m:?} {i:?}");
+    assert!(m.x > p.x + 160.0 && i.x > m.x + 80.0, "they flow in the line: {p:?} {m:?} {i:?}");
+    let reference = rect(&doc, "ref");
+    assert!(near(p.x, 8.91) && near(p.y, reference.y), "vertical-align: -0.2em, placed like an inline-block with it (Chrome: x 8.91): {p:?} {reference:?}");
+    let fallback = rect(&doc, "fallback");
+    assert_eq!((fallback.width, fallback.height), (0.0, 0.0), "the fallback content is not rendered: {fallback:?}");
+}
+
+#[test]
+fn progress_and_meter_stay_atomic_inlines_with_display_inline() {
+    let doc = page(
+        "<!doctype html><style>body { margin: 0; font: 16px/20px sans-serif; } progress, meter { display: inline; }</style>
+         <div>a<progress id=p value=30 max=100>30%</progress>b<meter id=m value=0.6>60%</meter>c
+         <span id=ref style='display: inline-block; width: 10px; height: 16px; vertical-align: -0.2em'></span></div>",
+    );
+    let [p, m, reference] = ["p", "m", "ref"].map(|id| rect(&doc, id));
+    assert_eq!((p.width, p.height, m.width, m.height), (160.0, 16.0, 80.0, 16.0), "sized like inline-blocks, as in Chrome: {p:?} {m:?}");
+    assert!(near(p.y, reference.y) && near(m.y, reference.y), "{p:?} {m:?} {reference:?}");
+}
+
+const BARS: &str =
+    "<!doctype html><style>body { margin: 0; background: #fff; } progress, meter { display: block; width: 200px; height: 20px; margin: 0 0 4px; }</style>";
+
+fn bar_at(pixels: &[u8], row: u32, x: f64) -> [u8; 3] {
+    rgb(pixels, x, f64::from(row * 24 + 10))
+}
+
+#[test]
+fn a_progress_bar_paints_its_value_and_repaints_when_it_changes() {
+    let doc = page(&format!("{BARS}<progress id=p value=0.25></progress><progress id=q value=3 max=4></progress>"));
+    let painted = pixels(&doc);
+    let (accent, track) = ([0, 117, 255], [239, 239, 239]);
+    assert_eq!(bar_at(&painted, 0, 25.0), accent, "the done part, as in Chrome");
+    assert_eq!(bar_at(&painted, 0, 75.0), track, "the rest of the track");
+    assert_eq!(bar_at(&painted, 1, 140.0), accent, "value / max");
+    assert_eq!(bar_at(&painted, 1, 160.0), track);
+    assert_eq!(rgb(&painted, 100.0, 2.0), [255, 255, 255], "the bar is half the box high, centred");
+    let p = doc.dom.get_element_by_id("p");
+    doc.dom.set_attribute(p, "value", "0.75").unwrap();
+    doc.commit();
+    assert_eq!(bar_at(&pixels(&doc), 0, 125.0), accent, "a new value repaints the bar");
+}
+
+#[test]
+fn a_meter_paints_its_value_in_the_colour_of_its_region() {
+    let doc = page(&format!(
+        "{BARS}<meter value=0.6></meter><meter value=0.9 low=0.3 high=0.7 optimum=0.1></meter>
+         <meter value=0.5 low=0.3 high=0.7 optimum=0.1></meter><meter value=0.2 low=0.3 high=0.7 optimum=0.1></meter>"
+    ));
+    let painted = pixels(&doc);
+    let (green, yellow, red, track) = ([16, 124, 16], [255, 185, 0], [216, 59, 1], [239, 239, 239]);
+    assert_eq!(bar_at(&painted, 0, 100.0), green, "optimum");
+    assert_eq!(bar_at(&painted, 0, 150.0), track);
+    assert_eq!(bar_at(&painted, 1, 150.0), red, "even less good");
+    assert_eq!(bar_at(&painted, 2, 80.0), yellow, "suboptimum");
+    assert_eq!(bar_at(&painted, 3, 20.0), green, "optimum region");
+    assert_eq!(bar_at(&painted, 3, 60.0), track);
+}
+
+#[test]
+fn appearance_none_draws_the_progress_and_meter_own_boxes() {
+    let doc = page(&format!(
+        "{BARS}<style>.own {{ appearance: none; background: rgb(0, 128, 0); }}</style><progress class=own value=0.5></progress><meter class=own value=0.5></meter>"
+    ));
+    let painted = pixels(&doc);
+    let own = "no native gauge over the element's own background (Chrome draws its ::-webkit-progress-* / ::-webkit-meter-* boxes here, acss has none)";
+    assert_eq!(bar_at(&painted, 0, 150.0), [0, 128, 0], "{own}");
+    assert_eq!(bar_at(&painted, 1, 150.0), [0, 128, 0], "{own}");
+}
