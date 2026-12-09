@@ -101,6 +101,10 @@ impl MediaSource for VideoSound {
     }
 }
 
+pub(crate) fn fits((width, height): (u32, u32), bytes: usize, most_side: u32) -> bool {
+    width > 0 && height > 0 && width <= most_side && height <= most_side && crate::host::binding::rgba_len(width, height).is_some_and(|len| bytes >= len)
+}
+
 pub struct Picture {
     node: u32,
     gpu: Option<Arc<Gpu>>,
@@ -115,7 +119,8 @@ impl Picture {
 
     pub fn black(&mut self) -> bool {
         let Some((width, height)) = self.size else { return false };
-        let mut rgba = vec![0u8; (width * height * 4) as usize];
+        let Some(len) = crate::host::binding::rgba_len(width, height) else { return false };
+        let mut rgba = vec![0u8; len];
         for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel[3] = 0xff;
         }
@@ -124,7 +129,9 @@ impl Picture {
 
     pub fn show(&mut self, frame: &Frame) -> bool {
         let size = (frame.width, frame.height);
-        if size.0 == 0 || size.1 == 0 || frame.rgba.len() < (size.0 * size.1 * 4) as usize {
+        let most_side = self.gpu.as_ref().map_or_else(|| crate::render::canvas_limits().0, |gpu| gpu.device.limits().max_texture_dimension_2d);
+        if !fits(size, frame.rgba.len(), most_side) {
+            log::debug!("video: node {}: a {}x{} frame of {} bytes is not shown", self.node, size.0, size.1, frame.rgba.len());
             return false;
         }
         let data = match &self.gpu {

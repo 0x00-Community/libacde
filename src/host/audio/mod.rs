@@ -679,6 +679,10 @@ crate::host::binding::natives! { pub(crate) AUDIO:
         if crate::host::binding::rgba_len(width, height) != Some(rgba.len()) {
             return Err(Error::new(ErrorKind::Range, format!("audio.pushFrame: {width}x{height} RGBA is not {} bytes", rgba.len())));
         }
+        let (side, area) = crate::render::canvas_limits();
+        if width == 0 || height == 0 || width > side || height > side || u64::from(width) * u64::from(height) > area {
+            return Err(Error::new(ErrorKind::Range, format!("audio.pushFrame: {width}x{height} is past {side} pixels a side or {area} pixels")));
+        }
         let writer = with_state(|s| s.writers.get(&source).cloned());
         if let Some(writer) = writer {
             writer.frame(crate::media::Frame { time: 0.0, width, height, rgba });
@@ -787,6 +791,9 @@ struct Open {
     first: Option<crate::media::Frame>,
     epoch: u64,
 }
+
+#[cfg(test)]
+mod frame_tests;
 
 #[cfg(test)]
 mod tests {
