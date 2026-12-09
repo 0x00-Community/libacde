@@ -730,25 +730,36 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_big_job_is_taken_and_an_apps_realms_share_one_byte_budget() {
+    fn a_lone_job_past_the_budget_is_refused_and_an_apps_realms_share_one_byte_budget() {
+        assert_eq!(
+            in_realm("app-lone", || refused(queued(LANE_BYTES + 1))).as_deref(),
+            Some("QuotaExceededError"),
+            "a lone job bigger than the lane's budget on an empty lane"
+        );
         let gate = Arc::new(Gate(std::sync::Mutex::new(false), std::sync::Condvar::new()));
-        let (hold, leave) = (std::sync::mpsc::channel::<()>(), std::sync::mpsc::channel::<()>());
-        let held = gate.clone();
-        let big = std::thread::spawn(move || {
-            adopt(Some(Arc::from("app-shared")), None);
-            let executor = queued(LANE_BYTES * 2).expect("a lone job bigger than the lane's budget on an empty lane");
-            assert!(executor.submit(Box::new(move || held.wait())));
-            let next = refused(queued(1));
-            _ = hold.0.send(());
-            _ = leave.1.recv();
-            next
-        });
+        let hold = std::sync::mpsc::channel::<()>();
+        let realm = |held: Arc<Gate>, hold: std::sync::mpsc::Sender<()>, leave: std::sync::mpsc::Receiver<()>| {
+            std::thread::spawn(move || {
+                adopt(Some(Arc::from("app-shared")), None);
+                let executor = queued(LANE_BYTES).expect("a realm's whole budget");
+                assert!(executor.submit(Box::new(move || held.wait())));
+                let next = refused(queued(1));
+                _ = hold.send(());
+                _ = leave.recv();
+                next
+            })
+        };
+        let (leave_first, leave_second) = (std::sync::mpsc::channel::<()>(), std::sync::mpsc::channel::<()>());
+        let first = realm(gate.clone(), hold.0.clone(), leave_first.1);
+        hold.1.recv().unwrap();
+        let second = realm(gate.clone(), hold.0.clone(), leave_second.1);
         hold.1.recv().unwrap();
         assert_eq!(in_realm("app-shared", || refused(queued(1))).as_deref(), Some("QuotaExceededError"), "another realm of the app went past its budget");
         assert!(in_realm("app-other", || queued(LANE_BYTES).is_ok()), "one app's bytes held another app back");
         gate.open();
-        _ = leave.0.send(());
-        assert_eq!(big.join().unwrap().as_deref(), Some("QuotaExceededError"));
+        _ = (leave_first.0.send(()), leave_second.0.send(()));
+        assert_eq!(first.join().unwrap().as_deref(), Some("QuotaExceededError"));
+        assert_eq!(second.join().unwrap().as_deref(), Some("QuotaExceededError"));
     }
 
     #[test]

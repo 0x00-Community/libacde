@@ -177,11 +177,11 @@ impl Board {
         if line.jobs >= limits.jobs {
             return Err(Full::Jobs);
         }
-        if line.bytes > 0 && line.bytes.saturating_add(bytes) > limits.lane_bytes {
+        if line.bytes.saturating_add(bytes) > limits.lane_bytes {
             return Err(Full::LaneBytes);
         }
         let group = self.group(&name).ok_or(Full::Closed)?;
-        if group.bytes > 0 && group.bytes.saturating_add(bytes) > limits.group_bytes {
+        if group.bytes.saturating_add(bytes) > limits.group_bytes {
             return Err(Full::GroupBytes);
         }
         group.bytes += bytes;
@@ -573,11 +573,14 @@ mod tests {
         assert_eq!(refused(a2.reserve(600)), Some(Full::GroupBytes));
         kept.push(a2.reserve(500).unwrap());
         kept.push(b.reserve(1000).unwrap());
-        kept.push(c.reserve(5000).expect("a lone job past the budget on an empty lane"));
+        assert_eq!(refused(c.reserve(1001)), Some(Full::LaneBytes), "a lone job past the lane's budget on an empty lane");
+        let wide = Arc::new(Lanes::new("acde-lanes-test", 2, 2, Limits { jobs: 64, lane_bytes: 4000, group_bytes: 1500 }, Duration::from_millis(50)));
+        assert_eq!(refused(wide.open("app-e".into(), None).reserve(1501)), Some(Full::GroupBytes), "a lone job past the app's budget on an empty app");
+        kept.push(c.reserve(1000).unwrap());
         assert_eq!(refused(c.reserve(1)), Some(Full::LaneBytes));
         kept.extend((0..64).map(|_| d.reserve(0).unwrap()));
         assert_eq!(refused(d.reserve(0)), Some(Full::Jobs));
-        assert_eq!(lanes.held(), [69, 7500]);
+        assert_eq!(lanes.held(), [69, 3500]);
         drop(kept);
         assert_eq!(lanes.held(), [0, 0], "unsubmitted reservations kept their share");
         let gate = Arc::new(Gate::default());
