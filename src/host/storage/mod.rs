@@ -1,7 +1,8 @@
 pub(super) mod caches;
 pub(super) mod idb;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +22,10 @@ crate::host::realm::realm_local! {
 }
 
 pub fn place(wanted: &serde_json::Value) -> Option<Place> {
-    let storage = wanted.get("storage")?;
+    place_of(wanted.get("storage")?)
+}
+
+fn place_of(storage: &serde_json::Value) -> Option<Place> {
     let key = storage.get("key")?.as_str()?.to_owned();
     let path = |name: &str| storage.get(name).and_then(serde_json::Value::as_str).map(PathBuf::from).filter(|p| p.is_absolute());
     Some(Place { key, dir: path("dir"), legacy: path("legacy") })
@@ -117,6 +121,34 @@ crate::host::binding::natives! { pub(crate) LOCAL:
         with_local(|area, source| area.clear(source, &url)).map(|_| Value::Undefined)
     }
     "keys" => fn keys(args) { with_local(|area, _| Value::Array(area.keys().iter().map(|k| text(Some(k))).collect())) }
+}
+
+thread_local! {
+    static HELD: RefCell<HashMap<u32, Lease>> = RefCell::new(HashMap::new());
+    static NEXT_HELD: Cell<u32> = const { Cell::new(1) };
+}
+
+crate::host::binding::natives! { pub(crate) HOLD:
+    "holdStorage" => fn hold_storage(args) {
+        let Some(place) = args.given_json(0).as_ref().and_then(place_of) else {
+            return Err(Error::new(ErrorKind::Type, "holdStorage({key, dir, legacy})"));
+        };
+        let id = NEXT_HELD.with(|next| {
+            let id = next.get();
+            next.set(id.checked_add(1).unwrap_or(1));
+            id
+        });
+        let lease = Lease::open(place);
+        HELD.with(|held| held.borrow_mut().insert(id, lease));
+        Ok(id.into())
+    }
+    "releaseStorage" => fn release_storage(args) {
+        let id = args.u32(0);
+        let lease = HELD.with(|held| held.borrow_mut().remove(&id));
+        let released = lease.is_some();
+        drop(lease);
+        Ok(released.into())
+    }
 }
 
 crate::host::binding::natives! { pub(crate) COOKIES:

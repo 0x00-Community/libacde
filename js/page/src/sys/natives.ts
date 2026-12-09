@@ -85,6 +85,8 @@ export interface SysNative {
   pickPaths?(kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string): Promise<{ readonly paths: string[] } | null>
   unlendRoot?(app: string, name: string): boolean
   dialogAnswer?(token: number, answer: string): void
+  holdStorage?(place: StoragePlace): number
+  releaseStorage?(id: number): boolean
   lendPaths?(app: string, paths: readonly string[]): Omit<Lent, 'fd'>[]
   spawnWeb(
     name: string,
