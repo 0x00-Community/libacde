@@ -49,7 +49,8 @@ fn failed(message: impl std::fmt::Display) -> Error {
 }
 
 fn entitled(child: &crate::host::origin::Held) -> crate::host::j8web::entitled::Entitled {
-    crate::host::j8web::entitled::Entitled::frame(crate::host::origin::read(child).origin(), crate::host::dom::resources())
+    let realm = crate::host::origin::read(child);
+    crate::host::j8web::entitled::Entitled::frame(realm.origin(), realm.is_from_app(), crate::host::dom::package())
 }
 
 const INHERITED: [&str; 3] = ["dark", "languages", "navigator"];
@@ -132,7 +133,8 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let child = parent_realm.frame(request.sandbox.clone());
     let user_agent = given.get("navigator").and_then(|n| n.get("userAgent")).and_then(serde_json::Value::as_str).map(str::to_owned);
     let initiator = initiator(element, &parent_realm);
-    let load = document::Load { url: request.url.clone(), srcdoc: request.srcdoc.clone(), initiator, user_agent };
+    let package = crate::host::dom::package();
+    let load = document::Load { url: request.url.clone(), srcdoc: request.srcdoc.clone(), initiator, user_agent, package };
     let origin = child.clone().held();
     let step = load.begin(&origin);
     let entitled = entitled(&origin);

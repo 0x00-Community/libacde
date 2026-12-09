@@ -4,7 +4,8 @@ use std::sync::mpsc::RecvTimeoutError;
 
 use crate::host::binding::Value;
 use crate::host::origin::{self, Authority, HOME, Held, Origin};
-use crate::runtime::{Deliver, Dial, FetchClient, FetchDestination, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect};
+use crate::render::Resource;
+use crate::runtime::{Deliver, Dial, FetchClient, FetchDestination, FetchEvent as Event, FetchFound as Found, FetchMode, FetchPolicy, FetchRedirect};
 
 const MAX_BYTES: usize = 64 << 20;
 const POLL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -15,6 +16,7 @@ pub(super) struct Load {
     pub(super) srcdoc: Option<String>,
     pub(super) initiator: Authority,
     pub(super) user_agent: Option<String>,
+    pub(super) package: Vec<Resource>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -53,12 +55,13 @@ impl Load {
 
     fn document(&self, child: &Held) -> Result<Document, url::Url> {
         let initiator = self.initiator.origin().clone();
+        let from_app = self.initiator.is_from_app();
         if let Some(text) = &self.srcdoc {
-            origin::settle(child, initiator);
+            origin::settle(child, initiator, from_app);
             return Ok(Document::Inline { url: self.url.clone(), text: text.clone() });
         }
         if self.url.is_empty() || self.url.eq_ignore_ascii_case("about:blank") {
-            origin::settle(child, initiator);
+            origin::settle(child, initiator, from_app);
             return Ok(Document::Inline { url: "about:blank".into(), text: String::new() });
         }
         let Ok(url) = url::Url::parse(&self.url) else { return Ok(refused(&self.url, "not a URL")) };
@@ -66,20 +69,39 @@ impl Load {
         let target = Origin::of(&url, schemes);
         Ok(match url.scheme() {
             _ if self.initiator.owns(&target) => {
-                if !self.initiator.is_app_owned() {
+                if !self.initiator.is_app_owned() && !from_app {
                     return Ok(refused(&self.url, "a document of another origin may not frame the app's own pages"));
                 }
-                origin::settle(child, target);
+                self.packaged(url, target, child)
+            }
+            "data" => {
+                origin::settle(child, Origin::opaque(), from_app);
                 Document::Page { url: self.url.clone() }
             }
-            "data" => Document::Page { url: self.url.clone() },
             "blob" if !target.is_opaque() && target == initiator => {
-                origin::settle(child, target);
+                origin::settle(child, target, from_app);
                 Document::Page { url: self.url.clone() }
             }
             "http" | "https" => return Err(url),
             _ => refused(&self.url, "a frame loads http(s), data: and same-origin blob: documents and the app's own pages"),
         })
+    }
+
+    fn packaged(&self, url: url::Url, target: Origin, child: &Held) -> Document {
+        let found = |url: &url::Url| if target == Origin::home() { crate::host::dom::package_found(&self.package, url) } else { Found::Missing };
+        let (landed, found) = match found(&url) {
+            Found::Moved(folder) => {
+                let again = found(&folder);
+                (folder, again)
+            }
+            other => (url, other),
+        };
+        let realm = origin::settle(child, target, true);
+        match found {
+            Found::File { body, kind } => Document::Fetched { url: landed.to_string(), status: 200, kind: Some(kind), bytes: body },
+            _ if realm.origin().is_opaque() => refused(&self.url, "the app's package has no such file, and a sandboxed frame does not reach the app's backend"),
+            _ => Document::Page { url: self.url.clone() },
+        }
     }
 
     pub(super) fn fetched(&self, url: url::Url, child: &Held, client: &FetchClient, stopping: &AtomicBool) -> Document {
@@ -131,7 +153,7 @@ impl Load {
                 _ => {}
             }
         }
-        origin::settle(child, Origin::of_url(&landed, self.initiator.app_schemes()));
+        origin::settle(child, Origin::of_url(&landed, self.initiator.app_schemes()), false);
         Document::Fetched { url: landed, status, kind, bytes }
     }
 }

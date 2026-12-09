@@ -30,7 +30,83 @@ fn window(url: &str) -> Realm {
 }
 
 fn load(parent: &Realm, url: &str, srcdoc: Option<&str>) -> Load {
-    Load { url: url.into(), srcdoc: srcdoc.map(str::to_owned), initiator: Authority::of(parent), user_agent: None }
+    Load { url: url.into(), srcdoc: srcdoc.map(str::to_owned), initiator: Authority::of(parent), user_agent: None, package: Vec::new() }
+}
+
+struct Package(std::path::PathBuf);
+
+impl Package {
+    fn new(name: &str) -> Self {
+        let root = std::path::PathBuf::from(format!("/tmp/j8probe/or/frame-{name}-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("jz/sub")).expect("folder");
+        std::fs::write(root.join("jz/sb.html"), "<p>sandboxed</p>").expect("file");
+        std::fs::write(root.join("jz/sub/index.html"), "<p>sub</p>").expect("file");
+        Self(root)
+    }
+
+    fn roots(&self) -> Vec<Resource> {
+        vec![Resource { prefix: "/".into(), dirs: vec![format!("{}/", self.0.display())] }]
+    }
+
+    fn load(&self, parent: &Realm, url: &str) -> Load {
+        Load { package: self.roots(), ..load(parent, url, None) }
+    }
+}
+
+impl Drop for Package {
+    fn drop(&mut self) {
+        _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn opened(parent: &Realm, sandbox: Option<Sandbox>, load: Load) -> (Document, Realm) {
+    let child = parent.frame(sandbox).held();
+    let document = load.run(&child, &crate::runtime::FetchClient::default());
+    (document, origin::read(&child))
+}
+
+#[test]
+fn a_sandboxed_frame_of_an_app_page_loads_it_on_the_parents_authority_with_an_opaque_origin() {
+    let package = Package::new("sandboxed");
+    let app = window("http://acde.local/jz/index.html");
+    let scripts = || Some(Sandbox::parse(["allow-scripts"]));
+    let (document, child) = opened(&app, scripts(), package.load(&app, "http://acde.local/jz/sb.html"));
+    let Document::Fetched { url, status, kind, bytes } = document else { panic!("the document from the app's package, got {document:?}") };
+    assert_eq!((url.as_str(), status, kind.as_deref(), bytes.as_slice()), ("http://acde.local/jz/sb.html", 200, Some("text/html"), &b"<p>sandboxed</p>"[..]));
+    assert!(child.origin().is_opaque() && !child.is_app_owned() && child.is_from_app(), "{child:?}");
+    let entitled = crate::host::j8web::entitled::Entitled::frame(child.origin(), child.is_from_app(), package.roots());
+    assert!(entitled.resources.is_empty() && entitled.package.len() == 1, "no readable roots, the package for no-cors requests");
+    let (document, child) = opened(&app, scripts(), package.load(&app, "http://acde.local/jz/sub"));
+    assert!(matches!(&document, Document::Fetched { url, bytes, .. } if url == "http://acde.local/jz/sub/" && bytes == b"<p>sub</p>"), "{document:?}");
+    assert!(child.origin().is_opaque());
+    let (document, child) = opened(&app, scripts(), package.load(&app, "http://acde.local/jz/served-by-the-backend"));
+    assert!(matches!(document, Document::Failed { .. }), "an opaque frame does not reach the app's backend: {document:?}");
+    assert!(child.origin().is_opaque());
+    let (document, child) = opened(&app, None, package.load(&app, "http://acde.local/jz/sb.html"));
+    assert!(matches!(&document, Document::Fetched { bytes, .. } if bytes == b"<p>sandboxed</p>"), "{document:?}");
+    assert_eq!(child.origin(), &Origin::home());
+    let (document, child) = opened(&app, None, package.load(&app, "http://acde.local/jz/served-by-the-backend"));
+    assert_eq!((document, child.origin()), (Document::Page { url: "http://acde.local/jz/served-by-the-backend".into() }, &Origin::home()));
+}
+
+#[test]
+fn a_sandboxed_app_frame_may_open_the_apps_pages_but_a_remote_frame_may_not() {
+    let package = Package::new("nested");
+    let app = window("http://acde.local/jz/index.html");
+    let sandboxed = app.frame(Some(Sandbox::parse(["allow-scripts"]))).with_origin(Origin::home(), true);
+    let (document, child) = opened(&sandboxed, None, package.load(&sandboxed, "http://acde.local/jz/sb.html"));
+    assert!(matches!(&document, Document::Fetched { bytes, .. } if bytes == b"<p>sandboxed</p>"), "{document:?}");
+    assert!(child.origin().is_opaque() && child.is_from_app(), "the sandbox carries over: {child:?}");
+    assert!(Authority::of(&sandboxed).may_go_to("http://acde.local/jz/other.html"), "it may ask to go to another of the app's pages");
+    let (document, child) = opened(&sandboxed, None, Load { srcdoc: Some("<p>x</p>".into()), ..package.load(&sandboxed, "") });
+    assert!(matches!(document, Document::Inline { .. }) && child.origin().is_opaque() && child.is_from_app());
+    let remote = window("https://example.com/");
+    let (document, child) = opened(&remote, None, package.load(&remote, "http://acde.local/jz/sb.html"));
+    assert!(matches!(document, Document::Failed { .. }) && !child.is_from_app(), "{document:?}");
+    assert!(!Authority::of(&remote).may_go_to("http://acde.local/jz/sb.html"));
+    let met = Authority::of(&sandboxed).meet(Some(&Authority::of(&remote)));
+    assert!(!met.is_from_app(), "a relay through a remote frame loses the app's say");
 }
 
 fn linked(frame: u32, depth: u32, child: origin::Held, load: Load) -> std::sync::Arc<link::Link> {
@@ -43,7 +119,8 @@ fn framed(parent: &Realm, sandbox: Option<Sandbox>, url: &str, srcdoc: Option<&s
     let client = crate::runtime::FetchClient::default();
     let document = load(parent, url, srcdoc).run(&child, &client);
     let roots = vec![Resource { prefix: "/".into(), dirs: vec!["/tmp/j8probe/app".into()] }];
-    let resources = crate::host::j8web::entitled::Entitled::frame(origin::read(&child).origin(), roots).resources;
+    let realm = origin::read(&child);
+    let resources = crate::host::j8web::entitled::Entitled::frame(realm.origin(), realm.is_from_app(), roots).resources;
     (document, resources, origin::read(&child).origin().clone())
 }
 
@@ -237,7 +314,7 @@ fn a_letter_sent_before_the_frame_loads_is_checked_against_the_origin_it_settles
     for target in ["/", "https://other.example", "http://acde.local/a.html"] {
         frame.to_child(Letter { kind: "message".into(), target: target.into(), data: None });
     }
-    origin::settle(&child, Origin::home());
+    origin::settle(&child, Origin::home(), true);
     let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let kept = got.clone();
     let listener = crate::host::binding::Callback::new(

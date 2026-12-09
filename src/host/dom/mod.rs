@@ -6,8 +6,10 @@ use crate::render::Dom;
 
 pub(crate) mod natives;
 pub(crate) mod offscreen;
+mod package;
 pub(crate) mod surface;
 
+pub(crate) use package::{adopt_package, found as package_found, package};
 
 use crate::host::binding::{Callback, Error, ErrorKind, Input, Slab, Value};
 use crate::host::realm::realm_local;

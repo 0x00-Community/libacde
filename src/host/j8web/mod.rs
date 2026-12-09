@@ -95,6 +95,7 @@ fn adopt(a: &mut j8::frame::Scope<'_, '_>, mut start: Start, sources: std::sync:
     let grants = start.grants.take();
     modules::adopt(sources);
     crate::host::dom::adopt_resources(start.entitled.resources.clone());
+    crate::host::dom::adopt_package(start.entitled.package.clone());
     crate::host::schemes::adopt(&start.entitled.schemes, start.entitled.serves_schemes);
     spawn::adopt(start.mailbox.clone(), start.upstream.take());
     spawn::install(a);

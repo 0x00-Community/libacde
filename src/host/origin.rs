@@ -125,13 +125,14 @@ pub(crate) struct Realm {
     origin: Origin,
     app_schemes: Vec<String>,
     sandbox: Option<Sandbox>,
+    from_app: bool,
 }
 
 pub(crate) type Held = Arc<Mutex<Realm>>;
 
 impl Realm {
     pub(crate) fn unset() -> Self {
-        Self { origin: Origin::Opaque(UNSET), app_schemes: Vec::new(), sandbox: None }
+        Self { origin: Origin::Opaque(UNSET), app_schemes: Vec::new(), sandbox: None, from_app: false }
     }
 
     pub(crate) fn window(init: &serde_json::Value) -> Self {
@@ -141,7 +142,8 @@ impl Realm {
             .flatten()
             .unwrap_or(HOME);
         let origin = Origin::of_url(url, &app_schemes);
-        Self { origin, app_schemes, sandbox: None }
+        let from_app = owned(&origin, &app_schemes);
+        Self { origin, app_schemes, sandbox: None, from_app }
     }
 
     pub(crate) fn origin(&self) -> &Origin {
@@ -160,6 +162,10 @@ impl Realm {
         self.owns(&self.origin)
     }
 
+    pub(crate) fn is_from_app(&self) -> bool {
+        self.from_app
+    }
+
     pub(crate) fn reach(&self) -> Space {
         if self.is_app_owned() {
             return Space::Local;
@@ -172,12 +178,12 @@ impl Realm {
     }
 
     pub(crate) fn frame(&self, sandbox: Option<Sandbox>) -> Self {
-        Self { origin: Origin::opaque(), app_schemes: self.app_schemes.clone(), sandbox: Sandbox::within(sandbox, self.sandbox.as_ref()) }
+        Self { origin: Origin::opaque(), app_schemes: self.app_schemes.clone(), sandbox: Sandbox::within(sandbox, self.sandbox.as_ref()), from_app: false }
     }
 
-    pub(crate) fn with_origin(&self, origin: Origin) -> Self {
+    pub(crate) fn with_origin(&self, origin: Origin, from_app: bool) -> Self {
         let origin = if allows(self.sandbox.as_ref(), "allow-same-origin") { origin } else { Origin::opaque() };
-        Self { origin, ..self.clone() }
+        Self { origin, from_app, ..self.clone() }
     }
 
     pub(crate) fn held(self) -> Held {
@@ -190,18 +196,31 @@ pub(crate) struct Authority {
     origin: Origin,
     app_schemes: Vec<String>,
     app_owned: bool,
+    from_app: bool,
     reach: Space,
 }
 
 impl Authority {
     pub(crate) fn of(realm: &Realm) -> Self {
-        Self { origin: realm.origin.clone(), app_schemes: realm.app_schemes.clone(), app_owned: realm.is_app_owned(), reach: realm.reach() }
+        Self {
+            origin: realm.origin.clone(),
+            app_schemes: realm.app_schemes.clone(),
+            app_owned: realm.is_app_owned(),
+            from_app: realm.from_app,
+            reach: realm.reach(),
+        }
     }
 
     pub(crate) fn meet(self, other: Option<&Self>) -> Self {
         let Some(other) = other else { return self };
         let origin = if self.origin == other.origin { self.origin } else { Origin::opaque() };
-        Self { origin, app_schemes: self.app_schemes, app_owned: self.app_owned && other.app_owned, reach: self.reach.min(other.reach) }
+        Self {
+            origin,
+            app_schemes: self.app_schemes,
+            app_owned: self.app_owned && other.app_owned,
+            from_app: self.from_app && other.from_app,
+            reach: self.reach.min(other.reach),
+        }
     }
 
     pub(crate) fn origin(&self) -> &Origin {
@@ -220,13 +239,17 @@ impl Authority {
         self.app_owned
     }
 
+    pub(crate) fn is_from_app(&self) -> bool {
+        self.from_app
+    }
+
     pub(crate) fn reach(&self) -> Space {
         self.reach
     }
 
     pub(crate) fn may_go_to(&self, url: &str) -> bool {
         let Ok(url) = url::Url::parse(url) else { return false };
-        if self.owns(&Origin::of(&url, &self.app_schemes)) && !self.app_owned {
+        if self.owns(&Origin::of(&url, &self.app_schemes)) && !self.app_owned && !self.from_app {
             return false;
         }
         host_space(&url) <= self.reach
@@ -268,9 +291,9 @@ pub(crate) fn read(held: &Held) -> Realm {
     held.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-pub(crate) fn settle(held: &Held, origin: Origin) -> Realm {
+pub(crate) fn settle(held: &Held, origin: Origin, from_app: bool) -> Realm {
     let mut realm = held.lock().unwrap_or_else(PoisonError::into_inner);
-    *realm = realm.with_origin(origin);
+    *realm = realm.with_origin(origin, from_app);
     realm.clone()
 }
 
@@ -337,6 +360,7 @@ mod tests {
         }
         let reserved = window(serde_json::json!({ "kind": "window", "url": "https://bank.example/", "schemes": [["https", true]] }));
         assert!(!reserved.is_app_owned(), "a web scheme is never the app's own");
+        assert_eq!((home.is_from_app(), scheme.is_from_app(), remote.is_from_app(), plain.is_from_app()), (true, true, false, false));
     }
 
     #[test]
@@ -378,8 +402,10 @@ mod tests {
         assert_eq!(child.sandbox().map(Sandbox::tokens), Some(&["allow-scripts"][..]));
         let inherited = parent.frame(None);
         assert_eq!(inherited.sandbox(), parent.sandbox());
-        let settled = child.with_origin(Origin::home());
+        let settled = child.with_origin(Origin::home(), true);
         assert!(settled.origin().is_opaque(), "no allow-same-origin: opaque whatever the document");
-        assert_eq!(top.frame(None).with_origin(Origin::home()).origin(), &Origin::home());
+        assert!(settled.is_from_app() && !settled.is_app_owned(), "an opaque document the app supplied");
+        assert_eq!(top.frame(None).with_origin(Origin::home(), true).origin(), &Origin::home());
+        assert!(!top.frame(None).is_from_app(), "a frame has no document of the app's until one lands");
     }
 }

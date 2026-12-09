@@ -1,0 +1,118 @@
+use std::cell::RefCell;
+
+use url::Url;
+
+use crate::host::realm::realm_local;
+use crate::render::Resource;
+use crate::runtime::FetchFound as Found;
+
+const TYPES: [(&str, &str); 27] = [
+    ("html", "text/html"),
+    ("htm", "text/html"),
+    ("js", "text/javascript"),
+    ("mjs", "text/javascript"),
+    ("css", "text/css"),
+    ("json", "application/json"),
+    ("wasm", "application/wasm"),
+    ("woff", "font/woff"),
+    ("woff2", "font/woff2"),
+    ("ttf", "font/ttf"),
+    ("otf", "font/otf"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("svg", "image/svg+xml"),
+    ("avif", "image/avif"),
+    ("bmp", "image/bmp"),
+    ("ico", "image/x-icon"),
+    ("mp3", "audio/mpeg"),
+    ("wav", "audio/wav"),
+    ("ogg", "audio/ogg"),
+    ("flac", "audio/flac"),
+    ("m4a", "audio/mp4"),
+    ("mp4", "video/mp4"),
+    ("webm", "video/webm"),
+];
+
+realm_local! {
+    static PACKAGE: RefCell<Vec<Resource>> = RefCell::default();
+}
+
+pub fn package() -> Vec<Resource> {
+    PACKAGE.with(|p| p.borrow().clone())
+}
+
+pub fn adopt_package(roots: Vec<Resource>) {
+    PACKAGE.with(|p| *p.borrow_mut() = roots);
+}
+
+pub(crate) fn type_of(path: &str) -> &'static str {
+    if path.ends_with('/') {
+        return "text/html";
+    }
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase()).unwrap_or_default();
+    TYPES.iter().find(|(known, _)| *known == extension).map_or("application/octet-stream", |(_, kind)| kind)
+}
+
+pub(crate) fn found(roots: &[Resource], url: &Url) -> Found {
+    let assets = super::Assets(roots.to_vec());
+    let read = |url: &Url| assets.file(url.as_str(), false).and_then(|file| std::fs::read(file).ok());
+    let mut url = url.clone();
+    url.set_fragment(None);
+    if let Some(body) = read(&url) {
+        return Found::File { body, kind: type_of(url.path()).to_owned() };
+    }
+    if url.path().ends_with('/') {
+        return Found::Missing;
+    }
+    let mut folder = url.clone();
+    folder.set_path(&format!("{}/", url.path()));
+    if read(&folder).is_some() { Found::Moved(folder) } else { Found::Missing }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_package_types_are_the_pages_own() {
+        let script = include_str!("../../../js/dom/src/core/net/index.ts");
+        let table = script.split("const TYPES: Record<string, string> = {").nth(1).and_then(|rest| rest.split('}').next()).expect("the page's TYPES");
+        let pairs: Vec<(String, String)> = table
+            .split(',')
+            .filter_map(|pair| pair.split_once(':'))
+            .map(|(name, kind)| (name.trim().to_owned(), kind.trim().trim_matches('\'').to_owned()))
+            .collect();
+        assert_eq!(pairs.len(), TYPES.len(), "{pairs:?}");
+        for (name, kind) in &pairs {
+            assert_eq!(type_of(&format!("/a/b.{name}")), kind, "{name}");
+            assert_eq!(type_of(&format!("/a/B.{}", name.to_ascii_uppercase())), kind, "{name}");
+        }
+        assert_eq!(type_of("/a/"), "text/html");
+        assert_eq!(type_of("/a/b"), "application/octet-stream");
+        assert_eq!(type_of("/a.b/c"), "application/octet-stream");
+    }
+
+    #[test]
+    fn a_package_url_is_a_file_a_folder_to_move_to_or_missing() {
+        let root = std::path::PathBuf::from(format!("/tmp/j8probe/or/package-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("app/sub")).unwrap();
+        std::fs::write(root.join("app/a.js"), "a()").unwrap();
+        std::fs::write(root.join("app/sub/index.html"), "<p>sub</p>").unwrap();
+        std::fs::write(root.join("secret.txt"), "J8PROBE").unwrap();
+        let roots = vec![Resource { prefix: "/".into(), dirs: vec![format!("{}/app/", root.display())] }];
+        let at = |path: &str| found(&roots, &Url::parse(&format!("http://acde.local{path}")).unwrap());
+        assert!(matches!(at("/a.js#x"), Found::File { body, kind } if body == b"a()" && kind == "text/javascript"));
+        assert!(matches!(at("/sub/"), Found::File { body, kind } if body == b"<p>sub</p>" && kind == "text/html"));
+        assert!(matches!(at("/sub?q=1"), Found::Moved(to) if to.as_str() == "http://acde.local/sub/?q=1"));
+        for path in ["/missing.js", "/%2e%2e/secret.txt", "/../secret.txt", "/nothing/"] {
+            assert!(matches!(at(path), Found::Missing), "{path}");
+        }
+        assert!(matches!(found(&roots, &Url::parse("https://acde.local/a.js").unwrap()), Found::Missing), "another origin");
+        _ = std::fs::remove_dir_all(&root);
+    }
+}

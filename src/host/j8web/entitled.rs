@@ -5,6 +5,7 @@ use crate::host::schemes::AppScheme;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Entitled {
     pub resources: Vec<crate::render::Resource>,
+    pub package: Vec<crate::render::Resource>,
     pub page: Option<PathBuf>,
     pub schemes: Vec<AppScheme>,
     pub serves_schemes: bool,
@@ -45,7 +46,8 @@ impl Entitled {
         let window = kind == Some("window");
         let page = (kind == Some("desktop")).then(|| init.get("page").and_then(serde_json::Value::as_str).map(PathBuf::from)).flatten();
         let app = init.get("app").is_some_and(serde_json::Value::is_object);
-        Self { resources: resources_of(init), page, schemes: if window { schemes_of(init) } else { Vec::new() }, serves_schemes: window && app }
+        let resources = resources_of(init);
+        Self { package: resources.clone(), resources, page, schemes: if window { schemes_of(init) } else { Vec::new() }, serves_schemes: window && app }
     }
 
     pub(crate) fn prefixes(&self) -> serde_json::Value {
@@ -60,9 +62,10 @@ impl Entitled {
         init.to_string()
     }
 
-    pub(crate) fn frame(origin: &crate::host::origin::Origin, parent: Vec<crate::render::Resource>) -> Self {
+    pub(crate) fn frame(origin: &crate::host::origin::Origin, from_app: bool, package: Vec<crate::render::Resource>) -> Self {
         let own = *origin == crate::host::origin::Origin::home();
-        Self { resources: if own { parent } else { Vec::new() }, ..Self::default() }
+        let package = if from_app || own { package } else { Vec::new() };
+        Self { resources: if own { package.clone() } else { Vec::new() }, package, ..Self::default() }
     }
 }
 
@@ -85,6 +88,7 @@ mod tests {
         });
         let entitled = Entitled::launched(&init);
         assert_eq!(resources(&entitled), vec![("/".into(), vec!["/apps/x/".into()]), ("/media/".into(), vec!["/lent/".into()])]);
+        assert_eq!(entitled.package.len(), 2, "the launcher's roots are the app's package");
         assert_eq!(entitled.page, None, "only a desktop has a page file");
         assert_eq!(entitled.schemes.iter().map(|s| (s.name.as_str(), s.standard)).collect::<Vec<_>>(), vec![("app", true), ("plain", false)]);
         assert!(entitled.serves_schemes);
@@ -105,12 +109,22 @@ mod tests {
     fn a_frame_gets_its_parents_roots_only_at_the_apps_origin() {
         let parent = || vec![crate::render::Resource { prefix: "/".into(), dirs: vec!["/apps/x/".into()] }];
         for url in ["http://acde.local/sub/frame.html", "http://acde.local:80/", "blob:http://acde.local/5f0c"] {
-            assert_eq!(resources(&Entitled::frame(&Origin::of_url(url, &[]), parent())).len(), 1, "{url}");
+            let entitled = Entitled::frame(&Origin::of_url(url, &[]), true, parent());
+            assert_eq!((resources(&entitled).len(), entitled.package.len()), (1, 1), "{url}");
         }
         let others = ["https://example.com/", "http://acde.local.evil/", "http://acde.local:8080/", "app://acde.local/", "blob:https://example.com/5f0c"];
         for url in others.into_iter().chain(["about:blank", "about:srcdoc", "data:text/html,<p>", "not a url"]) {
-            let entitled = Entitled::frame(&Origin::of_url(url, &[]), parent());
-            assert!(entitled.resources.is_empty() && entitled.page.is_none() && !entitled.serves_schemes, "{url:?}");
+            let entitled = Entitled::frame(&Origin::of_url(url, &[]), false, parent());
+            assert!(entitled.resources.is_empty() && entitled.package.is_empty() && entitled.page.is_none() && !entitled.serves_schemes, "{url:?}");
         }
+    }
+
+    #[test]
+    fn an_opaque_frame_the_app_supplied_reaches_the_package_but_reads_none_of_it() {
+        let parent = vec![crate::render::Resource { prefix: "/".into(), dirs: vec!["/apps/x/".into()] }];
+        let entitled = Entitled::frame(&Origin::opaque(), true, parent);
+        assert!(entitled.resources.is_empty(), "no readable roots for an opaque origin");
+        assert_eq!(entitled.package.len(), 1, "its no-cors requests to the package are answered from Rust");
+        assert!(entitled.prefixes().as_array().is_some_and(Vec::is_empty), "the page is told of no roots");
     }
 }

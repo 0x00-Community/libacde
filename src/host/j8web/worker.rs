@@ -203,7 +203,8 @@ fn mailbox_of(id: u32) -> Option<Mailbox> {
 fn load(id: u32, url: String, source: String, module: bool, env: String) {
     let Some((mailbox, origin)) = PAGE.with(|p| p.borrow().workers.get(&id).map(|entry| (entry.mailbox.clone(), entry.origin.clone()))) else { return };
     if url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:")) {
-        crate::host::origin::settle(&origin, crate::host::origin::Origin::opaque());
+        let from_app = crate::host::origin::read(&origin).is_from_app();
+        crate::host::origin::settle(&origin, crate::host::origin::Origin::opaque(), from_app);
     }
     let payload = Value::Object(vec![("url", url.into()), ("source", source.into()), ("module", module.into()), ("env", env.into())]);
     Inbox::deliver(&mailbox, vec![Value::from("load"), payload]);
