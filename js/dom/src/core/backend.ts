@@ -96,10 +96,10 @@ export function backendTarget(url: UrlParts, own: UrlParts): Target | null {
     return { port: backend, path: url.hash ? url.href.slice(0, -url.hash.length) : url.href.replace(/#$/, ''), host: url.host, origin: url.origin, scheme: true }
   }
   if (!(url.protocol in SECURE)) return null
+  if (!app) return { url: url.hash ? url.href.slice(0, -url.hash.length) : url.href, origin: url.origin }
   const path = (url.pathname || '/') + url.search
-  const base = app ? HOME : own
-  if (url.hostname.toLowerCase() === base.hostname.toLowerCase()) {
-    return url.host === base.host && SECURE[url.protocol] === SECURE[base.protocol] && backend !== null ? { port: backend, path, host: 'localhost', origin: app ? HOME_ORIGIN : null } : null
+  if (url.hostname.toLowerCase() === HOME.hostname) {
+    return url.host === HOME.host && SECURE[url.protocol] === SECURE[HOME.protocol] && backend !== null ? { port: backend, path, host: 'localhost', origin: HOME_ORIGIN } : null
   }
   if (backend !== null && LOOPBACK.has(url.hostname.toLowerCase())) {
     const port = url.port ? Number(url.port) : SECURE[url.protocol] ? 443 : 80

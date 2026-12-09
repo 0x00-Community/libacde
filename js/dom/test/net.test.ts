@@ -803,3 +803,24 @@ test('Accept-Language lists the languages in order and adds each missing base af
   assert.equal(acceptLanguage(['zh-CN', 'zh', 'en-US']), 'zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7')
   assert.equal(acceptLanguage(['a-A', 'b-B', 'c-C', 'd-D', 'e-E', 'f-F']).split(',').at(-1), 'f;q=0.1')
 })
+
+test('backend routing: a page of another origin reaches its own origin and loopback over the network, never the app backend', async () => {
+  const jar = new RuntimeJar()
+  using web = createWeb({ cookies: jar.cookies, url: 'https://site.example/' })
+  web.context['runtimeJar'] = jar.runtime
+  await web.internals.loadPage('<!doctype html><html><body></body></html>')
+  web.run(FAKE)
+  const result = await web.run<Promise<string>>(`(async () => {
+    const out = {}
+    for (const url of ['/open', 'https://site.example/open', 'http://localhost:4000/open', 'http://127.0.0.1:3000/open']) {
+      try { await fetch(url); out[url] = 'fetched' } catch (e) { out[url] = String(e) }
+    }
+    out.calls = backend.calls.map((call) => call.url ?? call.port)
+    return JSON.stringify(out)
+  })()`)
+  const seen = JSON.parse(result)
+  assert.deepEqual(seen.calls.filter((to: unknown) => typeof to === 'number'), [], 'no request reached the app backend by port')
+  assert.equal(seen['/open'], 'fetched')
+  assert.equal(seen['https://site.example/open'], 'fetched')
+  assert.ok(seen.calls.includes('https://site.example/open'), JSON.stringify(seen))
+})

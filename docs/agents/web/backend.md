@@ -41,6 +41,7 @@
     给首页、`response.url` 是带斜杠的地址、`redirected` 为真; `'manual'` 回 `opaqueredirect`; `'error'` 是 `TypeError`; XHR 的 `responseURL` 同样).
     清单的 `fallback` 只管窗口的文档, 不管 `fetch`、脚本和模块: 包里没有的地址照旧交给后端或失败.
   - 同源非资源路径、有后端时的 `localhost:<port>` (和 127.0.0.1、[::1]、0.0.0.0) → 启动器给这个实例的 ACDE 后端 (`Dial::App`; 没就绪时等, 见上面的「发给后端的请求」). 没有后端的 web 同源非资源路径失败, `localhost` 走下面的网络.
+    只对应用自己的文档 (源是 `http://acde.local` 或应用的 scheme, `core/backend.ts` `backendTarget`): 别的源的页面 (和它的 worker) 的同源地址和 `localhost` 都走网络, 不到应用后端 (Rust 的 `dial` 也拒).
     响应在报文自己的长度上结束: 定长 (`Content-Length`) 的收满就发 `End`, 不等后端关连接 (后端不关也一样), 分块的到 0 长度块.
     ntex 4.11 及以前的客户端配上 ntex-io 4.10.0 (2026-11-29) 起的版本时, 定长响应的末尾要从空的读缓冲里解出来, 而 ntex-io 不对空缓冲调解码器,
     只能等读到 EOF; Linux 上 ntex 用 epoll 时 (容器里 io_uring 常被 seccomp 挡掉, 就退到 epoll), unix socket 的对端一关就报 `EPOLLHUP`,
