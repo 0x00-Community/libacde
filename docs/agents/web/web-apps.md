@@ -109,7 +109,7 @@
     文档; 那个文档 (`page/src/worker.ts`) 不读入口文件, 用 POST 向后端取 (`PageSource.served`, 路径是根或包里的文件也一样), 303 和 POST 的 301 / 302
     改成不带体的 GET 并把条目上的请求体去掉 (之后刷新是 GET), 307 / 308 照带; 后端回什么 (含 4xx / 5xx) 就显示什么, 发不出去显示原因. 刷新和回到这条
     历史会再 POST (不问用户). 带请求体的导航不走「同文档片段」的捷径; `navigate` 事件的 `formData` 是这次的条目列表 (只有 POST).
-    目标是这个文档里有名字的 `<iframe>` 时 (表单的 `target` / `formtarget`, `dom/iframe/element.ts` `navigateNamedFrame`)
+    目标是这个文档里有名字的 `<iframe>` 时 (表单的 `target` / `formtarget`, 链接的 `target` 也一样, `dom/iframe/element.ts` `navigateNamedFrame`)
     GET 在那个框架里打开, 窗口不动; 别的目标交给 `env.navigate(url, target)`.
   - 还没有: 子框架 (`<iframe>`) 的历史仍是它自己一份、不进窗口的历史, 父页面拿不到 `contentWindow.navigation`; bfcache;
     `sourceElement` 只有链接和表单; `pageswap` / `pagereveal` 事件; 有名字的 `<iframe>` 只找这个文档自己的 (不找别的框架和窗口里的). 表单: 提交到

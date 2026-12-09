@@ -63,3 +63,21 @@ test('a form target that matches no iframe name exactly goes to env.navigate, an
   assert.deepEqual(left, [['http://acde.local/doc?from=other', 'Sink']])
   assert.ok(web.host.logs.some(([, text]) => text.includes('is a frame or another window')))
 })
+
+const LINKS = `<!doctype html><html><body>
+  <iframe name="sink"></iframe>
+  <a id="in-frame" href="/doc?from=link" target="sink">frame</a>
+  <a id="other" href="/doc?from=other" target="Sink">other</a>
+</body></html>`
+
+test('a link whose target names an iframe in this document navigates that iframe and leaves the window, as in Chrome', async () => {
+  const { native, opened, closed } = frames()
+  using web = await page(LINKS, { iframes: native })
+  const left = leaves(web)
+  web.run(`document.getElementById('in-frame').click()`)
+  web.run(`document.getElementById('other').click()`)
+  await web.wait(5)
+  assert.deepEqual(opened, [['http://acde.local/', ''], ['http://acde.local/doc?from=link', null]])
+  assert.deepEqual(closed, [1])
+  assert.deepEqual(left, [['http://acde.local/doc?from=other', 'Sink']])
+})
