@@ -228,17 +228,29 @@ fn icon_dirs() -> Vec<PathBuf> {
 
 pub(crate) const MAX_READ: u64 = 256 << 20;
 
+const READS_MOST: usize = 1 << 30;
+
+static READING: crate::runtime::FetchPool = crate::runtime::FetchPool::new(READS_MOST);
+
 pub(crate) fn read_capped(path: &Path, most: u64) -> Option<Vec<u8>> {
+    read_capped_from(&READING, path, most)
+}
+
+fn read_capped_from(reading: &'static crate::runtime::FetchPool, path: &Path, most: u64) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
     if size > most {
         log::warn!("{} is not read: its {size} bytes are more than the {most} one read may take", path.display());
         return None;
     }
+    let Some(_reading) = reading.lend(usize::try_from(size).ok()?) else {
+        log::warn!("{} is not read: the files being read at once already take {} MiB", path.display(), READS_MOST >> 20);
+        return None;
+    };
     let mut bytes = Vec::with_capacity(usize::try_from(size).ok()?);
-    std::io::Read::read_to_end(&mut std::io::Read::take(file, most.saturating_add(1)), &mut bytes).ok()?;
-    if bytes.len() as u64 > most {
-        log::warn!("{} is not read: it grew past the {most} bytes one read may take", path.display());
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, size.saturating_add(1)), &mut bytes).ok()?;
+    if bytes.len() as u64 > size {
+        log::warn!("{} is not read: it grew while it was read", path.display());
         return None;
     }
     Some(bytes)
@@ -291,6 +303,9 @@ impl NetProvider for LocalNet {
         self.arrived.store(true, Ordering::Release);
     }
 }
+
+#[cfg(test)]
+mod read_tests;
 
 #[cfg(test)]
 mod tests {

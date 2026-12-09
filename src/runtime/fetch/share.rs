@@ -29,6 +29,21 @@ impl Pool {
     fn give(&self, less: usize) {
         self.held.fetch_sub(less, Ordering::AcqRel);
     }
+
+    pub fn lend(&'static self, size: usize) -> Option<Lent> {
+        self.take(size).then(|| Lent { pool: self, size })
+    }
+}
+
+pub struct Lent {
+    pool: &'static Pool,
+    size: usize,
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        self.pool.give(self.size);
+    }
 }
 
 static POOL: Pool = Pool::new(POOL_BYTES);
