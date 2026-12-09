@@ -118,10 +118,13 @@
   `Offscreen::draw` 目标两边都不超过 4096 时照旧一次画; 否则按 4064² 一块 (场景里有大于 4096 的 GPU 图片时 2032², 好让裁出的图片和别的
   图片一起放进 4096² 的图集) 画进一张临时纹理再拷进整张位图, 每块交上去后等它画完 (不等的话一张 16384² 一次排上百个命令缓冲,
   Metal 的命令缓冲资源表 (`MTLResourceList`, 每个 48 KiB) 涨到约 80 MiB 并一直留在进程的 malloc 里).
-  `Vello::render_clipped` 里 `Fit` 把场景中大于 4096 的 GPU 图片 (大画布的位图) 换成这次看得见的那块: 目标矩形 ∩ 裁剪 ∩ 填充形状反算到图片里,
+  `Vello::render_clipped` 里 `Fit` 把场景中大于 4096 的 GPU 图片 (大画布的位图) 和边长超过 8192 的 CPU 图片 (`<img>`、CSS 背景, 如 HiDPI
+  雪碧图; vello 放不进图集就整张不画, libacde#76) 换成这次看得见的那块: 目标矩形 ∩ 裁剪 ∩ 填充形状反算到图片里,
   外扩 2 像素; 缩小着画 (每个目标像素对应 ≥ 2 个图片像素) 或这块边长超过 4096 时先按 2 的幂盒式缩小 (`shrink.wgsl`, 预乘平均, 最多 256 倍).
-  只换 Pad 采样的填充; 平铺的 pattern、描边和字形的图片刷子不换. 换出的图按 (图片, 代, 矩形, 倍数) 留到下一次渲染, 窗口每帧同一块不重拷.
-  不大于 4096 的图片不经它, 照常画.
+  CPU 图片先整张传成一张 GPU 纹理 (按图片 id 留到下一次渲染) 再同样裁; 超过设备 2D 纹理上限 (Metal 16384) 时在 CPU 上裁和缩小 (同样的盒式平均),
+  只传这一块. 只处理非预乘的 RGBA8 (acrender 和 libacde 产生的都是). 看得见的部分在一个图块里时换成 Pad 采样的那块; Repeat / Reflect 采样又露出
+  不止一块时 (平铺的背景): 两边都不超过 8192 的照常整张画, 更大的整张按倍数缩到 4096 以内、保留原来的采样方式, 用非等比的刷子变换让每块周期不变. 描边和字形的图片刷子不换.
+  换出的图按 (图片, 代, 矩形, 倍数) 留到下一次渲染, 窗口每帧同一块不重拷. 不大于 4096 的 GPU 图片和不大于 8192 的 CPU 图片不经它, 照常画.
 - 帧预算: 120 fps 下每帧 8 ms. 盯 acde-dom `test/cost.test.ts` / `test/caches.test.ts`、dom 原生的 `stats`; 提交里写测到的数.
 - WebGPU (`navigator.gpu`, Linux 和 macOS; Windows 上还关着 (没编过也没跑过)): src/host `webgpu/`, 跑在光栅化线程的设备上; 页面的 `mapAsync` / `onSubmittedWorkDone` 回调由 `acde-gpu-poll` 线程办: 设备能导出 sync file 时 (会话里 `VK_KHR_external_semaphore_fd`, src/gpu `Gpu::wait_fence`) 它在提交锁里挂一个 `vello::Signals` 信号量、空提交一次、取出 sync file, `poll` 等它可读后非阻塞 `poll` 一次设备, 不用定时器; 没有时 (宿主窗口、没开这个扩展的设备) 才每 2 ms 非阻塞轮询. canvas 的帧数在途不经它 (见 `docs/agents/graphics/webgl.md`) (每帧路径上不用
   `poll(Wait)`, 它拿着 snatch 读锁会卡住别的线程的提交). WebGL 也只经 wgpu, 见 `docs/agents/graphics/webgl.md`.
