@@ -90,7 +90,7 @@ fn an_opaque_frame_at_the_apps_url_draws_no_system_icons() {
         let options = crate::render::Options { base_url: Some("http://acde.local/".into()), loader: Some(loader), ..Default::default() };
         super::open_document(400, 300, 1.0, &options, Box::new(|| {})).expect("a document");
         let dom = super::with_dom(Clone::clone).expect("its dom");
-        dom.set_base_url("http://acde.local/frame.html").unwrap();
+        dom.set_base_url("http://acde.local/frame.html", super::abroad()).unwrap();
         dom.parse_document(&format!("<body><img id=a src='{icon}'><div id=b style='width:10px;height:10px;background-image:url({icon})'></div></body>"))
             .unwrap();
         let b = dom.get_element_by_id("b");

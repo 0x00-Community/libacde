@@ -68,6 +68,7 @@ pub struct Options {
     pub dark: bool,
     pub name: Option<String>,
     pub loader: Option<Loader>,
+    pub abroad: bool,
 }
 
 #[derive(Clone, Debug)]

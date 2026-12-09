@@ -90,6 +90,10 @@ pub fn adopt_resources(resources: Vec<crate::render::Resource>) {
     ASSETS.with(|a| *a.borrow_mut() = Assets::new(resources));
 }
 
+pub(crate) fn abroad() -> bool {
+    crate::host::origin::held().is_some_and(|held| crate::host::origin::read(&held).origin() != &crate::host::origin::Origin::home())
+}
+
 fn serves_system_files() -> bool {
     crate::host::origin::is_app_owned()
 }
@@ -122,7 +126,8 @@ pub fn read_source_map(url: &str) -> Option<Vec<u8>> {
 
 
 pub(crate) fn open_document(width: u32, height: u32, scale: f32, options: &crate::render::Options, wake: Box<dyn Fn() + Send>) -> Result<(), String> {
-    let document = crate::render::Document::new(width, height, scale, options).map_err(|e| format!("createDocument: {e}"))?;
+    let options = crate::render::Options { abroad: options.abroad || abroad(), ..options.clone() };
+    let document = crate::render::Document::new(width, height, scale, &options).map_err(|e| format!("createDocument: {e}"))?;
     document.serve_system_files(system_files());
     let dom = document.dom();
     dom.wake_page_with(wake).map_err(|e| format!("createDocument: {e}"))?;
@@ -255,3 +260,6 @@ pub(crate) fn with_document(f: impl FnOnce(&Dom) -> Result<Value, Error>) -> Res
 #[cfg(test)]
 #[path = "../tests/assets.rs"]
 mod tests;
+
+#[cfg(test)]
+mod base_url_tests;

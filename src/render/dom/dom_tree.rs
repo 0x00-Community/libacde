@@ -14,10 +14,10 @@ impl Dom {
         self.update(|e| e.parse_document(html))
     }
 
-    pub fn set_base_url(&self, url: &str) -> Result<()> {
+    pub fn set_base_url(&self, url: &str, abroad: bool) -> Result<()> {
         let url = Url::parse(url).map_err(|e| Error::new(format!("base url {url}: {e}")))?;
         self.update(|e| {
-            e.document_at(&url);
+            e.document_at(&url, abroad);
             e.doc.set_base_url(url.as_str())
         })
     }
