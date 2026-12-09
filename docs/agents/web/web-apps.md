@@ -733,7 +733,9 @@
     因为 `aes-gcm` 包的 nonce 长度是类型参数, WebCrypto 的 IV 长度任意; 单元测试对 NIST 的向量, 包括 96 位以外的 IV)、`aes-kw`、`pbkdf2`、`hkdf`、`p256` / `p384` /
     `p521`、`rsa`、`ed25519-dalek` (`verify_strict`: 小阶点和非规范的 R 都验不过, 同规范)、`x25519-dalek` (全零的共享密钥是 `OperationError`)、
     `pkcs8` / `spki` / `sec1` / `der` (DER 的读写, `asn1.rs`). ring 只在 rustls 里, 做不了 RSA 生成、OAEP、导出私钥、AES-CBC/CTR/KW、P-521, 所以没用.
-  `crypto.subtle` 是 `Crypto` 原型上的取值器, 每次同一个对象 (`[SameObject]`); `new SubtleCrypto()` / `new CryptoKey()` 是 `TypeError: Illegal constructor`.
+  `crypto.subtle` 是 `Crypto` 原型上的取值器, 每次同一个对象 (`[SameObject]`); `new Crypto()` / `new SubtleCrypto()` / `new CryptoKey()` 是 `TypeError: Illegal constructor`.
+  `crypto.getRandomValues` 照 WebIDL 只收不共享、不可变长的 `ArrayBufferView`, 不是整数数组 (Float16/32/64、DataView) 是 `TypeMismatchError`, 超过 65536 字节是
+  `QuotaExceededError` (那个接口, `quota` / `requested` 为 null); 方法和取值器都查 `this`. 还差: 全局的 `crypto` 是数据属性, 不是 `Window` / `WorkerGlobalScope` 上的取值器 (`performance` 等也一样).
   页面和 worker 都有 (`installCore`).
 - **压缩流** (acde-dom `core/streams/compression.ts` 的 `CompressionStream` / `DecompressionStream`, src/host `compression.rs` 的 `COMPRESSION` 表): 格式是 `gzip`、`deflate`、
   `deflate-raw`, 别的在构造时抛 `TypeError`. 每个流在原生一侧开一个 flate2 的编码器或解码器 (`open`, 线程局部的表里按编号存), 每块经 `push` 交过去,

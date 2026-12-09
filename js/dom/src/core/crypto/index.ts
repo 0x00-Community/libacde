@@ -1,7 +1,7 @@
-import { DOMException } from '../exception'
+import { DOMException, QuotaExceededError } from '../exception'
 import { host, illegal, KEY, tag } from '../host'
 import { type Algorithm, algorithm as algorithmOf, type CryptoKeyPair } from './algorithms'
-import { type Bytes, bufferSource, copy, dom, Failure, identifier, isBufferSource, type KeyFormat, keyFormat, type KeyUsage, keyUsages, enforceRange } from './idl'
+import { arrayBufferView, type Bytes, bufferSource, copy, dom, Failure, identifier, isBufferSource, type KeyFormat, keyFormat, type KeyUsage, keyUsages, enforceRange, typedArrayName } from './idl'
 import { type Jwk, jwkBytes, parseJwk, toJwk, toObject } from './jwk'
 import { CryptoKey, isCryptoKey, normalizeUsages, stateOf } from './key'
 import { normalize, type Normalized, type Op } from './normalize'
@@ -284,23 +284,42 @@ function cipher(op: 'encrypt' | 'decrypt', algorithmArg: unknown, key: unknown, 
   }
 }
 
+const INTEGER_ARRAYS = new Set(['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'BigInt64Array', 'BigUint64Array'])
+
 export class Crypto {
   #subtle: SubtleCrypto | null = null
 
-  get subtle(): SubtleCrypto {
-    return (this.#subtle ??= new SubtleCrypto(KEY))
+  constructor(...key: unknown[]) {
+    illegal(key[0])
   }
 
-  getRandomValues<T extends ArrayBufferView | null>(array: T): T {
-    if (!ArrayBuffer.isView(array) || array instanceof Float32Array || array instanceof Float64Array || array instanceof DataView) {
+  static #check(self: unknown): Crypto {
+    if (typeof self !== 'object' || self === null || !(#subtle in self)) throw new TypeError('Illegal invocation')
+    return self as Crypto
+  }
+
+  get subtle(): SubtleCrypto {
+    const self = Crypto.#check(this)
+    return (self.#subtle ??= new SubtleCrypto(KEY))
+  }
+
+  getRandomValues<T extends ArrayBufferView>(array: T): T {
+    Crypto.#check(this)
+    const failure = new Failure('getRandomValues', 'Crypto')
+    if (arguments.length < 1) throw failure.type('1 argument required, but only 0 present.')
+    arrayBufferView(array, failure, 'parameter 1')
+    if (!INTEGER_ARRAYS.has(typedArrayName(array) ?? '')) {
       throw new DOMException("Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is of type that is not an integer array.", 'TypeMismatchError')
     }
-    if (array.byteLength > 65536) throw new DOMException(`Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length (${array.byteLength}) exceeds the number of bytes of entropy available via this API (65536).`, 'QuotaExceededError')
+    if (array.byteLength > 65536) {
+      throw new QuotaExceededError(`Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length (${array.byteLength}) exceeds the number of bytes of entropy available via this API (65536).`)
+    }
     host.randomBytes(new Uint8Array(array.buffer, array.byteOffset, array.byteLength))
     return array
   }
 
   randomUUID(): string {
+    Crypto.#check(this)
     return host.randomUUID()
   }
 }
