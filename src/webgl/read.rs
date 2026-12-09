@@ -80,10 +80,14 @@ impl Context {
         let (cw, ch) = ((x1 - x0) as u32, (y1 - y0) as u32);
         let src_texel = format::wgpu_texel_bytes(view.format.wgpu);
         let stride = (cw * src_texel).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let size = u64::from(stride) * u64::from(ch);
         let device = self.gpu.device.clone();
+        if size > device.limits().max_buffer_size {
+            return self.error(OUT_OF_MEMORY);
+        }
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("acde webgl readPixels"),
-            size: u64::from(stride * ch),
+            size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -665,5 +669,39 @@ impl DepthPlace {
             origin: wgpu::Origin3d { x: 0, y: 0, z: self.layer },
             aspect: wgpu::TextureAspect::All,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::webgl::consts::*;
+    use crate::webgl::context::{Attributes, Context};
+
+    #[test]
+    fn reading_four_gibibytes_of_float_pixels_counts_the_bytes_in_64_bits() {
+        let Some(gpu) = crate::gpu::Gpu::shared() else {
+            eprintln!("no GPU adapter here: the readPixels size is unverified");
+            return;
+        };
+        let most = gpu.device.limits().max_buffer_size;
+        if most >= 1 << 32 {
+            eprintln!("max_buffer_size {most} takes a 4 GiB readback: the readPixels size is unverified here");
+            return;
+        }
+        let mut gl = Context::new(gpu, true, Attributes::default(), 1, 1);
+        gl.enable_extension("EXT_color_buffer_float");
+        let t = gl.create_texture();
+        gl.bind_texture(TEXTURE_2D, Some(t));
+        gl.tex_storage(TEXTURE_2D, 1, RGBA32F, 16384, 16384, 1);
+        let f = gl.create_framebuffer();
+        gl.bind_framebuffer(FRAMEBUFFER, Some(f));
+        gl.framebuffer_texture(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, Some(t), 0, 0);
+        if gl.get_error() != NO_ERROR || gl.check_framebuffer_status(FRAMEBUFFER) != FRAMEBUFFER_COMPLETE {
+            eprintln!("no 16384x16384 RGBA32F attachment here: the readPixels size is unverified");
+            return;
+        }
+        let mut out = vec![0u8; 16384 * 16384 * 16];
+        gl.read_pixels(0, 0, 16384, 16384, RGBA, FLOAT, &mut out);
+        assert_eq!(gl.get_error(), OUT_OF_MEMORY);
     }
 }
