@@ -393,7 +393,7 @@ class Launcher {
     const services = this.#services
     const dev = this.#dev.prepare(given.name, app, given.app?.actions)
     const anchors = this.#desktop && this.#shell.anchors === true ? { anchors: true } : {}
-    const opens = !this.#desktop && this.#seat !== null && this.session.found?.app.multiple === true ? { opens: true } : {}
+    const opens = { opens: this.#desktop || this.#seat === null ? 'not-here' as const : this.session.found?.app.multiple === true ? true as const : 'needs-multiple' as const }
     const extra = { ...this.#backend?.init(), ...this.#port?.init(), ...anchors, ...opens, session, ...lock, ...(state ? { devState: state } : {}) }
     const init: WebInit = { ...given, services, ...dev, ...extra }
     const rpc = new Rpc((message) => thread.post(message))

@@ -97,7 +97,8 @@
     会话推 `openedclosed` 时句柄变成 `closed`; 被开的页面收 `navigate` 就照页面自己设 `location` 那样导航. `window.open('')` / `about:blank` 先给一个还没开的句柄,
     开它的页面给它设了地址才真开 (常见的「先开空窗口再写地址」不会留下一个空白窗口); 没设就关掉的什么都不开. 别的 http(s) 地址交系统浏览器 (`window.openUrl`),
     回一个已经 `closed` 的句柄 (同 COOP 断开的 `WindowProxy`: 打开了, 但拿不到它). 没有 `opens` 时 (应用不是 `multiple`, 或 acdes 会话) 应用源上的页和应用 scheme 的文档
-    `env.open` 回 null, 按上面的规矩在当前窗口打开, `window.open` 回 null. `<iframe>` 里的页面开新窗口交给父页面 (`postParent('open')`, 父页面以 noopener 开), 它自己拿到断开的句柄.
+    `env.open` 回 null, 按上面的规矩在当前窗口打开, `window.open` 回 null, 并在页面控制台 `console.warn` 一次原因 (`WebInit.opens` 是 `'needs-multiple'` 时提示在
+    `acde.config.jsonc` 加 `"multiple": true`, 是 `'not-here'` 时说这个会话还不给页面开新窗口). `<iframe>` 里的页面开新窗口交给父页面 (`postParent('open')`, 父页面以 noopener 开), 它自己拿到断开的句柄.
   - 还没有: 开的窗口和开它的窗口之间的 `postMessage` (发出去丢掉, `opener.postMessage` 也没有) 和被开的页面里的 `window.opener` (是 null);
     新窗口的 `name` (同名再用只认这个页面开过的); `features` 里的 `popup` / `width` / `height` / `left` / `top` (新窗口用清单的 `size`); 应用 scheme 的文档开新窗口
     (在当前窗口打开); 表单的 `target` / `formtarget` (提交仍在当前窗口); acdes 会话里开新窗口 (见 `docs/agents/runtime/desktop.md`「还没有的」).
