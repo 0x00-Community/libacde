@@ -156,8 +156,18 @@
     `take_loaded` 把取完的 link 和图片一起报, `sheetState` 说成败. 成了 (取到并进了 stylist) 派 `load`; 取不到、状态码或类型不对、`@import` 的表有
     一个没取到派 `error` (已取到的规则照样生效, 和 Chrome 一样). `href` 又变了或 link 离开了文档, 先前那次的答复丢掉, 不派事件; 换 `href` 时旧表留到新的
     答复来. 页面这边由 `deliverLoads` (`dom/media.ts`) 派: 每帧一次, 另外 link 接进文档、这三个属性变了、解析的 HTML 里有 `<link`、远程样式表答了
-    之后各排一个 0 ms 定时器 (`dom/env.ts` `loads.expect`), 不等帧 (没人看的窗口不出帧). 没有包装对象的 link 只在有 `onload` / `onerror` 属性时才建.
+    之后各排一个 0 ms 定时器 (`dom/env.ts` `loads.expect`; preload 的属性和 preload 的答复也排), 不等帧 (没人看的窗口不出帧). 没有包装对象的 link 只在有 `onload` / `onerror` 属性时才建.
     `<img>` 接进文档时同样排一次: 克隆体插入时取图 (常是命中缓存, 插入当时就结束), 任务结束只提交不出帧, 不排就等不到它的 `load`.
+  - `<link rel=preload>` (blitz fork `preload.rs`): 走和样式表 link 同一套记录 (`SheetLoad`、`sheetState`、`deliverLoads`), 取到派 `load`, 取不到派
+    `error`, 不建表、规则不生效, 也不挡首帧和窗口 `load`. 取的时机同 HTML: link 接进文档, 或已接入时 `rel` / `href` / `crossorigin` / `as` /
+    `type` / `media` 变了 (值没变不算); 离开文档或 `rel` 里没了 `preload` 时这次取作废, 不派事件. `rel` 同时有 `stylesheet` 时按样式表处理.
+    `as` (不分大小写) 认 `style`、`script`、`font`、`image`、`track` 和 `fetch` (Fetch 的空 destination); 别的 (`audio`、`video`、`document`、
+    没写) 不取也不派事件, 同 Chromium. `href` 空、`type` 不是这种资源能用的类型 (图片按这次构建能解码的格式, 字体 ttf / otf / sfnt / woff / woff2)、
+    `media` 不匹配时也不取. 判定照 Chromium 而不是规范 (规范只在网络错误时派 `error`): 页面的加载器对 preload 不查样式表的 MIME 类型, 状态码不是
+    2xx 算失败, 只有 `as=fetch` 什么状态码都派 `load` (`core/resources.ts` `bodyDespite`; 请求经 `NetHandler::preload` → `Load.preload` →
+    加载器回调的第 7 个参数传过去). 本地包里的文件直接读盘, 没有就是 `error`.
+    没做: 取到的内容不留给之后用它的请求 (样式表、脚本、图片会再取一次); 不解码 `as=image` 的内容 (Chromium 对不是图片的内容派 `error`, 这里是
+    `load`); `rel="preload stylesheet"` 只派一次 (Chromium 两次); `modulepreload`、`imagesrcset` / `imagesizes`、`referrerpolicy`、CSP 不支持.
   - `link.sheet` / `document.styleSheets`: 取完才有 `CSSStyleSheet` (`ownerNode`、`href`、`media.mediaText`), 每次取完是新对象; 在取和失败时
     `sheet` 是 null. 响应对页面不透明的表, `cssRules` / `rules` / `insertRule` / `deleteRule` 抛 `SecurityError`. 透不透明由取这张表的那次
     请求定, 不看 link 现在的属性 (改了 `crossorigin` / `href`, 新表到之前手上还是旧表, 旧表的结论不变): `loadResource` 在响应头到的时候判,
