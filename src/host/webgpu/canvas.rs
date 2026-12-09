@@ -428,8 +428,17 @@ struct Format {
 
 impl Format {
     fn encode(&self, pixels: Option<(u32, u32, Vec<u8>)>) -> Option<crate::render::Encoded> {
-        let (w, h) = (self.width.max(1), self.height.max(1));
-        let (w, h, rgba) = pixels.unwrap_or_else(|| (w, h, vec![0; w as usize * h as usize * 4]));
+        let (w, h, rgba) = match pixels {
+            Some(read) => read,
+            None => {
+                let (w, h) = (self.width.max(1), self.height.max(1));
+                let (side, area) = crate::render::canvas_limits();
+                if w > side || h > side || u64::from(w) * u64::from(h) > area {
+                    return None;
+                }
+                (w, h, vec![0; w as usize * h as usize * 4])
+            }
+        };
         crate::render::encode_image(w, h, &rgba, &self.kind, self.quality)
     }
 }
@@ -506,4 +515,20 @@ fn read_back(gpu: &Gpu, texture: &wgpu::Texture) -> Option<(u32, u32, Vec<u8>)> 
         return None;
     }
     read.pixels()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Format;
+
+    fn blank(width: u32, height: u32) -> Option<crate::render::Encoded> {
+        Format { kind: "image/png".into(), quality: 0.0, width, height }.encode(None)
+    }
+
+    #[test]
+    fn a_canvas_with_no_frame_encodes_blank_only_within_the_canvas_limits() {
+        assert_eq!(blank(u32::MAX, u32::MAX).map(|e| e.mime), None);
+        assert_eq!(blank(65_536, 65_536).map(|e| e.mime), None);
+        assert_eq!(blank(2, 2).map(|e| e.mime), Some("image/png"));
+    }
 }
