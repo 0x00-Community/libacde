@@ -6,8 +6,8 @@ import { LOCAL, NS } from './element'
 import { SHADOW_ROOT } from './events'
 import { focusedElement } from './focus'
 import { pointerLockElement } from './pointerlock'
-import { DocumentFragment } from './node'
-import { CONNECTED, GROUP, HOLDER, idOf, setId } from './realm'
+import { DocumentFragment, markShadowChildren } from './node'
+import { CONNECTED, dom, GROUP, HOLDER, idOf, setId } from './realm'
 import { getSelection, type Selection } from './range'
 
 const HOST = Symbol('host')
@@ -48,6 +48,7 @@ export class ShadowRoot extends DocumentFragment {
   }
   set innerHTML(html: string) {
     this[HOST].innerHTML = html
+    markShadowChildren(dom.childNodes(idOf(this)))
   }
 
   getSelection(): Selection {

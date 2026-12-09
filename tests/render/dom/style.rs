@@ -325,3 +325,52 @@ fn popover_and_modal_states() {
     assert_eq!(dom.computed_style(d, "", "position").unwrap(), "fixed");
     assert!(dom.matches(d, ":open").unwrap() && dom.matches(by_id(&dom, "s"), ":open").unwrap());
 }
+
+#[test]
+fn shadow_root_children_get_only_their_trees_styles() {
+    let (_doc, dom) = page(
+        "<head><style>body { margin: 0 } .big { width: 24px } #leak { width: 100px; padding: 10px }</style></head>\
+         <body><div id=bar style='display: flex; flex-wrap: wrap; align-items: flex-start'>\
+         <x-icon id=one><svg id=svg viewBox='0 0 36 36'></svg><style id=sheet></style></x-icon>\
+         <x-icon id=two class=big><style id=sheet2></style></x-icon></div>\
+         <div id=leak></div><svg id=outside viewBox='0 0 36 36' style='width: 50px; height: 50px'></svg></body>",
+    );
+    let css = ":host { display: inline-block; width: 16px; height: 16px } svg { display: block } * { box-sizing: border-box }";
+    for (sheet, host) in [("sheet", "one"), ("sheet2", "two")] {
+        let style = by_id(&dom, sheet);
+        dom.set_text_content(style, css).unwrap();
+        assert_eq!(dom.parent(style).unwrap(), by_id(&dom, host));
+        dom.set_shadow_child(style, true).unwrap();
+    }
+    dom.set_shadow_child(by_id(&dom, "svg"), true).unwrap();
+
+    assert_eq!(dom.rect(by_id(&dom, "one")).unwrap()[2..], [16.0, 16.0]);
+    assert_eq!(dom.rect(by_id(&dom, "svg")).unwrap()[2..], [16.0, 16.0]);
+    assert_eq!(dom.rect(by_id(&dom, "two")).unwrap()[2..], [24.0, 16.0], "the document's rule beats :host");
+    assert_eq!(dom.rect(by_id(&dom, "bar")).unwrap()[3], 16.0);
+    assert_eq!(dom.rect(by_id(&dom, "leak")).unwrap()[2], 120.0, "the shadow tree's * stays in it");
+    assert_eq!(dom.computed_style(by_id(&dom, "outside"), "", "display").unwrap(), "inline");
+
+    let svg = by_id(&dom, "svg");
+    dom.insert_before(by_id(&dom, "leak"), svg, NONE).unwrap();
+    assert_eq!(dom.computed_style(svg, "", "display").unwrap(), "inline", "out of the shadow root it leaves the tree");
+}
+
+#[test]
+fn a_host_built_out_of_the_document_keeps_its_tree_when_it_connects() {
+    let (_doc, dom) = page("<head><style>body { margin: 0 } #leak { width: 100px; padding: 10px }</style></head><body><div id=leak></div></body>");
+    let host = dom.create_element(Ns::Html, "x-icon").unwrap();
+    let svg = dom.create_element(Ns::Svg, "svg").unwrap();
+    let style = dom.create_element(Ns::Html, "style").unwrap();
+    dom.set_text_content(style, ":host { display: inline-block; width: 16px; height: 16px } svg { display: block } * { box-sizing: border-box }").unwrap();
+    for child in [svg, style] {
+        dom.insert_before(host, child, NONE).unwrap();
+        dom.set_shadow_child(child, true).unwrap();
+    }
+    let body = dom.query_selector(dom.document(), "body").unwrap();
+    dom.insert_before(body, host, NONE).unwrap();
+
+    assert_eq!(dom.rect(host).unwrap()[2..], [16.0, 16.0]);
+    assert_eq!(dom.computed_style(svg, "", "display").unwrap(), "block");
+    assert_eq!(dom.rect(by_id(&dom, "leak")).unwrap()[2], 120.0);
+}

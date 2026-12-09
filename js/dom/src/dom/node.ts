@@ -4,7 +4,7 @@ import { constants, getters, tag } from '../core/host'
 import { NONE, NodeType, Ns } from '../native'
 import { legacy, type LegacyShape } from './legacy'
 import { characterDataObservers, childListObservers, observing, recordCharacterData, recordChildList, type Observers } from './mutation'
-import { adopt, changed, connect, CONNECTED, constructing, disconnect, documentId, dom, emptiedInto, fragmentHolds, fragmentSpans, GROUP, type Group, SLOT, joined, nodeConstructing, rehome, separated, treeChanged, treeVersion, version, wrap, type Wrapper, inner, idOf } from './realm'
+import { adopt, changed, connect, CONNECTED, constructing, disconnect, documentId, dom, emptiedInto, fragmentHolds, fragmentSpans, GROUP, type Group, HOLDER, SLOT, joined, nodeConstructing, rehome, separated, treeChanged, treeVersion, version, wrap, type Wrapper, inner, idOf } from './realm'
 import type { Document } from './document'
 import type { Element } from './element'
 import { documents, locateNamespace, lookupPrefixOf, namespaceOf, nullable } from './namespaces'
@@ -246,7 +246,8 @@ export function insert(parent: Node, node: Node, ref: Node | null): void {
   const observers = mo ? childListObservers(pid) : null
   const emptied = mo && fragment ? childListObservers(nid) : null
   const shifts = ranges && rangeHooks.relevant(pid, null)
-  const children = fragment && (observers || emptied || shifts) ? dom.childNodes(nid) : null
+  const shadow = (parent as Wrapper)[HOLDER] !== undefined
+  const children = fragment && (observers || emptied || shifts || shadow) ? dom.childNodes(nid) : null
   const previous = observers ? wrap<Node>(rid === NONE ? dom.lastChild(pid) : dom.previousSibling(rid)) : null
   const wasConnected = fragment ? false : node[CONNECTED]
   const connected = parent[CONNECTED]
@@ -256,6 +257,7 @@ export function insert(parent: Node, node: Node, ref: Node | null): void {
     if (fragmentHolds(nid) && (connected || fragmentSpans(nid))) pinned = dom.pinnedIn(nid)
   } else if (flips) pinned = node[GROUP] === null ? [nid] : dom.pinnedIn(nid)
   guard(() => dom.insertBefore(pid, nid, rid))
+  if (shadow) markShadowChildren(children ?? [nid])
   treeChanged()
   if (fragment) emptiedInto(parent, nid, pinned)
   else joined(parent, node, pinned)
@@ -276,6 +278,10 @@ export function insert(parent: Node, node: Node, ref: Node | null): void {
     if (emptied && added.length) recordChildList(nid, emptied, [], added, null, null)
     if (observers && added.length) recordChildList(pid, observers, added, [], previous, ref)
   }
+}
+
+export function markShadowChildren(ids: ArrayLike<number>): void {
+  for (let i = 0; i < ids.length; i++) dom.setShadowChild(ids[i]!, true)
 }
 
 export function remove(node: Node): void {
@@ -325,6 +331,7 @@ export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () =
     else added.push(node)
   }
   const dropped = guard(mutate)
+  if ((parent as Wrapper)[HOLDER] !== undefined) markShadowChildren(dom.childNodes(pid))
   treeChanged()
   for (let i = 0; i < incoming.length; i++) {
     const node = incoming[i]!

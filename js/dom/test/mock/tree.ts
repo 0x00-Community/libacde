@@ -14,6 +14,7 @@ export abstract class MockTree {
   #nodes = new Map<number, HNode>()
   readonly freed = new Set<number>()
   readonly pinned = new Set<number>()
+  readonly shadowChildren = new WeakSet<HNode>()
   #templates = new WeakMap<HNode, HNode>()
   #created = new Set<number>()
   focus = { id: NONE, visible: false }
@@ -260,10 +261,17 @@ export abstract class MockTree {
     const p = this._node(parent), c = this._node(child)
     const r = reference === NONE ? null : this._node(reference)
     this._checkHost(p, [c])
+    this.shadowChildren.delete(c)
     this._call(() => p.insertBefore(c, r))
+  }
+  setShadowChild(id: number, on: boolean): void {
+    const node = this._node(id)
+    if (on && node.parentNode) this.shadowChildren.add(node)
+    else this.shadowChildren.delete(node)
   }
   remove(child: number): void {
     const node = this._node(child)
+    this.shadowChildren.delete(node)
     if (!node.parentNode) return
     node.parentNode.removeChild(node)
     this._maybeFree(node)
