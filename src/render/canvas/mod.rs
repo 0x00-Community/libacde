@@ -617,7 +617,7 @@ impl Canvas {
     }
 
     fn put_image_data(&mut self, data: &[u8], (w, h): (u32, u32), at: Point, dirty: Rect) {
-        if ![at.x, at.y, dirty.x0, dirty.y0, dirty.x1, dirty.y1].iter().all(|v| v.is_finite()) || data.len() < (w * h * 4) as usize {
+        if ![at.x, at.y, dirty.x0, dirty.y0, dirty.x1, dirty.y1].iter().all(|v| v.is_finite()) || (data.len() as u64) < u64::from(w) * u64::from(h) * 4 {
             return;
         }
         let Some(image) = self.render() else { return };
@@ -636,28 +636,32 @@ impl Canvas {
         if ![x, y, width, height].iter().all(|v| v.is_finite()) || (width * height).abs() > MAX_AREA as f64 {
             return Err(crate::render::error::Error::new("IndexSizeError: getImageData: bad rectangle"));
         }
-        Ok(self.image_data(Rect::new(x, y, x + width, y + height)))
+        self.image_data(Rect::new(x, y, x + width, y + height))
+            .ok_or_else(|| crate::render::error::Error::new("QuotaExceededError: getImageData: the image data could not be allocated"))
     }
 
-    fn image_data(&self, area: Rect) -> Vec<u8> {
+    fn image_data(&self, area: Rect) -> Option<Vec<u8>> {
         let area = area.abs().round();
         let (w, h) = (area.width() as usize, area.height() as usize);
-        let mut out = vec![0u8; w * h * 4];
-        let Some((cw, ch)) = self.pixel_size() else { return out };
+        let mut out = Vec::new();
+        let length = w.checked_mul(h)?.checked_mul(4)?;
+        out.try_reserve_exact(length).ok()?;
+        out.resize(length, 0);
+        let Some((cw, ch)) = self.pixel_size() else { return Some(out) };
         let (cw, ch) = (i64::from(cw), i64::from(ch));
         let (x0, y0) = (area.x0 as i64, area.y0 as i64);
         let (from_x, to_x) = (x0.clamp(0, cw), (x0 + w as i64).clamp(0, cw));
         let (from_y, to_y) = (y0.clamp(0, ch), (y0 + h as i64).clamp(0, ch));
         if from_x >= to_x || from_y >= to_y {
-            return out;
+            return Some(out);
         }
-        let Some(data) = self.pixels([from_x as u32, from_y as u32, (to_x - from_x) as u32, (to_y - from_y) as u32]) else { return out };
+        let Some(data) = self.pixels([from_x as u32, from_y as u32, (to_x - from_x) as u32, (to_y - from_y) as u32]) else { return Some(out) };
         let row = ((to_x - from_x) * 4) as usize;
         for (i, line) in data.chunks_exact(row).enumerate() {
             let to = (((from_y - y0) as usize + i) * w + (from_x - x0) as usize) * 4;
             out[to..to + row].copy_from_slice(line);
         }
-        out
+        Some(out)
     }
 
     fn covers_canvas(&self, rect: &BezPath) -> bool {
@@ -974,5 +978,42 @@ mod tests {
         let rgba: Vec<u8> = (0..3 * 2).flat_map(|i| [i, i, i, 255]).collect();
         assert_eq!(crop(&rgba, 3, [1, 0, 2, 2]), [1, 1, 1, 255, 2, 2, 2, 255, 4, 4, 4, 255, 5, 5, 5, 255]);
         assert_eq!(crop(&rgba, 3, [0, 0, 3, 2]), rgba);
+    }
+}
+
+#[cfg(test)]
+mod image_data_tests {
+    use super::Canvas;
+
+    struct NoEnv;
+
+    impl super::Shaper for NoEnv {
+        fn shape(&mut self, _: &str, _: &super::Font, _: f32, _: f32) -> super::TextLayout {
+            unreachable!("no text in these tests")
+        }
+    }
+
+    impl super::Env for NoEnv {
+        fn source(&self, _: u8, _: u32) -> Option<super::Drawn> {
+            None
+        }
+    }
+
+    fn put(width: u32, height: u32, data: &[u8]) -> Vec<u8> {
+        let mut ops = vec![46];
+        [0.0f32, 0.0, 0.0, 0.0, 4.0, 4.0].iter().for_each(|v| ops.extend(v.to_le_bytes()));
+        ops.extend(width.to_le_bytes());
+        ops.extend(height.to_le_bytes());
+        ops.extend(data);
+        ops
+    }
+
+    #[test]
+    fn put_image_data_sizes_past_any_buffer_are_refused_not_wrapped() {
+        let mut canvas = Canvas::new((8.0, 8.0));
+        for (width, height) in [(u32::MAX, u32::MAX), (1 << 31, 1 << 31), (1 << 31, (1 << 30) - 1), (u32::MAX, 1 << 30)] {
+            assert!(canvas.run(&mut NoEnv, &put(width, height, &[0; 64])).is_err(), "{width}x{height}");
+        }
+        assert!(canvas.run(&mut NoEnv, &put(2, 2, &[255; 16])).is_ok());
     }
 }

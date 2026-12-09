@@ -14,7 +14,7 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        let bytes = self.buf.get(self.pos..self.pos + n).ok_or_else(|| Error::new("canvas: truncated"))?;
+        let bytes = self.pos.checked_add(n).and_then(|end| self.buf.get(self.pos..end)).ok_or_else(|| Error::new("canvas: truncated"))?;
         self.pos += n;
         Ok(bytes)
     }
@@ -263,7 +263,8 @@ impl Canvas {
                 46 => {
                     let [dx, dy, x, y, w, h] = r.fs::<6>()?;
                     let (width, height) = (r.u32()?, r.u32()?);
-                    let data = r.take(width as usize * height as usize * 4)?;
+                    let length = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)).ok_or_else(|| Error::new("canvas: truncated"))?;
+                    let data = r.take(length)?;
                     self.put_image_data(data, (width, height), Point::new(dx, dy), Rect::new(x, y, x + w, y + h));
                 }
                 47 => self.restart(None),
