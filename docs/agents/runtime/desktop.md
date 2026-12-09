@@ -328,7 +328,7 @@ acdes 一列按 acdes 的代码核对过; 宿主窗口一列取自 `docs/agents/
 | `windowdialog` / `windowdialoggone`、`answerDialog` | 管家一侧在 acdes#71 | 没有: 本地会话不转, 应用页的对话框照没有桌面时的做法 |
 | `apps.openPath`、`open-file`、`handlers`、`setDefault`、借文件夹 | 有 | 有 (本地会话, 实测打开 Markdown、文件夹); 没有 acde 应用时 macOS / Windows 交给系统默认 |
 | `open-link`、`window.openUrl` | 有 | 有 (本地会话); 没有应用登记这个 scheme 时 macOS / Windows 把 http / https 交给系统默认浏览器, 别的回 404 `no_app` |
-| 页面的 `window.open`、`target=_blank` 链接 (同源的页) | 没有: 管家没有 `window.open` / `window.opened`, 启动器不给页面 `WebInit.opens`, 页面照规范退回当前窗口 (导航自己, 回自己的 `window`) | 有: `multiple` 的应用开新窗口, 回的句柄能关、聚焦、导航它 (本地会话和单应用会话, 实测) |
+| 页面的 `window.open`、`target=_blank` 链接 (同源的页) | 没有: 管家没有 `window.open` / `window.opened`, 启动器不给页面 `WebInit.opens`, 页面在当前窗口打开那一页, `window.open` 回 null | 有: `multiple` 的应用开新窗口, 回的句柄能关、聚焦、导航它 (本地会话和单应用会话, 实测) |
 
 acdes 里系统应用声明的外壳模块现在只有 `session`、`desktops`、`setDefault`、`packages.refresh`、`software` 能用, `windows`、`permissions`、`inspect` 回 501;
 要这些能力的界面先放在桌面页里.

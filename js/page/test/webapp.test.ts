@@ -222,7 +222,7 @@ test('window.open(\'\') opens nothing until the opener sets a location; external
   assert.equal(ofOpened().length, 2, 'a blank window closed before it got a URL opens nothing')
 })
 
-test('a refused window.open (an app that is not multiple) gives a closed handle; a session without windows uses this window', async () => {
+test('a refused window.open gives a closed handle; without new windows the page loads here and window.open returns null', async () => {
   const refused = opening(true, () => Object.assign(new Error('not multiple'), { status: 409 }))
   using _ = refused.web
   refused.web.run(`globalThis.w = window.open('second.html')`)
@@ -230,7 +230,7 @@ test('a refused window.open (an app that is not multiple) gives a closed handle;
   assert.equal(refused.web.run('w.closed'), true)
   const alone = opening(false)
   using __ = alone.web
-  assert.equal(alone.web.run(`window.open('second.html') === window`), true)
+  assert.equal(alone.web.run(`window.open('second.html')`), null)
   await nextTask()
   assert.deepEqual(alone.ofOpened(), [])
   assert.deepEqual(alone.calls.map(([, method, args]) => [method, args[0]]), [['reload', 'http://acde.local/second.html']])

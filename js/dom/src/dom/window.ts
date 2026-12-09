@@ -107,10 +107,11 @@ function openWindow(url: string, target: string, features: string): unknown {
   }
   const name = target === '' ? '_blank' : target
   const noopener = noopenerOf(features)
-  const opened = chosenHere(name) ? 'here' : openAuxiliary(href, name, noopener)
+  const here = chosenHere(name)
+  const opened = here ? 'here' : openAuxiliary(href, name, noopener)
   if (opened !== 'here') return opened
   if (href) navigate(href, false)
-  return noopener ? null : current.window
+  return here && !noopener ? current.window : null
 }
 
 function linkNoopener(source: Element | null, target: string): boolean {
