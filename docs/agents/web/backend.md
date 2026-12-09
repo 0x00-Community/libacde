@@ -17,7 +17,7 @@
   `<端口>.sock` 的路径超过 `sun_path` (macOS 104 字节, Linux 108) 时不起, 打一行 warn. Linux 上没有 `XDG_RUNTIME_DIR` 时用
   `/run/user/<uid>`; `sys.pid` 给出运行时的 pid; 只扫纯数字的目录, 同一处的 `acde/` (旧布局、`exec`) 不动), 指定端口的 UDP bind 拒绝; 原生扩展开的端口管不到.
 - **后端的寿命** (清单 `backend.lifetime`, `manifest/index.ts` `Manifest.#backend`; 启动器 `js/launcher/src/backend/backend.ts` 的 `AppBackend.of`):
-  - `'window'` (缺省, 上面说的): 每个窗口 (应用实例, 一个启动器) 起自己的后端, 页面 `location.reload()` (F5、`acde:window` 的 `reload()`) 先停后端再起;
+  - `'window'` (缺省, 上面说的): 每个窗口 (应用实例, 一个启动器) 起自己的后端, 页面 `location.reload()` (含 `acde:window` 的 `reload()`; 应用窗口不接 F5 / Ctrl+R) 先停后端再起;
     同源的跨文档导航 (`location` 赋值、链接、遍历到别的文档的条目、`acde:window` 的 `load(url)`) 只换页面, 后端留着: 页面发 `window.reload` 时第三个参数是
     `{navigation: true}` (`js/page/src/webapp.ts` `NAVIGATION`), 启动器 `BackendReload.ofPage` 认成原因 `navigation`. 否则加载页等后端就绪再跳的应用会一直转, 后端内存里的登录会话也丢.
   - `'app'`: 同一个进程里这个应用的所有窗口共用一个后端 (`SharedBackend`, 按应用编号计数): 第一个窗口起它, 页面重载和导航不动它, 最后一个窗口关掉才停;
