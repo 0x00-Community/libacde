@@ -4,9 +4,9 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, LazyLock, Weak};
 use std::time::Instant;
 
-use acdom::{BaseDocument, DocumentConfig, NodeId, UserAgentStyles, UserAgentStylesheet};
 use acdom::traits::net::Url;
 use acdom::traits::shell::{ColorScheme, Viewport};
+use acdom::{BaseDocument, DocumentConfig, NodeId, UserAgentStyles, UserAgentStylesheet};
 
 use crate::render::canvas::Canvas;
 use crate::render::commands::Commands;
@@ -383,6 +383,7 @@ impl Engine {
                 (id, rect, Commands::new(Vec::new(), pieces.collect()))
             })
             .collect();
+        self.ids.canvases.values_mut().for_each(crate::render::canvas::Canvas::carry);
         let cache = framer.paint_cache.stats;
         self.stats.fragments_recorded = cache.recorded;
         self.stats.fragments_reused = cache.reused;

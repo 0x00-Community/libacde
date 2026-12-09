@@ -54,6 +54,7 @@ impl OffscreenCanvases {
     }
 
     pub fn frames(&mut self) -> Vec<CanvasFrame> {
+        self.canvases.values_mut().for_each(Canvas::carry);
         let changed = std::mem::take(&mut self.changed);
         let shown = changed.into_iter().filter_map(|id| Some((*self.placeholders.get(&id)?, self.canvases.get(&id)?)));
         shown.map(|(placeholder, canvas)| CanvasFrame { placeholder, picture: canvas.picture(), size: canvas.size() }).collect()
