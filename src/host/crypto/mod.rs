@@ -740,6 +740,40 @@ mod tests {
     }
 
     #[test]
+    fn clearing_a_live_realms_crypto_drops_its_queue_and_stops_its_running_jobs() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        in_realm("app-clear", || {
+            let (started, ended) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            let stop = lane(offload::Lane::stop);
+            for _ in 0..6 {
+                let (started, ended, stop) = (started.clone(), ended.clone(), stop.clone());
+                assert!(queued(0).unwrap().submit(Box::new(move || {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    while !stop.stopped() {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    ended.fetch_add(1, Ordering::SeqCst);
+                })));
+            }
+            let settled = |count: &AtomicUsize, wanted: usize| {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while count.load(Ordering::SeqCst) < wanted && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                count.load(Ordering::SeqCst) >= wanted
+            };
+            assert!(settled(&started, WORKERS));
+            clear();
+            assert!(settled(&ended, WORKERS), "the running jobs did not stop");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(started.load(Ordering::SeqCst), WORKERS, "queued jobs of a cleared realm ran");
+            let (tx, rx) = std::sync::mpsc::channel();
+            assert!(queued(0).unwrap().submit(Box::new(move || _ = tx.send(()))));
+            assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "the realm's crypto did not reopen");
+        });
+    }
+
+    #[test]
     fn panicking_jobs_leave_their_realms_crypto_running() {
         let realm = std::thread::spawn(move || {
             let (tx, rx) = std::sync::mpsc::channel();
