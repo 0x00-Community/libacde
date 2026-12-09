@@ -447,7 +447,7 @@ impl Upgrade {
     fn new(to: Dial, path: String, pairs: Vec<Vec<String>>, protocols: Vec<String>) -> Result<Self, String> {
         let to = to.check(&path, &["ws", "wss"])?;
         let (host, headers) = headers(pairs, &[FRAMING, HANDSHAKE_HEADERS])?;
-        let headers = web_headers(&to, headers);
+        let headers = if matches!(to, Dial::Web { .. }) { Vec::new() } else { headers };
         for (i, protocol) in protocols.iter().enumerate() {
             if !is_token(protocol) || protocols[..i].contains(protocol) {
                 return Err(format!("bad or repeated protocol {protocol:?}"));

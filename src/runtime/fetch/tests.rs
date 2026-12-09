@@ -1108,8 +1108,7 @@ fn a_websocket_never_dials_an_origin_the_runtime_serves() {
     assert_eq!(next(&events), Event::Error(BLOCKED.into()), "the app's own origin is refused for a websocket too");
 }
 
-#[test]
-fn a_websocket_carries_the_runtimes_origin_not_the_pages() {
+fn handshake_seen() -> (u16, std::thread::JoinHandle<Vec<String>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("address").port();
     let server = std::thread::spawn(move || {
@@ -1132,6 +1131,12 @@ fn a_websocket_carries_the_runtimes_origin_not_the_pages() {
         stream.write_all(answer.as_bytes()).expect("handshake");
         lines
     });
+    (port, server)
+}
+
+#[test]
+fn a_websocket_carries_the_runtimes_origin_not_the_pages() {
+    let (port, server) = handshake_seen();
     let headers = vec![vec!["Origin".to_owned(), "https://forged.example".to_owned()], vec!["Cookie".to_owned(), "a=1".to_owned()]];
     let upgrade =
         Upgrade::new(Dial::Web { url: format!("ws://127.0.0.1:{port}/ws"), policy: web_policy(Mode::Cors) }, String::new(), headers, vec![]).expect("valid");
@@ -1142,6 +1147,23 @@ fn a_websocket_carries_the_runtimes_origin_not_the_pages() {
     let seen = server.join().expect("server");
     assert!(has(&seen, "origin: http://acde.local"), "{seen:?}");
     assert!(!seen.iter().any(|l| l.contains("forged") || l.starts_with("cookie")), "{seen:?}");
+}
+
+#[test]
+fn a_websocket_to_the_network_carries_no_header_the_page_chose() {
+    let (port, server) = handshake_seen();
+    let page = [("Authorization", "Bearer J8PROBE"), ("X-CSRF-Token", "J8PROBE"), ("X-Custom", "J8PROBE"), ("User-Agent", "J8PROBE")];
+    let headers = page.iter().map(|(name, value)| vec![name.to_string(), value.to_string()]).collect();
+    let upgrade =
+        Upgrade::new(Dial::Web { url: format!("ws://127.0.0.1:{port}/ws"), policy: web_policy(Mode::Cors) }, String::new(), headers, vec!["chat".into()])
+            .expect("valid");
+    let (sender, events) = channel();
+    let client = unproxied();
+    client.upgrade(upgrade, sender);
+    _ = next(&events);
+    let seen = server.join().expect("server");
+    assert!(!seen.iter().any(|l| l.contains("J8PROBE")), "{seen:?}");
+    assert!(has(&seen, "origin: http://acde.local") && has(&seen, "sec-websocket-protocol: chat"), "{seen:?}");
 }
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";

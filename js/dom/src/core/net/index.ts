@@ -74,10 +74,6 @@ export function backendFailed(method: string, url: string, message: string): voi
   warnOnce(method, url, target && !isRemote(target) ? `the app's backend: ${message}` : message)
 }
 
-export function browserHeaders(page: readonly Header[], accept: boolean): Header[] {
-  return pageBrowserHeaders(page, accept)
-}
-
 function pageBrowserHeaders(page: readonly Header[], accept: boolean): Header[] {
   const out: Header[] = [...page]
   const has = (name: string) => out.some(([n]) => n.toLowerCase() === name)

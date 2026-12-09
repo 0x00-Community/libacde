@@ -6,7 +6,7 @@ import { CloseEvent, defineHandlers, Event, EventTarget, fire, MessageEvent } fr
 import { DOMException } from '../exception'
 import { constants, host, tag } from '../host'
 import { URL } from '../url'
-import { backendFailed, browserHeaders, net, ownOrigin, route, unreachable } from './index'
+import { backendFailed, net, ownOrigin, route, unreachable } from './index'
 
 const WS_STATES = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 } as const
 
@@ -61,7 +61,7 @@ export class WebSocket extends EventTarget {
   #connect(target: Target, protocols: string[]): void {
     const own = ownOrigin()
     const wsHeaders = (to: BackendTarget): Header[] => requestHeaders([], to, crossApp(to, own) ? own : originHeader(to, own))
-    const headers = isRemote(target) ? browserHeaders([], false) : wsHeaders(target)
+    const headers = isRemote(target) ? [] : wsHeaders(target)
     const onEvent = (event: WsEvent): void => {
       if (this.#finished) return
       switch (event.type) {
