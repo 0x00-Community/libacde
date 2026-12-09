@@ -4,14 +4,12 @@ export type Header = [name: string, value: string]
 
 export type Tainting = 'basic' | 'cors' | 'opaque' | 'opaqueredirect'
 
-/** a response the runtime fetched from the network: it followed the redirects, checked CORS and kept only the headers the page may see */
 export interface NetworkHead {
   readonly url: string
   readonly redirected: boolean
   readonly tainting: Tainting
 }
 
-/** what the page asks of a request to the network; the runtime stamps the origin and may only do less than this asks */
 export interface DialOptions {
   readonly mode: string
   readonly redirect: string
