@@ -30,6 +30,10 @@ const FAKE = `${NETWORK_MODEL};
         if (p === '/open.css') return { status: 200, headers: [any, ['content-type', 'text/css']], chunks: ['body{color:blue}'] }
         if (p === '/moved.css' || p === '/api/moved.css') return { status: 302, headers: [['location', 'https://cdn.example.com/site.css']] }
         if (p === '/api/own.css') return { status: 200, headers: [['content-type', 'text/css']], chunks: ['body{color:green}'] }
+        if (p === '/missing.css') return { status: 404, headers: [['content-type', 'text/html']], chunks: ['gone'] }
+        if (p === '/missing.json') return { status: 404, headers: [['content-type', 'application/json']], chunks: ['{}'] }
+        if (p === '/a.js') return { status: 200, headers: [['content-type', 'text/javascript']], chunks: ['x = 1'] }
+        if (p === '/missing.js') return { status: 404, headers: [['content-type', 'text/html']], chunks: ['gone'] }
         if (p === '/closed.woff2') return { status: 200, headers: [['content-type', 'font/woff2']], chunks: ['wOF2'] }
         if (p === '/open.woff2') return { status: 200, headers: [any, ['content-type', 'font/woff2']], chunks: ['wOF2'] }
         return null
@@ -51,9 +55,9 @@ const FAKE = `${NETWORK_MODEL};
   })
 })()`
 
-async function load(web: Web, url: string, destination: string): Promise<string | null> {
+async function load(web: Web, url: string, destination: string, preload = false): Promise<string | null> {
   const id = web.dom.loads.size + 1
-  web.dom.loader!(id, url, destination, '')
+  web.dom.loader!(id, url, destination, '', false, false, preload)
   for (let i = 0; i < 50 && !web.dom.loads.has(id); i++) await web.wait(2)
   assert.ok(web.dom.loads.has(id), `${url} was answered`)
   const bytes = web.dom.loads.get(id)
@@ -143,6 +147,52 @@ test('a link fires load or error by what its remote stylesheet answered, and cro
     ['http://acde.local/api/moved.css', null, 'SecurityError'],
     ['http://acde.local/api/own.css', null, '0'],
   ])
+  assert.deepEqual(web.host.errors, [])
+})
+
+test('a preload is fetched for its destination but judged as a preload: no stylesheet type check, and only a fetch takes any status', async () => {
+  using web = await page()
+  web.run(FAKE)
+  assert.equal(await load(web, 'https://cdn.example.com/plain.css', 'style', true), 'body{}', 'a stylesheet of another type preloads')
+  assert.equal(await load(web, 'https://cdn.example.com/missing.css', 'style', true), null)
+  assert.equal(await load(web, 'https://img.example.com/missing.png', 'image', true), null, 'unlike an <img>, a preload fails on a 404')
+  assert.equal(await load(web, 'https://cdn.example.com/a.js', 'script', true), 'x = 1')
+  assert.equal(await load(web, 'https://cdn.example.com/missing.js', 'script', true), null)
+  assert.equal(await load(web, 'https://cdn.example.com/missing.json', '', true), '{}', 'as=fetch loads on any status, as in Chromium')
+  assert.equal(await load(web, 'https://down.example.com/x.json', '', true), null, 'but not without a response')
+  const seen = web.json<{ calls: [string, string, Record<string, string>][] }>('seen')
+  assert.equal(seen.calls[0]![2]['accept'], 'text/css,*/*;q=0.1', 'the request is the destination\'s')
+  assert.deepEqual(web.host.errors, [])
+})
+
+test('a preload link fires load or error when its fetch settles, whenever its rel and as were set', async () => {
+  using web = await page('<!doctype html><html><head></head><body></body></html>')
+  web.run(FAKE)
+  web.run(`
+    globalThis.log = []
+    globalThis.add = (name, href, as, relLast) => {
+      const link = document.createElement('link')
+      if (!relLast) link.rel = 'preload'
+      link.as = as; link.href = href
+      link.onload = () => log.push(name + ' load'); link.onerror = () => log.push(name + ' error')
+      document.head.append(link)
+      if (relLast) link.rel = 'preload'
+      return link
+    }
+  `)
+  const preload = async (name: string, href: string, as: string, destination: string, relLast = false) => {
+    const id = web.internals.idOf(web.run(`add(${JSON.stringify(name)}, ${JSON.stringify(href)}, ${JSON.stringify(as)}, ${relLast})`))
+    web.dom._preload(id, href, destination)
+    for (let i = 0; i < 50 && web.dom.sheetState(id) === 0; i++) await web.wait(2)
+    await web.wait(2)
+  }
+  await preload('before', 'https://cdn.example.com/site.css', 'style', 'style')
+  await preload('after', 'https://cdn.example.com/plain.css', 'style', 'style', true)
+  await preload('missing', 'https://cdn.example.com/missing.css', 'style', 'style')
+  await preload('image', 'https://img.example.com/a.png', 'image', 'image')
+  await preload('fetch', 'https://cdn.example.com/missing.json', 'fetch', '')
+  await preload('down', 'https://down.example.com/x.js', 'script', 'script')
+  assert.deepEqual(web.json('log'), ['before load', 'after load', 'missing error', 'image load', 'fetch load', 'down error'])
   assert.deepEqual(web.host.errors, [])
 })
 
