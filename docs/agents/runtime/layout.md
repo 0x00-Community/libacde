@@ -70,10 +70,28 @@
   也一样 (`service.ts`): 应答里省不掉的 undefined 让调用方收到 500 `internal` (`desk.list: the answer.desks[0] is undefined; …`), 回调参数的在服务代码里抛 `TypeError`;
   页面与启动器之间的 rpc 照旧原样传; `window.ready`、`page.shown`
   也转过去 (管家据此记冷启动). 管家推来的 `request` 交给页面 `window.request`, 桌面进程收到的其余推送原样交给桌面页, `managerclosed` 时以 0 退出.
-- **没有管家时** (宿主窗口跑法): `app` 是单个应用 (这一条), `desktop` 是本地会话 (下一条); 目录取其 package.json 里第一个应用, id 在 `ACDE_PATH` 的各目录及其下一层找; 资源前缀按
+- **没有管家时** (宿主窗口跑法): `app` 是单应用会话 (这一条和「单应用会话」), `desktop` 是本地会话 (再下一条); 目录取其 package.json 里第一个应用, id 在 `ACDE_PATH` 的各目录及其下一层找; 资源前缀按
   `acde.assets`, 没有 `/` 时 `/` 指包目录; 没有服务、最低权限等级、存储在 `$ACDE_STORAGE` 或 `~/.local/share/acde/storage` 的 `app-<id>`.
   文件: 清单声明了 `fs` 就授予 `{places, paths: false}` (形状同客户机管家的 `grants.fs`): 只在设了 `ACDE_PLACES` (会话自己的位置目录: `acdev dev` 设成它的隔离目录, 打包成 macOS 应用的桌面设成应用自己的;
   设它的一方同时用 `XDG_<名>_DIR` 把公共位置换成这个目录下的子目录) 时给清单 `fs.roots` 列的位置, 否则只有应用私有目录; 不给任意路径.
+- **单应用会话** (`app` 没有管家时, `js/launcher/src/single/session.ts` `SingleSession`, libacde#49 #50): `acdev runtime app` (运行时的 `app <id|目录>`) 都走这里.
+  一个进程里只跑这一个应用, 但可以有它的几个窗口: 第一个窗口铺满宿主窗口 (`{window: 1, mode: 'fullscreen', host: true}`), 关了它会话就结束 (别的窗口一起关);
+  之后开的是宿主窗口上的 `free` 窗口 (hostwin 的独立副窗口, 不能最小化, 窗框由运行时画), 关了不影响主窗口, 记住关时的位置, 重载时回到那里.
+  每个窗口一个 `Launcher` (坐在 `Seat` 上, `mode: 'standalone'`, 宿主模式仍是单应用的), 共用一个 `ShellHub` 按窗口号分事件 (没有窗口号的给主窗口)、
+  一个后端 (`BackendCallsHost`, 同一应用 id 的 `SharedBackend` 只起一个)、外观和 DevTools 端点. 页面名照本地会话是 `<id>#<实例号>` (主窗口 `#1`); 调试通道的
+  `webs` 和 `console` / `network` 的 `pages` 列出每个窗口, 带 `web` 的请求按页面名 (或应用 id, 指主窗口) 交给那个窗口, 没给 `web` 的 `snapshot` 给有焦点的窗口,
+  别的给主窗口; `devreload` / `devbuild` 给每个窗口.
+  启动器给页面 `WebInit.opens` (清单 `multiple` 的应用, 坐在会话里时), 页面的 `apps.open`、`window.open`、`window.opened`、`window.openUrl` 走 `calls.ts` 的
+  `open` 路由交给会话 (有管家时仍交管家):
+  - `apps.open`: 先过本地会话那套准入 (`grants.ts` `mayOpen`: 点名要 `open` 列着, 按类型开要 `openFiles`). 只能开它自己: 带 `newWindow` 且 `multiple` 时起新窗口
+    (`size` / `parent` / `modal` / `hidden` / `path` 同本地会话, `app/placing.ts`), 否则请求交给主窗口 (`{type: 'request'}`, 回 `running: true`) 并聚焦它;
+    点名别的应用回 501 (`runs only <id>; open <别的> in a desktop session`), `open-link` 同「打开链接」只认 http / https (交 `Shell.openDefault`, 别的 404 `no_app`),
+    `open-file` 回 501. 后端的 `open` (Electron 的新 `BrowserWindow`) 同样是 `newWindow` 的 `apps.open`.
+  - `window.open [url]`: `url` 是页面已解析好的 `http://acde.local/…` (`app/placing.ts` `ownWindowPath`, 可带查询和片段; 别的 400), 应用不是 `multiple` 回 409
+    `not_multiple`; 起新窗口开在那一页 (会话的 `path` → `webInit.url`), 回 `{window}`, 记下开它的窗口. 本地会话同样回答这两条 (只给应用).
+  - `window.opened [window, op, …]` (`app/opened.ts`): 只认这个页面开的窗口 (别的 404). `close` 照关闭请求问页面 (`launcher.close(false)`), `focus` 聚焦,
+    `navigate url replace` 给那个窗口的页面推 `{type: 'navigate', url, replace}` (页面 `navigateFromOpener`, 同页面自己设 `location`). 被开的窗口没了时给开它的推
+    `{type: 'openedclosed', window}`, 它的句柄 `closed` 变 true.
 - **本地会话** (`desktop [id]` 没有管家时, `js/launcher/src/local/`, 用户选「本地开发会话管家」): `acdev dev` 带桌面、
   几个工程一起跑或桌面模板都走这里. 桌面、它打开的每个应用和桌面的服务都在这一个进程里, 共用一个宿主窗口; 每一方拿一条和 acdes 管家同形的
   `ManagerLink` (`local/link.ts`), 所以启动器走的是设备上的那几条路, 只是管家在本进程:
@@ -93,7 +111,7 @@
   - 本地会话自己回答: `apps.list`、`apps.open` (在跑的单例应用提到前面并收到请求 `{type: 'request', request, lent: []}`, 回 `running: true`;
     `newWindow` 只对 `multiple` 的应用开新的; 新起的回 `{kind: 'acde', id, app, window, pid, instance}`, 实例号逐应用递增; 请求要有清单 `requests` 里的
     `kind`, 否则 400 `untyped_request` / 409 `not_accepted`; `open-link` 见下面「打开链接」), `window.setTitle` / `setMenus` (告诉桌面
-    `windowtitle` / `windowmenus`), `window.openUrl`、`page.notify` (桌面收 `notification`)、`windows.screenshot` (整个宿主窗口)、
+    `windowtitle` / `windowmenus`), `window.openUrl`、`window.open` / `window.opened` (同「单应用会话」, 只给应用)、`page.notify` (桌面收 `notification`)、`windows.screenshot` (整个宿主窗口)、
     `windows.invokeMenu` (按窗口号给应用 `menuinvoke`)、`capabilities.request`、`permissions.list` / `pending` (空)、`desktops.list`、`session.others` (空)、
     `session.logout` (结束会话); 别的回 501 `unsupported`.
   - 按类型打开 (`local/open.ts`, 照 acdes `mime.rs` / `apps/defaults.rs`): 类型是文件夹 `inode/directory`, 文件先按 shared-mime-info 的 `mime/globs2`
@@ -294,7 +312,7 @@
   错误、请求、对话框) 收进 `DevLog`, `{devroute}` 记下假回应用掉一次. `dev-ipc.md` 的请求类型都回答: `snapshot` / `act` / `run` / `query` /
   `input` 由 `inspect.ts` (删 `web/` 前的 `inspect.ts` 取回, 只登记本进程的窗口; 它用的类型和常量在 `dev/inspect/types.ts`, 快照文字的窗口行、窗框菜单节点在 `dev/inspect/text.ts`; `input` 的事件校验与转换在 `dev/inspect/events.ts`) 经页面的 `inspect` 服务做; `route` / `init` 记在启动方,
   当场推给页面并在重载时随 `WebInit.devRoutes` / `devInit` 带上; `reload` 和 `acdev dev` 改了文件后的 `devreload` (非热替换时) 先取页面状态
-  (`dev.state`, 最多 500 毫秒) 再重新找应用、重开页面并带上 `devState`, 热替换只发 `devhot`. 单应用的特例: `open` 报“没有别的应用”;
+  (`dev.state`, 最多 500 毫秒) 再重新找应用、重开页面并带上 `devState`, 热替换只发 `devhot`. 单应用的特例: `open` 报“没有别的应用” (单应用会话里由主窗口的启动器答);
   `permissions` 恒为空、`answer` 找不到提示、`revoke` 回 `revoked: false` (单应用不问用户); `resize` 改宿主窗口大小 (`resizeScreen`);
   `emulate` 的系统配色只认 `ACDE_COLOR_SCHEME=dark`.
   页面线程结束 (重载、跳到应用里另一个 HTML) 时, 等在它上面的 rpc 调用一律以“页面已离开”失败, `act` / `run` 把这当成点击引起的跳转照常回答, 不再卡到超时.

@@ -15,6 +15,7 @@ Each app window is one page with its own DOM, styles, JavaScript heap and surfac
 - **Grabs**: `requestGrab('pointer' | 'keyboard')` and `releaseGrab(...)`; the answer comes as `on('grab', {kind, granted})`, and a lost grab as `on('grablost', {reason})`. In a host window a grab is refused while someone else holds one, and is taken back when the user clicks another window, presses Esc or focus moves away.
 - **The output**: `self.output` is `{width, height, scale, workArea}` of the screen the window is on, in logical pixels, and `on('output')` reports changes. The work area is the output minus the edges that panels reserve (a menu bar, a Dock). Window positions are hints relative to the current output; there are no absolute screen coordinates in the app interface.
 - **Parent and modal windows**: a window opened with a parent is centred above it; a modal child keeps focus away from its parent, and clicking the parent focuses the child.
+- **More windows under `acdev dev`**: a single app run on its own fills the host window; other windows of the same app (from `acde:open` with `newWindow`, `window.open` or a `target="_blank"` link, for a `multiple` app) open as separate host windows, and closing the first one ends the run.
 
 ## Where new windows appear
 

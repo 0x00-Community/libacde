@@ -82,7 +82,7 @@
 - **打开应用**: `acde:apps.open(id, request?, {parent, modal, newWindow, root, size, path})` → `{window, instance?, running?}`. 回答里的 `window` 可能是 0
   (窗口还没出来, acdes 总是这样): 桌面按随后 `first` 快照的 `appId` (有 `instance` 时再对 `instance`) 认领, 认领要能在回答之前或之后发生.
   带请求打开已在运行的单例应用时请求交给它 (`running: true`), 不开新窗口; 要新窗口给 `newWindow: true` (清单 `multiple` 的应用才真开).
-  宿主上的本地会话 (`js/launcher/src/local/session.ts` `#placing`) 把 `size` (整数逻辑像素, 不对是 400) 作新窗口的内容尺寸 (代替清单的 `size`), `parent` / `modal`
+  宿主上的本地会话和单应用会话 (`js/launcher/src/app/placing.ts` `placingOf`) 把 `size` (整数逻辑像素, 不对是 400) 作新窗口的内容尺寸 (代替清单的 `size`), `parent` / `modal`
   交给宿主窗口 (`GrantOptions`), `hidden` (不给时看清单 `window.hidden`) 让新窗口藏着开 (只有桌面和应用开自己时能给 `hidden: true`, 别的应用 403: 否则能悄悄起一个看不见的别家应用): `parent` 是开着的窗口号 (不存在 404), 应用只能写自己应用的窗口 (别人的 403), 桌面任意; 有父窗口时不用记住的位置, 居中在父窗口上方.
   `path` (`/…`, 可带查询, 不带片段, 不能是 `//主机`; `PageSource.ownPage`) 让应用自己的新窗口开在自己源上的这一页, 不是入口 (欢迎消息的 `path` → 会话的 `path` → `webInit` 的 `url`;
   只有应用开自己时能给, 桌面和别的应用 403, 入口不是 HTML 页 (也不是后端渲染的 `/` 结尾) 的 400; 后端渲染的应用就向后端取这一页; 只在真起新窗口时用, 交给已在运行的实例时不管).
@@ -328,12 +328,18 @@ acdes 一列按 acdes 的代码核对过; 宿主窗口一列取自 `docs/agents/
 | `windowdialog` / `windowdialoggone`、`answerDialog` | 管家一侧在 acdes#71 | 没有: 本地会话不转, 应用页的对话框照没有桌面时的做法 |
 | `apps.openPath`、`open-file`、`handlers`、`setDefault`、借文件夹 | 有 | 有 (本地会话, 实测打开 Markdown、文件夹); 没有 acde 应用时 macOS / Windows 交给系统默认 |
 | `open-link`、`window.openUrl` | 有 | 有 (本地会话); 没有应用登记这个 scheme 时 macOS / Windows 把 http / https 交给系统默认浏览器, 别的回 404 `no_app` |
+| 页面的 `window.open`、`target=_blank` 链接 (同源的页) | 没有: 管家没有 `window.open` / `window.opened`, 启动器不给页面 `WebInit.opens`, 页面照规范退回当前窗口 (导航自己, 回自己的 `window`) | 有: `multiple` 的应用开新窗口, 回的句柄能关、聚焦、导航它 (本地会话和单应用会话, 实测) |
 
 acdes 里系统应用声明的外壳模块现在只有 `session`、`desktops`、`setDefault`、`packages.refresh`、`software` 能用, `windows`、`permissions`、`inspect` 回 501;
 要这些能力的界面先放在桌面页里.
 
 ## 还没有的
 
+- acdes 会话里页面的 `window.open` 开新窗口 (libacde#50): 管家要答 `window.open [url]` (`url` 是 `http://acde.local/…`, 应用 `multiple` 时照 `apps.open(自己, null, {newWindow: true, path})`
+  起新实例, 但 `path` 要能带片段; 回 `{window}`, 不是 `multiple` 回 409 `not_multiple`) 和 `window.opened [window, close | focus | navigate, url?, replace?]`
+  (只认这个页面开的窗口, 别的 404), 新窗口没了时给开它的进程推 `{type: 'openedclosed', window}`, `navigate` 给被开的进程推 `{type: 'navigate', url, replace}`
+  (两个都要进启动器 `APP_PAGE_EVENTS` 交给页面); 启动器那边有了管家也给 `WebInit.opens` (现在只在宿主会话给). 宿主上的做法见 `docs/agents/runtime/layout.md`「单应用会话」.
+  acdes 的 `apps.open` 也还没有 `path` (Electron 新 `BrowserWindow` 在客户机里同样缺它).
 - 应用的 `requestAttention` 转给桌面 (acdes 应答了但不转, `attention` 事件不发).
 - 副屏壁纸的图片 (`setWallpaper` 的 `image`, acdes 只记日志).
 - 跨进程把别的程序嵌进桌面 (`slots` / `launch.embed`, 回 501).
