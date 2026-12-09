@@ -26,6 +26,28 @@ const enum Tag {
   Reference,
 }
 
+const { apply, defineProperty, getOwnPropertyDescriptor, getPrototypeOf, ownKeys } = Reflect
+const { isArray } = Array
+const { isView } = ArrayBuffer
+const { fromCharCode } = String
+const { max, min } = Math
+const charCodeAt = String.prototype.charCodeAt
+const bigintToString = BigInt.prototype.toString
+const callOn = <R>(target: unknown, method: (...args: never[]) => R, ...args: unknown[]): R => apply(method as (...a: unknown[]) => R, target, args)
+
+function bare<T extends object>(object: T): T {
+  Reflect.setPrototypeOf(object, null)
+  return object
+}
+
+function getter(proto: object, name: PropertyKey): ((this: unknown) => unknown) | null {
+  return (getOwnPropertyDescriptor(proto, name)?.get as ((this: unknown) => unknown) | undefined) ?? null
+}
+
+function method<K extends PropertyKey>(proto: object, name: K): (...args: never[]) => unknown {
+  return getOwnPropertyDescriptor(proto, name)!.value as (...args: never[]) => unknown
+}
+
 const VIEWS = [
   'Int8Array',
   'Uint8Array',
@@ -42,7 +64,73 @@ const VIEWS = [
   'DataView',
 ] as const
 
+type ViewMaker = new (buffer: ArrayBuffer, offset: number, length?: number) => object
+
+const VIEW_INDEX: Record<string, number> = bare({})
+const VIEW_MAKERS: (ViewMaker | undefined)[] = []
+for (let i = 0; i < VIEWS.length; i++) {
+  VIEW_INDEX[VIEWS[i]!] = i
+  VIEW_MAKERS[i] = (globalThis as unknown as Record<string, ViewMaker | undefined>)[VIEWS[i]!]
+}
+
 const ERRORS = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'] as const
+
+const ERROR_MAKERS: Record<string, ErrorConstructor> = bare({})
+for (let i = 0; i < ERRORS.length; i++) ERROR_MAKERS[ERRORS[i]!] = (globalThis as unknown as Record<string, ErrorConstructor>)[ERRORS[i]!]!
+
+const Bytes = Uint8Array
+const View = DataView
+const Buffer = ArrayBuffer as unknown as new (length: number, options?: { maxByteLength: number }) => ArrayBuffer
+const MapMaker = Map
+const SetMaker = Set
+const DateMaker = Date
+const RegExpMaker = RegExp
+const ObjectOf = Object
+const BigIntOf = BigInt
+const ErrorProto = Error.prototype
+const PromiseProto = Promise.prototype
+
+const typedArrayProto = getPrototypeOf(Int8Array.prototype) as object
+const viewKind = getter(typedArrayProto, Symbol.toStringTag)
+const typedLength = getter(typedArrayProto, 'length')!
+const typedBuffer = getter(typedArrayProto, 'buffer')!
+const typedOffset = getter(typedArrayProto, 'byteOffset')!
+const typedSet = method(typedArrayProto, 'set')
+const typedSlice = method(typedArrayProto, 'slice')
+const viewBuffer = getter(DataView.prototype, 'buffer')!
+const viewOffset = getter(DataView.prototype, 'byteOffset')!
+const viewLength = getter(DataView.prototype, 'byteLength')!
+const setUint16 = method(DataView.prototype, 'setUint16')
+const setUint32 = method(DataView.prototype, 'setUint32')
+const setFloat64 = method(DataView.prototype, 'setFloat64')
+const getUint16 = method(DataView.prototype, 'getUint16')
+const getUint32 = method(DataView.prototype, 'getUint32')
+const getFloat64 = method(DataView.prototype, 'getFloat64')
+const bufferLength = getter(ArrayBuffer.prototype, 'byteLength')
+const bufferResizable = getter(ArrayBuffer.prototype, 'resizable')
+const bufferMax = getter(ArrayBuffer.prototype, 'maxByteLength')
+const bufferDetached = getter(ArrayBuffer.prototype, 'detached')
+const sharedLength = typeof SharedArrayBuffer === 'function' ? getter(SharedArrayBuffer.prototype, 'byteLength') : null
+const mapSize = getter(Map.prototype, 'size')
+const mapGet = method(Map.prototype, 'get')
+const mapSet = method(Map.prototype, 'set')
+const mapEntries = method(Map.prototype, 'entries')
+const mapIteratorNext = method(getPrototypeOf(new Map().entries()) as object, 'next')
+const setSize = getter(Set.prototype, 'size')
+const setAdd = method(Set.prototype, 'add')
+const setValues = method(Set.prototype, 'values')
+const setIteratorNext = method(getPrototypeOf(new Set().values()) as object, 'next')
+const regexpSource = getter(RegExp.prototype, 'source')
+const regexpFlags = getter(RegExp.prototype, 'flags')!
+const booleanValue = Boolean.prototype.valueOf
+const numberValue = Number.prototype.valueOf
+const bigintValue = BigInt.prototype.valueOf
+const stringValue = String.prototype.valueOf
+const dateTime = Date.prototype.getTime
+const weakMapHas = WeakMap.prototype.has
+const weakSetHas = WeakSet.prototype.has
+const weakRefDeref = typeof WeakRef === 'function' ? WeakRef.prototype.deref : null
+const objectTag = Object.prototype.toString
 
 type Revive = (root: unknown, placeholders: readonly [object, unknown][]) => unknown
 type WriteHost = (object: object) => unknown
@@ -56,48 +144,47 @@ function failure(message: string): Error {
   return DOMExceptionClass ? new DOMExceptionClass(message, 'DataCloneError') : new TypeError(message)
 }
 
-function getter(proto: object, name: PropertyKey): ((this: unknown) => unknown) | null {
-  return (Object.getOwnPropertyDescriptor(proto, name)?.get as ((this: unknown) => unknown) | undefined) ?? null
+function data(value: unknown): PropertyDescriptor {
+  return bare({ value, writable: true, enumerable: true, configurable: true })
 }
 
-function branded(read: ((this: unknown) => unknown) | null | undefined, value: object): boolean {
+function branded(read: ((this: unknown, ...args: never[]) => unknown) | null | undefined, value: object, ...args: unknown[]): boolean {
   if (!read) return false
   try {
-    read.call(value)
+    apply(read as (...a: unknown[]) => unknown, value, args)
     return true
   } catch {
     return false
   }
 }
 
-const typedArrayProto = Object.getPrototypeOf(Int8Array.prototype) as object
-const viewKind = getter(typedArrayProto, Symbol.toStringTag)
-const bufferLength = getter(ArrayBuffer.prototype, 'byteLength')
-const sharedLength = typeof SharedArrayBuffer === 'function' ? getter(SharedArrayBuffer.prototype, 'byteLength') : null
-const mapSize = getter(Map.prototype, 'size')
-const setSize = getter(Set.prototype, 'size')
+function inherits(value: object, proto: object): boolean {
+  for (let at = getPrototypeOf(value); at !== null; at = getPrototypeOf(at)) if (at === proto) return true
+  return false
+}
 
 function isArrayBuffer(value: object): value is ArrayBuffer {
   return branded(bufferLength, value)
 }
 
-function viewName(value: ArrayBufferView): (typeof VIEWS)[number] | null {
-  const kind = viewKind?.call(value)
-  if (typeof kind === 'string') return (VIEWS as readonly string[]).includes(kind) ? (kind as (typeof VIEWS)[number]) : null
-  return value instanceof DataView ? 'DataView' : null
+function viewIndex(value: object): number {
+  const kind = viewKind ? callOn(value, viewKind) : undefined
+  if (typeof kind === 'string') return getOwnPropertyDescriptor(VIEW_INDEX, kind) ? VIEW_INDEX[kind]! : -1
+  return branded(viewLength, value) ? VIEW_INDEX['DataView']! : -1
 }
 
 class CloneWriter {
-  #bytes = new Uint8Array(256)
-  #view = new DataView(this.#bytes.buffer)
+  #bytes = new Bytes(256)
+  #view = new View(this.#bytes.buffer)
   #length = 0
 
   #reserve(more: number): void {
-    if (this.#length + more <= this.#bytes.length) return
-    const grown = new Uint8Array(Math.max(this.#bytes.length * 2, this.#length + more))
-    grown.set(this.#bytes.subarray(0, this.#length))
+    const capacity = callOn(this.#bytes, typedLength) as number
+    if (this.#length + more <= capacity) return
+    const grown = new Bytes(max(capacity * 2, this.#length + more))
+    callOn(grown, typedSet, callOn(this.#bytes, typedSlice, 0, this.#length))
     this.#bytes = grown
-    this.#view = new DataView(grown.buffer)
+    this.#view = new View(callOn(grown, typedBuffer) as ArrayBuffer)
   }
 
   byte(value: number): void {
@@ -107,13 +194,13 @@ class CloneWriter {
 
   u32(value: number): void {
     this.#reserve(4)
-    this.#view.setUint32(this.#length, value, true)
+    callOn(this.#view, setUint32, this.#length, value, true)
     this.#length += 4
   }
 
   f64(value: number): void {
     this.#reserve(8)
-    this.#view.setFloat64(this.#length, value, true)
+    callOn(this.#view, setFloat64, this.#length, value, true)
     this.#length += 8
   }
 
@@ -121,35 +208,38 @@ class CloneWriter {
     this.u32(value.length)
     this.#reserve(value.length * 2)
     for (let i = 0; i < value.length; i++) {
-      this.#view.setUint16(this.#length, value.charCodeAt(i), true)
+      callOn(this.#view, setUint16, this.#length, callOn(value, charCodeAt, i), true)
       this.#length += 2
     }
   }
 
   raw(bytes: Uint8Array): void {
-    this.u32(bytes.length)
-    this.#reserve(bytes.length)
-    this.#bytes.set(bytes, this.#length)
-    this.#length += bytes.length
+    const length = callOn(bytes, typedLength) as number
+    this.u32(length)
+    this.#reserve(length)
+    callOn(this.#bytes, typedSet, bytes, this.#length)
+    this.#length += length
   }
 
   done(): Uint8Array {
-    return this.#bytes.slice(0, this.#length)
+    return callOn(this.#bytes, typedSlice, 0, this.#length) as Uint8Array
   }
 }
 
 class CloneReader {
   readonly #bytes: Uint8Array
   readonly #view: DataView
+  readonly #length: number
   #at = 0
 
   constructor(bytes: Uint8Array) {
     this.#bytes = bytes
-    this.#view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    this.#length = callOn(bytes, typedLength) as number
+    this.#view = new View(callOn(bytes, typedBuffer) as ArrayBuffer, callOn(bytes, typedOffset) as number, this.#length)
   }
 
   #need(count: number): void {
-    if (this.#at + count > this.#bytes.length) throw failure('The serialized data is truncated.')
+    if (this.#at + count > this.#length) throw failure('The serialized data is truncated.')
   }
 
   byte(): number {
@@ -159,14 +249,14 @@ class CloneReader {
 
   u32(): number {
     this.#need(4)
-    const value = this.#view.getUint32(this.#at, true)
+    const value = callOn(this.#view, getUint32, this.#at, true) as number
     this.#at += 4
     return value
   }
 
   f64(): number {
     this.#need(8)
-    const value = this.#view.getFloat64(this.#at, true)
+    const value = callOn(this.#view, getFloat64, this.#at, true) as number
     this.#at += 8
     return value
   }
@@ -177,8 +267,9 @@ class CloneReader {
     let out = ''
     for (let start = 0; start < length; start += 4096) {
       const units: number[] = []
-      for (let i = start; i < Math.min(length, start + 4096); i++) units.push(this.#view.getUint16(this.#at + i * 2, true))
-      out += String.fromCharCode(...units)
+      const end = min(length, start + 4096)
+      for (let i = start; i < end; i++) defineProperty(units, i - start, data(callOn(this.#view, getUint16, this.#at + i * 2, true)))
+      out += apply(fromCharCode, undefined, units)
     }
     this.#at += length * 2
     return out
@@ -187,13 +278,15 @@ class CloneReader {
   raw(): Uint8Array {
     const length = this.u32()
     this.#need(length)
-    const out = this.#bytes.slice(this.#at, this.#at + length)
+    const out = callOn(this.#bytes, typedSlice, this.#at, this.#at + length) as Uint8Array
     this.#at += length
     return out
   }
 }
 
-function write(out: CloneWriter, value: unknown, memory: Map<object, number>): void {
+type Memory = Map<object, number>
+
+function write(out: CloneWriter, value: unknown, memory: Memory): void {
   if (value === undefined) return out.byte(Tag.Undefined)
   if (value === null) return out.byte(Tag.Null)
   if (value === true) return out.byte(Tag.True)
@@ -204,78 +297,86 @@ function write(out: CloneWriter, value: unknown, memory: Map<object, number>): v
   }
   if (typeof value === 'bigint') {
     out.byte(Tag.BigInt)
-    return out.string(value.toString())
+    return out.string(callOn(value, bigintToString) as string)
   }
   if (typeof value === 'string') {
     out.byte(Tag.String)
     return out.string(value)
   }
-  if (typeof value === 'symbol') throw failure(`${String(value)} could not be cloned.`)
-  if (typeof value === 'function') throw failure(`${(value as { name?: string }).name || 'function'} could not be cloned.`)
+  if (typeof value === 'symbol') throw failure('A symbol could not be cloned.')
+  if (typeof value === 'function') throw failure('A function could not be cloned.')
   const object = value as object
-  const seen = memory.get(object)
+  const seen = callOn(memory, mapGet, object) as number | undefined
   if (seen !== undefined) {
     out.byte(Tag.Reference)
     return out.u32(seen)
   }
-  memory.set(object, memory.size)
+  callOn(memory, mapSet, object, callOn(memory, mapSize!))
   writeObject(out, object, memory)
 }
 
-function writeObject(out: CloneWriter, object: object, memory: Map<object, number>): void {
-  if (branded(Boolean.prototype.valueOf, object)) {
+function writeObject(out: CloneWriter, object: object, memory: Memory): void {
+  if (branded(booleanValue, object)) {
     out.byte(Tag.BooleanObject)
-    return out.byte(Boolean.prototype.valueOf.call(object) ? 1 : 0)
+    return out.byte(callOn(object, booleanValue) ? 1 : 0)
   }
-  if (branded(Number.prototype.valueOf, object)) {
+  if (branded(numberValue, object)) {
     out.byte(Tag.NumberObject)
-    return out.f64(Number.prototype.valueOf.call(object))
+    return out.f64(callOn(object, numberValue) as number)
   }
-  if (branded(BigInt.prototype.valueOf, object)) {
+  if (branded(bigintValue, object)) {
     out.byte(Tag.BigIntObject)
-    return out.string(BigInt.prototype.valueOf.call(object).toString())
+    return out.string(callOn(callOn(object, bigintValue), bigintToString) as string)
   }
-  if (branded(String.prototype.valueOf, object)) {
+  if (branded(stringValue, object)) {
     out.byte(Tag.StringObject)
-    return out.string(String.prototype.valueOf.call(object))
+    return out.string(callOn(object, stringValue) as string)
   }
-  if (branded(Date.prototype.getTime, object)) {
+  if (branded(dateTime, object)) {
     out.byte(Tag.Date)
-    return out.f64(Date.prototype.getTime.call(object))
+    return out.f64(callOn(object, dateTime) as number)
   }
-  if (object instanceof RegExp) {
+  if (branded(regexpSource, object) && object !== RegExpMaker.prototype) {
     out.byte(Tag.RegExp)
-    out.string(object.source)
-    return out.string(object.flags)
+    out.string(callOn(object, regexpSource!) as string)
+    return out.string(callOn(object, regexpFlags) as string)
   }
   if (isArrayBuffer(object)) return writeBuffer(out, object)
   if (sharedLength && branded(sharedLength, object)) throw failure('A SharedArrayBuffer could not be cloned.')
-  if (ArrayBuffer.isView(object)) return writeView(out, object, memory)
+  if (isView(object)) return writeView(out, object, memory)
   if (branded(mapSize, object)) {
     out.byte(Tag.Map)
-    const entries = [...(object as Map<unknown, unknown>)]
+    const entries: [unknown, unknown][] = []
+    const iterator = callOn(object, mapEntries)
+    for (let step = callOn(iterator, mapIteratorNext) as IteratorResult<[unknown, unknown]>; !step.done; step = callOn(iterator, mapIteratorNext) as typeof step) {
+      defineProperty(entries, entries.length, data(step.value))
+    }
     out.u32(entries.length)
-    for (const [key, item] of entries) {
-      write(out, key, memory)
-      write(out, item, memory)
+    for (let i = 0; i < entries.length; i++) {
+      write(out, entries[i]![0], memory)
+      write(out, entries[i]![1], memory)
     }
     return
   }
   if (branded(setSize, object)) {
     out.byte(Tag.Set)
-    const items = [...(object as Set<unknown>)]
+    const items: unknown[] = []
+    const iterator = callOn(object, setValues)
+    for (let step = callOn(iterator, setIteratorNext) as IteratorResult<unknown>; !step.done; step = callOn(iterator, setIteratorNext) as typeof step) {
+      defineProperty(items, items.length, data(step.value))
+    }
     out.u32(items.length)
-    for (const item of items) write(out, item, memory)
+    for (let i = 0; i < items.length; i++) write(out, items[i], memory)
     return
   }
-  if (object instanceof Error) return writeError(out, object)
+  if (inherits(object, ErrorProto)) return writeError(out, object as Error)
   if (brand && writeHost && typeof (object as Record<symbol, unknown>)[brand] === 'function') {
     const payload = writeHost(object)
     out.byte(Tag.Host)
     return write(out, payload, memory)
   }
-  if (isUncloneable(object)) throw failure(`${Object.prototype.toString.call(object).slice(8, -1)} object could not be cloned.`)
-  if (Array.isArray(object)) {
+  if (isUncloneable(object)) throw failure(`${(callOn(object, objectTag) as string).slice(8, -1)} object could not be cloned.`)
+  if (isArray(object)) {
     out.byte(Tag.Array)
     out.u32(object.length)
   } else {
@@ -285,49 +386,64 @@ function writeObject(out: CloneWriter, object: object, memory: Map<object, numbe
 }
 
 function isUncloneable(object: object): boolean {
-  return object instanceof Promise || object instanceof WeakMap || object instanceof WeakSet || (typeof WeakRef === 'function' && object instanceof WeakRef)
+  return inherits(object, PromiseProto) || branded(weakMapHas, object, {}) || branded(weakSetHas, object, {}) || branded(weakRefDeref, object)
 }
 
-function writeProperties(out: CloneWriter, object: object, memory: Map<object, number>): void {
-  const keys = Object.keys(object)
+function writeProperties(out: CloneWriter, object: object, memory: Memory): void {
+  const all = ownKeys(object)
+  const keys: string[] = []
+  for (let i = 0; i < all.length; i++) {
+    const key = all[i]!
+    if (typeof key === 'string' && getOwnPropertyDescriptor(object, key)?.enumerable) defineProperty(keys, keys.length, data(key))
+  }
   out.u32(keys.length)
-  for (const key of keys) {
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!
     out.string(key)
     write(out, (object as Record<string, unknown>)[key], memory)
   }
 }
 
 function writeBuffer(out: CloneWriter, buffer: ArrayBuffer): void {
-  const resizable = buffer as ArrayBuffer & { detached?: boolean; resizable?: boolean; maxByteLength?: number }
-  if (resizable.detached) throw failure('An ArrayBuffer is detached and could not be cloned.')
-  if (resizable.resizable) {
+  if (bufferDetached && callOn(buffer, bufferDetached)) throw failure('An ArrayBuffer is detached and could not be cloned.')
+  if (bufferResizable && callOn(buffer, bufferResizable)) {
     out.byte(Tag.ResizableArrayBuffer)
-    out.f64(resizable.maxByteLength ?? buffer.byteLength)
+    out.f64(bufferMax ? (callOn(buffer, bufferMax) as number) : (callOn(buffer, bufferLength!) as number))
   } else {
     out.byte(Tag.ArrayBuffer)
   }
-  out.raw(new Uint8Array(buffer))
+  out.raw(new Bytes(buffer))
 }
 
-function writeView(out: CloneWriter, view: ArrayBufferView, memory: Map<object, number>): void {
-  const name = viewName(view)
-  if (name === null) throw failure('An ArrayBufferView of an unknown kind could not be cloned.')
+function writeView(out: CloneWriter, view: ArrayBufferView, memory: Memory): void {
+  const index = viewIndex(view)
+  if (index < 0) throw failure('An ArrayBufferView of an unknown kind could not be cloned.')
+  const dataView = VIEWS[index] === 'DataView'
+  const buffer = callOn(view, dataView ? viewBuffer : typedBuffer) as ArrayBuffer
   out.byte(Tag.View)
-  out.byte(VIEWS.indexOf(name))
-  write(out, view.buffer, memory)
-  out.f64(view.byteOffset)
-  const tracking = name !== 'DataView' && (view.buffer as ArrayBuffer & { resizable?: boolean }).resizable === true
-  out.f64(tracking ? -1 : name === 'DataView' ? view.byteLength : (view as unknown as { length: number }).length)
+  out.byte(index)
+  write(out, buffer, memory)
+  out.f64(callOn(view, dataView ? viewOffset : typedOffset) as number)
+  const tracking = !dataView && !!bufferResizable && callOn(buffer, bufferResizable) === true
+  out.f64(tracking ? -1 : (callOn(view, dataView ? viewLength : typedLength) as number))
+}
+
+function own(object: object, key: string): unknown {
+  for (let at: object | null = object; at !== null; at = getPrototypeOf(at)) {
+    const found = getOwnPropertyDescriptor(at, key)
+    if (found) return 'value' in found ? found.value : undefined
+  }
+  return undefined
 }
 
 function writeError(out: CloneWriter, error: Error): void {
   out.byte(Tag.Error)
-  const name = String((error as { name?: unknown }).name)
-  out.string((ERRORS as readonly string[]).includes(name) ? name : 'Error')
-  const message = Object.getOwnPropertyDescriptor(error, 'message')
+  const name = own(error, 'name')
+  out.string(typeof name === 'string' && getOwnPropertyDescriptor(ERROR_MAKERS, name) ? name : 'Error')
+  const message = getOwnPropertyDescriptor(error, 'message')
   if (message && 'value' in message) {
     out.byte(1)
-    out.string(String(message.value))
+    out.string(typeof message.value === 'string' ? message.value : String(message.value))
   } else {
     out.byte(0)
   }
@@ -347,7 +463,7 @@ function read(input: CloneReader, memory: unknown[], hosts: [object, unknown][])
     case Tag.Number:
       return input.f64()
     case Tag.BigInt:
-      return BigInt(input.string())
+      return BigIntOf(input.string())
     case Tag.String:
       return input.string()
     case Tag.Reference: {
@@ -362,74 +478,76 @@ function read(input: CloneReader, memory: unknown[], hosts: [object, unknown][])
 
 function readObject(tag: number, input: CloneReader, memory: unknown[], hosts: [object, unknown][]): unknown {
   const at = memory.length
-  memory.push(undefined)
+  defineProperty(memory, at, data(undefined))
   const keep = <T>(value: T): T => {
     memory[at] = value
     return value
   }
   switch (tag) {
     case Tag.BooleanObject:
-      return keep(Object(input.byte() === 1))
+      return keep(ObjectOf(input.byte() === 1))
     case Tag.NumberObject:
-      return keep(Object(input.f64()))
+      return keep(ObjectOf(input.f64()))
     case Tag.BigIntObject:
-      return keep(Object(BigInt(input.string())))
+      return keep(ObjectOf(BigIntOf(input.string())))
     case Tag.StringObject:
-      return keep(Object(input.string()))
+      return keep(ObjectOf(input.string()))
     case Tag.Date:
-      return keep(new Date(input.f64()))
+      return keep(new DateMaker(input.f64()))
     case Tag.RegExp: {
       const source = input.string()
-      return keep(new RegExp(source, input.string()))
+      return keep(new RegExpMaker(source, input.string()))
     }
     case Tag.ArrayBuffer:
-      return keep(input.raw().buffer)
+      return keep(callOn(input.raw(), typedBuffer) as ArrayBuffer)
     case Tag.ResizableArrayBuffer: {
-      const max = input.f64()
+      const most = input.f64()
       const bytes = input.raw()
-      const Buffer = ArrayBuffer as unknown as new (length: number, options: { maxByteLength: number }) => ArrayBuffer
-      const buffer = new Buffer(bytes.length, { maxByteLength: max })
-      new Uint8Array(buffer).set(bytes)
+      const length = callOn(bytes, typedLength) as number
+      const buffer = new Buffer(length, { maxByteLength: most })
+      callOn(new Bytes(buffer), typedSet, bytes)
       return keep(buffer)
     }
     case Tag.View: {
-      const name = VIEWS[input.byte()]
+      const index = input.byte()
+      const name = VIEWS[index]
       const buffer = read(input, memory, hosts) as ArrayBuffer
       const offset = input.f64()
       const length = input.f64()
-      const Ctor = name ? (globalThis as unknown as Record<string, new (buffer: ArrayBuffer, offset: number, length?: number) => object>)[name] : undefined
-      if (!Ctor) throw failure(`${String(name)} is not available here.`)
-      return keep(length < 0 ? new Ctor(buffer, offset) : new Ctor(buffer, offset, length))
+      const Maker = VIEW_MAKERS[index]
+      if (!Maker) throw failure(`${String(name)} is not available here.`)
+      return keep(length < 0 ? new Maker(buffer, offset) : new Maker(buffer, offset, length))
     }
     case Tag.Map: {
-      const map = keep(new Map<unknown, unknown>())
+      const map = keep(new MapMaker<unknown, unknown>())
       const count = input.u32()
       for (let i = 0; i < count; i++) {
         const key = read(input, memory, hosts)
-        map.set(key, read(input, memory, hosts))
+        callOn(map, mapSet, key, read(input, memory, hosts))
       }
       return map
     }
     case Tag.Set: {
-      const set = keep(new Set<unknown>())
+      const set = keep(new SetMaker<unknown>())
       const count = input.u32()
-      for (let i = 0; i < count; i++) set.add(read(input, memory, hosts))
+      for (let i = 0; i < count; i++) callOn(set, setAdd, read(input, memory, hosts))
       return set
     }
     case Tag.Error: {
       const name = input.string()
-      const Ctor = (globalThis as unknown as Record<string, ErrorConstructor>)[(ERRORS as readonly string[]).includes(name) ? name : 'Error'] ?? Error
-      const error = keep(Object.create(Ctor.prototype) as Error)
-      if (input.byte() === 1) Object.defineProperty(error, 'message', { value: input.string(), writable: true, configurable: true })
+      const Maker = getOwnPropertyDescriptor(ERROR_MAKERS, name) ? ERROR_MAKERS[name]! : ERROR_MAKERS['Error']!
+      const error = keep(Reflect.construct(Object, [], Maker) as Error)
+      if (input.byte() === 1) defineProperty(error, 'message', bare({ value: input.string(), writable: true, enumerable: false, configurable: true }))
       return error
     }
     case Tag.Host: {
       const placeholder = keep({})
-      hosts.push([placeholder, read(input, memory, hosts)])
+      defineProperty(hosts, hosts.length, data([placeholder, read(input, memory, hosts)]))
       return placeholder
     }
     case Tag.Array: {
-      const array = keep(new Array<unknown>(input.u32()))
+      const array: unknown[] = keep([])
+      defineProperty(array, 'length', bare({ value: input.u32() }))
       readProperties(input, array, memory, hosts)
       return array
     }
@@ -444,7 +562,7 @@ function readProperties(input: CloneReader, target: object, memory: unknown[], h
   const count = input.u32()
   for (let i = 0; i < count; i++) {
     const key = input.string()
-    Object.defineProperty(target, key, { value: read(input, memory, hosts), writable: true, enumerable: true, configurable: true })
+    defineProperty(target, key, data(read(input, memory, hosts)))
   }
   return target
 }
@@ -459,7 +577,7 @@ export const StructuredClone = {
   serialize(value: unknown): Uint8Array {
     const out = new CloneWriter()
     out.byte(VERSION)
-    write(out, value, new Map())
+    write(out, value, new MapMaker())
     return out.done()
   },
 

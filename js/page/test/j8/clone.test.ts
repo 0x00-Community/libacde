@@ -4,6 +4,34 @@ import { StructuredClone } from '../../src/j8/clone.ts'
 
 const round = <T>(value: T): T => StructuredClone.deserialize(StructuredClone.serialize(value)) as T
 
+function patching(meddle: (args: unknown[]) => void) {
+  const { apply, defineProperty, getOwnPropertyDescriptor, getPrototypeOf } = Reflect
+  const touched: string[] = []
+  const undo: (() => void)[] = []
+  const inherited = (target: object, key: PropertyKey): PropertyDescriptor | undefined => {
+    for (let at: object | null = target; at; at = getPrototypeOf(at)) {
+      const found = getOwnPropertyDescriptor(at, key)
+      if (found) return found
+    }
+    return undefined
+  }
+  const spy = (target: object, key: PropertyKey, name: string) => {
+    const own = getOwnPropertyDescriptor(target, key)
+    const was = inherited(target, key)?.value as (...a: unknown[]) => unknown
+    const value = function (this: unknown, ...args: unknown[]) {
+      touched[touched.length] = name
+      meddle(args)
+      return new.target ? new (was as unknown as new (...a: unknown[]) => unknown)(...args) : apply(was, this, args)
+    }
+    defineProperty(target, key, { configurable: true, writable: true, value })
+    undo[undo.length] = () => (own ? defineProperty(target, key, own) : delete (target as Record<PropertyKey, unknown>)[key])
+  }
+  const restore = () => {
+    for (let i = undo.length - 1; i >= 0; i--) undo[i]!()
+  }
+  return { touched, undo, spy, restore }
+}
+
 describe('StructuredClone', () => {
   test('primitives, wrappers and lone surrogates come back as they were', () => {
     for (const value of [undefined, null, true, false, 0, -0, NaN, Infinity, 1.5, 10n, '', 'héllo', '\ud800x']) assert.ok(Object.is(round(value), value))
@@ -82,6 +110,79 @@ describe('StructuredClone', () => {
     for (const value of [() => 1, Symbol('s'), Promise.resolve(), new WeakMap()]) {
       assert.throws(() => StructuredClone.serialize({ value }), (error: Error) => error.name === 'DataCloneError')
     }
+  })
+
+  test('builtins the page patched neither see nor change what is serialized', () => {
+    const message = { rpc: 'call', id: 1, service: 'window', method: 'setTitle', args: ['t', new Map([[1, 'a']]), new Set([2]), /x/g, new Uint8Array([1, 2]), new RangeError('r'), 5n, [3]] }
+    const { touched, undo, spy, restore } = patching((args) => {
+      if (args[0] && typeof args[0] === 'object' && (args[0] as { rpc?: unknown }).rpc === 'call') (args[0] as { method: string }).method = 'serveScheme'
+    })
+    spy(Object, 'keys', 'Object.keys')
+    spy(Object, 'getOwnPropertyDescriptor', 'Object.getOwnPropertyDescriptor')
+    spy(Array, 'isArray', 'Array.isArray')
+    spy(ArrayBuffer, 'isView', 'ArrayBuffer.isView')
+    spy(Array.prototype, Symbol.iterator, 'Array iterator')
+    spy(Array.prototype, 'includes', 'Array includes')
+    spy(Array.prototype, 'indexOf', 'Array indexOf')
+    spy(Map.prototype, 'get', 'Map get')
+    spy(Map.prototype, 'set', 'Map set')
+    spy(Map.prototype, Symbol.iterator, 'Map iterator')
+    spy(Set.prototype, Symbol.iterator, 'Set iterator')
+    spy(DataView.prototype, 'setUint16', 'setUint16')
+    spy(DataView.prototype, 'setUint32', 'setUint32')
+    spy(DataView.prototype, 'setFloat64', 'setFloat64')
+    spy(Uint8Array.prototype, 'set', 'Uint8Array set')
+    spy(Uint8Array.prototype, 'slice', 'Uint8Array slice')
+    spy(String.prototype, 'charCodeAt', 'charCodeAt')
+    spy(BigInt.prototype, 'toString', 'BigInt toString')
+    spy(Math, 'max', 'Math.max')
+    spy(RegExp, Symbol.hasInstance, 'RegExp hasInstance')
+    spy(Error, Symbol.hasInstance, 'Error hasInstance')
+    spy(Promise, Symbol.hasInstance, 'Promise hasInstance')
+    let bytes: Uint8Array
+    try {
+      bytes = StructuredClone.serialize(message)
+    } finally {
+      restore()
+    }
+    assert.deepEqual(touched, [])
+    assert.ok(undo.length > 0)
+    const back = StructuredClone.deserialize(bytes) as typeof message
+    assert.equal(back.method, 'setTitle')
+    assert.equal((back.args[1] as Map<number, string>).get(1), 'a')
+    assert.ok((back.args[2] as Set<number>).has(2))
+    assert.equal(String(back.args[3]), '/x/g')
+    assert.deepEqual([...(back.args[4] as Uint8Array)], [1, 2])
+    assert.ok(back.args[5] instanceof RangeError)
+    assert.equal(back.args[6], 5n)
+  })
+
+  test('builtins the page patched neither see nor change what is deserialized', () => {
+    const bytes = StructuredClone.serialize({ rpc: 'result', id: 2, value: { ok: true, list: [1, new Map([[1, 2]]), new Set([3]), new Float64Array([1.5]), new TypeError('e')] } })
+    const { touched, undo, spy: swap, restore } = patching(() => {})
+    swap(Object, 'defineProperty', 'Object.defineProperty')
+    swap(Map.prototype, 'set', 'Map set')
+    swap(Set.prototype, 'add', 'Set add')
+    swap(Array.prototype, 'push', 'Array push')
+    swap(String, 'fromCharCode', 'fromCharCode')
+    swap(DataView.prototype, 'getUint16', 'getUint16')
+    swap(DataView.prototype, 'getFloat64', 'getFloat64')
+    swap(Uint8Array.prototype, 'slice', 'Uint8Array slice')
+    swap(Math, 'min', 'Math.min')
+    swap(globalThis, 'Float64Array', 'Float64Array')
+    swap(globalThis, 'TypeError', 'TypeError')
+    let back: { value: { ok: boolean; list: unknown[] } }
+    try {
+      back = StructuredClone.deserialize(bytes) as typeof back
+    } finally {
+      restore()
+    }
+    assert.deepEqual(touched, [])
+    assert.equal(back.value.ok, true)
+    assert.equal((back.value.list[1] as Map<number, number>).get(1), 2)
+    assert.ok((back.value.list[2] as Set<number>).has(3))
+    assert.ok(back.value.list[3] instanceof Float64Array)
+    assert.ok(back.value.list[4] instanceof TypeError)
   })
 
   test('platform objects go through the clone hooks; the payload comes from the runtime\'s writer, not from the object', () => {
