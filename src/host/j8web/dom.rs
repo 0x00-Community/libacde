@@ -246,19 +246,17 @@ fn input<'s>(a: &mut Scope<'s, '_>, value: JsValue<'s>, depth: usize) -> Result<
         return Ok(Input::Other);
     }
     if a.is_array(value)? {
-        let items = a.to_list(value)?;
+        let items = a.list_from_array_like(value)?;
         return items.into_iter().map(|item| input(a, item, depth - 1)).collect::<Result<_, _>>().map(Input::Array);
     }
-    let global: JsValue<'s> = a.context.global.into();
-    let object_ctor = a.get_named(global, "Object")?;
-    let entries = a.get_named(object_ctor, "entries")?;
-    let pairs = a.call(entries, object_ctor, &[value])?;
     let mut fields = Vec::new();
-    for pair in a.to_list(pairs)? {
-        let pair = a.to_list(pair)?;
-        let (Some(key), Some(field)) = (pair.first().copied(), pair.get(1).copied()) else { continue };
-        let key = String::from(&**a.to_string(key)?);
-        fields.push((key, input(a, field, depth - 1)?));
+    for key in a.own_property_keys(object)? {
+        let j8::frame::PropertyKey::String(name) = key else { continue };
+        if !a.get_own_property(object, key.key())?.is_some_and(|property| property.enumerable) {
+            continue;
+        }
+        let field = a.get_key(value, key.key(), value)?;
+        fields.push((String::from(&**name), input(a, field, depth - 1)?));
     }
     Ok(Input::Object(fields))
 }
@@ -458,6 +456,43 @@ mod tests {
                 assert!(matches!(native.input(0), Input::Bytes(bytes) if bytes == [2, 3]));
                 assert!(!native.with_bytes_mut(0, &mut |_| panic!("immutable buffer was writable")));
             });
+        });
+    }
+
+    #[test]
+    fn natives_read_their_arguments_without_the_page_s_builtins() {
+        use j8::frame::{ScriptKind, Source};
+
+        let platform = j8::platform::DefaultPlatform::default();
+        j8::EventLoopSet::scope(&platform, std::num::NonZeroUsize::MIN, |set| {
+            let runtime = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            let text = r#"
+globalThis.seen = [];
+const bytes = new Uint8Array([7, 8]);
+const look = (name) => function (...args) { seen.push(name); throw new Error(name + ' was called'); };
+Object.entries = look('Object.entries');
+Object.keys = look('Object.keys');
+Array.prototype[Symbol.iterator] = look('Array iterator');
+Object.defineProperty(Object.prototype, 'hidden', { get() { seen.push('inherited getter'); return 1; } });
+({ key: bytes, list: [1, 'two', { deep: true }] })
+"#;
+            let value = runtime.eval(&Source { file: "patched.js", text }, ScriptKind::Classic).unwrap();
+            runtime.enter(|a| {
+                let args = [a.local(&value)];
+                let mut native = J8Args { a, args: &args };
+                let Input::Object(fields) = native.input(0) else { panic!("an object") };
+                let names: Vec<_> = fields.iter().map(|(name, _)| name.as_str()).collect();
+                assert_eq!(names, ["key", "list"]);
+                assert!(matches!(&fields[0].1, Input::Bytes(bytes) if bytes == &[7, 8]));
+                let Input::Array(items) = &fields[1].1 else { panic!("an array") };
+                assert!(matches!(items.as_slice(), [Input::Number(n), Input::String(s), Input::Object(deep)] if *n == 1.0 && s == "two" && deep.len() == 1));
+            });
+            let seen = runtime.eval(&Source { file: "seen.js", text: "seen.join()" }, ScriptKind::Classic).unwrap();
+            let seen = runtime.enter(|a| {
+                let seen = a.local(&seen);
+                a.text_of(seen).map(|text| text.to_string()).unwrap_or_default()
+            });
+            assert_eq!(seen, "", "the page's replacements ran");
         });
     }
 
