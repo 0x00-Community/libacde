@@ -235,3 +235,7 @@ mod tests {
         assert_eq!(sys_seen_by_the_entry(&crate::host::sys::page_tables()), format!("true,{}", expected.join(",")));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/page_reads.rs"]
+mod page_reads;

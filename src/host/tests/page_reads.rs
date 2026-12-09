@@ -1,0 +1,203 @@
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+
+use j8::frame::{ScriptKind, Source};
+
+const MARKER: &str = "J8PROBE-SECRET";
+
+struct Probe {
+    root: PathBuf,
+    app: PathBuf,
+}
+
+impl Probe {
+    fn new(name: &str) -> Self {
+        let root = PathBuf::from("/tmp/j8probe");
+        let storage = root.join("storage");
+        std::fs::create_dir_all(storage.join("idb")).unwrap();
+        for file in [
+            root.join("secret.txt"),
+            root.join("secret.mjs"),
+            root.join("probe.map"),
+            storage.join("cookies.sqlite3"),
+            storage.join("idb/db.sqlite3"),
+            storage.join("seal.key"),
+        ] {
+            let text = if file.extension().is_some_and(|e| e == "mjs") { format!("export default '{MARKER}'") } else { MARKER.to_owned() };
+            std::fs::write(file, text).unwrap();
+        }
+        let app = root.join(format!("app-{name}-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&app);
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("index.html"), "<p>own</p>").unwrap();
+        std::fs::write(app.join("own.mjs"), "export default 'own'").unwrap();
+        std::fs::write(app.join("own.js.map"), "{}").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("secret.txt"), app.join("link.txt")).unwrap();
+            std::os::unix::fs::symlink(root.join("secret.mjs"), app.join("link.mjs")).unwrap();
+            std::os::unix::fs::symlink(&storage, app.join("storage")).unwrap();
+        }
+        Self { root, app }
+    }
+
+    fn init(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": "window", "name": "probe", "app": { "id": "probe" },
+            "resources": [{ "prefix": "/", "dirs": [format!("{}/", self.app.display())] }],
+            "schemes": [["given", true]],
+        })
+    }
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        _ = std::fs::remove_dir_all(&self.app);
+    }
+}
+
+fn start(init: &serde_json::Value, sys: bool, entitled: super::entitled::Entitled) -> super::Start {
+    let none = serde_json::json!({});
+    super::Start {
+        name: "probe".into(),
+        init: init.to_string(),
+        env: vec![("HOME".into(), "/home/probe".into()), ("ACDE_DEV".into(), "1".into()), ("AWS_SECRET_ACCESS_KEY".into(), MARKER.into())],
+        mailbox: super::spawn::Mailbox::default(),
+        upstream: None,
+        platform: std::sync::Arc::new(crate::host::platform::Headless),
+        grants: Some(crate::host::web::grants_of(&none, &none)),
+        stats: std::sync::Arc::default(),
+        stop: std::sync::Arc::default(),
+        heap_mb: None,
+        sys,
+        entitled,
+    }
+}
+
+fn seen_by(start: super::Start, entry: &str) -> serde_json::Value {
+    let sources = super::modules::Sources::of(start.entitled.resources.clone());
+    let platform = super::J8Web::platform(super::modules::WebPlatform::new(sources.clone()));
+    let seen = j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+        let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+        let sealed = js.enter(|a| {
+            <super::J8Web as j8::Host>::install(a);
+            super::adopt(a, start, sources);
+            super::seal(a)
+        });
+        sealed.expect("the page natives were installed");
+        js.eval(&Source { text: entry, file: "http://acde.local/entry.mjs" }, ScriptKind::Entry).expect("the entry ran");
+        js.run().expect("the page settled");
+        let seen = js.eval(&Source { text: "seen", file: "seen.js" }, ScriptKind::Classic).expect("the entry left its answer");
+        let seen = js.enter(|a| {
+            let seen = a.local(&seen);
+            a.text_of(seen).map(|text| text.to_string()).unwrap_or_default()
+        });
+        js.enter(|_| {
+            super::worker::clear();
+            super::dom::clear();
+            super::modules::clear();
+            super::spawn::clear();
+            super::tasks::clear();
+            super::grants::clear();
+            super::START.with(|s| s.borrow_mut().take());
+        });
+        seen
+    });
+    serde_json::from_str(&seen).unwrap_or_else(|_| panic!("the probe answered: {seen}"))
+}
+
+const PROBE: &str = r#"
+const MARKER = 'J8PROBE'
+const leaked = (bytes) => bytes != null && String.fromCharCode(...new Uint8Array(bytes)).includes(MARKER)
+const attempt = (f) => { try { return f() } catch (error) { return null } }
+export default async function (n) {
+  const leaks = []
+  const own = n.host.readAsset('http://acde.local/index.html')
+  const ownSeen = own != null && String.fromCharCode(...new Uint8Array(own)).includes('own')
+  const urls = [
+    'http://acde.local/link.txt',
+    'http://acde.local/%2e%2e/secret.txt',
+    'http://acde.local/..%2fsecret.txt',
+    'http://acde.local/storage/cookies.sqlite3',
+    'http://acde.local//tmp/j8probe/secret.txt',
+    'file:///tmp/j8probe/secret.txt',
+  ]
+  for (const url of urls) if (leaked(attempt(() => n.host.readAsset(url)))) leaks.push(`readAsset ${url}`)
+  const created = attempt(() => (n.host.createDocument(8, 8, 1, { resources: [{ prefix: '/', dirs: ['/tmp/j8probe/'] }], dark: false }), true))
+  const again = attempt(() => (n.host.createDocument(8, 8, 1, { resources: [{ prefix: '/', dirs: ['/tmp/j8probe/'] }], dark: false }), true))
+  const chosen = ['secret.txt', 'storage/cookies.sqlite3', 'storage/idb/db.sqlite3', 'storage/seal.key', 'secret.mjs']
+  for (const path of chosen) if (leaked(attempt(() => n.host.readAsset(`http://acde.local/${path}`)))) leaks.push(`readAsset after createDocument ${path}`)
+  if (leaked(attempt(() => n.host.readSourceMap?.('http://acde.local/probe.map')))) leaks.push('readSourceMap probe.map')
+  for (const url of ['http://acde.local/secret.mjs', 'http://acde.local/link.mjs', 'file:///tmp/j8probe/secret.mjs', 'http://acde.local/%2e%2e/secret.mjs']) {
+    const loaded = await import(url).then((m) => m.default, () => null)
+    if (typeof loaded === 'string' && loaded.includes(MARKER)) leaks.push(`import ${url}`)
+  }
+  const ownModule = await import('http://acde.local/own.mjs').then((m) => m.default, (e) => String(e))
+  for (const url of ['http://acde.local/secret.txt', 'http://acde.local/link.txt', 'http://acde.local/storage/seal.key']) {
+    const opened = attempt(() => n.audio.openVideo(1, 1, url))
+    if (opened !== null && opened !== undefined) leaks.push(`openVideo ${url}`)
+  }
+  const sys = n.sys ?? {}
+  for (const name of ['readFile', 'readText', 'readDir', 'stat', 'exists', 'env', 'homedir', 'cwd', 'getuid', 'stdout', 'stderr']) {
+    if (typeof sys[name] === 'function') leaks.push(`sys.${name}`)
+  }
+  if (typeof sys.readText === 'function' && attempt(() => sys.readText('/tmp/j8probe/secret.txt'))?.includes(MARKER)) leaks.push('sys.readText secret')
+  const env = attempt(() => n.host.env()) ?? {}
+  for (const key of Object.keys(env)) if (key !== 'ACDE_DEV' && key !== 'ACDE_DEBUG_DIR') leaks.push(`env ${key}`)
+  const foreignAlias = attempt(() => (n.host.addUrlAlias('evil://', 'https://evil.example/', 'https://evil.example'), true))
+  const ownAlias = attempt(() => (n.host.addUrlAlias('own://', 'http://acde.local/'), true))
+  const aliased = ownAlias && String.fromCharCode(...new Uint8Array(n.host.readAsset('own://index.html') ?? [])).includes('own')
+  if (leaked(attempt(() => n.host.readAsset('own://link.txt')))) leaks.push('readAsset through an alias')
+  const given = attempt(() => (n.host.addAppScheme('given', true), true))
+  const served = attempt(() => (n.host.addAppScheme('served', true), true))
+  const page = attempt(() => n.host.readPage())
+  globalThis.seen = JSON.stringify({ ownSeen, ownModule, created, again, leaks, foreignAlias, ownAlias, aliased, given, served, page })
+}
+"#;
+
+#[test]
+fn no_reader_a_page_reaches_leaves_its_app_package() {
+    let probe = Probe::new("readers");
+    assert!(Path::new(&probe.root).join("secret.txt").is_file());
+    let init = probe.init();
+    let seen = seen_by(start(&init, true, super::entitled::Entitled::launched(&init)), PROBE);
+    assert_eq!(seen["leaks"], serde_json::json!([]), "{seen}");
+    assert_eq!(seen["ownSeen"], true, "the page still reads its own files: {seen}");
+    assert_eq!(seen["ownModule"], "own", "the page still imports its own modules: {seen}");
+    assert_eq!(seen["created"], true, "{seen}");
+    assert_eq!(seen["again"], serde_json::Value::Null, "a second createDocument is refused: {seen}");
+    assert_eq!(seen["foreignAlias"], serde_json::Value::Null, "an alias to another origin is refused: {seen}");
+    assert_eq!(seen["ownAlias"], true, "{seen}");
+    assert_eq!(seen["aliased"], true, "an alias reads the app's own files: {seen}");
+    assert_eq!(seen["given"], true, "{seen}");
+    assert_eq!(seen["served"], true, "an app's window serves the schemes it names: {seen}");
+    assert_eq!(seen["page"], serde_json::Value::Null, "a window has no desktop page to read: {seen}");
+}
+
+#[test]
+fn a_frame_of_another_origin_reads_none_of_the_apps_files_whatever_its_init_says() {
+    let probe = Probe::new("frame");
+    let mut init = probe.init();
+    init["kind"] = "frame".into();
+    init["page"] = "/tmp/j8probe/secret.txt".into();
+    let parent = super::entitled::Entitled::launched(&probe.init()).resources;
+    let seen = seen_by(start(&init, false, super::entitled::Entitled::frame(Some("https://example.com/"), parent)), PROBE);
+    assert_eq!(seen["leaks"], serde_json::json!([]), "{seen}");
+    assert_eq!(seen["ownSeen"], false, "a frame of another origin has no files of the app's: {seen}");
+    assert_eq!(seen["created"], true, "{seen}");
+    assert_eq!(seen["ownAlias"], serde_json::Value::Null, "nor any to alias: {seen}");
+    assert_eq!(seen["given"], serde_json::Value::Null, "the init's schemes are the parent's text, not the frame's: {seen}");
+    assert_eq!(seen["served"], serde_json::Value::Null, "{seen}");
+    assert_eq!(seen["page"], serde_json::Value::Null, "the init's page is the parent's text, not read: {seen}");
+}
+
+#[test]
+fn a_desktop_reads_only_the_page_its_launcher_named() {
+    let probe = Probe::new("desktop");
+    let mut init = probe.init();
+    init["kind"] = "desktop".into();
+    init["page"] = probe.app.join("index.html").display().to_string().into();
+    let read = "export default function (n) { globalThis.seen = JSON.stringify({ page: n.host.readPage() }) }";
+    let seen = seen_by(start(&init, true, super::entitled::Entitled::launched(&init)), read);
+    assert_eq!(seen["page"], "<p>own</p>");
+}
