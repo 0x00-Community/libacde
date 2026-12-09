@@ -146,8 +146,16 @@ fn create_document(width: f64, height: f64, scale: f64, look: Option<serde_json:
 }
 
 fn read_page() -> crate::host::binding::Value {
-    let page = super::with_start(|start| start.entitled.page.clone()).flatten();
-    page.and_then(|page| std::fs::read(&page).inspect_err(|e| log::warn!("j8: the desktop page {}: {e}", page.display())).ok())
+    let page = super::with_start(|start| {
+        let page = start.entitled.page.as_deref()?;
+        let inside = start.entitled.resources.iter().flat_map(|r| &r.dirs).find_map(|dir| crate::render::within(std::path::Path::new(dir), page));
+        if inside.is_none() {
+            log::warn!("j8: the desktop page {} is no file under the desktop's asset folders", page.display());
+        }
+        inside
+    });
+    page.flatten()
+        .and_then(|page| std::fs::read(&page).inspect_err(|e| log::warn!("j8: the desktop page {}: {e}", page.display())).ok())
         .map_or(crate::host::binding::Value::Null, |bytes| String::from_utf8_lossy(&bytes).into_owned().into())
 }
 

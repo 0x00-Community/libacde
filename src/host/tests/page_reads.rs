@@ -201,3 +201,20 @@ fn a_desktop_reads_only_the_page_its_launcher_named() {
     let seen = seen_by(start(&init, true, super::entitled::Entitled::launched(&init)), read);
     assert_eq!(seen["page"], "<p>own</p>");
 }
+
+#[test]
+fn a_desktop_page_that_leaves_its_asset_folders_is_not_read() {
+    let probe = Probe::new("outside");
+    let read = "export default function (n) { globalThis.seen = JSON.stringify({ page: n.host.readPage() }) }";
+    let mut pages = vec![probe.app.join("../secret.txt"), probe.root.join("secret.txt")];
+    if cfg!(unix) {
+        pages.push(probe.app.join("link.txt"));
+    }
+    for page in pages {
+        let mut init = probe.init();
+        init["kind"] = "desktop".into();
+        init["page"] = page.display().to_string().into();
+        let seen = seen_by(start(&init, true, super::entitled::Entitled::launched(&init)), read);
+        assert_eq!(seen["page"], serde_json::Value::Null, "{}: {seen}", page.display());
+    }
+}
