@@ -152,13 +152,8 @@ impl Realm {
         self.sandbox.as_ref()
     }
 
-    pub(crate) fn app_schemes(&self) -> &[String] {
-        &self.app_schemes
-    }
-
     pub(crate) fn owns(&self, origin: &Origin) -> bool {
-        let Origin::Tuple(origin) = origin else { return false };
-        origin == HOME || self.app_schemes.iter().any(|scheme| origin.strip_prefix(scheme.as_str()).is_some_and(|rest| rest.starts_with("://")))
+        owned(origin, &self.app_schemes)
     }
 
     pub(crate) fn is_app_owned(&self) -> bool {
@@ -190,8 +185,65 @@ impl Realm {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Authority {
+    origin: Origin,
+    app_schemes: Vec<String>,
+    app_owned: bool,
+    reach: Space,
+}
+
+impl Authority {
+    pub(crate) fn of(realm: &Realm) -> Self {
+        Self { origin: realm.origin.clone(), app_schemes: realm.app_schemes.clone(), app_owned: realm.is_app_owned(), reach: realm.reach() }
+    }
+
+    pub(crate) fn meet(self, other: Option<&Self>) -> Self {
+        let Some(other) = other else { return self };
+        let origin = if self.origin == other.origin { self.origin } else { Origin::opaque() };
+        Self { origin, app_schemes: self.app_schemes, app_owned: self.app_owned && other.app_owned, reach: self.reach.min(other.reach) }
+    }
+
+    pub(crate) fn origin(&self) -> &Origin {
+        &self.origin
+    }
+
+    pub(crate) fn app_schemes(&self) -> &[String] {
+        &self.app_schemes
+    }
+
+    pub(crate) fn owns(&self, origin: &Origin) -> bool {
+        owned(origin, &self.app_schemes)
+    }
+
+    pub(crate) fn is_app_owned(&self) -> bool {
+        self.app_owned
+    }
+
+    pub(crate) fn reach(&self) -> Space {
+        self.reach
+    }
+
+    pub(crate) fn may_go_to(&self, url: &str) -> bool {
+        let Ok(url) = url::Url::parse(url) else { return false };
+        if self.owns(&Origin::of(&url, &self.app_schemes)) && !self.app_owned {
+            return false;
+        }
+        host_space(&url) <= self.reach
+    }
+}
+
+fn owned(origin: &Origin, app_schemes: &[String]) -> bool {
+    let Origin::Tuple(origin) = origin else { return false };
+    origin == HOME || app_schemes.iter().any(|scheme| origin.strip_prefix(scheme.as_str()).is_some_and(|rest| rest.starts_with("://")))
+}
+
 fn space_of(origin: &str) -> Space {
-    match url::Url::parse(origin).ok().and_then(|url| url.host().map(|host| host.to_owned())) {
+    url::Url::parse(origin).map_or(Space::Public, |url| host_space(&url))
+}
+
+fn host_space(url: &url::Url) -> Space {
+    match url.host().map(|host| host.to_owned()) {
         Some(url::Host::Domain(name)) if name.eq_ignore_ascii_case("localhost") || name.to_ascii_lowercase().ends_with(".localhost") => Space::Local,
         Some(url::Host::Ipv4(address)) => crate::runtime::address_space(address.into()),
         Some(url::Host::Ipv6(address)) => crate::runtime::address_space(address.into()),

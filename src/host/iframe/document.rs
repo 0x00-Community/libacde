@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 
 use crate::host::binding::Value;
-use crate::host::origin::{self, HOME, Held, Origin, Realm};
+use crate::host::origin::{self, Authority, HOME, Held, Origin};
 use crate::render::Resource;
 use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect};
 
@@ -14,7 +14,7 @@ const ACCEPT: &str = "text/html,application/xhtml+xml,*/*;q=0.8";
 pub(super) struct Load {
     pub(super) url: String,
     pub(super) srcdoc: Option<String>,
-    pub(super) initiator: Realm,
+    pub(super) initiator: Authority,
     pub(super) resources: Vec<Resource>,
     pub(super) user_agent: Option<String>,
 }

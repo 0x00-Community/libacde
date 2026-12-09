@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::host::binding::{Args, Error, ErrorKind, Slab, Value};
-use crate::host::origin::{Realm, Sandbox};
+use crate::host::origin::{Authority, Realm, Sandbox};
 use crate::host::realm::realm_local;
 use crate::model::{Event, Inbox};
 
@@ -41,7 +41,7 @@ struct Ledger {
 realm_local! {
     static FRAMES: RefCell<Slab<Frame>> = RefCell::default();
     static PUMPED: RefCell<Ledger> = RefCell::default();
-    static REQUESTED: RefCell<std::collections::HashMap<u32, Realm>> = RefCell::default();
+    static REQUESTED: RefCell<std::collections::HashMap<u32, Authority>> = RefCell::default();
 }
 
 fn failed(message: impl std::fmt::Display) -> Error {
@@ -101,9 +101,13 @@ fn remember(element: u32, link: &link::Link) {
     }
 }
 
-fn initiator(element: u32, parent: Realm) -> Realm {
+fn initiator(element: u32, parent: &Realm) -> Authority {
     FRAMES.with(|f| f.borrow().iter().filter(|(_, frame)| frame.element == element).for_each(|(_, frame)| remember(element, &frame.link)));
-    REQUESTED.with(|r| r.borrow_mut().remove(&element)).unwrap_or(parent)
+    REQUESTED.with(|r| r.borrow_mut().remove(&element)).unwrap_or_else(|| Authority::of(parent))
+}
+
+fn relayed<'a>(links: impl IntoIterator<Item = &'a link::Link>) -> Option<Authority> {
+    links.into_iter().filter_map(link::Link::take_ancestor).reduce(|least, other| least.meet(Some(&other)))
 }
 
 fn open(args: &mut dyn Args) -> Result<Value, Error> {
@@ -129,7 +133,7 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let child = parent_realm.frame(request.sandbox.clone());
     let init = described(&given, &request, &child, &name, size, &entitled);
     let user_agent = given.get("navigator").and_then(|n| n.get("userAgent")).and_then(serde_json::Value::as_str).map(str::to_owned);
-    let initiator = initiator(element, parent_realm.clone());
+    let initiator = initiator(element, &parent_realm);
     let load = document::Load { url: request.url, srcdoc: request.srcdoc, initiator, resources: crate::host::dom::resources(), user_agent };
     let origin = child.held();
     let link = link::Link::new(id, depth, origin.clone(), load);
@@ -273,7 +277,13 @@ crate::host::binding::natives! { pub(crate) IFRAMES:
         Ok(Value::Undefined)
     }
     "postParent" => fn post_parent_native(args) {
-        link::to_parent(link::letter(args, 0));
+        let letter = link::letter(args, 0);
+        let relayed = if link::NAVIGATING.contains(&letter.kind.as_str()) {
+            FRAMES.with(|f| relayed(f.borrow().values().map(|frame| &*frame.link)))
+        } else {
+            None
+        };
+        link::to_parent(letter, relayed.as_ref());
         Ok(Value::Undefined)
     }
     "onParent" => fn on_parent_native(args) {

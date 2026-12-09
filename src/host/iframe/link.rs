@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::host::binding::{Args, Callback, Value};
-use crate::host::origin::{self, Held, Origin};
+use crate::host::origin::{self, Authority, Held, Origin};
 use crate::host::realm::realm_local;
 
 pub(super) struct Link {
@@ -12,7 +12,8 @@ pub(super) struct Link {
     parent_origin: Held,
     child_origin: Held,
     load: Mutex<Option<super::document::Load>>,
-    navigation: Mutex<Option<origin::Realm>>,
+    navigation: Mutex<Option<Authority>>,
+    ancestor: Mutex<Option<Authority>>,
     child: Mutex<Mailbox>,
 }
 
@@ -27,6 +28,8 @@ pub(super) struct Letter {
     pub(super) target: String,
     pub(super) data: Option<Vec<u8>>,
 }
+
+pub(super) const NAVIGATING: [&str; 4] = ["navigate", "parent", "top", "open"];
 
 realm_local! {
     static LISTENER: RefCell<Option<Callback>> = const { RefCell::new(None) };
@@ -68,6 +71,7 @@ impl Link {
             child_origin,
             load: Mutex::new(Some(load)),
             navigation: Mutex::default(),
+            ancestor: Mutex::default(),
             child: Mutex::default(),
         })
     }
@@ -85,9 +89,24 @@ impl Link {
         }
     }
 
-    fn to_parent(&self, letter: Letter) {
-        if letter.kind == "navigate" {
-            *lock(&self.navigation) = Some(origin::current());
+    fn to_parent(&self, letter: Letter, relayed: Option<&Authority>) {
+        if NAVIGATING.contains(&letter.kind.as_str()) {
+            let authority = Authority::of(&origin::current()).meet(relayed);
+            let url = letter.data.as_deref().map(String::from_utf8_lossy).unwrap_or_default();
+            if !authority.may_go_to(&url) {
+                log::warn!(
+                    "{}: a frame's '{}' to {} is refused: neither it nor the frames it relays for may go there",
+                    crate::host::rt::web_name(),
+                    letter.kind,
+                    url.chars().take(120).collect::<String>()
+                );
+                return;
+            }
+            match letter.kind.as_str() {
+                "navigate" => *lock(&self.navigation) = Some(authority),
+                "parent" | "top" => *lock(&self.ancestor) = Some(authority),
+                _ => {}
+            }
         }
         let Some(parent) = &self.parent else { return };
         let Some(letter) = addressed(letter, &self.parent_origin) else { return };
@@ -104,8 +123,12 @@ impl Link {
         mailbox.listener = Some(listener);
     }
 
-    pub(super) fn take_navigation(&self) -> Option<origin::Realm> {
+    pub(super) fn take_navigation(&self) -> Option<Authority> {
         lock(&self.navigation).take()
+    }
+
+    pub(super) fn take_ancestor(&self) -> Option<Authority> {
+        lock(&self.ancestor).take()
     }
 
     fn take_load(&self) -> Option<(super::document::Load, Held)> {
@@ -139,9 +162,9 @@ pub(super) fn listen_parent(listener: Callback) {
     }
 }
 
-pub(super) fn to_parent(letter: Letter) {
+pub(super) fn to_parent(letter: Letter, relayed: Option<&Authority>) {
     if let Some(link) = UP.with(|u| u.borrow().clone()) {
-        link.to_parent(letter);
+        link.to_parent(letter, relayed);
     }
 }
 

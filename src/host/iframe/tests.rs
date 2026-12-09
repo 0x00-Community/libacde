@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Write};
 use super::document::{Document, Load};
 use super::link::{self, Letter, addressed};
 use crate::host::binding::Value;
-use crate::host::origin::{self, Origin, Realm, Sandbox};
+use crate::host::origin::{self, Authority, Origin, Realm, Sandbox};
 use crate::model::Event;
 use crate::render::Resource;
 
@@ -31,7 +31,7 @@ fn window(url: &str) -> Realm {
 
 fn load(parent: &Realm, url: &str, srcdoc: Option<&str>) -> Load {
     let resources = vec![Resource { prefix: "/".into(), dirs: vec!["/tmp/j8probe/app".into()] }];
-    Load { url: url.into(), srcdoc: srcdoc.map(str::to_owned), initiator: parent.clone(), resources, user_agent: None }
+    Load { url: url.into(), srcdoc: srcdoc.map(str::to_owned), initiator: Authority::of(parent), resources, user_agent: None }
 }
 
 fn framed(parent: &Realm, sandbox: Option<Sandbox>, url: &str, srcdoc: Option<&str>) -> (Document, Vec<Resource>, Origin) {
@@ -94,41 +94,108 @@ fn a_page_of_another_origin_cannot_frame_the_apps_pages_or_private_addresses() {
     assert_eq!((document, child, resources.len()), (Document::Page { url: "http://acde.local/page.html".into() }, Origin::home(), 1));
 }
 
-fn navigated(app: &Realm, by: Option<&str>, url: &str) -> Document {
+fn navigated(app: &Realm, by: Option<(&str, &str)>, url: &str) -> Option<Document> {
     const ELEMENT: u32 = 7;
-    if let Some(page) = by {
+    if let Some((page, wanted)) = by {
+        let (listener, got) = heard();
+        origin::adopt(app.clone().held());
+        link::listen_frames(Some(listener));
         let child = window(page).held();
-        origin::adopt(child.clone());
-        let frame = link::Link::new(1, 1, child, load(app, page, None));
+        let frame = link::Link::new(1, 1, child.clone(), load(app, page, None));
+        link::listen_frames(None);
+        origin::adopt(child);
         link::enter(frame.clone());
-        link::to_parent(Letter { kind: "navigate".into(), target: "*".into(), data: Some(url.as_bytes().to_vec()) });
-        super::remember(ELEMENT, &frame);
+        link::to_parent(asked("navigate", wanted), None);
         link::clear();
+        super::remember(ELEMENT, &frame);
+        if got.lock().expect("lock").is_empty() {
+            origin::clear();
+            return None;
+        }
     }
     origin::adopt(app.clone().held());
-    let initiator = super::initiator(ELEMENT, app.clone());
+    let initiator = super::initiator(ELEMENT, app);
     origin::clear();
     let child = app.frame(None).held();
     let client = crate::runtime::FetchClient::default();
-    let mut asked = load(app, url, None);
-    asked.initiator = initiator;
-    asked.run(&child, &client).0
+    let mut opened = load(app, url, None);
+    opened.initiator = initiator;
+    Some(opened.run(&child, &client).0)
 }
 
 #[test]
 fn a_frame_that_navigates_itself_has_its_own_authority_not_its_parents() {
     let app = window("http://acde.local/index.html");
+    let remote = "https://remote.example/";
     let (port, _unasked) = site(|_| "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into());
-    let document = navigated(&app, Some("https://remote.example/"), &format!("http://127.0.0.1:{port}/"));
-    assert!(matches!(document, Document::Failed { .. }), "a remote frame cannot reach this machine through its parent: {document:?}");
-    let document = navigated(&app, Some("https://remote.example/"), "http://acde.local/secret.html");
-    assert!(matches!(document, Document::Failed { .. }), "a remote frame cannot load the app's pages: {document:?}");
+    let private = format!("http://127.0.0.1:{port}/");
+    assert_eq!(navigated(&app, Some((remote, &private)), &private), None, "the parent is never asked to send a remote frame to this machine");
+    assert_eq!(navigated(&app, Some((remote, "http://acde.local/secret.html")), "http://acde.local/secret.html"), None);
+    let swapped = navigated(&app, Some((remote, "https://example.com/")), &private);
+    assert!(matches!(swapped, Some(Document::Failed { .. })), "the reopened frame keeps the remote frame's authority: {swapped:?}");
+    let swapped = navigated(&app, Some((remote, "https://example.com/")), "http://acde.local/secret.html");
+    assert!(matches!(swapped, Some(Document::Failed { .. })), "{swapped:?}");
     let (port, server) = site(|_| "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into());
     let document = navigated(&app, None, &format!("http://127.0.0.1:{port}/"));
-    assert!(matches!(document, Document::Fetched { status: 200, .. }), "the app page navigating its frame keeps its authority: {document:?}");
+    assert!(matches!(document, Some(Document::Fetched { status: 200, .. })), "the app page navigating its frame keeps its authority: {document:?}");
     server.join().expect("server");
     let document = navigated(&app, None, "http://acde.local/page.html");
-    assert_eq!(document, Document::Page { url: "http://acde.local/page.html".into() });
+    assert_eq!(document, Some(Document::Page { url: "http://acde.local/page.html".into() }));
+}
+
+fn heard() -> (crate::host::binding::Callback, std::sync::Arc<std::sync::Mutex<Vec<Vec<Value>>>>) {
+    let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = got.clone();
+    let listener = crate::host::binding::Callback::new(
+        move |delivery| {
+            kept.lock().expect("lock").extend((delivery.make)());
+            true
+        },
+        || true,
+        || {},
+    );
+    (listener, got)
+}
+
+fn asked(kind: &str, url: &str) -> Letter {
+    Letter { kind: kind.into(), target: "*".into(), data: Some(url.as_bytes().to_vec()) }
+}
+
+#[test]
+fn a_frame_asking_its_ancestors_to_navigate_has_only_its_own_authority() {
+    let app = window("http://acde.local/index.html");
+    let (listener, got) = heard();
+    origin::adopt(app.clone().held());
+    link::listen_frames(Some(listener));
+    let middle = link::Link::new(1, 1, app.clone().held(), load(&app, "http://acde.local/m.html", None));
+    link::listen_frames(None);
+    let grandchild = window("https://remote.example/");
+    origin::adopt(grandchild.clone().held());
+    let below = link::Link::new(2, 2, grandchild.clone().held(), load(&app, "https://remote.example/", None));
+    link::enter(middle.clone());
+    for (kind, url) in [
+        ("top", "http://127.0.0.1:8080/"),
+        ("parent", "http://acde.local/secret.html"),
+        ("open", "http://acde.local/secret.html"),
+        ("top", "http://192.168.1.1/"),
+    ] {
+        link::to_parent(asked(kind, url), None);
+    }
+    assert!(got.lock().expect("lock").is_empty(), "a remote page cannot send its ancestors to this machine or the app's pages");
+    link::to_parent(asked("parent", "https://example.com/next"), None);
+    assert_eq!(got.lock().expect("lock").len(), 1, "a public address it may go to is passed on");
+    middle.take_ancestor();
+    link::enter(below.clone());
+    link::to_parent(asked("parent", "https://example.com/next"), None);
+    let relayed = super::relayed([&*below]);
+    origin::adopt(app.clone().held());
+    link::enter(middle.clone());
+    link::to_parent(asked("navigate", "http://acde.local/secret.html"), relayed.as_ref());
+    assert_eq!(got.lock().expect("lock").len(), 1, "a relay for a remote frame has no more authority than that frame");
+    link::to_parent(asked("navigate", "http://acde.local/next.html"), None);
+    assert_eq!(got.lock().expect("lock").len(), 2, "the app frame navigating on its own keeps its authority");
+    link::clear();
+    origin::clear();
 }
 
 fn as_text(value: &Value) -> &str {
