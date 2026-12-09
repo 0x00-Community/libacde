@@ -32,6 +32,7 @@ pub struct Event {
     pub instance: Option<u32>,
     pub desk: Option<u32>,
     pub pen: Option<Pen>,
+    pub external: Option<bool>,
 }
 
 #[cfg_attr(feature = "napi", napi(object))]

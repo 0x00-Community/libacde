@@ -4,7 +4,10 @@ pub use crate::model::{Event, Waker};
 pub use crate::render::DragImage;
 use crate::render::{RenderHandle, SurfaceCommand as C};
 
-pub struct Surface(Box<dyn crate::host::platform::Window>);
+pub struct Surface {
+    window: Box<dyn crate::host::platform::Window>,
+    drag: std::sync::Mutex<Option<crate::host::drags::Held>>,
+}
 
 pub struct PanelOpening {
     pub id: u32,
@@ -24,15 +27,18 @@ impl PanelOpening {
 macro_rules! commands {
     ($($name:ident($($arg:ident: $t:ty),*) => $command:expr;)*) => {$(
         pub fn $name(&self, $($arg: $t),*) {
-            self.0.send($command)
+            self.window.send($command)
         }
     )*};
 }
 
 impl Surface {
-    #[cfg(test)]
     pub(crate) fn of(window: Box<dyn crate::host::platform::Window>) -> Self {
-        Surface(window)
+        Surface { window, drag: std::sync::Mutex::default() }
+    }
+
+    fn held_drag(&self) -> std::sync::MutexGuard<'_, Option<crate::host::drags::Held>> {
+        self.drag.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn claim(
@@ -42,68 +48,81 @@ impl Surface {
         frame: crate::render::WindowFrame,
         app: Option<String>,
     ) -> Result<Self, String> {
-        platform.claim(token, render, frame, app).map(Surface)
+        platform.claim(token, render, frame, app).map(Surface::of)
     }
 
     pub fn minimizable(&self) -> bool {
-        self.0.minimizable()
+        self.window.minimizable()
     }
 
     pub fn host_controls(&self) -> bool {
-        self.0.host_controls()
+        self.window.host_controls()
     }
 
     pub fn size(&self) -> Option<(u32, u32, f64)> {
-        self.0.size()
+        self.window.size()
     }
 
     pub fn hosted(&self) -> bool {
-        self.0.hosted()
+        self.window.hosted()
     }
 
     pub fn pointer_lock(&self) -> bool {
-        self.0.pointer_lock()
+        self.window.pointer_lock()
     }
 
     pub fn window(&self) -> u32 {
-        self.0.window()
+        self.window.window()
     }
 
     pub fn content_offset(&self) -> (f64, f64) {
-        self.0.content_offset()
+        self.window.content_offset()
     }
 
     pub fn open_panel(&self, panel: PanelOpening) -> bool {
         let PanelOpening { id, token, rect, exclusive, user_only, popup, parent, kind } = panel;
-        self.0.open_panel(C::OpenPanel { id, token, rect, exclusive, user_only, popup, parent, kind })
+        self.window.open_panel(C::OpenPanel { id, token, rect, exclusive, user_only, popup, parent, kind })
     }
 
     pub fn text_input(&self) -> bool {
-        self.0.text_input()
+        self.window.text_input()
     }
 
     pub fn pump(&self) -> Vec<Event> {
-        self.0.pump()
+        let mut events = self.window.pump();
+        for event in &mut events {
+            if event.kind == "dragend" {
+                self.held_drag().take();
+            }
+            crate::host::drags::settle(event);
+        }
+        events
     }
 
     pub fn has_events(&self) -> bool {
-        self.0.has_events()
+        self.window.has_events()
     }
 
     pub fn set_waker(&self, waker: Option<Waker>) {
-        self.0.set_waker(waker)
+        self.window.set_waker(waker)
     }
 
     pub fn set_clipboard(&self, entries: Vec<crate::render::ClipboardEntry>, files: Vec<crate::runtime::Outgoing>) {
-        self.0.set_clipboard_with_files(entries, files)
+        self.window.set_clipboard_with_files(entries, files)
     }
 
-    pub fn start_drag(&self, data: HashMap<String, String>, icon: Option<DragImage>, files: Vec<crate::runtime::Outgoing>) {
-        self.0.start_drag_with_files(data, icon, files)
+    pub fn start_drag(&self, mut data: HashMap<String, String>, icon: Option<DragImage>, files: Vec<crate::runtime::Outgoing>) {
+        if !data.is_empty() {
+            crate::host::drags::tag(&mut data);
+        }
+        if !data.is_empty() || !files.is_empty() {
+            *self.held_drag() = Some(crate::host::drags::Held::start());
+        }
+        self.window.start_drag_with_files(data, icon, files)
     }
 
     pub fn clipboard_files(&self, reply: crate::host::platform::ClipboardFilesReply) {
-        self.0.clipboard_files(reply)
+        self.window.clipboard_files(reply)
     }
 
     commands! {

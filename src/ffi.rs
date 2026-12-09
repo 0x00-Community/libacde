@@ -232,6 +232,7 @@ impl From<&AcdeEvent> for Event {
             instance: None,
             desk: None,
             pen: None,
+            external: None,
         }
     }
 }

@@ -296,7 +296,8 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         activation::note(&events);
         activation::relayed(&routed);
         for event in events.iter().filter(|event| event.kind == "dnddrop") {
-            crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default());
+            let files = event.files.as_deref().filter(|_| event.external == Some(true));
+            crate::host::picker::note_drop(files.unwrap_or_default());
         }
         traced(&events);
         crate::host::iframe::pumped(&events);
@@ -583,9 +584,14 @@ mod tests {
         events: Mutex<Vec<Event>>,
         commands: Mutex<Vec<&'static str>>,
         icons: Mutex<Vec<Option<(u32, u32)>>>,
+        dragged: Mutex<Vec<std::collections::HashMap<String, String>>>,
     }
 
     impl Heard {
+        fn dragged(&self) -> Option<std::collections::HashMap<String, String>> {
+            self.dragged.lock().unwrap().pop()
+        }
+
         fn commands(&self) -> Vec<&'static str> {
             self.commands.lock().unwrap().clone()
         }
@@ -646,7 +652,8 @@ mod tests {
                     "clipboardTypes"
                 }
                 SurfaceCommand::SetClipboard(_) => "setClipboard",
-                SurfaceCommand::StartDrag(_, icon) => {
+                SurfaceCommand::StartDrag(data, icon) => {
+                    self.0.dragged.lock().unwrap().push(data);
                     self.0.icons.lock().unwrap().push(icon.map(|icon| (icon.width, icon.height)));
                     "startDrag"
                 }
@@ -824,6 +831,38 @@ mod tests {
             eval("surface.pump()");
             assert_eq!(eval(write), "sent", "a press Rust delivered into the frame does");
             assert_eq!(eval("attempt(() => surface.claim('0', {}))"), "claimSurface: this web has no document yet");
+        });
+    }
+
+    #[test]
+    fn a_drop_of_a_drag_this_runtime_started_is_no_host_drop() {
+        with_window(Realm::Window, |heard, eval, user| {
+            heard.input("pointerdown", None);
+            eval("surface.pump()");
+            assert_eq!(eval("attempt(() => surface.startDrag({ 'text/uri-list': 'file:///tmp/j8probe/secret', 'text/plain': 'x' }))"), "sent");
+            let data = heard.dragged().expect("the drag reached the platform");
+            assert!(data.contains_key(crate::host::drags::RUNTIME_DRAG), "the platform carries the runtime's tag: {data:?}");
+            assert_eq!(data.get("text/uri-list").map(String::as_str), Some("file:///tmp/j8probe/secret"));
+            let files = Some(vec!["/tmp/j8probe/secret".to_owned()]);
+            heard.push(Event { kind: "dnddrop".into(), data: Some(data), files, ..Default::default() });
+            let dropped = eval("JSON.stringify(surface.pump().find((event) => event.type === 'dnddrop'))");
+            assert_eq!(user.take_drop(), None, "the page's own drag dropped back on its window is no file the user dropped");
+            assert!(!dropped.contains("\"files\""), "no files are handed to the page for it: {dropped}");
+            assert!(dropped.contains("file:///tmp/j8probe/secret"), "the page still gets its data: {dropped}");
+            assert!(!dropped.contains(crate::host::drags::RUNTIME_DRAG), "but not the runtime's tag: {dropped}");
+
+            let elsewhere = Arc::new(Heard::default());
+            let other = Surface::of(Box::new(Recording(elsewhere.clone())));
+            let untagged = [("text/uri-list".to_owned(), "file:///tmp/j8probe/secret".to_owned())].into_iter().collect();
+            let files = Some(vec!["/tmp/j8probe/secret".to_owned()]);
+            elsewhere.push(Event { kind: "dnddrop".into(), data: Some(untagged), files, ..Default::default() });
+            let landed = other.pump();
+            assert_eq!(landed[0].external, Some(false), "another window, a drag of this runtime not yet over, a host that lost the tag");
+            assert_eq!(landed[0].files, None);
+            heard.push(Event::named("dragend"));
+            eval("surface.pump()");
+            elsewhere.push(Event { kind: "dnddrop".into(), external: Some(true), ..Default::default() });
+            assert_eq!(other.pump()[0].external, Some(true), "a drop the host knows came from outside");
         });
     }
 }

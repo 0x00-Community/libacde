@@ -191,7 +191,12 @@ impl User {
                 state.paste = None;
             }
             "dnddrop" => {
-                let uris = event.data.as_ref().and_then(|data| data.get(URI_LIST)).filter(|uris| !uris.is_empty() && uris.len() <= DROPPED_URIS_MOST);
+                let uris = event
+                    .data
+                    .as_ref()
+                    .filter(|_| event.external == Some(true))
+                    .and_then(|data| data.get(URI_LIST))
+                    .filter(|uris| !uris.is_empty() && uris.len() <= DROPPED_URIS_MOST);
                 state.dropped = uris.map(|uris| (uris.clone(), now));
             }
             "pointerlock" => {
@@ -516,7 +521,7 @@ mod drop_tests {
 
     fn drop_of(uris: Option<&str>) -> Event {
         let data = uris.map(|uris| [(URI_LIST.to_owned(), uris.to_owned()), ("text/plain".to_owned(), "x".to_owned())].into_iter().collect());
-        Event { kind: "dnddrop".into(), data, ..Default::default() }
+        Event { kind: "dnddrop".into(), data, external: Some(true), ..Default::default() }
     }
 
     #[test]
@@ -544,5 +549,9 @@ mod drop_tests {
         user.note(&drop_of(Some("file:///tmp/j8probe/c.txt")), now);
         user.note(&Event { kind: "keydown".into(), key: Some("a".into()), ..Default::default() }, now);
         assert_eq!(user.take_drop_at(now), Some("file:///tmp/j8probe/c.txt".to_owned()), "other input keeps the drop");
+        for external in [None, Some(false)] {
+            user.note(&Event { external, ..drop_of(Some("file:///tmp/j8probe/d.txt")) }, now);
+            assert_eq!(user.take_drop_at(now), None, "a drop not known to come from outside the runtime ({external:?})");
+        }
     }
 }

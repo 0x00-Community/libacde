@@ -19,8 +19,8 @@
   事件不带修饰键状态, `keys.ts` 由修饰键自己的按下松开推出 `shiftKey` 等. 窗口收到 `deactivate` (宿主窗口失焦、会话里焦点换了窗口) 时把记着的键全当松开:
   松开常常落在别的窗口里, 不清会让之后每个键都带着 ⌘ (VS Code 里打 f 成了查找). `keyup` 不带 `key` 文字, `key` 取按下时的那个 (Shift 没变时, 同 Chrome
   `!` 起来还是 `!`), 否则按美式键位推 (`-`、`` ` `` 等不再是 `Unidentified`))、`imepreedit` / `imecommit` (宿主窗口)、`activate` / `deactivate`、`framebutton {key}`、
-  `frame {time}`、`resize {width, height, scale}` (页面的物理像素, 已减去窗框)、`dndenter` / `dndmove` / `dndleave` / `dnddrop {x, y, data}`
-  (data 是类型 → 文本, 松手时已读好)、`dragend {button}` (1: 放到了别的窗口上)、`grab` / `grablost`. 给 Broker 的: `output`、`windowopen` /
+  `frame {time}`、`resize {width, height, scale}` (页面的物理像素, 已减去窗框)、`dndenter` / `dndmove` / `dndleave` / `dnddrop {x, y, data, files?, external?}`
+  (data 是类型 → 文本, 松手时已读好; `external` 宿主确知拖动源在不在本进程时给, 见 `docs/agents/web/fs.md`「只认进程外来的放下」)、`dragend {button}` (1: 放到了别的窗口上)、`grab` / `grablost`. 给 Broker 的: `output`、`windowopen` /
   `windowclose` / `windowtitle` (原生窗口)、`windowstate {window, state, previous}`、`windowactivate`、`windowanimated`、
   `shortcut` (转给 owner)、`windowgone {window, x, y, width, height}` (web 窗口最后的 rect, 全屏的是之前的)、`windowminsize`、`windowparent`、
   `windowcloserequest` (宿主窗口)、`devreload` / `devrequest`、`milestone`、`inputtarget` (`ACDE_DEBUG_INPUT`)、`exit`.
