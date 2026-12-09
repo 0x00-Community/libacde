@@ -1,3 +1,4 @@
+import { guard } from '../core/exception'
 import { constants, tag } from '../core/host'
 import { WEBGL1, WEBGL2 } from './constants'
 import { WebGLContextBase } from './context'
@@ -58,7 +59,7 @@ export class WebGL2RenderingContext extends WebGLContextBase {
     if (!ArrayBuffer.isView(pixels)) {
       const s = sourceOf(pixels)
       if (!s) throw new TypeError('texSubImage3D: not an image source')
-      native.texImageSource(contextHooks.id(this), target, level, 0, format, type, s[0], s[1], s[2], s[3], x, y, z)
+      guard(() => native.texImageSource(contextHooks.id(this), target, level, 0, format, type, s[0], s[1], s[2], s[3], x, y, z))
       return
     }
     if (this[CONTEXT] >= 0) native.texSubImage!(this[CONTEXT], target, level, x, y, z, width, height, depth, format, type, bytesOf(pixels as View, srcOffset))

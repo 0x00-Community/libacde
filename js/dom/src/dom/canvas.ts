@@ -1,4 +1,4 @@
-import { DOMException } from '../core/exception'
+import { DOMException, guard } from '../core/exception'
 import { tag } from '../core/host'
 import { ImageData } from '../core/imagedata'
 import { parseColor, type Rgba } from './canvas/color'
@@ -761,13 +761,13 @@ class CanvasContexts {
   pixels(canvas: CanvasElement, sx: number, sy: number, sw: number, sh: number): Uint8Array | null {
     this.flush()
     const { id, native } = canvas[SURFACE]
-    return native.getImageData(id, sx, sy, sw, sh)
+    return guard(() => native.getImageData(id, sx, sy, sw, sh))
   }
 
   toDataURL(canvas: CanvasElement, type: string, quality: number): string {
     this.flush()
     const { id, native } = canvas[SURFACE]
-    return native.toDataURL(id, type, quality)
+    return guard(() => native.toDataURL(id, type, quality))
   }
 
   wipe(canvas: CanvasElement): void {

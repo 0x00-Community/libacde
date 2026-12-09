@@ -1,5 +1,5 @@
 import { fire, type EventTarget } from '../core/event'
-import { DOMException } from '../core/exception'
+import { DOMException, guard } from '../core/exception'
 import { constants, tag } from '../core/host'
 import { canvases, SURFACE } from '../dom/canvas'
 import { WEBGL1 } from './constants'
@@ -352,7 +352,7 @@ export class WebGLContextBase {
     if (!s) throw new TypeError('texImage: not an image source')
     const [kind, a, b, data] = s
     const [x, y, z] = sub ?? [null, null, null]
-    native.texImageSource(this.#c, target, level, internal, format, type, kind, a, b, data, x, y, z)
+    guard(() => native.texImageSource(this.#c, target, level, internal, format, type, kind, a, b, data, x, y, z))
   }
   compressedTexImage2D(
     target: number, level: number, internal: number, width: number, height: number, border: number, data: View, srcOffset = 0, length = 0,
