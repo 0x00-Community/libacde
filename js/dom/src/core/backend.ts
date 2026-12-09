@@ -129,7 +129,7 @@ export function crossApp(target: Target, own: string): boolean {
 }
 
 /** the Origin a request from a document of origin `own` to its app's backend carries: the document's own origin, written as the
- * backend sees its home (`http://localhost`) when the document is the home origin's; the runtime writes the same itself */
+ * backend sees its home (`http://localhost`) when the document is the home origin's */
 export function originHeader(target: BackendTarget, own: string): string {
   if (target.origin === HOME_ORIGIN && own === HOME_ORIGIN) return `http://${target.host}`
   return own
