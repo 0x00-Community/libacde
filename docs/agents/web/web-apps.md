@@ -10,7 +10,11 @@
 
 - **入口**: `entry` 是 HTML (当文档加载, 应用目录 (entry 所在的资源目录, 不是 entry 自己的子目录) 同时挂在 `/`; 地址是 entry 在应用目录里的位置, `index.html` 写成它的目录: 在应用目录根上是 `http://acde.local/`, 在子目录里如 `http://acde.local/editor/`, 别的文件名照写; `PageSource.rooted` / `pageUrl`, #36; 资源路径里不提供点开头的段, 应用目录下自带前缀的点目录 (如 acdev 给 Electron Forge 产物的 `/app/<id>/.webpack/`) 跟着挂到 `/.webpack/`, 不占根目录本来能提供的路径), 或以 `/` 结尾 (后端渲染: 装好后端传输后
   `fetch(init.url)` 取 HTML; `page.ts` `PageSource.served`). `backend: {entry, port?}` (默认 3000).
-  HTML 入口的窗口导航到同源、不是资源文件的地址 (根 `/` 除外) 时, 有后端就先问后端 (`PageSource.fromBackend` / `backendPage`): 回 2xx 且是 HTML
+  HTML 入口的窗口按地址找文档 (`PageSource.located`, 和静态服务器一样): 地址是包里的 HTML 文件就是它; 以 `/` 结尾的目录地址是那个目录的
+  `index.html` (没有再找 `index.htm`, 地址不变, 相对地址按目录解析); 不带 `/` 的目录地址 (`/docs`, 目录里有首页) 在预加载和页面脚本之前
+  `history.replaceState` 到 `/docs/` 再载首页 (静态服务器回 301 到带斜杠的地址), 查询串和片段留着. 这一步先于下面问后端: 包里有的页面不再交给后端
+  (jellyfin-web 整页重载时的 `/web/` 以前被当成非资源地址, 后端回了它自带的页面). 都不是时用入口 (`PageSource.htmlFor`, 单页应用的路由).
+  HTML 入口的窗口导航到同源、不是资源文件也不是包里目录的地址 (根 `/` 除外) 时, 有后端就先问后端 (`PageSource.fromBackend` / `backendPage`): 回 2xx 且是 HTML
   (`text/html`、`application/xhtml+xml`) 就用它当文档, 否则 (404、别的类型、连不上) 照旧用入口 (单页应用的路由刷新). 文档是后端给的时, 页面自己的地址不再当入口读 (`readAsset` 的那条回退只在文档是入口时有, 否则 `fetch(location.href)` 会拿到入口). Electron 应用自己的 scheme
   (`vscode-file:` 的 workbench.html) 就靠这个由主进程供页面; 以前一律回入口 (启动页).
   后端对这个请求 (这里的, 和后端渲染的入口取 HTML 的那个) 回重定向时 (取的是 `fetch`, 照常跟), 文档的地址是落到的那个 (浏览器里文档的地址就是响应的地址):

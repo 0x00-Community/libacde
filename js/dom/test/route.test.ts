@@ -69,3 +69,27 @@ test('a WebSocket to another of the app\'s origins says the document\'s origin, 
     cookies.jar.clear()
   }
 })
+
+test('a folder of the app answers with its index, and without its slash it moves to the slash as a static server does', async () => {
+  const { fetch } = await import('../src/core/net/index.ts')
+  mock.assets.set('/docs/', '<p>docs</p>')
+  const base = net.base
+  try {
+    net.base = () => 'http://acde.local/'
+    assert.deepEqual(route('http://acde.local/docs/', 'GET'), { asset: { bytes: new TextEncoder().encode('<p>docs</p>'), type: 'text/html' } })
+    const moved = route('http://acde.local/docs?q=1#top', 'GET') as { asset: { moved?: string; type: string } }
+    assert.equal(moved.asset.moved, 'http://acde.local/docs/?q=1')
+    assert.equal(moved.asset.type, 'text/html')
+    assert.equal(route('http://acde.local/gone', 'GET'), null)
+    const followed = await fetch('http://acde.local/docs?q=1')
+    assert.deepEqual([followed.status, followed.url, followed.redirected, followed.headers.get('content-type'), await followed.text()], [200, 'http://acde.local/docs/?q=1', true, 'text/html', '<p>docs</p>'])
+    const manual = await fetch('http://acde.local/docs', { redirect: 'manual' })
+    assert.deepEqual([manual.status, manual.type, manual.url], [0, 'opaqueredirect', 'http://acde.local/docs'])
+    await assert.rejects(fetch('http://acde.local/docs', { redirect: 'error' }), TypeError)
+    const index = await fetch('http://acde.local/docs/')
+    assert.deepEqual([index.url, index.redirected, index.headers.get('content-type')], ['http://acde.local/docs/', false, 'text/html'])
+  } finally {
+    net.base = base
+    mock.assets.delete('/docs/')
+  }
+})

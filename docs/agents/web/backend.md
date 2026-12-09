@@ -28,6 +28,9 @@
   每个 web 都有 → runtime `fetch/` `FetchClient`: ntex 的 HTTP / WebSocket 客户端, I/O 在 `acde-rt` 线程; acde-dom `core/net/index.ts` 的 `route`). 去哪:
   - 同源资源 (GET / HEAD) → 按最长前缀在包目录和借出的目录里找 (src/host `dom.rs` `Assets::file`, 模块和 source map 也走它): 和渲染器的资源一样
     解开符号链接后核对仍在那个目录里 (`render/net.rs` `within`; 借出目录里指向外面的链接也这样挡住), 不在就当没有.
+    以 `/` 结尾的地址 (含根 `/`) 是那个目录的 `index.html`, 没有再找 `index.htm` (`resource_file`, 首页同样核对 `within`, 点开头的目录不给), 类型是 `text/html`;
+    不带 `/` 的地址没有文件、而带上 `/` 有首页时, 照静态服务器的 301 跟到 `<地址>/` (acde-dom `core/net` `packaged`: `fetch` 的 `redirect: 'follow'`
+    给首页、`response.url` 是带斜杠的地址、`redirected` 为真; `'manual'` 回 `opaqueredirect`; `'error'` 是 `TypeError`; XHR 的 `responseURL` 同样).
   - 同源非资源路径、有后端时的 `localhost:<port>` (和 127.0.0.1、[::1]、0.0.0.0) → 启动器给这个实例的 ACDE 后端 (`Dial::App`; 没就绪时等 10 秒). 没有后端的 web 同源非资源路径失败, `localhost` 走下面的网络.
     响应在报文自己的长度上结束: 定长 (`Content-Length`) 的收满就发 `End`, 不等后端关连接 (后端不关也一样), 分块的到 0 长度块.
     ntex 4.11 及以前的客户端配上 ntex-io 4.10.0 (2026-11-29) 起的版本时, 定长响应的末尾要从空的读缓冲里解出来, 而 ntex-io 不对空缓冲调解码器,

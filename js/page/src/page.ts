@@ -175,15 +175,36 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     return `${PageSource.ORIGIN}/${match ? path.slice(match.prefix.length) : path.replace(/^\/+/, '')}`
   }
 
-  static htmlFor(entry: string, url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
-    if (!url) return entry
-    let path: string
+  static readonly INDEX = ['index.html', 'index.htm'] as const
+
+  static located(url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): { path: string; url: string } | null {
+    if (!url) return null
+    let parsed: URL
     try {
-      path = new globalThis.URL(url).pathname
+      parsed = new globalThis.URL(url)
     } catch {
-      return entry
+      return null
     }
-    return PageSource.isHtml(path) && PageSource.file(path, resources) ? path : entry
+    if (parsed.origin !== PageSource.ORIGIN) return null
+    const path = parsed.pathname
+    if (path.endsWith('/')) {
+      const index = PageSource.#index(path, resources)
+      return index === null ? null : { path: index, url: parsed.href }
+    }
+    if (PageSource.isHtml(path) && PageSource.file(path, resources)) return { path, url: parsed.href }
+    const index = PageSource.#index(`${path}/`, resources)
+    if (!index) return null
+    parsed.pathname = `${path}/`
+    return { path: index, url: parsed.href }
+  }
+
+  static #index(folder: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string | null {
+    for (const name of PageSource.INDEX) if (PageSource.file(`${folder}${name}`, resources)) return `${folder}${name}`
+    return null
+  }
+
+  static htmlFor(entry: string, url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
+    return PageSource.located(url, resources)?.path ?? entry
   }
 
   /** the path of the app's HTML file at `url` of its origin, or null when it is no such file */

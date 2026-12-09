@@ -117,11 +117,11 @@ async function boot(natives: WebNatives): Promise<void> {
   const htmlEntry = init.kind === 'window' && !!init.app && PageSource.isHtml(init.app.entry)
   // the page's own URL reads as the entry while the entry is its document (a single-page app's route); not when the backend gave it
   let ownIsEntry = true
+  let own = (init.url ?? `${PageSource.ORIGIN}/`).split(/[?#]/)[0]
   let isAsset: (url: string) => boolean = () => false
   if (htmlEntry) {
     const read = host.readAsset.bind(host)
     const entry = `${PageSource.ORIGIN}${init.app!.entry}`
-    const own = (init.url ?? `${PageSource.ORIGIN}/`).split(/[?#]/)[0]
     isAsset = (url) => read(url) !== null
     host.readAsset = (url) => read(url) ?? (ownIsEntry && url.split(/[?#]/)[0] === own ? read(entry) : null)
   }
@@ -383,13 +383,14 @@ async function boot(natives: WebNatives): Promise<void> {
   const app = self ? new WebAppPage(page, rpc, init.name, natives.dialog ?? null, init.opens ?? 'not-here') : null
   if (init.kind === 'desktop') WebAppPage.reloadable(page, rpc, init.name)
   StartupTimeline.mark('page load started')
-  const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null
+  const located = htmlEntry && files && !PageSource.isServer(init.app!.entry) ? PageSource.located(init.url, init.resources ?? []) : null
+  const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources ?? []) : null
   const asset = htmlEntry && !files ? host.readAsset(`${PageSource.ORIGIN}${init.app!.entry}`) : null
   const schemeDocument = htmlEntry && !!init.app?.backend && !!init.url && appSchemes.documentUrl(init.url)
   // a form's POST: the document is the answer to it, whatever the path, and never the entry file
   const post = htmlEntry ? page.documentResource() : null
   const served = htmlEntry && (PageSource.isServer(init.app!.entry) || schemeDocument || !!post)
-  const fromBackend = !served && htmlEntry && !!init.app?.backend && PageSource.fromBackend(init.url, isAsset)
+  const fromBackend = !served && !located && htmlEntry && !!init.app?.backend && PageSource.fromBackend(init.url, isAsset)
   // asking the backend must not read the page's own URL as the entry; it does again if the backend gives no page
   if (fromBackend || schemeDocument || post) ownIsEntry = false
   const asked = init.url ?? `${PageSource.ORIGIN}/`
@@ -401,6 +402,10 @@ async function boot(natives: WebNatives): Promise<void> {
   // the backend redirected the window's first request: the document is at the address it landed on, before any script
   // runs (the preload's location.href and the page's base URL both name it), as a browser's document has its response's URL
   if (fetched && fetched.url !== asked) page.window.history.replaceState(null, '', fetched.url)
+  if (located && !fetched && located.url !== asked) {
+    page.window.history.replaceState(null, '', located.url)
+    own = located.url.split(/[?#]/)[0]
+  }
   // a redirect that landed on one of the app's HTML files: the document is that file (acdev dev rereads it to swap in place)
   const landedPage = fetched && fetched.url !== asked ? PageSource.htmlFile(fetched.url, init.resources ?? []) : null
   const html =

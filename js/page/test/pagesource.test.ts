@@ -121,3 +121,23 @@ test('a form POST asks for the document with its body; 303, 301 and 302 turn it 
   const failed = await PageSource.served(failing, at, post)
   assert.deepEqual([failed.text.includes('no backend'), failed.posted], [true, true], 'a POST that could not be sent shows why, and a reload tries it again')
 })
+
+test('a window\'s document is the file at its address, a folder\'s index (moving to the slash), or the entry', () => {
+  const files = new Set(['/pkg/web/index.html', '/pkg/web/404.html', '/pkg/web/docs/index.html', '/pkg/web/old/index.htm', '/pkg/web/docs/page.html'])
+  bindNatives({
+    host: { logEnabled: () => false },
+    sys: { platform: 'linux', argv: [], pid: 1, stat: (path: string) => (files.has(path) ? { isFile: true, isDirectory: false } : null) },
+  } as never)
+  const resources = [{ prefix: '/', dirs: ['/pkg/web'] }]
+  assert.deepEqual(PageSource.located('http://acde.local/docs/', resources), { path: '/docs/index.html', url: 'http://acde.local/docs/' })
+  assert.deepEqual(PageSource.located('http://acde.local/docs?x=1#y', resources), { path: '/docs/index.html', url: 'http://acde.local/docs/?x=1#y' })
+  assert.deepEqual(PageSource.located('http://acde.local/old/', resources), { path: '/old/index.htm', url: 'http://acde.local/old/' })
+  assert.deepEqual(PageSource.located('http://acde.local/', resources), { path: '/index.html', url: 'http://acde.local/' })
+  assert.deepEqual(PageSource.located('http://acde.local/docs/page.html', resources), { path: '/docs/page.html', url: 'http://acde.local/docs/page.html' })
+  assert.equal(PageSource.located('http://acde.local/notes/42', resources), null)
+  assert.equal(PageSource.located('http://acde.local/docs/gone.html', resources), null)
+  assert.equal(PageSource.located('https://example.com/docs/', resources), null)
+  assert.equal(PageSource.htmlFor('/app/x/index.html', 'http://acde.local/docs', resources), '/docs/index.html')
+  assert.equal(PageSource.htmlFor('/app/x/index.html', 'http://acde.local/notes/42', resources), '/app/x/index.html', 'a single-page app\'s route')
+  assert.equal(PageSource.htmlFor('/app/x/index.html', null, resources), '/app/x/index.html')
+})

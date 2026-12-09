@@ -82,7 +82,8 @@ function pageBrowserHeaders(page: readonly Header[], accept: boolean): Header[] 
 }
 
 type Loaded = { bytes: Uint8Array; type: string }
-type Routed = { target: Target } | { asset: Loaded; crossOrigin?: true } | null
+type Packaged = Loaded & { readonly moved?: string }
+type Routed = { target: Target } | { asset: Packaged; crossOrigin?: true } | null
 
 export const NO_NETWORK = 'another host, and this page has no network'
 
@@ -194,19 +195,30 @@ export function route(given: string, method: string): Routed {
   const own = ownPlace()
   const reading = !connection && (method === 'GET' || method === 'HEAD')
   if (reading && parsed.origin === own.origin) {
-    const bytes = host.readAsset(parsed.href)
-    if (bytes) return { asset: { bytes, type: typeOfName(parsed.pathname) || 'application/octet-stream' } }
+    const found = packaged(parsed)
+    if (found) return { asset: found }
   }
   // the app's files seen from another of its origins (an app scheme's document): another origin's resources, which the
   // answer marks so that CORS-mode readers refuse them (the files send no Access-Control-Allow-Origin) and no-cors ones taint
   if (reading && parsed.origin === HOME_ORIGIN && own.origin !== HOME_ORIGIN && appSchemes.ownsOrigin(own.origin)) {
-    const bytes = host.readAsset(parsed.href)
-    if (bytes) return { asset: { bytes, type: typeOfName(parsed.pathname) || 'application/octet-stream' }, crossOrigin: true }
+    const found = packaged(parsed)
+    if (found) return { asset: found, crossOrigin: true }
   }
   const target = backendTarget(parsed, own)
   if (target) return { target }
   warnOnce(method, url, 'no network; refused')
   return null
+}
+
+function packaged(url: URL): Packaged | null {
+  const bytes = host.readAsset(url.href)
+  if (bytes) return { bytes, type: (url.pathname.endsWith('/') ? 'text/html' : typeOfName(url.pathname)) || 'application/octet-stream' }
+  if (url.pathname.endsWith('/')) return null
+  const folder = new URL(url.href)
+  folder.pathname = `${folder.pathname}/`
+  folder.hash = ''
+  const index = host.readAsset(folder.href)
+  return index && { bytes: index, type: 'text/html', moved: folder.href }
 }
 
 export function assetHead(found: Loaded): Header[] {
@@ -649,7 +661,7 @@ export function exchange(
           on.head({ status: 0, statusText: '', headers: [], url: '', redirected: false, type: 'opaque' })
           return on.end()
         }
-        on.head({ status: 200, statusText: 'OK', headers: assetHead(routed.asset), url: next, redirected: true, type: 'basic' })
+        on.head({ status: 200, statusText: 'OK', headers: assetHead(routed.asset), url: routed.asset.moved ?? next, redirected: true, type: 'basic' })
         if (nextMethod !== 'HEAD') on.chunk(routed.asset.bytes)
         on.end()
         return
@@ -784,8 +796,17 @@ function opaqueResponse(): Response {
   return response
 }
 
-function assetResponse(request: Request, found: Loaded): Response {
+function assetResponse(request: Request, found: Packaged): Response {
   const response = new Response(request.method === 'HEAD' ? null : found.bytes, { status: 200, statusText: 'OK', headers: assetHead(found) })
+  response.url = found.moved ?? request.url
+  if (found.moved) Object.defineProperty(response, 'redirected', { value: true })
+  return response
+}
+
+function opaqueRedirect(request: Request): Response {
+  const response = new Response(null)
+  Object.defineProperty(response, 'status', { value: 0 })
+  Object.defineProperty(response, 'type', { value: 'opaqueredirect' })
   response.url = request.url
   return response
 }
@@ -946,6 +967,16 @@ export function fetch(input: string | URL | Request, init?: RequestInit): Promis
         tracked?.response(200, 'OK', assetHead(routed.asset))
         tracked?.end(0)
         return resolve(opaqueResponse())
+      }
+      const moved = routed.asset.moved
+      if (moved && request.redirect === 'error') {
+        tracked?.error(`redirected to ${moved}`)
+        return reject(new TypeError('Failed to fetch', { cause: new Error(`redirected to ${moved}`) }))
+      }
+      if (moved && request.redirect === 'manual') {
+        tracked?.response(301, 'Moved Permanently', [['location', moved]])
+        tracked?.end(0)
+        return resolve(opaqueRedirect(request))
       }
       tracked?.response(200, 'OK', assetHead(routed.asset))
       tracked?.received(routed.asset.bytes.length, routed.asset.bytes)

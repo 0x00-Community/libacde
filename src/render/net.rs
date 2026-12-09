@@ -116,12 +116,18 @@ fn system_file_among(dirs: &[PathBuf], rest: &str) -> Option<PathBuf> {
     dirs.iter().find_map(|d| within(d, &path))
 }
 
+const INDEX: [&str; 2] = ["index.html", "index.htm"];
+
 pub(crate) fn resource_file(dirs: &[String], rest: &str) -> Option<PathBuf> {
-    let rest = decoded(rest)?;
+    let folder = rest.is_empty() || rest.ends_with('/');
+    let rest = if rest.trim_start_matches('/').is_empty() { PathBuf::new() } else { decoded(rest)? };
     if rest.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) {
         return None;
     }
-    dirs.iter().find_map(|d| within(Path::new(d), &Path::new(d).join(&rest)))
+    dirs.iter().find_map(|d| {
+        let path = Path::new(d).join(&rest);
+        if folder { INDEX.iter().find_map(|index| within(Path::new(d), &path.join(index))) } else { within(Path::new(d), &path) }
+    })
 }
 
 fn decoded(rest: &str) -> Option<PathBuf> {
@@ -253,6 +259,40 @@ mod tests {
         assert!(net.path(&url("http://acde.local/media/")).is_none());
         assert!(net.path(&url("http://acde.local/media/../outside/secret")).is_none());
         assert!(net.path(&url("http://other.example/media/ok.png")).is_none());
+    }
+
+    #[test]
+    fn a_folder_address_reads_its_index_and_only_with_the_slash() {
+        let scratch = Scratch::new("index");
+        let net = scratch.net();
+        assert!(net.path(&url("http://acde.local/media/")).is_none(), "a folder without an index is nothing");
+        std::fs::write(scratch.0.join("lent/index.html"), b"root").unwrap();
+        std::fs::create_dir_all(scratch.0.join("lent/docs/old")).unwrap();
+        std::fs::write(scratch.0.join("lent/docs/index.html"), b"docs").unwrap();
+        std::fs::write(scratch.0.join("lent/docs/old/index.htm"), b"old").unwrap();
+        let read = |text: &str| net.path(&url(text)).map(|p| std::fs::read(p).unwrap());
+        assert_eq!(read("http://acde.local/media/"), Some(b"root".to_vec()));
+        assert_eq!(read("http://acde.local/media/docs/"), Some(b"docs".to_vec()));
+        assert_eq!(read("http://acde.local/media/docs/old/"), Some(b"old".to_vec()), "index.htm too");
+        assert_eq!(read("http://acde.local/media/docs/?q=1"), Some(b"docs".to_vec()));
+        assert!(net.path(&url("http://acde.local/media/docs")).is_none(), "without the slash it is the folder, which the page redirects");
+        std::fs::create_dir_all(scratch.0.join("lent/.git")).unwrap();
+        std::fs::write(scratch.0.join("lent/.git/index.html"), b"hidden").unwrap();
+        assert!(net.path(&url("http://acde.local/media/.git/")).is_none(), "a hidden folder serves no index");
+        assert!(net.path(&url("http://acde.local/media/%2e%2e/")).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_index_linked_out_of_the_lent_folder_is_not_followed() {
+        let scratch = Scratch::new("index-link");
+        std::fs::create_dir_all(scratch.0.join("lent/away")).unwrap();
+        std::os::unix::fs::symlink(scratch.0.join("outside/secret"), scratch.0.join("lent/away/index.html")).unwrap();
+        std::os::unix::fs::symlink(scratch.0.join("outside"), scratch.0.join("lent/out")).unwrap();
+        std::fs::write(scratch.0.join("outside/index.html"), b"secret").unwrap();
+        let net = scratch.net();
+        assert!(net.path(&url("http://acde.local/media/away/")).is_none());
+        assert!(net.path(&url("http://acde.local/media/out/")).is_none());
     }
 
     #[test]
