@@ -1,4 +1,4 @@
-import { allows, install, SEVERED, type FrameDocument, type IframesNative, type WebInternals } from '@acde/dom'
+import { allows, install, installBackendTransport, SEVERED, type FrameDocument, type IframesNative, type WebInternals } from '@acde/dom'
 import type { FrameInit } from '../contract'
 import { Host } from '../host'
 import { FrameInput } from './input'
@@ -82,6 +82,7 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
     parentIsFrame: init.inFrame ?? false,
   })
   Host.hook(host, page)
+  if (natives.backend) installBackendTransport({ ...natives.backend, port: null })
   if (natives.iframes) followInParent(page, natives.iframes, host)
   const rpc = new Rpc((message) => port.post(message))
   port.onMessage((message) => void rpc.receive(message))
