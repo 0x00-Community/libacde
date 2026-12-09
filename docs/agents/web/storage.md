@@ -47,7 +47,8 @@
     - 值的克隆: `host.serialize` / `deserialize` (V8 ValueSerializer). 平台对象是宿主对象 (acde-dom `core/clone.ts` `serializable`: 原型上的
       `CLONE` 方法给出 `[种类, 字段…]`, `host.cloneHooks` 登记, 序列化器 (j8 是页面胶水 `js/page/src/j8/clone.ts` 的 `StructuredClone`) 遇到带标记的对象时调登记的 `write`, 不调对象自己的方法): Blob、File、FileList、ImageData、DOMPoint(ReadOnly)、DOMRect(ReadOnly)、
       DOMQuad、DOMMatrix(ReadOnly). `CryptoKey` 用 `sealedSerializable`: 原型上的 `CLONE` 只是标记 (调用就抛 `DataCloneError`), 写出走
-      `host.cloneHooks` 的第三个参数 `write(object)` (`writeHost`, 先认封存的种类再退回原型上的 `CLONE`), 页面拿不到密钥字节,
+      `host.cloneHooks` 的第三个参数 `write(object)` (`writeHost`, 先认封存的种类再退回原型上的 `CLONE`), 克隆接口上页面拿不到密钥字节
+      (j8 下页面脚本还够得着原生对象, 包裹它们就看得到, 见 `web-apps.md` 的 `CryptoKey`),
       别的对象给出封存种类的载荷也报 `DataCloneError`; `CLONE` 给的载荷只读一遍, 交给序列化器的是一份拷贝 (种类就是查过的那个字符串), 下标上的取值器骗不过去. V8 反序列化时不许跑 JS, 所以 `read_host_object` 先放占位对象, 读完后交给 JS `reviveAll` 换成真的
       对象 (Map / Set 也照顾到). `EventTarget` / `Event` (含 DOM 节点、window) 克隆抛 `DataCloneError`; 克隆时 getter 抛的错原样抛出
       (`cloneFailure`). `structuredClone` / `postMessage` 也走这条路, `transfer` 里的 ArrayBuffer 克隆后 detach, MessagePort 在同一个页面里转移 (见 `web-apps.md`「MessageChannel / MessagePort」).

@@ -726,6 +726,9 @@
     私钥是 PKCS#8 DER, 导入时就规范化: EC 私钥带公钥点、不带参数, 压缩点解开). `algorithm` 和 `usages` 是缓存的对象, 每次同一个.
     `CryptoKey` 能结构化克隆 (postMessage、IndexedDB): `clone.ts` 的 `sealedSerializable` 让序列化走 `cloneHooks` 的第三个参数 (只有运行时的序列化器拿得到的
     `write`), 原型上的标记函数只抛 `DataCloneError`, 页面拿不到密钥字节; 别的对象伪造的 `CryptoKey` 载荷也报 `DataCloneError`.
+    j8 下"页面拿不到密钥字节"还不成立: 页面脚本拿得到 `globalThis.__j8_native` (j8 的原生对象, 不可枚举但可写), 包裹 `host.crypto.run`
+    就看到每次操作带的密钥材料, 包裹 `storage.idb.put` / `workers.post` 就看到克隆的载荷; `extractable: false` 只挡住 `exportKey` / `wrapKey`.
+    要堵上得让页面脚本够不着原生对象 (j8 和 `modules.rs` 生成的模块源码现在都从全局对象上读它).
   - 原生一侧 (`src/host/crypto/`): `digest(name, data)` 和 `run(op, request)` 两个方法, 都返回 `Later`, 在 `acde-crypto` 线程池 (2 个线程) 上算.
     `op` 是 `generate` / `import` / `export` / `encrypt` / `decrypt` / `sign` / `verify` / `derive`, `request` 是一个对象 (`alg`、`hash`、`curve`、`key` (密钥材料)、
     `data` 等). 失败是带 `code` 的错误, `code` 是 DOMException 的名字, JS 换成 `DOMException`. 每次操作从 DER 重新解析密钥 (RSA 私钥每次做一遍校验和预计算).
