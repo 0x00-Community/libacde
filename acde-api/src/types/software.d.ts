@@ -24,6 +24,18 @@ export interface SoftwareModelChange {
   readonly url: string
 }
 
+export interface SoftwareSystemProvider {
+  readonly name: string
+  readonly kind: 'openai' | 'anthropic'
+  readonly url: string
+  readonly model: string
+  readonly timeout_ms?: number
+}
+
+export interface SoftwareSystemModel {
+  readonly providers: readonly SoftwareSystemProvider[]
+}
+
 export interface SoftwareChangedEvent {
   readonly type: 'softwarechanged'
 }
@@ -35,5 +47,6 @@ export interface AcdeSoftware {
   remove(name: string): Promise<null>
   update(): Promise<null>
   model(change: SoftwareModelChange): Promise<null>
+  systemModel(change: SoftwareSystemModel): Promise<null>
   on(type: 'changed', handler: (event: SoftwareChangedEvent) => void): () => boolean
 }
