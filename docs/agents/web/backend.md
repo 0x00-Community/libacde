@@ -68,12 +68,20 @@
     经代理时自己建隧道: HTTP 代理一律 `CONNECT host:port` (http 也是, 代理看不到请求本身; 主机名由代理解析), 或 SOCKS4a / SOCKS5
     (主机名交给代理); https / wss 再在隧道上和目标做 TLS (SNI 和校验用目标主机). 经代理的连接不进连接池 (每个请求一条). 按列表顺序试
     (PAC 的 `PROXY a; DIRECT`), 都失败时错误里写出每个代理和原因. 不支持: 代理认证 (407 原样报错)、`https://` 代理、Linux 桌面环境的代理设置.
-  - 和浏览器一样的规则 (页面的源是 `http://acde.local`): 跨源请求带 `Origin`、`Referer: http://acde.local/`、`User-Agent`、`Accept-Language`;
-    CORS (acde-dom `core/cors.ts`): 简单请求之外先发 `OPTIONS` 预检 (不缓存), 回答要 2xx 且允许这个源、方法和头 (`*` 只在不带凭据时算,
-    `Authorization` 不归 `*`); 响应没有允许这个源 (带凭据时还要 `Access-Control-Allow-Credentials: true`) 就是网络错误 (`TypeError`, `cause`
-    以 `CORS:` 开头); 页面只看得到安全名单里的响应头和 `Access-Control-Expose-Headers` 列的. `Request.mode`: `no-cors` 只许 GET / HEAD / POST
-    和安全名单里的头, 回不透明响应 (status 0, type `opaque`, 没有头和 body); `same-origin` 不许跨源. 重定向照常跟 (每跳都查 CORS, 换到第三个源后
-    `Origin: null`). 跨源请求不带也不存 cookie (所有主机对 `acde.local` 都是第三方, 和 Safari 拦第三方 cookie 一样); 同源 (后端) 的 cookie 照旧.
+  - 到网络的请求 (`request` / `requestSync` / `websocket` 的目标是地址) 全由 Rust 照浏览器的规则做 (runtime `fetch/web.rs`, 策略由 `src/host/backend.rs`
+    `policy` 按这个 realm 在 Rust 里的源定, 见 `src/host/origin.rs`): 页面只给 `mode` / `redirect` / `credentials`, 只能要得更少.
+    Rust 加 `Origin` 和只到源的 `Referer` (https 到 http 不加), 去掉被禁的头和方法; 简单请求之外先发 `OPTIONS` 预检 (不缓存), 回答要 2xx 且允许
+    这个源、方法和头 (`*` 只在不带凭据时算, `Authorization` 不归 `*`); 每个响应 (含重定向) 都查 `Access-Control-Allow-Origin`, 带凭据时还要
+    `Access-Control-Allow-Credentials: true`; 不过就是网络错误, 页面只拿到 `BLOCKED` 这一句. 页面只看得到安全名单里的响应头和
+    `Access-Control-Expose-Headers` 列的. `no-cors` 只许 GET / HEAD / POST 和安全名单里的头, 回不透明响应; `same-origin` 不许跨源.
+    重定向最多 20 次, 301 / 302 的 POST 和 303 改 GET, 换到第三个源后 `Origin: null`. 跨源请求不带也不存 cookie; 同源 (后端) 的 cookie 照旧.
+    应用自己的源 (`http://acde.local`) 由运行时供, 从不经网络 (WebSocket 的 `ws://acde.local` 也一样). JS 的 CORS (acde-dom `core/cors.ts`)
+    只剩应用各源之间的请求 (`crossApp`) 用.
+  - 地址空间 (照 Private Network Access): 本机 (环回、`0.0.0.0`、IPv4 映射或内嵌的环回) > 私有网络 (RFC 1918、链路本地、ULA、CGNAT 等) > 公网.
+    一个源能到它自己那一层和更公开的: 主机是 `localhost` / `*.localhost` 或环回地址的页面能到本机和私有网络; 主机是私有地址的页面只能到私有网络和
+    公网; 别的源 (含域名, 不管解析到哪) 和不透明源只能到公网. 应用自己的源 (`http://acde.local` 和应用的标准 scheme) 当本机看, 什么都能到 (应用要连
+    本机的开发服务器、局域网设备). 判断的是解析出来的地址: 不能全到时 Rust 自己解析主机名, 有一个地址不许就拒, 然后连这个查过的地址
+    (`fetch/address.rs`), 不会被 DNS 重绑定绕过.
   - 应用自己的 scheme 的地址 (`acde:window` `serveScheme`, 见 `web-apps.md`「应用自己的 scheme」) 也到自己应用的后端: 原生层把整个地址拆成路径和 `Host`, 加上
     `acde-scheme: <scheme>`, 页面写的同名头去掉; 不带这个头的请求就是 `http://acde.local` 的.
   - 到自己应用后端的请求 (HTTP、同步 XHR、EventSource) 由原生层 (`src/host/backend.rs` `stamped`) 加上 `acde-window: <窗口号>`, 即发请求的应用窗口的

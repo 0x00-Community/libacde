@@ -189,7 +189,7 @@ fn policy(options: &serde_json::Value) -> FetchPolicy {
         mode,
         credentials: option(options, "credentials") == "include",
         redirect,
-        private_network: realm.may_reach_private_networks(),
+        reach: realm.reach(),
         tainted: options.get("tainted").and_then(serde_json::Value::as_bool) == Some(true),
         unreachable: vec![crate::host::origin::HOME.to_owned()],
     }
@@ -801,6 +801,17 @@ mod tests {
         let events = in_window("http://localhost:5173/", || fetched(format!("http://127.0.0.1:{port}/"), vec![], serde_json::json!({ "mode": "no-cors" })));
         assert!(matches!(events.first(), Some(Event::Response { status: 200, .. })), "a localhost page is in the private address space: {events:?}");
         server.join().expect("server");
+    }
+
+    #[test]
+    fn a_page_of_a_private_address_cannot_dial_this_machine() {
+        let (port, _unasked) = site(b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+        let events = in_window("http://192.168.1.2/", || fetched(format!("http://127.0.0.1:{port}/"), vec![], serde_json::json!({ "mode": "no-cors" })));
+        assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())], "a LAN page reaches the LAN, not loopback");
+        let events = in_window("http://192.168.1.2/", || fetched(format!("http://localhost:{port}/"), vec![], serde_json::json!({ "mode": "no-cors" })));
+        assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())], "a name that resolves to loopback is loopback");
+        let events = in_window("https://site.example/", || fetched("http://192.168.1.1/".into(), vec![], serde_json::json!({ "mode": "no-cors" })));
+        assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())], "a public page reaches neither");
     }
 
     #[test]

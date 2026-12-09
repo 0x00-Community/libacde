@@ -78,7 +78,7 @@ pub struct Policy {
     pub mode: Mode,
     pub credentials: bool,
     pub redirect: Redirect,
-    pub private_network: bool,
+    pub reach: super::address::Space,
     pub tainted: bool,
     pub unreachable: Vec<String>,
 }
@@ -101,7 +101,16 @@ impl Policy {
     }
 
     pub(super) fn check(&self, url: &Url) -> Result<(), String> {
-        let here = url.origin().ascii_serialization();
+        let mut here = url.clone();
+        let http = match url.scheme() {
+            "ws" => Some("http"),
+            "wss" => Some("https"),
+            _ => None,
+        };
+        if let Some(http) = http {
+            _ = here.set_scheme(http);
+        }
+        let here = here.origin().ascii_serialization();
         if self.unreachable.contains(&here) {
             return Err(format!("{here} is served by the runtime, never over the network"));
         }
@@ -394,11 +403,11 @@ impl Fetch {
 }
 
 pub(super) async fn connect(url: &Url, policy: &Policy, proxies: &proxy::Shared) -> Result<Option<(Vec<proxy::Hop>, proxy::Target)>, Stop> {
-    if policy.private_network {
+    if policy.reach == address::Space::Local {
         return Ok(None);
     }
     let target = proxy::Target::of(url).ok_or_else(|| Stop::Failed(format!("{url} has no host to reach")))?;
-    let address = address::public(&target).await.map_err(|why| blocked(url, why))?;
+    let address = address::reachable(&target, policy.reach).await.map_err(|why| blocked(url, why))?;
     let hops = match proxy::route(proxies, url.as_str()).await {
         proxy::Route::Direct => vec![proxy::Hop::Direct],
         proxy::Route::Through(hops, _) => hops,

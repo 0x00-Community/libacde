@@ -873,7 +873,7 @@ fn web_policy(mode: Mode) -> Policy {
         mode,
         credentials: false,
         redirect: Redirect::Follow,
-        private_network: true,
+        reach: Space::Local,
         tainted: false,
         unreachable: vec!["http://acde.local".into()],
     }
@@ -1048,7 +1048,7 @@ fn a_public_origin_cannot_reach_a_private_address() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("address").port();
     listener.set_nonblocking(true).expect("nonblocking");
-    let public = Policy { origin: Some("https://site.example".into()), private_network: false, ..web_policy(Mode::NoCors) };
+    let public = Policy { origin: Some("https://site.example".into()), reach: Space::Public, ..web_policy(Mode::NoCors) };
     for url in [
         format!("http://127.0.0.1:{port}/"),
         format!("http://localhost:{port}/"),
@@ -1065,6 +1065,16 @@ fn a_public_origin_cannot_reach_a_private_address() {
     assert_eq!(next(&events), Event::Error(BLOCKED.into()));
     assert!(matches!(next(&events), Event::Close { code: 1006, .. }));
     assert!(listener.accept().is_err(), "no websocket connected");
+}
+
+#[test]
+fn a_websocket_never_dials_an_origin_the_runtime_serves() {
+    let (sender, events) = channel();
+    let upgrade =
+        Upgrade::new(Dial::Web { url: "ws://acde.local/socket".into(), policy: web_policy(Mode::Cors) }, String::new(), vec![], vec![]).expect("valid");
+    let client = unproxied();
+    client.upgrade(upgrade, sender);
+    assert_eq!(next(&events), Event::Error(BLOCKED.into()), "the app's own origin is refused for a websocket too");
 }
 
 #[test]

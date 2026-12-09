@@ -95,7 +95,7 @@ impl Load {
             mode: FetchMode::Navigate,
             credentials: false,
             redirect: FetchRedirect::Follow,
-            private_network: self.initiator.may_reach_private_networks(),
+            reach: self.initiator.reach(),
             tainted: false,
             unreachable: vec![HOME.to_owned()],
         };

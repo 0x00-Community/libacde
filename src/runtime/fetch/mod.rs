@@ -2,7 +2,8 @@ use crate::runtime::channel::Route;
 use crate::runtime::http::{Incoming, Messages};
 use crate::runtime::proxy;
 use crate::runtime::sync::Locked;
-pub(crate) use address::is_private;
+pub use address::Space;
+pub(crate) use address::space;
 use futures_channel::oneshot;
 use futures_util::{StreamExt, future::AbortHandle};
 use ntex::connect::{Connect, ConnectError};
@@ -467,11 +468,14 @@ impl Upgrade {
         }
         let config: ntex::SharedCfg =
             ntex::SharedCfg::new("acde-fetch").add(config.map_err(|error| error.to_string())?).add(crate::runtime::http::tls_config()).into();
+        if let Dial::Web { url, policy } = &self.to {
+            let parsed = url::Url::parse(url).map_err(|error| error.to_string())?;
+            policy.check(&parsed).map_err(|why| web::refused(&parsed, why))?;
+        }
         let (io, codec, response) = match &self.to {
             Dial::Socket(_) | Dial::App { .. } => over(self.to.local().await?, format!("http://localhost{}", self.path), config).await?,
-            Dial::Web { url, policy } if !policy.private_network => {
+            Dial::Web { url, policy } if policy.reach != Space::Local => {
                 let parsed = url::Url::parse(url).map_err(|error| error.to_string())?;
-                policy.check(&parsed).map_err(|why| web::refused(&parsed, why))?;
                 let (hops, target) = match web::connect(&parsed, policy, proxies).await {
                     Ok(Some(pinned)) => pinned,
                     Ok(None) => return Err("no address to reach".into()),

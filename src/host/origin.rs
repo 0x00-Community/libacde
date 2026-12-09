@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::host::realm::realm_local;
+use crate::runtime::AddressSpace as Space;
 
 pub(crate) const HOME: &str = "http://acde.local";
 
@@ -164,8 +165,11 @@ impl Realm {
         self.owns(&self.origin)
     }
 
-    pub(crate) fn may_reach_private_networks(&self) -> bool {
-        self.is_app_owned() || self.origin.tuple().is_some_and(in_private_space)
+    pub(crate) fn reach(&self) -> Space {
+        if self.is_app_owned() {
+            return Space::Local;
+        }
+        self.origin.tuple().map_or(Space::Public, space_of)
     }
 
     pub(crate) fn worker(&self) -> Self {
@@ -186,12 +190,12 @@ impl Realm {
     }
 }
 
-fn in_private_space(origin: &str) -> bool {
+fn space_of(origin: &str) -> Space {
     match url::Url::parse(origin).ok().and_then(|url| url.host().map(|host| host.to_owned())) {
-        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost") || name.to_ascii_lowercase().ends_with(".localhost"),
-        Some(url::Host::Ipv4(address)) => crate::runtime::is_private_address(address.into()),
-        Some(url::Host::Ipv6(address)) => crate::runtime::is_private_address(address.into()),
-        None => false,
+        Some(url::Host::Domain(name)) if name.eq_ignore_ascii_case("localhost") || name.to_ascii_lowercase().ends_with(".localhost") => Space::Local,
+        Some(url::Host::Ipv4(address)) => crate::runtime::address_space(address.into()),
+        Some(url::Host::Ipv6(address)) => crate::runtime::address_space(address.into()),
+        _ => Space::Public,
     }
 }
 
@@ -265,13 +269,20 @@ mod tests {
         assert!(plain.origin().is_opaque() && !plain.is_app_owned());
         let remote = window(serde_json::json!({ "kind": "window", "url": "https://bank.example/" }));
         assert_eq!(remote.origin(), &Origin::Tuple("https://bank.example".into()));
-        assert!(!remote.is_app_owned() && !remote.may_reach_private_networks());
-        for local in ["http://127.0.0.1:5173/", "http://localhost:3000/", "http://[::1]/", "http://192.168.1.2/", "http://app.localhost/"] {
-            let page = window(serde_json::json!({ "kind": "window", "url": local }));
-            assert!(!page.is_app_owned() && page.may_reach_private_networks(), "{local} is in the private address space");
+        assert!(!remote.is_app_owned());
+        assert_eq!((home.reach(), scheme.reach(), remote.reach(), plain.reach()), (Space::Local, Space::Local, Space::Public, Space::Public));
+        for (url, reach) in [
+            ("http://127.0.0.1:5173/", Space::Local),
+            ("http://localhost:3000/", Space::Local),
+            ("http://[::1]/", Space::Local),
+            ("http://app.localhost/", Space::Local),
+            ("http://192.168.1.2/", Space::Private),
+            ("http://[fd00::2]/", Space::Private),
+            ("http://router.example/", Space::Public),
+        ] {
+            let page = window(serde_json::json!({ "kind": "window", "url": url }));
+            assert_eq!((page.is_app_owned(), page.reach()), (false, reach), "{url}");
         }
-        let named = window(serde_json::json!({ "kind": "window", "url": "http://router.example/" }));
-        assert!(!named.may_reach_private_networks(), "a DNS name is public whatever it resolves to");
         let reserved = window(serde_json::json!({ "kind": "window", "url": "https://bank.example/", "schemes": [["https", true]] }));
         assert!(!reserved.is_app_owned(), "a web scheme is never the app's own");
     }
