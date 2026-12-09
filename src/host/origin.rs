@@ -31,7 +31,10 @@ impl Origin {
 
     pub(crate) fn of(url: &url::Url, standard: &[String]) -> Self {
         match url.scheme() {
-            "blob" => url::Url::parse(url.path()).map_or_else(|_| Self::opaque(), |inner| Self::of(&inner, standard)),
+            "blob" => match url::Url::parse(url.path()) {
+                Ok(inner) if inner.scheme() != "blob" => Self::of(&inner, standard),
+                _ => Self::opaque(),
+            },
             "http" | "https" | "ws" | "wss" | "ftp" => Self::Tuple(url.origin().ascii_serialization()),
             scheme if standard.iter().any(|known| known == scheme) => match url.host_str().filter(|host| !host.is_empty()) {
                 Some(host) => Self::Tuple(match url.port() {
@@ -371,6 +374,17 @@ mod tests {
         assert_eq!(Origin::of_url("data:text/html,x", &[]).serialized(), "null");
         assert_eq!(Origin::of_url("blob:http://acde.local/1234", &[]), Origin::home());
         assert_eq!(Origin::of_url("HTTP://ACDE.local:80/x", &[]), Origin::home());
+    }
+
+    #[test]
+    fn a_blob_url_takes_its_inner_urls_origin_once_and_a_nested_one_is_opaque() {
+        let deep = format!("{}https://a.example/", "blob:".repeat(200_000));
+        assert!(Origin::of_url(&deep, &[]).is_opaque());
+        let receiver = Origin::Tuple("https://a.example".into());
+        assert!(!receiver.matches_target(&deep, &Origin::home()));
+        assert_eq!(Origin::of_url("blob:https://a.example/1", &[]), Origin::Tuple("https://a.example".into()));
+        assert!(Origin::of_url("blob:blob:https://a.example/1", &[]).is_opaque());
+        assert!(!receiver.matches_target("blob:blob:https://a.example/", &Origin::home()));
     }
 
     #[test]

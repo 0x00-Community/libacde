@@ -123,7 +123,7 @@ pub fn find(scheme: &str) -> Option<AppScheme> {
 /// The origin of `url` when it is a URL of a standard app scheme (or a blob: URL made by one): its scheme, host and port.
 pub fn origin_of(url: &url::Url) -> Option<String> {
     if url.scheme() == "blob" {
-        return url::Url::parse(url.path()).ok().and_then(|inner| origin_of(&inner));
+        return url::Url::parse(url.path()).ok().filter(|inner| inner.scheme() != "blob").and_then(|inner| origin_of(&inner));
     }
     let scheme = find(url.scheme()).filter(|s| s.standard)?;
     let host = url.host_str().filter(|h| !h.is_empty())?;
@@ -188,6 +188,8 @@ mod tests {
         assert_eq!(origin_of(&url("APP://Obsidian.md:8080/x")).as_deref(), Some("app://Obsidian.md:8080"));
         assert_eq!(origin_of(&url("blob:app://obsidian.md/0000")).as_deref(), Some("app://obsidian.md"));
         assert_eq!(origin_of(&url("plain://x/y")), None, "a scheme that is not standard keeps an opaque origin");
+        assert_eq!(origin_of(&url(&format!("{}app://obsidian.md/", "blob:".repeat(200_000)))), None);
+        assert_eq!(origin_of(&url("blob:blob:app://obsidian.md/0000")), None);
         assert_eq!(origin_of(&url("other://x/y")), None);
 
         let page =
