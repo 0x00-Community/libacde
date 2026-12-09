@@ -3,9 +3,11 @@ import { test } from 'node:test'
 import { bindHost } from '../../dom/src/core/host.ts'
 import { createWeb } from '../../dom/test/harness.ts'
 import { MockHost } from '../../dom/test/mock/host.ts'
+import { bindNatives } from '../src/sys/natives.ts'
 import { WebAppPage, WindowTitle } from '../src/webapp.ts'
 
 bindHost({}, new MockHost())
+bindNatives({ host: { logEnabled: () => false, log: () => {} } } as never)
 
 type Ask = (kind: string, message: string, value: string | null) => unknown
 
@@ -165,4 +167,71 @@ test('acde.window.serveScheme takes a scheme name and hands it to the page', asy
   assert.deepEqual(served, [['app', true], ['vscode-file', false]])
   assert.throws(() => self.api.serveScheme('app://'), /a URL scheme, without the colon/)
   assert.throws(() => self.api.serveScheme('1x'), /a URL scheme/)
+})
+
+function opening(opens: boolean, answer: (url: string) => unknown = () => ({ window: 7 })) {
+  const web = createWeb()
+  const calls: [string, string, unknown[]][] = []
+  const rpc = {
+    call: async (service: string, method: string, args: unknown[]) => {
+      calls.push([service, method, args])
+      if (`${service}.${method}` !== 'window.open') return null
+      const given = answer(String(args[0]))
+      if (given instanceof Error) throw given
+      return given
+    },
+  }
+  const app = new WebAppPage(web.internals as never, rpc as never, 'notes#1', null, opens)
+  return { web, app, calls, ofOpened: () => calls.filter(([, method]) => method === 'open' || method === 'opened' || method === 'openUrl').map(([, method, args]) => [method, ...args]) }
+}
+
+test('window.open of a page of the app opens a window through the session; the handle closes, focuses and navigates it by its window id', async () => {
+  const { web, app, ofOpened } = opening(true)
+  using _ = web
+  web.run(`globalThis.w = window.open('second.html#a'); w.location = 'third.html'; w.focus()`)
+  assert.equal(web.run('w.closed'), false)
+  await nextTask()
+  web.run(`w.location.replace('/fourth.html'); w.close()`)
+  await nextTask()
+  assert.deepEqual(ofOpened(), [
+    ['open', 'http://acde.local/second.html#a'],
+    ['opened', 7, 'navigate', 'http://acde.local/third.html', false],
+    ['opened', 7, 'focus'],
+    ['opened', 7, 'navigate', 'http://acde.local/fourth.html', true],
+    ['opened', 7, 'close'],
+  ], 'calls made before the window exists wait for it, in order')
+  assert.equal(web.run('w.closed'), true)
+  web.run(`globalThis.v = window.open('second.html')`)
+  await nextTask()
+  app.openedClosed(7)
+  assert.equal(web.run('v.closed'), true, 'the user closing the window reaches the handle')
+})
+
+test('window.open(\'\') opens nothing until the opener sets a location; external URLs go to the system and give a closed handle', async () => {
+  const { web, ofOpened } = opening(true)
+  using _ = web
+  web.run(`globalThis.blank = window.open(''); globalThis.ext = window.open('https://example.com/a')`)
+  await nextTask()
+  assert.deepEqual(web.json('[blank.closed, ext === null, ext.closed]'), [false, false, true])
+  assert.deepEqual(ofOpened(), [['openUrl', 'https://example.com/a']])
+  web.run(`blank.location.href = 'report.html'`)
+  await nextTask()
+  assert.deepEqual(ofOpened().at(-1), ['open', 'http://acde.local/report.html'])
+  web.run(`globalThis.never = window.open(''); never.close(); never.location = 'x.html'`)
+  await nextTask()
+  assert.equal(ofOpened().length, 2, 'a blank window closed before it got a URL opens nothing')
+})
+
+test('a refused window.open (an app that is not multiple) gives a closed handle; a session without windows uses this window', async () => {
+  const refused = opening(true, () => Object.assign(new Error('not multiple'), { status: 409 }))
+  using _ = refused.web
+  refused.web.run(`globalThis.w = window.open('second.html')`)
+  await nextTask()
+  assert.equal(refused.web.run('w.closed'), true)
+  const alone = opening(false)
+  using __ = alone.web
+  assert.equal(alone.web.run(`window.open('second.html') === window`), true)
+  await nextTask()
+  assert.deepEqual(alone.ofOpened(), [])
+  assert.deepEqual(alone.calls.map(([, method, args]) => [method, args[0]]), [['reload', 'http://acde.local/second.html']])
 })

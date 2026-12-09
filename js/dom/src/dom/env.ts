@@ -2,6 +2,7 @@ import type { Blob } from '../core/blob'
 import { host } from '../core/host'
 import type { DialogAnswer, DialogType } from '../core/observe'
 import type { SessionHandoff } from './navigation'
+import type { OpenedPeer } from './opened'
 
 let documentUrl = 'http://acde.local/'
 
@@ -20,6 +21,7 @@ export const env = {
   scripting: true,
   opaqueOrigin: false,
   navigate: (_url: string, _target: string, _session?: SessionHandoff) => {},
+  open: (_url: string, _noopener: boolean): OpenedPeer | null => null,
   reload: (_session?: SessionHandoff) => {},
   close: () => {},
   clipboard: null as null | ClipboardAccess,

@@ -158,6 +158,10 @@ test('base url: links, location, history, navigation.navigate, window.open and i
     out.caught = caught
     return out
   })()`)
+  web.internals.env.open = (url) => {
+    left.push(url)
+    return { send: () => {}, origin: () => 'null', open: () => false, focus: () => {}, up: () => null, close: () => {}, navigate: () => {} }
+  }
   web.run('window.open("opened")')
   assert.deepEqual(got, {
     link: ['http://acde.local/b/c?k#h', '?k', '/b/c'],

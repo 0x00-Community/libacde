@@ -147,6 +147,7 @@ export { allows, frameOf, type FrameSource, type IframesNative } from './dom/ifr
 export { installBackendTransport, type BackendTransport, type Header as BackendHeader, type HttpEvent, type WsEvent } from './core/backend'
 export { NO_NETWORK } from './core/net'
 export type { SessionHandoff } from './dom/navigation'
+export { SEVERED, type OpenedPeer } from './dom/opened'
 export { appSchemes, HOME_ORIGIN } from './core/schemes'
 export { linePort, PORT_LIMIT, type LinePort, type PortLine } from './core/message'
 export {
@@ -196,6 +197,7 @@ export interface WebInternals {
   nodeOf(id: number): unknown
   loadPage(source: string, contentType?: string): Promise<void>
   userAgentNavigate(url: string | null, history: 'push' | 'replace'): void
+  navigateFromOpener(url: string, history: 'auto' | 'replace'): void
   frame(time: number): void
   endTask(): void
   resize(): void
@@ -370,6 +372,9 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
     userAgentNavigate(url, history) {
       if (url === null) reloadDocument({ user: 'browser UI' })
       else beginNavigation({ url, history, user: 'browser UI' })
+    },
+    navigateFromOpener(url, history) {
+      beginNavigation({ url, history, user: 'none' })
     },
     frame() {
       frames.wanted = false

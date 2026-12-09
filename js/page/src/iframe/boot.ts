@@ -1,4 +1,4 @@
-import { allows, install, type IframesNative, type WebInternals } from '@acde/dom'
+import { allows, install, SEVERED, type IframesNative, type WebInternals } from '@acde/dom'
 import type { FrameInit } from '../contract'
 import { Host } from '../host'
 import { FrameInput } from './input'
@@ -27,6 +27,10 @@ export function frameOpener(native: IframesNative, from: Inherited): IframesNati
 function followInParent(page: WebInternals, native: IframesNative, host: FrameNatives['host']): void {
   const send = (kind: string, url: string) => native.postParent(kind, page.window.location.origin, host.encodeUtf8(url))
   page.env.navigate = (url, target) => send(target === '_self' ? 'navigate' : 'open', url)
+  page.env.open = (url) => {
+    if (url) send('open', url)
+    return SEVERED
+  }
   page.env.reload = () => send('navigate', page.env.url)
 }
 

@@ -8,6 +8,7 @@ import { bool, string } from '../reflect'
 import { loadedHooks } from '../page'
 import { dom, existing, ID, lifecycle, wrap } from '../realm'
 import { deliver, ownOrigin, RemoteWindow } from './remote'
+import { openAuxiliary } from '../window'
 
 export interface FrameSource {
   readonly url: string
@@ -121,7 +122,7 @@ function arrived(global: EventTarget, element: HTMLIFrameElement, kind: string, 
   if (kind === 'message') deliver(global, origin, data, element[WINDOW])
   else if (kind === 'load') fire(element, new Event('load'))
   else if (kind === 'navigate') navigate(element, { ...source(element), url: url(), srcdoc: null })
-  else if (kind === 'open' && allows(element[SANDBOXED], 'allow-popups')) env.navigate(url(), '_blank')
+  else if (kind === 'open' && allows(element[SANDBOXED], 'allow-popups')) openAuxiliary(url(), '_blank', true)
 }
 
 function originOf(given: FrameSource): string {
