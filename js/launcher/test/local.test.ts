@@ -828,7 +828,7 @@ describe('the desktop backend in the local session (#59)', () => {
     const stopped: number[] = []
     const processes = {
       spawn: (argv: readonly string[], _env: unknown, _cwd: string, exit: (c: number | null, s: number | null) => void, line: (l: string) => void) => {
-        assert.deepEqual(argv, ['/bin/bun', '/work/desk/dist/backend/main.js', 'serve'])
+        assert.deepEqual(argv, ['/bin/bun', '--no-install', '/work/desk/dist/backend/main.js', 'serve'])
         lines.push(line)
         exits.push(exit)
         return 77
