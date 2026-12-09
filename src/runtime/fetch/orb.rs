@@ -262,12 +262,11 @@ fn is_audio_or_video(bytes: &[u8]) -> bool {
         || is_webm(bytes)
 }
 
-fn is_json(body: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body));
-    serde_json::from_str::<serde::de::IgnoredAny>(&text).is_ok()
+fn is_json(text: &str) -> bool {
+    serde_json::from_str::<serde::de::IgnoredAny>(text).is_ok()
 }
 
-pub(super) fn decoded(body: &[u8], mime: Option<&Mime>) -> String {
+fn decoded(body: &[u8], mime: Option<&Mime>) -> String {
     mime.and_then(Mime::encoding).unwrap_or(encoding_rs::UTF_8).decode(body).0.into_owned()
 }
 
@@ -278,7 +277,9 @@ fn parses_as_script(text: &str) -> bool {
 }
 
 pub(super) fn is_classic_script(body: &[u8], mime: Option<&Mime>) -> bool {
-    !is_json(body) && parses_as_script(&decoded(body, mime))
+    let script = decoded(body, mime);
+    let as_json = encoding_rs::UTF_8.decode(body).0;
+    !is_json(&as_json) && !is_json(&script) && parses_as_script(&script)
 }
 
 fn is_partial_from_start(headers: &[(String, String)]) -> bool {
@@ -427,6 +428,21 @@ mod tests {
         let orb = Orb::new(200, &headers);
         assert_eq!(orb.check(b"var a", false), Verdict::Wants(SNIFFED));
         assert_eq!(orb.check(&[b' '; SNIFFED], false), Verdict::Wants(usize::MAX));
+    }
+
+    fn utf16le(text: &str, bom: bool) -> Vec<u8> {
+        let mut bytes = if bom { vec![0xff, 0xfe] } else { Vec::new() };
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes
+    }
+
+    #[test]
+    fn json_is_found_whichever_way_the_body_is_decoded() {
+        let list = "[\"J8PROBE\", 1]";
+        assert!(matches!(verdict(200, &[("content-type", "text/plain")], &utf16le(list, true)), Verdict::Blocked(_)), "a UTF-16 BOM");
+        assert!(matches!(verdict(200, &[("content-type", "text/plain; charset=utf-16le")], &utf16le(list, false)), Verdict::Blocked(_)), "a declared charset");
+        assert!(matches!(verdict(200, &[("content-type", "text/plain")], &[b"\xef\xbb\xbf", list.as_bytes()].concat()), Verdict::Blocked(_)), "a UTF-8 BOM");
+        assert_eq!(verdict(200, &[("content-type", "text/plain; charset=utf-16le")], &utf16le("window.a = [1]", false)), Verdict::Allowed);
     }
 
     #[test]
