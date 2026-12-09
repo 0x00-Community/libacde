@@ -2,6 +2,7 @@ mod blank;
 mod bridge;
 mod docserver;
 mod documents;
+mod editor_page;
 mod sessions;
 mod settings;
 mod tokens;
@@ -394,6 +395,7 @@ pub enum OfficeCall {
     Status { key: String },
     Save { body: Option<Value> },
     New { body: Option<Value> },
+    EditorPage { setup: Option<Value>, theme: String },
 }
 
 impl Service {
@@ -433,6 +435,7 @@ impl Service {
     fn call(&self, call: OfficeCall, scope: Option<&Workspace>) -> Outcome<Value> {
         match call {
             OfficeCall::Server => Ok(self.status(true)),
+            OfficeCall::EditorPage { setup, theme } => editor_page::write(setup, &theme).map(Value::String),
             OfficeCall::State { root, dir, path } => self.props(scope, root.as_deref(), dir.as_deref(), path.as_deref()),
             OfficeCall::Lent { name } => self.lent(scope, &name),
             OfficeCall::Status { key } => Ok(self.session(&key)?.locked().status()),

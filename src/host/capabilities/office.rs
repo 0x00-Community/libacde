@@ -46,4 +46,5 @@ crate::host::binding::natives! { pub(crate) OFFICE:
     "status" => fn status(args) { send(OfficeCall::Status { key: args.string(0) }) }
     "save" => fn save(args) { send(OfficeCall::Save { body: body(args, 0) }) }
     "new" => fn create(args) { send(OfficeCall::New { body: body(args, 0) }) }
+    "editorPage" => fn editor_page(args) { send(OfficeCall::EditorPage { setup: body(args, 0), theme: args.string(1) }) }
 }

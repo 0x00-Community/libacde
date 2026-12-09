@@ -4,7 +4,6 @@ import { FsModule, type FsWatchNatives } from '../fsmodule'
 import { HostStrings } from '../language'
 import { Level, Log } from '../log'
 import type { Notices } from '../notices'
-import { OfficePage } from '../office'
 import { checkedModule, SystemWatch, type SystemSource } from '../sysmodules'
 import { Watched, type WatchFeed, type WatchNatives } from '../watched'
 
@@ -71,7 +70,6 @@ function systemModule(natives: object): object {
 }
 
 function officeModule(natives: object, setup: ModuleSetup): object {
-  const editorPage = async (page: { api: string; config: unknown }, theme: 'light' | 'dark') => OfficePage.write(page, theme)
   const office = natives as { state(...args: unknown[]): Promise<unknown>; openLent(name: string): Promise<unknown> }
   const state = (root?: unknown, ...rest: unknown[]) => {
     if (root === undefined || root === null || typeof root === 'string') return office.state(root, ...rest)
@@ -84,7 +82,7 @@ function officeModule(natives: object, setup: ModuleSetup): object {
     return result && typeof result === 'object' && 'roots' in result ? { ...result, roots: HostStrings.roots(result.roots, setup.language()) } : result
   }
   const { openLent: _openLent, ...exposed } = natives as Modules
-  return { ...exposed, state: labelled, editorPage }
+  return { ...exposed, state: labelled }
 }
 
 export function nativeModules(natives: ModuleNatives, setup: ModuleSetup): Modules {
