@@ -1,12 +1,22 @@
 use super::hash::{Hash, with_hash};
 use super::{Failure, operation};
 
+const PBKDF2_ITERATIONS: u32 = 10_000_000;
+
+const PBKDF2_BITS: u32 = 8192;
+
 pub fn pbkdf2(hash: Hash, password: &[u8], salt: &[u8], iterations: u32, bits: u32) -> Result<Vec<u8>, Failure> {
     if !bits.is_multiple_of(8) {
         return Err(operation("PBKDF2 derives a whole number of bytes"));
     }
     if iterations == 0 {
         return Err(operation("PBKDF2 needs at least one iteration"));
+    }
+    if iterations > PBKDF2_ITERATIONS {
+        return Err(operation(format!("PBKDF2 runs at most {PBKDF2_ITERATIONS} iterations")));
+    }
+    if bits > PBKDF2_BITS {
+        return Err(operation(format!("PBKDF2 derives at most {PBKDF2_BITS} bits")));
     }
     let mut out = vec![0u8; bits as usize / 8];
     if out.is_empty() {
@@ -44,6 +54,21 @@ mod tests {
         assert!(pbkdf2(Hash::Sha1, b"password", b"salt", 0, 160).is_err());
         assert!(pbkdf2(Hash::Sha1, b"password", b"salt", 1, 7).is_err());
         assert!(pbkdf2(Hash::Sha256, b"", b"", 1, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn pbkdf2_refuses_work_past_its_iteration_and_length_caps() {
+        assert_eq!(pbkdf2(Hash::Sha512, b"p", b"s", 1, 8192).unwrap().len(), 1024);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let asks = [(10_000_001, 256), (1, 8200), (1, u32::MAX - 7), (u32::MAX, 8192)];
+        std::thread::spawn(move || {
+            for (iterations, bits) in asks {
+                _ = tx.send(pbkdf2(Hash::Sha256, b"p", b"s", iterations, bits).err().and_then(|e| e.code));
+            }
+        });
+        for ask in asks {
+            assert_eq!(rx.recv_timeout(std::time::Duration::from_millis(250)), Ok(Some("OperationError".to_owned())), "{ask:?}");
+        }
     }
 
     #[test]
