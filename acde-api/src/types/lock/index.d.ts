@@ -33,7 +33,10 @@ export type LockFailure =
 
 export type LockError = Error & LockFailure
 
-export type LockRecoveryStep = { readonly password: string } | { readonly groups: readonly string[] }
+export type LockRecoveryStep =
+  | { readonly password: string }
+  | { readonly groups: readonly string[] }
+  | { readonly password: string; readonly secrets: Readonly<Record<string, string>> }
 
 export interface LockRecoveryReply {
   readonly recovery?: string

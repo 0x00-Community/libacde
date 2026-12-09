@@ -238,6 +238,8 @@
   (`recovery` 是恢复密钥全文, 页面原样显示; `confirm` 是要人核对的组号, 从 1 起; 字段名同系统总管协议); 第二步 `{groups}` 交回人输入的那几组
   (顺序同 `confirm`), 核对通过回 `{done: true}`. 失败时的错误同 `unlock` 带 `code` (SDK 类型 `LockRecoveryError`): `auth` (403, 第一步密码错)、
   `wrong_recovery_key` (403, 第二步核对不上, 可以重输)、`busy` (409)、`throttled` (429, 带 `retryAfter`)、`locked` (423, 账户被 faillock 锁住, 可能带 `retryAfter`).
+  另一种一步的 `{password, secrets}` 给要人当场输入机密的申请用 (如设置系统总管的模型时各提供方的密钥): `secrets` 是名字到机密的表, 只放人填了的,
+  与登录密码一起交给管家, 成功回 `{done: true}`; 机密只经确认页到系统层, 不经桌面后台.
   胶水照样原样转发, 不支持的管家以 RPC 错误拒绝, 页面要 catch.
 - **服务模式** (`service <名字>`, `js/launcher/src/manager/service.ts`):
   不开窗口, 在启动方的 isolate 里 `import` welcome 的 `module` (绝对路径), 用 ServiceContext (`name`、`package` 即包目录、`state` 即管家建好的
