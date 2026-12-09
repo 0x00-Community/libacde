@@ -229,6 +229,11 @@ export class PageInspect {
     if (!element) throw new Error(PageInspect.#gone(id))
     const target = this.#editable(element)
     if (!target) throw new Error('cannot type into this element')
+    const window = this.page.window as unknown as typeof globalThis
+    if (target instanceof window.HTMLInputElement || target instanceof window.HTMLTextAreaElement) {
+      if (this.page.editing.disabledControl(target as never)) throw new Error('this field is disabled')
+      if (this.page.editing.readOnlyControl(target as never)) throw new Error('this field is read-only')
+    }
     const document = this.page.document as unknown as Document
     if (document.activeElement !== target) target.focus()
     if (replace) {
