@@ -219,7 +219,7 @@ impl Lanes {
         Lanes { thread, threads, width, limits, linger, board: std::sync::Mutex::default(), wake: std::sync::Condvar::new() }
     }
 
-    pub fn open(self: &std::sync::Arc<Self>, group: std::sync::Arc<str>) -> Lane {
+    pub fn open(self: &std::sync::Arc<Self>, group: std::sync::Arc<str>, ended: Option<Ended>) -> Lane {
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let mut board = self.lock();
         let id = board.next;
@@ -229,7 +229,7 @@ impl Lanes {
             Some(known) => known.lines.push_back(id),
             None => board.groups.push_back(Group { name: group, running: 0, lines: [id].into(), bytes: 0 }),
         }
-        Lane { lanes: self.clone(), id, stop: Stop(stop) }
+        Lane { lanes: self.clone(), id, stop: Stop { closed: stop, ended } }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Board> {
@@ -307,22 +307,27 @@ impl Lanes {
     }
 }
 
+pub type Ended = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
 #[derive(Clone)]
-pub struct Stop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+pub struct Stop {
+    closed: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ended: Option<Ended>,
+}
 
 impl Stop {
     #[cfg(test)]
     pub fn never() -> Stop {
-        Stop(std::sync::Arc::default())
+        Stop { closed: std::sync::Arc::default(), ended: None }
     }
 
     #[cfg(test)]
     pub fn stopped_already() -> Stop {
-        Stop(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)))
+        Stop { closed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)), ended: None }
     }
 
     pub fn stopped(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.closed.load(std::sync::atomic::Ordering::Relaxed) || self.ended.as_ref().is_some_and(|ended| ended())
     }
 }
 
@@ -446,7 +451,7 @@ mod tests {
     #[test]
     fn an_app_runs_at_most_its_width_all_apps_at_most_the_thread_cap_and_idle_threads_leave() {
         let lanes = lanes(3);
-        let (a, b) = (lanes.open("app-a".into()), lanes.open("app-b".into()));
+        let (a, b) = (lanes.open("app-a".into(), None), lanes.open("app-b".into(), None));
         let (all, of_a) = (Arc::new(Count::default()), Arc::new(Count::default()));
         let (tx, rx) = mpsc::channel();
         for n in 0..12 {
@@ -479,7 +484,7 @@ mod tests {
     #[test]
     fn closing_a_lane_drops_its_queue_stops_its_running_jobs_and_leaves_nothing_behind() {
         let lanes = lanes(4);
-        let lane = lanes.open("app-a".into());
+        let lane = lanes.open("app-a".into(), None);
         let count = Arc::new(Count::default());
         for _ in 0..10 {
             assert!(lane.reserve(0).unwrap().submit(until_stopped(lane.stop(), count.clone())));
@@ -502,14 +507,14 @@ mod tests {
         let count = Arc::new(Count::default());
         let mut most_threads = 0;
         for realm in 0..50 {
-            let lane = lanes.open(format!("app-{realm}").into());
+            let lane = lanes.open(format!("app-{realm}").into(), None);
             for _ in 0..5 {
                 assert!(lane.reserve(0).unwrap().submit(until_stopped(lane.stop(), count.clone())));
             }
             most_threads = most_threads.max(lanes.census()[2]);
             drop(lane);
         }
-        let fresh = lanes.open("app-fresh".into());
+        let fresh = lanes.open("app-fresh".into(), None);
         let (tx, rx) = mpsc::channel();
         assert!(fresh.reserve(0).unwrap().submit(Box::new(move || _ = tx.send(()))));
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "a new realm's job waited behind closed realms");
@@ -524,7 +529,7 @@ mod tests {
         let lanes = lanes(4);
         let gate = Arc::new(Gate::default());
         let greedy = Arc::new(Count::default());
-        let held: Vec<_> = (0..10).map(|_| lanes.open("app-greedy".into())).collect();
+        let held: Vec<_> = (0..10).map(|_| lanes.open("app-greedy".into(), None)).collect();
         for lane in &held {
             for _ in 0..3 {
                 let (gate, greedy) = (gate.clone(), greedy.clone());
@@ -535,7 +540,7 @@ mod tests {
                 })));
             }
         }
-        let other = lanes.open("app-other".into());
+        let other = lanes.open("app-other".into(), None);
         let (tx, rx) = mpsc::channel();
         assert!(other.reserve(0).unwrap().submit(Box::new(move || _ = tx.send(()))));
         let served = rx.recv_timeout(Duration::from_secs(5)).is_ok();
@@ -555,8 +560,13 @@ mod tests {
     fn pending_jobs_and_bytes_are_capped_per_lane_and_per_group_and_given_back() {
         let lanes = lanes(2);
         let refused = |result: Result<Arc<dyn crate::host::binding::Executor>, Full>| result.err();
-        let (a1, a2, b, c, d) =
-            (lanes.open("app-a".into()), lanes.open("app-a".into()), lanes.open("app-b".into()), lanes.open("app-c".into()), lanes.open("app-d".into()));
+        let (a1, a2, b, c, d) = (
+            lanes.open("app-a".into(), None),
+            lanes.open("app-a".into(), None),
+            lanes.open("app-b".into(), None),
+            lanes.open("app-c".into(), None),
+            lanes.open("app-d".into(), None),
+        );
         let mut kept = vec![a1.reserve(600).unwrap()];
         assert_eq!(refused(a1.reserve(600)), Some(Full::LaneBytes));
         kept.push(a1.reserve(400).unwrap());
@@ -607,7 +617,7 @@ mod tests {
     #[test]
     fn a_panicking_job_leaves_its_lane_running() {
         let lanes = lanes(2);
-        let lane = lanes.open("app-a".into());
+        let lane = lanes.open("app-a".into(), None);
         let (tx, rx) = mpsc::channel();
         for _ in 0..3 {
             assert!(lane.reserve(0).unwrap().submit(Box::new(|| panic!("a lane job panicked on purpose"))));

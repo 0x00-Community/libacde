@@ -370,13 +370,14 @@ impl Start {
                 limit_heap(&js, share, stop.clone(), mailbox.clone());
             }
             let inside = Inside { id, events, mailbox, stop: stop.clone() };
+            let ended = stop.clone();
             let sealed = js.enter(move |a| {
                 <J8Worker as j8::Host>::install(a);
                 super::natives::install_tables(a);
                 super::natives::install_assets(a);
                 crate::host::rt::name_page(Some(name));
                 crate::host::origin::adopt(origin);
-                crate::host::crypto::adopt(seal);
+                crate::host::crypto::adopt(seal, Some(Arc::new(move || ended.stopping())));
                 super::modules::adopt(sources);
                 crate::host::dom::adopt_resources(resources);
                 crate::host::schemes::adopt_page(schemes);

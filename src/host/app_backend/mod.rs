@@ -507,7 +507,8 @@ fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoin
                 <BackendRuntime as j8::Host>::install(a);
                 INSIDE.with(|slot| *slot.borrow_mut() = Some((own.clone(), details)));
                 *lock(&own.close) = Some(Box::new(tasks::closer()));
-                crate::host::crypto::adopt(Some(seal));
+                let ended = Arc::clone(&own);
+                crate::host::crypto::adopt(Some(seal), Some(Arc::new(move || ended.stopping.load(Ordering::Acquire))));
                 natives::install_tables(a);
                 let natives = j8::Glue::natives(a);
                 let backend = a.object();

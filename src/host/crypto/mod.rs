@@ -29,11 +29,13 @@ const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
 crate::host::realm::realm_local! {
     static SCOPE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
     static LANE: RefCell<Option<offload::Lane>> = const { RefCell::new(None) };
+    static ENDED: RefCell<Option<offload::Ended>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn adopt(partition: Option<Arc<str>>) {
+pub(crate) fn adopt(partition: Option<Arc<str>>, ended: Option<offload::Ended>) {
     let partition = partition.unwrap_or_else(own_partition);
     SCOPE.with(|s| *s.borrow_mut() = Some(partition));
+    ENDED.with(|e| *e.borrow_mut() = ended);
     let left = LANE.with(|l| l.borrow_mut().take());
     drop(left);
 }
@@ -44,6 +46,8 @@ pub(crate) fn scope() -> Arc<str> {
 
 pub(crate) fn clear() {
     SCOPE.with(|s| s.borrow_mut().take());
+    let ended = ENDED.with(|e| e.borrow_mut().take());
+    drop(ended);
     let left = LANE.with(|l| l.borrow_mut().take());
     drop(left);
 }
@@ -68,8 +72,8 @@ fn lanes() -> &'static Arc<offload::Lanes> {
 }
 
 fn lane<R>(with: impl FnOnce(&offload::Lane) -> R) -> R {
-    let partition = scope();
-    LANE.with(|l| with(l.borrow_mut().get_or_insert_with(|| lanes().open(partition))))
+    let (partition, ended) = (scope(), ENDED.with(|e| e.borrow().clone()));
+    LANE.with(|l| with(l.borrow_mut().get_or_insert_with(|| lanes().open(partition, ended))))
 }
 
 const QUEUED_JOBS: usize = 1024;
@@ -88,6 +92,13 @@ fn queued(bytes: usize) -> Result<Arc<dyn Executor>, Failure> {
         };
         Error::failure(told, None, "QuotaExceededError")
     })
+}
+
+fn guarded(stop: &offload::Stop, work: impl FnOnce() -> Result<Value, Failure>) -> Result<Value, Failure> {
+    if stop.stopped() {
+        return Err(operation("The realm that asked for this crypto operation has ended"));
+    }
+    work()
 }
 
 fn weight(input: &Input) -> usize {
@@ -388,7 +399,8 @@ crate::host::binding::natives! { pub(crate) CRYPTO:
         let hash = Hash::named(&name).ok_or_else(|| malformed(format!("digest: unknown algorithm {name}")))?;
         let data = args.bytes(1).ok_or_else(|| malformed("digest: data is not an ArrayBuffer or a view"))?;
         let executor = queued(data.len())?;
-        Ok(Value::Later(Later::on(executor, move || Ok(buffer(hash.digest(&data))))))
+        let stop = lane(offload::Lane::stop);
+        Ok(Value::Later(Later::on(executor, move || guarded(&stop, || Ok(buffer(hash.digest(&data)))))))
     }
     "run" => fn run_native(args) {
         let op = args.string(0);
@@ -396,7 +408,7 @@ crate::host::binding::natives! { pub(crate) CRYPTO:
         let scope = here();
         let executor = queued(weight(&request))?;
         let stop = lane(offload::Lane::stop);
-        Ok(Value::Later(Later::on(executor, move || run(&op, &Request(&request, &Sealer::of(&scope), &stop)))))
+        Ok(Value::Later(Later::on(executor, move || guarded(&stop, || run(&op, &Request(&request, &Sealer::of(&scope), &stop))))))
     }
 }
 
@@ -676,7 +688,7 @@ mod tests {
 
     fn in_realm<T: Send + 'static>(partition: &'static str, body: impl FnOnce() -> T + Send + 'static) -> T {
         std::thread::spawn(move || {
-            adopt(Some(Arc::from(partition)));
+            adopt(Some(Arc::from(partition)), None);
             body()
         })
         .join()
@@ -723,7 +735,7 @@ mod tests {
         let (hold, leave) = (std::sync::mpsc::channel::<()>(), std::sync::mpsc::channel::<()>());
         let held = gate.clone();
         let big = std::thread::spawn(move || {
-            adopt(Some(Arc::from("app-shared")));
+            adopt(Some(Arc::from("app-shared")), None);
             let executor = queued(LANE_BYTES * 2).expect("a lone job bigger than the lane's budget on an empty lane");
             assert!(executor.submit(Box::new(move || held.wait())));
             let next = refused(queued(1));
@@ -771,6 +783,44 @@ mod tests {
             assert!(queued(0).unwrap().submit(Box::new(move || _ = tx.send(()))));
             assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "the realm's crypto did not reopen");
         });
+    }
+
+    #[test]
+    fn a_killed_realms_crypto_stops_before_the_realm_tears_down() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        std::thread::spawn(|| {
+            let killed = Arc::new(AtomicBool::new(false));
+            let seen = killed.clone();
+            adopt(Some(Arc::from("app-killed")), Some(Arc::new(move || seen.load(Ordering::SeqCst))));
+            let (started, ended) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            let stop = lane(offload::Lane::stop);
+            for _ in 0..WORKERS {
+                let (started, ended, stop) = (started.clone(), ended.clone(), stop.clone());
+                assert!(queued(0).unwrap().submit(Box::new(move || {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    while !stop.stopped() {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    ended.fetch_add(1, Ordering::SeqCst);
+                })));
+            }
+            let settled = |count: &AtomicUsize| {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while count.load(Ordering::SeqCst) < WORKERS && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                count.load(Ordering::SeqCst) == WORKERS
+            };
+            assert!(settled(&started));
+            assert!(guarded(&stop, || Ok(Value::Undefined)).is_ok());
+            killed.store(true, Ordering::SeqCst);
+            assert!(settled(&ended), "the killed realm's running jobs went on");
+            let refused = guarded(&stop, || panic!("a killed realm's queued job ran its work"));
+            assert_eq!(refused.err().and_then(|e| e.code).as_deref(), Some("OperationError"));
+            clear();
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]
@@ -877,7 +927,7 @@ mod tests {
 
     fn sealer_in(partition: Option<&'static str>, realm: Option<crate::host::origin::Realm>) -> [Sealer; 2] {
         std::thread::spawn(move || {
-            adopt(partition.map(Arc::from));
+            adopt(partition.map(Arc::from), None);
             if let Some(realm) = realm {
                 crate::host::origin::adopt(realm.held());
             }
