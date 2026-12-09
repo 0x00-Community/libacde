@@ -8,6 +8,7 @@ pub(crate) fn stopping() -> Option<Arc<std::sync::atomic::AtomicBool>> {
 pub(crate) const FRAME_HEAP: usize = 24 << 20;
 pub(crate) const WORKER_HEAP: usize = 16 << 20;
 const SMALLEST_HEAP: usize = 8 << 20;
+const ROOM_STEP: usize = 4 << 20;
 
 fn take(budget: &AtomicUsize, want: usize, least: usize) -> Option<usize> {
     let mut got = 0;
@@ -53,6 +54,23 @@ impl HeapShare {
         self.granted.fetch_add(more, Ordering::AcqRel);
         Some(current + more)
     }
+
+    pub(crate) fn room(&self, held: usize, want: usize) -> usize {
+        if want <= held {
+            let back = (held - want).min(self.taken.load(Ordering::Acquire));
+            self.taken.fetch_sub(back, Ordering::AcqRel);
+            self.budget.fetch_add(back, Ordering::AcqRel);
+            return held - back;
+        }
+        let more = want - held;
+        match take(&self.budget, more.next_multiple_of(ROOM_STEP), more) {
+            Some(got) => {
+                self.taken.fetch_add(got, Ordering::AcqRel);
+                held + got
+            }
+            None => held,
+        }
+    }
 }
 
 impl Drop for HeapShare {
@@ -77,6 +95,21 @@ mod tests {
         assert_eq!(budget.load(Ordering::Acquire), 17 << 20);
         drop(a);
         assert_eq!(budget.load(Ordering::Acquire), 25 << 20, "what a realm grew by comes back when it ends");
+    }
+
+    #[test]
+    fn buffer_room_comes_from_the_budget_and_goes_back_to_it() {
+        let budget = HeapShare::budget(64);
+        let share = HeapShare::seated(&budget, WORKER_HEAP, Some(16));
+        assert_eq!(share.room(0, 1), 4 << 20, "room is taken in steps of 4 MB");
+        assert_eq!(share.room(4 << 20, 50 << 20), 52 << 20);
+        assert_eq!(budget.load(Ordering::Acquire), 12 << 20);
+        assert_eq!(share.room(52 << 20, 70 << 20), 52 << 20, "no more room than the budget holds");
+        assert_eq!(share.bytes(), 16 << 20, "room is not the realm's own heap");
+        assert_eq!(share.room(52 << 20, 10 << 20), 10 << 20);
+        assert_eq!(budget.load(Ordering::Acquire), 54 << 20, "room given back is the budget's again");
+        drop(share);
+        assert_eq!(budget.load(Ordering::Acquire), 64 << 20, "what is held when the realm ends goes back");
     }
 
     #[test]

@@ -349,7 +349,9 @@ pub(super) fn install(a: &mut Scope<'_, '_>, heap_mb: Option<usize>) {
 }
 
 fn limit_heap(js: &j8::EventLoop<'_>, share: HeapShare, stop: Arc<Stop>, mailbox: Mailbox) {
+    let share = Arc::new(share);
     let first = NonZeroUsize::new(share.bytes());
+    let rooms = share.clone();
     let over = move |current: usize, _initial: usize| {
         share.grow(current).unwrap_or_else(|| {
             stop.out_of_memory.store(true, Ordering::SeqCst);
@@ -358,6 +360,7 @@ fn limit_heap(js: &j8::EventLoop<'_>, share: HeapShare, stop: Arc<Stop>, mailbox
         })
     };
     js.set_heap_limit(first, Some(Box::new(over)));
+    js.set_heap_room(Some(Box::new(move |held: usize, want: usize| rooms.room(held, want))));
 }
 
 impl Start {

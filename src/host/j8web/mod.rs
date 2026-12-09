@@ -92,16 +92,19 @@ fn limit_heap(js: &j8::EventLoop<'_>, start: &Start, shared: Option<crate::host:
         js.set_heap_limit(NonZeroUsize::new(mb.saturating_mul(1 << 20)), Some(Box::new(over)));
         return;
     };
+    let shared = std::sync::Arc::new(shared);
     let first = NonZeroUsize::new(shared.bytes());
+    let rooms = shared.clone();
     let over = move |current: usize, _initial: usize| {
         shared.grow(current).unwrap_or_else(|| {
             if stop.out_of_memory(&mailbox) {
-                log::error!("[{name}] the frame went over its {mb} MB heap or its app's shared heap for frames and workers and is stopped");
+                log::error!("[{name}] the page went over its {mb} MB heap or its app's shared heap and is stopped");
             }
             current
         })
     };
     js.set_heap_limit(first, Some(Box::new(over)));
+    js.set_heap_room(Some(Box::new(move |held: usize, want: usize| rooms.room(held, want))));
 }
 
 fn adopt(a: &mut j8::frame::Scope<'_, '_>, mut start: Start, sources: std::sync::Arc<std::sync::Mutex<modules::Sources>>) {

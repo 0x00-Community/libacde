@@ -28,6 +28,11 @@ fn env_of(env: Option<serde_json::Value>) -> Vec<(String, String)> {
     fields.into_iter().filter_map(|(key, value)| value.as_str().map(|value| (key, value.to_owned()))).collect()
 }
 
+fn page_heap(family: &crate::host::family::Family, heap_mb: Option<usize>) -> Option<crate::host::worker::HeapShare> {
+    let mb = heap_mb?;
+    family.heap().map(|budget| crate::host::worker::HeapShare::seated(budget, mb.saturating_mul(1 << 20), Some(mb)))
+}
+
 fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
     let name = args.string(0);
     let init = args.json(1).filter(serde_json::Value::is_object).ok_or_else(|| Error::new(ErrorKind::Type, "spawnWeb: init is not an object"))?;
@@ -62,7 +67,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
         sys: true,
         entitled,
         origin,
-        kin: Some(crate::host::family::Kin { family, branch: branch.clone(), seat: None, heap: None }),
+        kin: Some(crate::host::family::Kin { heap: page_heap(&family, heap_mb), family, branch: branch.clone(), seat: None }),
     };
     let ended = move |code: i32, reason: Option<String>| {
         let gone = move || {
