@@ -338,11 +338,7 @@ impl Context {
         }
         let Some(fmt) = self.resolve_format(internal, format, ty) else { return };
         let (w, h, d) = (width as u32, height as u32, if three { depth as u32 } else { 1 });
-        let max = if three { self.limits.texture_3d } else { self.limits.texture_size };
-        if w > max >> level || h > max >> level {
-            return self.error(INVALID_VALUE);
-        }
-        if (target == TEXTURE_2D_ARRAY && d > self.limits.array_layers) || (target == TEXTURE_3D && d > max >> level) {
+        if !self.fits_level(target, level as u32, [w, h, d]) {
             return self.error(INVALID_VALUE);
         }
         if self.image_too_large(format, ty, [w, h, d]) {
@@ -526,6 +522,19 @@ impl Context {
         }
     }
 
+    fn fits_level(&self, target: u32, level: u32, [w, h, d]: [u32; 3]) -> bool {
+        let three = matches!(target, TEXTURE_3D | TEXTURE_2D_ARRAY);
+        let max = if three { self.limits.texture_3d } else { self.limits.texture_size };
+        level < mip_count(self.limits.texture_size, self.limits.texture_size, 1)
+            && w <= max >> level
+            && h <= max >> level
+            && match target {
+                TEXTURE_2D_ARRAY => d <= self.limits.array_layers,
+                TEXTURE_3D => d <= max >> level,
+                _ => true,
+            }
+    }
+
     fn image_too_large(&mut self, format: u32, ty: u32, [w, h, d]: [u32; 3]) -> bool {
         let Some(texel) = format::texel_bytes(format, ty) else { return false };
         let (start, _, _, needed) = self.unpack().layout(w, h, d, texel);
@@ -679,7 +688,7 @@ impl Context {
 
     #[allow(clippy::too_many_arguments, reason = "mirrors the GL entry point")]
     pub fn compressed_tex_image(&mut self, target: u32, level: i32, internal: u32, width: i32, height: i32, depth: i32, data: &[u8], sub: Option<[i32; 3]>) {
-        if level < 0 || width < 0 || height < 0 || depth < 0 {
+        if level < 0 || width < 0 || height < 0 || depth < 0 || sub.is_some_and(|o| o.iter().any(|&v| v < 0)) {
             return self.error(INVALID_VALUE);
         }
         let Some((wgpu_format, feature)) = format::compressed(internal).filter(|(_, f)| self.features.contains(*f)) else { return self.error(INVALID_ENUM) };
@@ -689,8 +698,8 @@ impl Context {
         let (w, h, d) = (width as u32, height as u32, depth.max(1) as u32);
         let (bw, bh) = wgpu_format.block_dimensions();
         let block = wgpu_format.block_copy_size(None).unwrap_or(16);
-        let expected = w.div_ceil(bw) * h.div_ceil(bh) * block * d;
-        if data.len() as u32 != expected {
+        let expected = u64::from(w.div_ceil(bw)) * u64::from(h.div_ceil(bh)) * u64::from(block) * u64::from(d);
+        if data.len() as u64 != expected {
             return self.error(INVALID_VALUE);
         }
         let origin = match sub {
@@ -704,6 +713,9 @@ impl Context {
             None => {
                 if self.texture(id).is_some_and(|t| t.immutable) {
                     return self.error(INVALID_OPERATION);
+                }
+                if !self.fits_level(target, level as u32, [w, h, d]) {
+                    return self.error(INVALID_VALUE);
                 }
                 if !self.ensure_level(id, face, level as u32, [w, h, d], fmt) {
                     return;
@@ -1190,6 +1202,34 @@ mod tests {
             gl.tex_image(target, 0, internal, 4, 4, 4, 0, format, ty, None);
             assert_eq!(gl.get_error(), NO_ERROR, "{size:?}");
         }
+    }
+
+    #[test]
+    fn compressed_uploads_check_sizes_and_offsets_before_using_them() {
+        let Some(mut gl) = context() else { return };
+        let Some((internal, format)) = [COMPRESSED_RGBA_S3TC_DXT1_EXT, COMPRESSED_RGB8_ETC2, 0x93B0]
+            .into_iter()
+            .find_map(|i| crate::webgl::format::compressed(i).filter(|(_, f)| gl.features.contains(*f)).map(|(format, _)| (i, format)))
+        else {
+            eprintln!("no compressed texture format here: the compressed upload bounds are unverified");
+            return;
+        };
+        let block = format.block_copy_size(None).unwrap() as usize;
+        let t = gl.create_texture();
+        gl.bind_texture(TEXTURE_2D, Some(t));
+        gl.compressed_tex_image(TEXTURE_2D, 0, internal, 1 << 20, 1 << 20, 1, &[], None);
+        assert_eq!(gl.get_error(), INVALID_VALUE);
+        gl.compressed_tex_image(TEXTURE_2D, 0, internal, 32768, 4, 1, &vec![0; 32768 / 4 * block], None);
+        assert_eq!(gl.get_error(), INVALID_VALUE);
+        assert!(gl.texture(t).is_some_and(|t| t.images.is_empty() && t.alloc.is_none()));
+        gl.compressed_tex_image(TEXTURE_2D, 0, internal, 8, 8, 1, &vec![0; 4 * block], None);
+        assert_eq!(gl.get_error(), NO_ERROR);
+        for offset in [[-4, 0, 0], [0, -4, 0], [0, 0, -1]] {
+            gl.compressed_tex_image(TEXTURE_2D, 0, internal, 4, 4, 1, &vec![0; block], Some(offset));
+            assert_eq!(gl.get_error(), INVALID_VALUE, "{offset:?}");
+        }
+        gl.compressed_tex_image(TEXTURE_2D, 0, internal, 4, 4, 1, &vec![0; block], Some([4, 4, 0]));
+        assert_eq!(gl.get_error(), NO_ERROR);
     }
 
     #[test]
