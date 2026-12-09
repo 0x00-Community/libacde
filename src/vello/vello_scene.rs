@@ -326,7 +326,7 @@ impl Vello {
         let mut crops = None;
         for (scene, place, clip) in items {
             let view = clip.map_or(bounds, |c| c.intersect(bounds));
-            let scene = self.fit.scene(&self.device, scene, place, view, &images, &mut crops);
+            let scene = self.fit.scene(&self.device, &self.queue, scene, place, view, &images, &mut crops);
             overrides.apply(&mut self.renderer, &scene);
             if let Some(clip) = clip {
                 self.scene.push_clip_layer(Fill::NonZero, Affine::IDENTITY, &clip);

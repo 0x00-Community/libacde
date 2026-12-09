@@ -234,3 +234,131 @@ fn a_color_input_shows_its_value_in_a_swatch() {
     assert_eq!(doc.dom.value(input).unwrap(), "#000000");
     assert_eq!(red_pixels(&doc), 0);
 }
+
+fn striped_png(width: u32, height: u32, blue: std::ops::Range<u32>) -> String {
+    use base64::Engine;
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for _ in 0..height {
+        for x in 0..width {
+            rgba.extend_from_slice(if blue.contains(&x) { &[0, 0, 255, 255] } else { &[255, 0, 0, 255] });
+        }
+    }
+    let png = acde::render::encode_png(width, height, &rgba).unwrap();
+    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
+}
+
+fn hidpi_page(html: &str) -> Doc {
+    let doc = Doc::new(64, 64, 2.0, &Options::default()).unwrap();
+    doc.dom.parse_document(html).unwrap();
+    doc.commit();
+    doc
+}
+
+fn blue_pixels_once_loaded(doc: &Doc, want: usize) -> (usize, usize) {
+    let start = std::time::Instant::now();
+    loop {
+        let rgba = common::rasterize(doc.scene(), (64, 64));
+        let blue = rgba.chunks(4).filter(|p| p[0] < 80 && p[1] < 80 && p[2] > 200).count();
+        let red = rgba.chunks(4).filter(|p| p[0] > 200 && p[1] < 80 && p[2] < 80).count();
+        if blue + red >= want || start.elapsed() > std::time::Duration::from_secs(10) {
+            return (blue, red);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_sprite_wider_than_the_image_atlas_shows_its_part() {
+    let sprite = striped_png(9000, 64, 8800..8864);
+    let doc = hidpi_page(&format!(
+        "<!doctype html><style>body {{ margin: 0; background: #fff; }}
+         #icon {{ margin: 8px; width: 16px; height: 16px; background: url({sprite}) -4400px 0 / 4500px 32px; }}</style><div id=icon></div>"
+    ));
+    let (blue, red) = blue_pixels_once_loaded(&doc, 32 * 32);
+    assert_eq!((blue, red), (32 * 32, 0), "the 16 px icon at 2x is the sprite's blue part, as in Chrome");
+}
+
+#[test]
+fn an_image_wider_than_the_image_atlas_is_drawn() {
+    let image = striped_png(9000, 64, 8800..8864);
+    let doc = hidpi_page(&format!(
+        "<!doctype html><style>body {{ margin: 0; background: #fff; }} img {{ display: block; width: 4500px; height: 32px; margin-left: -4400px; }}</style>
+         <img src='{image}'>"
+    ));
+    let (blue, red) = blue_pixels_once_loaded(&doc, 64 * 64);
+    assert_eq!(blue, 64 * 64, "{red} red px: the image's blue part fills the 32 px viewport at 2x");
+}
+
+#[test]
+fn a_sprite_beyond_the_texture_size_limit_shows_its_part() {
+    let sprite = striped_png(20000, 16, 19900..19964);
+    let doc = hidpi_page(&format!(
+        "<!doctype html><style>body {{ margin: 0; background: #fff; }}
+         #icon {{ margin: 8px; width: 16px; height: 4px; background: url({sprite}) -9950px 0 / 10000px 8px; }}</style><div id=icon></div>"
+    ));
+    let (blue, red) = blue_pixels_once_loaded(&doc, 32 * 8);
+    assert_eq!((blue, red), (32 * 8, 0), "an image wider than any GPU texture is still drawn, as in Chrome");
+}
+
+#[test]
+fn a_repeated_background_wider_than_the_image_atlas_tiles() {
+    let image = striped_png(9000, 16, 0..4500);
+    let doc = hidpi_page(&format!(
+        "<!doctype html><style>body {{ margin: 0; background: #fff; }}
+         #strip {{ width: 32px; height: 4px; background: url({image}) 0 0 / 20px 8px repeat-x; }}</style><div id=strip></div>"
+    ));
+    blue_pixels_once_loaded(&doc, 32 * 8);
+    let rgba = common::rasterize(doc.scene(), (64, 64));
+    let at = |x: usize| {
+        let p = &rgba[(2 * 64 + x) * 4..][..3];
+        [p[0], p[1], p[2]]
+    };
+    assert_eq!([5, 30, 50, 62].map(at), [[0, 0, 255], [255, 0, 0], [0, 0, 255], [255, 0, 0]], "each 20 px tile is half blue, half red, as in Chrome");
+}
+
+fn toned_png(width: u32) -> String {
+    use base64::Engine;
+    let mut rgba = Vec::with_capacity(width as usize * 8 * 4);
+    for _ in 0..8 {
+        for x in 0..width {
+            let tone: [u8; 4] = match (x + 64).saturating_sub(width) {
+                0..32 if x + 64 >= width => [128, 64, 200, 255],
+                32.. => [0, 160, 80, 128],
+                _ => [255, 0, 0, 255],
+            };
+            rgba.extend_from_slice(&tone);
+        }
+    }
+    let png = acde::render::encode_png(width, 8, &rgba).unwrap();
+    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
+}
+
+fn toned_strip(width: u32) -> Vec<u8> {
+    let image = toned_png(width);
+    let doc = hidpi_page(&format!(
+        "<!doctype html><style>body {{ margin: 0; background: #fff; }}
+         #strip {{ width: 32px; height: 4px; background: url({image}) -{}px 0 / {}px 4px no-repeat; }}</style><div id=strip></div>",
+        (width - 64) / 2,
+        width / 2
+    ));
+    let start = std::time::Instant::now();
+    loop {
+        let rgba = common::rasterize(doc.scene(), (64, 64));
+        if rgba[..4] != [255, 255, 255, 255] || start.elapsed() > std::time::Duration::from_secs(10) {
+            return rgba;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_part_of_an_image_beyond_the_atlas_keeps_its_tones_and_alpha() {
+    let small = toned_strip(64);
+    assert_eq!(&small[..3], &[128, 64, 200], "the opaque mid tone");
+    assert_eq!(&small[(2 * 64 + 40) * 4..][..3], &[127, 207, 167], "the half transparent green over white");
+    for width in [9000, 20000] {
+        let large = toned_strip(width);
+        let off = small.iter().zip(&large).filter(|(a, b)| a.abs_diff(**b) > 1).count();
+        assert_eq!(off, 0, "a {width} px image shows its last 64 columns as the 64 px image does");
+    }
+}
