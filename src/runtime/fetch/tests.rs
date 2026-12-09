@@ -1058,6 +1058,22 @@ fn a_no_cors_request_that_went_to_another_origin_stays_opaque_when_redirected_ho
 }
 
 #[test]
+fn authorization_is_dropped_on_a_redirect_to_another_origin_and_kept_at_home() {
+    let away = scripted(vec![reply("200 OK", &[], "away")]);
+    let home =
+        scripted(vec![reply("302 Found", &["location: /again"], ""), reply("302 Found", &[&format!("location: http://127.0.0.1:{}/there", away.port)], "")]);
+    let own = format!("http://127.0.0.1:{}", home.port);
+    let policy = Policy { origin: Some(own.clone()), ..web_policy(Mode::Navigate) };
+    let events = web_fetch(format!("{own}/start"), "GET", &[("authorization", "Bearer J8PROBE")], None, policy);
+    let home = home.server.join().expect("home");
+    let away = away.server.join().expect("away");
+    assert!(matches!(events.first(), Some(Event::Response { status: 200, .. })), "{events:?}");
+    let carries = |request: &Vec<String>| request.iter().any(|line| line.starts_with("authorization:"));
+    assert!(home.iter().all(carries), "{home:?}");
+    assert!(!away.iter().any(carries), "{away:?}");
+}
+
+#[test]
 fn a_public_origin_cannot_reach_a_private_address() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("address").port();

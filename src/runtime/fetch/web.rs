@@ -403,6 +403,9 @@ impl Fetch {
                 if !next.username().is_empty() || next.password().is_some() {
                     return Err(blocked(&next, "a redirect to a URL with credentials"));
                 }
+                if next.origin() != url.origin() {
+                    headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+                }
                 if next.origin() != url.origin() && !same {
                     tainted = true;
                 }
