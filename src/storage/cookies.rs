@@ -18,12 +18,48 @@ pub struct Cookie {
     pub expires: Option<f64>,
     pub http_only: bool,
     created: u64,
+    accessed: u64,
 }
 
 #[derive(Default)]
 struct State {
     cookies: Vec<Cookie>,
     next: u64,
+}
+
+impl State {
+    fn tick(&mut self) -> u64 {
+        self.next += 1;
+        self.next - 1
+    }
+
+    fn evicted(&mut self, now: f64) -> Vec<(String, String)> {
+        let mut gone = Vec::new();
+        if self.cookies.len() <= MAX_COOKIES {
+            return gone;
+        }
+        self.cookies.retain(|c| {
+            let expired = c.expires.is_some_and(|e| e <= now);
+            if expired {
+                gone.push((c.name.clone(), c.path.clone()));
+            }
+            !expired
+        });
+        while self.cookies.len() > MAX_COOKIES {
+            let Some(least) = self.cookies.iter().enumerate().min_by_key(|(_, c)| c.accessed).map(|(at, _)| at) else { break };
+            let cookie = self.cookies.remove(least);
+            gone.push((cookie.name, cookie.path));
+        }
+        gone
+    }
+}
+
+fn forget(conn: &Connection, gone: &[(String, String)]) -> rusqlite::Result<usize> {
+    let mut forgotten = 0;
+    for (name, path) in gone {
+        forgotten += conn.execute("DELETE FROM cookies WHERE name = ?1 AND path = ?2", params![name, path])?;
+    }
+    Ok(forgotten)
 }
 
 pub struct CookieJar {
@@ -46,6 +82,7 @@ pub enum Access {
 }
 
 const MAX_NAME_AND_VALUE: usize = 4096;
+const MAX_COOKIES: usize = 180;
 const MAX_ATTRIBUTE_VALUE: usize = 1024;
 
 #[derive(Debug, PartialEq)]
@@ -215,19 +252,31 @@ impl CookieJar {
             _ = conn.execute("DELETE FROM cookies WHERE expires <= ?1", params![now]);
             let loaded = conn.prepare("SELECT name, path, value, expires, http_only FROM cookies ORDER BY created").and_then(|mut q| {
                 q.query_map([], |row| {
-                    Ok(Cookie { name: row.get(0)?, path: row.get(1)?, value: row.get(2)?, expires: Some(row.get(3)?), http_only: row.get(4)?, created: 0 })
+                    Ok(Cookie {
+                        name: row.get(0)?,
+                        path: row.get(1)?,
+                        value: row.get(2)?,
+                        expires: Some(row.get(3)?),
+                        http_only: row.get(4)?,
+                        created: 0,
+                        accessed: 0,
+                    })
                 })
                 .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
             });
             match loaded {
                 Ok(cookies) => {
                     for mut cookie in cookies {
-                        cookie.created = state.next;
-                        state.next += 1;
+                        cookie.created = state.tick();
+                        cookie.accessed = cookie.created;
                         state.cookies.push(cookie);
                     }
                 }
                 Err(e) => log::warn!("storage: cookies unreadable ({e}); starting without them"),
+            }
+            let gone = state.evicted(now);
+            if let Err(e) = forget(conn, &gone) {
+                log::warn!("storage: cookies past the jar's {MAX_COOKIES} were not removed from disk: {e}");
             }
         }
         Arc::new(CookieJar { state: Mutex::new(state), db: db.map(Mutex::new) })
@@ -246,12 +295,10 @@ impl CookieJar {
             self.write(|conn| conn.execute("DELETE FROM cookies WHERE name = ?1 AND path = ?2", params![cookie.name, cookie.path]));
             return;
         }
+        let accessed = state.tick();
         let created = match at {
             Some(i) => state.cookies.remove(i).created,
-            None => {
-                state.next += 1;
-                state.next - 1
-            }
+            None => accessed,
         };
         let entry = Cookie {
             name: cookie.name.into(),
@@ -260,6 +307,7 @@ impl CookieJar {
             expires: cookie.expires,
             http_only: cookie.http_only,
             created,
+            accessed,
         };
         match entry.expires {
             Some(expires) => self.write(|conn| {
@@ -272,6 +320,10 @@ impl CookieJar {
         }
         let at = state.cookies.iter().position(|c| c.created > created).unwrap_or(state.cookies.len());
         state.cookies.insert(at, entry);
+        let gone = state.evicted(now);
+        if !gone.is_empty() {
+            self.write(|conn| forget(conn, &gone));
+        }
     }
 
     pub fn matching(&self, path: &str, script: bool, now: f64) -> Vec<(String, String)> {
@@ -282,7 +334,11 @@ impl CookieJar {
             state.cookies.retain(|c| !c.expires.is_some_and(|e| e <= now));
             self.write(|conn| conn.execute("DELETE FROM cookies WHERE expires <= ?1", params![now]));
         }
-        let mut out: Vec<&Cookie> = state.cookies.iter().filter(|c| !(script && c.http_only) && path_matches(path, &c.path)).collect();
+        let tick = state.tick();
+        let mut out: Vec<&mut Cookie> = state.cookies.iter_mut().filter(|c| !(script && c.http_only) && path_matches(path, &c.path)).collect();
+        for cookie in &mut out {
+            cookie.accessed = tick;
+        }
         out.sort_by(|a, b| b.path.len().cmp(&a.path.len()).then(a.created.cmp(&b.created)));
         out.into_iter().map(|c| (c.name.clone(), c.value.clone())).collect()
     }
@@ -384,6 +440,40 @@ mod tests {
         assert_eq!(parse_set_cookie("=", "/", now), None);
         assert_eq!(parse_set_cookie("a=1\nb", "/", now), None, "control characters void the line");
         assert_eq!(parse_set_cookie(&format!("a={}", "x".repeat(4096)), "/", now), None);
+    }
+
+    #[test]
+    fn a_full_jar_evicts_the_cookie_used_longest_ago_and_forgets_it_on_disk() {
+        let dir = TempDir::new("cookie-cap");
+        let count = |header: String| header.split("; ").filter(|pair| !pair.is_empty()).count();
+        {
+            let jar = CookieJar::open(Some(&dir.0), 0.0);
+            jar.store("first=0; Path=/a; Max-Age=1000", "/", Access::Http, 0.0);
+            for i in 1..180 {
+                jar.store(&format!("c{i}=1; Path=/b; Max-Age=1000"), "/", Access::Http, 0.0);
+            }
+            assert_eq!(jar.header("/a", Access::Http, 0.0), "first=0", "reading it uses it");
+            jar.store("last=1; Path=/b; Max-Age=1000", "/", Access::Http, 0.0);
+            let b = jar.header("/b", Access::Http, 0.0);
+            assert!(!b.split("; ").any(|pair| pair == "c1=1"), "the cookie used longest ago goes: {b}");
+            assert!(b.ends_with("last=1") && count(b) == 179, "the jar holds 180");
+            assert_eq!(jar.header("/a", Access::Http, 0.0), "first=0");
+        }
+        let jar = CookieJar::open(Some(&dir.0), 0.0);
+        assert_eq!(count(jar.header("/b", Access::Http, 0.0)) + count(jar.header("/a", Access::Http, 0.0)), 180, "nor does it come back");
+        drop(jar);
+        let conn = Connection::open(dir.0.join(FILE)).unwrap();
+        for i in 0..50 {
+            conn.execute(
+                "INSERT INTO cookies (name, path, value, expires, http_only, created) VALUES (?1, '/c', '1', 1000.0, 0, ?2)",
+                params![format!("old{i}"), 1000 + i],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let jar = CookieJar::open(Some(&dir.0), 0.0);
+        let held = ["/a", "/b", "/c"].iter().map(|path| count(jar.header(path, Access::Http, 0.0))).sum::<usize>();
+        assert_eq!(held, 180, "a jar saved fuller than the cap is trimmed when it opens");
     }
 
     #[test]

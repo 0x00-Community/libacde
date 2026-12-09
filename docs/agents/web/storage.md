@@ -65,6 +65,9 @@
     `Max-Age` 比 `Expires` 优先, 名字加值超过 4096 字节或带控制字符的整行不要) 和存放都在 src/storage `cookies.rs` 的 `CookieJar`,
     分区的那个: 同一应用的窗口共用; 有 `Expires` / `Max-Age` 的写进 `cookies.sqlite3`, 会话 cookie 只在分区的内存里:
     重载和导航都留着, 应用最后一个窗口关掉 (分区放掉) 才没 (浏览会话 = 应用这一次运行; acdes 里每个实例一个进程, 即这个实例关掉); 按路径长、再按创建先后排.
+    一罐最多 180 个 (罐子只对一个主机, 即 Chrome 每个域的数; 不设跨应用的总数, 免得一个应用挤掉别的应用的 cookie): 多了先丢过期的, 再丢最久没用过的
+    (RFC 6265bis 存储模型的逐出顺序; 用过 = 存进来或被取进 `Cookie` 头 / `document.cookie`), 磁盘上的行一起删, 打开存得比上限多的旧罐子时也照样修剪;
+    最后使用时间只在内存里, 重开后按创建先后算.
     没有存储授予的 realm (iframe、worker) 有自己内存里的一罐 (src/host `storage::jar`), `document.cookie` 和请求共用它.
     `HttpOnly` 由 Rust 守, 不靠 JS: 页面上的原生方法只有 `natives.cookies.get(地址)` / `set(行, 地址)`, 都是脚本的权限 (看不到也写不了 `HttpOnly`);
     发往应用自己后端的请求 (端口, 不是 scheme 地址) 由 src/host `backend.rs` 在 Rust 里从罐子取 `Cookie` 头 (JS 给的 `Cookie` / `Cookie2` 头一律丢掉),
