@@ -17,7 +17,13 @@ export const appSchemes = {
     host.addAppScheme(String(name), !!standard)
   },
   load(list: readonly (readonly [string, boolean])[]): void {
-    for (const [name, standard] of list) appSchemes.add(name, standard)
+    for (const [name, standard] of list) {
+      try {
+        appSchemes.add(name, standard)
+      } catch (error) {
+        host.log(2, 'schemes', String((error as Error | null)?.message ?? error))
+      }
+    }
   },
   list(): [string, boolean][] {
     return host.appSchemes?.() ?? []

@@ -88,3 +88,10 @@ test('a page does not navigate to a URL of a scheme that is not standard, or wit
   const docs = web.json(`[__acdeDom.appSchemes.documentUrl('app://obsidian.md/x'), __acdeDom.appSchemes.documentUrl('app:///index.html'), __acdeDom.appSchemes.documentUrl('plain://h/x'), __acdeDom.appSchemes.documentUrl('http://acde.local/')]`)
   assert.deepEqual(docs, [true, false, false, false])
 })
+
+test('a scheme the runtime refuses is left out at boot; the page still starts with the others', async () => {
+  using web = await page('<!doctype html><html><body>up</body></html>', { schemes: [['http', true], ['app', true]] })
+  assert.equal(web.json('document.body.textContent'), 'up')
+  assert.equal(web.json(`new URL('app://x/').protocol`), 'app:')
+  assert.deepEqual(web.host.appSchemes(), [['app', true]])
+})
