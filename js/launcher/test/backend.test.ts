@@ -263,3 +263,54 @@ describe('an app whose backend lives by itself (lifetime: self)', () => {
     await stopping
   })
 })
+
+describe('the runtime holds requests while a backend may still come (endAppBackend)', () => {
+  type Running = { route: string; exit: (code: number | null, signal: number | null) => void }
+  const running: Running[] = []
+  const ended: string[] = []
+  const bind = () => bindNatives({
+    host: { log: () => undefined, logEnabled: () => false },
+    sys: {
+      platform: 'linux', argv: [], pid: 1, env: () => ({ XDG_DATA_HOME: '/data' }), stderr: () => undefined,
+      startAppBackend: (options: { route: string }, exit: Running['exit']) => void running.push({ route: options.route, exit }),
+      stopAppBackend: () => running.at(-1)!.exit(0, null),
+      endAppBackend: (route: string) => void ended.push(route),
+    },
+  } as never)
+  const found = { dir: '/pkg', resources: [{ prefix: '/app/notes/backend/', dirs: ['/pkg/backend'] }], app: { id: 'notes', backend: { entry: '/app/notes/backend/server.mjs' } } } as never
+
+  test('a reload and a crash keep the route; giving up after repeated crashes ends it', async () => {
+    bind()
+    running.length = 0
+    ended.length = 0
+    const window = new AppBackend(found)
+    window.start()
+    const route = window.init().backendRoute!
+    await window.restart()
+    assert.equal(running.length, 2)
+    assert.deepEqual(ended, [])
+    for (let crash = 1; crash <= AppBackend.RESTARTS; crash++) {
+      running.at(-1)!.exit(1, null)
+      await new Promise((resolve) => setTimeout(resolve, AppBackend.RESTART_MS + 50))
+      assert.deepEqual(ended, [])
+    }
+    assert.equal(running.length, 2 + AppBackend.RESTARTS)
+    running.at(-1)!.exit(1, null)
+    assert.deepEqual(ended, [route])
+    await window.close()
+  })
+
+  test('closing the window and a backend that ends by itself end the route', async () => {
+    bind()
+    running.length = 0
+    ended.length = 0
+    const window = new AppBackend(found)
+    window.start()
+    await window.close()
+    assert.deepEqual(ended, [window.init().backendRoute])
+    const self = new AppBackend(found, null, () => 'end')
+    self.start()
+    running.at(-1)!.exit(0, null)
+    assert.deepEqual(ended, [window.init().backendRoute, self.init().backendRoute])
+  })
+})

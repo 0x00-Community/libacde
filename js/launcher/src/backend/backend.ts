@@ -177,16 +177,24 @@ export class AppBackend implements BackendHandle {
     await this.#ended
   }
 
-  close(): Promise<void> {
-    return this.stop()
+  async close(): Promise<void> {
+    await this.stop()
+    this.#forget()
+  }
+
+  #forget(): void {
+    sys().endAppBackend?.(this.#route)
   }
 
   #spawn(generation: number): void {
     const { backend, id } = this.#app
     const start = sys().startAppBackend
-    if (!backend || !start) return
+    if (!backend || !start) return this.#forget()
     const dirs = this.#found.resources.find(({ prefix }) => prefix === `/app/${id}/backend/`)?.dirs
-    if (!dirs?.length) return this.#report('not started: backend assets are missing', Level.Warn)
+    if (!dirs?.length) {
+      this.#forget()
+      return this.#report('not started: backend assets are missing', Level.Warn)
+    }
     const data = BackendPlace.dataDir(id)
     const env = Object.fromEntries(Object.entries(backend.env ?? {})
       .filter(([name]) => !Manifest.reservedBackendEnv(name))
@@ -199,6 +207,7 @@ export class AppBackend implements BackendHandle {
       this.#running = true
     } catch (error) {
       this.#end()
+      this.#forget()
       this.#report(`not started: ${(error as Error).message}`, Level.Warn)
     }
   }
@@ -210,12 +219,14 @@ export class AppBackend implements BackendHandle {
     const why = signal === null ? `exit ${code}` : `signal ${signal}`
     if (this.#policy(code, signal) === 'end') {
       this.#generation++
+      this.#forget()
       this.#report(`ended (${why})`)
       return this.#over()
     }
     const now = Date.now()
     this.#crashes = [...this.#crashes.filter((time) => now - time < AppBackend.CRASH_WINDOW_MS), now]
     if (this.#crashes.length > AppBackend.RESTARTS) {
+      this.#forget()
       this.#report(`stopped ${this.#crashes.length} times in a minute (${why}); not started again until the app reloads`, Level.Warn)
       return
     }

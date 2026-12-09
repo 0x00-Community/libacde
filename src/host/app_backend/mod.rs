@@ -1,9 +1,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
 use std::num::NonZeroUsize;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use cap_std::fs::Dir;
@@ -13,13 +13,22 @@ use serde::Deserialize;
 
 use crate::host::{
     binding::{Callback, Error, ErrorKind, Hold, Input, Later, Value},
-    bundle, j8web::{dom, natives, tasks}, modules,
+    bundle,
+    j8web::{dom, natives, tasks},
+    modules,
 };
 use crate::runtime::time_zone::LocalZone;
 
 const PREFIX: &str = "app-backend:";
 const SCHEME: &str = "acde-app-backend";
 const MAX_BODY: usize = 272 * 1024 * 1024;
+const PATIENCE: Patience = Patience { notice: Duration::from_secs(10), limit: Duration::from_secs(300) };
+
+#[derive(Clone, Copy)]
+struct Patience {
+    notice: Duration,
+    limit: Duration,
+}
 
 pub(crate) fn is_route(route: &str) -> bool {
     route.strip_prefix(PREFIX).is_some_and(|id| id.parse::<u32>().is_ok())
@@ -157,7 +166,126 @@ impl Incoming {
     }
 }
 
+struct Signal(Mutex<(async_channel::Sender<()>, async_channel::Receiver<()>)>);
+
+impl Signal {
+    fn new() -> Self {
+        Self(Mutex::new(async_channel::bounded(1)))
+    }
+
+    fn listen(&self) -> async_channel::Receiver<()> {
+        lock(&self.0).1.clone()
+    }
+
+    fn wake(&self) {
+        *lock(&self.0) = async_channel::bounded(1);
+    }
+}
+
+#[derive(Default)]
+struct Current {
+    endpoint: Option<Arc<Endpoint>>,
+    ended: Option<String>,
+    released: bool,
+}
+
+struct Route {
+    state: Mutex<Current>,
+    changed: Signal,
+}
+
+impl Route {
+    fn find(route: &str) -> Option<Arc<Self>> {
+        lock(&ROUTES).get(route).cloned()
+    }
+
+    fn running(route: &str) -> Option<Arc<Endpoint>> {
+        Self::find(route).and_then(|found| lock(&found.state).endpoint.clone())
+    }
+
+    fn left(&self, endpoint: &Arc<Endpoint>) {
+        {
+            let mut state = lock(&self.state);
+            if state.endpoint.as_ref().is_some_and(|current| Arc::ptr_eq(current, endpoint)) {
+                state.endpoint = None;
+            }
+            state.ended = endpoint.ended.get().cloned();
+        }
+        self.changed.wake();
+    }
+
+    fn release(&self) {
+        let endpoint = {
+            let mut state = lock(&self.state);
+            state.released = true;
+            state.endpoint.clone()
+        };
+        if let Some(endpoint) = endpoint {
+            endpoint.stop();
+        }
+        self.changed.wake();
+    }
+
+    fn gone(state: &Current) -> String {
+        match &state.ended {
+            Some(reason) => format!("the application backend {reason} and is not started again"),
+            None => "the application backend is not running".into(),
+        }
+    }
+
+    async fn ready(&self, port: u16, patience: Patience) -> Result<(Arc<Endpoint>, Callback), String> {
+        let began = Instant::now();
+        let mut noticed = false;
+        loop {
+            let changed = self.changed.listen();
+            let starting = {
+                let state = lock(&self.state);
+                if state.released {
+                    return Err(Self::gone(&state));
+                }
+                match state.endpoint.as_ref().filter(|endpoint| !endpoint.stopping.load(Ordering::Acquire)) {
+                    Some(endpoint) if endpoint.port != port => return Err(format!("the application backend does not serve port {port}")),
+                    Some(endpoint) => match lock(&endpoint.handler).clone() {
+                        Some(handler) if handler.alive() => return Ok((endpoint.clone(), handler)),
+                        _ => Some(endpoint.app.clone()),
+                    },
+                    None => None,
+                }
+            };
+            let waited = began.elapsed();
+            if waited >= patience.limit {
+                return Err(format!("the application backend did not become ready in {} s", patience.limit.as_secs()));
+            }
+            let until = if noticed { patience.limit } else { patience.notice.min(patience.limit) };
+            let woke = futures_lite::future::or(
+                async {
+                    _ = changed.recv().await;
+                    true
+                },
+                async {
+                    ntex::time::sleep(until.saturating_sub(waited)).await;
+                    false
+                },
+            )
+            .await;
+            if !woke && !noticed && began.elapsed() >= patience.notice {
+                noticed = true;
+                if let Some(app) = starting {
+                    log::warn!(
+                        "the backend of {app} is not ready after {} s; its requests wait up to {} s",
+                        patience.notice.as_secs(),
+                        patience.limit.as_secs()
+                    );
+                }
+            }
+        }
+    }
+}
+
 struct Endpoint {
+    app: String,
+    route: Arc<Route>,
+    ended: OnceLock<String>,
     port: u16,
     stopping: AtomicBool,
     isolate: Mutex<Option<IsolateHandle>>,
@@ -171,7 +299,7 @@ struct Endpoint {
     pending: Mutex<HashMap<u32, async_channel::Sender<Event>>>,
 }
 
-static RUNNING: LazyLock<Mutex<HashMap<String, Arc<Endpoint>>>> = LazyLock::new(Mutex::default);
+static ROUTES: LazyLock<Mutex<HashMap<String, Arc<Route>>>> = LazyLock::new(Mutex::default);
 
 thread_local! {
     static INSIDE: RefCell<Option<(Arc<Endpoint>, Details)>> = const { RefCell::new(None) };
@@ -188,7 +316,9 @@ impl Endpoint {
         if self.stopping.swap(true, Ordering::AcqRel) {
             return;
         }
+        _ = self.ended.set("was stopped".into());
         lock(&self.pending).clear();
+        self.route.changed.wake();
         if lock(&self.shutdown).as_ref().is_some_and(|shutdown| shutdown.call(vec![])) {
             let endpoint = Arc::downgrade(self);
             std::thread::spawn(move || {
@@ -232,45 +362,41 @@ pub(crate) async fn request(
     headers: Vec<(String, String)>,
     bytes: Option<Vec<u8>>,
 ) -> Result<Incoming, String> {
+    respond(route, port, method, path, headers, bytes, PATIENCE).await
+}
+
+async fn respond(
+    route: &str,
+    port: u16,
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    bytes: Option<Vec<u8>>,
+    patience: Patience,
+) -> Result<Incoming, String> {
     if bytes.as_ref().is_some_and(|body| body.len() > MAX_BODY) {
         return Ok(Incoming::refused(413));
     }
-    let until = Instant::now() + Duration::from_secs(10);
-    let (endpoint, handler) = loop {
-        let current = lock(&RUNNING).get(route).cloned();
-        if let Some(endpoint) = current {
-            if port != endpoint.port {
-                return Err(format!("the application backend does not serve port {port}"));
-            }
-            if endpoint.stopping.load(Ordering::Acquire) {
-                return Err("the application backend is stopping".into());
-            }
-            let callback = lock(&endpoint.handler).clone();
-            if let Some(handler) = callback {
-                break (endpoint, handler);
-            }
-        }
-        if Instant::now() >= until {
-            return Err("the application backend did not become ready".into());
-        }
-        ntex::time::sleep(Duration::from_millis(25)).await;
-    };
-    let id = endpoint.next.fetch_add(1, Ordering::Relaxed);
-    let (send, events) = async_channel::bounded(1);
-    {
+    let found = Route::find(route).ok_or_else(|| "the application backend is not running".to_owned())?;
+    let (endpoint, handler, id, events) = loop {
+        let (endpoint, handler) = found.ready(port, patience).await?;
+        let id = endpoint.next.fetch_add(1, Ordering::Relaxed);
+        let (send, events) = async_channel::bounded(1);
         let mut pending = lock(&endpoint.pending);
         if endpoint.stopping.load(Ordering::Acquire) {
-            return Err("the application backend is stopping".into());
+            continue;
         }
         if pending.len() >= 32 {
             return Ok(Incoming::refused(503));
         }
         pending.insert(id, send);
-    }
+        drop(pending);
+        break (endpoint, handler, id, events);
+    };
     let guard = RequestGuard(endpoint, id);
     let headers = headers.into_iter().map(|(key, value)| Value::from(vec![key, value])).collect();
     if !handler.call(vec![id.into(), method.into(), path.into(), Value::Array(headers), bytes.map(Value::from).unwrap_or(Value::Null)]) {
-        return Err("the application backend left".into());
+        return Err("the application backend stopped before it took the request".into());
     }
     Ok(Incoming { events, _request: Some(guard) })
 }
@@ -298,20 +424,30 @@ impl Pool for BackendPlatform {
 }
 
 impl Platform for BackendPlatform {
-    fn now(&self) -> Duration { self.clock.now() }
-    fn wall_clock(&self) -> Duration { self.clock.wall_clock() }
-    fn time_zone(&self) -> Option<String> { Some(self.zone.get()) }
+    fn now(&self) -> Duration {
+        self.clock.now()
+    }
+    fn wall_clock(&self) -> Duration {
+        self.clock.wall_clock()
+    }
+    fn time_zone(&self) -> Option<String> {
+        Some(self.zone.get())
+    }
 
     fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), JsError> {
         use modules::Loader as _;
         if specifier == "acde:backend" {
             return Ok((specifier.into(), include_str!("module.js").into()));
         }
-        self.loader.resolve(specifier, referrer).and_then(|url| self.loader.load(&url).map(|source| (url, source)))
+        self.loader
+            .resolve(specifier, referrer)
+            .and_then(|url| self.loader.load(&url).map(|source| (url, source)))
             .map_err(|message| a.throw(j8::frame::ErrorKind::Type, &message))
     }
 
-    fn print(&self, line: &str) { log::info!(target: "js", "{line}"); }
+    fn print(&self, line: &str) {
+        log::info!(target: "js", "{line}");
+    }
 
     fn unhandled_rejection<'scope>(&self, a: &mut Scope<'scope, '_>, promise: JsObject<'scope>, reason: JsValue<'scope>) {
         tasks::rejected(a, promise, reason);
@@ -321,6 +457,7 @@ impl Platform for BackendPlatform {
 fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoint>, on_exit: Callback, hold: Hold) {
     let platform = BackendRuntime::platform(BackendPlatform { clock: DefaultPlatform::default(), loader, zone: LocalZone::new() });
     let mut code = 0;
+    let memory = Arc::new(AtomicBool::new(false));
     if !endpoint.stopping.load(Ordering::Acquire) {
         let info = serde_json::json!({
             "id": options.app, "entry": format!("{SCHEME}:{}", options.entry), "port": options.port,
@@ -329,17 +466,20 @@ fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoin
             "arch": match std::env::consts::ARCH { "aarch64" => "arm64", "x86_64" => "x64", other => other },
             "pid": std::process::id(),
         });
-        let (own, memory) = (Arc::clone(&endpoint), Arc::new(AtomicBool::new(false)));
+        let own = Arc::clone(&endpoint);
         code = j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
             let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
             *lock(&endpoint.isolate) = Some(js.handle());
             let exhausted = Arc::clone(&memory);
             let on_limit = Arc::clone(&endpoint);
-            js.set_heap_limit(NonZeroUsize::new(384 << 20), Some(Box::new(move |current, _| {
-                exhausted.store(true, Ordering::Release);
-                on_limit.terminate();
-                current
-            })));
+            js.set_heap_limit(
+                NonZeroUsize::new(384 << 20),
+                Some(Box::new(move |current, _| {
+                    exhausted.store(true, Ordering::Release);
+                    on_limit.terminate();
+                    current
+                })),
+            );
             let ready = js.enter(|a| {
                 <BackendRuntime as j8::Host>::install(a);
                 INSIDE.with(|slot| *slot.borrow_mut() = Some((own.clone(), details)));
@@ -357,8 +497,7 @@ fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoin
                 endpoint.terminate();
             }
             let source = bundle::source(bundle::APP_BACKEND_URL).expect("application backend bundle");
-            let outcome = ready.and_then(|()| js.eval(&Source { text: &source, file: bundle::APP_BACKEND_URL }, ScriptKind::Module))
-                .and_then(|_| js.run());
+            let outcome = ready.and_then(|()| js.eval(&Source { text: &source, file: bundle::APP_BACKEND_URL }, ScriptKind::Module)).and_then(|_| js.run());
             js.enter(|a| {
                 worker::stop_all();
                 INSIDE.with(|slot| slot.borrow_mut().take());
@@ -380,8 +519,9 @@ fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoin
     lock(&endpoint.isolate).take();
     lock(&endpoint.close).take();
     endpoint.stopping.store(true, Ordering::Release);
+    _ = endpoint.ended.set(if memory.load(Ordering::Acquire) { format!("ran out of memory (exit code {code})") } else { format!("exited with code {code}") });
     lock(&endpoint.pending).clear();
-    lock(&RUNNING).remove(&options.route);
+    endpoint.route.left(&endpoint);
     on_exit.call_then(vec![code.into(), Value::Null], move || drop(hold));
 }
 
@@ -418,9 +558,10 @@ crate::host::binding::natives! { REALM:
         let shutdown = args.callback(1).ok_or_else(|| error("missing shutdown handler"))?;
         let cancel = args.callback(2).ok_or_else(|| error("missing request cancellation handler"))?;
         inside(|endpoint, _| {
-            *lock(&endpoint.handler) = Some(handler);
             *lock(&endpoint.shutdown) = Some(shutdown);
             *lock(&endpoint.cancel) = Some(cancel);
+            *lock(&endpoint.handler) = Some(handler);
+            endpoint.route.changed.wake();
             Ok(Value::Undefined)
         })
     }
@@ -487,30 +628,39 @@ crate::host::binding::natives! { pub(crate) LAUNCHER:
             return Err(error("the application data directory is outside the application data root"));
         }
         let details = Details { dirs: physical, data: options.data.clone(), prefix };
+        let route = Arc::clone(lock(&ROUTES).entry(options.route.clone()).or_insert_with(|| Arc::new(Route { state: Mutex::default(), changed: Signal::new() })));
         let endpoint = Arc::new(Endpoint {
+            app: options.app.clone(), route: Arc::clone(&route), ended: OnceLock::new(),
             port: options.port, isolate: Mutex::new(None), close: Mutex::new(None), stopping: AtomicBool::new(false),
             handler: Mutex::new(None), shutdown: Mutex::new(None), cancel: Mutex::new(None), on_call, on_answer: Mutex::new(None),
             pending: Mutex::default(), next: AtomicU32::new(1),
         });
-        let route = options.route.clone();
         {
-            let mut running = lock(&RUNNING);
-            if running.contains_key(&route) { return Err(error("the application backend is already running")); }
-            running.insert(route.clone(), endpoint.clone());
+            let mut state = lock(&route.state);
+            if state.endpoint.is_some() { return Err(error("the application backend is already running")); }
+            state.endpoint = Some(endpoint.clone());
         }
+        route.changed.wake();
+        let started = Arc::clone(&endpoint);
         if let Err(err) = std::thread::Builder::new().name(format!("{}-backend", options.app))
-            .spawn(move || run(options, loader, details, endpoint, on_exit, hold)) {
-            lock(&RUNNING).remove(&route);
+            .spawn(move || run(options, loader, details, started, on_exit, hold)) {
+            _ = endpoint.ended.set(format!("did not start: {err}"));
+            route.left(&endpoint);
             return Err(error(err));
         }
         Ok(Value::Undefined)
     }
     "stopAppBackend" => fn stop(args) {
-        if let Some(endpoint) = lock(&RUNNING).get(&args.string(0)).cloned() { endpoint.stop(); }
+        if let Some(endpoint) = Route::running(&args.string(0)) { endpoint.stop(); }
+        Ok(Value::Undefined)
+    }
+    "endAppBackend" => fn end(args) {
+        let found = lock(&ROUTES).remove(&args.string(0));
+        if let Some(found) = found { found.release(); }
         Ok(Value::Undefined)
     }
     "answerAppBackend" => fn answer(args) {
-        if let Some(endpoint) = lock(&RUNNING).get(&args.string(0)).cloned()
+        if let Some(endpoint) = Route::running(&args.string(0))
             && let Some(answer) = lock(&endpoint.on_answer).as_ref() {
             answer.call(vec![args.string(1).into()]);
         }
@@ -519,8 +669,8 @@ crate::host::binding::natives! { pub(crate) LAUNCHER:
 }
 
 pub(crate) fn stop_all() {
-    let running: Vec<_> = lock(&RUNNING).values().cloned().collect();
-    for endpoint in running {
+    let routes: Vec<_> = lock(&ROUTES).values().cloned().collect();
+    for endpoint in routes.iter().filter_map(|found| lock(&found.state).endpoint.clone()) {
         endpoint.terminate();
     }
 }

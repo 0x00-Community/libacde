@@ -1,6 +1,7 @@
 use super::*;
 use crate::runtime::{Dial, FetchClient, FetchEvent};
 use std::fs;
+use std::path::Path;
 
 #[test]
 fn native_application_backend_serves_binary_rpc_and_resolves_its_package_graph() {
@@ -104,10 +105,7 @@ export default {
             let target = a.object();
             dom::install(a, target, LAUNCHER).unwrap();
             dom::set_values(a, target, vec![("options", Value::Json(opts))]).unwrap();
-            let run = a.eval_code(
-                "(host) => host.startAppBackend(host.options, () => {}, () => {})",
-                j8::frame::CodeKind::Script,
-            ).unwrap();
+            let run = a.eval_code("(host) => host.startAppBackend(host.options, () => {}, () => {})", j8::frame::CodeKind::Script).unwrap();
             a.call(run, JsValue::Undefined, &[target.into()]).unwrap();
         });
     });
@@ -156,14 +154,136 @@ export default {
     assert!(headers.contains(&("x-echo".into(), "ok".into())));
     assert_eq!(response, payload);
     assert_eq!(fs::read_to_string(data.join("state")).unwrap(), "persisted");
-    if let Some(endpoint) = lock(&RUNNING).get("app-backend:991").cloned() {
+    if let Some(endpoint) = Route::running("app-backend:991") {
         endpoint.stop();
     }
     let until = Instant::now() + Duration::from_secs(5);
-    while lock(&RUNNING).contains_key("app-backend:991") {
+    while Route::running("app-backend:991").is_some() {
         assert!(Instant::now() < until, "backend did not stop");
         std::thread::sleep(Duration::from_millis(20));
     }
+    forget("app-backend:991");
     assert_eq!(fs::read_to_string(data.join("shutdown")).unwrap(), "true");
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+const PORT: u16 = 7312;
+
+fn launched(route: &str, app: &str, server: &str) -> std::path::PathBuf {
+    let scratch = std::env::temp_dir().join(format!("acde-app-backend-{}", uuid::Uuid::new_v4()));
+    let backend = scratch.join("package/backend");
+    fs::create_dir_all(&backend).unwrap();
+    fs::write(backend.join("server.mjs"), server).unwrap();
+    launch(route, app, &scratch);
+    scratch
+}
+
+fn launch(route: &str, app: &str, scratch: &Path) {
+    let opts = serde_json::json!({
+        "route": route, "app": app, "entry": format!("/app/{app}/backend/server.mjs"),
+        "root": scratch.join("package"), "dirs": [scratch.join("package/backend")], "data": scratch.join("data").join(app), "port": PORT, "env": {},
+    });
+    let platform = BackendRuntime::platform(DefaultPlatform::default());
+    j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+        let launcher = BackendRuntime::runtime(set, j8::executor::Executor::default()).unwrap();
+        launcher.enter(move |a| {
+            let target = a.object();
+            dom::install(a, target, LAUNCHER).unwrap();
+            dom::set_values(a, target, vec![("options", Value::Json(opts))]).unwrap();
+            let run = a.eval_code("(host) => host.startAppBackend(host.options, () => {}, () => {})", j8::frame::CodeKind::Script).unwrap();
+            a.call(run, JsValue::Undefined, &[target.into()]).unwrap();
+        });
+    });
+}
+
+fn stopped(route: &str) {
+    if let Some(endpoint) = Route::running(route) {
+        endpoint.stop();
+    }
+    let until = Instant::now() + Duration::from_secs(5);
+    while Route::running(route).is_some() {
+        assert!(Instant::now() < until, "backend did not stop");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn forget(route: &str) {
+    let found = lock(&ROUTES).remove(route);
+    if let Some(found) = found {
+        found.release();
+    }
+}
+
+fn asked(route: &str, path: &str, patience: Patience) -> Result<(u16, String), String> {
+    let (route, path) = (route.to_owned(), path.to_owned());
+    ntex::rt::System::build().name("acde-backend-test").build(ntex::rt::DefaultRuntime).block_on(async move {
+        let incoming = respond(&route, PORT, "GET".into(), path, vec![], None, patience).await?;
+        let Event::Head { status, .. } = incoming.next().await? else { return Err("no response head".to_owned()) };
+        let mut body = Vec::new();
+        loop {
+            match incoming.next().await? {
+                Event::Chunk(bytes) => body.extend_from_slice(&bytes),
+                Event::End => return Ok((status, String::from_utf8_lossy(&body).into_owned())),
+                Event::Head { .. } => return Err("a second response head".to_owned()),
+            }
+        }
+    })
+}
+
+const PATIENT: Patience = Patience { notice: Duration::from_millis(200), limit: Duration::from_secs(20) };
+
+#[test]
+fn a_request_waits_for_a_slow_start_and_through_a_restart() {
+    let route = "app-backend:992";
+    let server = "await new Promise((done) => setTimeout(done, 1500))\nexport default {\n  fetch: () => new Response('up'),\n  shutdown: () => new Promise((done) => setTimeout(done, 800)),\n}\n";
+    let scratch = launched(route, "slow", server);
+    let began = Instant::now();
+    assert_eq!(asked(route, "/", PATIENT), Ok((200, "up".into())));
+    assert!(began.elapsed() >= Duration::from_millis(1400), "answered after {:?}", began.elapsed());
+    Route::running(route).unwrap().stop();
+    let waiting = std::thread::spawn(move || asked(route, "/again", PATIENT));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(Route::running(route).is_some(), "the backend was not shutting down any more");
+    assert!(!waiting.is_finished(), "a request failed while the backend shut down: {:?}", waiting.join());
+    stopped(route);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!waiting.is_finished(), "a request failed while the backend restarted: {:?}", waiting.join());
+    launch(route, "slow", &scratch);
+    assert_eq!(waiting.join().unwrap(), Ok((200, "up".into())));
+    stopped(route);
+    forget(route);
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+#[test]
+fn a_backend_that_exits_while_starting_fails_its_requests_with_the_reason() {
+    let route = "app-backend:993";
+    let server = "import { exit } from 'acde:backend'\nsetTimeout(() => exit(4), 300)\nawait new Promise(() => {})\nexport default { fetch: () => new Response('never') }\n";
+    let scratch = launched(route, "early", server);
+    let waiting = std::thread::spawn(move || asked(route, "/", PATIENT));
+    let until = Instant::now() + Duration::from_secs(5);
+    while Route::running(route).is_some() {
+        assert!(Instant::now() < until, "backend did not exit");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!waiting.is_finished(), "a request failed before the launcher gave up: {:?}", waiting.join());
+    let began = Instant::now();
+    forget(route);
+    assert_eq!(waiting.join().unwrap(), Err("the application backend exited with code 4 and is not started again".into()));
+    assert!(began.elapsed() < Duration::from_secs(1));
+    assert_eq!(asked(route, "/", PATIENT), Err("the application backend is not running".into()));
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+#[test]
+fn a_backend_that_never_becomes_ready_fails_its_requests_at_the_limit() {
+    let route = "app-backend:994";
+    let scratch = launched(route, "stuck", "await new Promise(() => {})\nexport default { fetch: () => new Response('never') }\n");
+    let began = Instant::now();
+    let patience = Patience { notice: Duration::from_millis(100), limit: Duration::from_secs(1) };
+    assert_eq!(asked(route, "/", patience), Err("the application backend did not become ready in 1 s".into()));
+    assert!(began.elapsed() >= Duration::from_secs(1) && began.elapsed() < Duration::from_secs(3), "{:?}", began.elapsed());
+    stopped(route);
+    forget(route);
     fs::remove_dir_all(scratch).unwrap();
 }

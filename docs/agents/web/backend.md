@@ -15,6 +15,11 @@
   页面发 `window.reload` 时第三个参数是 `{navigation: true}` (`js/page/src/webapp.ts` `NAVIGATION`)，启动器 `BackendReload.ofPage`
   认成原因 `navigation`，`BackendReload.apply` 一处决定。否则加载页等后端就绪再跳的应用会一直转，后端内存里的登录会话也丢。关闭时后端的 `signal` 先 abort，接着等可选的 `shutdown`，最多 3 秒。窗口和应用后端异常退出后等 500 ms 重起，
   一分钟内第 4 次停止重起，直到应用重载。
+- 发给后端的请求 (页面的 `fetch` 和窗口要的文档) 在后端调 `ready` 以前等着 (src/host `app_backend` 的 `Route::ready`): 后端还在跑模块顶层、
+  正在关或在 500 ms 的重起间隙都接着等, 最多 300 秒, 等满 10 秒在日志里记一次 `not ready after 10 s`. 启动器不会再起它时
+  (一分钟第 4 次停、`self` 后端自己退出、窗口关闭、起不来) 经 `endAppBackend` 告诉运行时, 等着的请求马上失败, 原因带上一次怎么停的
+  (`exited with code 4`、`was stopped`); 从没起过的路由直接失败. 停一个正在等计时器或 I/O 的后端要等到它下一次跑 JS (j8 的终止只在执行时生效),
+  所以冷启动途中重载的窗口要等旧后端的那个计时器到点.
 - `acde:backend` 只在后端可导入。 `info` 提供应用 ID、入口、运行时 PID、平台、架构、包根、数据目录和清单声明的环境。
   环境值中的 `${ACDE_APP_DATA}` 展开到应用持久目录。 `data` 的读、写、列目录和建目录相对自己的持久目录，链接不能跳到别的目录；
   历史应用的数据由用户选择导出后导入。 `call` 支持启动器原有的同应用操作，文件选择仍检查 `fs.paths`。
@@ -32,7 +37,7 @@
     不带 `/` 的地址没有文件、而带上 `/` 有首页时, 照静态服务器的 301 跟到 `<地址>/` (acde-dom `core/net` `packaged`: `fetch` 的 `redirect: 'follow'`
     给首页、`response.url` 是带斜杠的地址、`redirected` 为真; `'manual'` 回 `opaqueredirect`; `'error'` 是 `TypeError`; XHR 的 `responseURL` 同样).
     清单的 `fallback` 只管窗口的文档, 不管 `fetch`、脚本和模块: 包里没有的地址照旧交给后端或失败.
-  - 同源非资源路径、有后端时的 `localhost:<port>` (和 127.0.0.1、[::1]、0.0.0.0) → 启动器给这个实例的 ACDE 后端 (`Dial::App`; 没就绪时等 10 秒). 没有后端的 web 同源非资源路径失败, `localhost` 走下面的网络.
+  - 同源非资源路径、有后端时的 `localhost:<port>` (和 127.0.0.1、[::1]、0.0.0.0) → 启动器给这个实例的 ACDE 后端 (`Dial::App`; 没就绪时等, 见上面的「发给后端的请求」). 没有后端的 web 同源非资源路径失败, `localhost` 走下面的网络.
     响应在报文自己的长度上结束: 定长 (`Content-Length`) 的收满就发 `End`, 不等后端关连接 (后端不关也一样), 分块的到 0 长度块.
     ntex 4.11 及以前的客户端配上 ntex-io 4.10.0 (2026-11-29) 起的版本时, 定长响应的末尾要从空的读缓冲里解出来, 而 ntex-io 不对空缓冲调解码器,
     只能等读到 EOF; Linux 上 ntex 用 epoll 时 (容器里 io_uring 常被 seccomp 挡掉, 就退到 epoll), unix socket 的对端一关就报 `EPOLLHUP`,

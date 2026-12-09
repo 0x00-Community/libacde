@@ -73,6 +73,7 @@ export interface SysNative {
     onCall: (line: string) => void,
   ): void
   stopAppBackend?(route: string): void
+  endAppBackend?(route: string): void
   answerAppBackend?(route: string, line: string): void
   write?(pid: number, text: string): boolean
   endInput?(pid: number): void
