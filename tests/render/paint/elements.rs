@@ -245,6 +245,30 @@ fn table_parts_outside_a_table_share_one_anonymous_table() {
 }
 
 #[test]
+fn a_scroll_area_table_around_blocks_is_as_tall_as_its_items() {
+    let doc = page(&format!(
+        "{TABLE_PARTS}<style>.item {{ height: 30px; }}</style>
+         <div style='position: relative; overflow: hidden; width: 220px; height: 200px'>
+         <div id='viewport' style='overflow-x: hidden; overflow-y: scroll; width: 100%; height: 100%'>
+         <div id='content' style='min-width: 100%; display: table'><div>{}</div></div></div></div>
+         <div id='plain' style='display: table; background: rgb(0, 128, 0)'><div style='height: 40px'>x</div></div>",
+        (0..20).map(|i| format!("<div class='item' id='item{i}'>Conversation {i}</div>")).collect::<String>()
+    ));
+    let content = rect(&doc, "content");
+    assert_eq!((content.width, content.height), (220.0, 600.0), "block children of a table get an anonymous row and cell, as in browsers");
+    let item = rect(&doc, "item19");
+    assert_eq!((item.y, item.width), (570.0, 220.0));
+    let viewport = doc.dom.get_element_by_id("viewport");
+    assert_eq!(doc.dom.metrics(viewport).unwrap().unwrap().scroll_height, 600.0);
+    doc.dom.scroll_to(viewport, 0.0, 100.0, false).unwrap();
+    doc.commit();
+    assert_eq!(doc.dom.hit_test(50.0, 45.0), Some(doc.dom.get_element_by_id("item4")), "y 145 in the list is the fifth item");
+    let plain = rect(&doc, "plain");
+    assert_eq!(plain.height, 40.0);
+    assert_eq!(rgb(&pixels(&doc), 2.0, plain.y + 30.0), [0, 128, 0], "the table's background is painted");
+}
+
+#[test]
 fn a_mermaid_label_in_a_foreign_object_is_as_wide_as_its_text() {
     let doc = page(&format!(
         "{TABLE_PARTS}<span id='text' style='white-space: nowrap'>Start here</span>
