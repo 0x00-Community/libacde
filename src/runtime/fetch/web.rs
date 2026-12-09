@@ -10,6 +10,7 @@ use super::{Event, Events, Stop, Upload, address};
 use crate::runtime::proxy;
 
 pub const BLOCKED: &str = "the request was blocked by the runtime's network policy";
+pub const NETWORK_ERROR: &str = "network error";
 
 const MAX_REDIRECTS: u32 = 20;
 pub const OPAQUE_MAX_BYTES: usize = 256 << 20;

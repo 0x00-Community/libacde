@@ -29,8 +29,12 @@ pub(super) enum Document {
 }
 
 fn refused(url: &str, why: &str) -> Document {
+    failed(url, why, why)
+}
+
+fn failed(url: &str, why: &str, shown: &str) -> Document {
     log::warn!("{}: the frame document {} is not loaded: {why}", crate::host::rt::web_name(), url.chars().take(120).collect::<String>());
-    Document::Failed { url: url.to_owned(), error: why.to_owned() }
+    Document::Failed { url: url.to_owned(), error: shown.to_owned() }
 }
 
 pub(super) enum Step {
@@ -160,7 +164,7 @@ impl Load {
                     }
                 }
                 Event::End => break,
-                Event::Error(error) => return refused(&asked, &error),
+                Event::Error(error) => return failed(&asked, &error, crate::runtime::NETWORK_ERROR),
                 _ => {}
             }
         }

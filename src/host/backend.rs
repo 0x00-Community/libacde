@@ -244,7 +244,12 @@ fn event_value(event: Event) -> Value {
         Event::Text(text) => vec![("type", "message".into()), ("text", text.into())],
         Event::Binary(data) => vec![("type", "message".into()), ("data", data.into())],
         Event::Close { code, reason, clean } => vec![("type", "close".into()), ("code", code.into()), ("reason", reason.into()), ("wasClean", clean.into())],
-        Event::Error(message) => vec![("type", "error".into()), ("message", message.into())],
+        Event::Error(message) => {
+            if message != crate::runtime::BLOCKED {
+                log::warn!("{}: a request failed: {message}", crate::host::rt::web_name());
+            }
+            vec![("type", "error".into()), ("message", crate::runtime::NETWORK_ERROR.into())]
+        }
         Event::Sealed { body, destination, encoding } => match sealed::hold(Sealed { body, destination, encoding }) {
             Ok(handle) => vec![("type", "sealed".into()), ("handle", handle.into())],
             Err(message) => vec![("type", "error".into()), ("message", message.into())],
@@ -829,6 +834,27 @@ mod tests {
         assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())], "a name that resolves to loopback is loopback");
         let events = in_window("https://site.example/", || fetched("http://192.168.1.1/".into(), vec![], serde_json::json!({ "mode": "no-cors" })));
         assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())], "a public page reaches neither");
+    }
+
+    fn shown_message(events: Vec<Event>) -> String {
+        let shown: Vec<Value> = events.into_iter().map(event_value).collect();
+        let [Value::Object(fields)] = &shown[..] else { panic!("one event") };
+        let Some((_, Value::String(message))) = fields.iter().find(|(name, _)| *name == "message") else { panic!("a message") };
+        message.clone()
+    }
+
+    #[test]
+    fn a_failed_request_shows_the_page_one_message_and_nothing_the_runtime_saw() {
+        let moved = b"HTTP/1.1 302 Found\r\nlocation: ftp://j8probe-location.internal/secret\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        let redirected = shown_message(cross_origin(moved, no_cors("")));
+        assert!(!redirected.contains("j8probe"), "the redirect target stays in the runtime: {redirected}");
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = closed.local_addr().expect("address").port();
+        drop(closed);
+        let refused = shown_message(in_window("http://acde.local/", || fetched(format!("http://127.0.0.1:{port}/"), vec![], serde_json::json!({}))));
+        assert!(!refused.contains(&port.to_string()), "{refused}");
+        let blocked = shown_message(in_window("https://site.example/", || fetched("http://192.168.1.1/".into(), vec![], no_cors(""))));
+        assert_eq!((refused.as_str(), blocked.as_str()), (redirected.as_str(), redirected.as_str()), "one message, so failures tell nothing apart");
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89J8PROBE-PIXELS";

@@ -116,6 +116,17 @@ fn a_sandboxed_app_frame_may_open_the_apps_pages_but_a_remote_frame_may_not() {
     assert!(!met.is_from_app(), "a relay through a remote frame loses the app's say");
 }
 
+#[test]
+fn a_frame_that_fails_to_load_shows_nothing_the_runtime_saw() {
+    let (port, server) =
+        site(|_| "HTTP/1.1 302 Found\r\nlocation: ftp://j8probe-location.internal/secret\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into());
+    let app = window("http://acde.local/");
+    let (document, _) = opened(&app, None, load(&app, &format!("http://127.0.0.1:{port}/"), None));
+    server.join().expect("server");
+    let Document::Failed { error, .. } = document else { panic!("a failed load: {document:?}") };
+    assert!(!error.contains("j8probe"), "the redirect target stays in the runtime: {error}");
+}
+
 fn linked(frame: u32, depth: u32, child: origin::Held, load: Load) -> std::sync::Arc<link::Link> {
     let step = load.begin(&child);
     link::Link::new(frame, depth, child, load, step)
