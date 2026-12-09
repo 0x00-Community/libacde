@@ -1,7 +1,7 @@
 import { Blob, blobRead } from '../blob'
 import type { Header, Target } from '../backend'
 import { mocked, Tracked, type MockReply } from '../observe'
-import { concat, TextDecoder } from '../encoding'
+import { concat, TextDecoder, wholeBuffer } from '../encoding'
 import { defineHandlers, Event, EventTarget, fire, ProgressEvent } from '../event'
 import { DOMException } from '../exception'
 import { constants, getters, host, tag } from '../host'
@@ -32,6 +32,8 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
   #async = true
   #chunks: Uint8Array[] = []
   #bytes: Uint8Array | null = null
+  #joinedHere: Uint8Array | null = null
+  #response: { type: string; bytes: Uint8Array; value: unknown } | null = null
   #type = ''
   #responseHeaders: Header[] | null = null
   #headers = new Headers()
@@ -49,6 +51,8 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.#async = async !== false
     this.#bytes = null
     this.#chunks = []
+    this.#joinedHere = null
+    this.#response = null
     this.#responseHeaders = null
     this.#headers = new Headers()
     this.status = 0
@@ -296,6 +300,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     if (this.#chunks.length === 1) return (this.#bytes = this.#chunks[0]!)
     const out = concat(this.#chunks)
     this.#chunks = [out]
+    this.#joinedHere = out
     return (this.#bytes = out)
   }
 
@@ -328,11 +333,19 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
         } catch {
           return null
         }
-      case 'arraybuffer': return bytes.slice().buffer
-      case 'blob': return new Blob([bytes], { type: this.#type })
+      case 'arraybuffer': return this.#kept(bytes, () => (bytes === this.#joinedHere ? wholeBuffer(bytes) : bytes.slice().buffer))
+      case 'blob': return this.#kept(bytes, () => new Blob([bytes], { type: this.#type }))
       case 'document': return null
       default: return this.responseText
     }
+  }
+
+  #kept(bytes: Uint8Array, make: () => unknown): unknown {
+    const kept = this.#response
+    if (kept && kept.bytes === bytes && kept.type === this.responseType) return kept.value
+    const value = make()
+    this.#response = { type: this.responseType, bytes, value }
+    return value
   }
 
   getResponseHeader(name: string): string | null {

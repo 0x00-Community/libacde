@@ -1,4 +1,4 @@
-import { Blob, blobInMemory } from '../blob'
+import { Blob, blobInMemory, blobOfOwnBytes } from '../blob'
 import {
   allowedHeaders,
   backendTarget,
@@ -17,7 +17,7 @@ import {
 } from '../backend'
 import { Cors } from '../cors'
 import { mocked, Tracked, type MockReply, type RequestKind } from '../observe'
-import { bytesOf, TextDecoder, unbase64 } from '../encoding'
+import { bytesOf, TextDecoder, unbase64, wholeBuffer } from '../encoding'
 import { DOMException } from '../exception'
 import { G, host, tag } from '../host'
 import { acceptLanguage } from './language'
@@ -371,14 +371,14 @@ class Body {
     return JSON.parse(await this.text())
   }
   async arrayBuffer(): Promise<ArrayBuffer> {
-    return (await this.#consume()).slice().buffer
+    return wholeBuffer(await this.#consume())
   }
   async bytes(): Promise<Uint8Array> {
-    return (await this.#consume()).slice()
+    return this.#consume()
   }
   async blob(): Promise<Blob> {
     const bytes = await this.#consume()
-    return new Blob([bytes], { type: (this as unknown as { headers: Headers }).headers.get('content-type') ?? '' })
+    return blobOfOwnBytes(bytes, (this as unknown as { headers: Headers }).headers.get('content-type') ?? '')
   }
   async formData(): Promise<FormDataLike> {
     const type = (this as unknown as { headers: Headers }).headers.get('content-type') ?? ''

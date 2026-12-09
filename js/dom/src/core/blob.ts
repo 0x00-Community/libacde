@@ -1,6 +1,6 @@
 import { defineHandlers, Event, EventTarget, fire, ProgressEvent } from './event'
 import { DOMException } from './exception'
-import { base64, bytesOf, concat, latin1, TextDecoder } from './encoding'
+import { base64, bytesOf, concat, latin1, TextDecoder, wholeBuffer } from './encoding'
 import { constants, getters, host, tag } from './host'
 import { ReadableStream, streamOfBytes } from './streams'
 
@@ -25,6 +25,7 @@ export let blobBytes: (blob: Blob) => Uint8Array
 export let blobInMemory: (blob: Blob) => Uint8Array | null
 export let blobOrigin: (blob: Blob) => string | null
 export let blobRead: (blob: Blob) => Promise<Uint8Array>
+export let blobOfOwnBytes: (bytes: Uint8Array, type: string) => Blob
 
 function isRanged(part: Part): part is Ranged {
   return (part as Ranged).source instanceof RangedSource
@@ -83,6 +84,12 @@ export class Blob {
       return blob.#bytes
     }
     blobRead = (blob) => blob.#all()
+    blobOfOwnBytes = (bytes, type) => {
+      const blob = new Blob([], { type })
+      blob.#bytes = bytes
+      blob.#size = bytes.length
+      return blob
+    }
   }
 
   get size(): number {
@@ -127,12 +134,16 @@ export class Blob {
     return new TextDecoder().decode(await this.#all())
   }
 
+  async #own(): Promise<Uint8Array> {
+    return this.#parts ? this.#all() : this.#bytes.slice()
+  }
+
   async arrayBuffer(): Promise<ArrayBuffer> {
-    return (await this.#all()).slice().buffer
+    return wholeBuffer(await this.#own())
   }
 
   async bytes(): Promise<Uint8Array> {
-    return (await this.#all()).slice()
+    return this.#own()
   }
 
   stream(): ReadableStream<Uint8Array> {

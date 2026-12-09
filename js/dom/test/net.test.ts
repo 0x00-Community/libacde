@@ -249,6 +249,48 @@ test('XMLHttpRequest to the backend: states, progress, headers, response types, 
   assert.deepEqual(web.host.errors, [])
 })
 
+test('a read body is handed over whole, once: arrayBuffer, bytes, blob and an XHR arraybuffer response', async () => {
+  using web = await webWithBackend()
+  const result = await web.run<Promise<string>>(`(async () => {
+    const out = {}
+    const whole = (b) => b.byteOffset === 0 && b.byteLength === b.buffer.byteLength
+    const buffer = await (await fetch('/stream')).arrayBuffer()
+    out.buffer = [buffer.byteLength, new TextDecoder().decode(buffer)]
+    const bytes = await (await fetch('/stream')).bytes()
+    out.bytes = [whole(bytes), new TextDecoder().decode(bytes)]
+    const blob = await (await fetch('/stream')).blob()
+    const first = new Uint8Array(await blob.arrayBuffer())
+    first[0] = 120
+    const again = await blob.bytes()
+    again[1] = 120
+    out.blob = [blob.size, blob.type, await blob.text(), whole(again)]
+    const xhr = await new Promise((resolve) => {
+      const x = new XMLHttpRequest()
+      x.onloadend = () => resolve(x)
+      x.open('GET', '/stream')
+      x.responseType = 'arraybuffer'
+      x.send()
+    })
+    out.xhr = [xhr.response === xhr.response, xhr.response.byteLength, new TextDecoder().decode(xhr.response)]
+    const source = new TextEncoder().encode('abc')
+    new Uint8Array(await new Response(source).arrayBuffer())[0] = 120
+    const held = new Blob(['abc'])
+    ;(await new Response(held).bytes())[0] = 120
+    const firstRead = await (await fetch('/stream')).bytes()
+    firstRead[0] = 120
+    out.apart = [new TextDecoder().decode(source), await held.text(), await (await fetch('/stream')).text()]
+    return JSON.stringify(out)
+  })()`)
+  assert.deepEqual(JSON.parse(result), {
+    buffer: [3, 'abc'],
+    bytes: [true, 'abc'],
+    blob: [3, 'text/plain', 'abc', true],
+    xhr: [true, 3, 'abc'],
+    apart: ['abc', 'abc', 'abc'],
+  })
+  assert.deepEqual(web.host.errors, [])
+})
+
 test('WebSocket to the backend: open, text and binary messages, close; refused without a backend route', async () => {
   using web = await webWithBackend()
   const result = await web.run<Promise<string>>(`(async () => {
