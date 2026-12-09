@@ -61,7 +61,7 @@ export class WebSocket extends EventTarget {
   #connect(target: Target, protocols: string[]): void {
     const own = new URL(net.base()).origin
     const wsHeaders = (to: BackendTarget): Header[] => requestHeaders([], to, crossApp(to, own) ? own : originHeader(to, own))
-    const headers = isRemote(target) ? browserHeaders([['origin', own]], false) : wsHeaders(target)
+    const headers = isRemote(target) ? browserHeaders([], false) : wsHeaders(target)
     const onEvent = (event: WsEvent): void => {
       if (this.#finished) return
       switch (event.type) {

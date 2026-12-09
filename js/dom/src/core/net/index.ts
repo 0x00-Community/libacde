@@ -9,7 +9,9 @@ import {
   isRemote,
   requestHeaders,
   transport,
+  type BackendTarget,
   type BackendTransport,
+  type DialOptions,
   type Header,
   type HttpEvent,
   type RemoteTarget,
@@ -563,7 +565,7 @@ export interface ExchangeHead {
   readonly headers: Header[]
   readonly url: string
   readonly redirected: boolean
-  readonly type: 'basic' | 'cors' | 'opaque'
+  readonly type: 'basic' | 'cors' | 'opaque' | 'opaqueredirect'
 }
 
 interface ExchangeHandlers {
@@ -673,19 +675,19 @@ export function exchange(
     if (id !== null) backend.abort(id)
   }
   const blocked = (problem: string): void => fail(`CORS: ${problem}`)
-  const ask = (target: Target, method: string, headers: Header[], body: Upload | null, onEvent: (event: HttpEvent) => void): number | null => {
+  const ask = (target: Target, method: string, headers: Header[], body: Upload | null, onEvent: (event: HttpEvent) => void, options?: DialOptions): number | null => {
     const [to, path] = dialOf(target)
     const withJar = carriesCookies(target, own, withCookies)
     try {
       if (!body || 'bytes' in body) {
-        const id = backend.request(to, method, path, headers, body?.bytes ?? null, onEvent, withJar)
+        const id = backend.request(to, method, path, headers, body?.bytes ?? null, onEvent, withJar, options)
         if (body) host.queueMicrotask(() => on.sent?.(body.bytes.length, true))
         return id
       }
       if (!backend.write || !backend.finish) throw new Error('this request cannot send a body read on demand')
       const stream = body.open()
       if (!stream) throw new Error('the request body is a stream, which cannot be sent again')
-      const id = backend.request(to, method, path, headers, body.size ?? -1, onEvent, withJar)
+      const id = backend.request(to, method, path, headers, body.size ?? -1, onEvent, withJar, options)
       pump(backend, id, stream, (bytes, done) => on.sent?.(bytes, done))
       return id
     } catch (error) {
@@ -739,7 +741,8 @@ export function exchange(
         const nextHeaders = toGet ? [...pageHeaders].filter(([n]) => !BODY_HEADERS.has(n.toLowerCase())) : pageHeaders
         const routed = route(next, nextMethod)
         if (routed && 'target' in routed) {
-          if (isRemote(target) && isRemote(routed.target) && routed.target.origin !== target.origin) origin = 'null'
+          const here = new URL(url).origin
+          if (new URL(next).origin !== here && here !== own) origin = 'null'
           return send(routed.target, next, nextMethod, nextHeaders, toGet ? null : body)
         }
         if (!routed) return fail(`redirected to ${next}, which cannot be reached`)
@@ -763,11 +766,31 @@ export function exchange(
         return fail(event.message)
     }
   }
-  const remote = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null): void => {
+  const network = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null): void => {
+    const mode = request.mode === 'script' ? 'no-cors' : request.mode
+    const options: DialOptions = { mode, redirect: request.redirect, credentials: request.credentials, tainted: origin === 'null' }
+    let mine: number | null = null
+    const onEvent = (event: HttpEvent): void => {
+      if (finished || current !== mine) return
+      if (event.type !== 'head') return listen(target, url, method, pageHeaders, body, () => mine, 'basic')(event)
+      const landed = { url: event.url ?? url, redirected: event.redirected ?? false }
+      if (event.tainting === 'opaqueredirect') return on.head({ status: 0, statusText: '', headers: [], ...landed, type: 'opaqueredirect' })
+      if (event.tainting === 'opaque' && request.mode === 'no-cors') {
+        stop(current)
+        current = null
+        finished = true
+        on.head({ status: 0, statusText: '', headers: [], url: '', redirected: false, type: 'opaque' })
+        return on.end()
+      }
+      const type = request.mode === 'script' || event.tainting === 'basic' ? 'basic' : event.tainting === 'opaque' ? 'opaque' : 'cors'
+      on.head({ status: event.status, statusText: event.statusText ?? '', headers: event.headers ?? [], ...landed, type })
+    }
+    current = mine = ask(target, method, pageBrowserHeaders(allowedHeaders(pageHeaders), true), body, onEvent, options)
+  }
+  const crossOrigin = (target: BackendTarget, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null): void => {
     if (request.mode === 'same-origin') return fail(`mode 'same-origin' does not allow a request to ${target.origin}`)
     const page = allowedHeaders(pageHeaders)
-    const browserHeaders = (given: readonly Header[], accept: boolean): Header[] =>
-      isRemote(target) ? pageBrowserHeaders(given, accept) : [['host', target.host], ...pageBrowserHeaders(given.filter(([n]) => n.toLowerCase() !== 'cookie'), accept)]
+    const browserHeaders = (given: readonly Header[], accept: boolean): Header[] => [['host', target.host], ...pageBrowserHeaders(given.filter(([n]) => n.toLowerCase() !== 'cookie'), accept)]
     if (request.mode === 'script') {
       let mine: number | null = null
       const headers = browserHeaders(page, true).concat([['referer', `${own}/`]])
@@ -805,7 +828,8 @@ export function exchange(
     current = mine = ask(target, 'OPTIONS', browserHeaders(preflight, false).concat([['referer', `${own}/`]]), null, onPreflight)
   }
   const send = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null): void => {
-    if (isRemote(target) || crossApp(target, own)) return remote(target, url, method, pageHeaders, body)
+    if (isRemote(target)) return network(target, url, method, pageHeaders, body)
+    if (crossApp(target, own)) return crossOrigin(target, url, method, pageHeaders, body)
     const headers = requestHeaders(pageHeaders, target, method !== 'GET' && method !== 'HEAD' ? originHeader(target, own) : null)
     if (!headers.some(([n]) => n.toLowerCase() === 'accept')) headers.push(['accept', '*/*'])
     let mine: number | null = null
@@ -829,11 +853,11 @@ export function exchangeSync(first: Target, request: ExchangeRequest, kind: Requ
   const owed: Array<() => void> = []
   let ids = 0
   const blocking: ExchangeTransport = {
-    request(to, method, path, headers, body, onEvent, withJar) {
+    request(to, method, path, headers, body, onEvent, withJar, options) {
       let events: HttpEvent[]
       try {
         if (typeof body === 'number') throw new Error('a synchronous request cannot send a stream')
-        events = native.requestSync!(to, method, path, headers, body, withJar)
+        events = native.requestSync!(to, method, path, headers, body, withJar, options)
       } catch (error) {
         events = [{ type: 'error', message: String((error as Error)?.message ?? error) }]
       }
@@ -911,6 +935,11 @@ async function fetchBackend(request: Request, target: Target, signal: SignalLike
     const sent = { url, method, headers, body, redirect, credentials, mode }
     const abort = exchange(target, sent, {
       head(head) {
+        if (head.type === 'opaqueredirect') {
+          settle()
+          response = opaqueRedirect(request)
+          return resolve(response)
+        }
         if (head.type === 'opaque') {
           settle()
           response = opaqueResponse()

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createWeb, page, type Web } from './harness.ts'
 import { RuntimeJar } from './mock/cookies.ts'
+import { BLOCKED, NETWORK_MODEL } from './mock/network.ts'
 
-const FAKE = `(() => {
+const FAKE = `${NETWORK_MODEL};
+(() => {
   const backend = globalThis.backend = { calls: [], aborted: [], sent: [], closed: [], connections: 0 }
   const enc = new TextEncoder(), dec = new TextDecoder()
   const later = (ms, fn) => setTimeout(fn, ms)
@@ -27,25 +29,35 @@ const FAKE = `(() => {
     }
     return [cookie ? [...kept, ['cookie', cookie]] : kept, delivered]
   }
+  const server = (url, method, headers, body) => {
+    const call = { id: next, url, method, headers: Object.fromEntries(headers), body: body ? dec.decode(body) : null }
+    backend.calls.push(call)
+    const echo = JSON.stringify(call)
+    const any = ['access-control-allow-origin', '*']
+    const p = new URL(url).pathname
+    if (p === '/open') return { status: 200, headers: [any, ['access-control-expose-headers', 'x-shown'], ['x-shown', '1'], ['x-hidden', '1'], ['set-cookie', 'a=1'], ['content-type', 'application/json']], chunks: [echo] }
+    if (p === '/preflight' && method === 'OPTIONS') return { status: 204, headers: [any, ['access-control-allow-methods', 'PUT, DELETE'], ['access-control-allow-headers', 'authorization, x-a, content-type']] }
+    if (p === '/wild' && method === 'OPTIONS') return { status: 204, headers: [any, ['access-control-allow-methods', '*'], ['access-control-allow-headers', '*']] }
+    if (p === '/preflight' || p === '/wild') return { status: 200, headers: [any, ['content-type', 'application/json']], chunks: [echo] }
+    if (p === '/creds') return { status: 200, headers: [['access-control-allow-origin', 'http://acde.local'], ['access-control-allow-credentials', 'true']], chunks: ['ok'] }
+    if (p === '/hop') return { status: 302, headers: [any, ['location', 'https://other.example.com/open']] }
+    if (p === '/lib.js') return { status: 200, headers: [['content-type', 'text/javascript']], chunks: ['globalThis.libLoaded = (globalThis.libLoaded ?? 0) + 1'] }
+    return { status: 404, headers: [['content-type', 'text/plain']], chunks: ['nope'] }
+  }
   __acdeDom.installBackendTransport({
     port: 3000,
-    request(port, method, path, given, body, givenOn, withJar) {
+    request(port, method, path, given, body, givenOn, withJar, options) {
       const id = next++
       const [headers, on] = asTheRuntime(port, path, given, givenOn, withJar)
       if (typeof port === 'string') {
-        const call = { id, url: port, method, headers: Object.fromEntries(headers), body: body ? dec.decode(body) : null }
-        backend.calls.push(call)
-        const echo = JSON.stringify(call)
-        const any = ['access-control-allow-origin', '*']
-        const p = new URL(port).pathname
-        if (p === '/open') answer(on, 200, [any, ['access-control-expose-headers', 'x-shown'], ['x-shown', '1'], ['x-hidden', '1'], ['set-cookie', 'a=1'], ['content-type', 'application/json']], [echo])
-        else if (p === '/preflight' && method === 'OPTIONS') answer(on, 204, [any, ['access-control-allow-methods', 'PUT, DELETE'], ['access-control-allow-headers', 'authorization, x-a, content-type']], [])
-        else if (p === '/wild' && method === 'OPTIONS') answer(on, 204, [any, ['access-control-allow-methods', '*'], ['access-control-allow-headers', '*']], [])
-        else if (p === '/preflight' || p === '/wild') answer(on, 200, [any, ['content-type', 'application/json']], [echo])
-        else if (p === '/creds') answer(on, 200, [['access-control-allow-origin', 'http://acde.local'], ['access-control-allow-credentials', 'true']], ['ok'])
-        else if (p === '/hop') answer(on, 302, [any, ['location', 'https://other.example.com/open']], [])
-        else if (p === '/lib.js') answer(on, 200, [['content-type', 'text/javascript']], ['globalThis.libLoaded = (globalThis.libLoaded ?? 0) + 1'])
-        else answer(on, 404, [['content-type', 'text/plain']], ['nope'])
+        backend.options = options
+        const events = []
+        __runtimeNetwork(port, method, headers, body, options, server, (event) => events.push(event))
+        const step = () => {
+          on(events.shift())
+          if (events.length) later(1, step)
+        }
+        later(1, step)
         return id
       }
       const call = { id, port, method, path, headers: Object.fromEntries(headers), body: body ? dec.decode(body) : null }
@@ -68,7 +80,8 @@ const FAKE = `(() => {
     abort(id) { backend.aborted.push(id) },
     websocket(port, path, given, protocols, on, withJar) {
       const id = next++
-      const [headers] = asTheRuntime(port, path, given, on, withJar)
+      const [kept] = asTheRuntime(port, path, given, on, withJar)
+      const headers = typeof port === 'string' ? [...kept.filter(([n]) => !/^(origin|host|referer)$/i.test(n)), ['origin', 'http://acde.local']] : kept
       backend.calls.push({ id, port, ws: true, path, headers: Object.fromEntries(headers), protocols })
       backend.sockets ??= {}
       backend.sockets[id] = on
@@ -366,6 +379,7 @@ test('network: other hosts are reached with CORS: preflight, credentials, expose
     out.creds = await (await fetch('https://api.example.com/creds', { credentials: 'include' })).text()
     const opaque = await fetch('https://api.example.com/closed', { mode: 'no-cors' })
     out.opaque = [opaque.status, opaque.type, opaque.ok, [...opaque.headers].length, opaque.body, calls().at(-1).headers.origin ?? null]
+    out.asked = { ...backend.options }
     try { await fetch('https://api.example.com/open', { mode: 'same-origin' }); out.same = 'fetched?' } catch (e) { out.same = e instanceof TypeError }
     try { new Request('https://api.example.com/open', { mode: 'no-cors', method: 'PUT' }); out.noCorsPut = 'made?' } catch (e) { out.noCorsPut = e instanceof TypeError }
     const hop = await fetch('https://api.example.com/hop')
@@ -383,13 +397,14 @@ test('network: other hosts are reached with CORS: preflight, credentials, expose
     sent: ['https://api.example.com/open?q=1', 'GET', 'http://acde.local', 'http://acde.local/', '*/*', null, null, null, true],
     calls: 1,
     preflight: ['OPTIONS', 'PUT', 'authorization,content-type,x-a', null, 'PUT', 'Bearer t', '{}'],
-    patch: [true, "CORS: Response to preflight request doesn't pass access control check: Method PATCH is not allowed by Access-Control-Allow-Methods in preflight response."],
+    patch: [true, BLOCKED],
     wild: [true, 1],
     wildOther: 'DELETE',
-    closed: "CORS: No 'Access-Control-Allow-Origin' header is present on the requested resource.",
-    include: "CORS: The value of the 'Access-Control-A",
+    closed: BLOCKED,
+    include: BLOCKED.slice(0, 40),
     creds: 'ok',
     opaque: [0, 'opaque', false, 0, null, null],
+    asked: { mode: 'no-cors', redirect: 'follow', credentials: 'same-origin', tainted: false },
     same: true,
     noCorsPut: true,
     hop: ['https://other.example.com/open', true, 'null'],
@@ -565,7 +580,7 @@ test('observe: console lines, page errors and every request with its outcome rea
     ['start', 'fetch', 'POST', '/api/echo', 5], ['response', 200], ['end', echoBytes],
     ['start', 'fetch', 'GET', '/missing', 0], ['response', 404], ['end', 'not found: /missing'.length],
     ['start', 'fetch', 'GET', '/fail', 0], ['error', 'connect: no such file'],
-    ['start', 'fetch', 'GET', 'https://example.com/x', 0], ['error', "CORS: No 'Access-Control-Allow-Origin' header is present on the requested resource."],
+    ['start', 'fetch', 'GET', 'https://example.com/x', 0], ['error', BLOCKED],
     ['start', 'fetch', 'GET', '/nothing-here', 0], ['response', 404], ['end', 'not found: /nothing-here'.length],
     ['start', 'xhr', 'GET', '/stream', 0], ['response', 200], ['end', 3],
     ['start', 'websocket', 'GET', 'ws://acde.local/socket', 0], ['response', 101], ['end', 'echo:ping'.length],

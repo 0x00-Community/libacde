@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_channel::oneshot;
 
-use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event, Piece, Sent, Upload};
+use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect, Piece, Sent, Upload};
 
 use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Later, Settle, Slab, Value};
 
@@ -85,8 +85,12 @@ pub fn config() -> Config {
 /// the header that names the window a request to the app's own backend comes from; the runtime writes it, a page cannot
 pub const WINDOW_HEADER: &str = "acde-window";
 
+fn is_backend(to: &Dial) -> bool {
+    matches!(to, Dial::Socket(_) | Dial::App { .. })
+}
+
 fn stamped(to: &Dial, mut headers: Vec<Vec<String>>) -> Vec<Vec<String>> {
-    if matches!(to, Dial::Url(_)) {
+    if !is_backend(to) {
         return headers;
     }
     headers.retain(|pair| !pair.first().is_some_and(|name| name.eq_ignore_ascii_case(WINDOW_HEADER)));
@@ -102,7 +106,7 @@ struct Credentials {
 }
 
 fn credentials(to: &Dial, path: &str, wanted: bool) -> Option<Credentials> {
-    let own_backend = !matches!(to, Dial::Url(_)) && (path.is_empty() || path.starts_with('/'));
+    let own_backend = is_backend(to) && (path.is_empty() || path.starts_with('/'));
     if !wanted || !own_backend {
         return None;
     }
@@ -144,7 +148,7 @@ fn received(event: Event, credentials: Option<&Credentials>) -> Event {
 }
 
 fn scheme_request(to: &Dial, path: String, headers: Vec<Vec<String>>) -> Result<(String, Vec<Vec<String>>), Error> {
-    if matches!(to, Dial::Url(_)) {
+    if !is_backend(to) {
         return Ok((path, headers));
     }
     crate::host::schemes::backend_request(&path, headers).map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))
@@ -164,9 +168,37 @@ pub fn clear() {
     drop(state);
 }
 
-fn dial(args: &mut dyn Args, i: usize) -> Result<Dial, Error> {
+fn option<'a>(options: &'a serde_json::Value, name: &str) -> &'a str {
+    options.get(name).and_then(serde_json::Value::as_str).unwrap_or_default()
+}
+
+fn policy(options: &serde_json::Value) -> FetchPolicy {
+    let realm = crate::host::origin::current();
+    let mode = match option(options, "mode") {
+        "no-cors" | "script" => FetchMode::NoCors,
+        "same-origin" => FetchMode::SameOrigin,
+        _ => FetchMode::Cors,
+    };
+    let redirect = match option(options, "redirect") {
+        "error" => FetchRedirect::Error,
+        "manual" => FetchRedirect::Manual,
+        _ => FetchRedirect::Follow,
+    };
+    FetchPolicy {
+        origin: realm.origin().tuple().map(str::to_owned),
+        mode,
+        credentials: option(options, "credentials") == "include",
+        redirect,
+        private_network: realm.may_reach_private_networks(),
+        tainted: options.get("tainted").and_then(serde_json::Value::as_bool) == Some(true),
+        unreachable: vec![crate::host::origin::HOME.to_owned()],
+    }
+}
+
+fn dial(args: &mut dyn Args, i: usize, options: Option<usize>) -> Result<Dial, Error> {
     if args.is_string(i) {
-        return Ok(Dial::Url(args.string(i)));
+        let given = options.filter(|&at| args.given(at)).and_then(|at| args.json(at)).unwrap_or_default();
+        return Ok(Dial::Web { url: args.string(i), policy: policy(&given) });
     }
     let port = args.f64(i);
     if !(0.0..=65535.0).contains(&port) || port.fract() != 0.0 {
@@ -206,6 +238,18 @@ fn event_value(event: Event) -> Value {
         Event::Binary(data) => vec![("type", "message".into()), ("data", data.into())],
         Event::Close { code, reason, clean } => vec![("type", "close".into()), ("code", code.into()), ("reason", reason.into()), ("wasClean", clean.into())],
         Event::Error(message) => vec![("type", "error".into()), ("message", message.into())],
+        Event::Response { status, status_text, headers, url, redirected, tainting } => {
+            let headers = headers.into_iter().map(|(name, value)| Value::from(vec![name, value])).collect();
+            vec![
+                ("type", "head".into()),
+                ("status", status.into()),
+                ("statusText", status_text.into()),
+                ("headers", Value::Array(headers)),
+                ("url", url.into()),
+                ("redirected", redirected.into()),
+                ("tainting", tainting.name().into()),
+            ]
+        }
     };
     Value::Object(fields)
 }
@@ -339,7 +383,7 @@ fn blocking_capped(
             Ok((event, taken)) => {
                 bytes += match &event {
                     Event::Chunk(data) => data.len(),
-                    Event::Head { headers, .. } => headers.iter().map(|(n, v)| n.len() + v.len()).sum(),
+                    Event::Head { headers, .. } | Event::Response { headers, .. } => headers.iter().map(|(n, v)| n.len() + v.len()).sum(),
                     _ => 0,
                 };
                 if bytes > max_bytes {
@@ -373,7 +417,7 @@ fn connection(args: &mut dyn Args, websocket: bool) -> Option<u32> {
 
 crate::host::binding::natives! { pub(crate) BACKEND:
     "request" => fn request(args) {
-        let to = dial(args, 0)?;
+        let to = dial(args, 0, Some(7))?;
         let method = args.string(1);
         let path = args.string(2);
         let headers = headers(args, 3)?;
@@ -427,11 +471,11 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         Ok(Value::Undefined)
     }
     "requestSync" => fn request_sync(args) {
-        let to = dial(args, 0)?;
+        let to = dial(args, 0, Some(6))?;
         let (stopping, page) = match crate::host::worker::stopping() {
             Some(stopping) => (stopping, false),
             None => match crate::host::webnative::page_stopping() {
-                Some(stopping) if !matches!(to, Dial::Url(_)) => (stopping, true),
+                Some(stopping) if is_backend(&to) => (stopping, true),
                 Some(_) => return Err(Error::new(ErrorKind::Type, format!("{NAME}: a page blocks only on its app's own backend, not the network"))),
                 None => return Err(Error::new(ErrorKind::Type, format!("{NAME}: a synchronous request blocks its thread, so only a worker or a page may make one"))),
             },
@@ -462,7 +506,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         Ok(Value::Array(events.into_iter().map(event_value).collect()))
     }
     "websocket" => fn websocket(args) {
-        let to = dial(args, 0)?;
+        let to = dial(args, 0, None)?;
         let path = args.string(1);
         let headers = headers(args, 2)?;
         let Some(protocols) = args.strings(3) else {
@@ -676,10 +720,74 @@ mod tests {
         let given = vec![vec!["Acde-Window".to_owned(), "99".to_owned()], vec!["accept".to_owned(), "*/*".to_owned()]];
         let to_backend = stamped(&Dial::Socket("/tmp/x/3000.sock".into()), given.clone());
         assert_eq!(to_backend, vec![vec!["accept".to_owned(), "*/*".to_owned()], vec![WINDOW_HEADER.to_owned(), "7".to_owned()]]);
-        assert_eq!(stamped(&Dial::Url("https://example.com/".into()), given.clone()), given, "the network gets the page's headers as they are");
+        let web = Dial::Web { url: "https://example.com/".into(), policy: policy(&serde_json::Value::Null) };
+        assert_eq!(stamped(&web, given.clone()), given, "no backend header on the network; the fetch layer drops forbidden headers");
         adopt(config_of(&serde_json::json!({ "kind": "desktop", "window": 0, "sockets": "/tmp/x" })));
         assert_eq!(stamped(&Dial::Socket("/tmp/x/3000.sock".into()), given), vec![vec!["accept".to_owned(), "*/*".to_owned()]]);
         clear();
+    }
+
+    fn site(reply: &'static [u8]) -> (u16, std::thread::JoinHandle<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let (mut head, mut line) = (String::new(), String::new());
+            while reader.read_line(&mut line).expect("read") > 2 {
+                head.push_str(&line.to_ascii_lowercase());
+                line.clear();
+            }
+            let mut stream = stream;
+            stream.write_all(reply).expect("write");
+            head
+        });
+        (port, server)
+    }
+
+    fn in_window(url: &str, run: impl FnOnce() -> Vec<Event>) -> Vec<Event> {
+        crate::host::origin::adopt(crate::host::origin::Realm::window(&serde_json::json!({ "kind": "window", "url": url })).held());
+        let events = run();
+        crate::host::origin::clear();
+        events
+    }
+
+    fn fetched(url: String, headers: Vec<Vec<String>>, options: serde_json::Value) -> Vec<Event> {
+        blocking(Dial::Web { url, policy: policy(&options) }, "GET".into(), String::new(), headers, None, &AtomicBool::new(false), None)
+    }
+
+    #[test]
+    fn a_page_set_origin_never_reaches_the_network() {
+        let (port, server) = site(b"HTTP/1.1 200 OK\r\naccess-control-allow-origin: *\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+        let headers = vec![vec!["Origin".to_owned(), "https://forged.example".to_owned()], vec!["Referer".to_owned(), "https://forged.example/".to_owned()]];
+        let events = in_window("http://acde.local/", || fetched(format!("http://127.0.0.1:{port}/"), headers, serde_json::json!({ "mode": "cors" })));
+        let seen = server.join().expect("server");
+        assert!(seen.contains("origin: http://acde.local\r\n") && seen.contains("referer: http://acde.local/\r\n"), "{seen}");
+        assert!(!seen.contains("forged"), "{seen}");
+        assert!(matches!(events.first(), Some(Event::Response { status: 200, .. })), "{events:?}");
+    }
+
+    #[test]
+    fn a_cross_origin_response_without_allow_origin_never_reaches_the_page() {
+        let (port, server) = site(b"HTTP/1.1 200 OK\r\nx-secret: 1\r\nconnection: close\r\ncontent-length: 6\r\n\r\nsecret");
+        let events = in_window("http://acde.local/", || fetched(format!("http://127.0.0.1:{port}/"), vec![], serde_json::json!({})));
+        server.join().expect("server");
+        assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())]);
+    }
+
+    #[test]
+    fn a_page_of_a_public_origin_cannot_dial_a_private_address() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        listener.set_nonblocking(true).expect("nonblocking");
+        let url = format!("http://127.0.0.1:{port}/");
+        let events = in_window("https://site.example/", || fetched(url.clone(), vec![], serde_json::json!({ "mode": "no-cors" })));
+        assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())]);
+        assert!(listener.accept().is_err(), "nothing connected");
+        let (port, server) = site(b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+        let events = in_window("http://acde.local/", || fetched(format!("http://127.0.0.1:{port}/"), vec![], serde_json::json!({ "mode": "no-cors" })));
+        server.join().expect("server");
+        assert!(matches!(events.first(), Some(Event::Response { status: 200, .. })), "the app's own pages reach its network: {events:?}");
     }
 
     #[test]

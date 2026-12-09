@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { page, type Web } from './harness.ts'
+import { NETWORK_MODEL } from './mock/network.ts'
 
-const FAKE = `(() => {
+const FAKE = `${NETWORK_MODEL};
+(() => {
   const seen = globalThis.seen = { calls: [], console: [], requests: [] }
   const enc = new TextEncoder()
   const answer = (on, status, headers, body) => setTimeout(() => {
@@ -16,21 +18,30 @@ const FAKE = `(() => {
   })
   __acdeDom.installBackendTransport({
     port: 3000,
-    request(to, method, path, headers, body, on) {
-      const url = typeof to === 'string' ? to : 'backend:' + to + path
-      seen.calls.push([method, url, Object.fromEntries(headers)])
-      const any = ['access-control-allow-origin', '*']
-      const p = typeof to === 'string' ? new URL(to).pathname : path
-      if (p === '/a.png' || p === '/api/pic.png') answer(on, 200, [['content-type', 'image/png']], 'PNG')
-      else if (p === '/missing.png') answer(on, 404, [['content-type', 'image/png']], 'PNG404')
-      else if (p === '/site.css') answer(on, 200, [['content-type', 'text/css; charset=utf-8']], 'body{color:red}')
-      else if (p === '/plain.css') answer(on, 200, [['content-type', 'text/plain']], 'body{}')
-      else if (p === '/open.css') answer(on, 200, [any, ['content-type', 'text/css']], 'body{color:blue}')
-      else if (p === '/moved.css' || p === '/api/moved.css') answer(on, 302, [['location', 'https://cdn.example.com/site.css']], '')
-      else if (p === '/api/own.css') answer(on, 200, [['content-type', 'text/css']], 'body{color:green}')
-      else if (p === '/closed.woff2') answer(on, 200, [['content-type', 'font/woff2']], 'wOF2')
-      else if (p === '/open.woff2') answer(on, 200, [any, ['content-type', 'font/woff2']], 'wOF2')
-      else setTimeout(() => on({ type: 'error', message: 'connect: refused' }), 1)
+    request(to, method, path, headers, body, on, cookies, options) {
+      const server = (url, method, headers) => {
+        seen.calls.push([method, url, Object.fromEntries(headers)])
+        const any = ['access-control-allow-origin', '*']
+        const p = url.startsWith('backend:') ? path : new URL(url).pathname
+        if (p === '/a.png' || p === '/api/pic.png') return { status: 200, headers: [['content-type', 'image/png']], chunks: ['PNG'] }
+        if (p === '/missing.png') return { status: 404, headers: [['content-type', 'image/png']], chunks: ['PNG404'] }
+        if (p === '/site.css') return { status: 200, headers: [['content-type', 'text/css; charset=utf-8']], chunks: ['body{color:red}'] }
+        if (p === '/plain.css') return { status: 200, headers: [['content-type', 'text/plain']], chunks: ['body{}'] }
+        if (p === '/open.css') return { status: 200, headers: [any, ['content-type', 'text/css']], chunks: ['body{color:blue}'] }
+        if (p === '/moved.css' || p === '/api/moved.css') return { status: 302, headers: [['location', 'https://cdn.example.com/site.css']] }
+        if (p === '/api/own.css') return { status: 200, headers: [['content-type', 'text/css']], chunks: ['body{color:green}'] }
+        if (p === '/closed.woff2') return { status: 200, headers: [['content-type', 'font/woff2']], chunks: ['wOF2'] }
+        if (p === '/open.woff2') return { status: 200, headers: [any, ['content-type', 'font/woff2']], chunks: ['wOF2'] }
+        return null
+      }
+      const events = []
+      if (typeof to === 'string') __runtimeNetwork(to, method, headers, body, options, server, (event) => events.push(event))
+      else {
+        const answered = server('backend:' + to + path, method, headers)
+        if (!answered) events.push({ type: 'error', message: 'connect: refused' })
+        else events.push({ type: 'head', status: answered.status, statusText: answered.status === 200 ? 'OK' : 'X', headers: answered.headers }, ...(answered.chunks ?? []).map((c) => ({ type: 'chunk', data: enc.encode(c) })), { type: 'end' })
+      }
+      setTimeout(() => { for (const event of events) on(event) }, 1)
       return seen.calls.length
     },
     abort() {},

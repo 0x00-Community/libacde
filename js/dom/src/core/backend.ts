@@ -2,8 +2,25 @@ import type { CookieNative } from '../native'
 import { appSchemes, HOME_ORIGIN } from './schemes'
 export type Header = [name: string, value: string]
 
+export type Tainting = 'basic' | 'cors' | 'opaque' | 'opaqueredirect'
+
+/** a response the runtime fetched from the network: it followed the redirects, checked CORS and kept only the headers the page may see */
+export interface NetworkHead {
+  readonly url: string
+  readonly redirected: boolean
+  readonly tainting: Tainting
+}
+
+/** what the page asks of a request to the network; the runtime stamps the origin and may only do less than this asks */
+export interface DialOptions {
+  readonly mode: string
+  readonly redirect: string
+  readonly credentials: string
+  readonly tainted?: boolean
+}
+
 export type HttpEvent =
-  | { type: 'head'; status: number; statusText: string; headers: Header[] }
+  | ({ type: 'head'; status: number; statusText: string; headers: Header[] } & Partial<NetworkHead>)
   | { type: 'chunk'; data: Uint8Array }
   | { type: 'end' }
   | { type: 'error'; message: string }
@@ -16,12 +33,12 @@ export type WsEvent =
 
 export interface BackendTransport {
   readonly port: number | null
-  request(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | number | null, onEvent: (event: HttpEvent) => void, cookies: boolean): number
+  request(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | number | null, onEvent: (event: HttpEvent) => void, cookies: boolean, options?: DialOptions): number
   write(id: number, piece: Uint8Array): Promise<boolean>
   finish(id: number, error?: string): void
   /** the same request, waited for: its events up to `end` or `error`. Blocks the thread: a worker may make it to anywhere, a page
    * only to its app's own backend (to the network it throws); a worker or page that is stopping gets an `error` at once */
-  requestSync?(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | null, cookies: boolean): HttpEvent[]
+  requestSync?(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | null, cookies: boolean, options?: DialOptions): HttpEvent[]
   abort(id: number): unknown
   websocket(to: number | string, path: string, headers: Header[], protocols: string[], onEvent: (event: WsEvent) => void, cookies: boolean): number
   send(id: number, data: string | Uint8Array): unknown
