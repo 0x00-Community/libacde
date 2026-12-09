@@ -1,6 +1,6 @@
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 
 use crate::host::binding::{Args, Callback, Value};
 use crate::host::origin::{self, Authority, Held, Origin};
@@ -21,20 +21,58 @@ pub(super) struct Link {
 }
 
 #[derive(Default)]
-pub(super) struct Tree(AtomicUsize);
+pub(super) struct Tree(Mutex<Seats>);
+
+#[derive(Default)]
+struct Seats {
+    held: usize,
+    leaving: Vec<JoinHandle<()>>,
+}
 
 impl Tree {
     pub(super) fn seat(self: &Arc<Self>, most: usize) -> Option<Seat> {
-        self.0.try_update(Ordering::AcqRel, Ordering::Acquire, |held| (held < most).then_some(held + 1)).ok()?;
-        Some(Seat(self.clone()))
+        self.reap();
+        let mut seats = lock(&self.0);
+        if seats.held >= most {
+            return None;
+        }
+        seats.held += 1;
+        Some(Seat(Some(self.clone())))
+    }
+
+    fn reap(&self) {
+        let gone: Vec<JoinHandle<()>> = {
+            let mut seats = lock(&self.0);
+            let (gone, leaving) = std::mem::take(&mut seats.leaving).into_iter().partition(JoinHandle::is_finished);
+            seats.leaving = leaving;
+            gone
+        };
+        if gone.is_empty() {
+            return;
+        }
+        let joined = gone.len();
+        for thread in gone {
+            _ = thread.join();
+        }
+        lock(&self.0).held -= joined;
     }
 }
 
-pub(super) struct Seat(Arc<Tree>);
+pub(super) struct Seat(Option<Arc<Tree>>);
+
+impl Seat {
+    pub(super) fn leave_with(mut self, thread: JoinHandle<()>) {
+        if let Some(tree) = self.0.take() {
+            lock(&tree.0).leaving.push(thread);
+        }
+    }
+}
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        self.0.0.fetch_sub(1, Ordering::AcqRel);
+        if let Some(tree) = self.0.take() {
+            lock(&tree.0).held -= 1;
+        }
     }
 }
 

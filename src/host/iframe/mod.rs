@@ -14,6 +14,8 @@ mod framing;
 mod link;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_seats;
 mod window;
 
 const MAX_DEPTH: u32 = 8;
@@ -25,7 +27,6 @@ const LEDGER: usize = 256;
 
 struct Frame {
     _running: engine::Running,
-    _seat: link::Seat,
     element: u32,
     page: Arc<Inbox>,
     link: Arc<link::Link>,
@@ -170,9 +171,9 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let init = described(&given, &request, &child, &name, size, &entitled);
     let link = link::Link::new(id, depth, origin.clone(), load, step);
     let platform = Arc::new(window::Embedding { parent, element, page: page.clone(), size, link: link.clone() });
-    match engine::start(name.clone(), init, entitled, grants, platform, origin) {
+    match engine::start(seat, name.clone(), init, entitled, grants, platform, origin) {
         Ok(running) => {
-            FRAMES.with(|f| f.borrow_mut().insert(id, Frame { _running: running, _seat: seat, element, page, link }));
+            FRAMES.with(|f| f.borrow_mut().insert(id, Frame { _running: running, element, page, link }));
             if FOCUS.with(|f| f.borrow().reopened == Some(element)) {
                 focus(Some(id));
             }

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::thread::JoinHandle;
 
 use crate::host::j8web::spawn::{Mailbox, Stop};
 use crate::host::web::Grants;
@@ -6,15 +7,26 @@ use crate::host::web::Grants;
 pub(super) struct Running {
     stop: Arc<Stop>,
     mailbox: Mailbox,
+    seat: Option<(super::link::Seat, JoinHandle<()>)>,
+}
+
+impl Running {
+    pub(super) fn new(stop: Arc<Stop>, mailbox: Mailbox, seat: super::link::Seat, thread: JoinHandle<()>) -> Self {
+        Self { stop, mailbox, seat: Some((seat, thread)) }
+    }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
         self.stop.kill(&self.mailbox);
+        if let Some((seat, thread)) = self.seat.take() {
+            seat.leave_with(thread);
+        }
     }
 }
 
 pub(super) fn start(
+    seat: super::link::Seat,
     name: String,
     init: String,
     entitled: crate::host::j8web::entitled::Entitled,
@@ -38,6 +50,6 @@ pub(super) fn start(
         entitled,
         origin,
     };
-    crate::host::j8web::spawn::start(start, |_, _| {}).map_err(|e| e.to_string())?;
-    Ok(Running { stop, mailbox })
+    let thread = crate::host::j8web::spawn::start(start, |_, _| {}).map_err(|e| e.to_string())?;
+    Ok(Running::new(stop, mailbox, seat, thread))
 }

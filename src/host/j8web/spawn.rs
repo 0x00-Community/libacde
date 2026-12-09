@@ -92,7 +92,7 @@ pub(super) fn threads() -> Option<Arc<crate::host::web::Threads>> {
     THREADS.with(|t| t.borrow().clone())
 }
 
-pub(crate) fn start(start: super::Start, ended: impl FnOnce(i32, Option<String>) + Send + 'static) -> std::io::Result<()> {
+pub(crate) fn start(start: super::Start, ended: impl FnOnce(i32, Option<String>) + Send + 'static) -> std::io::Result<std::thread::JoinHandle<()>> {
     let (name, stop) = (start.name.clone(), start.stop.clone());
     std::thread::Builder::new().name("acde-j8".into()).spawn(move || {
         log::info!("[{name}] the page runs on j8");
@@ -109,8 +109,7 @@ pub(crate) fn start(start: super::Start, ended: impl FnOnce(i32, Option<String>)
             (code, reason)
         });
         ended(code, reason);
-    })?;
-    Ok(())
+    })
 }
 
 #[derive(Default)]
