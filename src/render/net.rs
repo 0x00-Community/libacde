@@ -426,7 +426,7 @@ mod tests {
 
     #[test]
     fn a_document_of_another_origin_reads_no_icons_or_sounds() {
-        let scratch = Scratch::new("foreign");
+        let scratch = Scratch::new("foreign-icons");
         let dir = scratch.0.join("share/icons");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("x.png"), b"png").unwrap();
