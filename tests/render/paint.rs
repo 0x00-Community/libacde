@@ -6,3 +6,4 @@ mod elements;
 mod geometry;
 mod select;
 mod stacking;
+mod visibility;

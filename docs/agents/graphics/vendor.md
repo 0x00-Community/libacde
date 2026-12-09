@@ -44,6 +44,7 @@
 | `render/glass.rs` (新) `layer_shape`, `layers.rs` `maybe_with_shaped_layer`, `Cargo.toml` 加 `log` | 带 `backdrop-filter` 的效果图层带出 `LayerShape {corners, glass, group}`: 系统玻璃来自作者自定义属性 `--acde-glass*` (计算样式的 `custom_properties`), 预设按系统档位 (`Level::preferred()`), 解析交 `acde_scene::glass`, 长度乘 scale; 写错的分项记 `log::warn`; `group` 是融合成员 (`glass_container` 找 `--acde-glass-merge` 的容器, 加 `--acde-glass-union` / `-id`, 见 `glass.md` 的玻璃组) |
 | `render/element/content.rs` `draw_negative_z_children`, `render/element/tree.rs` | 层叠上下文根的负 z-index 后代紧接在根的背景和边框之后画, 在根自己画的一切 (替换内容、行内文字、列表标记) 之下 (CSS 2.1 附录 E 第 3 步); 上游只把它们排在子元素前面, 固定定位标题栏的 `z-index: -1` `::before` 盖住了标题栏自己的文字. 测试 `tests/render/paint/stacking.rs` |
 | `render.rs` 开头 | `scrollbars` 下补 `Color` / `Stroke` 的 import |
+| `render/element/tree.rs` `render_element`, `text.rs` `stroke_text` / `draw_inline_backgrounds` / `shown`, `render/background.rs` `draw_table_row_backgrounds`, acdom `node/node.rs` `hit_inner`, `document.rs` `elements_from_point` | `visibility: hidden` / `collapse` 只藏元素自己画的东西 (背景、阴影、边框、outline、替换内容、控件、列表标记、滚动条), 它的裁剪、效果、子元素和层照常, 后代按自己的 `visibility` 画 (CSS 2.1 §11.2; 上游整棵子树都不画也不命中, intro.js 隐藏的参照层里可见的提示框看不见, libacde#90). 行内文字和行内背景按每段文字所属的元素判断 (可见段落里隐藏的 span 也不再画字); 祖先传下来的 text-decoration 照样画在可见的字下面 (同 Chrome). 表格列、行的背景看各自的 `visibility`. 命中: 隐藏的盒像 `pointer-events: none`, 自己 (连同它的字、滚动条滑块) 不命中, 后代照常; `elementsFromPoint` 不列隐藏的祖先 (同 Chrome). 测试 `tests/render/paint/visibility.rs` |
 
 **blitz-dom**
 
