@@ -269,6 +269,24 @@ fn a_scroll_area_table_around_blocks_is_as_tall_as_its_items() {
 }
 
 #[test]
+fn a_flex_table_cell_lays_out_its_icons() {
+    let doc = page(&format!(
+        "{TABLE_PARTS}<style>table {{ border-collapse: collapse; }} td {{ padding: 0; }} svg {{ display: block; }}
+         .icon {{ width: 24px; height: 24px; }} button {{ padding: 0; border: 0; background: none; }}</style>
+         <table><tr><td>job</td><td id='cell' style='display: flex; flex-direction: row; gap: 16px'>
+         <a id='view' href='#'><svg id='eye' class='icon' viewBox='0 0 24 24'><path d='M2 12h20' stroke='blue'/></svg></a>
+         <form id='form' style='display: inline'><button id='delete'><svg id='bin' class='icon' viewBox='0 0 24 24'><path d='M2 12h20' stroke='blue'/></svg></button></form>
+         </td></tr></table>"
+    ));
+    let [cell, eye, form, bin] = ["cell", "eye", "form", "bin"].map(|id| rect(&doc, id));
+    assert_eq!((eye.width, eye.height), (24.0, 24.0), "a td with display: flex is a flex container in an anonymous cell, as in Chrome");
+    assert_eq!((bin.width, bin.height), (24.0, 24.0));
+    assert!(near(eye.x, cell.x) && near(form.x, eye.x + 24.0 + 16.0), "the icons are laid out in a row with the gap: {eye:?} {form:?}");
+    assert!(near(bin.x, form.x));
+    assert!(near(cell.width, 24.0 + 16.0 + 24.0), "{cell:?}");
+}
+
+#[test]
 fn a_mermaid_label_in_a_foreign_object_is_as_wide_as_its_text() {
     let doc = page(&format!(
         "{TABLE_PARTS}<span id='text' style='white-space: nowrap'>Start here</span>
