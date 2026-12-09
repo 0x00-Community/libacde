@@ -25,6 +25,7 @@ pub(crate) struct Start {
     pub heap_mb: Option<usize>,
     pub sys: bool,
     pub entitled: entitled::Entitled,
+    pub origin: crate::host::origin::Held,
 }
 
 thread_local! {
@@ -107,6 +108,7 @@ fn adopt(a: &mut j8::frame::Scope<'_, '_>, mut start: Start, sources: std::sync:
         log::error!("j8: the sys natives could not be installed");
     }
     crate::host::rt::name_page(Some(start.name.clone()));
+    crate::host::origin::adopt(start.origin.clone());
     crate::host::webnative::watch_stopping(start.stop.stopping());
     START.with(|s| *s.borrow_mut() = Some(start));
     if let Some(grants) = grants {
@@ -159,6 +161,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                 tasks::clear();
                 grants::clear();
                 START.with(|s| s.borrow_mut().take());
+                crate::host::origin::clear();
                 crate::host::rt::name_page(None);
             });
             if let Some(bell) = &bell {

@@ -39,6 +39,7 @@ struct Entry {
     mailbox: Mailbox,
     stop: Arc<Stop>,
     waiting: Option<String>,
+    origin: crate::host::origin::Held,
 }
 
 #[derive(Default)]
@@ -75,6 +76,7 @@ struct Start {
     backend: crate::host::backend::Config,
     threads: Option<Arc<crate::host::web::Threads>>,
     heap: Option<Arc<AtomicUsize>>,
+    origin: crate::host::origin::Held,
 }
 
 j8::runtime! {
@@ -133,13 +135,16 @@ fn spawn(id: u32, name: String) {
     let stop = Arc::new(Stop::default());
     PAGE.with(|p| {
         let mut p = p.borrow_mut();
-        p.workers.insert(id, Entry { mailbox: Mailbox::default(), stop, waiting: Some(name) });
+        let origin = crate::host::origin::current().worker().held();
+        p.workers.insert(id, Entry { mailbox: Mailbox::default(), stop, waiting: Some(name), origin });
         p.queue.push_back(id);
     });
     start_waiting();
 }
 
-fn next_waiting() -> Option<(u32, String, Mailbox, Arc<Stop>, Callback)> {
+type Waiting = (u32, String, Mailbox, Arc<Stop>, Callback, crate::host::origin::Held);
+
+fn next_waiting() -> Option<Waiting> {
     PAGE.with(|p| {
         let mut p = p.borrow_mut();
         if p.live >= crate::host::worker::MAX_LIVE {
@@ -149,7 +154,7 @@ fn next_waiting() -> Option<(u32, String, Mailbox, Arc<Stop>, Callback)> {
         while let Some(id) = p.queue.pop_front() {
             let Some(entry) = p.workers.get_mut(&id) else { continue };
             let Some(name) = entry.waiting.take() else { continue };
-            let parts = (id, name, entry.mailbox.clone(), entry.stop.clone(), events);
+            let parts = (id, name, entry.mailbox.clone(), entry.stop.clone(), events, entry.origin.clone());
             p.live += 1;
             return Some(parts);
         }
@@ -158,7 +163,7 @@ fn next_waiting() -> Option<(u32, String, Mailbox, Arc<Stop>, Callback)> {
 }
 
 fn start_waiting() {
-    while let Some((id, name, mailbox, stop, events)) = next_waiting() {
+    while let Some((id, name, mailbox, stop, events, origin)) = next_waiting() {
         let label = if name.is_empty() { String::new() } else { format!(":{name}") };
         let start = Start {
             id,
@@ -173,6 +178,7 @@ fn start_waiting() {
             backend: crate::host::backend::config(),
             threads: super::spawn::threads(),
             heap: PAGE.with(|p| p.borrow().heap.clone()),
+            origin,
         };
         if let Err(e) = std::thread::Builder::new().name("acde-worker".into()).stack_size(STACK).spawn(move || start.run()) {
             log::error!("worker: {e}");
@@ -195,7 +201,10 @@ fn mailbox_of(id: u32) -> Option<Mailbox> {
 }
 
 fn load(id: u32, url: String, source: String, module: bool, env: String) {
-    let Some(mailbox) = mailbox_of(id) else { return };
+    let Some((mailbox, origin)) = PAGE.with(|p| p.borrow().workers.get(&id).map(|entry| (entry.mailbox.clone(), entry.origin.clone()))) else { return };
+    if url.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:")) {
+        crate::host::origin::settle(&origin, crate::host::origin::Origin::opaque());
+    }
     let payload = Value::Object(vec![("url", url.into()), ("source", source.into()), ("module", module.into()), ("env", env.into())]);
     Inbox::deliver(&mailbox, vec![Value::from("load"), payload]);
 }
@@ -339,7 +348,7 @@ impl Start {
     }
 
     fn work(self) -> Result<(), String> {
-        let Start { id, name, mailbox, stop, events, done: _, resources, schemes, offscreen, backend, threads: _, heap } = self;
+        let Start { id, name, mailbox, stop, events, done: _, resources, schemes, offscreen, backend, threads: _, heap, origin } = self;
         if stop.stopping() {
             return Ok(());
         }
@@ -363,6 +372,7 @@ impl Start {
                 super::natives::install_tables(a);
                 super::natives::install_assets(a);
                 crate::host::rt::name_page(Some(name));
+                crate::host::origin::adopt(origin);
                 super::modules::adopt(sources);
                 crate::host::dom::adopt_resources(resources);
                 crate::host::schemes::adopt_page(schemes);
@@ -392,6 +402,7 @@ impl Start {
                 crate::host::dom::offscreen::clear();
                 crate::host::webgl::clear();
                 crate::host::dom::adopt_resources(Vec::new());
+                crate::host::origin::clear();
                 crate::host::rt::name_page(None);
             });
             if stop.out_of_memory.load(Ordering::SeqCst) {

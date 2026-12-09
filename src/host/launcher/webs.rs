@@ -42,6 +42,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
     let (mailbox, stats, stop) = (Mailbox::default(), Arc::new(Stats::default()), Arc::new(Stop::default()));
     let id = PAGES.with(|p| p.borrow_mut().next_id());
     let entitled = j8web::entitled::Entitled::launched(&init);
+    let origin = crate::host::origin::Realm::window(&init).held();
     let start = j8web::Start {
         name,
         init: entitled.shown(init),
@@ -55,6 +56,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
         heap_mb,
         sys: true,
         entitled,
+        origin,
     };
     let ended = move |code: i32, reason: Option<String>| {
         let gone = move || {

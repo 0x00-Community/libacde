@@ -71,6 +71,7 @@ fn start(init: &serde_json::Value, sys: bool, entitled: super::entitled::Entitle
         heap_mb: None,
         sys,
         entitled,
+        origin: crate::host::origin::Realm::window(init).held(),
     }
 }
 

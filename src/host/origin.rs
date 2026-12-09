@@ -1,0 +1,299 @@
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use crate::host::realm::realm_local;
+
+pub(crate) const HOME: &str = "http://acde.local";
+
+const UNSET: u64 = 0;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    Tuple(String),
+    Opaque(u64),
+}
+
+impl Origin {
+    pub(crate) fn opaque() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(UNSET + 1);
+        Self::Opaque(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    pub(crate) fn home() -> Self {
+        Self::Tuple(HOME.to_owned())
+    }
+
+    pub(crate) fn of_url(url: &str, standard: &[String]) -> Self {
+        url::Url::parse(url).map_or_else(|_| Self::opaque(), |url| Self::of(&url, standard))
+    }
+
+    pub(crate) fn of(url: &url::Url, standard: &[String]) -> Self {
+        match url.scheme() {
+            "blob" => url::Url::parse(url.path()).map_or_else(|_| Self::opaque(), |inner| Self::of(&inner, standard)),
+            "http" | "https" | "ws" | "wss" | "ftp" => Self::Tuple(url.origin().ascii_serialization()),
+            scheme if standard.iter().any(|known| known == scheme) => match url.host_str().filter(|host| !host.is_empty()) {
+                Some(host) => Self::Tuple(match url.port() {
+                    Some(port) => format!("{scheme}://{host}:{port}"),
+                    None => format!("{scheme}://{host}"),
+                }),
+                None => Self::opaque(),
+            },
+            _ => Self::opaque(),
+        }
+    }
+
+    pub(crate) fn serialized(&self) -> String {
+        match self {
+            Self::Tuple(origin) => origin.clone(),
+            Self::Opaque(_) => "null".to_owned(),
+        }
+    }
+
+    pub(crate) fn tuple(&self) -> Option<&str> {
+        match self {
+            Self::Tuple(origin) => Some(origin),
+            Self::Opaque(_) => None,
+        }
+    }
+
+    pub(crate) fn is_opaque(&self) -> bool {
+        matches!(self, Self::Opaque(_))
+    }
+
+    pub(crate) fn matches_target(&self, target: &str, sender: &Origin) -> bool {
+        match target {
+            "*" => true,
+            "/" => !self.is_opaque() && self == sender,
+            given => self.tuple().is_some_and(|own| {
+                let scheme = own.split_once("://").map(|(scheme, _)| scheme.to_owned()).into_iter().collect::<Vec<_>>();
+                url::Url::parse(given).is_ok_and(|url| Self::of(&url, &scheme).tuple() == Some(own))
+            }),
+        }
+    }
+}
+
+pub(crate) const SANDBOX_TOKENS: [&str; 12] = [
+    "allow-downloads",
+    "allow-forms",
+    "allow-modals",
+    "allow-orientation-lock",
+    "allow-pointer-lock",
+    "allow-popups",
+    "allow-popups-to-escape-sandbox",
+    "allow-presentation",
+    "allow-same-origin",
+    "allow-scripts",
+    "allow-top-navigation",
+    "allow-top-navigation-by-user-activation",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub(crate) struct Sandbox(Vec<&'static str>);
+
+impl Sandbox {
+    pub(crate) fn parse<'a>(tokens: impl IntoIterator<Item = &'a str>) -> Self {
+        let given: Vec<String> = tokens.into_iter().map(str::to_ascii_lowercase).collect();
+        Self(SANDBOX_TOKENS.into_iter().filter(|token| given.iter().any(|g| g == token)).collect())
+    }
+
+    pub(crate) fn allows(&self, token: &str) -> bool {
+        self.0.contains(&token)
+    }
+
+    pub(crate) fn tokens(&self) -> &[&'static str] {
+        &self.0
+    }
+
+    pub(crate) fn within(given: Option<Self>, parent: Option<&Self>) -> Option<Self> {
+        match (given, parent) {
+            (None, None) => None,
+            (None, Some(parent)) => Some(parent.clone()),
+            (Some(given), None) => Some(given),
+            (Some(given), Some(parent)) => Some(Self(given.0.into_iter().filter(|token| parent.allows(token)).collect())),
+        }
+    }
+}
+
+pub(crate) fn allows(sandbox: Option<&Sandbox>, token: &str) -> bool {
+    sandbox.is_none_or(|sandbox| sandbox.allows(token))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Realm {
+    origin: Origin,
+    app_schemes: Vec<String>,
+    sandbox: Option<Sandbox>,
+}
+
+pub(crate) type Held = Arc<Mutex<Realm>>;
+
+impl Realm {
+    pub(crate) fn unset() -> Self {
+        Self { origin: Origin::Opaque(UNSET), app_schemes: Vec::new(), sandbox: None }
+    }
+
+    pub(crate) fn window(init: &serde_json::Value) -> Self {
+        let app_schemes = standard_schemes(init);
+        let url = (init.get("kind").and_then(serde_json::Value::as_str) == Some("window"))
+            .then(|| init.get("url").and_then(serde_json::Value::as_str))
+            .flatten()
+            .unwrap_or(HOME);
+        let origin = Origin::of_url(url, &app_schemes);
+        Self { origin, app_schemes, sandbox: None }
+    }
+
+    pub(crate) fn origin(&self) -> &Origin {
+        &self.origin
+    }
+
+    pub(crate) fn sandbox(&self) -> Option<&Sandbox> {
+        self.sandbox.as_ref()
+    }
+
+    pub(crate) fn is_app_owned(&self) -> bool {
+        let Origin::Tuple(origin) = &self.origin else { return false };
+        origin == HOME || self.app_schemes.iter().any(|scheme| origin.strip_prefix(scheme.as_str()).is_some_and(|rest| rest.starts_with("://")))
+    }
+
+    pub(crate) fn may_reach_private_networks(&self) -> bool {
+        self.is_app_owned()
+    }
+
+    pub(crate) fn worker(&self) -> Self {
+        self.clone()
+    }
+
+    pub(crate) fn frame(&self, sandbox: Option<Sandbox>) -> Self {
+        Self { origin: Origin::opaque(), app_schemes: self.app_schemes.clone(), sandbox: Sandbox::within(sandbox, self.sandbox.as_ref()) }
+    }
+
+    pub(crate) fn with_origin(&self, origin: Origin) -> Self {
+        let origin = if allows(self.sandbox.as_ref(), "allow-same-origin") { origin } else { Origin::opaque() };
+        Self { origin, ..self.clone() }
+    }
+
+    pub(crate) fn held(self) -> Held {
+        Arc::new(Mutex::new(self))
+    }
+}
+
+fn standard_schemes(init: &serde_json::Value) -> Vec<String> {
+    let Some(schemes) = init.get("schemes").and_then(serde_json::Value::as_array) else { return Vec::new() };
+    schemes
+        .iter()
+        .filter_map(|pair| {
+            let pair = pair.as_array()?;
+            let name = pair.first()?.as_str()?.to_ascii_lowercase();
+            (pair.get(1).and_then(serde_json::Value::as_bool) == Some(true)).then_some(name)
+        })
+        .filter(|name| crate::host::schemes::may_be_app_scheme(name))
+        .collect()
+}
+
+pub(crate) fn read(held: &Held) -> Realm {
+    held.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+pub(crate) fn settle(held: &Held, origin: Origin) -> Realm {
+    let mut realm = held.lock().unwrap_or_else(PoisonError::into_inner);
+    *realm = realm.with_origin(origin);
+    realm.clone()
+}
+
+realm_local! {
+    static HELD: RefCell<Option<Held>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn adopt(held: Held) {
+    HELD.with(|h| *h.borrow_mut() = Some(held));
+}
+
+pub(crate) fn clear() {
+    HELD.with(|h| h.borrow_mut().take());
+}
+
+pub(crate) fn held() -> Option<Held> {
+    HELD.with(|h| h.borrow().clone())
+}
+
+pub(crate) fn current() -> Realm {
+    held().map_or_else(Realm::unset, |held| read(&held))
+}
+
+pub(crate) fn is_app_owned() -> bool {
+    current().is_app_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(init: serde_json::Value) -> Realm {
+        Realm::window(&init)
+    }
+
+    #[test]
+    fn a_window_takes_the_origin_of_the_url_the_launcher_gave_it() {
+        let home = window(serde_json::json!({ "kind": "window", "url": "http://acde.local/a/b?c#d" }));
+        assert_eq!(home.origin(), &Origin::home());
+        assert!(home.is_app_owned());
+        let desktop = window(serde_json::json!({ "kind": "desktop", "url": "https://elsewhere.example/" }));
+        assert_eq!(desktop.origin(), &Origin::home(), "only a window has a URL of its own");
+        let scheme =
+            window(serde_json::json!({ "kind": "window", "url": "vscode-file://vscode-app/x.html", "schemes": [["vscode-file", true], ["plain", false]] }));
+        assert_eq!(scheme.origin(), &Origin::Tuple("vscode-file://vscode-app".into()));
+        assert!(scheme.is_app_owned());
+        let plain = window(serde_json::json!({ "kind": "window", "url": "plain://x/y", "schemes": [["plain", false]] }));
+        assert!(plain.origin().is_opaque() && !plain.is_app_owned());
+        let remote = window(serde_json::json!({ "kind": "window", "url": "https://bank.example/" }));
+        assert_eq!(remote.origin(), &Origin::Tuple("https://bank.example".into()));
+        assert!(!remote.is_app_owned() && !remote.may_reach_private_networks());
+        let reserved = window(serde_json::json!({ "kind": "window", "url": "https://bank.example/", "schemes": [["https", true]] }));
+        assert!(!reserved.is_app_owned(), "a web scheme is never the app's own");
+    }
+
+    #[test]
+    fn opaque_origins_are_unequal_and_print_as_null() {
+        let (a, b) = (Origin::opaque(), Origin::opaque());
+        assert_ne!(a, b);
+        assert_eq!((a.serialized(), b.serialized()), ("null".to_owned(), "null".to_owned()));
+        assert_eq!(Origin::of_url("data:text/html,x", &[]).serialized(), "null");
+        assert_eq!(Origin::of_url("blob:http://acde.local/1234", &[]), Origin::home());
+        assert_eq!(Origin::of_url("HTTP://ACDE.local:80/x", &[]), Origin::home());
+    }
+
+    #[test]
+    fn a_target_origin_matches_only_the_receivers_own() {
+        let receiver = Origin::Tuple("https://a.example".into());
+        let sender = Origin::home();
+        assert!(receiver.matches_target("*", &sender));
+        assert!(receiver.matches_target("https://a.example", &sender));
+        assert!(receiver.matches_target("https://a.example/path?q", &sender));
+        assert!(Origin::Tuple("app://main".into()).matches_target("app://main/index.html", &sender));
+        assert!(!Origin::Tuple("app://main".into()).matches_target("app://other", &sender));
+        assert!(!receiver.matches_target("https://b.example", &sender));
+        assert!(!receiver.matches_target("/", &sender), "'/' is the sender's own origin");
+        assert!(Origin::home().matches_target("/", &Origin::home()));
+        let opaque = Origin::opaque();
+        assert!(!opaque.matches_target("null", &sender));
+        assert!(!opaque.matches_target("/", &opaque.clone()), "an opaque origin is never named");
+        assert!(opaque.matches_target("*", &sender));
+    }
+
+    #[test]
+    fn a_frame_is_never_less_sandboxed_than_its_parent() {
+        let top = window(serde_json::json!({ "kind": "window", "url": "http://acde.local/" }));
+        let unsandboxed = top.frame(None);
+        assert_eq!(unsandboxed.sandbox(), None);
+        let parent = top.frame(Some(Sandbox::parse(["allow-scripts", "ALLOW-SAME-ORIGIN", "made-up"])));
+        assert_eq!(parent.sandbox().map(Sandbox::tokens), Some(&["allow-same-origin", "allow-scripts"][..]));
+        let child = parent.frame(Some(Sandbox::parse(["allow-scripts", "allow-popups", "allow-top-navigation"])));
+        assert_eq!(child.sandbox().map(Sandbox::tokens), Some(&["allow-scripts"][..]));
+        let inherited = parent.frame(None);
+        assert_eq!(inherited.sandbox(), parent.sandbox());
+        let settled = child.with_origin(Origin::home());
+        assert!(settled.origin().is_opaque(), "no allow-same-origin: opaque whatever the document");
+        assert_eq!(top.frame(None).with_origin(Origin::home()).origin(), &Origin::home());
+    }
+}

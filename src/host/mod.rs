@@ -28,6 +28,7 @@ mod languages;
 mod launcher;
 mod modules;
 mod offload;
+pub(crate) mod origin;
 mod package_graph;
 mod picker;
 mod platform;

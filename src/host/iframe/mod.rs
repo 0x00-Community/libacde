@@ -70,7 +70,8 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let platform = Arc::new(window::Embedding { parent, element, page: page.clone(), size, link: link.clone() });
     let entitled = entitled(&init);
     let init = described(init, &name, size, &entitled);
-    match engine::start(name.clone(), init, entitled, grants, platform) {
+    let origin = crate::host::origin::current().frame(None).held();
+    match engine::start(name.clone(), init, entitled, grants, platform, origin) {
         Ok(running) => {
             FRAMES.with(|f| f.borrow_mut().insert(id, Frame { _running: running, element, page, link }));
             Ok(id.into())

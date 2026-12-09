@@ -80,17 +80,26 @@ fn add_from_page(name: &str, standard: bool) -> Result<(), String> {
     register(name, standard)
 }
 
-/// Lets URLs of `name` be the app's: documents and every load of them go to the app's backend; a `standard` scheme's URLs have
-/// an origin of their own (`<scheme>://<host>[:<port>]`), like http's.
-pub fn register(name: &str, standard: bool) -> Result<(), String> {
-    let name = name.to_ascii_lowercase();
+fn checked(name: &str) -> Result<(), String> {
     let valid = name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "+.-".contains(c));
     if !valid {
         return Err(format!("{name}: not a URL scheme"));
     }
-    if RESERVED.contains(&name.as_str()) {
+    if RESERVED.contains(&name) {
         return Err(format!("{name}: URLs are the web's or the runtime's, not the app's own"));
     }
+    Ok(())
+}
+
+pub(crate) fn may_be_app_scheme(name: &str) -> bool {
+    checked(name).is_ok()
+}
+
+/// Lets URLs of `name` be the app's: documents and every load of them go to the app's backend; a `standard` scheme's URLs have
+/// an origin of their own (`<scheme>://<host>[:<port>]`), like http's.
+pub fn register(name: &str, standard: bool) -> Result<(), String> {
+    let name = name.to_ascii_lowercase();
+    checked(&name)?;
     listed(|list| match list.iter_mut().find(|known| known.name == name) {
         Some(known) => known.standard |= standard,
         None => list.push(AppScheme { name, standard }),
