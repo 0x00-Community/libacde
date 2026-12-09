@@ -475,23 +475,21 @@ impl Upgrade {
             let parsed = url::Url::parse(url).map_err(|error| error.to_string())?;
             policy.check(&parsed).map_err(|why| web::refused(&parsed, why))?;
         }
-        let (io, codec, response) = match &self.to {
-            Dial::Socket(_) | Dial::App { .. } => over(self.to.local().await?, format!("http://localhost{}", self.path), config).await?,
-            Dial::Web { url, policy } if policy.reach != Space::Local => {
-                let parsed = url::Url::parse(url).map_err(|error| error.to_string())?;
-                let (hops, target) = match web::connect(&parsed, policy, proxies).await {
-                    Ok(Some(pinned)) => pinned,
-                    Ok(None) => return Err("no address to reach".into()),
-                    Err(Stop::Failed(why)) => return Err(why),
-                    Err(Stop::Gone) => return Err("closed".into()),
-                };
+        let pinned = match &self.to {
+            Dial::Web { url, policy } => web_pinned(url, policy, proxies).await?,
+            _ => None,
+        };
+        let (io, codec, response) = match (&self.to, pinned) {
+            (Dial::Socket(_) | Dial::App { .. }, _) => over(self.to.local().await?, format!("http://localhost{}", self.path), config).await?,
+            (Dial::Web { .. }, Some(pinned)) => {
+                let (tunnel, target) = pinned.open().await?;
                 let uri = format!("http://{}{}", target.authority, target.path);
-                match proxy::open(&hops, &target).await? {
+                match tunnel {
                     proxy::Tunnel::Plain(io) => over(io, uri, config).await?,
                     proxy::Tunnel::Tls(io) => over(io, uri, config).await?,
                 }
             }
-            Dial::Url(url) | Dial::Web { url, .. } => match proxy::route(proxies, url).await {
+            (Dial::Url(url) | Dial::Web { url, .. }, _) => match proxy::route(proxies, url).await {
                 proxy::Route::Direct => direct(url, config).await?,
                 proxy::Route::Through(hops, target) => {
                     let uri = format!("http://{}{}", target.authority, target.path);
@@ -619,6 +617,15 @@ impl Upgrade {
 type Handshake = (Io<Sealed>, Codec, ntex::client::ClientResponse);
 
 /// the handshake over a connection made already (an app backend, a proxy tunnel); `uri` gives the request's Host
+async fn web_pinned(url: &str, policy: &Policy, proxies: &proxy::Shared) -> std::result::Result<Option<web::Pinned>, String> {
+    let parsed = url::Url::parse(url).map_err(|error| error.to_string())?;
+    match web::connect(&parsed, policy, proxies).await {
+        Ok(pinned) => Ok(pinned),
+        Err(Stop::Failed(why)) => Err(why),
+        Err(Stop::Gone) => Err("closed".into()),
+    }
+}
+
 async fn over<F: Filter + 'static>(io: Io<F>, uri: String, config: ntex::SharedCfg) -> std::result::Result<Handshake, String> {
     let io = Cell::new(Some(io));
     let client =
@@ -745,6 +752,8 @@ impl Drop for FetchClient {
 }
 
 mod address;
+#[cfg(test)]
+mod loopback_tests;
 mod orb;
 mod share;
 #[cfg(test)]

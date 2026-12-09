@@ -648,17 +648,40 @@ async fn opaque(
     Ok(())
 }
 
-pub(super) async fn connect(url: &Url, policy: &Policy, proxies: &proxy::Shared) -> Result<Option<(Vec<proxy::Hop>, proxy::Target)>, Stop> {
+pub(super) struct Pinned {
+    pub(super) hops: Vec<proxy::Hop>,
+    pub(super) targets: Vec<proxy::Target>,
+}
+
+pub(super) async fn connect(url: &Url, policy: &Policy, proxies: &proxy::Shared) -> Result<Option<Pinned>, Stop> {
+    let target = proxy::Target::of(url).ok_or_else(|| Stop::Failed(format!("{url} has no host to reach")))?;
+    if address::is_loopback_name(&target.host) {
+        address::reachable(&target, policy.reach).await.map_err(|why| blocked(url, why))?;
+        let loopback: [std::net::IpAddr; 2] = [std::net::Ipv4Addr::LOCALHOST.into(), std::net::Ipv6Addr::LOCALHOST.into()];
+        return Ok(Some(Pinned { hops: vec![proxy::Hop::Direct], targets: loopback.map(|address| target.clone().pinned_to(address)).to_vec() }));
+    }
     if policy.reach == address::Space::Local {
         return Ok(None);
     }
-    let target = proxy::Target::of(url).ok_or_else(|| Stop::Failed(format!("{url} has no host to reach")))?;
     let address = address::reachable(&target, policy.reach).await.map_err(|why| blocked(url, why))?;
     let hops = match proxy::route(proxies, url.as_str()).await {
         proxy::Route::Direct => vec![proxy::Hop::Direct],
         proxy::Route::Through(hops, _) => hops,
     };
-    Ok(Some((hops, target.pinned_to(address))))
+    Ok(Some(Pinned { hops, targets: vec![target.pinned_to(address)] }))
+}
+
+impl Pinned {
+    pub(super) async fn open(&self) -> Result<(proxy::Tunnel, &proxy::Target), String> {
+        let mut failures = Vec::new();
+        for target in &self.targets {
+            match proxy::open(&self.hops, target).await {
+                Ok(tunnel) => return Ok((tunnel, target)),
+                Err(failure) => failures.push(failure),
+            }
+        }
+        Err(failures.join("; "))
+    }
 }
 
 async fn respond(
@@ -688,8 +711,8 @@ async fn hop(
     policy: &Policy,
 ) -> Result<ClientResponse, Stop> {
     let (request, dialed) = match connect(url, policy, proxies).await? {
-        Some((hops, target)) => {
-            let io = proxy::open(&hops, &target).await.map_err(Stop::Failed)?;
+        Some(pinned) => {
+            let (io, target) = pinned.open().await.map_err(Stop::Failed)?;
             let (request, dialed) = super::dialed(io.boxed(), method, &target.path, &target.authority);
             (request.no_decompress(), Some(dialed))
         }
