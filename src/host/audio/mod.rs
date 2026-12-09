@@ -676,7 +676,7 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     "pushFrame" => fn push_frame(args) {
         let (source, width, height) = (args.u32(0), args.u32(2), args.u32(3));
         let Some(rgba) = args.bytes(1) else { return Err(Error::new(ErrorKind::Type, "audio.pushFrame: the pixels are a BufferSource")) };
-        if rgba.len() != width as usize * height as usize * 4 {
+        if crate::host::binding::rgba_len(width, height) != Some(rgba.len()) {
             return Err(Error::new(ErrorKind::Range, format!("audio.pushFrame: {width}x{height} RGBA is not {} bytes", rgba.len())));
         }
         let writer = with_state(|s| s.writers.get(&source).cloned());
@@ -825,6 +825,18 @@ mod tests {
         assert!(data.channels[0][..48].iter().any(|v| v.abs() > 0.5), "the oscillator sounds before it stops");
         assert!(data.channels[0][48..].iter().all(|v| *v == 0.0), "and is silent from its stop time on");
         assert_eq!(ended, [2]);
+    }
+
+    #[test]
+    fn a_pushed_frame_whose_size_overflows_is_refused() {
+        crate::host::j8web::test_page(
+            &[("audio", AUDIO)],
+            || {},
+            |eval| {
+                let pushed = "(() => { try { audio.pushFrame(1, new Uint8Array(0), 2 ** 31, 2 ** 31); return 'taken' } catch (e) { return e.name } })()";
+                assert_eq!(eval(pushed), "RangeError");
+            },
+        );
     }
 
     #[test]

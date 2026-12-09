@@ -202,8 +202,8 @@ crate::host::binding::natives! { pub(crate) CODECS:
             return Err(Error::new(ErrorKind::Type, format!("{NAME}: the frame's pixels are a BufferSource")));
         };
         let (width, height) = (args.u32(2), args.u32(3));
-        if rgba.len() != width as usize * height as usize * 4 {
-            return Err(Error::new(ErrorKind::Range, format!("{NAME}: {width}x{height} RGBA is {} bytes, not {}", width as usize * height as usize * 4, rgba.len())));
+        if crate::host::binding::rgba_len(width, height) != Some(rgba.len()) {
+            return Err(Error::new(ErrorKind::Range, format!("{NAME}: {width}x{height} RGBA is not {} bytes", rgba.len())));
         }
         let duration = if args.given(5) && !args.is_undefined(5) { Some(args.f64(5) as i64) } else { None };
         let picture = Picture { width, height, rgba, timestamp: args.f64(4) as i64, duration, key: args.bool(6) };
@@ -224,5 +224,20 @@ crate::host::binding::natives! { pub(crate) CODECS:
         let instance = OPEN.with(|o| o.borrow_mut().remove(&id));
         drop(instance);
         Ok(Value::Undefined)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_video_frame_whose_size_overflows_is_refused() {
+        crate::host::j8web::test_page(
+            &[("codecs", super::CODECS)],
+            || {},
+            |eval| {
+                let encoded = "(() => { try { codecs.encodeVideo(1, new Uint8Array(0), 2 ** 31, 2 ** 31, 0); return 'taken' } catch (e) { return e.name } })()";
+                assert_eq!(eval(encoded), "RangeError");
+            },
+        );
     }
 }

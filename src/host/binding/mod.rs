@@ -9,7 +9,7 @@ mod later;
 mod value;
 
 pub use args::Args;
-pub use buffer::{Buffer, Element, Store, View};
+pub use buffer::{Buffer, Element, Store, View, rgba_len};
 pub use error::{Error, ErrorKind};
 pub use input::{DEPTH, Input};
 
