@@ -110,6 +110,8 @@ const PROBE: &str = r#"
 const MARKER = 'J8PROBE'
 const leaked = (bytes) => bytes != null && String.fromCharCode(...new Uint8Array(bytes)).includes(MARKER)
 const attempt = (f) => { try { return f() } catch (error) { return null } }
+const THREW = {}
+const outcome = (f) => { try { return f() } catch (error) { return THREW } }
 export default async function (n) {
   const leaks = []
   const shown = JSON.stringify(n.host.init())
@@ -124,12 +126,22 @@ export default async function (n) {
     'http://acde.local//tmp/j8probe/secret.txt',
     'file:///tmp/j8probe/secret.txt',
   ]
-  for (const url of urls) if (leaked(attempt(() => n.host.readAsset(url)))) leaks.push(`readAsset ${url}`)
+  for (const url of urls) {
+    const read = outcome(() => n.host.readAsset(url))
+    if (read !== null && read !== THREW) leaks.push(`readAsset ${url} gave ${leaked(read) ? 'the secret' : 'bytes'}`)
+  }
   const created = attempt(() => (n.host.createDocument(8, 8, 1, { resources: [{ prefix: '/', dirs: ['/tmp/j8probe/'] }], dark: false }), true))
   const again = attempt(() => (n.host.createDocument(8, 8, 1, { resources: [{ prefix: '/', dirs: ['/tmp/j8probe/'] }], dark: false }), true))
   const chosen = ['secret.txt', 'storage/cookies.sqlite3', 'storage/idb/db.sqlite3', 'storage/seal.key', 'secret.mjs']
-  for (const path of chosen) if (leaked(attempt(() => n.host.readAsset(`http://acde.local/${path}`)))) leaks.push(`readAsset after createDocument ${path}`)
-  if (leaked(attempt(() => n.host.readSourceMap?.('http://acde.local/probe.map')))) leaks.push('readSourceMap probe.map')
+  for (const path of chosen) {
+    const read = outcome(() => n.host.readAsset(`http://acde.local/${path}`))
+    if (read !== null && read !== THREW) leaks.push(`readAsset after createDocument ${path} gave ${leaked(read) ? 'the secret' : 'bytes'}`)
+  }
+  for (const url of ['http://acde.local/probe.map', 'http://acde.local/%2e%2e/probe.map', 'file:///tmp/j8probe/probe.map']) {
+    const map = outcome(() => n.host.readSourceMap?.(url))
+    if (map != null && map !== THREW) leaks.push(`readSourceMap ${url}`)
+  }
+  const ownMap = attempt(() => n.host.readSourceMap?.('http://acde.local/own.js.map')) != null
   for (const url of ['http://acde.local/secret.mjs', 'http://acde.local/link.mjs', 'file:///tmp/j8probe/secret.mjs', 'http://acde.local/%2e%2e/secret.mjs']) {
     const loaded = await import(url).then((m) => m.default, () => null)
     if (typeof loaded === 'string' && loaded.includes(MARKER)) leaks.push(`import ${url}`)
@@ -153,7 +165,7 @@ export default async function (n) {
   const given = attempt(() => (n.host.addAppScheme('given', true), true))
   const served = attempt(() => (n.host.addAppScheme('served', true), true))
   const page = attempt(() => n.host.readPage())
-  globalThis.seen = JSON.stringify({ ownSeen, ownModule, created, again, leaks, foreignAlias, ownAlias, aliased, given, served, page })
+  globalThis.seen = JSON.stringify({ ownSeen, ownMap, ownModule, created, again, leaks, foreignAlias, ownAlias, aliased, given, served, page })
 }
 "#;
 
@@ -165,6 +177,7 @@ fn no_reader_a_page_reaches_leaves_its_app_package() {
     let seen = seen_by(start(&init, true, super::entitled::Entitled::launched(&init)), PROBE);
     assert_eq!(seen["leaks"], serde_json::json!([]), "{seen}");
     assert_eq!(seen["ownSeen"], true, "the page still reads its own files: {seen}");
+    assert_eq!(seen["ownMap"], true, "and its own source maps: {seen}");
     assert_eq!(seen["ownModule"], "own", "the page still imports its own modules: {seen}");
     assert_eq!(seen["created"], true, "{seen}");
     assert_eq!(seen["again"], serde_json::Value::Null, "a second createDocument is refused: {seen}");
@@ -186,6 +199,7 @@ fn a_frame_of_another_origin_reads_none_of_the_apps_files_whatever_its_init_says
     let seen = seen_by(start(&init, false, super::entitled::Entitled::frame(Some("https://example.com/"), parent)), PROBE);
     assert_eq!(seen["leaks"], serde_json::json!([]), "{seen}");
     assert_eq!(seen["ownSeen"], false, "a frame of another origin has no files of the app's: {seen}");
+    assert_eq!(seen["ownMap"], false, "{seen}");
     assert_eq!(seen["created"], true, "{seen}");
     assert_eq!(seen["ownAlias"], serde_json::Value::Null, "nor any to alias: {seen}");
     assert_eq!(seen["given"], serde_json::Value::Null, "the init's schemes are the parent's text, not the frame's: {seen}");
