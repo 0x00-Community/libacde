@@ -1,11 +1,12 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use super::ec::Curve;
 use super::hash::Hash;
 use super::{Failure, aes, data, invalid_access, malformed};
 use crate::host::binding::{Input, Value};
+use crate::host::origin::Origin;
 
 const VERSION: u8 = 2;
 const NONCE_SIZE: usize = 12;
@@ -22,19 +23,43 @@ pub struct Sealer {
 }
 
 impl Sealer {
-    pub fn of(scope: Option<&str>) -> Sealer {
+    pub fn of(scope: &Scope) -> Sealer {
         Sealer { key: scoped(seal_key(), scope) }
     }
 }
 
-fn scoped(master: &SealKey, scope: Option<&str>) -> SealKey {
+#[derive(Clone, Debug)]
+pub struct Scope {
+    partition: Arc<str>,
+    origin: Option<Origin>,
+}
+
+impl Scope {
+    pub fn new(partition: Arc<str>, origin: Option<Origin>) -> Scope {
+        Scope { partition, origin }
+    }
+}
+
+fn process_nonce() -> &'static [u8; 16] {
+    static NONCE: OnceLock<[u8; 16]> = OnceLock::new();
+    NONCE.get_or_init(|| {
+        let mut nonce = [0u8; 16];
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce);
+        nonce
+    })
+}
+
+fn scoped(master: &SealKey, scope: &Scope) -> SealKey {
     let mut info = SCOPE_LABEL.to_vec();
-    match scope {
-        None => info.push(0),
-        Some(scope) => {
-            info.push(1);
-            info.extend_from_slice(scope.as_bytes());
-        }
+    let mut counted = |bytes: &[u8]| {
+        info.extend_from_slice(&(bytes.len() as u64).to_be_bytes());
+        info.extend_from_slice(bytes);
+    };
+    counted(scope.partition.as_bytes());
+    match &scope.origin {
+        None => counted(&[0]),
+        Some(Origin::Tuple(origin)) => counted(&[&[1u8][..], origin.as_bytes()].concat()),
+        Some(Origin::Opaque(id)) => counted(&[&[2u8][..], process_nonce(), &id.to_be_bytes()].concat()),
     }
     let mut key = [0u8; SEAL_KEY_SIZE];
     hkdf::Hkdf::<sha2::Sha256>::new(None, master).expand(&info, &mut key).expect("HKDF-SHA256 expands to 32 bytes");
@@ -408,13 +433,17 @@ mod tests {
         }
     }
 
-    fn unscoped() -> Sealer {
-        Sealer::of(None)
+    fn sealer(partition: &str, origin: Option<Origin>) -> Sealer {
+        Sealer::of(&Scope::new(Arc::from(partition), origin))
+    }
+
+    fn app(name: &str) -> Sealer {
+        sealer(name, Some(Origin::home()))
     }
 
     #[test]
     fn sealed_material_opens_only_with_the_same_metadata() {
-        let sealer = unscoped();
+        let sealer = app("app-a");
         let material = [7u8; 16];
         let sealed = seal(&sealer, &meta(), &material).unwrap();
         assert_eq!(sealed[0], VERSION);
@@ -442,11 +471,23 @@ mod tests {
     #[test]
     fn a_key_sealed_for_one_app_opens_in_no_other() {
         let material = [7u8; 16];
-        let sealed = seal(&Sealer::of(Some("app-a")), &meta(), &material).unwrap();
-        assert_eq!(unseal(&Sealer::of(Some("app-a")), &meta(), &sealed).unwrap(), material);
-        for other in [Some("app-b"), Some("app-a "), Some(""), None] {
-            assert!(unseal(&Sealer::of(other), &meta(), &sealed).is_err(), "{other:?} opened app-a's key");
+        let sealed = seal(&app("app-a"), &meta(), &material).unwrap();
+        assert_eq!(unseal(&app("app-a"), &meta(), &sealed).unwrap(), material);
+        for other in ["app-b", "app-a ", ""] {
+            assert!(unseal(&app(other), &meta(), &sealed).is_err(), "{other:?} opened app-a's key");
         }
+    }
+
+    #[test]
+    fn a_partition_and_an_origin_cannot_be_shifted_into_each_other() {
+        let material = [7u8; 16];
+        let sealed = seal(&sealer("app-a", Some(Origin::Tuple("https://b.example".into()))), &meta(), &material).unwrap();
+        for (partition, origin) in [("app-ah", Some(Origin::Tuple("ttps://b.example".into()))), ("app-a", None), ("app-a", Some(Origin::Opaque(1)))] {
+            assert!(unseal(&sealer(partition, origin.clone()), &meta(), &sealed).is_err(), "{partition} {origin:?}");
+        }
+        let opaque = seal(&sealer("app-a", Some(Origin::Opaque(1))), &meta(), &material).unwrap();
+        assert_eq!(unseal(&sealer("app-a", Some(Origin::Opaque(1))), &meta(), &opaque).unwrap(), material);
+        assert!(unseal(&sealer("app-a", Some(Origin::Opaque(2))), &meta(), &opaque).is_err());
     }
 
     #[test]
@@ -456,13 +497,13 @@ mod tests {
         rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce);
         let body = aes::gcm_encrypt(seal_key(), &nonce, &meta().aad(b"acde webcrypto sealed key v1"), TAG_BITS, &material).unwrap();
         let old = [&[1u8][..], &nonce, &body].concat();
-        for scope in [Some("app-a"), Some("app-b"), None] {
-            assert!(unseal(&Sealer::of(scope), &meta(), &old).is_err(), "{scope:?}");
+        for scope in ["app-a", "app-b", ""] {
+            assert!(unseal(&app(scope), &meta(), &old).is_err(), "{scope:?}");
         }
-        let mut scoped = seal(&Sealer::of(Some("app-a")), &meta(), &material).unwrap();
+        let mut scoped = seal(&app("app-a"), &meta(), &material).unwrap();
         scoped[0] = 1;
-        for scope in [Some("app-a"), Some("app-b"), None] {
-            assert!(unseal(&Sealer::of(scope), &meta(), &scoped).is_err(), "{scope:?}");
+        for scope in ["app-a", "app-b", ""] {
+            assert!(unseal(&app(scope), &meta(), &scoped).is_err(), "{scope:?}");
         }
     }
 

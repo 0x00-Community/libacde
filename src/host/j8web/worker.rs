@@ -180,7 +180,7 @@ fn start_waiting() {
             threads: super::spawn::threads(),
             heap: PAGE.with(|p| p.borrow().heap.clone()),
             origin,
-            seal: crate::host::crypto::scope(),
+            seal: Some(crate::host::crypto::scope()),
         };
         if let Err(e) = std::thread::Builder::new().name("acde-worker".into()).stack_size(STACK).spawn(move || start.run()) {
             log::error!("worker: {e}");

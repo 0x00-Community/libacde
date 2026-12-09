@@ -28,16 +28,26 @@ crate::host::realm::realm_local! {
     static SCOPE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn adopt(scope: Option<Arc<str>>) {
-    SCOPE.with(|s| *s.borrow_mut() = scope);
+pub(crate) fn adopt(partition: Option<Arc<str>>) {
+    let partition = partition.unwrap_or_else(own_partition);
+    SCOPE.with(|s| *s.borrow_mut() = Some(partition));
 }
 
-pub(crate) fn scope() -> Option<Arc<str>> {
-    SCOPE.with(|s| s.borrow().clone())
+pub(crate) fn scope() -> Arc<str> {
+    SCOPE.with(|s| s.borrow_mut().get_or_insert_with(own_partition).clone())
 }
 
 pub(crate) fn clear() {
-    adopt(None);
+    SCOPE.with(|s| s.borrow_mut().take());
+}
+
+fn own_partition() -> Arc<str> {
+    Arc::from(format!("realm:{:032x}", rand::random::<u128>()))
+}
+
+fn here() -> seal::Scope {
+    let origin = crate::host::origin::held().map(|held| crate::host::origin::read(&held).origin().clone());
+    seal::Scope::new(scope(), origin)
 }
 
 fn workers() -> Arc<dyn Executor> {
@@ -329,8 +339,8 @@ crate::host::binding::natives! { pub(crate) CRYPTO:
     "run" => fn run_native(args) {
         let op = args.string(0);
         let request = args.input(1);
-        let scope = scope();
-        Ok(Value::Later(Later::on(workers(), move || run(&op, &Request(&request, &Sealer::of(scope.as_deref()))))))
+        let scope = here();
+        Ok(Value::Later(Later::on(workers(), move || run(&op, &Request(&request, &Sealer::of(&scope))))))
     }
 }
 
@@ -343,7 +353,7 @@ mod tests {
     }
 
     fn call(op: &str, fields: Vec<(&str, Input)>) -> Result<Value, Failure> {
-        run(op, &Request(&object(fields), &Sealer::of(None)))
+        run(op, &Request(&object(fields), &Sealer::of(&seal::Scope::new(Arc::from("app-test"), None))))
     }
 
     fn copy(input: &Input) -> Input {
@@ -672,6 +682,56 @@ mod tests {
         assert_eq!(code(ecdsa(with(copy(&signer), "curve", text("P-384")), "P-384")).as_deref(), Some("DataError"));
         let Value::Json(jwk) = call("export", vec![("key", signer), ("format", text("jwk")), ("curve", text("P-521"))]).unwrap() else { panic!("not a jwk") };
         assert_eq!(jwk["crv"], "P-256");
+    }
+
+    fn sealer_in(partition: Option<&'static str>, realm: Option<crate::host::origin::Realm>) -> [Sealer; 2] {
+        std::thread::spawn(move || {
+            adopt(partition.map(Arc::from));
+            if let Some(realm) = realm {
+                crate::host::origin::adopt(realm.held());
+            }
+            [Sealer::of(&here()), Sealer::of(&here())]
+        })
+        .join()
+        .unwrap()
+    }
+
+    fn opens(sealed_by: &Sealer, opened_by: &Sealer) -> bool {
+        let import = object(vec![
+            ("alg", text("AES-GCM")),
+            ("format", text("raw")),
+            ("keyData", bytes(&[4; 16])),
+            ("extractable", Input::Bool(false)),
+            ("usages", usages(&["encrypt"])),
+        ]);
+        let made = run("import", &Request(&import, sealed_by)).unwrap();
+        let key = handle(&made, "AES-GCM");
+        let encrypt = object(vec![("alg", text("AES-GCM")), ("key", key), ("data", bytes(b"x")), ("iv", bytes(&[0; 12])), ("tagLength", Input::Number(128.0))]);
+        run("encrypt", &Request(&encrypt, opened_by)).is_ok()
+    }
+
+    #[test]
+    fn keys_are_sealed_per_origin_and_per_realm_without_a_partition() {
+        use crate::host::origin::Realm;
+        let [a, again] = sealer_in(Some("app-a"), Some(Realm::at("https://a.example/x")));
+        assert!(opens(&a, &again));
+        let [same_origin, _] = sealer_in(Some("app-a"), Some(Realm::at("https://a.example/y")));
+        assert!(opens(&a, &same_origin), "two realms of one origin of one app share their keys");
+        let [other_origin, _] = sealer_in(Some("app-a"), Some(Realm::at("https://b.example/")));
+        assert!(!opens(&a, &other_origin), "another origin in the same app opened the key");
+        assert!(!opens(&other_origin, &a));
+        let [frame, same_frame] = sealer_in(Some("app-a"), Some(Realm::at("https://a.example/x").frame(None)));
+        assert!(opens(&frame, &same_frame), "a frame opens its own keys");
+        let [other_frame, _] = sealer_in(Some("app-a"), Some(Realm::at("https://a.example/x").frame(None)));
+        assert!(!opens(&frame, &other_frame), "two opaque frames shared a key");
+        assert!(!opens(&a, &frame) && !opens(&frame, &a), "an opaque frame shared its parent's key");
+        let [window, same_window] = sealer_in(None, Some(Realm::at("http://acde.local/")));
+        let [other_window, _] = sealer_in(None, Some(Realm::at("http://acde.local/")));
+        assert!(opens(&window, &same_window));
+        assert!(!opens(&window, &other_window), "two windows without a partition shared a key");
+        let [backend, _] = sealer_in(Some("backend:a"), None);
+        let [restarted, _] = sealer_in(Some("backend:a"), None);
+        assert!(opens(&backend, &restarted), "an app backend lost its keys between realms");
     }
 
     #[test]

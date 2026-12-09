@@ -795,9 +795,13 @@
     密钥材料不在 JS 里: `CryptoKey` 的槽存的是 Rust 封好的密文 (`src/host/crypto/seal.rs`: 版本字节、12 字节随机数、AES-256-GCM,
     附加数据是密钥的 type、extractable、算法名、用途集合和造它时定下的散列 (HMAC、RSA) 与曲线 (ECDSA、ECDH), 句柄把散列和曲线也带上 (`keyHandle`); 用这把密钥时 Rust 只用封进去的散列和曲线, 请求里的不算 (HMAC-SHA-256 的密钥当不了 SHA-1, ECDSA 的签名散列和 HKDF / PBKDF2 的散列照规范仍按每次请求); 封装密钥每个用户一份, `$XDG_DATA_HOME/acde/webcrypto-seal.key`, 0600, 不覆盖地建一次 (已有的文件每次读时去掉组和其他人的权限),
     建不了时这次进程用内存里的一把并记警告). 克隆、`postMessage`、IndexedDB 带的也是这份密文. 改了元数据的密文打不开 (`DataError`).
-    封的时候不直接用这把主密钥, 而是按应用派生 (版本 2): HKDF-SHA256, info 是标签加 realm 的封装范围, 范围是启动器给的存储分区名
-    (`app-<id>`、`desktop-<id>`、`backend-<id>`、`lock`, 经 grants 的 `seal` 进 realm; frame 随父 realm, worker 随页面, 所以同一个 web 里互传的密钥都打得开,
-    没有范围的 realm 另有一把), 别的应用拿到这份密文也打不开 (`DataError`). 格式只有版本 2: 版本字节不是 2 的
+    封的时候不直接用这把主密钥, 而是按分区加源派生: HKDF-SHA256, info 是标签、分区名和源 (各带长度前缀, 挪不动边界). 分区是启动器给的存储分区名
+    (`app-<id>`、`desktop-<id>`、`backend-<id>`、`lock`, 经 grants 的 `seal` 进 realm), 应用进程内的后端是 `backend:<app id>`; 启动器和不属于应用的窗口没有分区,
+    每个 realm 各自随机一个 (`realm:<随机数>`, 只活到 realm 结束). frame 和 worker 沿用父 realm 的分区. 源在每次调用 crypto 原生方法时在 realm 线程上取
+    (`origin::current`): 元组源按序列化的字符串; 不透明源 (sandbox 没有 `allow-same-origin` 的 frame、`data:` 文档) 按它的编号加每个进程一份的随机数,
+    所以每个不透明源一把、重启后也不会撞上; 没有源的 realm (应用的后端) 只按分区, 重启后还打得开. 所以同一应用同一源的窗口、frame、worker
+    互传的密钥打得开, 别的应用、同一应用里别的源、别的不透明 frame 拿到这份密文都打不开 (`DataError`). 和浏览器不同的地方: 把 `CryptoKey`
+    `postMessage` 给跨源的 frame, 浏览器里对方能用, 这里对方打不开 (`DataError`). 格式只有版本 2: 版本字节不是 2 的
     密文一律打不开 (`DataError`), 直接用主密钥封、任何 realm 都打得开的版本 1 只在发布前的分支上有过, 已经删掉, 不再读.
     这次改动之前存进 IndexedDB 的密钥是明文, 现在打不开 (`DataError`), 不在读时重新封 (那样页面就能让 Rust 封任意字节).
   - 原生一侧 (`src/host/crypto/`): `digest(name, data)` 和 `run(op, request)` 两个方法, 都返回 `Later`, 在 `acde-crypto` 线程上算: 每个调用它的 JS 线程 (页面、iframe、worker 各一个) 有自己的一条通道 (`offload::Lanes`, 按调用线程分), 每条至多 2 个线程, 空闲 2 秒就退出; 一个领域的长任务只占它自己那条, 别的领域的 crypto 照常算. 原生一侧还给每个任务的输入设了上限 (RSA 生成的指数和模长、PSS 盐长、PBKDF2、HMAC 密钥), 单个任务的时长有界.
