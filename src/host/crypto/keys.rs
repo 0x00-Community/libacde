@@ -148,6 +148,7 @@ struct Wanted<'a> {
     format: Format,
     extractable: bool,
     usages: Usages,
+    jwk: Option<Jwk>,
 }
 
 impl Wanted<'_> {
@@ -159,14 +160,18 @@ impl Wanted<'_> {
         only(self.usages, if private { self.spec.private } else { self.spec.public })
     }
 
-    fn secret_jwk(&self, bytes: &[u8], kty: &str) -> Result<Jwk, Failure> {
-        let jwk = Jwk::parse(bytes)?;
+    fn parsed_jwk(&self) -> Result<&Jwk, Failure> {
+        self.jwk.as_ref().ok_or_else(|| malformed("crypto: the JWK was not parsed"))
+    }
+
+    fn secret_jwk(&self, kty: &str) -> Result<&Jwk, Failure> {
+        let jwk = self.parsed_jwk()?;
         jwk.require_kty(kty)?;
         Ok(jwk)
     }
 
-    fn asymmetric_jwk(&self, bytes: &[u8], kty: &str) -> Result<Jwk, Failure> {
-        let jwk = Jwk::parse(bytes)?;
+    fn asymmetric_jwk(&self, kty: &str) -> Result<&Jwk, Failure> {
+        let jwk = self.parsed_jwk()?;
         self.asymmetric_usages(jwk.has("d"))?;
         jwk.require_kty(kty)?;
         Ok(jwk)
@@ -175,7 +180,9 @@ impl Wanted<'_> {
 
 pub fn import(r: &Request, key_data: &[u8]) -> Result<Value, Failure> {
     let alg = r.text("alg")?;
-    let wanted = Wanted { alg, spec: spec(alg)?, format: Format::named(r.text("format")?)?, extractable: r.flag("extractable")?, usages: r.usages("usages")? };
+    let format = Format::named(r.text("format")?)?;
+    let jwk = if format == Format::Jwk { Some(Jwk::parse(key_data)?) } else { None };
+    let wanted = Wanted { alg, spec: spec(alg)?, format, extractable: r.flag("extractable")?, usages: r.usages("usages")?, jwk };
     let created = match wanted.spec.family {
         Family::Aes(suffix) => import_aes(&wanted, suffix, key_data)?,
         Family::Hmac => import_hmac(r, &wanted, key_data)?,
@@ -199,7 +206,7 @@ fn import_aes(wanted: &Wanted, suffix: &str, key_data: &[u8]) -> Result<Created,
             key_data.to_vec()
         }
         Format::Jwk => {
-            let jwk = wanted.secret_jwk(key_data, "oct")?;
+            let jwk = wanted.secret_jwk("oct")?;
             let bytes = jwk.member("k")?;
             let bits = aes_bits(&bytes)?;
             let alg = format!("A{bits}{suffix}");
@@ -226,7 +233,7 @@ fn import_hmac(r: &Request, wanted: &Wanted, key_data: &[u8]) -> Result<Created,
     let bytes = match wanted.format {
         Format::Raw => key_data.to_vec(),
         Format::Jwk => {
-            let jwk = wanted.secret_jwk(key_data, "oct")?;
+            let jwk = wanted.secret_jwk("oct")?;
             let bytes = jwk.member("k")?;
             let alg = hmac_jwk_alg(hash);
             if jwk.member_text("alg").is_some_and(|given| given != alg) {
@@ -278,7 +285,7 @@ fn import_ec(r: &Request, wanted: &Wanted, key_data: &[u8]) -> Result<Created, F
             Created::new(KeyType::Private, ec::Private::from_pkcs8(curve, key_data)?.pkcs8(curve)?)
         }
         Format::Jwk => {
-            let jwk = wanted.asymmetric_jwk(key_data, "EC")?;
+            let jwk = wanted.asymmetric_jwk("EC")?;
             jwk.require_use(if wanted.alg == "ECDSA" { Use::Signature } else { Use::Encryption }, wanted.usages)?;
             jwk.require_ops(wanted.usages, wanted.extractable)?;
             if jwk.member_text("crv") != Some(curve_name) {
@@ -337,7 +344,7 @@ fn import_okp(wanted: &Wanted, key_data: &[u8]) -> Result<Created, Failure> {
             Created::new(KeyType::Private, okp.pkcs8(&okp.read_pkcs8(key_data)?)?)
         }
         Format::Jwk => {
-            let jwk = wanted.asymmetric_jwk(key_data, "OKP")?;
+            let jwk = wanted.asymmetric_jwk("OKP")?;
             if jwk.member_text("crv") != Some(wanted.alg) {
                 return Err(data(format!("The JWK crv member must be {}", wanted.alg)));
             }
@@ -384,7 +391,7 @@ fn import_rsa(r: &Request, wanted: &Wanted, key_data: &[u8]) -> Result<Created, 
             (Some(key), public)
         }
         Format::Jwk => {
-            let jwk = wanted.asymmetric_jwk(key_data, "RSA")?;
+            let jwk = wanted.asymmetric_jwk("RSA")?;
             jwk.require_use(if wanted.alg == "RSA-OAEP" { Use::Encryption } else { Use::Signature }, wanted.usages)?;
             jwk.require_ops(wanted.usages, wanted.extractable)?;
             if let Some(given) = jwk.member_text("alg") {

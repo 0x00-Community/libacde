@@ -671,6 +671,16 @@ mod tests {
             assert_eq!(code(call("export", vec![("key", key), ("format", text("raw"))])).as_deref(), Some("InvalidAccessError"));
         }
         assert_eq!(code(unwrap_with("jwk", &["encrypt"], false)).as_deref(), Some("SyntaxError"));
+        let garbage = output(call("encrypt", gcm(import_raw("AES-GCM", &[7; 16], false, &["encrypt"]), vec![("data", bytes(b"{not json"))])).unwrap());
+        let target = object(vec![
+            ("alg", text("HMAC")),
+            ("format", text("jwk")),
+            ("hash", text("SHA-256")),
+            ("extractable", Input::Bool(false)),
+            ("usages", usages(&["encrypt"])),
+        ]);
+        let unparsed = call("unwrap", gcm(copy(&wrapping), vec![("data", bytes(&garbage)), ("import", target)]));
+        assert_eq!(code(unparsed).as_deref(), Some("DataError"));
         assert!(unwrap_with("jwk", &["verify"], true).is_ok());
         let wrap_only = import_raw("AES-GCM", &[7; 16], false, &["wrapKey"]);
         let refused = call("unwrap", gcm(wrap_only, vec![("data", bytes(&wrapped("raw"))), ("import", object(vec![]))]));
