@@ -1,4 +1,5 @@
 import { G, host } from './host'
+import { callOn } from './primordials'
 import { observer, type ConsoleLevel } from './observe'
 
 const enum Level {
@@ -159,7 +160,7 @@ export function createConsole(): Console {
       if (typeof native !== 'function') continue
       methods[name] = (...args: unknown[]) => {
         try {
-          native.apply(inspector, args)
+          callOn(inspector, native, ...args)
         } catch {}
         own(...args)
       }

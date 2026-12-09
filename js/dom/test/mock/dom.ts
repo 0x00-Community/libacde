@@ -29,7 +29,7 @@ export class MockDom extends MockTree implements DomNative {
         if (typeof fn !== 'function') continue
         ;(this as any)[name] = (...args: unknown[]) => {
           this.calls.set(name, (this.calls.get(name) ?? 0) + 1)
-          return fn.apply(this, args)
+          return Reflect.apply(fn, this, args)
         }
       }
     }

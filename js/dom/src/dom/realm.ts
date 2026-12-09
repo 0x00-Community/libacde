@@ -1,3 +1,4 @@
+import { bare, callOn } from '../core/primordials'
 import { NONE, type DomNative, type NodeType, type Ns } from '../native'
 
 export let dom: DomNative = null as unknown as DomNative
@@ -403,11 +404,11 @@ export function bindDom(d: DomNative): void {
   for (const name of STATE_CALLS) {
     const call = d[name] as (...args: unknown[]) => void
     ;(state as Record<string, unknown>)[name] = (...args: unknown[]) => {
-      call.apply(d, args)
+      callOn(d, call, ...args)
       layoutEpoch++
     }
   }
-  dom = { ...d, ...state }
+  dom = bare({ ...d, ...state })
   documentId = d.document()
   DOCUMENT_GROUP.root = documentId
 }
