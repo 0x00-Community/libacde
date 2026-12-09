@@ -155,12 +155,16 @@ export interface BackendHandle {
   close(): Promise<void>
 }
 
-export type ReloadCause = 'built' | 'same' | 'page'
+export type ReloadCause = 'built' | 'same' | 'page' | 'navigation'
 
 export const BackendReload = {
+  ofPage(given: unknown): ReloadCause {
+    return typeof given === 'object' && given !== null && (given as { navigation?: unknown }).navigation === true ? 'navigation' : 'page'
+  },
+
   apply(backend: BackendHandle | null, cause: ReloadCause, found?: Found): void {
     if (!backend) return
-    const keeps = cause === 'same' || (cause === 'page' && backend.keepsOnReload)
+    const keeps = cause === 'same' || cause === 'navigation' || (cause === 'page' && backend.keepsOnReload)
     if (!keeps || !backend.running) void backend.restart(found)
   },
 }

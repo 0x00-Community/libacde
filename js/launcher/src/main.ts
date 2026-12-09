@@ -449,7 +449,7 @@ class Launcher {
         this.#frame = WindowFrames.kept(args[0])
         return undefined
       case 'reload':
-        return this.#reload(args[0], args[1])
+        return this.#reload(args[0], args[1], BackendReload.ofPage(args[2]))
       case 'serveScheme':
         return this.#serveScheme(args[0], args[1])
       case 'devreload':
@@ -480,14 +480,14 @@ class Launcher {
     return served !== null
   }
 
-  #reload(url: unknown, history: unknown): boolean {
+  #reload(url: unknown, history: unknown, cause: ReloadCause): boolean {
     const given = url === undefined || url === null ? null : String(url)
     if (this.#closing || this.#reloading || (given !== null && !ServedSchemes.pageUrl(this.#init!.schemes ?? [], given))) return false
     if (given !== null) this.#init = { ...this.#init!, url: given }
     this.#init = { ...this.#init!, history: SessionHistory.kept(history) }
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
-    BackendReload.apply(this.#backend, 'page')
+    BackendReload.apply(this.#backend, cause)
     this.#keepShown()
     this.#thread?.terminate()
     return true

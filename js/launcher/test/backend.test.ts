@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { AppBackend, BackendCalls, BackendPlace, BackendReload, SharedBackend, type BackendHandle } from '../src/backend/backend.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
+import { NAVIGATION } from '../../page/src/webapp.ts'
 import { NO_SETTINGS } from '../../page/src/sys/settings.ts'
 import { endGroup, process } from '../../page/src/sys/process.ts'
 
@@ -127,6 +128,22 @@ describe('what a reload does to the backend', () => {
     BackendReload.apply(down.backend, 'same')
     assert.equal(down.restarts.length, 1)
     assert.doesNotThrow(() => BackendReload.apply(null, 'built'))
+  })
+
+  test('a same-origin navigation (location.href, a link, history traversal to another document) keeps a window backend; a reload does not', () => {
+    assert.equal(BackendReload.ofPage(NAVIGATION), 'navigation')
+    for (const given of [undefined, null, {}, { navigation: 'yes' }, true]) assert.equal(BackendReload.ofPage(given), 'page')
+    for (const keeps of [false, true]) {
+      const window = handle(keeps)
+      BackendReload.apply(window.backend, 'navigation')
+      assert.deepEqual(window.restarts, [])
+    }
+    const window = handle(false)
+    BackendReload.apply(window.backend, BackendReload.ofPage(undefined))
+    assert.equal(window.restarts.length, 1)
+    const down = handle(false, false)
+    BackendReload.apply(down.backend, 'navigation')
+    assert.equal(down.restarts.length, 1, 'a backend that is not running starts on a navigation too')
   })
 })
 

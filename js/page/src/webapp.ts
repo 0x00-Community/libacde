@@ -5,6 +5,8 @@ import type { Rpc } from './rpc'
 import type { DialogNatives } from './native'
 import { Level, Log } from './log'
 
+export const NAVIGATION = { navigation: true } as const
+
 interface WindowEvents {
   on(name: 'beforeclose', handler: () => unknown): () => boolean
 }
@@ -85,7 +87,7 @@ export class WebAppPage {
 
   #navigate(url: string, target: string, session: SessionHandoff | null): void {
     if (url.startsWith(`${PageSource.ORIGIN}/`) || appSchemes.documentUrl(url)) {
-      if (this.#leave()) this.#afterTask('reload', url, session)
+      if (this.#leave()) this.#afterTask('reload', url, session, NAVIGATION)
       return
     }
     if (/^https?:\/\//i.test(url)) return this.#call('openUrl', url)
