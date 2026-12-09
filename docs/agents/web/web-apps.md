@@ -885,11 +885,11 @@
   页面自己处理的 `copy` / `cut` 写 `text/plain`、`text/uri-list` 和 `File` 项 (文件和粘贴见 `docs/agents/web/fs.md`「交给系统的文件」「系统剪贴板上的文件」). 权限照旧 (`clipboard-read` / `clipboard-write`). 宿主各平台的限制见 acdev-next `docs/agents/hostwin.md`.
   读 (`clipboardTypes`、`readClipboard`、`picker.pasted`) 只由 Rust 判 (`activation.rs` `paste`), 胶水和页面改不了: 写照旧要临时激活, 读要一次粘贴.
   粘贴是 Rust 自己从 `pump` 的按键看出来的平台粘贴键 (macOS 按住 Meta 不按 Ctrl 的 V, 别处按住 Ctrl 不按 Meta 的 V 或只按住 Shift 的 Insert;
-  修饰键按 `keydown` / `keyup` 的键码自己记, `deactivate` 清空; 是不是 V 照胶水 `keys.ts` 的规则: 有可打印的 `key` 看 `key`, 否则看键位 47),
-  或启动器转来的菜单粘贴 (`pasteWeb`: 用户在宿主或桌面画的菜单里选了 `shortcut` 正好是平台粘贴键的项, `js/launcher/src/app/paste.ts`;
-  菜单项没有 role, 这是唯一由页面给的数据参与判断的地方, 页面能把别的动作也绑上粘贴键, 但用户看到的就是粘贴键).
-  普通按键、点击和别的菜单项 (`activateWeb`) 都不算. 一次粘贴开一个 5 秒的会话: 类型列表一次、每种 MIME 一次、剪贴板上的文件一次,
-  正好够胶水的 `paste` 事件 (`TextEntry#pasted`: 列类型, 逐个读, 借文件) 或菜单处理函数里一次 `readText`; 再按一次粘贴键开新会话,
+  修饰键按 `keydown` / `keyup` 的键码自己记, `deactivate` 清空; 是不是 V 照胶水 `keys.ts` 的规则: 有可打印的 `key` 看 `key`, 否则看键位 47).
+  普通按键、点击和菜单项 (启动器转来的 `activateWeb`) 都不算, 菜单里 `shortcut` 是粘贴键的项也不算: 菜单和它的 `shortcut` 都是页面给的,
+  宿主没有自己的「编辑 > 粘贴」项, 所以用鼠标点页面的「粘贴」菜单读不到剪贴板 (要宿主自己画一个粘贴项并报告是它被点了, 才能补回来).
+  一次粘贴开一个 5 秒的会话: 类型列表一次、每种 MIME 一次、剪贴板上的文件一次,
+  正好够胶水的 `paste` 事件 (`TextEntry#pasted`: 列类型, 逐个读, 借文件); 再按一次粘贴键开新会话,
   `deactivate` 结束会话. 会话不因后面的输入结束 (`pump` 一次交来一批事件, 胶水还没处理粘贴键 Rust 就已经看完了整批). 桌面不受限.
   胶水的 `Host#keyDefault` 用同一个平台规则 (`Host.pastes`) 决定哪个键是粘贴.
 - **密码框** (`<input type=password>`): 照成熟浏览器的做法. 显示: 渲染层给 blitz 的编辑器的是掩码 (`engine_state.rs` 的

@@ -19,7 +19,6 @@ import { PageCalls } from './app/page'
 import { Lending } from './app/lending'
 import type { WireMenu } from '../../page/src/contract'
 import { LaunchArgs } from './args'
-import { pastesFromMenu } from './app/paste'
 import { askDialog, asked, refused, route, shotData, unsupported, wallpaperOf, wantsData, wrapped, type ShotSize } from './app/calls'
 import {
   APP_PAGE_EVENTS, rejectingCalls, sessionOf, windowGrant, type ManagerEvent, type ManagerLink, type ServiceShape, type Session,
@@ -731,8 +730,7 @@ class Launcher {
   }
 
   #invokeMenu(menu: unknown, item: unknown, user: boolean): void {
-    if (user && pastesFromMenu(this.#menus, menu, item, sys().platform === 'darwin')) this.#thread?.paste()
-    else if (user) this.#thread?.activate()
+    if (user) this.#thread?.activate()
     void this.#rpc?.call('window', 'menu', [menu, item]).catch(() => undefined)
   }
 

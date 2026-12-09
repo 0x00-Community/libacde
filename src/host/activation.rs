@@ -156,16 +156,6 @@ impl User {
         }
     }
 
-    pub(crate) fn paste(&self) {
-        if self.realm != Realm::Frame {
-            let now = Instant::now();
-            let mut state = self.state();
-            state.last = Some(now);
-            state.focused = None;
-            state.open_paste(now);
-        }
-    }
-
     pub(crate) fn take_drop(&self) -> Option<String> {
         self.take_drop_at(Instant::now())
     }
@@ -288,7 +278,7 @@ pub(crate) fn paste(what: &str, flavour: Flavour<'_>) -> Result<(), Error> {
             return Err("the window is not focused");
         }
         let Some(paste) = state.pasting(now) else {
-            return Err("the user did not paste (the platform's paste keys or a Paste menu item in the last 5 s)");
+            return Err("the user did not paste (the platform's paste keys in the last 5 s)");
         };
         if paste.take(flavour) { Ok(()) } else { Err("this paste already read that from the clipboard") }
     })
@@ -497,14 +487,8 @@ mod tests {
             note(&[event("deactivate", None)]);
             assert!(paste("readClipboard", Flavour::Mime("text/html")).is_err(), "leaving the window ends the paste");
             user.grant();
-            assert!(paste("readClipboard", Flavour::Mime("text/html")).is_err(), "a menu click is no paste");
-            user.paste();
-            assert!(paste("readClipboard", Flavour::Mime("text/html")).is_ok(), "Edit > Paste from a menu the desktop drew, which took the focus");
-            assert!(transient(), "and activates the page");
-        });
-        page(Realm::Frame, |user| {
-            user.paste();
-            assert!(paste("readClipboard", Flavour::Types).is_err(), "the launcher pastes into windows, not frames");
+            assert!(transient(), "a menu click the launcher hands over activates the page");
+            assert!(paste("readClipboard", Flavour::Mime("text/html")).is_err(), "but is no paste");
         });
     }
 
