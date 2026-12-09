@@ -128,11 +128,14 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
 
   static #landed(asked: string, response: { url?: string; redirected?: boolean }): string {
     if (!response.redirected || !response.url) return asked
+    let origin: string
     try {
-      return new globalThis.URL(response.url).origin === PageSource.ORIGIN ? response.url : asked
+      origin = new globalThis.URL(response.url).origin
     } catch {
       return asked
     }
+    if (origin === PageSource.ORIGIN) return response.url
+    throw new Error(`the document was redirected to ${origin}: a window of the app shows only documents of the app's own origin`)
   }
 
   static files(read: (url: string) => Uint8Array | null, decode: (bytes: Uint8Array) => string): AppFiles {

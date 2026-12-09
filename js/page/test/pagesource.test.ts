@@ -55,12 +55,13 @@ test('a document the backend redirected to lives at the address it landed on, if
   const start = 'http://acde.local/__start.html'
   assert.equal((await PageSource.backendPage(landing('http://acde.local/app/page.html?x=1', true), start))?.url, 'http://acde.local/app/page.html?x=1')
   assert.equal((await PageSource.backendPage(landing('http://acde.local/app/page.html', false), start))?.url, start, 'not redirected: the address asked for')
-  assert.equal((await PageSource.backendPage(landing('https://example.com/page.html', true), start))?.url, start, 'never another origin')
+  assert.equal(await PageSource.backendPage(landing('https://example.com/page.html', true), start), null, 'never a document of another origin')
   assert.equal((await PageSource.backendPage(landing('', true), start))?.url, start)
   assert.deepEqual(asked, ['1', '1', '1', '1'], 'the backend hears that this runtime takes the address a redirect lands on')
   const root = 'http://acde.local/'
   assert.deepEqual(await PageSource.served(landing('http://acde.local/app/page.html', true), root), { text: '<p>page</p>', type: 'text/html', url: 'http://acde.local/app/page.html', posted: false })
-  assert.equal((await PageSource.served(landing('https://example.com/', true), root)).url, root, 'a server-rendered entry too, never another origin')
+  const elsewhere = await PageSource.served(landing('https://example.com/', true), root)
+  assert.deepEqual([elsewhere.url, elsewhere.text.includes('<p>page</p>'), elsewhere.text.includes('https://example.com')], [root, false, true], 'a server-rendered entry too: never another origin\'s document under the app\'s address')
   const failing = { fetch: async () => Promise.reject(new Error('refused')) }
   const failed = await PageSource.served(failing as never, root)
   assert.deepEqual([failed.url, failed.text.includes('refused')], [root, true])
