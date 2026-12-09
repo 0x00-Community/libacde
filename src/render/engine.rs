@@ -198,11 +198,7 @@ impl Engine {
 
     pub(crate) fn image_pixels(&self, id: u32, node: NodeId) -> Result<Option<crate::render::Pixels>> {
         let Some(element) = self.doc.get_node(node).and_then(|n| n.element_data()) else { return Ok(None) };
-        let foreign = match &*element.name.local {
-            "img" => taint::foreign_image(element),
-            _ => self.ids.foreign.contains(&id),
-        };
-        if foreign {
+        if taint::foreign_image(element) || self.ids.foreign.contains(&id) {
             return Err(Error::foreign());
         }
         Ok(self.pixels_of(id, node, element))

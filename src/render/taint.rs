@@ -32,7 +32,7 @@ impl Arrival {
 pub(crate) type Images = Arc<parking_lot::Mutex<VecDeque<Arrival>>>;
 
 pub(crate) fn foreign_image(element: &ElementData) -> bool {
-    &*element.name.local == "img" && element.image_data().is_some_and(|image| !image.origin_clean())
+    element.image_data().is_some_and(|image| !image.origin_clean())
 }
 
 pub(crate) fn settle(images: &Images, doc: &mut BaseDocument) {
