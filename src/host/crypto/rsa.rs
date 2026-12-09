@@ -69,17 +69,16 @@ fn crt_matches(key: &PrivateKey, dp: &[u8], dq: &[u8], qi: &[u8]) -> bool {
 }
 
 pub fn generate(bits: u32, exponent: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Failure> {
-    let exponent = trimmed(exponent);
-    if exponent.is_empty() || exponent.len() > 8 {
-        return Err(operation("The RSA public exponent is not supported"));
-    }
+    let exponent = match trimmed(exponent) {
+        [3] => 3u64,
+        [1, 0, 1] => 65537,
+        _ => return Err(operation("The RSA public exponent must be 3 or 65537")),
+    };
     let bits = bits as usize;
     if !(1024..=LARGEST).contains(&bits) || !bits.is_multiple_of(8) {
         return Err(operation("The RSA modulus length is not supported"));
     }
-    let mut value = [0u8; 8];
-    value[8 - exponent.len()..].copy_from_slice(exponent);
-    let exponent = BoxedUint::from(u64::from_be_bytes(value));
+    let exponent = BoxedUint::from(exponent);
     let key = PrivateKey::new_with_exp(&mut rand::rng(), bits, exponent).map_err(|_| operation("The RSA key could not be generated"))?;
     Ok((spki(key.as_public_key())?, pkcs8(&key)?))
 }
@@ -223,6 +222,22 @@ mod tests {
         assert_eq!(decrypt(&private, Hash::Sha1, b"label", &ciphertext).unwrap(), b"secret");
         assert!(decrypt(&private, Hash::Sha1, b"other", &ciphertext).is_err());
         assert!(encrypt(&public, Hash::Sha512, b"", &[0; 128]).is_err());
+    }
+
+    fn within(seconds: u64, run: impl FnOnce() -> Result<(Vec<u8>, Vec<u8>), Failure> + Send + 'static) -> Option<Option<String>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || _ = tx.send(run().err().map(|e| e.code.unwrap_or_default())));
+        rx.recv_timeout(std::time::Duration::from_secs(seconds)).ok()
+    }
+
+    #[test]
+    fn generation_takes_only_the_public_exponents_3_and_65537() {
+        assert_eq!(within(60, || generate(1024, &[3])), Some(None));
+        assert_eq!(within(60, || generate(1024, &[0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1])), Some(None));
+        for exponent in [&[5][..], &[17], &[1, 0, 0, 0, 1], &[1], &[2], &[1, 0, 0]] {
+            let given = exponent.to_vec();
+            assert_eq!(within(10, move || generate(1024, &given)), Some(Some("OperationError".to_owned())), "{exponent:?}");
+        }
     }
 
     #[test]
