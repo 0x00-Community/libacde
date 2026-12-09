@@ -51,7 +51,7 @@ export const NETWORK_MODEL = `(() => {
     if ((destination === 'style' || destination === 'script') && !ok) return deliver({ type: 'error', message: BLOCKED })
     if (destination === 'style' && type !== 'text/css') return deliver({ type: 'error', message: BLOCKED })
     deliver({ type: 'head', status: 0, statusText: '', headers: [], url: '', redirected: false, tainting: 'opaque' })
-    if (destination === 'image' || destination === 'style') deliver({ type: 'sealed', handle: sealed.hold(bytesOf(answer.chunks)) })
+    if (destination === 'image' || destination === 'style' || destination === 'script') deliver({ type: 'sealed', handle: sealed.hold(bytesOf(answer.chunks)) })
     return deliver({ type: 'end' })
   }
   globalThis.__runtimeNetwork = (given, method, pageHeaders, body, options, server, deliver) => {
@@ -101,7 +101,7 @@ export const NETWORK_MODEL = `(() => {
         url = next
         continue
       }
-      if (tainting === 'opaque' && options?.destination !== 'script') return opaque(answer, options?.destination ?? '', deliver)
+      if (tainting === 'opaque') return opaque(answer, options?.destination ?? '', deliver)
       const shown = tainting === 'cors' ? exposed(answer.headers, credentials) : answer.headers.filter(([n]) => n.toLowerCase() === 'content-type')
       deliver({ type: 'head', status: answer.status, statusText: answer.status === 200 ? 'OK' : 'X', headers: shown, url: url.href, redirected: redirects > 0, tainting })
       for (const chunk of answer.chunks ?? []) deliver({ type: 'chunk', data: typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk })

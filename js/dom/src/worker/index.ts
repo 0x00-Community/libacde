@@ -7,7 +7,7 @@ import { globals, host, illegal, KEY, report, setReport, tag } from '../core/hos
 import { unserializable } from '../core/clone'
 import { ImageData } from '../core/imagedata'
 import { cloneFailure, MessagePort, transferList, transferring } from '../core/message'
-import { exchangeSync, fetch, moduleBytes, moduleSource, net, Request, Response, route, unreachable } from '../core/net'
+import { exchangeSync, fetch, moduleBytes, moduleSource, net, Request, Response, route, SCRIPT_REQUEST, unreachable } from '../core/net'
 import { EventSource } from '../core/net/eventsource'
 import { Headers } from '../core/net/headers'
 import { WebSocket } from '../core/net/websocket'
@@ -265,12 +265,16 @@ export function installWorkerScope(
         // served by the backend: fetched and run before importScripts returns, the worker's thread waiting for it
         let loaded: ReturnType<typeof exchangeSync>
         try {
-          const request = { url, method: 'GET', headers: [], body: null, redirect: 'follow', credentials: 'same-origin', mode: 'script' }
-          loaded = exchangeSync(routed.target, request, 'fetch')
+          loaded = exchangeSync(routed.target, { ...SCRIPT_REQUEST, url }, 'fetch')
         } catch (error) {
           throw failed(url, String((error as Error)?.message ?? error))
         }
-        const { head, body } = loaded
+        const { head, body, sealed } = loaded
+        if (sealed !== null) {
+          host.runSealed(sealed, url)
+          continue
+        }
+        if (head.type === 'opaque') throw failed(url, 'no script came back')
         if (head.status < 200 || head.status > 299) throw failed(url, `HTTP ${head.status}`)
         host.runScript(host.decode(body, 'utf-8', false, false), head.url || url)
       }

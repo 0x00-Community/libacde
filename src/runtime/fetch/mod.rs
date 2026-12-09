@@ -51,7 +51,7 @@ pub enum Event {
     Close { code: u16, reason: String, clean: bool },
     Error(String),
     Response { status: u16, status_text: String, headers: Vec<(String, String)>, url: String, redirected: bool, tainting: Tainting },
-    Sealed { body: Vec<u8>, url: String, destination: Destination, encoding: &'static encoding_rs::Encoding },
+    Sealed { body: Vec<u8>, destination: Destination, encoding: &'static encoding_rs::Encoding },
 }
 
 pub(crate) trait Events: Send + Sync + 'static {

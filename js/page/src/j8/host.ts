@@ -26,6 +26,7 @@ export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'op
   defineModule(url: string, exports: object): void
   refuseModule(url: string, reason: string): void
   runScript(source: string, url: string): unknown
+  runSealed(handle: number, url: string): void
 }
 
 export interface ModuleRegistry {
@@ -179,6 +180,7 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: ModuleRegistry, label =
       return import(url)
     },
     runScript: (source, url) => n.runScript(source, url),
+    runSealed: (handle, url) => n.runSealed(handle, url),
     readAsset: (url) => n.readAsset?.(url) ?? null,
     encodeUtf8: (text) => n.encodeUtf8(text),
     decode: (bytes, label, fatal, ignoreBom) => n.decode(bytes, label, fatal, ignoreBom),

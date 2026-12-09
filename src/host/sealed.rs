@@ -11,6 +11,7 @@ const MAX_HELD: usize = 4096;
 pub(crate) struct Sealed {
     pub body: Vec<u8>,
     pub destination: Destination,
+    pub encoding: &'static encoding_rs::Encoding,
 }
 
 #[derive(Default)]
@@ -61,7 +62,7 @@ mod tests {
     use super::*;
 
     fn sealed(destination: Destination, size: usize) -> Sealed {
-        Sealed { body: vec![7; size], destination }
+        Sealed { body: vec![7; size], destination, encoding: encoding_rs::UTF_8 }
     }
 
     #[test]

@@ -130,6 +130,13 @@ export class MockHost implements HostNative {
   runScript(source: string, url: string): unknown {
     return vm.runInContext(source, this.context!, { filename: url })
   }
+  sealedRuns: string[] = []
+  runSealed(handle: number, url: string): void {
+    this.sealedRuns.push(url)
+    const bytes = vm.runInContext(`globalThis.__sealed?.take(${handle}) ?? null`, this.context!) as Uint8Array | null
+    if (!bytes) throw new TypeError('runSealed: no script of another origin is held under that handle')
+    vm.runInContext(new TextDecoder().decode(bytes), this.context!, { filename: url })
+  }
   readAsset(url: string): Uint8Array | null {
     const asset = this.assets.get(new URL(url).pathname)
     if (asset === undefined) return null

@@ -2,7 +2,7 @@ import { Event, fire, microtaskCheckpoint, type EventTarget } from '../core/even
 import { G, host, report } from '../core/host'
 import { now as clockNow } from '../core/clock'
 import { PERFORMANCE_INTERNALS, type Performance } from '../core/performance'
-import { scriptBytes } from '../core/net'
+import { scriptBytes, type SealedScript } from '../core/net'
 import { URL } from '../core/url'
 import { noteMarkup, parsed, type Element } from './element'
 import type { Node } from './node'
@@ -58,12 +58,15 @@ function runImportMap(script: Script): void {
   }
 }
 
-async function classicSource(url: string): Promise<Uint8Array> {
+type ClassicSource = string | Uint8Array | SealedScript
+
+async function classicSource(url: string): Promise<Uint8Array | SealedScript> {
   return host.readAsset(url) ?? scriptBytes(url)
 }
 
-function runClassicSource(source: string | Uint8Array, url: string): void {
+function runClassicSource(source: ClassicSource, url: string): void {
   if (typeof source === 'string') host.runScript(source, url)
+  else if ('sealed' in source) host.runSealed(source.sealed, url)
   else if (host.runScriptBytes) host.runScriptBytes(source, url)
   else host.runScript(host.decode(source, 'utf-8', false, false), url)
 }
@@ -92,7 +95,7 @@ function inlineSource(script: Script): string {
   return '\n'.repeat(line - 1) + ' '.repeat(inlineColumn(lineText, text)) + named
 }
 
-function execute(script: Script, source: string | Uint8Array, url: string, checkpoint = false): void {
+function execute(script: Script, source: ClassicSource, url: string, checkpoint = false): void {
   const outer = documentState.currentScript
   documentState.currentScript = script
   try {
@@ -107,7 +110,7 @@ function execute(script: Script, source: string | Uint8Array, url: string, check
   }
 }
 
-function executeInTask(script: Script, source: string | Uint8Array, url: string): Promise<void> {
+function executeInTask(script: Script, source: ClassicSource, url: string): Promise<void> {
   return new Promise((resolve) => {
     host.setTimer(0, () => {
       execute(script, source, url, true)
@@ -123,7 +126,7 @@ async function runClassic(script: Script, inserted = false): Promise<void> {
     return inserted ? execute(script, source, inlineUrl()) : executeInTask(script, source, inlineUrl())
   }
   const url = resolveUrl(src)
-  let source: Uint8Array
+  let source: Uint8Array | SealedScript
   try {
     source = await classicSource(url)
   } catch (error) {

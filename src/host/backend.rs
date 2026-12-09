@@ -241,7 +241,7 @@ fn event_value(event: Event) -> Value {
         Event::Binary(data) => vec![("type", "message".into()), ("data", data.into())],
         Event::Close { code, reason, clean } => vec![("type", "close".into()), ("code", code.into()), ("reason", reason.into()), ("wasClean", clean.into())],
         Event::Error(message) => vec![("type", "error".into()), ("message", message.into())],
-        Event::Sealed { body, destination, .. } => match sealed::hold(Sealed { body, destination }) {
+        Event::Sealed { body, destination, encoding } => match sealed::hold(Sealed { body, destination, encoding }) {
             Ok(handle) => vec![("type", "sealed".into()), ("handle", handle.into())],
             Err(message) => vec![("type", "error".into()), ("message", message.into())],
         },
@@ -906,7 +906,7 @@ mod tests {
         let css = answer("content-type: text/css\r\n", b"p { color: red }");
         assert!(matches!(&cross_origin(css, no_cors("style"))[..], [_, Event::Sealed { destination: FetchDestination::Style, .. }, Event::End]));
         let script = answer("content-type: text/javascript\r\n", b"window.lib = 1");
-        assert!(matches!(&cross_origin(script, no_cors("script"))[..], [_, Event::Chunk(_), Event::End]), "a script's source is the page's to run");
+        assert!(matches!(&cross_origin(script, no_cors("script"))[..], [_, Event::Sealed { destination: FetchDestination::Script, .. }, Event::End]));
         let blocked = vec![Event::Error(crate::runtime::BLOCKED.into())];
         assert_eq!(cross_origin(script, no_cors("style")), blocked, "a style sheet of another origin must be text/css");
         let image = answer("content-type: image/png\r\n", PNG);
@@ -914,7 +914,7 @@ mod tests {
         let unlabeled = answer("x-content-type-options: nosniff\r\ncontent-type: text/css\r\n", b"f()");
         assert_eq!(cross_origin(unlabeled, no_cors("script")), blocked, "nosniff needs a JavaScript MIME type");
         let plain_script = answer("content-type: text/plain\r\n", b"window.legacy = function () {}");
-        assert!(matches!(&cross_origin(plain_script, no_cors("script"))[..], [_, Event::Chunk(_), Event::End]), "it parses as a script");
+        assert!(matches!(&cross_origin(plain_script, no_cors("script"))[..], [_, Event::Sealed { .. }, Event::End]), "it parses as a script");
     }
 
     #[test]

@@ -423,9 +423,12 @@ test('a classic script from another host runs without CORS, while fetch of it is
     const event = await loaded
     let fetched
     try { await fetch('https://cdn.example.com/lib.js'); fetched = 'fetched?' } catch (e) { fetched = e instanceof TypeError }
-    return JSON.stringify([event, globalThis.libLoaded, fetched, backend.calls.filter((c) => c.url)[0].headers.origin ?? null])
+    const opaque = await fetch('https://cdn.example.com/lib.js', { mode: 'no-cors' })
+    const shown = [opaque.type, opaque.status, [...opaque.headers].length, opaque.body, opaque.url]
+    return JSON.stringify([event, globalThis.libLoaded, fetched, backend.calls.filter((c) => c.url)[0].headers.origin ?? null, shown])
   })()`)
-  assert.deepEqual(JSON.parse(result), ['load', 1, true, null])
+  assert.deepEqual(JSON.parse(result), ['load', 1, true, null, ['opaque', 0, 0, null, '']])
+  assert.deepEqual(web.host.sealedRuns, ['https://cdn.example.com/lib.js'], 'its source went from the runtime to the engine, never through the page')
 })
 
 test('EventSource from the backend: events, types, ids, retry, reconnect with Last-Event-ID, close', async () => {

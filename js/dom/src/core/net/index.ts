@@ -780,8 +780,8 @@ export function exchange(
       if (event.type !== 'head') return listen(target, url, method, pageHeaders, body, () => mine, 'basic')(event)
       const landed = { url: event.url ?? url, redirected: event.redirected ?? false }
       if (event.tainting === 'opaqueredirect') return on.head({ status: 0, statusText: '', headers: [], ...landed, type: 'opaqueredirect' })
-      if (event.tainting === 'opaque' && request.destination !== 'script') return on.head({ status: 0, statusText: '', headers: [], url: '', redirected: false, type: 'opaque' })
-      const type = request.mode === 'script' || event.tainting === 'basic' ? 'basic' : event.tainting === 'opaque' ? 'opaque' : 'cors'
+      if (event.tainting === 'opaque') return on.head({ status: 0, statusText: '', headers: [], url: '', redirected: false, type: 'opaque' })
+      const type = event.tainting === 'cors' ? 'cors' : 'basic'
       on.head({ status: event.status, statusText: event.statusText ?? '', headers: event.headers ?? [], ...landed, type })
     }
     current = mine = ask(target, method, pageBrowserHeaders(allowedHeaders(pageHeaders), true), body, onEvent, options)
@@ -846,7 +846,7 @@ export function exchange(
 /** a request answered before this returns (a worker's importScripts, a synchronous XMLHttpRequest): the same exchange as `exchange` (redirects, cookies, CORS),
  * each backend request made with the blocking `requestSync` and its events handed on once the exchange has asked for it.
  * Throws an Error with the reason when no complete response came back */
-export function exchangeSync(first: Target, request: ExchangeRequest, kind: RequestKind): { head: ExchangeHead; body: Uint8Array } {
+export function exchangeSync(first: Target, request: ExchangeRequest, kind: RequestKind): { head: ExchangeHead; body: Uint8Array; sealed: number | null } {
   const native = transport
   if (!native?.requestSync) throw new Error('this runtime makes no synchronous requests')
   const owed: Array<() => void> = []
@@ -869,25 +869,31 @@ export function exchangeSync(first: Target, request: ExchangeRequest, kind: Requ
   }
   let head: ExchangeHead | null = null
   const chunks: Uint8Array[] = []
+  let sealed: number | null = null
   let ended = false
   let failure: string | null = null
   exchange(first, request, {
     head: (got) => void (head = got),
     chunk: (data) => void chunks.push(data),
+    sealed: (handle) => void (sealed = handle),
     end: () => void (ended = true),
     error: (message) => void (failure = message),
   }, kind, undefined, blocking)
   while (owed.length) owed.shift()!()
   if (failure !== null) throw new Error(failure)
   if (!head || !ended) throw new Error('the response did not end')
-  if (chunks.length === 1) return { head, body: chunks[0]! }
+  return { head, body: joined(chunks), sealed }
+}
+
+function joined(chunks: Uint8Array[]): Uint8Array {
+  if (chunks.length === 1) return chunks[0]!
   const body = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
   let at = 0
   for (const chunk of chunks) {
     body.set(chunk, at)
     at += chunk.length
   }
-  return { head, body }
+  return body
 }
 
 type SignalLike = {
@@ -923,7 +929,7 @@ function opaqueRedirect(request: Request): Response {
   return response
 }
 
-async function fetchBackend(request: Request, target: Target, signal: SignalLike | null, mode = request.mode, destination = ''): Promise<Response> {
+async function fetchBackend(request: Request, target: Target, signal: SignalLike | null): Promise<Response> {
   const body = request.method === 'GET' || request.method === 'HEAD' ? null : request[SEND]()
   if (signal?.aborted) throw aborted(signal)
   return new Promise((resolve, reject) => {
@@ -931,7 +937,7 @@ async function fetchBackend(request: Request, target: Target, signal: SignalLike
     let response: Response | null = null
     const settle = (): void => signal?.removeEventListener?.('abort', onAbort)
     const { url, method, headers, redirect, credentials } = request
-    const sent = { url, method, headers, body, redirect, credentials, mode, destination }
+    const sent = { url, method, headers, body, redirect, credentials, mode: request.mode }
     const abort = exchange(target, sent, {
       head(head) {
         if (head.type === 'opaqueredirect') {
@@ -996,17 +1002,42 @@ async function fetchBackend(request: Request, target: Target, signal: SignalLike
   })
 }
 
-export async function scriptBytes(url: string): Promise<Uint8Array> {
+export interface SealedScript {
+  readonly sealed: number
+}
+
+export const SCRIPT_REQUEST = { method: 'GET', headers: [], body: null, redirect: 'follow', credentials: 'same-origin', mode: 'script', destination: 'script' } as const
+
+export function scriptBytes(url: string): Promise<Uint8Array | SealedScript> {
   const routed = route(url, 'GET')
-  if (!routed) throw new Error(`<script src=${url}>: ${unreachable(url)}`)
-  if ('asset' in routed) return routed.asset.bytes
-  const response = await fetchBackend(new Request(url), routed.target, null, 'script', 'script')
-  if (!response.ok) throw new Error(`<script src=${url}>: HTTP ${response.status}`)
-  return new Uint8Array(await response.arrayBuffer())
+  if (!routed) return Promise.reject(new Error(`<script src=${url}>: ${unreachable(url)}`))
+  if ('asset' in routed) return Promise.resolve(routed.asset.bytes)
+  return new Promise((resolve, reject) => {
+    let head: ExchangeHead | null = null
+    let sealed: number | null = null
+    const chunks: Uint8Array[] = []
+    exchange(routed.target, { ...SCRIPT_REQUEST, url }, {
+      head: (got) => void (head = got),
+      chunk: (data) => void chunks.push(data),
+      sealed: (handle) => void (sealed = handle),
+      end() {
+        if (sealed !== null) return resolve({ sealed })
+        if (!head || head.type === 'opaque') return reject(new Error(`<script src=${url}>: no script came back`))
+        if (head.status < 200 || head.status > 299) return reject(new Error(`<script src=${url}>: HTTP ${head.status}`))
+        resolve(joined(chunks))
+      },
+      error(message) {
+        backendFailed('GET', url, message)
+        reject(new Error(`<script src=${url}>: ${message}`))
+      },
+    }, 'fetch')
+  })
 }
 
 export async function scriptSource(url: string): Promise<string> {
-  return new TextDecoder().decode(await scriptBytes(url))
+  const loaded = await scriptBytes(url)
+  if ('sealed' in loaded) throw new Error(`${url} is a script of another origin, which only runs as a classic script`)
+  return new TextDecoder().decode(loaded)
 }
 
 function fetchObject(request: Request, blob: Blob, signal: SignalLike | null): Promise<Response> {

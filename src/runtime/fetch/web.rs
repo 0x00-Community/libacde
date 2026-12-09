@@ -95,7 +95,7 @@ impl Destination {
     }
 
     pub fn seals(self) -> bool {
-        matches!(self, Self::Image | Self::Style)
+        matches!(self, Self::Image | Self::Style | Self::Script)
     }
 }
 
@@ -256,8 +256,7 @@ fn filtered(headers: Vec<(String, String)>, tainting: Tainting, credentials: boo
     match tainting {
         Tainting::Basic => headers.into_iter().filter(|(name, _)| !is_set_cookie(name)).collect(),
         Tainting::Cors => exposed(headers, credentials),
-        Tainting::Opaque => headers.into_iter().filter(|(name, _)| name.eq_ignore_ascii_case("content-type")).collect(),
-        Tainting::OpaqueRedirect => Vec::new(),
+        Tainting::Opaque | Tainting::OpaqueRedirect => Vec::new(),
     }
 }
 
@@ -416,20 +415,17 @@ impl Fetch {
                 url = next;
                 continue;
             }
-            let mut head = Event::Response {
+            if tainting == Tainting::Opaque {
+                return opaque(response, status.as_u16(), &all, &url, policy.destination, events).await;
+            }
+            let head = Event::Response {
                 status: status.as_u16(),
                 status_text: status.canonical_reason().unwrap_or_default().into(),
-                headers: Vec::new(),
+                headers: filtered(all, tainting, policy.credentials),
                 url: url.to_string(),
                 redirected: redirects > 0,
                 tainting,
             };
-            if tainting == Tainting::Opaque {
-                return opaque(response, head, all, &url, policy.destination, events).await;
-            }
-            if let Event::Response { headers, .. } = &mut head {
-                *headers = filtered(all, tainting, policy.credentials);
-            }
             if !events.emit(head).await {
                 return Err(Stop::Gone);
             }
@@ -473,14 +469,13 @@ fn unfit(destination: Destination, status: u16, orb: &Orb<'_>, body: &[u8]) -> O
 
 async fn opaque(
     mut response: ClientResponse,
-    mut head: Event,
-    all: Vec<(String, String)>,
+    status: u16,
+    headers: &[(String, String)],
     url: &Url,
     destination: Destination,
     events: &impl Events,
 ) -> Result<(), Stop> {
-    let status = if let Event::Response { status, .. } = &head { *status } else { 0 };
-    let orb = Orb::new(status, &all);
+    let orb = Orb::new(status, headers);
     let mut body = Vec::new();
     let mut complete = false;
     loop {
@@ -496,18 +491,6 @@ async fn opaque(
     if let Some(why) = unfit(destination, status, &orb, &body) {
         return Err(blocked(url, why));
     }
-    if destination == Destination::Script {
-        if let Event::Response { headers, .. } = &mut head {
-            *headers = filtered(all, Tainting::Opaque, false);
-        }
-        if !events.emit(head).await || (!body.is_empty() && !events.emit(Event::Chunk(body)).await) {
-            return Err(Stop::Gone);
-        }
-        if !complete {
-            return super::relay(response, events).await;
-        }
-        return if events.emit(Event::End).await { Ok(()) } else { Err(Stop::Gone) };
-    }
     if destination.seals() && !complete {
         read(&mut response, &mut body, usize::MAX).await?;
     }
@@ -519,7 +502,7 @@ async fn opaque(
     }
     if destination.seals() {
         let encoding = orb.mime.as_ref().and_then(super::orb::Mime::encoding).unwrap_or(encoding_rs::UTF_8);
-        if !events.emit(Event::Sealed { body, url: url.to_string(), destination, encoding }).await {
+        if !events.emit(Event::Sealed { body, destination, encoding }).await {
             return Err(Stop::Gone);
         }
     }

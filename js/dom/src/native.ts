@@ -312,6 +312,7 @@ export interface HostNative {
   runModule(source: string, url: string): Promise<unknown>
   runScript(source: string, url: string): unknown
   runScriptBytes?(source: Uint8Array, url: string): unknown
+  runSealed(handle: number, url: string): void
 
   readAsset(url: string): Uint8Array | null
   liveEdit?(url: string, source: string): string | undefined
