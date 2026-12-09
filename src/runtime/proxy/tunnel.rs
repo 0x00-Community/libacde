@@ -149,7 +149,8 @@ async fn socks5(io: &Io, target: &Target) -> Result<(), String> {
         _ => return Err("not a SOCKS5 proxy".into()),
     }
     let mut request = vec![5, 1, 0];
-    match target.host.parse::<IpAddr>() {
+    let host = target.endpoint().host;
+    match host.parse::<IpAddr>() {
         Ok(IpAddr::V4(ip)) => {
             request.push(1);
             request.extend_from_slice(&ip.octets());
@@ -159,9 +160,9 @@ async fn socks5(io: &Io, target: &Target) -> Result<(), String> {
             request.extend_from_slice(&ip.octets());
         }
         Err(_) => {
-            let name = u8::try_from(target.host.len()).map_err(|_| "the host name is too long for SOCKS5")?;
+            let name = u8::try_from(host.len()).map_err(|_| "the host name is too long for SOCKS5")?;
             request.extend_from_slice(&[3, name]);
-            request.extend_from_slice(target.host.as_bytes());
+            request.extend_from_slice(host.as_bytes());
         }
     }
     request.extend_from_slice(&target.port.to_be_bytes());
@@ -202,7 +203,8 @@ async fn socks5(io: &Io, target: &Target) -> Result<(), String> {
 async fn socks4(io: &Io, target: &Target) -> Result<(), String> {
     let mut request = vec![4, 1];
     request.extend_from_slice(&target.port.to_be_bytes());
-    match target.host.parse::<IpAddr>() {
+    let host = target.endpoint().host;
+    match host.parse::<IpAddr>() {
         Ok(IpAddr::V4(ip)) => {
             request.extend_from_slice(&ip.octets());
             request.push(0);
@@ -210,7 +212,7 @@ async fn socks4(io: &Io, target: &Target) -> Result<(), String> {
         Ok(IpAddr::V6(_)) => return Err("SOCKS4 cannot reach an IPv6 address".into()),
         Err(_) => {
             request.extend_from_slice(&[0, 0, 0, 1, 0]);
-            request.extend_from_slice(target.host.as_bytes());
+            request.extend_from_slice(host.as_bytes());
             request.push(0);
         }
     }

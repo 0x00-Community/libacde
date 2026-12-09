@@ -182,6 +182,7 @@ pub(crate) struct Target {
     pub(crate) authority: String,
     /// the path and query (the fragment is never sent)
     pub(crate) path: String,
+    pub(crate) pinned: Option<std::net::IpAddr>,
 }
 
 impl Target {
@@ -197,12 +198,16 @@ impl Target {
             Some(port) => format!("{}:{port}", url.host_str()?),
             None => url.host_str()?.to_owned(),
         };
-        Some(Self { host, port, secure, authority, path: url[url::Position::BeforePath..url::Position::AfterQuery].to_owned() })
+        Some(Self { host, port, secure, authority, path: url[url::Position::BeforePath..url::Position::AfterQuery].to_owned(), pinned: None })
+    }
+
+    pub(crate) fn pinned_to(self, address: std::net::IpAddr) -> Self {
+        Self { pinned: Some(address), ..self }
     }
 
     /// `host:port` of a `CONNECT` (IPv6 in brackets)
     pub(crate) fn endpoint(&self) -> Endpoint {
-        Endpoint { host: self.host.clone(), port: self.port }
+        Endpoint { host: self.pinned.map_or_else(|| self.host.clone(), |address| address.to_string()), port: self.port }
     }
 }
 

@@ -819,3 +819,286 @@ fn a_streamed_body_that_fails_or_runs_short_fails_the_request_and_the_next_one_w
     drop(client);
     let _ = server.join();
 }
+
+struct Scripted {
+    port: u16,
+    server: std::thread::JoinHandle<Vec<Vec<String>>>,
+}
+
+fn scripted(replies: Vec<String>) -> Scripted {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for reply in replies {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+            let mut lines = Vec::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("request line");
+                let line = line.trim_end().to_owned();
+                if line.is_empty() {
+                    break;
+                }
+                let lowered = line.split_once(':').filter(|_| !lines.is_empty()).map(|(name, value)| format!("{}:{value}", name.to_ascii_lowercase()));
+                lines.push(lowered.unwrap_or(line));
+            }
+            let length = lines.iter().find_map(|l| l.strip_prefix("content-length: ")).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+            let mut body = vec![0u8; length];
+            reader.read_exact(&mut body).expect("body");
+            lines.push(format!("body: {}", String::from_utf8_lossy(&body)));
+            stream.write_all(reply.as_bytes()).expect("answer");
+            seen.push(lines);
+        }
+        seen
+    });
+    Scripted { port, server }
+}
+
+fn reply(status: &str, headers: &[&str], body: &str) -> String {
+    let mut text = format!("HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: {}\r\n", body.len());
+    for header in headers {
+        text.push_str(header);
+        text.push_str("\r\n");
+    }
+    text.push_str("\r\n");
+    text.push_str(body);
+    text
+}
+
+fn web_policy(mode: Mode) -> Policy {
+    Policy {
+        origin: Some("http://acde.local".into()),
+        mode,
+        credentials: false,
+        redirect: Redirect::Follow,
+        private_network: true,
+        tainted: false,
+        unreachable: vec!["http://acde.local".into()],
+    }
+}
+
+fn web_fetch(url: String, method: &str, headers: &[(&str, &str)], body: Option<&'static [u8]>, policy: Policy) -> Vec<Event> {
+    let pairs = headers.iter().map(|(n, v)| vec![n.to_string(), v.to_string()]).collect();
+    let exchange = Exchange::new(Dial::Web { url, policy }, method.into(), String::new(), pairs, body.map(Bytes::from_static).map(Upload::Bytes))
+        .expect("a valid request");
+    let (sender, events) = channel();
+    let client = unproxied();
+    client.exchange(exchange, sender);
+    let mut all = Vec::new();
+    while let Some(event) = recv(&events) {
+        let last = matches!(event, Event::End | Event::Error(_));
+        all.push(event);
+        if last {
+            break;
+        }
+    }
+    all
+}
+
+fn has(lines: &[String], line: &str) -> bool {
+    lines.iter().any(|l| l == line)
+}
+
+#[test]
+fn the_runtime_stamps_origin_and_referer_and_drops_forbidden_headers() {
+    let site = scripted(vec![reply("200 OK", &["access-control-allow-origin: *", "content-type: text/plain"], "ok")]);
+    let url = format!("http://127.0.0.1:{}/x", site.port);
+    let headers = [
+        ("Origin", "https://forged.example"),
+        ("Referer", "https://forged.example/page"),
+        ("Cookie", "sid=stolen"),
+        ("Host", "forged.example"),
+        ("Sec-Fetch-Site", "same-origin"),
+        ("Proxy-Authorization", "x"),
+        ("Accept", "text/plain"),
+    ];
+    let events = web_fetch(url, "GET", &headers, None, web_policy(Mode::Cors));
+    let seen = site.server.join().expect("server").remove(0);
+    assert!(has(&seen, "origin: http://acde.local"), "{seen:?}");
+    assert!(has(&seen, "referer: http://acde.local/"), "{seen:?}");
+    assert!(has(&seen, &format!("host: 127.0.0.1:{}", url_port(&events))), "{seen:?}");
+    assert!(has(&seen, "accept: text/plain"), "{seen:?}");
+    for gone in ["forged", "cookie:", "sec-fetch", "proxy-authorization"] {
+        assert!(!seen.iter().any(|l| l.contains(gone)), "{gone} in {seen:?}");
+    }
+    assert!(matches!(&events[0], Event::Response { status: 200, tainting: Tainting::Cors, .. }), "{events:?}");
+}
+
+fn url_port(events: &[Event]) -> String {
+    events
+        .iter()
+        .find_map(|e| if let Event::Response { url, .. } = e { url::Url::parse(url).ok()?.port().map(|p| p.to_string()) } else { None })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_cross_origin_response_without_access_control_allow_origin_never_reaches_the_page() {
+    let site = scripted(vec![reply("200 OK", &["x-secret: 1"], "secret")]);
+    let events = web_fetch(format!("http://127.0.0.1:{}/", site.port), "GET", &[], None, web_policy(Mode::Cors));
+    site.server.join().expect("server");
+    assert_eq!(events, vec![Event::Error(BLOCKED.into())]);
+}
+
+#[test]
+fn a_cors_response_shows_only_safelisted_and_exposed_headers() {
+    let site = scripted(vec![reply(
+        "200 OK",
+        &[
+            "access-control-allow-origin: *",
+            "access-control-expose-headers: x-shown",
+            "x-shown: 1",
+            "x-hidden: 1",
+            "set-cookie: a=1",
+            "content-type: text/plain",
+        ],
+        "hi",
+    )]);
+    let url = format!("http://127.0.0.1:{}/open", site.port);
+    let events = web_fetch(url.clone(), "GET", &[], None, web_policy(Mode::Cors));
+    site.server.join().expect("server");
+    let Event::Response { headers, url: landed, redirected, .. } = &events[0] else { panic!("{events:?}") };
+    let mut names: Vec<&str> = headers.iter().map(|(n, _)| n.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["content-length", "content-type", "x-shown"]);
+    assert_eq!((landed.as_str(), *redirected), (url.as_str(), false));
+    assert_eq!(&events[1..], [Event::Chunk(b"hi".to_vec()), Event::End]);
+}
+
+#[test]
+fn credentials_need_an_exact_origin_and_allow_credentials() {
+    let site = scripted(vec![
+        reply("200 OK", &["access-control-allow-origin: *"], "x"),
+        reply("200 OK", &["access-control-allow-origin: http://acde.local", "access-control-allow-credentials: true"], "ok"),
+    ]);
+    let url = format!("http://127.0.0.1:{}/creds", site.port);
+    let include = Policy { credentials: true, ..web_policy(Mode::Cors) };
+    assert_eq!(web_fetch(url.clone(), "GET", &[], None, include.clone()), vec![Event::Error(BLOCKED.into())]);
+    assert!(matches!(web_fetch(url, "GET", &[], None, include)[0], Event::Response { status: 200, .. }));
+    site.server.join().expect("server");
+}
+
+#[test]
+fn a_request_with_unsafe_headers_or_methods_is_preflighted() {
+    let allow = ["access-control-allow-origin: *", "access-control-allow-methods: PUT, DELETE", "access-control-allow-headers: authorization, content-type"];
+    let site =
+        scripted(vec![reply("204 No Content", &allow, ""), reply("200 OK", &["access-control-allow-origin: *"], "put"), reply("204 No Content", &allow, "")]);
+    let url = format!("http://127.0.0.1:{}/preflight", site.port);
+    let sent = [("Authorization", "Bearer t"), ("Content-Type", "application/json"), ("User-Agent", "acde")];
+    let events = web_fetch(url.clone(), "PUT", &sent, Some(b"{}"), web_policy(Mode::Cors));
+    assert!(matches!(events[0], Event::Response { status: 200, .. }), "{events:?}");
+    let refused = web_fetch(url, "PATCH", &[], None, web_policy(Mode::Cors));
+    assert_eq!(refused, vec![Event::Error(BLOCKED.into())]);
+    let seen = site.server.join().expect("server");
+    assert_eq!(seen[0][0], "OPTIONS /preflight HTTP/1.1");
+    assert!(has(&seen[0], "access-control-request-method: PUT"), "{:?}", seen[0]);
+    assert!(has(&seen[0], "access-control-request-headers: authorization,content-type"), "{:?}", seen[0]);
+    assert!(has(&seen[0], "origin: http://acde.local") && !seen[0].iter().any(|l| l.starts_with("authorization")), "{:?}", seen[0]);
+    assert_eq!(seen[1][0], "PUT /preflight HTTP/1.1");
+    assert!(has(&seen[1], "authorization: Bearer t") && has(&seen[1], "body: {}"), "{:?}", seen[1]);
+    assert_eq!(seen[2][0], "OPTIONS /preflight HTTP/1.1", "PATCH is refused by its preflight, never sent");
+}
+
+#[test]
+fn redirects_are_followed_in_the_runtime_and_a_cross_origin_hop_makes_the_origin_null() {
+    let last = scripted(vec![reply("200 OK", &["access-control-allow-origin: *"], "landed")]);
+    let landing = format!("http://127.0.0.1:{}/final", last.port);
+    let first = scripted(vec![reply("303 See Other", &["access-control-allow-origin: *", &format!("location: {landing}")], "")]);
+    let events = web_fetch(format!("http://127.0.0.1:{}/hop", first.port), "POST", &[("Content-Type", "text/plain")], Some(b"form"), web_policy(Mode::Cors));
+    let (hop, landed) = (first.server.join().expect("first").remove(0), last.server.join().expect("last").remove(0));
+    assert!(has(&hop, "origin: http://acde.local") && has(&hop, "body: form"), "{hop:?}");
+    assert_eq!(landed[0], "GET /final HTTP/1.1", "303 turns a POST into a GET");
+    assert!(has(&landed, "origin: null"), "a cross-origin hop after a cross-origin one: {landed:?}");
+    assert!(!landed.iter().any(|l| l.starts_with("content-type")), "{landed:?}");
+    let Event::Response { url, redirected, .. } = &events[0] else { panic!("{events:?}") };
+    assert_eq!((url.as_str(), *redirected), (landing.as_str(), true));
+}
+
+#[test]
+fn redirect_modes_error_and_manual_and_the_apps_own_origin_is_never_dialled() {
+    let site = scripted(vec![reply("302 Found", &["access-control-allow-origin: *", "location: /next"], ""), reply("302 Found", &["location: /next"], "")]);
+    let url = format!("http://127.0.0.1:{}/hop", site.port);
+    let error = Policy { redirect: Redirect::Error, ..web_policy(Mode::Cors) };
+    assert_eq!(web_fetch(url.clone(), "GET", &[], None, error), vec![Event::Error(BLOCKED.into())]);
+    let manual = Policy { redirect: Redirect::Manual, ..web_policy(Mode::NoCors) };
+    let events = web_fetch(url.clone(), "GET", &[], None, manual);
+    assert!(
+        matches!(&events[..], [Event::Response { status: 0, tainting: Tainting::OpaqueRedirect, headers, .. }, Event::End] if headers.is_empty()),
+        "{events:?}"
+    );
+    site.server.join().expect("server");
+    assert_eq!(web_fetch("http://acde.local/x".into(), "GET", &[], None, web_policy(Mode::Cors)), vec![Event::Error(BLOCKED.into())]);
+}
+
+#[test]
+fn no_cors_sends_no_origin_on_a_get_and_shows_only_the_content_type() {
+    let site = scripted(vec![reply("200 OK", &["content-type: text/javascript", "x-secret: 1"], "lib()")]);
+    let events = web_fetch(format!("http://127.0.0.1:{}/lib.js", site.port), "GET", &[], None, web_policy(Mode::NoCors));
+    let seen = site.server.join().expect("server").remove(0);
+    assert!(!seen.iter().any(|l| l.starts_with("origin:")), "{seen:?}");
+    let Event::Response { headers, tainting, .. } = &events[0] else { panic!("{events:?}") };
+    assert_eq!((headers.as_slice(), *tainting), (&[("content-type".to_owned(), "text/javascript".to_owned())][..], Tainting::Opaque));
+    let refused = web_fetch("http://127.0.0.1:1/".into(), "PUT", &[], None, web_policy(Mode::NoCors));
+    assert_eq!(refused, vec![Event::Error(BLOCKED.into())]);
+}
+
+#[test]
+fn a_public_origin_cannot_reach_a_private_address() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    listener.set_nonblocking(true).expect("nonblocking");
+    let public = Policy { origin: Some("https://site.example".into()), private_network: false, ..web_policy(Mode::NoCors) };
+    for url in [
+        format!("http://127.0.0.1:{port}/"),
+        format!("http://localhost:{port}/"),
+        format!("http://[::ffff:127.0.0.1]:{port}/"),
+        "http://169.254.169.254/latest".into(),
+    ] {
+        assert_eq!(web_fetch(url.clone(), "GET", &[], None, public.clone()), vec![Event::Error(BLOCKED.into())], "{url}");
+    }
+    assert!(listener.accept().is_err(), "nothing connected");
+    let (sender, events) = channel();
+    let upgrade = Upgrade::new(Dial::Web { url: format!("ws://127.0.0.1:{port}/ws"), policy: public }, String::new(), vec![], vec![]).expect("valid");
+    let client = unproxied();
+    client.upgrade(upgrade, sender);
+    assert_eq!(next(&events), Event::Error(BLOCKED.into()));
+    assert!(matches!(next(&events), Event::Close { code: 1006, .. }));
+    assert!(listener.accept().is_err(), "no websocket connected");
+}
+
+#[test]
+fn a_websocket_carries_the_runtimes_origin_not_the_pages() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+        let mut lines = Vec::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("request line");
+            let line = line.trim_end().to_owned();
+            if line.is_empty() {
+                break;
+            }
+            let lowered = line.split_once(':').filter(|_| !lines.is_empty()).map(|(name, value)| format!("{}:{value}", name.to_ascii_lowercase()));
+            lines.push(lowered.unwrap_or(line));
+        }
+        let key = lines.iter().find_map(|l| l.strip_prefix("sec-websocket-key: ")).expect("key");
+        let accept = ntex::ws::hash_key(key.as_bytes()).expect("key");
+        let answer = format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n");
+        stream.write_all(answer.as_bytes()).expect("handshake");
+        lines
+    });
+    let headers = vec![vec!["Origin".to_owned(), "https://forged.example".to_owned()], vec!["Cookie".to_owned(), "a=1".to_owned()]];
+    let upgrade =
+        Upgrade::new(Dial::Web { url: format!("ws://127.0.0.1:{port}/ws"), policy: web_policy(Mode::Cors) }, String::new(), headers, vec![]).expect("valid");
+    let (sender, events) = channel();
+    let client = unproxied();
+    client.upgrade(upgrade, sender);
+    assert!(matches!(next(&events), Event::Open { .. }));
+    let seen = server.join().expect("server");
+    assert!(has(&seen, "origin: http://acde.local"), "{seen:?}");
+    assert!(!seen.iter().any(|l| l.contains("forged") || l.starts_with("cookie")), "{seen:?}");
+}

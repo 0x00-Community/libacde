@@ -359,7 +359,7 @@ fn tls_echo(reply: &'static [u8]) -> (u16, rustls::pki_types::CertificateDer<'st
 }
 
 fn through_proxy(proxy: u16, port: u16, tls: Arc<rustls::ClientConfig>) -> Result<Vec<u8>, String> {
-    let target = Target { host: "localhost".into(), port, secure: true, authority: format!("localhost:{port}"), path: "/".into() };
+    let target = Target { host: "localhost".into(), port, secure: true, authority: format!("localhost:{port}"), path: "/".into(), pinned: None };
     let hops = vec![Hop::Http(at("127.0.0.1", proxy))];
     let opened = crate::runtime::rt::block_on(crate::runtime::rt::local(move || async move {
         let Tunnel::Tls(io) = tunnel::open_with(&hops, &target, tls).await? else { return Err("not TLS".to_owned()) };

@@ -27,6 +27,7 @@ use std::{
 };
 pub(crate) use upload::Chunks;
 pub use upload::{PIECES_IN_FLIGHT, Piece, Sent, Upload, pieces};
+pub use web::{BLOCKED, Mode, Policy, Redirect, Tainting};
 
 const HANDSHAKE: Seconds = Seconds(30);
 const CLOSING: Duration = Duration::from_secs(5);
@@ -47,6 +48,7 @@ pub enum Event {
     Binary(Vec<u8>),
     Close { code: u16, reason: String, clean: bool },
     Error(String),
+    Response { status: u16, status_text: String, headers: Vec<(String, String)>, url: String, redirected: bool, tainting: Tainting },
 }
 
 pub(crate) trait Events: Send + Sync + 'static {
@@ -140,14 +142,14 @@ async fn open_app(app: &str, port: u16) -> std::result::Result<Io, String> {
 
 impl Dial {
     fn is_local(&self) -> bool {
-        !matches!(self, Self::Url(_))
+        matches!(self, Self::Socket(_) | Self::App { .. })
     }
 
     async fn local(&self) -> std::result::Result<Io, String> {
         match self {
             Self::Socket(socket) => connect(socket).await,
             Self::App { app, port } => open_app(app, *port).await,
-            Self::Url(url) => Err(format!("{url} is not a backend")),
+            Self::Url(url) | Self::Web { url, .. } => Err(format!("{url} is not a backend")),
         }
     }
 }
@@ -173,6 +175,7 @@ pub enum Dial {
     Socket(String),
     App { app: String, port: u16 },
     Url(String),
+    Web { url: String, policy: Policy },
 }
 
 impl Dial {
@@ -199,20 +202,107 @@ impl Dial {
                 local_path(path)?;
                 Ok(self)
             }
-            Self::Url(url) => {
-                let parsed = url::Url::parse(url).map_err(|e| format!("bad URL {url:?}: {e}"))?;
-                if !schemes.contains(&parsed.scheme()) || parsed.host_str().is_none_or(str::is_empty) {
-                    return Err(format!("cannot reach {url:?}: the URL must be {} with a host", schemes.join(" or ")));
-                }
-                if !parsed.username().is_empty() || parsed.password().is_some() {
-                    return Err(format!("cannot reach {url:?}: credentials in the URL"));
-                }
-                let mut parsed = parsed;
-                parsed.set_fragment(None);
-                Ok(Self::Url(parsed.into()))
-            }
+            Self::Url(url) => Ok(Self::Url(checked_url(url, schemes)?)),
+            Self::Web { url, policy } => Ok(Self::Web { url: checked_url(url, schemes)?, policy: policy.clone() }),
         }
     }
+}
+
+fn checked_url(url: &str, schemes: &[&str]) -> Result<String, String> {
+    let parsed = url::Url::parse(url).map_err(|e| format!("bad URL {url:?}: {e}"))?;
+    if !schemes.contains(&parsed.scheme()) || parsed.host_str().is_none_or(str::is_empty) {
+        return Err(format!("cannot reach {url:?}: the URL must be {} with a host", schemes.join(" or ")));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(format!("cannot reach {url:?}: credentials in the URL"));
+    }
+    let mut parsed = parsed;
+    parsed.set_fragment(None);
+    Ok(parsed.into())
+}
+
+fn web_headers(to: &Dial, headers: Vec<(String, String)>) -> Vec<(String, String)> {
+    if !matches!(to, Dial::Web { .. }) {
+        return headers;
+    }
+    headers.into_iter().filter(|(name, value)| !web::forbidden(name, value)).collect()
+}
+
+fn dialed(io: IoBoxed, method: &Method, path: &str, host: &str) -> (ntex::client::ClientRequest, String) {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let dialed = format!("c{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    DIALED.with(|d| d.borrow_mut().insert(dialed.clone(), io));
+    let request = CLIENT.with(Clone::clone).request(method.clone(), format!("http://{dialed}{path}"));
+    (request.force_close().set_header(header::HOST, host), dialed)
+}
+
+async fn send(
+    request: ntex::client::ClientRequest,
+    headers: &[(String, String)],
+    body: Option<Upload>,
+    dialed: Option<String>,
+) -> std::result::Result<ntex::client::ClientResponse, Stop> {
+    let mut request = request.timeout(Millis::ZERO);
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let sent = match body {
+        Some(Upload::Bytes(body)) => request.send_body(body).await,
+        Some(Upload::Stream { size: Some(size), pieces }) => {
+            let chunks = Upload::Stream { size: Some(size), pieces }.chunks(BATCH);
+            let chunks = chunks.map(|chunk| chunk.map_err(|why| Rc::new(std::io::Error::other(why)) as Rc<dyn std::error::Error>));
+            request.send_body(SizedStream::new(size, chunks)).await
+        }
+        Some(streamed @ Upload::Stream { size: None, .. }) => {
+            request.send_stream(streamed.chunks(BATCH).map(|chunk| chunk.map_err(std::io::Error::other))).await
+        }
+        None => request.send().await,
+    };
+    if let Some(dialed) = dialed {
+        DIALED.with(|d| d.borrow_mut().remove(&dialed));
+    }
+    sent.map_err(Stop::caused)
+}
+
+async fn relay(mut response: ntex::client::ClientResponse, events: &impl Events) -> std::result::Result<(), Stop> {
+    let mut batch = Vec::new();
+    let mut sending = None;
+    let mut end = None;
+    loop {
+        if sending.is_none() && !batch.is_empty() {
+            sending = Some(Box::pin(events.emit(Event::Chunk(std::mem::take(&mut batch)))));
+        }
+        let reading = end.is_none() && batch.len() < BATCH;
+        if sending.is_none() && !reading {
+            break;
+        }
+        let step = poll_fn(|cx| {
+            if let Some(sent) = sending.as_mut()
+                && let Poll::Ready(sent) = sent.as_mut().poll(cx)
+            {
+                return Poll::Ready(Body::Sent(sent));
+            }
+            if reading && let Poll::Ready(read) = response.poll_next_unpin(cx) {
+                return Poll::Ready(Body::Read(read));
+            }
+            Poll::Pending
+        })
+        .await;
+        match step {
+            Body::Sent(true) => sending = None,
+            Body::Sent(false) => return Err(Stop::Gone),
+            Body::Read(Some(Ok(chunk))) => batch.extend_from_slice(&chunk),
+            Body::Read(Some(Err(error))) => end = Some(Err(Stop::caused(error))),
+            Body::Read(None) => end = Some(Ok(())),
+        }
+    }
+    if let Some(Err(stop)) = end {
+        return Err(stop);
+    }
+    if !events.emit(Event::End).await {
+        return Err(Stop::Gone);
+    }
+    Ok(())
 }
 
 fn headers(pairs: Vec<Vec<String>>, owned: &[&[&str]]) -> Result<(String, Vec<(String, String)>), String> {
@@ -256,7 +346,11 @@ impl Exchange {
         if !is_token(&method) {
             return Err("method must be an HTTP token".into());
         }
+        if matches!(to, Dial::Web { .. }) && web::forbidden_method(&method) {
+            return Err(format!("{method} is a forbidden method"));
+        }
         let (host, headers) = headers(pairs, &[FRAMING])?;
+        let headers = web_headers(&to, headers);
         Ok(Self { to, method, path, host, headers, body })
     }
 
@@ -295,88 +389,35 @@ impl Exchange {
                 }
             }
         }
-        static NEXT: AtomicU32 = AtomicU32::new(0);
         let method = Method::from_bytes(self.method.as_bytes()).map_err(Stop::caused)?;
-        let dial = |io: IoBoxed, path: &str, host: &str| {
-            let dialed = format!("c{}", NEXT.fetch_add(1, Ordering::Relaxed));
-            DIALED.with(|d| d.borrow_mut().insert(dialed.clone(), io));
-            let request = CLIENT.with(Clone::clone).request(method.clone(), format!("http://{dialed}{path}"));
-            (request.force_close().set_header(header::HOST, host), Some(dialed))
+        let to = match self.to {
+            Dial::Web { url, policy } => {
+                let url = url::Url::parse(&url).map_err(Stop::caused)?;
+                return web::Fetch { url, policy, method, headers: self.headers, body: self.body }.run(events, proxies).await;
+            }
+            to => to,
         };
-        let (mut request, dialed) = match &self.to {
-            Dial::Socket(_) | Dial::App { .. } => dial(self.to.local().await.map_err(Stop::Failed)?.boxed(), &self.path, &self.host),
+        let (request, dialed) = match &to {
+            Dial::Socket(_) | Dial::App { .. } | Dial::Web { .. } => {
+                let (request, dialed) = dialed(to.local().await.map_err(Stop::Failed)?.boxed(), &method, &self.path, &self.host);
+                (request, Some(dialed))
+            }
             Dial::Url(url) => match proxy::route(proxies, url).await {
                 proxy::Route::Direct => (crate::runtime::http::client().request(method.clone(), url.as_str()).no_decompress(), None),
                 proxy::Route::Through(hops, target) => {
-                    let (request, dialed) = dial(proxy::open(&hops, &target).await.map_err(Stop::Failed)?.boxed(), &target.path, &target.authority);
-                    (request.no_decompress(), dialed)
+                    let (request, dialed) = dialed(proxy::open(&hops, &target).await.map_err(Stop::Failed)?.boxed(), &method, &target.path, &target.authority);
+                    (request.no_decompress(), Some(dialed))
                 }
             },
         };
-        request = request.timeout(Millis::ZERO);
-        for (name, value) in &self.headers {
-            request = request.header(name.as_str(), value.as_str());
-        }
-        let sent = match self.body {
-            Some(Upload::Bytes(body)) => request.send_body(body).await,
-            Some(Upload::Stream { size: Some(size), pieces }) => {
-                let chunks = Upload::Stream { size: Some(size), pieces }.chunks(BATCH);
-                let chunks = chunks.map(|chunk| chunk.map_err(|why| Rc::new(std::io::Error::other(why)) as Rc<dyn std::error::Error>));
-                request.send_body(SizedStream::new(size, chunks)).await
-            }
-            Some(streamed @ Upload::Stream { size: None, .. }) => {
-                request.send_stream(streamed.chunks(BATCH).map(|chunk| chunk.map_err(std::io::Error::other))).await
-            }
-            None => request.send().await,
-        };
-        if let Some(dialed) = dialed {
-            DIALED.with(|d| d.borrow_mut().remove(&dialed));
-        }
-        let mut response = sent.map_err(Stop::caused)?;
+        let response = send(request, &self.headers, self.body, dialed).await?;
         let status = response.status();
         let headers = response.headers().iter().map(|(name, value)| (name.as_str().to_owned(), String::from_utf8_lossy(value.as_bytes()).trim().to_owned()));
         let head = Event::Head { status: status.as_u16(), status_text: status.canonical_reason().unwrap_or_default().into(), headers: headers.collect() };
         if !events.emit(head).await {
             return Err(Stop::Gone);
         }
-        let mut batch = Vec::new();
-        let mut sending = None;
-        let mut end = None;
-        loop {
-            if sending.is_none() && !batch.is_empty() {
-                sending = Some(Box::pin(events.emit(Event::Chunk(std::mem::take(&mut batch)))));
-            }
-            let reading = end.is_none() && batch.len() < BATCH;
-            if sending.is_none() && !reading {
-                break;
-            }
-            let step = poll_fn(|cx| {
-                if let Some(sent) = sending.as_mut()
-                    && let Poll::Ready(sent) = sent.as_mut().poll(cx)
-                {
-                    return Poll::Ready(Body::Sent(sent));
-                }
-                if reading && let Poll::Ready(read) = response.poll_next_unpin(cx) {
-                    return Poll::Ready(Body::Read(read));
-                }
-                Poll::Pending
-            })
-            .await;
-            match step {
-                Body::Sent(true) => sending = None,
-                Body::Sent(false) => return Err(Stop::Gone),
-                Body::Read(Some(Ok(chunk))) => batch.extend_from_slice(&chunk),
-                Body::Read(Some(Err(error))) => end = Some(Err(Stop::caused(error))),
-                Body::Read(None) => end = Some(Ok(())),
-            }
-        }
-        if let Some(Err(stop)) = end {
-            return Err(stop);
-        }
-        if !events.emit(Event::End).await {
-            return Err(Stop::Gone);
-        }
-        Ok(())
+        relay(response, events).await
     }
 }
 
@@ -403,6 +444,7 @@ impl Upgrade {
     fn new(to: Dial, path: String, pairs: Vec<Vec<String>>, protocols: Vec<String>) -> Result<Self, String> {
         let to = to.check(&path, &["ws", "wss"])?;
         let (host, headers) = headers(pairs, &[FRAMING, HANDSHAKE_HEADERS])?;
+        let headers = web_headers(&to, headers);
         for (i, protocol) in protocols.iter().enumerate() {
             if !is_token(protocol) || protocols[..i].contains(protocol) {
                 return Err(format!("bad or repeated protocol {protocol:?}"));
@@ -419,11 +461,29 @@ impl Upgrade {
         for (name, value) in &self.headers {
             config = config.and_then(|c| c.set_header(name.as_str(), value.as_str()));
         }
+        if let Dial::Web { policy, .. } = &self.to {
+            config = config.and_then(|c| c.set_header(header::ORIGIN, policy.handshake_origin().as_str()));
+        }
         let config: ntex::SharedCfg =
             ntex::SharedCfg::new("acde-fetch").add(config.map_err(|error| error.to_string())?).add(crate::runtime::http::tls_config()).into();
         let (io, codec, response) = match &self.to {
             Dial::Socket(_) | Dial::App { .. } => over(self.to.local().await?, format!("http://localhost{}", self.path), config).await?,
-            Dial::Url(url) => match proxy::route(proxies, url).await {
+            Dial::Web { url, policy } if !policy.private_network => {
+                let parsed = url::Url::parse(url).map_err(|error| error.to_string())?;
+                policy.check(&parsed).map_err(|why| web::refused(&parsed, why))?;
+                let (hops, target) = match web::connect(&parsed, policy, proxies).await {
+                    Ok(Some(pinned)) => pinned,
+                    Ok(None) => return Err("no address to reach".into()),
+                    Err(Stop::Failed(why)) => return Err(why),
+                    Err(Stop::Gone) => return Err("closed".into()),
+                };
+                let uri = format!("http://{}{}", target.authority, target.path);
+                match proxy::open(&hops, &target).await? {
+                    proxy::Tunnel::Plain(io) => over(io, uri, config).await?,
+                    proxy::Tunnel::Tls(io) => over(io, uri, config).await?,
+                }
+            }
+            Dial::Url(url) | Dial::Web { url, .. } => match proxy::route(proxies, url).await {
                 proxy::Route::Direct => direct(url, config).await?,
                 proxy::Route::Through(hops, target) => {
                     let uri = format!("http://{}{}", target.authority, target.path);
@@ -676,6 +736,8 @@ impl Drop for FetchClient {
     }
 }
 
+mod address;
 #[cfg(test)]
 mod tests;
 mod upload;
+mod web;
