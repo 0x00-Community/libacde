@@ -878,6 +878,7 @@ fn web_policy(mode: Mode) -> Policy {
         tainted: false,
         unreachable: vec!["http://acde.local".into()],
         served: None,
+        share: Share::default(),
     }
 }
 

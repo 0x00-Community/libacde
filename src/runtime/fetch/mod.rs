@@ -14,6 +14,7 @@ use ntex::time::{Deadline, Millis, Seconds};
 use ntex::url::Url;
 use ntex::util::BytePageSize;
 use ntex::ws::{CloseCode, CloseReason, Codec, Message, WsClient, WsClientConfig};
+pub use share::{Held, Share};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -52,7 +53,7 @@ pub enum Event {
     Close { code: u16, reason: String, clean: bool },
     Error(String),
     Response { status: u16, status_text: String, headers: Vec<(String, String)>, url: String, redirected: bool, tainting: Tainting },
-    Sealed { body: Vec<u8>, destination: Destination, encoding: &'static encoding_rs::Encoding },
+    Sealed { body: Vec<u8>, destination: Destination, encoding: &'static encoding_rs::Encoding, held: share::Held },
 }
 
 pub(crate) trait Events: Send + Sync + 'static {
@@ -745,6 +746,9 @@ impl Drop for FetchClient {
 
 mod address;
 mod orb;
+mod share;
+#[cfg(test)]
+mod share_tests;
 #[cfg(test)]
 mod tests;
 mod upload;

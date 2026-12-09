@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_channel::oneshot;
 
-use crate::runtime::{Deliver, Dial, FetchClient, FetchDestination, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect, Piece, Sent, Upload};
+use crate::runtime::{
+    Deliver, Dial, FetchClient, FetchDestination, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect, FetchShare, Piece, Sent, Upload,
+};
 
 use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Later, Settle, Slab, Value};
 use crate::host::sealed::{self, Sealed};
@@ -42,6 +44,7 @@ struct State {
     sockets: Option<PathBuf>,
     app: Option<String>,
     window: Option<u64>,
+    share: FetchShare,
     client: Option<FetchClient>,
     open: Slab<Open>,
 }
@@ -66,7 +69,7 @@ pub(crate) fn config_of(init: &serde_json::Value) -> Config {
     let app = by_app(init, sockets.is_some());
     let window =
         (init.get("kind").and_then(serde_json::Value::as_str) == Some("window")).then(|| init.get("window").and_then(serde_json::Value::as_u64)).flatten();
-    Config { sockets, app, window }
+    Config { sockets, app, window, share: FetchShare::default() }
 }
 
 #[derive(Clone, Default)]
@@ -74,13 +77,18 @@ pub struct Config {
     sockets: Option<PathBuf>,
     app: Option<String>,
     window: Option<u64>,
+    share: FetchShare,
 }
 
 pub fn config() -> Config {
     STATE.with(|s| {
         let s = s.borrow();
-        Config { sockets: s.sockets.clone(), app: s.app.clone(), window: s.window }
+        Config { sockets: s.sockets.clone(), app: s.app.clone(), window: s.window, share: s.share.clone() }
     })
+}
+
+pub(crate) fn frame_config() -> Config {
+    Config { share: STATE.with(|s| s.borrow().share.clone()), ..Config::default() }
 }
 
 /// the header that names the window a request to the app's own backend comes from; the runtime writes it, a page cannot
@@ -241,12 +249,13 @@ fn outgoing(
     Ok((path, headers))
 }
 
-pub(crate) fn adopt(Config { sockets, app, window }: Config) {
+pub(crate) fn adopt(Config { sockets, app, window, share }: Config) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.sockets = sockets;
         s.app = app;
         s.window = window;
+        s.share = share;
     });
 }
 
@@ -290,6 +299,7 @@ fn policy(options: &serde_json::Value) -> FetchPolicy {
                 )
             })
             .flatten(),
+        share: STATE.with(|s| s.borrow().share.clone()),
     }
 }
 
@@ -344,7 +354,7 @@ fn event_value(event: Event) -> Value {
             }
             vec![("type", "error".into()), ("message", crate::runtime::NETWORK_ERROR.into())]
         }
-        Event::Sealed { body, destination, encoding } => match sealed::hold(Sealed { body, destination, encoding }) {
+        Event::Sealed { body, destination, encoding, held } => match sealed::hold(Sealed { body, destination, encoding, _held: held }) {
             Ok(handle) => vec![("type", "sealed".into()), ("handle", handle.into())],
             Err(message) => vec![("type", "error".into()), ("message", message.into())],
         },

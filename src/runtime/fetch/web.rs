@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_util::StreamExt;
 use ntex::client::ClientResponse;
@@ -7,6 +6,7 @@ use ntex::http::{Method, StatusCode};
 use url::Url;
 
 use super::orb::{Orb, Verdict};
+use super::share::{Held, Share};
 use super::{Event, Events, Stop, Upload, address};
 use crate::runtime::proxy;
 
@@ -15,8 +15,6 @@ pub const NETWORK_ERROR: &str = "network error";
 
 const MAX_REDIRECTS: u32 = 20;
 pub const OPAQUE_MAX_BYTES: usize = 64 << 20;
-const OPAQUE_BUDGET: usize = 256 << 20;
-static OPAQUE: Budget = Budget::new(OPAQUE_BUDGET);
 const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const BODY_HEADERS: [&str; 5] = ["content-type", "content-encoding", "content-language", "content-location", "content-length"];
 const SAFE_RESPONSE: [&str; 7] = ["cache-control", "content-language", "content-length", "content-type", "expires", "last-modified", "pragma"];
@@ -166,6 +164,7 @@ pub struct Policy {
     pub tainted: bool,
     pub unreachable: Vec<String>,
     pub served: Option<Served>,
+    pub share: Share,
 }
 
 impl Policy {
@@ -525,7 +524,7 @@ impl Fetch {
                 continue;
             }
             if tainting == Tainting::Opaque {
-                return opaque(response, status, &all, &url, policy.destination, events).await;
+                return opaque(response, status, &all, &url, (policy.destination, &policy.share), events).await;
             }
             let head = Event::Response {
                 status,
@@ -543,54 +542,14 @@ impl Fetch {
     }
 }
 
-struct Budget {
-    most: usize,
-    held: AtomicUsize,
-}
-
-impl Budget {
-    const fn new(most: usize) -> Self {
-        Self { most, held: AtomicUsize::new(0) }
-    }
-
-    fn hold(&self) -> Held<'_> {
-        Held { budget: self, size: 0 }
-    }
-}
-
-struct Held<'a> {
-    budget: &'a Budget,
-    size: usize,
-}
-
-impl Held<'_> {
-    fn grow(&mut self, more: usize) -> bool {
-        let most = self.budget.most;
-        let taken = self.budget.held.try_update(Ordering::AcqRel, Ordering::Acquire, |now| now.checked_add(more).filter(|sum| *sum <= most)).is_ok();
-        if taken {
-            self.size += more;
-        }
-        taken
-    }
-}
-
-impl Drop for Held<'_> {
-    fn drop(&mut self) {
-        self.budget.held.fetch_sub(self.size, Ordering::AcqRel);
-    }
-}
-
-fn kept(body: &[u8], held: &mut Held<'_>, more: usize) -> Result<(), Stop> {
+fn kept(body: &[u8], held: &mut Held, more: usize) -> Result<(), Stop> {
     if body.len() > OPAQUE_MAX_BYTES {
         return Err(Stop::Failed(format!("the response is larger than {} MiB", OPAQUE_MAX_BYTES >> 20)));
     }
-    if !held.grow(more) {
-        return Err(Stop::Failed(format!("the runtime already holds {} MiB of opaque responses", held.budget.most >> 20)));
-    }
-    Ok(())
+    held.grow(more).map_err(|short| Stop::Failed(short.to_string()))
 }
 
-async fn read(response: &mut Response, body: &mut Vec<u8>, wanted: usize, held: &mut Held<'_>) -> Result<bool, Stop> {
+async fn read(response: &mut Response, body: &mut Vec<u8>, wanted: usize, held: &mut Held, idle: std::time::Duration) -> Result<bool, Stop> {
     let response = match response {
         Response::Network(response) => response,
         Response::Local(local) => {
@@ -601,7 +560,9 @@ async fn read(response: &mut Response, body: &mut Vec<u8>, wanted: usize, held: 
         }
     };
     while body.len() < wanted {
-        match response.next().await {
+        let next =
+            ntex::time::timeout(idle, response.next()).await.map_err(|()| Stop::Failed(format!("no byte of the response arrived for {} s", idle.as_secs())))?;
+        match next {
             Some(Ok(chunk)) => {
                 body.extend_from_slice(&chunk);
                 kept(body, held, chunk.len())?;
@@ -637,38 +598,45 @@ async fn opaque(
     status: u16,
     headers: &[(String, String)],
     url: &Url,
-    destination: Destination,
+    (destination, share): (Destination, &Share),
     events: &impl Events,
 ) -> Result<(), Stop> {
     let orb = Orb::new(status, headers);
-    let mut held = OPAQUE.hold();
-    let mut body = Vec::new();
-    let mut complete = false;
-    loop {
-        match orb.check(&body, complete) {
-            Verdict::Allowed => break,
-            Verdict::Blocked(why) => return Err(blocked(url, why)),
-            Verdict::Wants(size) => complete = read(&mut response, &mut body, size, &mut held).await?,
+    let patience = share.patience();
+    let (mut held, mut body) = (share.hold(), Vec::new());
+    let buffered = async {
+        let mut complete = false;
+        loop {
+            match orb.check(&body, complete) {
+                Verdict::Allowed => break,
+                Verdict::Blocked(why) => return Err(blocked(url, why)),
+                Verdict::Wants(size) => complete = read(&mut response, &mut body, size, &mut held, patience.idle).await?,
+            }
         }
-    }
-    if destination == Destination::Script && !orb.mime.as_ref().is_some_and(super::orb::Mime::is_javascript) && !complete {
-        complete = read(&mut response, &mut body, usize::MAX, &mut held).await?;
-    }
-    if let Some(why) = unfit(destination, status, &orb, &body) {
-        return Err(blocked(url, why));
-    }
-    if destination.seals() && !complete {
-        read(&mut response, &mut body, usize::MAX, &mut held).await?;
-    }
+        if destination == Destination::Script && !orb.mime.as_ref().is_some_and(super::orb::Mime::is_javascript) && !complete {
+            complete = read(&mut response, &mut body, usize::MAX, &mut held, patience.idle).await?;
+        }
+        if let Some(why) = unfit(destination, status, &orb, &body) {
+            return Err(blocked(url, why));
+        }
+        if destination.seals() && !complete {
+            read(&mut response, &mut body, usize::MAX, &mut held, patience.idle).await?;
+        }
+        Ok(())
+    };
+    ntex::time::timeout(patience.whole, buffered)
+        .await
+        .map_err(|()| Stop::Failed(format!("the response did not end within {} s", patience.whole.as_secs())))??;
     drop(response);
+    let sealed = destination.seals().then_some((body, held));
     let hidden =
         Event::Response { status: 0, status_text: String::new(), headers: Vec::new(), url: String::new(), redirected: false, tainting: Tainting::Opaque };
     if !events.emit(hidden).await {
         return Err(Stop::Gone);
     }
-    if destination.seals() {
+    if let Some((body, held)) = sealed {
         let encoding = orb.mime.as_ref().and_then(super::orb::Mime::encoding).unwrap_or(encoding_rs::UTF_8);
-        if !events.emit(Event::Sealed { body, destination, encoding }).await {
+        if !events.emit(Event::Sealed { body, destination, encoding, held }).await {
             return Err(Stop::Gone);
         }
     }
@@ -737,20 +705,6 @@ mod tests {
 
     fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
         list.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
-    }
-
-    #[test]
-    fn opaque_bodies_share_one_budget_and_give_it_back_when_done() {
-        let budget = Budget::new(10);
-        let mut first = budget.hold();
-        let mut second = budget.hold();
-        assert!(first.grow(6));
-        assert!(!second.grow(5), "past the budget");
-        assert!(second.grow(4));
-        drop(first);
-        assert!(second.grow(5));
-        drop(second);
-        assert_eq!(budget.held.load(Ordering::Acquire), 0);
     }
 
     #[test]

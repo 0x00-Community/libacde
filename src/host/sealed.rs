@@ -12,6 +12,7 @@ pub(crate) struct Sealed {
     pub body: Vec<u8>,
     pub destination: Destination,
     pub encoding: &'static encoding_rs::Encoding,
+    pub _held: crate::runtime::FetchHeld,
 }
 
 #[derive(Default)]
@@ -62,7 +63,7 @@ mod tests {
     use super::*;
 
     fn sealed(destination: Destination, size: usize) -> Sealed {
-        Sealed { body: vec![7; size], destination, encoding: encoding_rs::UTF_8 }
+        Sealed { body: vec![7; size], destination, encoding: encoding_rs::UTF_8, _held: crate::runtime::FetchShare::default().hold() }
     }
 
     #[test]

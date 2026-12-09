@@ -34,6 +34,7 @@ pub(super) fn start(
     platform: crate::host::platform::Shared,
     origin: crate::host::origin::Held,
 ) -> Result<Running, String> {
+    let grants = Grants { backend: crate::host::backend::frame_config(), ..grants };
     let (mailbox, stop) = (Mailbox::default(), Arc::new(Stop::default()));
     let start = crate::host::j8web::Start {
         name,

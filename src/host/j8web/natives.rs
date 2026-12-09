@@ -315,7 +315,12 @@ mod tests {
                 .enter(|a| {
                     <HostOnly as j8::Host>::install(a);
                     super::super::seal(a).map(|()| {
-                        let sealed = |body: &[u8], destination| Sealed { body: body.to_vec(), destination, encoding: encoding_rs::UTF_8 };
+                        let sealed = |body: &[u8], destination| Sealed {
+                            body: body.to_vec(),
+                            destination,
+                            encoding: encoding_rs::UTF_8,
+                            _held: crate::runtime::FetchShare::default().hold(),
+                        };
                         let script = hold(sealed(b"globalThis.ran = 'sealed'; ['J8PROBE', 'value']", FetchDestination::Script));
                         (script.expect("held"), hold(sealed(b"globalThis.image = 1", FetchDestination::Image)).expect("held"))
                     })
@@ -348,8 +353,12 @@ mod tests {
                 .enter(|a| {
                     <HostOnly as j8::Host>::install(a);
                     super::super::seal(a).map(|()| {
-                        let sealed =
-                            |body: &[u8]| Sealed { body: body.to_vec(), destination: crate::runtime::FetchDestination::Script, encoding: encoding_rs::UTF_8 };
+                        let sealed = |body: &[u8]| Sealed {
+                            body: body.to_vec(),
+                            destination: crate::runtime::FetchDestination::Script,
+                            encoding: encoding_rs::UTF_8,
+                            _held: crate::runtime::FetchShare::default().hold(),
+                        };
                         [&b"J8PROBE_TOKEN_abc"[..], b"throw new Error('J8PROBE in a message')", b"J8PROBE secret words"]
                             .map(|body| hold(sealed(body)).expect("held"))
                     })
@@ -381,8 +390,12 @@ mod tests {
                 .enter(|a| {
                     <HostOnly as j8::Host>::install(a);
                     super::super::seal(a).map(|()| {
-                        let sealed =
-                            |body: &[u8]| Sealed { body: body.to_vec(), destination: crate::runtime::FetchDestination::Script, encoding: encoding_rs::UTF_8 };
+                        let sealed = |body: &[u8]| Sealed {
+                            body: body.to_vec(),
+                            destination: crate::runtime::FetchDestination::Script,
+                            encoding: encoding_rs::UTF_8,
+                            _held: crate::runtime::FetchShare::default().hold(),
+                        };
                         bodies.iter().map(|body| hold(sealed(body)).expect("held")).collect::<Vec<_>>()
                     })
                 })
