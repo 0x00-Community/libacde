@@ -33,14 +33,6 @@ function own(object: object, key: PropertyKey): unknown {
   return found !== undefined && hasOwn(found, 'value') ? found.value : undefined
 }
 
-function data(object: object, key: PropertyKey): unknown {
-  for (let at: object | null = object; at !== null; at = getPrototypeOf(at) as object | null) {
-    const found = getOwnPropertyDescriptor(at, key)
-    if (found !== undefined) return hasOwn(found, 'value') ? found.value : undefined
-  }
-  return undefined
-}
-
 function put(object: object, key: PropertyKey, value: unknown): void {
   defineProperty(object, key, { __proto__: null, value, writable: true, enumerable: true, configurable: true } as PropertyDescriptor)
 }
@@ -130,7 +122,7 @@ export class Rpc {
       try {
         if (fn) await apply(fn, undefined, isArray(args) ? args : [])
       } catch (error) {
-        Log.write(Level.Warn, 'acde_host', `callback failed: ${text(data(error as object, 'message'))}`)
+        Log.write(Level.Warn, 'acde_host', `callback failed: ${isError(error) ? text(error.message) : text(error)}`)
       }
       return
     }
@@ -217,7 +209,7 @@ export class Rpc {
       const value = own(error, key)
       if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') put(fields, key, value)
     }
-    return { name: text(data(error, 'name')), message: text(data(error, 'message')), fields }
+    return { name: text(error.name), message: text(error.message), fields }
   }
 
   static #error(remote: unknown): Error {

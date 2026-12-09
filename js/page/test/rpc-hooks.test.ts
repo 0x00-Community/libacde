@@ -15,7 +15,9 @@ function realm(): vm.Context {
   const context = vm.createContext({})
   vm.runInContext(glue, context, { filename: 'rpc.js' })
   vm.runInContext(`
-    __rpc.bindNatives({ host: { logEnabled: () => false, log() {}, clock: () => 0 } })
+    globalThis.__logged = []
+    __rpc.bindNatives({ host: { logEnabled: () => false, log(level, target, text) { __logged[__logged.length] = text }, clock: () => 0 } })
+    class Named extends Error { get name() { return 'NotAllowedError' } }
     globalThis.__arm = () => {
       const RA = Reflect.apply, RC = Reflect.construct, GD = Reflect.getOwnPropertyDescriptor, DP = Reflect.defineProperty, OK = Reflect.ownKeys
       const hits = []
@@ -83,6 +85,7 @@ function realm(): vm.Context {
           args[0]('back', { deep: ['x'] })
           return 'called'
         }
+        if (method === 'named') throw new Named('not now')
         throw new TypeError('refused')
       })
       const { hits, stop } = __arm()
@@ -99,9 +102,16 @@ function realm(): vm.Context {
         const failed = a.call('svc', 'fail', [])
         await settle()
         try { await failed; out.failed = 'resolved' } catch (error) { out.failed = error.name + ': ' + error.message }
+        const named = a.call('svc', 'named', [])
+        await settle()
+        try { await named; out.named = 'resolved' } catch (error) { out.named = error.name + ': ' + error.message }
+        const throwing = a.call('svc', 'call back', [() => { throw 'a thrown string' }])
+        await settle()
+        out.thrown = await throwing
       } finally {
         stop()
       }
+      out.thrown = out.thrown + ' / ' + __logged.join(' | ')
       out.hits = hits
       done(out)
     }
@@ -113,6 +123,8 @@ interface Run {
   readonly echo: string
   readonly called: string
   readonly failed: string
+  readonly named: string
+  readonly thrown: string
   readonly hits: readonly string[]
 }
 
@@ -127,6 +139,8 @@ test("the glue's RPC calls, answers and callbacks run no builtin the page can pa
   assert.equal(run.echo, 'x:2')
   assert.equal(run.called, 'called back:x')
   assert.equal(run.failed, 'TypeError: refused')
+  assert.equal(run.named, 'NotAllowedError: not now', 'an error whose name is a getter keeps it')
+  assert.equal(run.thrown, 'called / callback failed: a thrown string', 'a callback may throw what it likes')
   const hooked = [...run.hits].filter((hit) => !hit.startsWith(RESOLVING_A_PROMISE_WITH_AN_OBJECT_READS_ITS_THEN))
   assert.deepEqual(hooked, [])
 })
