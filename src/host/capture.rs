@@ -29,6 +29,7 @@ impl Allowed {
 #[derive(Default)]
 struct State {
     allowed: Allowed,
+    opened: Allowed,
     salt: String,
     sources: HashMap<u32, Arc<Capture>>,
     next: u32,
@@ -133,35 +134,40 @@ fn permission_name(allowed: bool, kind: Kind) -> &'static str {
 
 struct Listed {
     device: Device,
-    exposed: bool,
+    ids: bool,
+    labels: bool,
 }
 
-fn list(allowed: Allowed, full: bool) -> Vec<Listed> {
+fn list(allowed: Allowed, opened: Allowed, full: bool) -> Vec<Listed> {
+    listed(capture::devices(), allowed, full, |kind| opened.kind(kind) || capture::permission(kind) == Permission::Granted)
+}
+
+fn listed(devices: Vec<Device>, allowed: Allowed, full: bool, exposed: impl Fn(Kind) -> bool) -> Vec<Listed> {
     let mut listed = Vec::new();
     for kind in [Kind::Microphone, Kind::Camera] {
         if !allowed.kind(kind) {
             continue;
         }
-        let exposed = full || capture::permission(kind) == Permission::Granted;
-        let found = capture::devices().into_iter().filter(|d| d.kind == kind);
-        if exposed {
-            listed.extend(found.map(|device| Listed { device, exposed }));
-        } else if let Some(device) = found.into_iter().next() {
-            listed.push(Listed { device, exposed });
+        let labels = exposed(kind);
+        let mut found = devices.iter().filter(|d| d.kind == kind).cloned();
+        if labels || full {
+            listed.extend(found.map(|device| Listed { device, ids: true, labels }));
+        } else if let Some(device) = found.next() {
+            listed.push(Listed { device, ids: false, labels: false });
         }
     }
     listed
 }
 
-fn describe(salt: &str, device: &Device, exposed: bool) -> Vec<(&'static str, Value)> {
-    let shown = |value: String| if exposed { Value::from(value) } else { Value::from("") };
+fn describe(salt: &str, device: &Device, ids: bool, labels: bool) -> Vec<(&'static str, Value)> {
+    let shown = |shown: bool, value: String| if shown { Value::from(value) } else { Value::from("") };
     let modes = device.modes.iter().map(|mode| Value::Array(vec![mode.width.into(), mode.height.into(), mode.frame_rate.into()])).collect();
     vec![
-        ("deviceId", shown(page_id(salt, &device.id))),
+        ("deviceId", shown(ids, page_id(salt, &device.id))),
         ("kind", kind_name(device.kind).into()),
-        ("label", shown(device.label.clone())),
-        ("groupId", shown(page_id(salt, &device.group))),
-        ("facingMode", device.facing.filter(|_| exposed).map_or(Value::Null, Value::from)),
+        ("label", shown(labels, device.label.clone())),
+        ("groupId", shown(ids, page_id(salt, &device.group))),
+        ("facingMode", device.facing.filter(|_| ids).map_or(Value::Null, Value::from)),
         ("modes", Value::Array(modes)),
         ("channelCount", device.channels.into()),
     ]
@@ -194,6 +200,10 @@ fn open(kind: Kind, wanted: &str, mode: Option<Mode>, allowed: bool, salt: Strin
 fn opened(Opened { salt, capture }: Opened, post: Post) -> Value {
     let capture = Arc::new(capture);
     let id = with_state(|s| {
+        match capture.device().kind {
+            Kind::Camera => s.opened.camera = true,
+            Kind::Microphone => s.opened.microphone = true,
+        }
         s.next += 1;
         s.sources.insert(s.next, capture.clone());
         s.next
@@ -202,7 +212,7 @@ fn opened(Opened { salt, capture }: Opened, post: Post) -> Value {
     let frame = capture.frame().map(|(_, f)| (f.width, f.height));
     let (width, height) = frame.or(capture.mode().map(|m| (m.width, m.height))).unwrap_or((0, 0));
     let frame_rate = capture.mode().map_or(0.0, |m| m.frame_rate);
-    let mut summary = describe(&salt, capture.device(), true);
+    let mut summary = describe(&salt, capture.device(), true, true);
     summary.extend([("source", id.into()), ("width", width.into()), ("height", height.into()), ("frameRate", frame_rate.into())]);
     Value::Object(summary)
 }
@@ -223,12 +233,12 @@ fn kind_arg(args: &mut dyn Args, what: &str) -> Result<Kind, Error> {
 crate::host::binding::natives! { pub(crate) CAPTURE:
     "devices" => fn devices(args) {
         let full = args.bool(0);
-        let (allowed, salt) = with_state(|s| (s.allowed, s.salt.clone()));
+        let (allowed, opened, salt) = with_state(|s| (s.allowed, s.opened, s.salt.clone()));
         let described = move |listed: Vec<Listed>| {
-            let devices = listed.iter().map(|Listed { device, exposed }| Value::Object(describe(&salt, device, *exposed)));
+            let devices = listed.iter().map(|Listed { device, ids, labels }| Value::Object(describe(&salt, device, *ids, *labels)));
             Ok(Value::Array(devices.collect()))
         };
-        Ok(Value::Later(Later::then(Runner::Thread("acde-capture"), move || Ok(list(allowed, full)), described)))
+        Ok(Value::Later(Later::then(Runner::Thread("acde-capture"), move || Ok(list(allowed, opened, full)), described)))
     }
     "permission" => fn permission(args) {
         let kind = kind_arg(args, "permission")?;
@@ -270,5 +280,38 @@ crate::host::binding::natives! { pub(crate) CAPTURE:
         let Some(callback) = args.callback(0) else { return Err(Error::new(ErrorKind::Type, "capture.onEnded: not a function")) };
         with_state(|s| s.on_ended = Some(callback));
         Ok(Value::Undefined)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn camera(id: &str, label: &str) -> Device {
+        Device { id: id.into(), kind: Kind::Camera, label: label.into(), group: id.into(), facing: Some("user"), modes: Vec::new(), channels: 0 }
+    }
+
+    fn labels(listed: &[Listed]) -> Vec<String> {
+        listed
+            .iter()
+            .map(|Listed { device, ids, labels }| match describe("app", device, *ids, *labels).into_iter().find(|(name, _)| *name == "label") {
+                Some((_, Value::String(label))) => label,
+                _ => String::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_page_asking_for_the_full_list_sees_no_labels_before_it_may_use_the_device() {
+        let devices = vec![camera("front", "FaceTime HD Camera"), camera("desk", "Desk Camera")];
+        let allowed = Allowed { camera: true, microphone: false };
+        let full = listed(devices.clone(), allowed, true, |_| false);
+        assert_eq!(full.len(), 2, "the page can still choose among the cameras");
+        assert_eq!(labels(&full), ["", ""]);
+        let plain = listed(devices.clone(), allowed, false, |_| false);
+        assert_eq!((plain.len(), plain[0].ids), (1, false), "before permission one device per kind, with no id");
+        let granted = listed(devices.clone(), allowed, false, |kind| kind == Kind::Camera);
+        assert_eq!(labels(&granted), ["FaceTime HD Camera", "Desk Camera"]);
+        assert!(listed(devices, Allowed::default(), true, |_| true).is_empty(), "no grant, no devices");
     }
 }
