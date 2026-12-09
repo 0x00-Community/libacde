@@ -183,7 +183,7 @@ fn inline_svg_parsed_from_html_serializes_with_its_default_namespace() {
 }
 
 #[test]
-fn redundant_default_namespaces_drop_and_attribute_prefixes_stay_when_free() {
+fn redundant_default_namespaces_drop_and_free_attribute_prefixes_stay() {
     let (_d, dom) = page();
     for (text, expected) in [
         ("<root><child xmlns=''/></root>", "<root><child/></root>"),
@@ -203,10 +203,71 @@ fn redundant_default_namespaces_drop_and_attribute_prefixes_stay_when_free() {
         dom.serialize_xml(r).unwrap(),
         r#"<root xmlns:xl="http://www.w3.org/1999/xlink" xl:type="v" xmlns:ns1="urn:x" ns1:plain="p" xmlns:ns2="urn:y" ns2:taken="t"/>"#
     );
+}
+
+fn names(dom: &Dom, id: u32) -> Vec<String> {
+    let mut out = vec![format!("{} {}", dom.namespace_uri(id).unwrap(), dom.local_name(id).unwrap())];
+    let attrs = dom.attributes_ns(id).unwrap();
+    out.extend(attrs.chunks(4).filter(|a| a[0] != "http://www.w3.org/2000/xmlns/").map(|a| format!("{} {}={}", a[0], a[2], a[3])));
+    let mut child = dom.first_child(id).unwrap();
+    while child != NONE {
+        if dom.node_type(child).unwrap() == NodeType::Element {
+            out.extend(names(dom, child));
+        }
+        child = dom.next_sibling(child).unwrap();
+    }
+    out
+}
+
+type Mutation = fn(&Dom, u32);
+
+#[test]
+fn prefixes_in_scope_for_another_namespace_are_not_reused_so_namespaces_survive_a_reparse() {
+    let (_d, dom) = page();
+    let cases: [(&str, Mutation, &str); 4] = [
+        (
+            "<r xmlns:p='A'><p:c/></r>",
+            |dom, r| dom.set_attribute_ns(dom.first_child(r).unwrap(), "B", "p", "a", "1").map(drop).unwrap(),
+            r#"<r xmlns:p="A"><p:c xmlns:ns1="B" ns1:a="1"/></r>"#,
+        ),
+        (
+            "<r xmlns:p='A'><c/></r>",
+            |dom, r| {
+                let c = dom.first_child(r).unwrap();
+                dom.set_attribute_ns(c, "B", "p", "a", "1").unwrap();
+                dom.set_attribute_ns(c, "A", "p", "b", "2").unwrap();
+            },
+            r#"<r xmlns:p="A"><c xmlns:ns1="B" ns1:a="1" p:b="2"/></r>"#,
+        ),
+        (
+            "<r/>",
+            |dom, r| {
+                let e = dom.create_element_ns("A", "p", "e").unwrap();
+                dom.insert_before(r, e, NONE).unwrap();
+                dom.set_attribute_ns(e, "B", "p", "a", "1").unwrap();
+            },
+            r#"<r><p:e xmlns:p="A" xmlns:ns1="B" ns1:a="1"/></r>"#,
+        ),
+        (
+            "<el1 xmlns:p='u1' xmlns:q='u1'><el2 xmlns:q='u2'/></el1>",
+            |dom, r| dom.set_attribute_ns(dom.first_child(r).unwrap(), "u1", "", "name", "v").map(drop).unwrap(),
+            r#"<el1 xmlns:p="u1" xmlns:q="u1"><el2 xmlns:q="u2" p:name="v"/></el1>"#,
+        ),
+    ];
+    for (text, change, expected) in cases {
+        let doc = dom.parse_xml(text, "application/xml", "http://acde.local/").unwrap();
+        let r = root(&dom, doc);
+        change(&dom, r);
+        let markup = dom.serialize_xml(doc).unwrap();
+        assert_eq!(markup, expected, "{text}");
+        let again = dom.parse_xml(&markup, "application/xml", "http://acde.local/").unwrap();
+        assert_eq!(names(&dom, root(&dom, again)), names(&dom, r), "{text}");
+        assert_eq!(dom.serialize_xml(again).unwrap(), markup, "{text}");
+    }
     let doc = dom.parse_xml("<r xmlns:p='u1'><c/></r>", "application/xml", "http://acde.local/").unwrap();
     let c = dom.first_child(root(&dom, doc)).unwrap();
     dom.set_attribute_ns(c, "u2", "p", "a", "1").unwrap();
-    assert_eq!(dom.serialize_xml(doc).unwrap(), r#"<r xmlns:p="u1"><c xmlns:p="u2" p:a="1"/></r>"#);
+    assert_eq!(dom.serialize_xml(doc).unwrap(), r#"<r xmlns:p="u1"><c xmlns:ns1="u2" ns1:a="1"/></r>"#);
 }
 
 #[test]
