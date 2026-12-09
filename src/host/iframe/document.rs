@@ -93,7 +93,9 @@ impl Load {
     }
 
     fn packaged(&self, url: url::Url, target: Origin, child: &Held) -> Document {
-        let found = |url: &url::Url| if target == Origin::home() { crate::host::dom::package_found(&self.package, url) } else { Found::Missing };
+        let found = |url: &url::Url| {
+            if target == Origin::home() { crate::host::dom::package_found(&self.package, url, self.initiator.is_app_owned()) } else { Found::Missing }
+        };
         let (landed, found) = match found(&url) {
             Found::Moved(folder) => {
                 let again = found(&folder);

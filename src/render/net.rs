@@ -89,7 +89,9 @@ impl LocalNet {
             return None;
         }
         let path = url.path();
-        if let Some(file) = self.system.file(path) {
+        if !self.foreign.load(Ordering::Acquire)
+            && let Some(file) = self.system.file(path)
+        {
             return Some(file);
         }
         let (resource, rest) = self.resources.iter().find_map(|r| Some((r, path.strip_prefix(r.prefix.as_str())?)))?;
@@ -407,6 +409,20 @@ mod tests {
         if let Some(icon) = icon {
             assert_eq!(net.path(&icons(&icon)), std::fs::canonicalize(&icon).ok(), "an icon under an icon folder: {}", icon.display());
         }
+    }
+
+    #[test]
+    fn a_document_of_another_origin_reads_no_icons_or_sounds() {
+        let scratch = Scratch::new("foreign");
+        let dir = scratch.0.join("share/icons");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("x.png"), b"png").unwrap();
+        let mut net = scratch.net();
+        net.system = SystemFiles { icons: vec![dir.clone()], sounds: Vec::new() };
+        let icon = url(&format!("http://acde.local/acde-icons{}", dir.join("x.png").display()));
+        assert!(net.path(&icon).is_some(), "the app's own document");
+        net.foreign.store(true, Ordering::Release);
+        assert!(net.path(&icon).is_none(), "a document of another origin");
     }
 
     #[test]

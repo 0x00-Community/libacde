@@ -39,13 +39,16 @@ impl Assets {
         Self { roots, system: crate::render::SystemFiles::of_host() }
     }
 
-    fn file(&self, url: &str, map: bool) -> Option<PathBuf> {
+    fn file(&self, url: &str, map: bool, system: bool) -> Option<PathBuf> {
         let parsed = url::Url::parse(url).ok()?;
         if parsed.origin().ascii_serialization() != ORIGIN {
             return None;
         }
         let path = parsed.path();
-        if !map && let Some(file) = self.system.file(path) {
+        if !map
+            && system
+            && let Some(file) = self.system.file(path)
+        {
             return Some(file);
         }
         let (name, dirs) = self.roots.iter().filter_map(|r| Some((path.strip_prefix(r.prefix.as_str())?, &r.dirs))).min_by_key(|(name, _)| name.len())?;
@@ -68,11 +71,12 @@ pub fn adopt_resources(resources: Vec<crate::render::Resource>) {
 }
 
 fn asset_file(url: &str) -> Option<PathBuf> {
-    ASSETS.with(|a| a.borrow().file(url, false))
+    let system = crate::host::origin::is_app_owned();
+    ASSETS.with(|a| a.borrow().file(url, false, system))
 }
 
 pub(crate) fn read_asset_in(resources: &[crate::render::Resource], url: &str) -> Option<Vec<u8>> {
-    std::fs::read(Assets::new(resources.to_vec()).file(url, false)?).ok()
+    std::fs::read(Assets::new(resources.to_vec()).file(url, false, crate::host::origin::is_app_owned())?).ok()
 }
 
 pub fn read_asset(url: &str) -> Option<Vec<u8>> {
@@ -84,7 +88,7 @@ pub fn open_asset(url: &str) -> Option<std::fs::File> {
 }
 
 pub fn read_source_map(url: &str) -> Option<Vec<u8>> {
-    std::fs::read(ASSETS.with(|a| a.borrow().file(url, true))?).ok()
+    std::fs::read(ASSETS.with(|a| a.borrow().file(url, true, false))?).ok()
 }
 
 
