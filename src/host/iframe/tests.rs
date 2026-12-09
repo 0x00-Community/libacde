@@ -30,7 +30,14 @@ fn window(url: &str) -> Realm {
 }
 
 fn load(parent: &Realm, url: &str, srcdoc: Option<&str>) -> Load {
-    Load { url: url.into(), srcdoc: srcdoc.map(str::to_owned), initiator: Authority::of(parent), user_agent: None, package: Vec::new() }
+    Load {
+        url: url.into(),
+        srcdoc: srcdoc.map(str::to_owned),
+        initiator: Authority::of(parent),
+        user_agent: None,
+        package: Vec::new(),
+        ancestors: vec![parent.clone().held()],
+    }
 }
 
 struct Package(std::path::PathBuf);
@@ -390,4 +397,114 @@ fn a_frame_gets_only_input_its_window_received_and_each_once() {
     super::pumped(&[]);
     super::pumped(&[]);
     assert!(super::genuine(&pointer("pointerup", 41.0)).is_none(), "input not forwarded soon after it arrived expires");
+}
+
+fn framed_with(parent: &Realm, headers: &'static str) -> Document {
+    let (port, server) =
+        site(move |_| format!("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\n{headers}content-length: 8\r\nconnection: close\r\n\r\n<p>f</p>"));
+    let (document, _, _) = framed(parent, None, &format!("http://127.0.0.1:{port}/f"), None);
+    server.join().expect("server");
+    document
+}
+
+#[test]
+fn a_document_that_forbids_this_embedding_is_not_shown_in_the_frame() {
+    let app = window("http://acde.local/index.html");
+    let refused = [
+        "x-frame-options: DENY\r\n",
+        "x-frame-options: sameorigin\r\n",
+        "x-frame-options: SAMEORIGIN, DENY\r\n",
+        "x-frame-options: allowall\r\nx-frame-options: other\r\n",
+        "content-security-policy: frame-ancestors 'none'\r\n",
+        "content-security-policy: frame-ancestors 'self'\r\n",
+        "content-security-policy: frame-ancestors https:\r\n",
+        "content-security-policy: frame-ancestors http://*.acde.local\r\n",
+        "content-security-policy: frame-ancestors *\r\ncontent-security-policy: frame-ancestors https://example.com\r\n",
+        "content-security-policy: default-src *, FRAME-ANCESTORS https://example.com\r\nx-frame-options: allowall\r\n",
+    ];
+    for headers in refused {
+        let document = framed_with(&app, headers);
+        assert!(matches!(document, Document::Failed { .. }), "{headers:?} keeps it out of the app's frame: {document:?}");
+    }
+    let shown = [
+        "",
+        "x-frame-options: allowall\r\n",
+        "x-frame-options: invalid, also-invalid\r\n",
+        "x-frame-options: DENY\r\ncontent-security-policy: frame-ancestors http://acde.local\r\n",
+        "content-security-policy: frame-ancestors *\r\n",
+        "content-security-policy: frame-ancestors http:\r\n",
+        "content-security-policy: frame-ancestors 'none' acde.local:80\r\n",
+        "content-security-policy: default-src 'none'\r\n",
+        "content-security-policy-report-only: frame-ancestors 'none'\r\nx-frame-options: invalid\r\n",
+    ];
+    for headers in shown {
+        let document = framed_with(&app, headers);
+        assert!(matches!(document, Document::Fetched { status: 200, .. }), "{headers:?} lets the app frame it: {document:?}");
+    }
+}
+
+#[test]
+fn a_same_origin_document_may_ask_to_be_framed_only_by_its_own_origin() {
+    let (port, server) =
+        site(|_| "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nx-frame-options: SAMEORIGIN\r\ncontent-length: 8\r\nconnection: close\r\n\r\n<p>f</p>".into());
+    let parent = window(&format!("http://127.0.0.1:{port}/index.html"));
+    let (document, _, _) = framed(&parent, None, &format!("http://127.0.0.1:{port}/f"), None);
+    server.join().expect("server");
+    assert!(matches!(document, Document::Fetched { status: 200, .. }), "{document:?}");
+}
+
+#[test]
+fn framing_opt_outs_are_checked_against_every_ancestor() {
+    let embeddable = |headers: &[(&str, &str)], landed: &str, ancestors: &[Origin]| {
+        let headers: Vec<(String, String)> = headers.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+        super::framing::embeddable(&headers, &url::Url::parse(landed).expect("url"), ancestors).is_ok()
+    };
+    let site = |origin: &str| Origin::Tuple(origin.to_owned());
+    let (own, other) = (site("https://a.example"), site("https://b.example"));
+    let landed = "https://a.example/page";
+    let same = [("X-Frame-Options", "sameorigin")];
+    assert!(embeddable(&same, landed, &[own.clone(), own.clone()]));
+    assert!(!embeddable(&same, landed, &[own.clone(), other.clone()]), "the top window counts, not only the parent");
+    assert!(!embeddable(&same, landed, &[Origin::opaque()]));
+    assert!(embeddable(&[("x-frame-options", "DENY")], landed, &[]), "a top-level document is not framed");
+    assert!(embeddable(&[("x-frame-options", "DENY")], "data:text/html,x", &[own.clone()]));
+    assert!(!embeddable(&[("x-frame-options", "ALLOWALL, ")], landed, &[own.clone()]), "an empty value conflicts too");
+    assert!(embeddable(&[("x-frame-options", "deny, deny")], landed, &[]) && !embeddable(&[("x-frame-options", "deny, deny")], landed, &[own.clone()]));
+    let ancestors = |sources: &str, chain: &[Origin]| embeddable(&[("content-security-policy", sources)], landed, chain);
+    assert!(ancestors("frame-ancestors 'self'", &[own.clone(), own.clone()]));
+    assert!(!ancestors("frame-ancestors 'self'", &[own.clone(), other.clone()]));
+    assert!(ancestors("frame-ancestors 'self' https://b.example", &[own.clone(), other.clone()]));
+    assert!(!ancestors("frame-ancestors *", &[Origin::opaque()]), "an opaque ancestor matches no source");
+    assert!(ancestors("frame-ancestors 'self'", &[site("https://a.example")]));
+    assert!(!embeddable(&[("content-security-policy", "frame-ancestors 'self'")], "http://a.example/", &[site("https://a.example:8443")]));
+    assert!(
+        embeddable(&[("content-security-policy", "frame-ancestors 'self'")], "http://a.example/", &[site("https://a.example")]),
+        "'self' takes the upgrade"
+    );
+    assert!(ancestors("frame-ancestors *.example", &[other.clone()]) && !ancestors("frame-ancestors *.example", &[site("https://example")]));
+    assert!(ancestors("frame-ancestors b.example", &[other.clone()]), "no scheme: the document's own");
+    assert!(!ancestors("frame-ancestors b.example", &[site("http://b.example")]), "no downgrade");
+    assert!(!ancestors("frame-ancestors https://b.example", &[site("https://b.example:8443")]));
+    assert!(ancestors("frame-ancestors https://b.example:*", &[site("https://b.example:8443")]));
+    assert!(ancestors("frame-ancestors https://b.example:443/", &[other.clone()]));
+    assert!(!ancestors("frame-ancestors https://b.example/deep/path", &[other.clone()]), "an ancestor is an origin, its path is /");
+    assert!(!ancestors("frame-ancestors https://127.0.0.1", &[site("https://127.0.0.1")]), "IP literals match no host-source");
+    assert!(!ancestors("frame-ancestors 'none'; frame-ancestors *", &[other.clone()]), "the first of a duplicate directive counts");
+    assert!(ancestors("script-src 'none'; FRAME-ANCESTORS HTTPS:", &[other.clone()]));
+    assert!(!embeddable(&[("content-security-policy", "frame-ancestors https:"), ("x-frame-options", "deny")], landed, &[own.clone(), Origin::opaque()]));
+}
+
+#[test]
+fn a_frame_knows_every_ancestor_from_the_realm_records() {
+    let top = window("http://acde.local/index.html");
+    origin::adopt(top.clone().held());
+    assert_eq!(link::ancestors().iter().map(|held| origin::read(held).origin().clone()).collect::<Vec<_>>(), [Origin::home()]);
+    let middle = window("https://middle.example/").held();
+    let frame = linked(1, 1, middle.clone(), Load { ancestors: link::ancestors(), ..load(&top, "https://middle.example/", None) });
+    origin::adopt(middle);
+    link::enter(frame);
+    let chain: Vec<Origin> = link::ancestors().iter().map(|held| origin::read(held).origin().clone()).collect();
+    assert_eq!(chain, [Origin::Tuple("https://middle.example".into()), Origin::home()]);
+    link::clear();
+    origin::clear();
 }

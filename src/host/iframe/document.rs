@@ -17,6 +17,7 @@ pub(super) struct Load {
     pub(super) initiator: Authority,
     pub(super) user_agent: Option<String>,
     pub(super) package: Vec<Resource>,
+    pub(super) ancestors: Vec<Held>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -104,6 +105,12 @@ impl Load {
         }
     }
 
+    fn embeddable(&self, headers: &[(String, String)], landed: &str) -> Result<(), String> {
+        let Ok(landed) = url::Url::parse(landed) else { return Err("it landed on no URL".to_owned()) };
+        let ancestors: Vec<Origin> = self.ancestors.iter().map(|held| origin::read(held).origin().clone()).collect();
+        super::framing::embeddable(headers, &landed, &ancestors)
+    }
+
     pub(super) fn fetched(&self, url: url::Url, child: &Held, client: &FetchClient, stopping: &AtomicBool) -> Document {
         let policy = FetchPolicy {
             origin: self.initiator.origin().tuple().map(str::to_owned),
@@ -139,6 +146,10 @@ impl Load {
             _ = taken.send(());
             match event {
                 Event::Response { status: answered, headers, url, .. } => {
+                    if let Err(why) = self.embeddable(&headers, &url) {
+                        client.abort(connection);
+                        return refused(&url, &why);
+                    }
                     (landed, status) = (url, answered);
                     kind = headers.into_iter().find(|(name, _)| name.eq_ignore_ascii_case("content-type")).map(|(_, value)| value);
                 }

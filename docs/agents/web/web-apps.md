@@ -672,6 +672,10 @@
     后端, 不透明的子文档不问后端, 是错误页; `http(s)` 由 Rust 以导航方式 `fetch` (发起者的源、跟重定向), 源是最后落到的地址的源; 没有
     `allow-same-origin` 一律不透明. 只有应用自己的源的子文档拿到应用的资源目录 (能读); 应用给的不透明子文档只拿到包目录, 页面读不到, 它的
     no-cors 子资源 (`<script src>`、`<img>`、样式表) 由 Rust 当跨源请求答、封存交出, CORS 读失败. 取不到时子文档是一页说明原因的错误页, 源不透明.
+    `http(s)` 文档的响应拒绝这次嵌入时也是错误页 (`iframe/framing.rs`, 在 `fetched` 收到最终响应时查, 断开连接): 有强制的 CSP `frame-ancestors` 时
+    照 CSP3 只看它 (每条策略、每一层祖先都要对上; 祖先的源是 Rust realm 记录里的, `link.rs` 的 `ancestors` 从父页面一路往上收, 不信 JS; 不透明的祖先
+    什么都对不上; IP 字面量照规范对不上 host-source), 否则照 HTML 查 `X-Frame-Options` (`DENY`; `SAMEORIGIN` 要每一层祖先都和落到的地址同源;
+    几个值里有认识的就算矛盾而拒绝). `Report-Only` 不管. 包里的文件、后端渲染的页、`data:`、`blob:` 和 `srcdoc` 不经这一步 (Rust 看不到响应头).
     子文档没有 `sys`, 也不注入 `acde:` 模块, 到不了应用的后端; 它的子资源和 `fetch` 经运行时的网络传输 (`bootFrame` 装上,
     没有后端端口), 能到哪由它在 Rust 的源的取用策略定 (见 `backend.md`); 主题、语言、`navigator` 取父页面启动时的值. 发起者是父页面, 子页面自己导航时是它
     (见下面「导航」).

@@ -11,6 +11,7 @@ pub(super) struct Link {
     parent: Option<Callback>,
     parent_origin: Held,
     child_origin: Held,
+    ancestors: Vec<Held>,
     load: Mutex<Option<(super::document::Load, super::document::Step)>>,
     navigation: Mutex<Option<Authority>>,
     ancestor: Mutex<Option<Authority>>,
@@ -63,12 +64,14 @@ impl Link {
     pub(super) fn new(frame: u32, depth: u32, child_origin: Held, load: super::document::Load, step: super::document::Step) -> Arc<Self> {
         let parent = LISTENER.with(|l| l.borrow().clone());
         let parent_origin = origin::held().unwrap_or_else(|| origin::Realm::unset().held());
+        let ancestors = load.ancestors.clone();
         Arc::new(Self {
             frame,
             depth,
             parent,
             parent_origin,
             child_origin,
+            ancestors,
             load: Mutex::new(Some((load, step))),
             navigation: Mutex::default(),
             ancestor: Mutex::default(),
@@ -161,6 +164,12 @@ pub(super) fn letter(args: &mut dyn Args, from: usize) -> Letter {
 
 pub(super) fn enter(link: Arc<Link>) {
     UP.with(|u| *u.borrow_mut() = Some(link));
+}
+
+pub(super) fn ancestors() -> Vec<Held> {
+    let own = origin::held().unwrap_or_else(|| origin::Realm::unset().held());
+    let above = UP.with(|u| u.borrow().as_ref().map(|link| link.ancestors.clone())).unwrap_or_default();
+    std::iter::once(own).chain(above).collect()
 }
 
 pub(super) fn depth() -> u32 {

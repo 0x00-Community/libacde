@@ -10,6 +10,7 @@ use crate::model::{Event, Inbox};
 mod document;
 #[path = "j8.rs"]
 mod engine;
+mod framing;
 mod link;
 #[cfg(test)]
 mod tests;
@@ -134,7 +135,8 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let user_agent = given.get("navigator").and_then(|n| n.get("userAgent")).and_then(serde_json::Value::as_str).map(str::to_owned);
     let initiator = initiator(element, &parent_realm);
     let package = crate::host::dom::package();
-    let load = document::Load { url: request.url.clone(), srcdoc: request.srcdoc.clone(), initiator, user_agent, package };
+    let ancestors = link::ancestors();
+    let load = document::Load { url: request.url.clone(), srcdoc: request.srcdoc.clone(), initiator, user_agent, package, ancestors };
     let origin = child.clone().held();
     let step = load.begin(&origin);
     let entitled = entitled(&origin);
