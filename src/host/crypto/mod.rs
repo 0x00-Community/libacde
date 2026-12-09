@@ -22,15 +22,20 @@ use seal::{Key, KeyType, Sealer, Usage, Usages};
 
 const WORKERS: usize = 2;
 
+const MOST_THREADS: usize = 8;
+
 const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
 
 crate::host::realm::realm_local! {
     static SCOPE: RefCell<Option<Arc<str>>> = const { RefCell::new(None) };
+    static LANE: RefCell<Option<offload::Lane>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn adopt(partition: Option<Arc<str>>) {
     let partition = partition.unwrap_or_else(own_partition);
     SCOPE.with(|s| *s.borrow_mut() = Some(partition));
+    let left = LANE.with(|l| l.borrow_mut().take());
+    drop(left);
 }
 
 pub(crate) fn scope() -> Arc<str> {
@@ -39,6 +44,8 @@ pub(crate) fn scope() -> Arc<str> {
 
 pub(crate) fn clear() {
     SCOPE.with(|s| s.borrow_mut().take());
+    let left = LANE.with(|l| l.borrow_mut().take());
+    drop(left);
 }
 
 fn own_partition() -> Arc<str> {
@@ -50,9 +57,22 @@ fn here() -> seal::Scope {
     seal::Scope::new(scope(), origin)
 }
 
-fn workers() -> Arc<dyn Executor> {
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(WORKERS * 2, usize::from).clamp(WORKERS * 2, MOST_THREADS)
+}
+
+fn lanes() -> &'static Arc<offload::Lanes> {
     static LANES: OnceLock<Arc<offload::Lanes>> = OnceLock::new();
-    LANES.get_or_init(|| Arc::new(offload::Lanes::new("acde-crypto", WORKERS, LINGER))).here()
+    LANES.get_or_init(|| Arc::new(offload::Lanes::new("acde-crypto", threads(), WORKERS, LINGER)))
+}
+
+fn lane<R>(with: impl FnOnce(&offload::Lane) -> R) -> R {
+    let partition = scope();
+    LANE.with(|l| with(l.borrow_mut().get_or_insert_with(|| lanes().open(partition))))
+}
+
+fn workers() -> Arc<dyn Executor> {
+    lane(offload::Lane::executor)
 }
 
 pub type Failure = Error;
@@ -86,7 +106,7 @@ fn buffer(bytes: Vec<u8>) -> Value {
 }
 
 #[derive(Clone, Copy)]
-struct Request<'a>(&'a Input, &'a Sealer);
+struct Request<'a>(&'a Input, &'a Sealer, &'a offload::Stop);
 
 impl<'a> Request<'a> {
     fn text(&self, name: &str) -> Result<&'a str, Failure> {
@@ -120,8 +140,16 @@ impl<'a> Request<'a> {
         self.1
     }
 
+    fn stop(&self) -> &'a offload::Stop {
+        self.2
+    }
+
     fn part(&self, name: &str) -> Result<Request<'a>, Failure> {
-        self.0.get(name).filter(|part| part.is_object()).map(|part| Request(part, self.1)).ok_or_else(|| malformed(format!("crypto: {name} is not an object")))
+        self.0
+            .get(name)
+            .filter(|part| part.is_object())
+            .map(|part| Request(part, self.1, self.2))
+            .ok_or_else(|| malformed(format!("crypto: {name} is not an object")))
     }
 
     fn number(&self, name: &str) -> Option<f64> {
@@ -290,8 +318,8 @@ fn derive(r: &Request, usage: Usage) -> Result<Vec<u8>, Failure> {
     let length = r.length()?;
     let needed = || length.ok_or_else(|| operation(format!("{alg} needs a length")));
     match alg {
-        "HKDF" => kdf::hkdf(r.hash()?, key, r.bytes("salt")?, r.bytes("info")?, needed()?),
-        "PBKDF2" => kdf::pbkdf2(r.hash()?, key, r.bytes("salt")?, r.count("iterations")?, needed()?),
+        "HKDF" => kdf::hkdf(r.hash()?, key, r.bytes("salt")?, r.bytes("info")?, needed()?, r.stop()),
+        "PBKDF2" => kdf::pbkdf2(r.hash()?, key, r.bytes("salt")?, r.count("iterations")?, needed()?, r.stop()),
         "ECDH" => {
             let curve = base.curve()?;
             let public = peer(&base, r)?;
@@ -340,7 +368,8 @@ crate::host::binding::natives! { pub(crate) CRYPTO:
         let op = args.string(0);
         let request = args.input(1);
         let scope = here();
-        Ok(Value::Later(Later::on(workers(), move || run(&op, &Request(&request, &Sealer::of(&scope))))))
+        let (executor, stop) = lane(|lane| (lane.executor(), lane.stop()));
+        Ok(Value::Later(Later::on(executor, move || run(&op, &Request(&request, &Sealer::of(&scope), &stop)))))
     }
 }
 
@@ -353,7 +382,7 @@ mod tests {
     }
 
     fn call(op: &str, fields: Vec<(&str, Input)>) -> Result<Value, Failure> {
-        run(op, &Request(&object(fields), &Sealer::of(&seal::Scope::new(Arc::from("app-test"), None))))
+        run(op, &Request(&object(fields), &Sealer::of(&seal::Scope::new(Arc::from("app-test"), None)), &offload::Stop::never()))
     }
 
     fn copy(input: &Input) -> Input {
@@ -558,42 +587,74 @@ mod tests {
         }
     }
 
-    fn served_from_another_thread() -> bool {
+    fn served_from_another_realm() -> bool {
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || assert!(workers().submit(Box::new(move || _ = tx.send(()))))).join().unwrap();
-        rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok()
+        let realm = std::thread::spawn(move || {
+            assert!(workers().submit(Box::new(move || _ = tx.send(()))));
+            rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok()
+        });
+        realm.join().unwrap()
     }
 
     #[test]
     fn one_realms_long_jobs_leave_other_realms_crypto_running() {
         let gate = Arc::new(Gate(std::sync::Mutex::new(false), std::sync::Condvar::new()));
         let held = gate.clone();
-        std::thread::spawn(move || {
+        let (queued, leave) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let busy = std::thread::spawn(move || {
             for _ in 0..WORKERS * 2 {
                 let held = held.clone();
                 assert!(workers().submit(Box::new(move || held.wait())));
             }
-        })
-        .join()
-        .unwrap();
-        let served = served_from_another_thread();
+            _ = queued.0.send(());
+            _ = leave.1.recv();
+        });
+        queued.1.recv().unwrap();
+        let served = served_from_another_realm();
         gate.open();
+        _ = leave.0.send(());
+        busy.join().unwrap();
         assert!(served, "another realm's crypto waited for the first realm's jobs");
     }
 
     #[test]
+    fn exited_realms_leave_their_queued_crypto_behind_and_threads_stay_capped() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (running, most, ran) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (realms, each) = (12, 4);
+        for _ in 0..realms {
+            let (running, most, ran) = (running.clone(), most.clone(), ran.clone());
+            std::thread::spawn(move || {
+                for _ in 0..each {
+                    let (running, most, ran) = (running.clone(), most.clone(), ran.clone());
+                    assert!(workers().submit(Box::new(move || {
+                        most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        ran.fetch_add(1, Ordering::SeqCst);
+                    })));
+                }
+            })
+            .join()
+            .unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        assert!(most.load(Ordering::SeqCst) <= threads(), "{} crypto jobs ran at once", most.load(Ordering::SeqCst));
+        assert!(ran.load(Ordering::SeqCst) < realms * each, "every job of the exited realms still ran");
+    }
+
+    #[test]
     fn panicking_jobs_leave_their_realms_crypto_running() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
+        let realm = std::thread::spawn(move || {
+            let (tx, rx) = std::sync::mpsc::channel();
             for _ in 0..WORKERS * 2 {
                 assert!(workers().submit(Box::new(|| panic!("a crypto job panicked on purpose"))));
             }
             assert!(workers().submit(Box::new(move || _ = tx.send(()))));
-        })
-        .join()
-        .unwrap();
-        assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "the realm's jobs after the panics never ran");
-        assert!(served_from_another_thread());
+            rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok()
+        });
+        assert!(realm.join().unwrap(), "the realm's jobs after the panics never ran");
+        assert!(served_from_another_realm());
     }
 
     #[test]
@@ -704,10 +765,10 @@ mod tests {
             ("extractable", Input::Bool(false)),
             ("usages", usages(&["encrypt"])),
         ]);
-        let made = run("import", &Request(&import, sealed_by)).unwrap();
+        let made = run("import", &Request(&import, sealed_by, &offload::Stop::never())).unwrap();
         let key = handle(&made, "AES-GCM");
         let encrypt = object(vec![("alg", text("AES-GCM")), ("key", key), ("data", bytes(b"x")), ("iv", bytes(&[0; 12])), ("tagLength", Input::Number(128.0))]);
-        run("encrypt", &Request(&encrypt, opened_by)).is_ok()
+        run("encrypt", &Request(&encrypt, opened_by, &offload::Stop::never())).is_ok()
     }
 
     #[test]
