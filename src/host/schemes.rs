@@ -33,12 +33,29 @@ pub struct AppScheme {
 
 thread_local! {
     /// The schemes the app's backend serves in this thread's web (`acde:window` `serveScheme`, handed to the page at boot and to its workers).
-    static SCHEMES: RefCell<Vec<AppScheme>> = const { RefCell::new(Vec::new()) };
+    static SCHEMES: RefCell<Shared> = RefCell::default();
     static SERVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PAGE: RefCell<Option<Shared>> = const { RefCell::new(None) };
+}
+
+pub(crate) type Shared = std::sync::Arc<std::sync::Mutex<Vec<AppScheme>>>;
+
+fn locked(shared: &Shared) -> std::sync::MutexGuard<'_, Vec<AppScheme>> {
+    shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn listed<R>(f: impl FnOnce(&mut Vec<AppScheme>) -> R) -> R {
+    let shared = shared();
+    f(&mut locked(&shared))
+}
+
+pub(crate) fn shared() -> Shared {
+    SCHEMES.with(|s| s.borrow().clone())
 }
 
 pub(crate) fn adopt(given: &[AppScheme], serves: bool) {
-    SCHEMES.with(|s| s.borrow_mut().clear());
+    SCHEMES.with(|s| *s.borrow_mut() = Shared::default());
+    PAGE.with(|p| p.borrow_mut().take());
     for scheme in given {
         if let Err(e) = register(&scheme.name, scheme.standard) {
             log::warn!("app scheme {e}");
@@ -47,9 +64,17 @@ pub(crate) fn adopt(given: &[AppScheme], serves: bool) {
     SERVES.with(|s| s.set(serves));
 }
 
+pub(crate) fn adopt_page(page: Shared) {
+    let given = locked(&page).clone();
+    adopt(&given, false);
+    PAGE.with(|p| *p.borrow_mut() = Some(page));
+}
+
 fn add_from_page(name: &str, standard: bool) -> Result<(), String> {
-    let known = find(name).is_some_and(|known| known.standard || !standard);
-    if !known && !SERVES.with(std::cell::Cell::get) {
+    let fits = |known: &AppScheme| known.name.eq_ignore_ascii_case(name) && (known.standard || !standard);
+    let known = listed(|list| list.iter().any(fits));
+    let pages = PAGE.with(|p| p.borrow().as_ref().is_some_and(|page| locked(page).iter().any(fits)));
+    if !known && !pages && !SERVES.with(std::cell::Cell::get) {
         return Err(format!("{name}: this page serves no app schemes of its own"));
     }
     register(name, standard)
@@ -66,28 +91,24 @@ pub fn register(name: &str, standard: bool) -> Result<(), String> {
     if RESERVED.contains(&name.as_str()) {
         return Err(format!("{name}: URLs are the web's or the runtime's, not the app's own"));
     }
-    SCHEMES.with(|s| {
-        let mut s = s.borrow_mut();
-        match s.iter_mut().find(|known| known.name == name) {
-            Some(known) => known.standard |= standard,
-            None => s.push(AppScheme { name, standard }),
-        }
+    listed(|list| match list.iter_mut().find(|known| known.name == name) {
+        Some(known) => known.standard |= standard,
+        None => list.push(AppScheme { name, standard }),
     });
     Ok(())
 }
 
 pub fn list() -> Vec<AppScheme> {
-    SCHEMES.with(|s| s.borrow().clone())
+    listed(|list| list.clone())
 }
 
 #[cfg(test)]
 fn clear() {
-    SCHEMES.with(|s| s.borrow_mut().clear());
-    SERVES.with(|s| s.set(false));
+    adopt(&[], false);
 }
 
 pub fn find(scheme: &str) -> Option<AppScheme> {
-    SCHEMES.with(|s| s.borrow().iter().find(|known| known.name.eq_ignore_ascii_case(scheme)).cloned())
+    listed(|list| list.iter().find(|known| known.name.eq_ignore_ascii_case(scheme)).cloned())
 }
 
 /// The origin of `url` when it is a URL of a standard app scheme (or a blob: URL made by one): its scheme, host and port.
@@ -195,6 +216,35 @@ mod tests {
         add_from_page("vscode-file", true).unwrap();
         assert!(add_from_page("http", true).is_err(), "the reserved schemes stay refused");
         assert_eq!(find("vscode-file"), Some(AppScheme { name: "vscode-file".into(), standard: true }));
+        clear();
+    }
+
+    #[test]
+    fn a_worker_takes_the_schemes_its_page_serves_even_after_it_started() {
+        clear();
+        adopt(&[AppScheme { name: "app".into(), standard: true }], true);
+        let page = shared();
+        let started = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let served = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let worker = {
+            let (page, started, served) = (page.clone(), started.clone(), served.clone());
+            std::thread::spawn(move || {
+                adopt_page(page);
+                let at_start = list();
+                started.wait();
+                served.wait();
+                (at_start, add_from_page("late", true), add_from_page("app", true), add_from_page("evil", false), list())
+            })
+        };
+        started.wait();
+        add_from_page("late", true).unwrap();
+        served.wait();
+        let (at_start, late, app, evil, after) = worker.join().unwrap();
+        assert_eq!(at_start, vec![AppScheme { name: "app".into(), standard: true }]);
+        assert!(late.is_ok() && app.is_ok(), "the page's schemes, then and now");
+        assert!(evil.is_err(), "a worker serves nothing of its own");
+        assert_eq!(after.len(), 2);
+        assert_eq!(list().len(), 2, "the worker added nothing to its page");
         clear();
     }
 }

@@ -70,7 +70,7 @@ struct Start {
     events: Callback,
     done: Post,
     resources: Vec<crate::render::Resource>,
-    schemes: Vec<crate::host::schemes::AppScheme>,
+    schemes: crate::host::schemes::Shared,
     offscreen: crate::host::dom::offscreen::Parent,
     backend: crate::host::backend::Config,
     threads: Option<Arc<crate::host::web::Threads>>,
@@ -168,7 +168,7 @@ fn start_waiting() {
             events,
             done: super::tasks::post(),
             resources: crate::host::dom::resources(),
-            schemes: crate::host::schemes::list(),
+            schemes: crate::host::schemes::shared(),
             offscreen: crate::host::dom::offscreen::parent(super::tasks::post),
             backend: crate::host::backend::config(),
             threads: super::spawn::threads(),
@@ -365,7 +365,7 @@ impl Start {
                 crate::host::rt::name_page(Some(name));
                 super::modules::adopt(sources);
                 crate::host::dom::adopt_resources(resources);
-                crate::host::schemes::adopt(&schemes, false);
+                crate::host::schemes::adopt_page(schemes);
                 crate::host::backend::adopt(backend);
                 crate::host::dom::offscreen::adopt(offscreen);
                 install_table(a, "backend", crate::host::backend::BACKEND);
