@@ -489,6 +489,7 @@ fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoin
             "pid": std::process::id(),
         });
         let own = Arc::clone(&endpoint);
+        let seal: Arc<str> = Arc::from(format!("backend:{}", options.app));
         code = j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
             let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
             *lock(&endpoint.isolate) = Some(js.handle());
@@ -506,6 +507,7 @@ fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoin
                 <BackendRuntime as j8::Host>::install(a);
                 INSIDE.with(|slot| *slot.borrow_mut() = Some((own.clone(), details)));
                 *lock(&own.close) = Some(Box::new(tasks::closer()));
+                crate::host::crypto::adopt(Some(seal));
                 natives::install_tables(a);
                 let natives = j8::Glue::natives(a);
                 let backend = a.object();
@@ -524,6 +526,7 @@ fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoin
             js.enter(|a| {
                 worker::stop_all();
                 INSIDE.with(|slot| slot.borrow_mut().take());
+                crate::host::crypto::clear();
                 j8web::modules::clear_given();
                 let code = tasks::exit_code();
                 tasks::clear();
