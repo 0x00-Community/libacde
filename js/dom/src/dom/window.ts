@@ -26,6 +26,7 @@ import { documentId, dom, rootElementId, wrap } from './realm'
 import { urlParts } from './reflect'
 import { chooseNavigable, navigateChosen } from './targets'
 import { computedStyle, type CSSStyleDeclaration } from './style'
+import { noopenerOf, OpenedWindow } from './opened'
 
 export const viewport = { width: 0, height: 0, scale: 1 }
 export const screenSize = { width: 0, height: 0 }
@@ -60,6 +61,64 @@ function navigate(url: string, replace: boolean): void {
   beginNavigation({ url: next.href, history: replace ? 'replace' : 'auto', user: 'none' })
 }
 
+const SELF_TARGETS = new Set(['', '_self', '_parent', '_top'])
+const named = new Map<string, OpenedWindow>()
+const current = { window: null as unknown, name: '' }
+
+function chosenHere(name: string): boolean {
+  const lower = name.toLowerCase()
+  return SELF_TARGETS.has(lower) || (lower !== '_blank' && name === current.name)
+}
+
+export function openAuxiliary(href: string, name: string, noopener: boolean): OpenedWindow | null | 'here' {
+  if (href && saves(href)) {
+    saveUrl(href, '')
+    return null
+  }
+  const known = name.toLowerCase() === '_blank' ? undefined : named.get(name)
+  if (known && !known.closed) {
+    if (href) known.location.href = href
+    return noopener ? null : known
+  }
+  const peer = env.open(href, noopener)
+  if (peer === null) return 'here'
+  const opened = new OpenedWindow(peer, current.window, (url) => resolveTarget(url, 'Location', 'href'))
+  if (noopener) return null
+  if (name.toLowerCase() !== '_blank') named.set(name, opened)
+  return opened
+}
+
+function resolveTarget(url: string, kind: string, member: string): string {
+  try {
+    return new URL(url, env.url).href
+  } catch {
+    throw new DOMException(`Failed to set the '${member}' property on '${kind}': '${url}' is not a valid URL.`, 'SyntaxError')
+  }
+}
+
+function openWindow(url: string, target: string, features: string): unknown {
+  let href = ''
+  if (url !== '') {
+    try {
+      href = new URL(url, env.url).href
+    } catch {
+      throw new DOMException(`Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${url}'.`, 'SyntaxError')
+    }
+  }
+  const name = target === '' ? '_blank' : target
+  const noopener = noopenerOf(features)
+  const opened = chosenHere(name) ? 'here' : openAuxiliary(href, name, noopener)
+  if (opened !== 'here') return opened
+  if (href) navigate(href, false)
+  return noopener ? null : current.window
+}
+
+function linkNoopener(source: Element | null, target: string): boolean {
+  const rel = source ? ` ${(source as unknown as { getAttribute(name: string): string | null }).getAttribute('rel') ?? ''} `.toLowerCase().replace(/[\t\n\f\r]/g, ' ') : ' '
+  if (rel.includes(' noopener ') || rel.includes(' noreferrer ')) return true
+  return !rel.includes(' opener ') && target.toLowerCase() === '_blank'
+}
+
 export function followLink(url: string, target: string, download: string | null, source: Element | null = null, user: UserInvolvement = 'none'): void {
   let next: URL
   try {
@@ -71,7 +130,10 @@ export function followLink(url: string, target: string, download: string | null,
   if (saves(next.href)) return saveUrl(next.href, '')
   const chosen = chooseNavigable(target, next.href)
   if (!chosen) return
-  if (chosen.kind !== 'self') return navigateChosen(chosen, next.href)
+  if (chosen.kind === 'other') {
+    const name = target.trim()
+    if (!chosenHere(name) && openAuxiliary(next.href, name, linkNoopener(source, name)) !== 'here') return
+  } else if (chosen.kind !== 'self') return navigateChosen(chosen, next.href)
   beginNavigation({ url: next.href, history: 'auto', user, source })
 }
 
@@ -611,6 +673,7 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
   Object.setPrototypeOf(Window.prototype, namedProperties())
   Object.setPrototypeOf(global, Window.prototype)
   const self = () => global
+  current.window = global
   const getters: Record<string, () => unknown> = {
     window: self,
     self,
@@ -655,8 +718,7 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     const set = name === 'location' ? (v: string) => parts.location.assign(v) : REPLACEABLE.has(name) ? replace(name) : undefined
     Object.defineProperty(global, name, { get, set, enumerable: true, configurable: true })
   }
-  let name = ''
-  Object.defineProperty(global, 'name', { get: () => name, set: (v: string) => void (name = String(v)), enumerable: true, configurable: true })
+  Object.defineProperty(global, 'name', { get: () => current.name, set: (v: string) => void (current.name = String(v)), enumerable: true, configurable: true })
   let status = ''
   Object.defineProperty(global, 'status', { get: () => status, set: (v: string) => void (status = String(v)), enumerable: true, configurable: true })
   const bar = { visible: true }
@@ -720,13 +782,8 @@ export function installWindow(global: typeof globalThis, parts: WindowParts): vo
     moveBy: () => {},
     resizeTo: () => {},
     resizeBy: () => {},
-    open: (url?: string, target?: string) => {
-      if (!url) return null
-      const href = new URL(String(url), env.url).href
-      if (saves(href)) saveUrl(href, '')
-      else env.navigate(href, target ? String(target) : '_blank')
-      return null
-    },
+    open: (url?: unknown, target?: unknown, features?: unknown) =>
+      openWindow(url === undefined ? '' : String(url), target === undefined ? '_blank' : String(target), features === undefined ? '' : String(features)),
     close: () => env.close(),
     captureEvents: () => {},
     releaseEvents: () => {},

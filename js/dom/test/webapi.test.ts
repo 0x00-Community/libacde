@@ -11,6 +11,10 @@ test('links: a fragment moves location.hash (hashchange); other URLs and new win
   using web = await page(PAGE)
   const navigated: [string, string][] = []
   web.internals.env.navigate = (url, target) => void navigated.push([url, target])
+  web.internals.env.open = (url, noopener) => {
+    navigated.push([url, noopener ? 'new window, noopener' : 'new window'])
+    return { send: () => {}, origin: () => 'null', open: () => false, focus: () => {}, up: () => null, close: () => {}, navigate: () => {} }
+  }
   web.run(`globalThis.out = []; addEventListener('hashchange', (e) => out.push(new URL(e.newURL).hash))
     document.getElementById('frag').click()`)
   assert.equal(web.run('location.hash'), '#part')
@@ -21,7 +25,7 @@ test('links: a fragment moves location.hash (hashchange); other URLs and new win
     const c = document.createElement('a'); c.href = '#part'; c.onclick = (e) => e.preventDefault(); document.body.append(c); c.click()`)
   assert.deepEqual(navigated, [
     ['http://acde.local/other/page.html', '_self'],
-    ['https://example.com/x', '_blank'],
+    ['https://example.com/x', 'new window, noopener'],
   ])
   web.run(`history.replaceState(null, '', location.pathname); globalThis.out = []; globalThis.depth = history.length
     const empty = document.createElement('a'); empty.href = '#'; document.body.append(empty); empty.click()`)

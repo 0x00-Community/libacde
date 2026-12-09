@@ -1,4 +1,4 @@
-import { appSchemes, hostTime, type SessionHandoff, type WebInternals } from '@acde/dom'
+import { appSchemes, hostTime, SEVERED, type OpenedPeer, type SessionHandoff, type WebInternals } from '@acde/dom'
 import { PageSource } from './page'
 import { WindowSelf } from './remote'
 import type { Rpc } from './rpc'
@@ -34,14 +34,17 @@ export class WebAppPage {
   readonly #rpc: Rpc
   readonly #name: string
   readonly #alerts: string[] = []
+  readonly #opens: boolean
+  readonly #opened = new Map<number, () => void>()
   #title: string | null = null
   #leaving = false
   onTitle: (title: string) => void = () => {}
 
-  constructor(page: WebInternals, rpc: Rpc, name: string, dialogs: DialogNatives | null = null) {
+  constructor(page: WebInternals, rpc: Rpc, name: string, dialogs: DialogNatives | null = null, opens = false) {
     this.#page = page
     this.#rpc = rpc
     this.#name = name
+    this.#opens = opens
     const env = page.env
     env.close = () => {
       if (this.#leave()) this.#afterTask('close')
@@ -50,6 +53,7 @@ export class WebAppPage {
       if (this.#leave()) this.#afterTask('reload', env.url, session ?? null)
     }
     env.navigate = (url, target, session) => this.#navigate(url, target, session ?? null)
+    env.open = (url) => this.#open(url)
     env.alert = (message) => this.#alert(message)
     env.dialog = dialogs && ((kind, message, value) => this.#dialog(dialogs, kind, message, value))
   }
@@ -93,6 +97,87 @@ export class WebAppPage {
     if (/^https?:\/\//i.test(url)) return this.#call('openUrl', url)
     if (appSchemes.url(url)) return Log.write(Level.Warn, 'acde_host', `[${this.#name}] does not follow ${url}: a document lives only at a URL of a standard scheme of the app's with a host`)
     Log.write(Level.Info, 'acde_host', `[${this.#name}] does not follow ${url} (${target})`)
+  }
+
+  openedClosed(window: number): void {
+    this.#opened.get(window)?.()
+    this.#opened.delete(window)
+  }
+
+  #open(url: string): OpenedPeer | null {
+    if (url === '' || url === 'about:blank') return this.#opens ? this.#pending() : null
+    if (url.startsWith(`${PageSource.ORIGIN}/`)) return this.#opens ? this.#window(url) : null
+    if (appSchemes.documentUrl(url)) return null
+    if (/^https?:\/\//i.test(url)) {
+      this.#call('openUrl', url)
+      return SEVERED
+    }
+    Log.write(Level.Info, 'acde_host', `[${this.#name}] does not open ${url} in a new window`)
+    return SEVERED
+  }
+
+  #pending(): OpenedPeer {
+    let bound: OpenedPeer | null = null
+    let closed = false
+    return {
+      send: (data) => bound?.send(data),
+      origin: () => PageSource.ORIGIN,
+      open: () => !closed && (bound === null || bound.open()),
+      focus: () => bound?.focus(),
+      up: () => null,
+      close: () => {
+        closed = true
+        bound?.close()
+      },
+      navigate: (url, replace) => {
+        if (closed) return
+        if (bound) return bound.navigate(url, replace)
+        bound = this.#open(url)
+        if (bound !== null) return
+        closed = true
+        Log.write(Level.Info, 'acde_host', `[${this.#name}] does not open ${url} in a new window`)
+      },
+    }
+  }
+
+  #window(url: string): OpenedPeer {
+    let window: number | null = null
+    let closed = false
+    const waiting: ((window: number) => void)[] = []
+    const when = (op: (window: number) => void) => (window === null ? void waiting.push(op) : op(window))
+    const opened = (method: string, ...args: unknown[]) => (window: number) => this.#call('opened', window, method, ...args)
+    void this.#rpc.call('window', 'open', [url]).then(
+      (answer) => {
+        const given = (answer as { window?: unknown } | null)?.window
+        if (typeof given !== 'number' || given === 0) {
+          closed = true
+          return
+        }
+        window = given
+        this.#opened.set(given, () => void (closed = true))
+        for (const op of waiting.splice(0)) op(given)
+      },
+      (error: Error) => {
+        closed = true
+        waiting.length = 0
+        Log.write(Level.Warn, 'acde_host', `[${this.#name}] window.open ${url}: ${error.message}`)
+      },
+    )
+    return {
+      send: () => {},
+      origin: () => PageSource.ORIGIN,
+      open: () => !closed,
+      focus: () => when(opened('focus')),
+      up: () => null,
+      close: () => {
+        if (closed) return
+        closed = true
+        when(opened('close'))
+      },
+      navigate: (next, replace) => {
+        if (!closed) when(opened('navigate', next, replace))
+      },
+    }
   }
 
   #leave(): boolean {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { FrameSource, IframesNative } from '../src/index.ts'
+import { SEVERED, type FrameSource, type IframesNative } from '../src/index.ts'
 import { page, type Web } from './harness.ts'
 
 function frames(): { native: IframesNative; opened: [string, string | null][]; closed: number[] } {
@@ -28,6 +28,10 @@ function leaves(web: Web): [string, string][] {
   const left: [string, string][] = []
   web.internals.env.navigate = (url: string, target: string) => {
     left.push([url, target])
+  }
+  web.internals.env.open = (url: string) => {
+    left.push([url, 'new window'])
+    return SEVERED
   }
   return left
 }
@@ -79,5 +83,5 @@ test('a link whose target names an iframe in this document navigates that iframe
   await web.wait(5)
   assert.deepEqual(opened, [['http://acde.local/', ''], ['http://acde.local/doc?from=link', null]])
   assert.deepEqual(closed, [1])
-  assert.deepEqual(left, [['http://acde.local/doc?from=other', 'Sink']])
+  assert.deepEqual(left, [['http://acde.local/doc?from=other', 'new window']])
 })

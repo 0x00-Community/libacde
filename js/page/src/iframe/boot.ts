@@ -1,4 +1,4 @@
-import { allows, install, type IframesNative, type WebInternals } from '@acde/dom'
+import { allows, install, SEVERED, type IframesNative, type WebInternals } from '@acde/dom'
 import type { FrameInit } from '../contract'
 import { Host } from '../host'
 import { FrameInput } from './input'
@@ -29,6 +29,10 @@ function followInParent(page: WebInternals, native: IframesNative, host: FrameNa
   page.env.navigate = (url, target, session) => {
     if (session?.entries[session.index]?.resource) return host.print(1, `acde-dom: a form POST to ${url.slice(0, 120)} is not sent: a frame loads its documents with GET only`)
     send(target === '_self' ? 'navigate' : target === '_parent' ? 'parent' : target === '_top' ? 'top' : 'open', url)
+  }
+  page.env.open = (url) => {
+    if (url) send('open', url)
+    return SEVERED
   }
   page.env.reload = () => send('navigate', page.env.url)
 }

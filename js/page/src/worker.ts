@@ -315,6 +315,13 @@ async function boot(natives: WebNatives): Promise<void> {
         return managerPower.push((m as { event?: unknown }).event)
       case 'permit':
         return m.capability && m.approval ? bridge.permit(m.capability, m.approval, m.status ?? null) : undefined
+      case 'openedclosed':
+        return app?.openedClosed(Number((m as { window?: unknown }).window))
+      case 'navigate': {
+        const { url, replace } = m as { url?: unknown; replace?: unknown }
+        if (app && typeof url === 'string') page.navigateFromOpener(url, replace === true ? 'replace' : 'auto')
+        return
+      }
       default:
         web.deliver([m] as never)
     }
@@ -373,7 +380,7 @@ async function boot(natives: WebNatives): Promise<void> {
   })
   Object.assign(bridge.value, modules)
   bridge.define(host)
-  const app = self ? new WebAppPage(page, rpc, init.name, natives.dialog ?? null) : null
+  const app = self ? new WebAppPage(page, rpc, init.name, natives.dialog ?? null, init.opens === true) : null
   if (init.kind === 'desktop') WebAppPage.reloadable(page, rpc, init.name)
   StartupTimeline.mark('page load started')
   const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null

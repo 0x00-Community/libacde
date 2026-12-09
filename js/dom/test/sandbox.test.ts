@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { FrameSource, IframesNative } from '../src/index.ts'
+import { SEVERED, type FrameSource, type IframesNative } from '../src/index.ts'
 import { page, type Web } from './harness.ts'
 
 type Left = [url: string, target: string]
@@ -9,6 +9,10 @@ function leaves(web: Web): Left[] {
   const left: Left[] = []
   web.internals.env.navigate = (url: string, target: string) => {
     left.push([url, target])
+  }
+  web.internals.env.open = (url: string) => {
+    left.push([url, 'new window'])
+    return SEVERED
   }
   return left
 }
@@ -135,7 +139,7 @@ test('_blank from a sandboxed frame needs allow-popups', async () => {
     const left = leaves(web)
     web.run(`document.getElementById('blank').submit(); document.getElementById('link-blank').click()`)
     await web.wait(5)
-    assert.deepEqual(left, [['http://acde.local/link-blank', '_blank'], ['http://acde.local/blank', '_blank']])
+    assert.deepEqual(left, [['http://acde.local/link-blank', 'new window'], ['http://acde.local/blank', '_blank']])
   }
 })
 
@@ -194,7 +198,7 @@ test('a parent that is itself a frame refuses a sandboxed child that asks to nav
   send(1, 'top', 'http://acde.local/top')
   send(2, 'open', 'http://acde.local/window')
   await web.wait(5)
-  assert.deepEqual(left, [['http://acde.local/plain', '_self'], ['http://acde.local/top', '_top'], ['http://acde.local/window', '_blank']])
+  assert.deepEqual(left, [['http://acde.local/plain', '_self'], ['http://acde.local/top', '_top'], ['http://acde.local/window', 'new window']])
 })
 
 test('allow-top-navigation-by-user-activation counts only input the parent passed to that frame in the last five seconds', async () => {
