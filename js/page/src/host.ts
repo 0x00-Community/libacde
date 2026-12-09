@@ -10,6 +10,7 @@ import { hasSys, sys } from './sys/natives'
 import { TextEntry } from './text'
 import { StartupTimeline } from './timeline'
 import { Level, Log } from './log'
+import { callOn } from './primordials'
 import { PageZoom } from './zoom'
 
 export class Host {
@@ -279,12 +280,13 @@ export class Host {
     this.#surface = surface
     this.#text.attach(surface)
     if (surface.pointerLock && surface.lockPointer) {
-      const lockPointer = surface.lockPointer.bind(surface)
-      this.#page.env.pointerLock = { lock: () => lockPointer(true), unlock: () => lockPointer(false) }
+      const lockPointer = surface.lockPointer
+      this.#page.env.pointerLock = { lock: () => callOn(surface, lockPointer, true), unlock: () => callOn(surface, lockPointer, false) }
     }
     surface.requestFrame()
     if (surface.waitThen) {
-      const waitThen = surface.waitThen.bind(surface)
+      const waitThenNative = surface.waitThen
+      const waitThen = (then: () => void) => callOn(surface, waitThenNative, then)
       return new Promise<void>((done) => {
         const turn = () => {
           try {

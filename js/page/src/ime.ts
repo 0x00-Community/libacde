@@ -1,5 +1,6 @@
 import type { TextInputState } from './text'
 import { Level, Log } from './log'
+import { callOn } from './primordials'
 
 export interface NativeIme {
   readonly backend: 'text-input' | 'host'
@@ -27,17 +28,17 @@ export class InputMethod {
 
   static of(shell: TextInputShell): InputMethod | null {
     if (shell.textInput && shell.setTextInput) {
-      const set = shell.setTextInput.bind(shell)
+      const set = shell.setTextInput
       return new InputMethod({
         backend: 'text-input',
         show: ({ secret, text, cursor, anchor, purpose, hints, rect }) =>
-          set(secret ? '' : text, secret ? 0 : cursor, secret ? 0 : anchor, purpose, hints, rect.x, rect.y, rect.width, rect.height),
-        hide: () => set(),
+          callOn(shell, set, secret ? '' : text, secret ? 0 : cursor, secret ? 0 : anchor, purpose, hints, rect.x, rect.y, rect.width, rect.height),
+        hide: () => callOn(shell, set),
       })
     }
     if (!shell.setImeArea) return null
-    const place = shell.setImeArea.bind(shell)
-    return new InputMethod({ backend: 'host', show: ({ rect }) => place(rect.x, rect.y, rect.width, rect.height), hide: () => undefined })
+    const place = shell.setImeArea
+    return new InputMethod({ backend: 'host', show: ({ rect }) => callOn(shell, place, rect.x, rect.y, rect.width, rect.height), hide: () => undefined })
   }
 
   focus(state: TextInputState): void {

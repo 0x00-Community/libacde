@@ -1,4 +1,5 @@
 import type { NativeSurface } from './native'
+import { bare, callOn } from './primordials'
 
 export class PageZoom {
   static readonly MIN = 0.25
@@ -22,18 +23,18 @@ export class PageZoom {
 export function zoomedSurface(surface: NativeSurface, zoom: PageZoom): NativeSurface {
   const z = (value: number) => zoom.out(value)
   const { setImeArea, setTextInput } = surface
-  return {
+  return bare({
     ...surface,
-    ...(setImeArea && { setImeArea: (x: number, y: number, width: number, height: number) => setImeArea.call(surface, z(x), z(y), z(width), z(height)) }),
+    ...(setImeArea && { setImeArea: (x: number, y: number, width: number, height: number) => callOn(surface, setImeArea, z(x), z(y), z(width), z(height)) }),
     ...(setTextInput && {
       setTextInput: (...args: Parameters<NonNullable<NativeSurface['setTextInput']>>) => {
-        if (args.length === 0) return setTextInput.call(surface)
+        if (args.length === 0) return callOn(surface, setTextInput)
         const [text, cursor, anchor, purpose, hints, x, y, width, height] = args
-        return setTextInput.call(surface, text, cursor, anchor, purpose, hints, z(x), z(y), z(width), z(height))
+        return callOn(surface, setTextInput, text, cursor, anchor, purpose, hints, z(x), z(y), z(width), z(height))
       },
     }),
     setGrabHint: (x, y, width, height, edges) => surface.setGrabHint(z(x), z(y), z(width), z(height), edges),
     setBackdrop: (x, y, width, height, radius, blur, saturate, brightness, k) =>
       surface.setBackdrop(z(x), z(y), z(width), z(height), z(radius), z(blur), saturate, brightness, k),
-  }
+  })
 }

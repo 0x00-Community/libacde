@@ -3,6 +3,7 @@ import type { Rpc } from './rpc'
 import { Level, Log } from './log'
 import { FileTypes } from './mimedb'
 import { HostStrings } from './language'
+import { callOn } from './primordials'
 
 type Env = WebInternals['env']
 type Chooser = NonNullable<Env['files']>
@@ -169,12 +170,12 @@ export class PageCalls implements HandOver {
     return {
       wholeLimit: WHOLE_LIMIT,
       chunkLimit: CHUNK_LIMIT,
-      readRange: (file, offset, length, version) => readRange.call(picker, file.path, offset, length, version),
-      openWrite: (file, keep) => openWrite.call(picker, file.path, keep),
-      writeChunk: (id, offset, bytes) => writeChunk.call(picker, id, offset, bytes),
-      truncateWrite: (id, size) => truncateWrite.call(picker, id, size),
-      commitWrite: (id) => commitWrite.call(picker, id),
-      abortWrite: (id) => abortWrite.call(picker, id),
+      readRange: (file, offset, length, version) => callOn(picker, readRange, file.path, offset, length, version),
+      openWrite: (file, keep) => callOn(picker, openWrite, file.path, keep),
+      writeChunk: (id, offset, bytes) => callOn(picker, writeChunk, id, offset, bytes),
+      truncateWrite: (id, size) => callOn(picker, truncateWrite, id, size),
+      commitWrite: (id) => callOn(picker, commitWrite, id),
+      abortWrite: (id) => callOn(picker, abortWrite, id),
     }
   }
 

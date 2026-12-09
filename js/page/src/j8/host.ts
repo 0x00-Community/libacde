@@ -1,6 +1,7 @@
 import type { CompressionNative, CryptoNative, HostNative, Reporter } from '@acde/dom'
 import type { FrameInit, WebInit } from '../contract'
 import { StructuredClone } from './clone'
+import { bare } from '../primordials'
 
 export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'openDecoder' | 'decodeChunk' | 'closeDecoder' | 'devtoolsHandler' | 'devtoolsSend' | 'inspected' | 'addUrlAlias' | 'urlAlias' | 'urlAliases'> {
   init(): WebInit | FrameInit
@@ -156,7 +157,7 @@ export class Tasks {
 }
 
 export function hostOf(n: J8Host, tasks: Tasks, modules: ModuleRegistry, label = ''): HostNative {
-  return {
+  return bare({
     now: () => n.now(),
     timeOrigin: () => n.timeOrigin(),
     setTimer: (ms, callback, refed) => tasks.set(ms, callback, refed),
@@ -199,17 +200,17 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: ModuleRegistry, label =
     urlAliases: n.urlAliases,
     compression: n.compression,
     crypto: n.crypto,
-  }
+  })
 }
 
 export function reportingHost(n: J8Host, tasks: Tasks, modules: ModuleRegistry, label = ''): HostNative & { setReporter(fn: Reporter): void } {
   let reporter: Reporter | null = null
-  const host = {
+  const host = bare({
     ...hostOf(n, tasks, modules, label),
     setReporter: (fn: Reporter) => {
       reporter = fn
     },
-  }
+  })
   tasks.report = (error) => (reporter ? reporter(error) : host.reportError(error))
   tasks.rejected = (reason, promise) => (reporter ? reporter(reason, promise) : n.print(2, logLine(label, 'unhandled rejection', reason)))
   return host

@@ -231,6 +231,33 @@ mod tests {
     }
 
     #[test]
+    fn no_native_table_an_entry_gets_looks_up_object_prototype() {
+        let platform = super::J8Web::platform(super::modules::WebPlatform::new(super::modules::Sources::of(Vec::new())));
+        let seen = j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            js.enter(|a| {
+                <super::J8Web as j8::Host>::install(a);
+                super::seal(a)
+            })
+            .expect("the natives were sealed");
+            let text = "export default function (n) {
+                Object.defineProperty(Object.prototype, 'planted', { get() { globalThis.caught = (globalThis.caught ?? 0) + 1 }, configurable: true })
+                const tables = Reflect.ownKeys(n).map((k) => n[k]).filter((t) => t !== null && typeof t === 'object')
+                tables.forEach((t) => t.planted)
+                n.planted
+                globalThis.seen = [tables.length > 0, tables.every((t) => Object.getPrototypeOf(t) === null), globalThis.caught ?? 0].join()
+            }";
+            js.eval(&Source { text, file: "http://acde.local/entry.mjs" }, ScriptKind::Entry).expect("the entry ran");
+            let seen = js.eval(&Source { text: "seen", file: "seen.js" }, ScriptKind::Classic).expect("the entry left its answer");
+            js.enter(|a| {
+                let seen = a.local(&seen);
+                a.text_of(seen).map(|text| text.to_string()).unwrap_or_default()
+            })
+        });
+        assert_eq!(seen, "true,true,0");
+    }
+
+    #[test]
     fn a_page_entry_gets_a_frozen_sys_with_only_the_page_natives() {
         let mut expected = vec!["mimeDatabase", "platform"];
         #[cfg(windows)]
