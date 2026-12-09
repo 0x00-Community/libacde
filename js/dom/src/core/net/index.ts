@@ -248,7 +248,31 @@ export function crlf(text: string): string {
   return text.replace(/\r\n|\r|\n/g, '\r\n')
 }
 
-export function multipart(entries: Iterable<[string, string | Blob]>): { bytes: Uint8Array | null; stream: ReadableStream<Uint8Array> | null; type: string } {
+type Extracted = { bytes: Uint8Array | null; stream: ReadableStream<Uint8Array> | null; blob: Blob | null; type: string | null }
+
+export type Upload = { readonly bytes: Uint8Array } | { readonly size: number | null; open(): ReadableStream<Uint8Array> | null }
+
+export function uploadSize(upload: Upload | null): number | null {
+  if (!upload) return 0
+  return 'bytes' in upload ? upload.bytes.length : upload.size
+}
+
+export function uploadOf({ bytes, stream, blob }: Extracted): Upload | null {
+  if (blob) return { size: blob.size, open: () => blob.stream() }
+  if (bytes) return { bytes }
+  if (!stream) return null
+  let opened = false
+  return {
+    size: null,
+    open: () => {
+      if (opened) return null
+      opened = true
+      return stream
+    },
+  }
+}
+
+export function multipart(entries: Iterable<[string, string | Blob]>): Extracted & { type: string } {
   const random = new Uint8Array(12)
   host.randomBytes(random)
   const boundary = `----acdeFormBoundary${[...random].map((b) => b.toString(16).padStart(2, '0')).join('')}`
@@ -265,20 +289,20 @@ export function multipart(entries: Iterable<[string, string | Blob]>): { bytes: 
   parts.push(host.encodeUtf8(`--${boundary}--\r\n`))
   const whole = new Blob(parts)
   const bytes = blobInMemory(whole)
-  return { bytes, stream: bytes ? null : whole.stream(), type: `multipart/form-data; boundary=${boundary}` }
+  return { bytes, stream: null, blob: bytes ? null : whole, type: `multipart/form-data; boundary=${boundary}` }
 }
 
-export function extractBody(body: BodyInit): { bytes: Uint8Array | null; stream: ReadableStream<Uint8Array> | null; type: string | null } {
-  if (body === null || body === undefined) return { bytes: null, stream: null, type: null }
-  if (typeof body === 'string') return { bytes: host.encodeUtf8(body), stream: null, type: 'text/plain;charset=UTF-8' }
+export function extractBody(body: BodyInit): Extracted {
+  if (body === null || body === undefined) return { bytes: null, stream: null, blob: null, type: null }
+  if (typeof body === 'string') return { bytes: host.encodeUtf8(body), stream: null, blob: null, type: 'text/plain;charset=UTF-8' }
   if (body instanceof Blob) {
     const bytes = blobInMemory(body)
-    return { bytes, stream: bytes ? null : body.stream(), type: body.type || null }
+    return { bytes, stream: null, blob: bytes ? null : body, type: body.type || null }
   }
-  if (body instanceof URLSearchParams) return { bytes: host.encodeUtf8(body.toString()), stream: null, type: 'application/x-www-form-urlencoded;charset=UTF-8' }
-  if (body instanceof ReadableStream) return { bytes: null, stream: body, type: null }
+  if (body instanceof URLSearchParams) return { bytes: host.encodeUtf8(body.toString()), stream: null, blob: null, type: 'application/x-www-form-urlencoded;charset=UTF-8' }
+  if (body instanceof ReadableStream) return { bytes: null, stream: body, blob: null, type: null }
   if (isFormData(body)) return multipart(body.entries())
-  return { bytes: bytesOf(body as ArrayBuffer).slice(), stream: null, type: null }
+  return { bytes: bytesOf(body as ArrayBuffer).slice(), stream: null, blob: null, type: null }
 }
 
 const SEND = Symbol('send')
@@ -286,14 +310,17 @@ const SEND = Symbol('send')
 class Body {
   #bytes: Uint8Array | null
   #stream: ReadableStream<Uint8Array> | null
+  #blob: Blob | null
   #used = false
 
-  constructor(bytes: Uint8Array | null, stream: ReadableStream<Uint8Array> | null = null) {
+  constructor({ bytes, stream, blob }: Omit<Extracted, 'type'>) {
     this.#bytes = bytes
     this.#stream = stream
+    this.#blob = blob
   }
 
   get body(): ReadableStream<Uint8Array> | null {
+    if (!this.#stream && this.#blob) this.#stream = this.#blob.stream()
     if (!this.#stream && this.#bytes) {
       this.#stream = streamOfBytes(this.#bytes)
       this.#bytes = null
@@ -304,13 +331,19 @@ class Body {
     return this.#used || (!!this.#stream && isDisturbed(this.#stream))
   }
 
-  protected bodyForClone(): { bytes: Uint8Array | null; stream: ReadableStream<Uint8Array> | null } {
+  get #wholeBlob(): Blob | null {
+    return this.#blob && (!this.#stream || (!isDisturbed(this.#stream) && !this.#stream.locked)) ? this.#blob : null
+  }
+
+  protected bodyForClone(): Omit<Extracted, 'type'> {
+    const blob = this.#wholeBlob
+    if (blob) return { bytes: null, stream: null, blob }
     if (this.#stream) {
       const [mine, theirs] = this.#stream.tee()
       this.#stream = mine
-      return { bytes: null, stream: theirs }
+      return { bytes: null, stream: theirs, blob: null }
     }
-    return { bytes: this.#bytes, stream: null }
+    return { bytes: this.#bytes, stream: null, blob: null }
   }
 
   async #consume(): Promise<Uint8Array> {
@@ -322,9 +355,13 @@ class Body {
     return readAllBytes(stream, true)
   }
 
-  [SEND](): Promise<Uint8Array | null> {
-    if (!this.#stream && !this.#bytes) return Promise.resolve(null)
-    return this.#consume()
+  [SEND](): Upload | null {
+    if (this.bodyUsed) throw new TypeError('Failed to execute: body stream already read')
+    const blob = this.#wholeBlob
+    if (!blob && this.#stream?.locked) throw new TypeError('Failed to execute: body stream is locked')
+    const upload = uploadOf(blob ? { bytes: null, stream: null, blob, type: null } : { bytes: this.#stream ? null : this.#bytes, stream: this.#stream, blob: null, type: null })
+    if (upload) this.#used = true
+    return upload
   }
 
   async text(): Promise<string> {
@@ -426,9 +463,10 @@ export class Request extends Body {
 
   constructor(input: string | URL | Request, init?: RequestInit) {
     const base = input instanceof Request ? input : null
-    const { bytes, stream, type } = extractBody(init?.body)
+    const extracted = extractBody(init?.body)
     const inherited = init?.body === undefined && base ? base.bodyForClone() : null
-    super(inherited ? inherited.bytes : bytes, inherited ? inherited.stream : stream)
+    super(inherited ?? extracted)
+    const type = extracted.type
     const parsed = base ? null : new URL(String(input), net.base())
     if (parsed && (parsed.username || parsed.password)) {
       throw new TypeError(`Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: ${String(input)}`)
@@ -467,8 +505,9 @@ export class Response extends Body {
   readonly redirected = false
 
   constructor(body?: BodyInit, init?: ResponseInit) {
-    const { bytes, stream, type } = extractBody(body)
-    super(bytes, stream)
+    const extracted = extractBody(body)
+    super(extracted)
+    const type = extracted.type
     this.status = init?.status ?? 200
     if (this.status < 200 || this.status > 599) {
       throw new RangeError(`Failed to construct 'Response': The status provided (${this.status}) is outside the range [200, 599].`)
@@ -485,9 +524,9 @@ export class Response extends Body {
 
   clone(): Response {
     if (this.bodyUsed) throw new TypeError("Failed to execute 'clone' on 'Response': Response body is already used")
-    const { bytes, stream } = this.bodyForClone()
+    const { bytes, stream, blob } = this.bodyForClone()
     const inRange = this.status >= 200 && this.status <= 599
-    const copy = new Response(stream ?? bytes, { status: inRange ? this.status : 200, statusText: this.statusText, headers: this.headers })
+    const copy = new Response(blob ?? stream ?? bytes, { status: inRange ? this.status : 200, statusText: this.statusText, headers: this.headers })
     if (!inRange) Object.defineProperty(copy, 'status', { value: this.status })
     if (this.type !== 'default') Object.defineProperty(copy, 'type', { value: this.type })
     copy.url = this.url
@@ -532,13 +571,14 @@ interface ExchangeHandlers {
   chunk(data: Uint8Array): void
   end(): void
   error(message: string): void
+  sent?(bytes: number, done: boolean): void
 }
 
 interface ExchangeRequest {
   readonly url: string
   readonly method: string
   readonly headers: Iterable<readonly [string, string]>
-  readonly body: Uint8Array | null
+  readonly body: Upload | null
   readonly redirect: string
   readonly credentials: string
   readonly mode: string
@@ -566,14 +606,51 @@ function tracking(tracked: Tracked | null, given: ExchangeHandlers): ExchangeHan
   }
 }
 
-type ExchangeTransport = Pick<BackendTransport, 'request' | 'abort'>
+type ExchangeTransport = Pick<BackendTransport, 'request' | 'abort'> & Partial<Pick<BackendTransport, 'write' | 'finish'>>
+
+const PIECE = 1 << 20
+const PIECES_IN_FLIGHT = 2
+
+function pump(backend: ExchangeTransport, id: number, stream: ReadableStream<Uint8Array>, sent: (bytes: number, done: boolean) => void): void {
+  const reader = stream.getReader()
+  const flying: Promise<boolean>[] = []
+  let total = 0
+  const stop = (): void => void reader.cancel().catch(() => undefined)
+  void (async () => {
+    try {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        if (!ArrayBuffer.isView(value)) throw new TypeError('a request body stream gives Uint8Array chunks')
+        const bytes = bytesOf(value)
+        for (let at = 0; at < bytes.length; at += PIECE) {
+          while (flying.length >= PIECES_IN_FLIGHT) if (!(await flying.shift())) return stop()
+          const piece = bytes.subarray(at, at + PIECE)
+          flying.push(backend.write!(id, piece).then((taken) => {
+            if (taken) sent((total += piece.length), false)
+            return taken
+          }))
+        }
+      }
+      while (flying.length) if (!(await flying.shift())) return stop()
+      backend.finish!(id)
+      sent(total, true)
+    } catch (error) {
+      backend.finish!(id, String((error as Error)?.message ?? error))
+      stop()
+    }
+  })()
+}
 
 export function exchange(
   first: Target,
   givenRequest: ExchangeRequest,
   given: ExchangeHandlers,
   kind: RequestKind,
-  tracked: Tracked | null = Tracked.start(kind, givenRequest.method, givenRequest.url, givenRequest.body?.length ?? 0, false, givenRequest.headers, givenRequest.body),
+  tracked: Tracked | null = Tracked.start(
+    kind, givenRequest.method, givenRequest.url, uploadSize(givenRequest.body) ?? 0, false, givenRequest.headers,
+    givenRequest.body && 'bytes' in givenRequest.body ? givenRequest.body.bytes : null,
+  ),
   backend: ExchangeTransport = transport!,
 ): () => void {
   // a URL of an app scheme the page aliases is that URL of the page's origin: same-origin for CORS, cookies and redirects
@@ -595,17 +672,23 @@ export function exchange(
     if (id !== null) backend.abort(id)
   }
   const blocked = (problem: string): void => fail(`CORS: ${problem}`)
-  const ask = (target: Target, method: string, headers: Header[], body: Uint8Array | null, onEvent: (event: HttpEvent) => void): number | null => {
+  const ask = (target: Target, method: string, headers: Header[], body: Upload | null, onEvent: (event: HttpEvent) => void): number | null => {
     const [to, path] = dialOf(target)
     try {
-      return backend.request(to, method, path, headers, body, onEvent)
+      if (!body || 'bytes' in body) return backend.request(to, method, path, headers, body?.bytes ?? null, onEvent)
+      if (!backend.write || !backend.finish) throw new Error('this request cannot send a body read on demand')
+      const stream = body.open()
+      if (!stream) throw new Error('the request body is a stream, which cannot be sent again')
+      const id = backend.request(to, method, path, headers, body.size ?? -1, onEvent)
+      pump(backend, id, stream, (bytes, done) => on.sent?.(bytes, done))
+      return id
     } catch (error) {
       host.queueMicrotask(() => fail(String((error as Error)?.message ?? error)))
       return null
     }
   }
   const listen = (
-    target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Uint8Array | null, mine: () => number | null,
+    target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null, mine: () => number | null,
     tainting: 'basic' | 'cors' | 'opaque',
   ) => (event: HttpEvent): void => {
     if (finished || current !== mine()) return
@@ -675,7 +758,7 @@ export function exchange(
         return fail(event.message)
     }
   }
-  const remote = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Uint8Array | null): void => {
+  const remote = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null): void => {
     if (request.mode === 'same-origin') return fail(`mode 'same-origin' does not allow a request to ${target.origin}`)
     const page = allowedHeaders(pageHeaders)
     const browserHeaders = (given: readonly Header[], accept: boolean): Header[] =>
@@ -716,7 +799,7 @@ export function exchange(
     }
     current = mine = ask(target, 'OPTIONS', browserHeaders(preflight, false).concat([['referer', `${own}/`]]), null, onPreflight)
   }
-  const send = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Uint8Array | null): void => {
+  const send = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null): void => {
     if (isRemote(target) || crossApp(target, own)) return remote(target, url, method, pageHeaders, body)
     const headers = requestHeaders(pageHeaders, target, { origin: method !== 'GET' && method !== 'HEAD' ? originHeader(target, own) : null, cookies: withCookies })
     if (!headers.some(([n]) => n.toLowerCase() === 'accept')) headers.push(['accept', '*/*'])
@@ -744,6 +827,7 @@ export function exchangeSync(first: Target, request: ExchangeRequest, kind: Requ
     request(to, method, path, headers, body, onEvent) {
       let events: HttpEvent[]
       try {
+        if (typeof body === 'number') throw new Error('a synchronous request cannot send a stream')
         events = native.requestSync!(to, method, path, headers, body)
       } catch (error) {
         events = [{ type: 'error', message: String((error as Error)?.message ?? error) }]
@@ -812,7 +896,7 @@ function opaqueRedirect(request: Request): Response {
 }
 
 async function fetchBackend(request: Request, target: Target, signal: SignalLike | null, mode = request.mode): Promise<Response> {
-  const body = request.method === 'GET' || request.method === 'HEAD' ? null : await request[SEND]()
+  const body = request.method === 'GET' || request.method === 'HEAD' ? null : request[SEND]()
   if (signal?.aborted) throw aborted(signal)
   return new Promise((resolve, reject) => {
     let controller: ReadableStreamDefaultController<Uint8Array> | null = null

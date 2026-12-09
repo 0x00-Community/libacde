@@ -43,5 +43,5 @@ export async function entityBody(entries: readonly Entry[], enctype: Enctype): P
   if (enctype === 'application/x-www-form-urlencoded') return { body: host.encodeUtf8(urlencoded(namePairs(entries))), type: enctype }
   if (enctype === 'text/plain') return { body: host.encodeUtf8(textPlain(namePairs(entries))), type: enctype }
   const encoded = multipart(entries)
-  return { body: encoded.bytes ?? (await readAllBytes(encoded.stream!)), type: encoded.type }
+  return { body: encoded.bytes ?? (await readAllBytes(encoded.blob!.stream())), type: encoded.type }
 }

@@ -5,10 +5,9 @@ import { concat, TextDecoder } from '../encoding'
 import { defineHandlers, Event, EventTarget, fire, ProgressEvent } from '../event'
 import { DOMException } from '../exception'
 import { constants, getters, host, tag } from '../host'
-import { readAllBytes } from '../streams'
 import { URL } from '../url'
 import { Headers } from './headers'
-import { type BodyInit, NULL_BODY, assetHead, backendFailed, exchange, exchangeSync, extractBody, headerOf, net, onDemandObject, route, unreachable } from './index'
+import { type BodyInit, NULL_BODY, assetHead, backendFailed, exchange, exchangeSync, extractBody, headerOf, net, onDemandObject, route, unreachable, uploadOf } from './index'
 
 export class XMLHttpRequestEventTarget extends EventTarget {}
 defineHandlers(XMLHttpRequestEventTarget.prototype, ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'])
@@ -145,8 +144,9 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
   }
 
   #backend(target: Target, token: number, init: BodyInit): void {
-    const { bytes, stream, type } = this.#method === 'GET' || this.#method === 'HEAD' ? { bytes: null, stream: null, type: null } : extractBody(init)
-    if (type && !this.#headers.has('content-type')) this.#headers.set('content-type', type)
+    const extracted = this.#method === 'GET' || this.#method === 'HEAD' ? null : extractBody(init)
+    if (extracted?.type && !this.#headers.has('content-type')) this.#headers.set('content-type', extracted.type)
+    const body = extracted && uploadOf(extracted)
     const live = () => token === this.#sent
     let loaded = 0
     let total = 0
@@ -165,10 +165,10 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
       fire(this, new ProgressEvent(event, sizes))
       fire(this, new ProgressEvent('loadend', sizes))
     }
-    const start = (sent: Uint8Array | null): void => {
+    const start = (): void => {
       if (!live()) return
       const credentials = this.withCredentials ? 'include' : 'same-origin'
-      const request = { url: this.#url, method: this.#method, headers: this.#headers, body: sent, redirect: 'follow' as const, credentials }
+      const request = { url: this.#url, method: this.#method, headers: this.#headers, body, redirect: 'follow' as const, credentials }
       this.#stop = exchange(target, { ...request, mode: 'cors' as const }, {
         head: (head) => {
           if (!live()) return
@@ -203,8 +203,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
         })
       }
     }
-    if (stream) readAllBytes(stream).then(start, () => live() && finish('error'))
-    else start(bytes)
+    start()
   }
 
   #backendSync(target: Target, init: BodyInit): void {
@@ -217,13 +216,13 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
       backendFailed(this.#method, this.#url, why)
       throw new DOMException(`Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${this.#url}': ${why}`, 'NetworkError')
     }
-    const { bytes, stream, type } = this.#method === 'GET' || this.#method === 'HEAD' ? { bytes: null, stream: null, type: null } : extractBody(init)
-    if (stream) fail('a synchronous request cannot send a stream')
+    const { bytes, stream, blob, type } = this.#method === 'GET' || this.#method === 'HEAD' ? { bytes: null, stream: null, blob: null, type: null } : extractBody(init)
+    if (stream || blob) fail('a synchronous request cannot send a stream')
     if (type && !this.#headers.has('content-type')) this.#headers.set('content-type', type)
     const credentials = this.withCredentials ? 'include' : 'same-origin'
     let answer: ReturnType<typeof exchangeSync>
     try {
-      answer = exchangeSync(target, { url: this.#url, method: this.#method, headers: this.#headers, body: bytes, redirect: 'follow', credentials, mode: 'cors' }, 'xhr')
+      answer = exchangeSync(target, { url: this.#url, method: this.#method, headers: this.#headers, body: bytes && { bytes }, redirect: 'follow', credentials, mode: 'cors' }, 'xhr')
     } catch (error) {
       return fail(String((error as Error)?.message ?? error))
     }

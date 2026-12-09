@@ -693,17 +693,129 @@ test('file handles read large files in ranges and write them in chunks committed
   assert.deepEqual(web.json('out'), ['01', 'NotReadableError'])
 })
 
-const ECHO = `(() => {
-  const backend = globalThis.backend = { calls: [], sent: [], closed: [] }
+const UPLOADS = `(() => {
+  const backend = globalThis.backend = { calls: [], aborted: [] }
   const dec = new TextDecoder()
+  const streams = new Map()
   let next = 1
   __acdeDom.installBackendTransport({
     port: 3000,
     request(port, method, path, headers, body, on) {
       const id = next++
-      backend.calls.push({ method, path, headers: Object.fromEntries(headers), body: body ? dec.decode(body) : null, length: body ? body.length : null })
-      setTimeout(() => { on({ type: 'head', status: 200, statusText: 'OK', headers: [] }); on({ type: 'end' }) }, 1)
+      const call = { path, size: typeof body === 'number' ? body : null, body: typeof body === 'number' || !body ? '' : dec.decode(body), pieces: 0, error: null }
+      backend.calls.push(call)
+      const answer = () => setTimeout(() => {
+        const moved = path === '/moved' && backend.calls.length === 1
+        on({ type: 'head', status: moved ? 307 : 200, statusText: '', headers: moved ? [['location', '/landed']] : [] })
+        if (!moved) on({ type: 'end' })
+      }, 1)
+      if (typeof body !== 'number') answer()
+      else streams.set(id, { call, answer, held: [] })
       return id
+    },
+    write(id, piece) {
+      const open = streams.get(id)
+      if (!open) return Promise.resolve(false)
+      open.call.body += dec.decode(piece)
+      open.call.pieces++
+      if (open.call.path !== '/stall' || open.call.pieces < 2) return Promise.resolve(true)
+      return new Promise((done) => open.held.push(done))
+    },
+    finish(id, error) {
+      const open = streams.get(id)
+      streams.delete(id)
+      if (!open) return
+      open.call.error = error ?? null
+      open.answer()
+    },
+    abort(id) {
+      backend.aborted.push(id)
+      const open = streams.get(id)
+      streams.delete(id)
+      for (const done of open?.held ?? []) done(false)
+    },
+  })
+})()`
+
+test('a streamed body: a 307 sends a file again, not a ReadableStream; a failing stream and an abort stop the upload', async () => {
+  using web = await page()
+  const big = new Uint8Array(40).map((_, i) => 65 + (i % 26))
+  const files = new Map<string, Node>([['/home/u/big.bin', big]])
+  const r = rangedFiles(files, [])
+  web.internals.env.files = { ...chooser({}, files).files, ranged: r.ranged }
+  ;(web.context as Record<string, unknown>)['bigHandle'] = web.internals.handles.of({ name: 'big.bin', path: '/home/u/big.bin' }, 'file', 'read')
+  web.run(UPLOADS)
+  web.run(`globalThis.out = {}; (async () => {
+    const file = await bigHandle.getFile()
+    const moved = await fetch('/moved', { method: 'POST', body: file.slice(0, 10) })
+    out.moved = [moved.status, moved.url, moved.redirected]
+  })().catch((e) => out.moved = e.name + ' ' + e.cause)`)
+  await web.wait(30)
+  assert.deepEqual(web.json('out.moved'), [200, 'http://acde.local/landed', true])
+  assert.deepEqual(web.json('backend.calls.map((c) => [c.path, c.size, c.body, c.error])'), [['/moved', 10, 'ABCDEFGHIJ', null], ['/landed', 10, 'ABCDEFGHIJ', null]])
+
+  web.run(`backend.calls.length = 0; (async () => {
+    const parts = ['ab', 'cd']
+    const body = new ReadableStream({ pull(c) { const part = parts.shift(); part ? c.enqueue(new TextEncoder().encode(part)) : c.close() } })
+    await fetch('/moved', { method: 'POST', body, duplex: 'half' }).then((r) => out.stream = r.status, (e) => out.stream = e.name + ': ' + e.cause)
+    const broken = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('x')); c.error(new Error('disk gone')) } })
+    await fetch('/broken', { method: 'POST', body: broken, duplex: 'half' }).catch(() => {})
+  })()`)
+  await web.wait(30)
+  assert.equal(web.json('out.stream'), 'TypeError: the request body is a stream, which cannot be sent again')
+  assert.deepEqual(web.json('backend.calls.map((c) => [c.path, c.size, c.body, c.error])'), [['/moved', -1, 'abcd', null], ['/broken', -1, '', 'disk gone']])
+
+  web.run(`backend.calls.length = 0; out.cancelled = null; (async () => {
+    let sent = 0
+    const body = new ReadableStream({
+      pull(c) { c.enqueue(new Uint8Array(1 << 20)); if (++sent > 50) c.close() },
+      cancel() { out.cancelled = sent },
+    })
+    const stop = new AbortController()
+    const asked = fetch('/stall', { method: 'POST', body, duplex: 'half', signal: stop.signal }).catch((e) => e.name)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    stop.abort()
+    out.abort = await asked
+  })()`)
+  await web.wait(40)
+  assert.equal(web.json('out.abort'), 'AbortError')
+  const cancelled = web.json<number>('out.cancelled')
+  assert.ok(cancelled !== null && cancelled < 8, `the source was read to ${cancelled} pieces and not cancelled`)
+  assert.equal(web.json('backend.calls[0].pieces'), 3)
+})
+
+const ECHO = `(() => {
+  const backend = globalThis.backend = { calls: [], sent: [], closed: [] }
+  const dec = new TextDecoder()
+  const streams = new Map()
+  let next = 1
+  __acdeDom.installBackendTransport({
+    port: 3000,
+    request(port, method, path, headers, body, on) {
+      const id = next++
+      const bytes = typeof body === 'number' ? null : body
+      const call = { method, path, headers: Object.fromEntries(headers), body: bytes ? dec.decode(bytes) : null, length: bytes ? bytes.length : null }
+      backend.calls.push(call)
+      const answer = () => setTimeout(() => { on({ type: 'head', status: 200, statusText: 'OK', headers: [] }); on({ type: 'end' }) }, 1)
+      if (typeof body !== 'number') answer()
+      else {
+        Object.assign(call, { size: body, body: '', length: 0 })
+        streams.set(id, { call, answer })
+      }
+      return id
+    },
+    write(id, piece) {
+      const open = streams.get(id)
+      if (!open) return Promise.resolve(false)
+      open.call.body += dec.decode(piece)
+      open.call.length += piece.length
+      return Promise.resolve(true)
+    },
+    finish(id, error) {
+      const open = streams.get(id)
+      streams.delete(id)
+      if (open) open.call.error = error ?? null
+      open?.answer()
     },
     abort() {},
     websocket(port, path, headers, protocols, on) {
