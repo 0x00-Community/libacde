@@ -7,6 +7,9 @@ const PAGE_MOST: usize = 128 << 20;
 const PAGE_RESERVE: usize = 32 << 20;
 const IDLE: Duration = Duration::from_secs(20);
 const WHOLE: Duration = Duration::from_secs(120);
+const HEAD: Duration = Duration::from_secs(120);
+const STREAM_IDLE: Duration = Duration::from_secs(120);
+pub(super) const PAGE_CONNECTIONS: usize = 32;
 
 pub struct Pool {
     most: usize,
@@ -52,11 +55,36 @@ static POOL: Pool = Pool::new(POOL_BYTES);
 pub struct Patience {
     pub idle: Duration,
     pub whole: Duration,
+    pub head: Duration,
+    pub stream_idle: Duration,
 }
 
 impl Default for Patience {
     fn default() -> Self {
-        Self { idle: IDLE, whole: WHOLE }
+        Self { idle: IDLE, whole: WHOLE, head: HEAD, stream_idle: STREAM_IDLE }
+    }
+}
+
+struct Lines {
+    free: async_channel::Receiver<()>,
+    back: async_channel::Sender<()>,
+}
+
+impl Lines {
+    fn new(most: usize) -> Self {
+        let (back, free) = async_channel::bounded(most.max(1));
+        for _ in 0..most.max(1) {
+            _ = back.try_send(());
+        }
+        Self { free, back }
+    }
+}
+
+pub(super) struct Line(async_channel::Sender<()>);
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        _ = self.0.try_send(());
     }
 }
 
@@ -66,6 +94,7 @@ struct Party {
     reserve: usize,
     patience: Patience,
     held: Mutex<usize>,
+    lines: Lines,
 }
 
 #[derive(Clone)]
@@ -88,7 +117,13 @@ impl std::fmt::Display for Short {
 
 impl Share {
     pub fn new(pool: &'static Pool, most: usize, reserve: usize, patience: Patience) -> Self {
-        Self(Arc::new(Party { pool, most, reserve: reserve.min(most), patience, held: Mutex::new(0) }))
+        Self(Arc::new(Party { pool, most, reserve: reserve.min(most), patience, held: Mutex::new(0), lines: Lines::new(PAGE_CONNECTIONS) }))
+    }
+
+    pub(super) async fn line(&self) -> Line {
+        let lines = &self.0.lines;
+        lines.free.recv().await.expect("a page's lines live as long as its share");
+        Line(lines.back.clone())
     }
 
     pub fn hold(&self) -> Held {

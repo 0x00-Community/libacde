@@ -12,7 +12,7 @@ fn pool(most: usize) -> &'static Pool {
 }
 
 fn patient() -> Patience {
-    Patience { idle: Duration::from_secs(30), whole: Duration::from_secs(30) }
+    Patience { idle: Duration::from_secs(30), whole: Duration::from_secs(30), ..Patience::default() }
 }
 
 struct Stalling {
@@ -102,10 +102,7 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 #[test]
 fn a_stalled_opaque_body_fails_at_its_deadline_and_gives_its_share_back() {
     let pool = pool(4 << 20);
-    for patience in [
-        Patience { idle: Duration::from_millis(300), whole: Duration::from_secs(30) },
-        Patience { idle: Duration::from_secs(30), whole: Duration::from_millis(600) },
-    ] {
+    for patience in [Patience { idle: Duration::from_millis(300), ..patient() }, Patience { whole: Duration::from_millis(600), ..patient() }] {
         let share = Share::new(pool, 4 << 20, 256 * KIB, patience);
         let server = stalling(1, 512 * KIB);
         let started = Instant::now();
@@ -203,4 +200,156 @@ fn the_apps_files_a_page_has_not_taken_yet_count_in_its_share() {
     assert!(matches!(end, Event::End));
     _ = done.send(());
     wait_for("the taken file stops counting", || share.held() == 0);
+}
+
+struct Silent {
+    port: u16,
+    accepted: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    release: mpsc::Sender<()>,
+}
+
+fn silent() -> Silent {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let accepted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (release, released) = mpsc::channel::<()>();
+    let counted = accepted.clone();
+    std::thread::spawn(move || {
+        listener.set_nonblocking(true).expect("nonblocking");
+        let mut open = Vec::new();
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    open.push(stream);
+                }
+                Err(_) if released.try_recv().is_err() => std::thread::sleep(Duration::from_millis(5)),
+                Err(_) => break,
+            }
+        }
+        drop(open);
+    });
+    Silent { port, accepted, release }
+}
+
+fn plain(share: &Share) -> Policy {
+    Policy { mode: Mode::Cors, destination: Destination::Empty, ..image(share) }
+}
+
+fn answered(size: usize) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    std::thread::spawn(move || {
+        for _ in 0..2 {
+            let Ok((mut stream, _)) = listener.accept() else { return };
+            let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                line.clear();
+            }
+            let head = format!("HTTP/1.1 200 OK\r\naccess-control-allow-origin: *\r\ncontent-length: {size}\r\nconnection: close\r\n\r\n");
+            _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&vec![b'x'; size]));
+        }
+    });
+    port
+}
+
+#[test]
+fn one_pages_stalled_requests_hold_up_neither_another_page_nor_its_own_loads_for_ever() {
+    let patience = Patience { head: Duration::from_millis(1500), ..patient() };
+    let (greedy, other) = (Share::new(pool(1 << 20), 1 << 20, 1 << 20, patience), Share::new(pool(1 << 20), 1 << 20, 1 << 20, patient()));
+    let server = silent();
+    let client = client();
+    let stalled: Vec<_> =
+        (0..share::PAGE_CONNECTIONS + 1).map(|at| start(&client, format!("http://127.0.0.1:{}/stall-{at}", server.port), plain(&greedy))).collect();
+    wait_for("the page's connections reach the server", || server.accepted.load(std::sync::atomic::Ordering::SeqCst) > 0);
+    std::thread::sleep(Duration::from_millis(500));
+    let fine = answered(10);
+    let done = until_done(&start(&client, format!("http://127.0.0.1:{fine}/fine"), plain(&other)), Duration::from_secs(5));
+    assert!(matches!(&done[..], [Event::Response { status: 200, .. }, Event::Chunk(_), Event::End]), "another page's load waited for this one's: {done:?}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(server.accepted.load(std::sync::atomic::Ordering::SeqCst), share::PAGE_CONNECTIONS, "a page holds at most its own connections");
+    let started = Instant::now();
+    for (at, events) in stalled.iter().enumerate() {
+        assert!(matches!(&until_done(events, Duration::from_secs(10))[..], [Event::Error(_)]), "stalled request {at}");
+    }
+    assert!(started.elapsed() < Duration::from_secs(8), "the stalled requests fail at the head deadline: {:?}", started.elapsed());
+    let own = until_done(&start(&client, format!("http://127.0.0.1:{fine}/after"), plain(&greedy)), Duration::from_secs(5));
+    assert!(matches!(&own[..], [Event::Response { status: 200, .. }, Event::Chunk(_), Event::End]), "the page loads again: {own:?}");
+    _ = server.release.send(());
+}
+
+fn streaming(pieces: Vec<(Duration, Vec<u8>)>, then_close: bool) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+            line.clear();
+        }
+        let head = "HTTP/1.1 200 OK\r\naccess-control-allow-origin: *\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n";
+        if stream.write_all(head.as_bytes()).is_err() {
+            return;
+        }
+        for (pause, piece) in pieces {
+            std::thread::sleep(pause);
+            let framed = [format!("{:x}\r\n", piece.len()).into_bytes(), piece, b"\r\n".to_vec()].concat();
+            if stream.write_all(&framed).is_err() {
+                return;
+            }
+        }
+        if then_close {
+            _ = stream.write_all(b"0\r\n\r\n");
+        } else {
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    });
+    port
+}
+
+#[test]
+fn a_streamed_body_lives_while_bytes_keep_coming_and_fails_once_they_stop() {
+    let quiet = Duration::from_millis(600);
+    let share = Share::new(pool(1 << 20), 1 << 20, 1 << 20, Patience { stream_idle: quiet, ..patient() });
+    let pieces = (0..8).map(|at| (Duration::from_millis(250), format!("data: {at}\n\n").into_bytes())).collect();
+    let port = streaming(pieces, false);
+    let started = Instant::now();
+    let events = until_done(&start(&client(), format!("http://127.0.0.1:{port}/events"), plain(&share)), Duration::from_secs(10));
+    let took = started.elapsed();
+    let text: Vec<u8> = events.iter().filter_map(|event| if let Event::Chunk(bytes) = event { Some(bytes.clone()) } else { None }).flatten().collect();
+    assert_eq!(String::from_utf8_lossy(&text).matches("data: ").count(), 8, "every piece sent within the idle deadline arrives: {events:?}");
+    assert!(matches!(events.last(), Some(Event::Error(why)) if why.contains("no byte")), "{events:?}");
+    assert!(
+        took >= Duration::from_millis(2000) + quiet && took < Duration::from_secs(5),
+        "the stream lived past its idle deadline while bytes came, then failed: {took:?}"
+    );
+}
+
+#[test]
+fn a_page_that_does_not_take_a_streamed_body_is_not_counted_as_silence() {
+    let quiet = Duration::from_millis(300);
+    let share = Share::new(pool(1 << 20), 1 << 20, 1 << 20, Patience { stream_idle: quiet, ..patient() });
+    let port = streaming(vec![(Duration::ZERO, vec![b'x'; 3 << 20])], true);
+    let (tx, rx) = mpsc::channel();
+    let deliver: Deliver = std::sync::Arc::new(move |event, taken| tx.send((event, taken)).is_ok());
+    let (policy, client) = (plain(&share), client());
+    client.request(Dial::Web { url: format!("http://127.0.0.1:{port}/big"), policy }, "GET".into(), String::new(), Vec::new(), None, deliver).expect("started");
+    let (mut got, mut last) = (0, None);
+    while let Ok((event, taken)) = rx.recv_timeout(Duration::from_secs(5)) {
+        if got == 0 && matches!(event, Event::Chunk(_)) {
+            std::thread::sleep(quiet * 4);
+        }
+        if let Event::Chunk(bytes) = &event {
+            got += bytes.len();
+        }
+        _ = taken.send(());
+        let done = matches!(event, Event::End | Event::Error(_));
+        last = Some(event);
+        if done {
+            break;
+        }
+    }
+    assert_eq!((got, last), (3 << 20, Some(Event::End)), "a body the page was slow to take is whole");
 }

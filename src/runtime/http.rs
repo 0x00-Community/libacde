@@ -63,7 +63,8 @@ pub(crate) fn default_provider() {
 fn build_client() -> ntex::client::Client {
     default_provider();
     let tls = tls().expect("acde runtime: TLS");
-    ntex::client::Client::builder().rustls((*tls).clone()).build(ntex::SharedCfg::new("acde-http").add(tls_config()))
+    let unlimited = ntex::client::ClientConfig::new().set_h1_connection_limit(0);
+    ntex::client::Client::builder().rustls((*tls).clone()).build(ntex::SharedCfg::new("acde-http").add(tls_config()).add(unlimited))
 }
 
 #[cfg(target_os = "linux")]

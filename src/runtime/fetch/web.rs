@@ -6,7 +6,7 @@ use ntex::http::{Method, StatusCode};
 use url::Url;
 
 use super::orb::{Orb, Verdict};
-use super::share::{Held, Share};
+use super::share::{Held, Line, Share};
 use super::{Event, Events, Stop, Upload, address};
 use crate::runtime::proxy;
 
@@ -344,28 +344,28 @@ struct Local {
 }
 
 enum Response {
-    Network(ClientResponse),
+    Network(ClientResponse, Line),
     Local(Local),
 }
 
 impl Response {
     fn status(&self) -> u16 {
         match self {
-            Self::Network(response) => response.status().as_u16(),
+            Self::Network(response, _) => response.status().as_u16(),
             Self::Local(local) => local.status,
         }
     }
 
     fn headers(&self) -> Vec<(String, String)> {
         match self {
-            Self::Network(response) => response_headers(response),
+            Self::Network(response, _) => response_headers(response),
             Self::Local(local) => local.headers.clone(),
         }
     }
 
-    async fn relay(self, events: &impl Events) -> Result<(), Stop> {
+    async fn relay(self, events: &impl Events, quiet: std::time::Duration) -> Result<(), Stop> {
         let (body, _held) = match self {
-            Self::Network(response) => return super::relay(response, events).await,
+            Self::Network(response, _line) => return super::relay(response, events, Some(quiet)).await,
             Self::Local(local) => (local.body, local.held),
         };
         if (!body.is_empty() && !events.emit(Event::Chunk(body)).await) || !events.emit(Event::End).await {
@@ -538,7 +538,7 @@ impl Fetch {
             if !events.emit(head).await {
                 return Err(Stop::Gone);
             }
-            return response.relay(events).await;
+            return response.relay(events, policy.share.patience().stream_idle).await;
         }
     }
 }
@@ -552,7 +552,7 @@ fn kept(body: &[u8], held: &mut Held, more: usize) -> Result<(), Stop> {
 
 async fn read(response: &mut Response, body: &mut Vec<u8>, wanted: usize, held: &mut Held, idle: std::time::Duration) -> Result<bool, Stop> {
     let response = match response {
-        Response::Network(response) => response,
+        Response::Network(response, _) => response,
         Response::Local(local) => {
             let more = local.body.len();
             body.append(&mut local.body);
@@ -699,7 +699,8 @@ async fn respond(
         local.held = Some(held);
         return Ok(Response::Local(local));
     }
-    hop(method, url, headers, body, proxies, policy).await.map(Response::Network)
+    let line = policy.share.line().await;
+    hop(method, url, headers, body, proxies, policy).await.map(|response| Response::Network(response, line))
 }
 
 async fn hop(
@@ -725,7 +726,7 @@ async fn hop(
             }
         },
     };
-    super::send(request, headers, body, dialed).await
+    super::send(request, headers, body, dialed, Some(policy.share.patience().head)).await
 }
 
 #[cfg(test)]

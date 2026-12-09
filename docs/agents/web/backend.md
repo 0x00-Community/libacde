@@ -71,6 +71,11 @@
     (PAC 的 `PROXY a; DIRECT`), 都失败时错误里写出每个代理和原因. 不支持: 代理认证 (407 原样报错)、`https://` 代理、Linux 桌面环境的代理设置.
   - 到网络的请求 (`request` / `requestSync` / `websocket` 的目标是地址) 全由 Rust 照浏览器的规则做 (runtime `fetch/web.rs`, 策略由 `src/host/backend.rs`
     `policy` 按这个 realm 在 Rust 里的源定, 见 `src/host/origin.rs`): 页面只给 `mode` / `redirect` / `credentials`, 只能要得更少.
+    连接按页面 (连同它的 frame 和 worker, 和下面缓冲 body 的同一份 `Share`) 限: 同时至多 32 条在连、等响应头或传 body (`PAGE_CONNECTIONS`,
+    每次到网络的往返在连之前取一条, 预检和重定向各算一次, body 读完、失败或被丢时还), 多的排队等, 中止的请求不占; 进程共用的 ntex 客户端
+    (`http::client()`) 不设总数 (`set_h1_connection_limit(0)`, 原来默认 8 条, 一个页面 8 个卡住的请求就挡住所有应用). 期限也在 `Patience`:
+    发完请求 120 秒没有响应头 (ntex 的 `timeout`), 或流式 body 正在读时 120 秒没有新字节 (页面没取走、Rust 不读的时候不算) 是网络错误;
+    SSE、长轮询、流式 `fetch` 只要两分钟内有字节就一直开着. WebSocket 和到应用后端的请求不占这些连接, 也没有这两个期限.
     Rust 加 `Origin` 和只到源的 `Referer` (https 到 http 不加), 去掉被禁的头和方法; 简单请求之外先发 `OPTIONS` 预检 (不缓存), 回答要 2xx 且允许
     这个源、方法和头 (`*` 只在不带凭据时算, `Authorization` 不归 `*`); 每个响应 (含重定向) 都查 `Access-Control-Allow-Origin`, 带凭据时还要
     `Access-Control-Allow-Credentials: true`; 不过就是网络错误, 页面只拿到 `BLOCKED` 这一句. 页面只看得到安全名单里的响应头和

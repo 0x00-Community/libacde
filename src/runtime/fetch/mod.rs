@@ -80,6 +80,7 @@ impl Events for async_channel::Sender<Event> {
 enum Body<T> {
     Sent(bool),
     Read(Option<T>),
+    Silent,
 }
 
 enum Stop {
@@ -246,8 +247,9 @@ async fn send(
     headers: &[(String, String)],
     body: Option<Upload>,
     dialed: Option<String>,
+    head: Option<Duration>,
 ) -> std::result::Result<ntex::client::ClientResponse, Stop> {
-    let mut request = request.timeout(Millis::ZERO);
+    let mut request = request.timeout(head.map_or(Millis::ZERO, Millis::from));
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
@@ -269,10 +271,11 @@ async fn send(
     sent.map_err(Stop::caused)
 }
 
-async fn relay(mut response: ntex::client::ClientResponse, events: &impl Events) -> std::result::Result<(), Stop> {
+async fn relay(mut response: ntex::client::ClientResponse, events: &impl Events, quiet: Option<Duration>) -> std::result::Result<(), Stop> {
     let mut batch = Vec::new();
     let mut sending = None;
     let mut end = None;
+    let mut silence: Option<Deadline> = None;
     loop {
         if sending.is_none() && !batch.is_empty() {
             sending = Some(Box::pin(events.emit(Event::Chunk(std::mem::take(&mut batch)))));
@@ -280,6 +283,11 @@ async fn relay(mut response: ntex::client::ClientResponse, events: &impl Events)
         let reading = end.is_none() && batch.len() < BATCH;
         if sending.is_none() && !reading {
             break;
+        }
+        if !reading {
+            silence = None;
+        } else if silence.is_none() {
+            silence = quiet.map(|quiet| Deadline::new(Millis::from(quiet)));
         }
         let step = poll_fn(|cx| {
             if let Some(sent) = sending.as_mut()
@@ -290,15 +298,25 @@ async fn relay(mut response: ntex::client::ClientResponse, events: &impl Events)
             if reading && let Poll::Ready(read) = response.poll_next_unpin(cx) {
                 return Poll::Ready(Body::Read(read));
             }
+            if reading && silence.as_ref().is_some_and(|silence| silence.poll_elapsed(cx).is_ready()) {
+                return Poll::Ready(Body::Silent);
+            }
             Poll::Pending
         })
         .await;
         match step {
             Body::Sent(true) => sending = None,
             Body::Sent(false) => return Err(Stop::Gone),
-            Body::Read(Some(Ok(chunk))) => batch.extend_from_slice(&chunk),
+            Body::Read(Some(Ok(chunk))) => {
+                batch.extend_from_slice(&chunk);
+                silence = None;
+            }
             Body::Read(Some(Err(error))) => end = Some(Err(Stop::caused(error))),
             Body::Read(None) => end = Some(Ok(())),
+            Body::Silent => {
+                let quiet = quiet.unwrap_or_default().as_secs();
+                end = Some(Err(Stop::Failed(format!("no byte of the response arrived for {quiet} s"))));
+            }
         }
     }
     if let Some(Err(stop)) = end {
@@ -415,14 +433,14 @@ impl Exchange {
                 }
             },
         };
-        let response = send(request, &self.headers, self.body, dialed).await?;
+        let response = send(request, &self.headers, self.body, dialed, None).await?;
         let status = response.status();
         let headers = response.headers().iter().map(|(name, value)| (name.as_str().to_owned(), String::from_utf8_lossy(value.as_bytes()).trim().to_owned()));
         let head = Event::Head { status: status.as_u16(), status_text: status.canonical_reason().unwrap_or_default().into(), headers: headers.collect() };
         if !events.emit(head).await {
             return Err(Stop::Gone);
         }
-        relay(response, events).await
+        relay(response, events, None).await
     }
 }
 
