@@ -21,9 +21,11 @@ use seal::{Key, KeyType, Usage, Usages};
 
 const WORKERS: usize = 2;
 
+const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn workers() -> Arc<dyn Executor> {
-    static POOL: OnceLock<Arc<offload::Pool>> = OnceLock::new();
-    POOL.get_or_init(|| Arc::new(offload::Pool::new("acde-crypto", WORKERS))).clone()
+    static LANES: OnceLock<Arc<offload::Lanes>> = OnceLock::new();
+    LANES.get_or_init(|| Arc::new(offload::Lanes::new("acde-crypto", WORKERS, LINGER))).here()
 }
 
 pub type Failure = Error;
@@ -497,6 +499,60 @@ mod tests {
             ("public", handle(field(&b, "privateKey"), "ECDH")),
         ];
         assert_eq!(code(call("deriveBits", swapped)).as_deref(), Some("InvalidAccessError"));
+    }
+
+    struct Gate(std::sync::Mutex<bool>, std::sync::Condvar);
+
+    impl Gate {
+        fn wait(&self) {
+            let mut open = self.0.lock().unwrap();
+            while !*open {
+                open = self.1.wait(open).unwrap();
+            }
+        }
+
+        fn open(&self) {
+            *self.0.lock().unwrap() = true;
+            self.1.notify_all();
+        }
+    }
+
+    fn served_from_another_thread() -> bool {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || assert!(workers().submit(Box::new(move || _ = tx.send(()))))).join().unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok()
+    }
+
+    #[test]
+    fn one_realms_long_jobs_leave_other_realms_crypto_running() {
+        let gate = Arc::new(Gate(std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let held = gate.clone();
+        std::thread::spawn(move || {
+            for _ in 0..WORKERS * 2 {
+                let held = held.clone();
+                assert!(workers().submit(Box::new(move || held.wait())));
+            }
+        })
+        .join()
+        .unwrap();
+        let served = served_from_another_thread();
+        gate.open();
+        assert!(served, "another realm's crypto waited for the first realm's jobs");
+    }
+
+    #[test]
+    fn panicking_jobs_leave_their_realms_crypto_running() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for _ in 0..WORKERS * 2 {
+                assert!(workers().submit(Box::new(|| panic!("a crypto job panicked on purpose"))));
+            }
+            assert!(workers().submit(Box::new(move || _ = tx.send(()))));
+        })
+        .join()
+        .unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "the realm's jobs after the panics never ran");
+        assert!(served_from_another_thread());
     }
 
     #[test]

@@ -791,7 +791,7 @@
     附加数据是密钥的 type、extractable、算法名和用途集合; 封装密钥每个用户一份, `$XDG_DATA_HOME/acde/webcrypto-seal.key`, 0600, 不覆盖地建一次,
     建不了时这次进程用内存里的一把并记警告). 克隆、`postMessage`、IndexedDB 带的也是这份密文. 改了元数据的密文打不开 (`DataError`).
     这次改动之前存进 IndexedDB 的密钥是明文, 现在打不开 (`DataError`), 不在读时重新封 (那样页面就能让 Rust 封任意字节).
-  - 原生一侧 (`src/host/crypto/`): `digest(name, data)` 和 `run(op, request)` 两个方法, 都返回 `Later`, 在 `acde-crypto` 线程池 (2 个线程) 上算.
+  - 原生一侧 (`src/host/crypto/`): `digest(name, data)` 和 `run(op, request)` 两个方法, 都返回 `Later`, 在 `acde-crypto` 线程上算: 每个调用它的 JS 线程 (页面、iframe、worker 各一个) 有自己的一条通道 (`offload::Lanes`, 按调用线程分), 每条至多 2 个线程, 空闲 2 秒就退出; 一个领域的长任务只占它自己那条, 别的领域的 crypto 照常算. 原生一侧还给每个任务的输入设了上限 (RSA 生成的指数和模长、PSS 盐长、PBKDF2、HMAC 密钥), 单个任务的时长有界.
     `op` 是 `generate` / `import` / `export` / `encrypt` / `decrypt` / `sign` / `verify` / `deriveBits` / `deriveKey` / `wrap` / `unwrap`, `request` 是一个对象 (`alg`、`hash`、`curve`、
     `key` (封好的密钥和它的元数据)、`data` 等). 每个带密钥的操作先用重算的附加数据解封, 再在 Rust 里查: 算法名对得上、有这个操作的用途
     (encrypt 要 `encrypt`, wrap 要 `wrapKey` …)、密钥类型对、导出 (包括 `wrap` 里导出被包的密钥) 要 `extractable`. 生成、导入、`deriveKey`、`unwrap`
