@@ -61,9 +61,15 @@
       的绑定形状 (方法和属性不可枚举、事件处理属性在原型上读不抛 TypeError、构造函数的 `length`), 不是 IndexedDB 自己的.
   - **配额**: IndexedDB 和私有文件系统现在不按 `estimate()` 的 quota 拒绝写入 (不会抛 `QuotaExceededError`), 是缺口; 页面本来就能经
     `sys` 写任意文件 (见 `docs/agents/runtime/webs.md`「沙箱」), 所以这不是安全边界的问题, 是和浏览器行为的差别.
-  - **cookie** (`document.cookie`, 同源请求的 `Cookie` / `Set-Cookie`): 解析在 acde-dom `core/backend.ts`, 存在分区的 `CookieJar`
-    (src/storage `cookies.rs`): 同一应用的窗口共用; 有 `Expires` / `Max-Age` 的写进 `cookies.sqlite3`, 会话 cookie 只在分区的内存里:
-    重载和导航都留着, 应用最后一个窗口关掉 (分区放掉) 才没 (浏览会话 = 应用这一次运行; acdes 里每个实例一个进程, 即这个实例关掉); 按路径长、再按创建先后排; 脚本碰不到 `HttpOnly`.
+  - **cookie** (`document.cookie`, 同源请求的 `Cookie` / `Set-Cookie`): 全在 Rust. 解析 (RFC 6265 的 Set-Cookie 和 cookie-date 算法,
+    `Max-Age` 比 `Expires` 优先, 名字加值超过 4096 字节或带控制字符的整行不要) 和存放都在 src/storage `cookies.rs` 的 `CookieJar`,
+    分区的那个: 同一应用的窗口共用; 有 `Expires` / `Max-Age` 的写进 `cookies.sqlite3`, 会话 cookie 只在分区的内存里:
+    重载和导航都留着, 应用最后一个窗口关掉 (分区放掉) 才没 (浏览会话 = 应用这一次运行; acdes 里每个实例一个进程, 即这个实例关掉); 按路径长、再按创建先后排.
+    没有存储授予的 realm (iframe、worker) 有自己内存里的一罐 (src/host `storage::jar`), `document.cookie` 和请求共用它.
+    `HttpOnly` 由 Rust 守, 不靠 JS: 页面上的原生方法只有 `natives.cookies.get(地址)` / `set(行, 地址)`, 都是脚本的权限 (看不到也写不了 `HttpOnly`);
+    发往应用自己后端的请求 (端口, 不是 scheme 地址) 由 src/host `backend.rs` 在 Rust 里从罐子取 `Cookie` 头 (JS 给的 `Cookie` / `Cookie2` 头一律丢掉),
+    每个回答的 `Set-Cookie` / `Set-Cookie2` 都在交给 JS 之前去掉 (要 cookie 的请求先存进罐子). JS 只说这个请求要不要 cookie
+    (acde-dom `core/backend.ts` `carriesCookies`: `credentials` 不是 `omit`、不跨应用的源、不是 scheme), 只能少带. 所以 DevTools 的网络面板也看不到这两个头.
   - **Cache API** (`caches`, `Cache` / `CacheStorage`, acde-dom `storage/cache.ts`, src/storage `caches.rs`, src/host `storage/caches.rs`):
     `caches.sqlite3`, 每个缓存一行 (按创建先后), 条目存请求的 URL (含 `#片段`)、方法、请求头, 回应的 status / statusText / type / url /
     redirected (JSON)、回应头和整段 body. 匹配在 Rust 里照规范的「request matches cached item」: 比的时候去掉片段, `ignoreSearch` 再去掉
