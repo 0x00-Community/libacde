@@ -654,6 +654,31 @@ function rangedFiles(files: Map<string, Node>, calls: string[]) {
   }
 }
 
+test('a file read in ranges streams the pieces it read without copying them; a Blob in memory streams copies', async () => {
+  using web = await page()
+  const big = new Uint8Array(40).map((_, i) => 65 + (i % 26))
+  const files = new Map<string, Node>([['/home/u/big.bin', big]])
+  const r = rangedFiles(files, [])
+  const reads: Uint8Array[] = []
+  const readRange: typeof r.ranged.readRange = async (...args) => {
+    const range = await r.ranged.readRange(...args)
+    if (range) reads.push(range.bytes)
+    return range
+  }
+  web.internals.env.files = { ...chooser({}, files).files, ranged: { ...r.ranged, readRange } }
+  Object.assign(web.context as Record<string, unknown>, { reads, bigHandle: web.internals.handles.of({ name: 'big.bin', path: '/home/u/big.bin' }, 'file', 'read') })
+  web.run(`globalThis.out = []; (async () => {
+    const chunks = []
+    for await (const chunk of (await bigHandle.getFile()).stream()) chunks.push(chunk)
+    out.push(chunks.length, chunks.every((chunk) => reads.includes(chunk)))
+    const blob = new Blob(['abc'])
+    for await (const chunk of blob.stream()) chunk.fill(0)
+    out.push(await blob.text())
+  })().catch((e) => out.push('error ' + e.name + ' ' + e.message))`)
+  await web.wait(20)
+  assert.deepEqual(web.json('out'), [1, true, 'abc'])
+})
+
 test('file handles read large files in ranges and write them in chunks committed on close', async () => {
   using web = await page()
   const big = new Uint8Array(40).map((_, i) => 65 + (i % 26))

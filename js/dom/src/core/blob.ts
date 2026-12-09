@@ -34,10 +34,10 @@ function partSize(part: Part): number {
   return isRanged(part) ? part.end - part.start : part.length
 }
 
-async function* pieces(parts: readonly Part[]): AsyncGenerator<Uint8Array, void, undefined> {
+async function* pieces(parts: readonly Part[], own: boolean): AsyncGenerator<Uint8Array, void, undefined> {
   for (const part of parts) {
     if (!isRanged(part)) {
-      if (part.length) yield part
+      if (part.length) yield own ? part.slice() : part
       continue
     }
     for (let at = part.start; at < part.end; ) {
@@ -116,7 +116,7 @@ export class Blob {
     if (!this.#parts) return this.#bytes
     const out = new Uint8Array(this.#size)
     let at = 0
-    for await (const piece of pieces(this.#parts)) {
+    for await (const piece of pieces(this.#parts, false)) {
       out.set(piece.subarray(0, out.length - at), at)
       at += piece.length
     }
@@ -137,12 +137,12 @@ export class Blob {
 
   stream(): ReadableStream<Uint8Array> {
     if (!this.#parts) return streamOfBytes(this.#bytes.slice())
-    const reading = pieces(this.#parts)
+    const reading = pieces(this.#parts, true)
     return new ReadableStream<Uint8Array>({
       async pull(controller) {
         const { value, done } = await reading.next()
         if (done) controller.close()
-        else controller.enqueue(value.slice())
+        else controller.enqueue(value)
       },
       async cancel() {
         await reading.return()
