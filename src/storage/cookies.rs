@@ -33,7 +33,7 @@ impl State {
         self.next - 1
     }
 
-    fn evicted(&mut self, now: f64) -> Vec<(String, String)> {
+    fn evicted(&mut self, now: f64, by_script: bool) -> Vec<(String, String)> {
         let mut gone = Vec::new();
         if self.cookies.len() <= MAX_COOKIES {
             return gone;
@@ -46,7 +46,9 @@ impl State {
             !expired
         });
         while self.cookies.len() > MAX_COOKIES {
-            let Some(least) = self.cookies.iter().enumerate().min_by_key(|(_, c)| c.accessed).map(|(at, _)| at) else { break };
+            let least_of = |http_only: bool| self.cookies.iter().enumerate().filter(|(_, c)| c.http_only == http_only).min_by_key(|(_, c)| c.accessed);
+            let least = least_of(false).or_else(|| if by_script { None } else { least_of(true) }).map(|(at, _)| at);
+            let Some(least) = least else { break };
             let cookie = self.cookies.remove(least);
             gone.push((cookie.name, cookie.path));
         }
@@ -274,7 +276,7 @@ impl CookieJar {
                 }
                 Err(e) => log::warn!("storage: cookies unreadable ({e}); starting without them"),
             }
-            let gone = state.evicted(now);
+            let gone = state.evicted(now, false);
             if let Err(e) = forget(conn, &gone) {
                 log::warn!("storage: cookies past the jar's {MAX_COOKIES} were not removed from disk: {e}");
             }
@@ -320,7 +322,7 @@ impl CookieJar {
         }
         let at = state.cookies.iter().position(|c| c.created > created).unwrap_or(state.cookies.len());
         state.cookies.insert(at, entry);
-        let gone = state.evicted(now);
+        let gone = state.evicted(now, cookie.from_script);
         if !gone.is_empty() {
             self.write(|conn| forget(conn, &gone));
         }
@@ -474,6 +476,33 @@ mod tests {
         let jar = CookieJar::open(Some(&dir.0), 0.0);
         let held = ["/a", "/b", "/c"].iter().map(|path| count(jar.header(path, Access::Http, 0.0))).sum::<usize>();
         assert_eq!(held, 180, "a jar saved fuller than the cap is trimmed when it opens");
+    }
+
+    #[test]
+    fn a_script_flooding_the_jar_never_pushes_out_an_http_only_cookie() {
+        let jar = CookieJar::open(None, 0.0);
+        jar.store("sid=secret; Path=/; HttpOnly", "/login", Access::Http, 0.0);
+        jar.store("theme=dark; Path=/", "/login", Access::Http, 0.0);
+        for i in 0..1000 {
+            jar.store(&format!("flood{i}=1"), "/", Access::Script, 0.0);
+        }
+        let sent = jar.header("/", Access::Http, 0.0);
+        assert!(sent.starts_with("sid=secret; "), "the session cookie still goes on requests: {}", &sent[..sent.len().min(80)]);
+        assert_eq!(sent.split("; ").count(), 180, "the jar stays at its cap");
+        assert!(sent.contains("flood999=1") && !sent.contains("flood0=1"), "the script's own cookies make room for each other");
+        let jar = CookieJar::open(None, 0.0);
+        for i in 0..180 {
+            jar.store(&format!("h{i}=1; HttpOnly"), "/", Access::Http, 0.0);
+        }
+        jar.store("late=1", "/", Access::Script, 0.0);
+        let sent = jar.header("/", Access::Http, 0.0);
+        assert!(!sent.contains("late=1") && sent.contains("h0=1"), "a script's cookie that only an HttpOnly one could make room for is refused");
+        for i in 0..1000 {
+            jar.store(&format!("set{i}=1; HttpOnly"), "/", Access::Http, 0.0);
+        }
+        let sent = jar.header("/", Access::Http, 0.0);
+        assert_eq!(sent.split("; ").count(), 180, "a Set-Cookie flood stays bounded too");
+        assert!(sent.contains("set999=1") && !sent.contains("h0=1"));
     }
 
     #[test]
