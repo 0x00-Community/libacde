@@ -6,10 +6,10 @@ mod pass;
 
 pub use canvas::CANVAS;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::gpu::Gpu;
 use crate::gpu::wgpu;
@@ -41,27 +41,31 @@ pub(crate) struct Device {
     on_lost: Callback,
 }
 
-type Mapped = Arc<std::sync::Mutex<Option<wgpu::BufferViewMut>>>;
+type Mapped = Arc<std::sync::Mutex<wgpu::BufferViewMut>>;
 
 pub(crate) const MAPPED_AT_CREATION_BUDGET: u64 = 256 << 20;
 
 struct Charge {
-    held: Rc<Cell<u64>>,
+    held: Arc<AtomicU64>,
     bytes: u64,
 }
 
 impl Charge {
-    fn take(held: &Rc<Cell<u64>>, bytes: u64) -> Option<Charge> {
-        let total = held.get().checked_add(bytes).filter(|total| *total <= MAPPED_AT_CREATION_BUDGET)?;
-        held.set(total);
-        Some(Charge { held: held.clone(), bytes })
+    fn take(held: &Arc<AtomicU64>, bytes: u64) -> Option<Arc<Charge>> {
+        held.try_update(Ordering::AcqRel, Ordering::Acquire, |total| total.checked_add(bytes).filter(|total| *total <= MAPPED_AT_CREATION_BUDGET)).ok()?;
+        Some(Arc::new(Charge { held: held.clone(), bytes }))
     }
 }
 
 impl Drop for Charge {
     fn drop(&mut self) {
-        self.held.set(self.held.get() - self.bytes);
+        self.held.fetch_sub(self.bytes, Ordering::AcqRel);
     }
+}
+
+struct Zeroed {
+    bytes: Vec<u8>,
+    _charge: Arc<Charge>,
 }
 
 pub(crate) struct Buffer {
@@ -71,12 +75,12 @@ pub(crate) struct Buffer {
     request: u32,
     views: Vec<Mapped>,
     ranges: Vec<(u64, u64)>,
-    charge: Option<Charge>,
+    charge: Option<Arc<Charge>>,
 }
 
 impl Buffer {
     fn lent(&self) -> bool {
-        self.views.iter().any(|view| view.lock().is_ok_and(|view| view.is_some()))
+        self.views.iter().any(|view| Arc::strong_count(view) > 1)
     }
 
     fn lend_range(&mut self, offset: u64, size: u64) -> bool {
@@ -89,18 +93,21 @@ impl Buffer {
     }
 
     fn release_mapping(&mut self) {
+        self.views.clear();
         self.ranges.clear();
         self.charge = None;
     }
 }
 
-fn zeroed_store(size: u64) -> Result<Store, Throw> {
+fn zeroed_store(size: u64, charge: Arc<Charge>) -> Result<Store, Throw> {
     let mut bytes = Vec::new();
     usize::try_from(size)
         .ok()
         .and_then(|size| bytes.try_reserve_exact(size).ok().map(|()| bytes.resize(size, 0)))
         .ok_or_else(|| Throw::Range(format!("getMappedRange: {size} bytes could not be allocated")))?;
-    Ok(Store::Owned(bytes))
+    let mut zeroed = Box::new(Zeroed { bytes, _charge: charge });
+    let (ptr, len) = (zeroed.bytes.as_mut_ptr(), zeroed.bytes.len());
+    Ok(unsafe { Store::from_raw(ptr, len, zeroed) })
 }
 
 fn copied_store(view: &[u8]) -> Result<Store, Throw> {
@@ -151,7 +158,7 @@ pub(crate) struct State {
     adapter_waiting: Vec<Settle>,
     lost_listener: Option<u64>,
     pub canvases: HashMap<Id, canvas::Context>,
-    mapped_at_creation: Rc<Cell<u64>>,
+    mapped_at_creation: Arc<AtomicU64>,
 }
 
 impl State {
@@ -621,6 +628,7 @@ natives! { pub GPU:
                 match obj {
                     Obj::Buffer(b) if b.device == device && !b.lent() => {
                         b.buffer.destroy();
+                        b.map = Map::Unmapped;
                         b.release_mapping();
                     }
                     Obj::Texture(t) if t.device == device && t.canvas.is_none() => t.texture.destroy(),
@@ -776,15 +784,15 @@ natives! { pub GPU:
             if !write {
                 return copied_store(&slice.get_mapped_range().map_err(|e| Throw::Error(format!("OperationError: {e}")))?);
             }
-            let mut view = match slice.get_mapped_range_mut() {
-                Ok(view) => view,
-                Err(_) if created => return zeroed_store(size),
-                Err(e) => return Err(Throw::Error(format!("OperationError: {e}"))),
+            let mut view = match (slice.get_mapped_range_mut(), &b.charge) {
+                (Ok(view), _) => view,
+                (Err(_), Some(charge)) if created => return zeroed_store(size, charge.clone()),
+                (Err(e), _) => return Err(Throw::Error(format!("OperationError: {e}"))),
             };
             let ptr = view.slice(..).as_raw_ptr().as_ptr().cast::<u8>();
-            let mapped: Mapped = Arc::new(std::sync::Mutex::new(Some(view)));
+            let mapped: Mapped = Arc::new(std::sync::Mutex::new(view));
             b.views.push(mapped.clone());
-            Ok(unsafe { Store::from_raw(ptr, size as usize, Box::new(mapped)) })
+            Ok(unsafe { Store::from_raw(ptr, size as usize, Box::new((mapped, b.charge.clone()))) })
         })?;
         Ok(Value::Buffer(Bytes::new(store, BufferView::ArrayBuffer)))
     }
@@ -797,18 +805,18 @@ natives! { pub GPU:
             args.detach(3 + k);
         }
         with_state(|s| {
-            let Some(Obj::Buffer(b)) = s.objects.get_mut(&id) else { return };
-            for view in b.views.drain(..) {
-                if let Ok(mut view) = view.lock() {
-                    view.take();
-                }
+            let Some(Obj::Buffer(b)) = s.objects.get_mut(&id) else { return Ok(()) };
+            if b.lent() {
+                return Err(Throw::Error("OperationError: unmap: a range of the mapping is still attached, so the buffer stays mapped".into()));
             }
+            b.views.clear();
             if b.map != Map::Unmapped {
                 b.buffer.unmap();
             }
             b.map = Map::Unmapped;
             b.release_mapping();
-        });
+            Ok(())
+        })?;
         Ok(Value::Undefined)
     }
 

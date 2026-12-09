@@ -222,7 +222,7 @@ class GPUBuffer extends Base {
 
   unmap(): void {
     if (this.#state === 'pending') this.#pending = null
-    native.unmap(this[DEVICE][ID], this[ID], this.#ranges.map(([at]) => at), ...this.#ranges.map(([, range]) => range))
+    guard(() => native.unmap(this[DEVICE][ID], this[ID], this.#ranges.map(([at]) => at), ...this.#ranges.map(([, range]) => range)))
     this.#ranges = []
     this.#state = 'unmapped'
   }
