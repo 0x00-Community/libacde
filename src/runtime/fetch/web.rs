@@ -281,6 +281,7 @@ impl Fetch {
         let Fetch { mut url, policy, mut method, mut headers, body } = self;
         let mut body = Sending::Kept(body);
         let mut tainted = policy.tainted || policy.origin.is_none();
+        let mut so_far = Tainting::Basic;
         let mut redirects = 0;
         loop {
             policy.check(&url).map_err(|why| blocked(&url, why))?;
@@ -291,10 +292,11 @@ impl Fetch {
             }
             let tainting = match policy.mode {
                 Mode::Navigate => Tainting::Basic,
-                _ if same => Tainting::Basic,
+                _ if same && so_far == Tainting::Basic => Tainting::Basic,
                 Mode::NoCors => Tainting::Opaque,
                 Mode::Cors | Mode::SameOrigin => Tainting::Cors,
             };
+            so_far = tainting;
             if tainting == Tainting::Opaque && !(simple_method(&method) && unsafe_names(&headers).is_empty()) {
                 return Err(blocked(&url, "mode 'no-cors' allows only GET, HEAD and POST with CORS-safelisted headers"));
             }

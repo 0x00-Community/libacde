@@ -1044,6 +1044,18 @@ fn no_cors_sends_no_origin_on_a_get_and_shows_only_the_content_type() {
 }
 
 #[test]
+fn a_no_cors_request_that_went_to_another_origin_stays_opaque_when_redirected_home() {
+    let home = scripted(vec![reply("200 OK", &["content-type: text/javascript"], "home()")]);
+    let own = format!("http://127.0.0.1:{}", home.port);
+    let away = scripted(vec![reply("302 Found", &[&format!("location: {own}/lib.js")], "")]);
+    let policy = Policy { origin: Some(own.clone()), ..web_policy(Mode::NoCors) };
+    let events = web_fetch(format!("http://127.0.0.1:{}/hop", away.port), "GET", &[], None, policy);
+    away.server.join().expect("away");
+    home.server.join().expect("home");
+    assert!(matches!(events.first(), Some(Event::Response { tainting: Tainting::Opaque, .. })), "{events:?}");
+}
+
+#[test]
 fn a_public_origin_cannot_reach_a_private_address() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("address").port();
