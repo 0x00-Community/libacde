@@ -777,7 +777,7 @@
 - **`crypto.subtle`** (https://w3c.github.io/webcrypto/, acde-dom `core/crypto/`, src/host `crypto/` 的 `CRYPTO` 表, 装在 `host.crypto` 上): 全部方法
   (`encrypt` / `decrypt` / `sign` / `verify` / `digest` / `generateKey` / `deriveKey` / `deriveBits` / `importKey` / `exportKey` / `wrapKey` / `unwrapKey`) 和
   `CryptoKey`. 算法: RSASSA-PKCS1-v1_5、RSA-PSS、RSA-OAEP (哈希 SHA-1/256/384/512, 模长 1024–8192 位且是 8 的倍数、公钥指数是 3 或 65537 才能生成, 导入收 256–16384 位)、
-  ECDSA 和 ECDH (P-256 / P-384 / P-521)、Ed25519、X25519、AES-CTR / AES-CBC / AES-GCM / AES-KW (128/192/256 位)、HMAC (生成和导入的密钥至多 64 KiB, Chrome 不设限)、SHA-1/256/384/512、HKDF、PBKDF2 (至多 10000000 次迭代、导出至多 8192 位, Chrome 不设限);
+  ECDSA 和 ECDH (P-256 / P-384 / P-521)、Ed25519、X25519、AES-CTR / AES-CBC / AES-GCM / AES-KW (128/192/256 位)、HMAC (生成和导入的密钥至多 64 KiB, Chrome 不设限)、SHA-1/256/384/512、HKDF (info 至多 64 KiB)、PBKDF2 (至多 10000000 次迭代、盐至多 64 KiB、导出至多 8192 位; 这几个上限 Chrome 都不设);
   格式 raw / spki / pkcs8 / jwk 照各算法的登记表. 没有 Ed448 / X448 和 `modern-algos` 草案里的算法 (ML-KEM、ML-DSA、ChaCha20-Poly1305、SHA-3、Argon2 …), 它们报 `NotSupportedError`.
   - JS 一侧 (`core/crypto/`) 照规范做所有在原生之前的事: WebIDL 参数转换 (`idl.ts`: `AlgorithmIdentifier`、`[EnforceRange]`、`BufferSource` 不收共享或可变长的、
     `sequence<KeyUsage>` (枚举按 WPT `interfaces/webcrypto-modern-algos.idl` 多收 `encapsulateKey` / `encapsulateBits` / `decapsulateKey` / `decapsulateBits`,

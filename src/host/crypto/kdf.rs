@@ -5,6 +5,10 @@ const PBKDF2_ITERATIONS: u32 = 10_000_000;
 
 const PBKDF2_BITS: u32 = 8192;
 
+const SALT_BYTES: usize = 65536;
+
+const INFO_BYTES: usize = 65536;
+
 pub fn pbkdf2(hash: Hash, password: &[u8], salt: &[u8], iterations: u32, bits: u32) -> Result<Vec<u8>, Failure> {
     if !bits.is_multiple_of(8) {
         return Err(operation("PBKDF2 derives a whole number of bytes"));
@@ -17,6 +21,9 @@ pub fn pbkdf2(hash: Hash, password: &[u8], salt: &[u8], iterations: u32, bits: u
     }
     if bits > PBKDF2_BITS {
         return Err(operation(format!("PBKDF2 derives at most {PBKDF2_BITS} bits")));
+    }
+    if salt.len() > SALT_BYTES {
+        return Err(operation(format!("PBKDF2 takes a salt of at most {SALT_BYTES} bytes")));
     }
     let mut out = vec![0u8; bits as usize / 8];
     if out.is_empty() {
@@ -33,6 +40,9 @@ pub fn hkdf(hash: Hash, key: &[u8], salt: &[u8], info: &[u8], bits: u32) -> Resu
     let len = bits as usize / 8;
     if len > 255 * hash.size() {
         return Err(operation("HKDF cannot derive more than 255 hash lengths"));
+    }
+    if info.len() > INFO_BYTES {
+        return Err(operation(format!("HKDF takes info of at most {INFO_BYTES} bytes")));
     }
     let mut out = vec![0u8; len];
     with_hash!(hash, D => hkdf::Hkdf::<D>::new(Some(salt), key).expand(info, &mut out).map_err(|_| operation("HKDF could not expand the key")))?;
@@ -69,6 +79,15 @@ mod tests {
         for ask in asks {
             assert_eq!(rx.recv_timeout(std::time::Duration::from_millis(250)), Ok(Some("OperationError".to_owned())), "{ask:?}");
         }
+    }
+
+    #[test]
+    fn pbkdf2_salts_and_hkdf_infos_stop_at_64_kib() {
+        let code = |result: Result<Vec<u8>, Failure>| result.err().and_then(|e| e.code);
+        assert_eq!(pbkdf2(Hash::Sha256, b"p", &[1; 65536], 1, 256).unwrap().len(), 32);
+        assert_eq!(code(pbkdf2(Hash::Sha256, b"p", &[1; 65537], 1, 256)).as_deref(), Some("OperationError"));
+        assert_eq!(hkdf(Hash::Sha256, b"k", b"s", &[1; 65536], 256).unwrap().len(), 32);
+        assert_eq!(code(hkdf(Hash::Sha256, b"k", b"s", &[1; 65537], 256)).as_deref(), Some("OperationError"));
     }
 
     #[test]
