@@ -6,12 +6,10 @@ use super::{Failure, aes, data, invalid_access, malformed};
 use crate::host::binding::{Input, Value};
 
 const VERSION: u8 = 2;
-const UNSCOPED: u8 = 1;
 const NONCE_SIZE: usize = 12;
 const TAG_BITS: u32 = 128;
 const SEAL_KEY_SIZE: usize = 32;
 const AAD_LABEL: &[u8] = b"acde webcrypto sealed key v2";
-const UNSCOPED_AAD_LABEL: &[u8] = b"acde webcrypto sealed key v1";
 const SCOPE_LABEL: &[u8] = b"acde webcrypto seal scope v2";
 const SEAL_KEY_FILE: &str = "webcrypto-seal.key";
 
@@ -252,17 +250,12 @@ pub fn seal(sealer: &Sealer, meta: &Meta, material: &[u8]) -> Result<Vec<u8>, Fa
 
 fn unseal(sealer: &Sealer, meta: &Meta, sealed: &[u8]) -> Result<Vec<u8>, Failure> {
     let not_sealed_here = || data("The key was not sealed by this runtime or its metadata was changed");
-    let (key, label) = match sealed.first() {
-        Some(&VERSION) => (&sealer.key, AAD_LABEL),
-        Some(&UNSCOPED) => (seal_key(), UNSCOPED_AAD_LABEL),
-        _ => return Err(not_sealed_here()),
-    };
-    let rest = &sealed[1..];
+    let Some((&VERSION, rest)) = sealed.split_first() else { return Err(not_sealed_here()) };
     if rest.len() < NONCE_SIZE + TAG_BITS as usize / 8 {
         return Err(not_sealed_here());
     }
     let (nonce, body) = rest.split_at(NONCE_SIZE);
-    aes::gcm_decrypt(key, nonce, &meta.aad(label), TAG_BITS, body).map_err(|_| not_sealed_here())
+    aes::gcm_decrypt(&sealer.key, nonce, &meta.aad(AAD_LABEL), TAG_BITS, body).map_err(|_| not_sealed_here())
 }
 
 fn seal_key() -> &'static SealKey {
@@ -384,18 +377,17 @@ mod tests {
     }
 
     #[test]
-    fn a_key_sealed_before_scopes_still_opens_and_a_scoped_one_cannot_pass_for_it() {
+    fn a_key_sealed_with_the_unscoped_master_key_opens_nowhere() {
         let material = [7u8; 16];
         let mut nonce = [0u8; NONCE_SIZE];
         rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce);
-        let body = aes::gcm_encrypt(seal_key(), &nonce, &meta().aad(UNSCOPED_AAD_LABEL), TAG_BITS, &material).unwrap();
-        let old = [&[UNSCOPED][..], &nonce, &body].concat();
+        let body = aes::gcm_encrypt(seal_key(), &nonce, &meta().aad(b"acde webcrypto sealed key v1"), TAG_BITS, &material).unwrap();
+        let old = [&[1u8][..], &nonce, &body].concat();
         for scope in [Some("app-a"), Some("app-b"), None] {
-            assert_eq!(unseal(&Sealer::of(scope), &meta(), &old).unwrap(), material, "{scope:?}");
+            assert!(unseal(&Sealer::of(scope), &meta(), &old).is_err(), "{scope:?}");
         }
         let mut scoped = seal(&Sealer::of(Some("app-a")), &meta(), &material).unwrap();
-        assert_eq!(scoped[0], VERSION);
-        scoped[0] = UNSCOPED;
+        scoped[0] = 1;
         for scope in [Some("app-a"), Some("app-b"), None] {
             assert!(unseal(&Sealer::of(scope), &meta(), &scoped).is_err(), "{scope:?}");
         }
