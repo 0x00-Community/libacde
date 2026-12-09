@@ -847,6 +847,10 @@
     因为 `aes-gcm` 包的 nonce 长度是类型参数, WebCrypto 的 IV 长度任意; 单元测试对 NIST 的向量, 包括 96 位以外的 IV)、`aes-kw`、`pbkdf2`、`hkdf`、`p256` / `p384` /
     `p521`、`rsa`、`ed25519-dalek` (`verify_strict`: 小阶点和非规范的 R 都验不过, 同规范)、`x25519-dalek` (全零的共享密钥是 `OperationError`)、
     `pkcs8` / `spki` / `sec1` / `der` (DER 的读写, `asn1.rs`). ring 只在 rustls 里, 做不了 RSA 生成、OAEP、导出私钥、AES-CBC/CTR/KW、P-521, 所以没用.
+    签名和密钥协商的包暂用上一代 (`p256` / `p384` / `p521` 0.13、`rsa` 0.9、`ed25519-dalek` / `x25519-dalek` 2, 摘要另用 `sha1_prev` / `sha2_prev`
+    0.10、随机数用 `rand_core_prev` 0.6): acdes 同时链接 `ironrdp-server` 0.13, 它的 `picky` 预发布版钉住这几个包的候选版, 和新一代正式版排不进同一张依赖图
+    (#51); `picky` 和 IronRDP 用新一代发版后换回. 这期间的限制: `rsa` 0.9 有 RUSTSEC-2023-0071 (Marvin 计时攻击, 主要威胁替远端解密的服务器);
+    OAEP 的 `label` 只收 UTF-8 文本, 不是的报 `OperationError`; ECDSA 的摘要比曲线的域短时先在左边补零 (`ecdsa` 0.16 不收短于半个域的摘要, 如 P-521 配 SHA-256).
   `crypto.subtle` 是 `Crypto` 原型上的取值器, 每次同一个对象 (`[SameObject]`); `new Crypto()` / `new SubtleCrypto()` / `new CryptoKey()` 是 `TypeError: Illegal constructor`.
   `crypto.getRandomValues` 照 WebIDL 只收不共享、不可变长的 `ArrayBufferView`, 不是整数数组 (Float16/32/64、DataView) 是 `TypeMismatchError`, 超过 65536 字节是
   `QuotaExceededError` (那个接口, `quota` / `requested` 为 null); 方法和取值器都查 `this`. 还差: 全局的 `crypto` 是数据属性, 不是 `Window` / `WorkerGlobalScope` 上的取值器 (`performance` 等也一样).
