@@ -41,6 +41,7 @@ struct Ledger {
 realm_local! {
     static FRAMES: RefCell<Slab<Frame>> = RefCell::default();
     static PUMPED: RefCell<Ledger> = RefCell::default();
+    static REQUESTED: RefCell<std::collections::HashMap<u32, Realm>> = RefCell::default();
 }
 
 fn failed(message: impl std::fmt::Display) -> Error {
@@ -94,6 +95,17 @@ fn described(
     serde_json::Value::Object(init).to_string()
 }
 
+fn remember(element: u32, link: &link::Link) {
+    if let Some(initiator) = link.take_navigation() {
+        REQUESTED.with(|r| r.borrow_mut().insert(element, initiator));
+    }
+}
+
+fn initiator(element: u32, parent: Realm) -> Realm {
+    FRAMES.with(|f| f.borrow().iter().filter(|(_, frame)| frame.element == element).for_each(|(_, frame)| remember(element, &frame.link)));
+    REQUESTED.with(|r| r.borrow_mut().remove(&element)).unwrap_or(parent)
+}
+
 fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let element = args.u32(0);
     let Some(serde_json::Value::Object(given)) = args.json(1) else {
@@ -117,7 +129,8 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let child = parent_realm.frame(request.sandbox.clone());
     let init = described(&given, &request, &child, &name, size, &entitled);
     let user_agent = given.get("navigator").and_then(|n| n.get("userAgent")).and_then(serde_json::Value::as_str).map(str::to_owned);
-    let load = document::Load { url: request.url, srcdoc: request.srcdoc, parent: parent_realm, resources: crate::host::dom::resources(), user_agent };
+    let initiator = initiator(element, parent_realm.clone());
+    let load = document::Load { url: request.url, srcdoc: request.srcdoc, initiator, resources: crate::host::dom::resources(), user_agent };
     let origin = child.held();
     let link = link::Link::new(id, depth, origin.clone(), load);
     let platform = Arc::new(window::Embedding { parent, element, page: page.clone(), size, link: link.clone() });
@@ -234,6 +247,9 @@ crate::host::binding::natives! { pub(crate) IFRAMES:
     "close" => fn close_native(args) {
         let id = args.u32(0);
         let closed = FRAMES.with(|f| f.borrow_mut().remove(&id));
+        if let Some(frame) = &closed {
+            remember(frame.element, &frame.link);
+        }
         drop(closed);
         Ok(Value::Undefined)
     }
@@ -270,5 +286,6 @@ pub(crate) fn clear() {
     let frames = FRAMES.with(|f| std::mem::take(&mut *f.borrow_mut()));
     drop(frames);
     PUMPED.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    REQUESTED.with(|r| r.borrow_mut().clear());
     link::clear();
 }

@@ -1,7 +1,7 @@
 use std::io::{BufRead, BufReader, Write};
 
 use super::document::{Document, Load};
-use super::link::{Letter, addressed};
+use super::link::{self, Letter, addressed};
 use crate::host::binding::Value;
 use crate::host::origin::{self, Origin, Realm, Sandbox};
 use crate::model::Event;
@@ -31,7 +31,7 @@ fn window(url: &str) -> Realm {
 
 fn load(parent: &Realm, url: &str, srcdoc: Option<&str>) -> Load {
     let resources = vec![Resource { prefix: "/".into(), dirs: vec!["/tmp/j8probe/app".into()] }];
-    Load { url: url.into(), srcdoc: srcdoc.map(str::to_owned), parent: parent.clone(), resources, user_agent: None }
+    Load { url: url.into(), srcdoc: srcdoc.map(str::to_owned), initiator: parent.clone(), resources, user_agent: None }
 }
 
 fn framed(parent: &Realm, sandbox: Option<Sandbox>, url: &str, srcdoc: Option<&str>) -> (Document, Vec<Resource>, Origin) {
@@ -92,6 +92,43 @@ fn a_page_of_another_origin_cannot_frame_the_apps_pages_or_private_addresses() {
     let home = window("http://acde.local/index.html");
     let (document, resources, child) = framed(&home, None, "http://acde.local/page.html", None);
     assert_eq!((document, child, resources.len()), (Document::Page { url: "http://acde.local/page.html".into() }, Origin::home(), 1));
+}
+
+fn navigated(app: &Realm, by: Option<&str>, url: &str) -> Document {
+    const ELEMENT: u32 = 7;
+    if let Some(page) = by {
+        let child = window(page).held();
+        origin::adopt(child.clone());
+        let frame = link::Link::new(1, 1, child, load(app, page, None));
+        link::enter(frame.clone());
+        link::to_parent(Letter { kind: "navigate".into(), target: "*".into(), data: Some(url.as_bytes().to_vec()) });
+        super::remember(ELEMENT, &frame);
+        link::clear();
+    }
+    origin::adopt(app.clone().held());
+    let initiator = super::initiator(ELEMENT, app.clone());
+    origin::clear();
+    let child = app.frame(None).held();
+    let client = crate::runtime::FetchClient::default();
+    let mut asked = load(app, url, None);
+    asked.initiator = initiator;
+    asked.run(&child, &client).0
+}
+
+#[test]
+fn a_frame_that_navigates_itself_has_its_own_authority_not_its_parents() {
+    let app = window("http://acde.local/index.html");
+    let (port, _unasked) = site(|_| "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into());
+    let document = navigated(&app, Some("https://remote.example/"), &format!("http://127.0.0.1:{port}/"));
+    assert!(matches!(document, Document::Failed { .. }), "a remote frame cannot reach this machine through its parent: {document:?}");
+    let document = navigated(&app, Some("https://remote.example/"), "http://acde.local/secret.html");
+    assert!(matches!(document, Document::Failed { .. }), "a remote frame cannot load the app's pages: {document:?}");
+    let (port, server) = site(|_| "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into());
+    let document = navigated(&app, None, &format!("http://127.0.0.1:{port}/"));
+    assert!(matches!(document, Document::Fetched { status: 200, .. }), "the app page navigating its frame keeps its authority: {document:?}");
+    server.join().expect("server");
+    let document = navigated(&app, None, "http://acde.local/page.html");
+    assert_eq!(document, Document::Page { url: "http://acde.local/page.html".into() });
 }
 
 fn as_text(value: &Value) -> &str {

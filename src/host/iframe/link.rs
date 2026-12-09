@@ -12,6 +12,7 @@ pub(super) struct Link {
     parent_origin: Held,
     child_origin: Held,
     load: Mutex<Option<super::document::Load>>,
+    navigation: Mutex<Option<origin::Realm>>,
     child: Mutex<Mailbox>,
 }
 
@@ -56,7 +57,16 @@ impl Link {
     pub(super) fn new(frame: u32, depth: u32, child_origin: Held, load: super::document::Load) -> Arc<Self> {
         let parent = LISTENER.with(|l| l.borrow().clone());
         let parent_origin = origin::held().unwrap_or_else(|| origin::Realm::unset().held());
-        Arc::new(Self { frame, depth, parent, parent_origin, child_origin, load: Mutex::new(Some(load)), child: Mutex::default() })
+        Arc::new(Self {
+            frame,
+            depth,
+            parent,
+            parent_origin,
+            child_origin,
+            load: Mutex::new(Some(load)),
+            navigation: Mutex::default(),
+            child: Mutex::default(),
+        })
     }
 
     pub(super) fn to_child(&self, letter: Letter) {
@@ -69,6 +79,9 @@ impl Link {
     }
 
     fn to_parent(&self, letter: Letter) {
+        if letter.kind == "navigate" {
+            *lock(&self.navigation) = Some(origin::current());
+        }
         let Some(parent) = &self.parent else { return };
         let Some(letter) = addressed(letter, &self.parent_origin) else { return };
         parent.call(std::iter::once(self.frame.into()).chain(letter).collect());
@@ -80,6 +93,10 @@ impl Link {
             listener.call(letter);
         }
         mailbox.listener = Some(listener);
+    }
+
+    pub(super) fn take_navigation(&self) -> Option<origin::Realm> {
+        lock(&self.navigation).take()
     }
 
     fn take_load(&self) -> Option<(super::document::Load, Held)> {

@@ -11,7 +11,7 @@ const ACCEPT: &str = "text/html,application/xhtml+xml,*/*;q=0.8";
 pub(super) struct Load {
     pub(super) url: String,
     pub(super) srcdoc: Option<String>,
-    pub(super) parent: Realm,
+    pub(super) initiator: Realm,
     pub(super) resources: Vec<Resource>,
     pub(super) user_agent: Option<String>,
 }
@@ -37,28 +37,28 @@ impl Load {
     }
 
     fn document(&self, child: &Held, client: &FetchClient) -> Document {
-        let parent = self.parent.origin().clone();
+        let initiator = self.initiator.origin().clone();
         if let Some(text) = &self.srcdoc {
-            origin::settle(child, parent);
+            origin::settle(child, initiator);
             return Document::Inline { url: self.url.clone(), text: text.clone() };
         }
         if self.url.is_empty() || self.url.eq_ignore_ascii_case("about:blank") {
-            origin::settle(child, parent);
+            origin::settle(child, initiator);
             return Document::Inline { url: "about:blank".into(), text: String::new() };
         }
         let Ok(url) = url::Url::parse(&self.url) else { return refused(&self.url, "not a URL") };
-        let schemes = self.parent.app_schemes();
+        let schemes = self.initiator.app_schemes();
         let target = Origin::of(&url, schemes);
         match url.scheme() {
-            _ if self.parent.owns(&target) => {
-                if !self.parent.is_app_owned() {
+            _ if self.initiator.owns(&target) => {
+                if !self.initiator.is_app_owned() {
                     return refused(&self.url, "a document of another origin may not frame the app's own pages");
                 }
                 origin::settle(child, target);
                 Document::Page { url: self.url.clone() }
             }
             "data" => Document::Page { url: self.url.clone() },
-            "blob" if !target.is_opaque() && target == parent => {
+            "blob" if !target.is_opaque() && target == initiator => {
                 origin::settle(child, target);
                 Document::Page { url: self.url.clone() }
             }
@@ -69,11 +69,11 @@ impl Load {
 
     fn fetched(&self, url: url::Url, child: &Held, client: &FetchClient) -> Document {
         let policy = FetchPolicy {
-            origin: self.parent.origin().tuple().map(str::to_owned),
+            origin: self.initiator.origin().tuple().map(str::to_owned),
             mode: FetchMode::Navigate,
             credentials: false,
             redirect: FetchRedirect::Follow,
-            private_network: self.parent.may_reach_private_networks(),
+            private_network: self.initiator.may_reach_private_networks(),
             tainted: false,
             unreachable: vec![HOME.to_owned()],
         };
@@ -105,7 +105,7 @@ impl Load {
                 _ => {}
             }
         }
-        origin::settle(child, Origin::of_url(&landed, self.parent.app_schemes()));
+        origin::settle(child, Origin::of_url(&landed, self.initiator.app_schemes()));
         Document::Fetched { url: landed, status, kind, bytes }
     }
 }
