@@ -14,6 +14,7 @@ pub struct Load {
     pub url: String,
     pub destination: &'static str,
     pub cors: &'static str,
+    pub preload: bool,
     pub served: bool,
     pub cached: bool,
     done: Option<Done>,
@@ -22,7 +23,7 @@ pub struct Load {
 impl Load {
     #[cfg(test)]
     pub(crate) fn probe(url: &str, destination: &'static str, done: impl FnOnce(Option<Vec<u8>>, bool) + Send + 'static) -> Self {
-        Self { url: url.to_owned(), destination, cors: "", served: false, cached: false, done: Some(Box::new(done)) }
+        Self { url: url.to_owned(), destination, cors: "", preload: false, served: false, cached: false, done: Some(Box::new(done)) }
     }
 
     pub fn finish(mut self, bytes: Option<Vec<u8>>) {
@@ -120,6 +121,7 @@ impl Starter {
     pub(crate) fn start(&self, url: String, destination: &'static str, cors: &'static str, handler: Box<dyn NetHandler>) {
         let (arrived, wake, resolved) = (self.arrived.clone(), self.wake.clone(), url.clone());
         let images = (destination == "image").then(|| self.images.clone());
+        let preload = handler.preload();
         let mut handler = handler;
         let done: Done = Box::new(move |bytes, opaque| {
             match images {
@@ -139,7 +141,7 @@ impl Starter {
                 _ = wake.send(());
             }
         });
-        (self.loader.0)(Load { url, destination, cors, served: false, cached: false, done: Some(done) });
+        (self.loader.0)(Load { url, destination, cors, preload, served: false, cached: false, done: Some(done) });
     }
 }
 
@@ -267,7 +269,7 @@ impl NetProvider for LocalNet {
         if let Some(loader) = &self.loader
             && matches!(url.scheme(), "http" | "https" | "blob")
         {
-            (loader.0)(Load { url: url.to_string(), destination, cors: "", served: true, cached: true, done: None });
+            (loader.0)(Load { url: url.to_string(), destination, cors: "", preload: false, served: true, cached: true, done: None });
         }
     }
 
@@ -287,7 +289,15 @@ impl NetProvider for LocalNet {
         if let (Some(_), Some(loader)) = (&bytes, &self.loader)
             && matches!(url.scheme(), "http" | "https")
         {
-            (loader.0)(Load { url: url.to_string(), destination: handler.destination(), cors: handler.cors(), served: true, cached: false, done: None });
+            (loader.0)(Load {
+                url: url.to_string(),
+                destination: handler.destination(),
+                cors: handler.cors(),
+                preload: handler.preload(),
+                served: true,
+                cached: false,
+                done: None,
+            });
         }
         if bytes.is_none() {
             log::warn!("not loaded: {url}");

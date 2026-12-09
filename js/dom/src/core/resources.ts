@@ -18,10 +18,14 @@ function failed(url: string, message: string): void {
   observer?.console?.('error', text)
 }
 
-function problem(destination: string, status: number, type: string): string | null {
+function problem(destination: string, status: number, type: string, preload: boolean): string | null {
   if (status < 200 || status > 299) return `the server responded with a status of ${status}`
-  if (destination === 'style' && type.split(';')[0]!.trim().toLowerCase() !== 'text/css') return `its MIME type ('${type}') is not 'text/css'`
+  if (!preload && destination === 'style' && type.split(';')[0]!.trim().toLowerCase() !== 'text/css') return `its MIME type ('${type}') is not 'text/css'`
   return null
+}
+
+function bodyDespite(destination: string, preload: boolean): boolean {
+  return preload ? destination === '' : destination === 'image'
 }
 
 function served(kind: RequestKind, url: string, asset: { bytes: Uint8Array; type: string }): void {
@@ -54,6 +58,7 @@ export function loadResource(
   cors: string,
   done: (body: Uint8Array | number | null, opaque: boolean) => void,
   consumer?: number,
+  preload = false,
 ): void {
   const url = aliasedUrl(given)
   const kind = KINDS[destination] ?? 'fetch'
@@ -98,7 +103,7 @@ export function loadResource(
   exchange(routed.target, request, {
     head(head) {
       if (head.type === 'opaque') return void (hidden = true)
-      wrong = problem(destination, head.status, headerOf(head.headers, 'content-type') ?? '')
+      wrong = problem(destination, head.status, headerOf(head.headers, 'content-type') ?? '', preload)
       opaque = request.mode !== 'cors' && (new URL(url).origin !== own || new URL(head.url).origin !== own)
     },
     chunk(data) {
@@ -110,7 +115,7 @@ export function loadResource(
     end() {
       if (hidden) return done(sealed, sealed !== null)
       if (wrong) failed(url, wrong)
-      done(wrong && destination !== 'image' ? null : concat(chunks), opaque)
+      done(wrong && !bodyDespite(destination, preload) ? null : concat(chunks), opaque)
     },
     error(message) {
       failed(url, message)
