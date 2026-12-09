@@ -1,4 +1,4 @@
-use acde::render::{Document, Dom, NodeType, Ns, Options};
+use acde::render::{Document, Dom, NONE, NodeType, Ns, Options};
 
 fn page() -> (Document, Dom) {
     let doc = Document::new(800, 600, 1.0, &Options::default()).unwrap();
@@ -151,6 +151,39 @@ fn xml_documents_serialize_as_xml() {
     assert_eq!(dom.namespace_uri(f).unwrap(), "urn:a", "fragments inherit the context's default namespace");
     assert_eq!(dom.owner_document(f).unwrap(), doc);
     assert_eq!(error_name(dom.parse_fragment(r, "<unclosed>")), "SyntaxError");
+}
+
+#[test]
+fn inline_svg_parsed_from_html_serializes_with_its_default_namespace() {
+    let (_d, dom) = page();
+    dom.parse_document(concat!(
+        r#"<!doctype html><html><body><svg id="c" width="5" xmlns="http://www.w3.org/2000/svg" "#,
+        r#"xmlns:xlink="http://www.w3.org/1999/xlink"><defs><style>p{}</style></defs><g id="a"></g></svg></body></html>"#,
+    ))
+    .unwrap();
+    let svg = dom.query_selector(dom.document(), "#c").unwrap();
+    let area = dom.query_selector(dom.document(), "#a").unwrap();
+    let g = dom.create_element_ns("http://www.w3.org/2000/svg", "", "g").unwrap();
+    let path = dom.create_element_ns("http://www.w3.org/2000/svg", "", "path").unwrap();
+    dom.set_attribute(path, "d", "M0 0").unwrap();
+    dom.insert_before(g, path, NONE).unwrap();
+    dom.insert_before(area, g, NONE).unwrap();
+    let svg_ns = "http://www.w3.org/2000/svg";
+    assert_eq!(dom.get_attribute(svg, "xmlns").unwrap().as_deref(), Some(svg_ns));
+    assert!(dom.has_attribute(svg, "xmlns").unwrap());
+    let attrs = dom.attributes_ns(svg).unwrap();
+    let xmlns = attrs.chunks(4).find(|a| a[2] == "xmlns").unwrap();
+    assert_eq!(xmlns, ["http://www.w3.org/2000/xmlns/", "", "xmlns", svg_ns]);
+    let expected = concat!(
+        r#"<svg id="c" width="5" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">"#,
+        r#"<defs><style>p{}</style></defs><g id="a"><g><path d="M0 0"/></g></g></svg>"#,
+    );
+    assert_eq!(dom.serialize_xml(svg).unwrap(), expected);
+    let copy = dom.clone(svg, true).unwrap();
+    assert_eq!(dom.serialize_xml(copy).unwrap(), expected);
+    let html = dom.create_element(Ns::Html, "style").unwrap();
+    dom.insert_before(copy, html, NONE).unwrap();
+    assert!(dom.serialize_xml(copy).unwrap().ends_with(r#"</g></g><style xmlns="http://www.w3.org/1999/xhtml"></style></svg>"#));
 }
 
 #[test]

@@ -98,7 +98,13 @@ impl<'a, 'd> Sink<'a, 'd> {
     }
 
     fn attrs(attrs: Vec<html5ever::Attribute>) -> Vec<Attribute> {
-        attrs.into_iter().map(|a| Attribute { name: a.name, value: a.value.to_string() }).collect()
+        attrs
+            .into_iter()
+            .map(|a| {
+                let name = QualName { prefix: a.name.prefix.filter(|p| !p.is_empty()), ..a.name };
+                Attribute { name, value: a.value.to_string() }
+            })
+            .collect()
     }
 }
 
