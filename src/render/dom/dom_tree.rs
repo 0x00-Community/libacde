@@ -43,6 +43,10 @@ impl Dom {
         _ = self.update(|e| e.set_zoom(zoom));
     }
 
+    pub fn zoom(&self) -> f64 {
+        self.read(|e| Ok(f64::from(e.doc.viewport().zoom()))).unwrap_or(1.0)
+    }
+
     pub fn set_environment(&self, name: &str, value: Option<&str>) -> Result<()> {
         self.update(|e| e.set_environment(name, value))
     }

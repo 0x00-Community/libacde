@@ -291,6 +291,7 @@ crate::host::binding::natives! { pub(crate) SURFACE:
             crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default());
         }
         traced(&events);
+        crate::host::iframe::pumped(&events);
         let list = events
             .into_iter()
             .map(|event| {

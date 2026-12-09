@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::host::binding::{Args, Error, ErrorKind, Slab, Value};
@@ -15,6 +16,9 @@ mod tests;
 mod window;
 
 const MAX_DEPTH: u32 = 8;
+const FORWARDED: [&str; 6] = ["pointermove", "pointerdown", "pointerup", "wheel", "keydown", "keyup"];
+const PASSED: [&str; 3] = ["pointerleave", "activate", "deactivate"];
+const LEDGER: usize = 256;
 
 struct Frame {
     _running: engine::Running,
@@ -23,8 +27,20 @@ struct Frame {
     link: Arc<link::Link>,
 }
 
+struct Pumped {
+    round: u64,
+    event: Event,
+}
+
+#[derive(Default)]
+struct Ledger {
+    round: u64,
+    events: VecDeque<Pumped>,
+}
+
 realm_local! {
     static FRAMES: RefCell<Slab<Frame>> = RefCell::default();
+    static PUMPED: RefCell<Ledger> = RefCell::default();
 }
 
 fn failed(message: impl std::fmt::Display) -> Error {
@@ -134,15 +150,73 @@ fn event_of(given: &serde_json::Value) -> Event {
     }
 }
 
+pub(crate) fn pumped(events: &[Event]) {
+    PUMPED.with(|p| {
+        let mut ledger = p.borrow_mut();
+        ledger.round += 1;
+        let round = ledger.round;
+        ledger.events.retain(|pumped| pumped.round + 1 >= round);
+        for event in events.iter().filter(|event| FORWARDED.contains(&&*event.kind)) {
+            ledger.events.push_back(Pumped { round, event: event.clone() });
+        }
+        while ledger.events.len() > LEDGER {
+            ledger.events.pop_front();
+        }
+    });
+}
+
+fn same_input(pumped: &Event, given: &Event) -> bool {
+    *pumped.kind == *given.kind && pumped.key == given.key && pumped.code == given.code && pumped.button == given.button
+}
+
+fn genuine(given: &Event) -> Option<Event> {
+    PUMPED.with(|p| {
+        let mut ledger = p.borrow_mut();
+        let at = ledger.events.iter().position(|pumped| same_input(&pumped.event, given))?;
+        ledger.events.remove(at).map(|pumped| pumped.event)
+    })
+}
+
+fn placed(element: u32, pumped: Event) -> Option<Event> {
+    let mut event = Event {
+        kind: pumped.kind,
+        x: pumped.x,
+        y: pumped.y,
+        button: pumped.button,
+        delta_x: pumped.delta_x,
+        delta_y: pumped.delta_y,
+        code: pumped.code,
+        key: pumped.key,
+        ..Default::default()
+    };
+    let (Some(x), Some(y)) = (event.x, event.y) else { return Some(event) };
+    let placed = crate::host::dom::with_dom(|dom| {
+        let zoom = dom.zoom();
+        let inside = dom.frame_point(element, x / zoom, y / zoom).ok().flatten();
+        Some((zoom, inside?, dom.frame_size(element).ok()?))
+    });
+    let (zoom, (x, y), (width, height, _)) = placed.flatten()?;
+    let within = (0.0..=f64::from(width)).contains(&x) && (0.0..=f64::from(height)).contains(&y);
+    if matches!(&*event.kind, "pointerdown" | "wheel") && !within {
+        return None;
+    }
+    (event.x, event.y) = (Some(x), Some(y));
+    (event.delta_x, event.delta_y) = (event.delta_x.map(|d| d / zoom), event.delta_y.map(|d| d / zoom));
+    Some(event)
+}
+
 fn input(frame: u32, given: &serde_json::Value) {
     let Some((element, page)) = FRAMES.with(|f| f.borrow().get(&frame).map(|f| (f.element, f.page.clone()))) else { return };
-    let mut event = event_of(given);
-    if let (Some(x), Some(y)) = (event.x, event.y)
-        && let Some(Ok(Some((x, y)))) = crate::host::dom::with_dom(|dom| dom.frame_point(element, x, y))
-    {
-        (event.x, event.y) = (Some(x), Some(y));
+    let given = event_of(given);
+    let event = if PASSED.contains(&&*given.kind) {
+        Some(Event { kind: given.kind, ..Default::default() })
+    } else {
+        genuine(&given).and_then(|pumped| placed(element, pumped))
+    };
+    match event {
+        Some(event) => page.push(event),
+        None => log::debug!("{}: an input for frame {frame} that the window did not receive is not delivered", crate::host::rt::web_name()),
     }
-    page.push(event);
 }
 
 fn document_native() -> Result<Value, Error> {
@@ -195,5 +269,6 @@ crate::host::binding::natives! { pub(crate) IFRAMES:
 pub(crate) fn clear() {
     let frames = FRAMES.with(|f| std::mem::take(&mut *f.borrow_mut()));
     drop(frames);
+    PUMPED.with(|p| std::mem::take(&mut *p.borrow_mut()));
     link::clear();
 }

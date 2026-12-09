@@ -4,6 +4,7 @@ use super::document::{Document, Load};
 use super::link::{Letter, addressed};
 use crate::host::binding::Value;
 use crate::host::origin::{self, Origin, Realm, Sandbox};
+use crate::model::Event;
 use crate::render::Resource;
 
 fn site(reply: impl FnOnce(u16) -> String + Send + 'static) -> (u16, std::thread::JoinHandle<String>) {
@@ -115,4 +116,22 @@ fn a_letter_carries_its_senders_origin_whatever_the_page_claims() {
     let own = Letter { kind: "message".into(), target: "/".into(), data: None };
     assert!(addressed(own, &parent).is_none(), "'/' is the sender's own origin");
     origin::clear();
+}
+
+fn pointer(kind: &'static str, x: f64) -> Event {
+    Event { kind: kind.into(), x: Some(x), y: Some(x), button: Some(0), ..Default::default() }
+}
+
+#[test]
+fn a_frame_gets_only_input_its_window_received_and_each_once() {
+    super::pumped(&[]);
+    assert!(super::genuine(&pointer("pointerdown", 5.0)).is_none(), "a page cannot make up input for a frame");
+    super::pumped(&[pointer("pointerdown", 40.0), pointer("pointerup", 41.0), Event { kind: "resize".into(), ..Default::default() }]);
+    let taken = super::genuine(&pointer("pointerdown", 900.0)).expect("the pumped press");
+    assert_eq!(taken.x, Some(40.0), "the window's coordinates, not the page's");
+    assert!(super::genuine(&pointer("pointerdown", 40.0)).is_none(), "each received input is forwarded at most once");
+    assert!(super::genuine(&Event { kind: "resize".into(), ..Default::default() }).is_none());
+    super::pumped(&[]);
+    super::pumped(&[]);
+    assert!(super::genuine(&pointer("pointerup", 41.0)).is_none(), "input not forwarded soon after it arrived expires");
 }
