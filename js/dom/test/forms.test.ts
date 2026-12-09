@@ -427,3 +427,16 @@ test('text fields: Backspace deletes an emoji whole and a combining mark alone; 
   press('Delete')
   assert.deepEqual(web.json(`[t.value, t.selectionStart]`), ['ab', 1])
 })
+
+test('a control in the first legend of a disabled fieldset is not disabled', async () => {
+  using web = createWeb()
+  await web.internals.loadPage(`<!doctype html><html><body>
+    <fieldset disabled><legend><input id="first" value="a"></legend><legend><input id="second" value="b"></legend><input id="body" value="c">
+      <fieldset><legend><input id="nested" value="d"></legend></fieldset></fieldset>
+    <fieldset disabled><div><legend><input id="deep" value="e"></legend></div></fieldset>
+  </body></html>`)
+  web.run(`globalThis.ids = ['first', 'second', 'body', 'nested', 'deep']`)
+  assert.deepEqual(web.json(`ids.map((id) => document.getElementById(id).willValidate)`), [true, false, false, false, false])
+  const focused = web.json(`ids.map((id) => (document.getElementById(id).focus(), document.activeElement.id))`)
+  assert.deepEqual(focused, ['first', 'first', 'first', 'first', 'first'])
+})

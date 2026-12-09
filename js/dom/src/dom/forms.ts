@@ -8,7 +8,7 @@ import { invokePopover, popoverTarget } from './popover'
 import { ACTIVATION, activation, FileList, keyboardClick, SubmitEvent } from './events'
 import { ATTRIBUTE_CHANGED, flags, LOCAL, setAttribute, tokenList, type Element, type DOMTokenList } from './element'
 import { env, resolveUrl } from './env'
-import { focusable, setFocus } from './focus'
+import { disabledNode, focusable, setFocus } from './focus'
 import { createHtml, HTMLElement, register } from './html'
 import { acceptFilters, readPicked } from './picker'
 import { collectionShape, cssString, DocumentFragment, HTMLCollection, listShape, liveCollection, liveIds, mixin, namedBy, namesOf, NodeList, staticNodeList, type Node } from './node'
@@ -54,8 +54,7 @@ function labelsOf(element: Element): NodeList {
 }
 
 export function disabledControl(element: Element): boolean {
-  const id = element[ID]
-  return dom.hasAttribute(id, 'disabled') || dom.closest(id, 'fieldset[disabled] *') !== NONE
+  return disabledNode(element[ID])
 }
 
 const VALIDITY = ['valueMissing', 'typeMismatch', 'patternMismatch', 'tooShort', 'rangeUnderflow', 'rangeOverflow'] as const

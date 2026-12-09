@@ -33,9 +33,19 @@ export function focusable(id: number): boolean {
     else candidate = editingHostOf(id) === id
   }
   if (!candidate) return false
-  if ((local === 'button' || local === 'input' || local === 'select' || local === 'textarea') && (dom.hasAttribute(id, 'disabled') || dom.closest(id, 'fieldset[disabled] *') !== NONE)) return false
+  if ((local === 'button' || local === 'input' || local === 'select' || local === 'textarea') && disabledNode(id)) return false
   if (dom.closest(id, '[inert]') !== NONE) return false
   return metricsOf(id) !== null || local === 'body' || local === 'html'
+}
+
+export function disabledNode(id: number): boolean {
+  if (dom.hasAttribute(id, 'disabled')) return true
+  for (let child = id, at = dom.parent(id); at !== NONE && dom.nodeType(at) === NodeType.Element; child = at, at = dom.parent(at)) {
+    if (dom.localName(at) !== 'fieldset' || !dom.hasAttribute(at, 'disabled')) continue
+    const legend = dom.children(at).find((node) => dom.localName(node) === 'legend')
+    if (child !== legend) return true
+  }
+  return false
 }
 
 function editable(id: number): boolean {
