@@ -24,7 +24,8 @@ A page asks for a frame (`requestAnimationFrame`, a style change, an animation) 
 - `imageSmoothingEnabled = false` scales images and patterns up as sharp blocks (nearest neighbour); `imageSmoothingQuality = "high"` samples bicubically. SVG images, and canvases drawn without a GPU device, are not affected.
 - `createImageBitmap` accepts `<img>`, `Blob`, `ImageData`, canvases and other bitmaps, with crop rectangles, resizing, `imageOrientation: 'flipY'` and `premultiplyAlpha`; `<video>` is not accepted yet.
 - A canvas that has drawn a cross-origin image without CORS approval (directly, through a pattern, or through another tainted canvas or bitmap) is tainted: reading it back (`getImageData`, `toDataURL`, `toBlob`, `convertToBlob`, `createImageBitmap`, `new VideoFrame(canvas)`, or using it as a WebGL or WebGPU texture source) throws `SecurityError`. Images from the app package, `data:` URLs, the same origin, and `<img crossorigin>` with a matching `Access-Control-Allow-Origin` stay readable.
-- Known gaps: `createPattern` takes its picture at first use rather than at creation. An `<img crossorigin>` whose address was already loaded without CORS reuses that load and stays tainted. `createImageBitmap` of a tainted source is refused instead of giving a tainted bitmap.
+- An SVG drawn as an image loads nothing from outside itself: `<image>` and `<feImage>` take only `data:` URLs.
+- Known gaps: `createPattern` takes its picture at first use rather than at creation. `createImageBitmap` of a tainted source is refused instead of giving a tainted bitmap.
 
 ## WebGL 1 and 2
 

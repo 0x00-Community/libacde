@@ -21,11 +21,11 @@ An app is a web page. libacde has no browser inside, but the web interfaces it i
 ## Style sheets and other subresources
 
 - `<link rel=stylesheet>`, `<img>`, `@font-face` and CSS background images inside the package are read straight from disk. Other `http`, `https` and `blob:` addresses go through the page's own network stack, with the same routing, proxy, certificates and redirects as `fetch`, and appear in `acdev network` as `image`, `stylesheet` or `font`.
-- The rules follow the browser by destination: images and style sheets are fetched without CORS, fonts with CORS; a style sheet needs a 2xx `text/css` answer. `<link crossorigin>` makes a CORS request. A failure prints `Failed to load resource: <url>: <reason>` to the console.
+- The rules follow the browser by destination: images and style sheets are fetched without CORS, fonts with CORS; a style sheet needs a 2xx `text/css` answer. `<link crossorigin>` and `<img crossorigin>` make a CORS request, and changing the attribute fetches again. A failure prints `Failed to load resource: <url>: <reason>` to the console.
 - `<link>` fires `load` when its sheet (and every sheet it `@import`s) arrived and applies, and `error` when something failed; rules that did arrive still apply, as in Chrome. Changing `href`, `rel` or `crossorigin` fetches again; the old sheet stays until the new answer comes.
 - `link.sheet` and `document.styleSheets` exist once the sheet has arrived. A sheet whose response is opaque to the page (cross-origin without CORS) throws `SecurityError` on `cssRules`, as in browsers. `media` and `disabled` work as specified. `replaceSync` / `replace` only work on sheets made with `new CSSStyleSheet()`.
 - `element.style` and rule styles read and write through the style engine, so values come back in their canonical form and shorthands expand to longhands. `@counter-style` rules are editable through `CSSCounterStyleRule`. `document.fonts` lists the `@font-face` rules of all sheets.
-- Not supported yet: `window`'s `load` does not wait for style sheets and images; alternate style sheets; `CSSImportRule.styleSheet`; `<img crossorigin>`; `<style>` inside a shadow root is not scoped.
+- Not supported yet: `window`'s `load` does not wait for style sheets and images; alternate style sheets; `CSSImportRule.styleSheet`; `<style>` inside a shadow root is not scoped.
 
 ## Forms
 

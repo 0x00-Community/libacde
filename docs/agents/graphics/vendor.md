@@ -82,6 +82,8 @@
 | `font_loading.rs` (新) `register_font_face` / `unregister_font_face` / `font_face_bytes_valid` | CSS Font Loading 的 `FontFace`: 页面加进 `document.fonts` 的面 (字节或取到的 `url()`, WOFF / WOFF2 先解开) 照 `@font-face` 的方式注册进文档的字体集合 (族名、weight、style、stretch 用面的描述符), 文字重排; 拿出集合时按注册时每个字体的属性注销 (上游没有这个 API, 页面这边只标成已加载, PDF.js 的字全成了方框); SVG `<text>` 的字体库 (`svg_fonts`) 也装这些面, 按 `font_generation` (每次注册、注销都加一) 重建 |
 | `util.rs` `parse_svg_image` / `parse_svg_with` | 按源文本缓存 usvg 解析 (512 条); 没有 `<text>` 用空字体库 |
 | `net.rs` `ImageHandler::parse` / `best_icon_entry`, `Cargo.toml` image 的 `ico` 特性 | ICO / CUR 图片 (上游没开 `ico`, favicon 报错): 照浏览器取面积最大的一项, 同样大时取色深最大的 (image crate 自己先比色深), 抄成只有这一项的 ICO 再交给 image 解 (PNG 和 BMP 项都认); CUR 的项里第 4–7 字节是热点, 只按面积比, 抄出来写成 1 个平面、色深 0 (image 遇到超过 256 的值会报错); `ico` 带上 `bmp`, 单独的 BMP 图片也能解了 |
+| `net.rs` `ImageHandler` (`cors` / `opaque`), `node/element.rs` `ImageKey` / `ImageData::origin_clean`, `document.rs` / `mutator.rs` / `layout/damage.rs` 的 `image_cache` / `pending_images` | 图片按 URL 加 CORS mode 取、等、缓存 (上游只按 URL, 一份解码给所有 mode); `<img>` 的 `crossorigin` 定 mode, 改了重取; 响应不透明时解出的图不 origin-clean (位图、SVG 都带这一位), 嵌入方据此定 canvas taint. `Resource::Image` 带 key 和解码结果 (或错误), 没有 `Resource::Svg` 了 |
+| `util.rs` `image_svg_options` | acdom 解析的所有 SVG 都不读外面: `<image>` / `<feImage>` 的路径、URL 一律不认 (上游默认 `std::fs::read`), `data:` 图最多 32 MiB, 不设资源目录 |
 | `util.rs` `FONT_DB`, `document.rs` `svg_fonts` | fontdb 的通用字族用 fontique 选的; SVG `<text>` 能用 @font-face |
 | `webkit_compat.rs` (新), `document.rs`, `net.rs`, `node/element.rs`, `cssom.rs` | 解析前改写 `-webkit-line-clamp` / `-webkit-box` / `-webkit-inline-box` |
 | `layout/inline/*.rs`, `node/text.rs` | ellipsis 另排一个 "…"; line-clamp 截到第 N 行 |

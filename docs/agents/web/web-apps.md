@@ -177,15 +177,18 @@
     合法而且能重定义的名字, 设 `system` 不能换算法, `alphabetic` / `numeric` 的 `symbols` 至少两个, acss 丢掉的值不改规则.
   - 没做: `window` 的 `load` 不等样式表和图片; 备用样式表 (`title`)、`CSSImportRule.styleSheet`、`MediaList` 的成员 (只有
     `mediaText` / `length`).
-  - `<img>` 的取法: render 把图片请求先排着 (`taint.rs` `Inbox`), 到 `settle` (`take_loaded` / `resolved` 前) 才发, 按文档里 `src` 解析到这个地址的
-    `<img>` 的 `crossorigin` 定 mode: 都没有是 no-cors, 都是 `anonymous` (或别的值) / `use-credentials` 是 CORS, 不一致按 no-cors. 结果也只在
-    `settle` 里交给 acdom, 不透明的和干净的分批交, 每批后扫一遍文档, 按解码的身份 (位图 `Blob::id`、SVG 树的指针, 都留弱引用) 记它是不是别的源.
+  - `<img>` 的取法: acdom 按 `<img>` 自己的 `crossorigin` 定 mode (`ImageHandler::cors`): 没有是 no-cors, `use-credentials` 带凭据的 CORS,
+    别的值 (空值也算) 是 `anonymous` 的 CORS; CSS 的背景、遮罩图一律 no-cors. 改 `crossorigin` 和改 `src` 一样重取. acdom 按 URL 加 mode
+    (`ImageKey`) 取、等、缓存, 所以同一个地址不同 mode 是两次请求、两份解码. 响应不透明时 render 先调 `NetHandler::opaque`, 解出来的图
+    (`ImageData::origin_clean`, 位图和 SVG 都带) 就不是 origin-clean; render 只看这一位 (`taint.rs` `foreign_image`), 不按解码的身份猜. 结果在
+    `settle` (`take_loaded` / `resolved` 前) 里分几路并行解码后交给 acdom.
+  - 当图片用的 SVG 不读外面的东西 (acdom `util.rs` `image_svg_options`): `<image>` / `<feImage>` 的路径或 URL 一律不认 (usvg 默认按路径
+    `std::fs::read`, 相对路径从工作目录算), `data:` 图最多解 32 MiB, 没有资源目录.
   - **canvas taint** (Rust 里定、Rust 里拒): 画过别的源的图 (`drawImage` 不透明的 `<img>`、`createPattern` 用它、画过这种图的 canvas /
     OffscreenCanvas / `ImageBitmap`) 的 canvas 记在 `Ids.foreign` / `OffscreenCanvases.foreign`, 只在 canvas 释放时清; 从此 `getImageData` /
     `toDataURL` / `toBlob` / `convertToBlob`、拿它当 WebGL `texImage2D` / `texSubImage2D` 的来源、`createImageBitmap` / `transferToImageBitmap`
     读像素、`new VideoFrame(canvas)`、WebGPU `copyExternalImageToTexture` 都在 Rust 里回 `SecurityError` (`render::Error::foreign`). 不透明的 `<img>`
-    本身当来源也一样. 包里的文件、`data:`、同源和过了 CORS 的图可读. 限制: acdom 的图片缓存和去重只按地址, 同一个地址先 no-cors 取过、再带
-    `crossorigin` 用的 `<img>` 拿到的是同一份解码, 仍算别的源; `createImageBitmap` 对 tainted 来源直接拒 (规范是给一个不 origin-clean 的位图),
+    本身当来源也一样. 包里的文件、`data:`、同源和过了 CORS 的图可读. 限制: `createImageBitmap` 对 tainted 来源直接拒 (规范是给一个不 origin-clean 的位图),
     结构化克隆 tainted 位图报 `SecurityError` (规范是 `DataCloneError`); `captureStream()` 调用时不报, 它的帧读不出来. `dom.capture` (拖拽图标的
     画面句柄) 不查: 它只交给宿主当拖拽图标, 页面拿不到像素.
 - **别的源的经典脚本** (`<script src>` 不带 `crossorigin`、worker 的 `importScripts`): no-cors 取 (`SCRIPT_REQUEST`, destination `script`),
