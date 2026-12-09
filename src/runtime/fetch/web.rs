@@ -75,10 +75,35 @@ impl Tainting {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    Empty,
+    Document,
+    Image,
+    Style,
+    Script,
+}
+
+impl Destination {
+    pub fn asked(name: &str) -> Self {
+        match name {
+            "image" => Self::Image,
+            "style" => Self::Style,
+            "script" => Self::Script,
+            _ => Self::Empty,
+        }
+    }
+
+    pub fn seals(self) -> bool {
+        matches!(self, Self::Image | Self::Style)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
     pub origin: Option<String>,
     pub mode: Mode,
+    pub destination: Destination,
     pub credentials: bool,
     pub redirect: Redirect,
     pub reach: super::address::Space,
@@ -400,7 +425,7 @@ impl Fetch {
                 tainting,
             };
             if tainting == Tainting::Opaque {
-                return opaque(response, head, all, &url, events).await;
+                return opaque(response, head, all, &url, policy.destination, events).await;
             }
             if let Event::Response { headers, .. } = &mut head {
                 *headers = filtered(all, tainting, policy.credentials);
@@ -427,7 +452,33 @@ async fn read(response: &mut ClientResponse, body: &mut Vec<u8>, wanted: usize) 
     Ok(false)
 }
 
-async fn opaque(mut response: ClientResponse, mut head: Event, all: Vec<(String, String)>, url: &Url, events: &impl Events) -> Result<(), Stop> {
+fn unfit(destination: Destination, status: u16, orb: &Orb<'_>, body: &[u8]) -> Option<String> {
+    let ok = (200..300).contains(&status);
+    let essence = orb.mime.as_ref().map(|mime| mime.essence());
+    match destination {
+        Destination::Style | Destination::Script if !ok => Some(format!("the server answered {status}")),
+        Destination::Style if essence != Some("text/css") => Some(format!("a style sheet of another origin must be text/css, not {essence:?}")),
+        Destination::Script if orb.mime.as_ref().is_some_and(|mime| mime.is_media_or_image() || mime.essence() == "text/csv") => {
+            Some(format!("a script may not have the MIME type {essence:?}"))
+        }
+        Destination::Script if orb.nosniff() && !orb.mime.as_ref().is_some_and(super::orb::Mime::is_javascript) => {
+            Some(format!("nosniff and the MIME type {essence:?} is no JavaScript"))
+        }
+        Destination::Script if !orb.mime.as_ref().is_some_and(super::orb::Mime::is_javascript) && !super::orb::is_classic_script(body, orb.mime.as_ref()) => {
+            Some(format!("the MIME type {essence:?} is no JavaScript and the body is no classic script"))
+        }
+        _ => None,
+    }
+}
+
+async fn opaque(
+    mut response: ClientResponse,
+    mut head: Event,
+    all: Vec<(String, String)>,
+    url: &Url,
+    destination: Destination,
+    events: &impl Events,
+) -> Result<(), Stop> {
     let status = if let Event::Response { status, .. } = &head { *status } else { 0 };
     let orb = Orb::new(status, &all);
     let mut body = Vec::new();
@@ -439,16 +490,39 @@ async fn opaque(mut response: ClientResponse, mut head: Event, all: Vec<(String,
             Verdict::Wants(size) => complete = read(&mut response, &mut body, size).await?,
         }
     }
-    if let Event::Response { headers, .. } = &mut head {
-        *headers = filtered(all, Tainting::Opaque, false);
+    if destination == Destination::Script && !orb.mime.as_ref().is_some_and(super::orb::Mime::is_javascript) && !complete {
+        complete = read(&mut response, &mut body, usize::MAX).await?;
     }
-    if !events.emit(head).await || (!body.is_empty() && !events.emit(Event::Chunk(body)).await) {
-        return Err(Stop::Gone);
+    if let Some(why) = unfit(destination, status, &orb, &body) {
+        return Err(blocked(url, why));
     }
-    if !complete {
-        return super::relay(response, events).await;
+    if destination == Destination::Script {
+        if let Event::Response { headers, .. } = &mut head {
+            *headers = filtered(all, Tainting::Opaque, false);
+        }
+        if !events.emit(head).await || (!body.is_empty() && !events.emit(Event::Chunk(body)).await) {
+            return Err(Stop::Gone);
+        }
+        if !complete {
+            return super::relay(response, events).await;
+        }
+        return if events.emit(Event::End).await { Ok(()) } else { Err(Stop::Gone) };
+    }
+    if destination.seals() && !complete {
+        read(&mut response, &mut body, usize::MAX).await?;
     }
     drop(response);
+    let hidden =
+        Event::Response { status: 0, status_text: String::new(), headers: Vec::new(), url: String::new(), redirected: false, tainting: Tainting::Opaque };
+    if !events.emit(hidden).await {
+        return Err(Stop::Gone);
+    }
+    if destination.seals() {
+        let encoding = orb.mime.as_ref().and_then(super::orb::Mime::encoding).unwrap_or(encoding_rs::UTF_8);
+        if !events.emit(Event::Sealed { body, url: url.to_string(), destination, encoding }).await {
+            return Err(Stop::Gone);
+        }
+    }
     if !events.emit(Event::End).await {
         return Err(Stop::Gone);
     }

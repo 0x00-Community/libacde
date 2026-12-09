@@ -72,6 +72,7 @@ test('remote images, stylesheets and fonts load through the page network stack w
   assert.equal(await load(web, 'https://fonts.example.com/open.woff2', 'font'), 'wOF2')
   assert.equal(await load(web, 'http://acde.local/api/pic.png', 'image'), 'PNG')
   assert.equal(await load(web, 'https://down.example.com/x.png', 'image'), null)
+  assert.deepEqual([1, 2, 3, 5, 8].map((id) => web.dom.opaqueLoads.has(id)), [true, true, true, true, false], 'another origin\'s image or sheet reaches the renderer by handle, opaque')
   const seen = web.json<{ calls: [string, string, Record<string, string>][]; console: [string, string][]; requests: string[][] }>('seen')
   const image = seen.calls[0]![2]
   const accept = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
@@ -85,7 +86,6 @@ test('remote images, stylesheets and fonts load through the page network stack w
     'image', 'image', 'stylesheet', 'stylesheet', 'stylesheet', 'font', 'font', 'image', 'image',
   ])
   assert.deepEqual(seen.console.map(([level, text]) => [level, text.split(': ').slice(0, 2).join(': ')]), [
-    ['error', 'Failed to load resource: https://img.example.com/missing.png'],
     ['error', 'Failed to load resource: https://cdn.example.com/plain.css'],
     ['error', 'Failed to load resource: https://fonts.example.com/closed.woff2'],
     ['error', 'Failed to load resource: https://down.example.com/x.png'],

@@ -36,6 +36,7 @@ mod platform;
 pub(crate) mod realm;
 mod rt;
 pub(crate) mod schemes;
+mod sealed;
 mod storage;
 mod surface;
 mod sys;

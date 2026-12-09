@@ -15,11 +15,13 @@ export interface DialOptions {
   readonly redirect: string
   readonly credentials: string
   readonly tainted?: boolean
+  readonly destination?: string
 }
 
 export type HttpEvent =
   | ({ type: 'head'; status: number; statusText: string; headers: Header[] } & Partial<NetworkHead>)
   | { type: 'chunk'; data: Uint8Array }
+  | { type: 'sealed'; handle: number }
   | { type: 'end' }
   | { type: 'error'; message: string }
 

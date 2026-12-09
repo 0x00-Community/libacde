@@ -4,7 +4,7 @@ use std::sync::mpsc::RecvTimeoutError;
 
 use crate::host::binding::Value;
 use crate::host::origin::{self, Authority, HOME, Held, Origin};
-use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect};
+use crate::runtime::{Deliver, Dial, FetchClient, FetchDestination, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect};
 
 const MAX_BYTES: usize = 64 << 20;
 const POLL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -86,6 +86,7 @@ impl Load {
         let policy = FetchPolicy {
             origin: self.initiator.origin().tuple().map(str::to_owned),
             mode: FetchMode::Navigate,
+            destination: FetchDestination::Document,
             credentials: false,
             redirect: FetchRedirect::Follow,
             reach: self.initiator.reach(),

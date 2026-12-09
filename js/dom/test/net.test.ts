@@ -404,7 +404,7 @@ test('network: other hosts are reached with CORS: preflight, credentials, expose
     include: BLOCKED.slice(0, 40),
     creds: 'ok',
     opaque: [0, 'opaque', false, 0, null, null],
-    asked: { mode: 'no-cors', redirect: 'follow', credentials: 'same-origin', tainted: false },
+    asked: { mode: 'no-cors', redirect: 'follow', credentials: 'same-origin', tainted: false, destination: '' },
     same: true,
     noCorsPut: true,
     hop: ['https://other.example.com/open', true, 'null'],

@@ -251,8 +251,8 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   useCanvasCaptureNative(options.audio)
   domNative.setLoader((id, url, destination, cors, served, cached) => {
     if (served) return reportServed(url, destination, cached === true)
-    loadResource(url, destination, cors, (bytes, opaque) => {
-      domNative.loaded(id, bytes, opaque)
+    loadResource(url, destination, cors, (body, opaque) => {
+      domNative.loaded(id, body, opaque)
       if (destination === 'style') loads.expect()
     })
   })

@@ -40,6 +40,7 @@ export function createWeb(options: Partial<InstallOptions> = {}): Web {
   const host = new MockHost()
   const context = vm.createContext({})
   host.context = context
+  dom.unseal = (handle) => vm.runInContext(`globalThis.__sealed?.take(${handle}) ?? null`, context) as Uint8Array | null
   vm.runInContext(domBundle, context, { filename: 'acde-dom.js' })
   context['__args'] = [dom, host, { url: 'http://acde.local/', logNetwork: false, ...options }]
   const internals = vm.runInContext('__acdeDom.install(globalThis, ...globalThis.__args)', context) as WebInternals

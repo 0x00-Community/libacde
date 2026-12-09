@@ -150,6 +150,10 @@ impl Mime {
         found
     }
 
+    pub(super) fn essence(&self) -> &str {
+        &self.essence
+    }
+
     pub(super) fn encoding(&self) -> Option<&'static Encoding> {
         self.charset.as_deref().and_then(|label| Encoding::for_label(label.as_bytes()))
     }
@@ -273,6 +277,10 @@ fn parses_as_script(text: &str) -> bool {
     !parsed.fatal_error && parsed.diagnostics.is_empty()
 }
 
+pub(super) fn is_classic_script(body: &[u8], mime: Option<&Mime>) -> bool {
+    !is_json(body) && parses_as_script(&decoded(body, mime))
+}
+
 fn is_partial_from_start(headers: &[(String, String)]) -> bool {
     let Some(range) = joined(headers, "content-range") else { return false };
     let Some(rest) = range.trim().strip_prefix("bytes ") else { return false };
@@ -298,6 +306,10 @@ pub(super) struct Orb<'a> {
 impl<'a> Orb<'a> {
     pub(super) fn new(status: u16, headers: &'a [(String, String)]) -> Self {
         Self { mime: Mime::of(headers), nosniff: nosniff(headers), status, headers }
+    }
+
+    pub(super) fn nosniff(&self) -> bool {
+        self.nosniff
     }
 
     pub(super) fn check(&self, body: &[u8], complete: bool) -> Verdict {
@@ -342,11 +354,8 @@ impl<'a> Orb<'a> {
         if !complete {
             return Verdict::Wants(usize::MAX);
         }
-        if is_json(body) {
-            return Verdict::Blocked("ORB: the body is JSON");
-        }
-        if !parses_as_script(&decoded(body, Some(mime))) {
-            return Verdict::Blocked("ORB: the body does not parse as JavaScript");
+        if !is_classic_script(body, Some(mime)) {
+            return Verdict::Blocked("ORB: the body is JSON or does not parse as JavaScript");
         }
         Verdict::Allowed
     }

@@ -660,7 +660,7 @@ export class FontFace {
     this.#status = 'loading'
     const next = (urls: string[]): void => {
       if (!urls.length) return this.#settle(false)
-      loadResource(urls[0]!, 'font', '', (bytes) => (bytes ? this.#accept(bytes, () => next(urls.slice(1))) : next(urls.slice(1))))
+      loadResource(urls[0]!, 'font', '', (body) => (body instanceof Uint8Array ? this.#accept(body, () => next(urls.slice(1))) : next(urls.slice(1))))
     }
     next(this.#urls)
     return this.loaded

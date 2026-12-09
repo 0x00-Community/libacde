@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_channel::oneshot;
 
-use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect, Piece, Sent, Upload};
+use crate::runtime::{Deliver, Dial, FetchClient, FetchDestination, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect, Piece, Sent, Upload};
 
 use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Later, Settle, Slab, Value};
+use crate::host::sealed::{self, Sealed};
 
 const NAME: &str = "acde.backend";
 const MAX_PIECE: usize = 1 << 20;
@@ -166,6 +167,7 @@ pub(crate) fn adopt(Config { sockets, app, window }: Config) {
 pub fn clear() {
     let state = STATE.with(|s| std::mem::take(&mut *s.borrow_mut()));
     drop(state);
+    sealed::clear();
 }
 
 fn option<'a>(options: &'a serde_json::Value, name: &str) -> &'a str {
@@ -187,6 +189,7 @@ fn policy(options: &serde_json::Value) -> FetchPolicy {
     FetchPolicy {
         origin: realm.origin().tuple().map(str::to_owned),
         mode,
+        destination: FetchDestination::asked(option(options, "destination")),
         credentials: option(options, "credentials") == "include",
         redirect,
         reach: realm.reach(),
@@ -238,6 +241,10 @@ fn event_value(event: Event) -> Value {
         Event::Binary(data) => vec![("type", "message".into()), ("data", data.into())],
         Event::Close { code, reason, clean } => vec![("type", "close".into()), ("code", code.into()), ("reason", reason.into()), ("wasClean", clean.into())],
         Event::Error(message) => vec![("type", "error".into()), ("message", message.into())],
+        Event::Sealed { body, destination, .. } => match sealed::hold(Sealed { body, destination }) {
+            Ok(handle) => vec![("type", "sealed".into()), ("handle", handle.into())],
+            Err(message) => vec![("type", "error".into()), ("message", message.into())],
+        },
         Event::Response { status, status_text, headers, url, redirected, tainting } => {
             let headers = headers.into_iter().map(|(name, value)| Value::from(vec![name, value])).collect();
             vec![
@@ -382,7 +389,7 @@ fn blocking_capped(
         match rx.recv_timeout(POLL) {
             Ok((event, taken)) => {
                 bytes += match &event {
-                    Event::Chunk(data) => data.len(),
+                    Event::Chunk(data) | Event::Sealed { body: data, .. } => data.len(),
                     Event::Head { headers, .. } | Event::Response { headers, .. } => headers.iter().map(|(n, v)| n.len() + v.len()).sum(),
                     _ => 0,
                 };
@@ -787,7 +794,10 @@ mod tests {
         let (port, server) = site(b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
         let events = in_window("http://acde.local/", || fetched(format!("http://127.0.0.1:{port}/"), vec![], serde_json::json!({ "mode": "no-cors" })));
         server.join().expect("server");
-        assert!(matches!(events.first(), Some(Event::Response { status: 200, .. })), "the app's own pages reach its network: {events:?}");
+        assert!(
+            matches!(events.first(), Some(Event::Response { tainting: crate::runtime::Tainting::Opaque, .. })),
+            "the app's own pages reach its network: {events:?}"
+        );
     }
 
     #[test]
@@ -799,7 +809,10 @@ mod tests {
         server.join().expect("server");
         let (port, server) = site(b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
         let events = in_window("http://localhost:5173/", || fetched(format!("http://127.0.0.1:{port}/"), vec![], serde_json::json!({ "mode": "no-cors" })));
-        assert!(matches!(events.first(), Some(Event::Response { status: 200, .. })), "a localhost page is in the private address space: {events:?}");
+        assert!(
+            matches!(events.first(), Some(Event::Response { tainting: crate::runtime::Tainting::Opaque, .. })),
+            "a localhost page is in the private address space: {events:?}"
+        );
         server.join().expect("server");
     }
 
@@ -813,6 +826,8 @@ mod tests {
         let events = in_window("https://site.example/", || fetched("http://192.168.1.1/".into(), vec![], serde_json::json!({ "mode": "no-cors" })));
         assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())], "a public page reaches neither");
     }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89J8PROBE-PIXELS";
 
     fn carried(events: &[Event], marker: &[u8]) -> bool {
         events.iter().any(|event| match event {
@@ -849,6 +864,57 @@ mod tests {
                 assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())], "ORB blocks it as a network error: {destination:?}");
             }
         }
+        let unlabeled = answer("", b"J8PROBE-PLAIN is a secret note");
+        for destination in ["", "image", "style", "script"] {
+            assert!(!carried(&cross_origin(unlabeled, no_cors(destination)), b"J8PROBE-PLAIN"), "{destination:?}");
+        }
+        assert_eq!(cross_origin(unlabeled, no_cors("")), vec![opaque_head(), Event::End], "ORB lets a body without a MIME type pass, but not to the page");
+    }
+
+    fn opaque_head() -> Event {
+        Event::Response {
+            status: 0,
+            status_text: String::new(),
+            headers: Vec::new(),
+            url: String::new(),
+            redirected: false,
+            tainting: crate::runtime::Tainting::Opaque,
+        }
+    }
+
+    #[test]
+    fn a_no_cors_image_of_another_origin_passes_no_bytes_through_the_page() {
+        let image = answer("content-type: image/png\r\nx-secret: 1\r\n", PNG);
+        let events = cross_origin(image, no_cors("image"));
+        assert!(!carried(&events, b"J8PROBE-PIXELS"), "{events:?}");
+        let [head, Event::Sealed { body, destination: FetchDestination::Image, .. }, Event::End] = &events[..] else { panic!("{events:?}") };
+        assert_eq!((head, body.as_slice()), (&opaque_head(), PNG), "status, headers and URL stay hidden; the bytes stay in Rust");
+        assert_eq!(cross_origin(image, no_cors("")), vec![opaque_head(), Event::End], "fetch() in no-cors mode gets no body at all");
+        assert_eq!(cross_origin(image, no_cors("font")), vec![opaque_head(), Event::End], "a font is CORS-only; no-cors gives it nothing");
+        let handed = events.into_iter().nth(1).expect("the sealed body");
+        let Value::Object(fields) = event_value(handed) else { panic!("an object") };
+        let names: Vec<&str> = fields.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["type", "handle"], "the page sees a handle and nothing else");
+        let [_, (_, Value::Number(handle))] = &fields[..] else { panic!("a numbered handle") };
+        let held = sealed::take(*handle as u32, FetchDestination::Image).expect("the body is held in Rust");
+        assert_eq!(held.body, PNG);
+        clear();
+    }
+
+    #[test]
+    fn style_sheets_and_scripts_of_another_origin_must_be_what_they_claim() {
+        let css = answer("content-type: text/css\r\n", b"p { color: red }");
+        assert!(matches!(&cross_origin(css, no_cors("style"))[..], [_, Event::Sealed { destination: FetchDestination::Style, .. }, Event::End]));
+        let script = answer("content-type: text/javascript\r\n", b"window.lib = 1");
+        assert!(matches!(&cross_origin(script, no_cors("script"))[..], [_, Event::Chunk(_), Event::End]), "a script's source is the page's to run");
+        let blocked = vec![Event::Error(crate::runtime::BLOCKED.into())];
+        assert_eq!(cross_origin(script, no_cors("style")), blocked, "a style sheet of another origin must be text/css");
+        let image = answer("content-type: image/png\r\n", PNG);
+        assert_eq!(cross_origin(image, no_cors("script")), blocked, "an image is never run as a script");
+        let unlabeled = answer("x-content-type-options: nosniff\r\ncontent-type: text/css\r\n", b"f()");
+        assert_eq!(cross_origin(unlabeled, no_cors("script")), blocked, "nosniff needs a JavaScript MIME type");
+        let plain_script = answer("content-type: text/plain\r\n", b"window.legacy = function () {}");
+        assert!(matches!(&cross_origin(plain_script, no_cors("script"))[..], [_, Event::Chunk(_), Event::End]), "it parses as a script");
     }
 
     #[test]

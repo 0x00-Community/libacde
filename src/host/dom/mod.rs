@@ -9,7 +9,7 @@ pub(crate) mod offscreen;
 pub(crate) mod surface;
 
 
-use crate::host::binding::{Callback, Error, ErrorKind, Slab, Value};
+use crate::host::binding::{Callback, Error, ErrorKind, Input, Slab, Value};
 use crate::host::realm::realm_local;
 
 pub(crate) const ORIGIN: &str = "http://acde.local";
@@ -140,20 +140,34 @@ crate::host::binding::natives! { pub(crate) LOADER:
         })
     }
     "loaded" => fn loaded(args) {
-        let (id, bytes, opaque) = (args.f64(0) as u32, args.bytes(1), args.bool(2));
+        let id = args.f64(0) as u32;
+        let arrived = match args.input(1) {
+            Input::Number(handle) if handle.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&handle) => Arrived::Sealed(handle as u32),
+            _ => Arrived::Given(args.bytes(1), args.bool(2)),
+        };
         with_document(|_| {
-            finish_load(id, bytes, opaque);
+            finish_load(id, arrived);
             Ok(Value::Undefined)
         })
     }
 }
 
-fn finish_load(id: u32, bytes: Option<Vec<u8>>, opaque: bool) {
+enum Arrived {
+    Given(Option<Vec<u8>>, bool),
+    Sealed(u32),
+}
+
+fn finish_load(id: u32, arrived: Arrived) {
     let load = LOADS.with(|l| l.borrow_mut().pending.remove(&id));
-    match (load, bytes) {
-        (Some(load), Some(bytes)) if opaque => load.finish_opaque(bytes),
-        (Some(load), bytes) => load.finish(bytes),
-        (None, _) => {}
+    match (load, arrived) {
+        (Some(load), Arrived::Sealed(handle)) => match crate::host::sealed::take(handle, crate::runtime::FetchDestination::asked(load.destination)) {
+            Some(sealed) => load.finish_opaque(sealed.body),
+            None => load.finish(None),
+        },
+        (Some(load), Arrived::Given(Some(bytes), true)) => load.finish_opaque(bytes),
+        (Some(load), Arrived::Given(bytes, _)) => load.finish(bytes),
+        (None, Arrived::Sealed(handle)) => drop(crate::host::sealed::take(handle, crate::runtime::FetchDestination::Empty)),
+        (None, Arrived::Given(..)) => {}
     }
 }
 

@@ -29,7 +29,7 @@ use std::{
 };
 pub(crate) use upload::Chunks;
 pub use upload::{PIECES_IN_FLIGHT, Piece, Sent, Upload, pieces};
-pub use web::{BLOCKED, Mode, Policy, Redirect, Tainting};
+pub use web::{BLOCKED, Destination, Mode, Policy, Redirect, Tainting};
 
 const HANDSHAKE: Seconds = Seconds(30);
 const CLOSING: Duration = Duration::from_secs(5);
@@ -51,6 +51,7 @@ pub enum Event {
     Close { code: u16, reason: String, clean: bool },
     Error(String),
     Response { status: u16, status_text: String, headers: Vec<(String, String)>, url: String, redirected: bool, tainting: Tainting },
+    Sealed { body: Vec<u8>, url: String, destination: Destination, encoding: &'static encoding_rs::Encoding },
 }
 
 pub(crate) trait Events: Send + Sync + 'static {

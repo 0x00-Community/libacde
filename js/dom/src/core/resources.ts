@@ -48,7 +48,7 @@ export function reportServed(url: string, destination: string, cached = false): 
   tracked?.end(0)
 }
 
-export function loadResource(given: string, destination: string, cors: string, done: (bytes: Uint8Array | null, opaque: boolean) => void): void {
+export function loadResource(given: string, destination: string, cors: string, done: (body: Uint8Array | number | null, opaque: boolean) => void): void {
   const url = aliasedUrl(given)
   const kind = KINDS[destination] ?? 'fetch'
   const onDemand = onDemandObject(url)
@@ -82,20 +82,27 @@ export function loadResource(given: string, destination: string, cors: string, d
   const accept = ACCEPT[destination]
   const headers: Header[] = accept ? [['accept', accept]] : []
   const credentials = font || cors === 'anonymous' ? 'same-origin' : 'include'
-  const request = { url, method: 'GET', headers, body: null, redirect: 'follow', credentials, mode: font || cors ? 'cors' : 'script' }
+  const request = { url, method: 'GET', headers, body: null, redirect: 'follow', credentials, mode: font || cors ? 'cors' : 'script', destination }
   const chunks: Uint8Array[] = []
   const own = new URL(net.base()).origin
   let wrong: string | null = null
   let opaque = false
+  let hidden = false
+  let sealed: number | null = null
   exchange(routed.target, request, {
     head(head) {
+      if (head.type === 'opaque') return void (hidden = true)
       wrong = problem(destination, head.status, headerOf(head.headers, 'content-type') ?? '')
       opaque = request.mode !== 'cors' && (new URL(url).origin !== own || new URL(head.url).origin !== own)
     },
     chunk(data) {
       chunks.push(data)
     },
+    sealed(handle) {
+      sealed = handle
+    },
     end() {
+      if (hidden) return done(sealed, sealed !== null)
       if (wrong) failed(url, wrong)
       done(wrong && destination !== 'image' ? null : concat(chunks), opaque)
     },

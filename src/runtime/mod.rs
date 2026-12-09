@@ -60,8 +60,8 @@ pub use devtools::{GUEST_KEY, dev_mode, managed};
 #[cfg(target_os = "linux")]
 pub use fcitx::{Fcitx, ImeController, ImeEntry, ImeGroup, ime_apply, ime_catalog, ime_state};
 pub use fetch::{
-    BLOCKED, Deliver, Dial, Event as FetchEvent, FetchClient, Mode as FetchMode, PIECES_IN_FLIGHT, Piece, Policy as FetchPolicy, Redirect as FetchRedirect,
-    Sent, Space as AddressSpace, Tainting, Upload, pieces,
+    BLOCKED, Deliver, Destination as FetchDestination, Dial, Event as FetchEvent, FetchClient, Mode as FetchMode, PIECES_IN_FLIGHT, Piece,
+    Policy as FetchPolicy, Redirect as FetchRedirect, Sent, Space as AddressSpace, Tainting, Upload, pieces,
 };
 pub(crate) use fetch::{Chunks, space as address_space};
 #[cfg(unix)]

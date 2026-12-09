@@ -201,7 +201,7 @@ export interface DomNative {
   sheetOpaque(id: number): boolean
   sheetSerial(id: number): number
   setLoader(load: ((id: number, url: string, destination: string, cors: string, served?: boolean, cached?: boolean) => void) | null): void
-  loaded(id: number, bytes: Uint8Array | null, opaque: boolean): void
+  loaded(id: number, body: Uint8Array | number | null, opaque: boolean): void
   canvas(id: number, commands: Uint8Array): void
   measureText(id: number, font: string, text: string, letterSpacing?: number, wordSpacing?: number, spacingUnits?: number): Float64Array
   toDataURL(id: number, type: string, quality: number): string

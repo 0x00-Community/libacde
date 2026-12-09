@@ -19,6 +19,11 @@ pub struct Load {
 }
 
 impl Load {
+    #[cfg(test)]
+    pub(crate) fn probe(url: &str, destination: &'static str, done: impl FnOnce(Option<Vec<u8>>, bool) + Send + 'static) -> Self {
+        Self { url: url.to_owned(), destination, cors: "", served: false, cached: false, done: Some(Box::new(done)) }
+    }
+
     pub fn finish(mut self, bytes: Option<Vec<u8>>) {
         if let Some(done) = self.done.take() {
             done(bytes, false);

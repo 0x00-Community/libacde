@@ -317,7 +317,11 @@ export class MockDom extends MockTree implements DomNative {
     this.loader = load
   }
   opaqueLoads = new Set<number>()
-  loaded(id: number, bytes: Uint8Array | null, opaque: boolean): void {
+  unseal: ((handle: number) => Uint8Array | null) | null = null
+  loaded(id: number, body: Uint8Array | number | null, given: boolean): void {
+    const sealed = typeof body === 'number'
+    const bytes = sealed ? (this.unseal?.(body) ?? null) : body
+    const opaque = sealed || given
     this.loads.set(id, bytes && bytes.slice())
     if (opaque) this.opaqueLoads.add(id)
     const sheet = this.#sheetLoads.get(id)

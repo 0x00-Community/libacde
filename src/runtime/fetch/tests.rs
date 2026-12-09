@@ -871,6 +871,7 @@ fn web_policy(mode: Mode) -> Policy {
     Policy {
         origin: Some("http://acde.local".into()),
         mode,
+        destination: Destination::Empty,
         credentials: false,
         redirect: Redirect::Follow,
         reach: Space::Local,
@@ -1032,13 +1033,14 @@ fn redirect_modes_error_and_manual_and_the_apps_own_origin_is_never_dialled() {
 }
 
 #[test]
-fn no_cors_sends_no_origin_on_a_get_and_shows_only_the_content_type() {
+fn no_cors_sends_no_origin_on_a_get_and_shows_no_header() {
     let site = scripted(vec![reply("200 OK", &["content-type: text/javascript", "x-secret: 1"], "lib()")]);
     let events = web_fetch(format!("http://127.0.0.1:{}/lib.js", site.port), "GET", &[], None, web_policy(Mode::NoCors));
     let seen = site.server.join().expect("server").remove(0);
     assert!(!seen.iter().any(|l| l.starts_with("origin:")), "{seen:?}");
-    let Event::Response { headers, tainting, .. } = &events[0] else { panic!("{events:?}") };
-    assert_eq!((headers.as_slice(), *tainting), (&[("content-type".to_owned(), "text/javascript".to_owned())][..], Tainting::Opaque));
+    let opaque =
+        Event::Response { status: 0, status_text: String::new(), headers: Vec::new(), url: String::new(), redirected: false, tainting: Tainting::Opaque };
+    assert_eq!(events, vec![opaque, Event::End], "status, headers, URL and body all stay in the runtime");
     let refused = web_fetch("http://127.0.0.1:1/".into(), "PUT", &[], None, web_policy(Mode::NoCors));
     assert_eq!(refused, vec![Event::Error(BLOCKED.into())]);
 }

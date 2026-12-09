@@ -571,6 +571,7 @@ export interface ExchangeHead {
 interface ExchangeHandlers {
   head(head: ExchangeHead): void
   chunk(data: Uint8Array): void
+  sealed?(handle: number): void
   end(): void
   error(message: string): void
   sent?(bytes: number, done: boolean): void
@@ -584,6 +585,7 @@ interface ExchangeRequest {
   readonly redirect: string
   readonly credentials: string
   readonly mode: string
+  readonly destination?: string
 }
 
 function tracking(tracked: Tracked | null, given: ExchangeHandlers): ExchangeHandlers {
@@ -597,6 +599,7 @@ function tracking(tracked: Tracked | null, given: ExchangeHandlers): ExchangeHan
       tracked.received(data.length, data)
       given.chunk(data)
     },
+    sealed: given.sealed && ((handle) => given.sealed!(handle)),
     end() {
       tracked.end()
       given.end()
@@ -759,6 +762,8 @@ export function exchange(
       }
       case 'chunk':
         return on.chunk(event.data)
+      case 'sealed':
+        return on.sealed?.(event.handle)
       case 'end':
         finished = true
         return on.end()
@@ -768,20 +773,14 @@ export function exchange(
   }
   const network = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null): void => {
     const mode = request.mode === 'script' ? 'no-cors' : request.mode
-    const options: DialOptions = { mode, redirect: request.redirect, credentials: request.credentials, tainted: origin === 'null' }
+    const options: DialOptions = { mode, redirect: request.redirect, credentials: request.credentials, tainted: origin === 'null', destination: request.destination ?? '' }
     let mine: number | null = null
     const onEvent = (event: HttpEvent): void => {
       if (finished || current !== mine) return
       if (event.type !== 'head') return listen(target, url, method, pageHeaders, body, () => mine, 'basic')(event)
       const landed = { url: event.url ?? url, redirected: event.redirected ?? false }
       if (event.tainting === 'opaqueredirect') return on.head({ status: 0, statusText: '', headers: [], ...landed, type: 'opaqueredirect' })
-      if (event.tainting === 'opaque' && request.mode === 'no-cors') {
-        stop(current)
-        current = null
-        finished = true
-        on.head({ status: 0, statusText: '', headers: [], url: '', redirected: false, type: 'opaque' })
-        return on.end()
-      }
+      if (event.tainting === 'opaque' && request.destination !== 'script') return on.head({ status: 0, statusText: '', headers: [], url: '', redirected: false, type: 'opaque' })
       const type = request.mode === 'script' || event.tainting === 'basic' ? 'basic' : event.tainting === 'opaque' ? 'opaque' : 'cors'
       on.head({ status: event.status, statusText: event.statusText ?? '', headers: event.headers ?? [], ...landed, type })
     }
@@ -924,7 +923,7 @@ function opaqueRedirect(request: Request): Response {
   return response
 }
 
-async function fetchBackend(request: Request, target: Target, signal: SignalLike | null, mode = request.mode): Promise<Response> {
+async function fetchBackend(request: Request, target: Target, signal: SignalLike | null, mode = request.mode, destination = ''): Promise<Response> {
   const body = request.method === 'GET' || request.method === 'HEAD' ? null : request[SEND]()
   if (signal?.aborted) throw aborted(signal)
   return new Promise((resolve, reject) => {
@@ -932,7 +931,7 @@ async function fetchBackend(request: Request, target: Target, signal: SignalLike
     let response: Response | null = null
     const settle = (): void => signal?.removeEventListener?.('abort', onAbort)
     const { url, method, headers, redirect, credentials } = request
-    const sent = { url, method, headers, body, redirect, credentials, mode }
+    const sent = { url, method, headers, body, redirect, credentials, mode, destination }
     const abort = exchange(target, sent, {
       head(head) {
         if (head.type === 'opaqueredirect') {
@@ -1001,7 +1000,7 @@ export async function scriptBytes(url: string): Promise<Uint8Array> {
   const routed = route(url, 'GET')
   if (!routed) throw new Error(`<script src=${url}>: ${unreachable(url)}`)
   if ('asset' in routed) return routed.asset.bytes
-  const response = await fetchBackend(new Request(url), routed.target, null, 'script')
+  const response = await fetchBackend(new Request(url), routed.target, null, 'script', 'script')
   if (!response.ok) throw new Error(`<script src=${url}>: HTTP ${response.status}`)
   return new Uint8Array(await response.arrayBuffer())
 }

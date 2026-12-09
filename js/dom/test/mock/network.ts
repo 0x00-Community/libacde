@@ -34,6 +34,26 @@ export const NETWORK_MODEL = `(() => {
     const all = expose.has('*') && !credentials
     return headers.filter(([n]) => { const l = n.toLowerCase(); return !/^set-cookie2?$/.test(l) && (all || SAFE.has(l) || expose.has(l)) })
   }
+  const sealed = globalThis.__sealed = { next: 0, bodies: new Map(), hold(bytes) { this.bodies.set(++this.next, bytes); return this.next }, take(handle) { const bytes = this.bodies.get(handle) ?? null; this.bodies.delete(handle); return bytes } }
+  const essence = (headers) => (value(headers, 'content-type') ?? '').split(';')[0].trim().toLowerCase()
+  const orbBlocked = (type) => ['text/html', 'application/json', 'text/json', 'application/xml', 'text/xml', 'application/pdf', 'application/zip', 'text/csv'].includes(type) || /\\+(json|xml)$/.test(type)
+  const bytesOf = (chunks) => {
+    const parts = (chunks ?? []).map((chunk) => typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk)
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0))
+    let at = 0
+    for (const part of parts) { out.set(part, at); at += part.length }
+    return out
+  }
+  const opaque = (answer, destination, deliver) => {
+    const type = essence(answer.headers)
+    const ok = answer.status >= 200 && answer.status <= 299
+    if (orbBlocked(type)) return deliver({ type: 'error', message: BLOCKED })
+    if ((destination === 'style' || destination === 'script') && !ok) return deliver({ type: 'error', message: BLOCKED })
+    if (destination === 'style' && type !== 'text/css') return deliver({ type: 'error', message: BLOCKED })
+    deliver({ type: 'head', status: 0, statusText: '', headers: [], url: '', redirected: false, tainting: 'opaque' })
+    if (destination === 'image' || destination === 'style') deliver({ type: 'sealed', handle: sealed.hold(bytesOf(answer.chunks)) })
+    return deliver({ type: 'end' })
+  }
   globalThis.__runtimeNetwork = (given, method, pageHeaders, body, options, server, deliver) => {
     const origin = 'http://acde.local'
     let url = new URL(given)
@@ -81,6 +101,7 @@ export const NETWORK_MODEL = `(() => {
         url = next
         continue
       }
+      if (tainting === 'opaque' && options?.destination !== 'script') return opaque(answer, options?.destination ?? '', deliver)
       const shown = tainting === 'cors' ? exposed(answer.headers, credentials) : answer.headers.filter(([n]) => n.toLowerCase() === 'content-type')
       deliver({ type: 'head', status: answer.status, statusText: answer.status === 200 ? 'OK' : 'X', headers: shown, url: url.href, redirected: redirects > 0, tainting })
       for (const chunk of answer.chunks ?? []) deliver({ type: 'chunk', data: typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk })
