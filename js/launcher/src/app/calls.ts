@@ -24,12 +24,14 @@ export type Route =
   | 'dialog'
   | 'actions'
   | 'open'
+  | 'wrapped'
   | 'unsupported'
 
 const ACKNOWLEDGED = new Set(['window.ready', 'page.shown'])
 const OPENS = new Set(['apps.open', 'window.open', 'window.opened', 'window.openUrl'])
 const PAGE = new Set(['open', 'save', 'folder', 'choose', 'unlend', 'dropped', 'notify'])
 const PICKERS = new Set(['open', 'save', 'folder', 'choose', 'unlend', 'dropped'])
+const WRAPPED = new Set(['fs.pick', 'fs.choose', 'fs.dropped'])
 const LOCAL: Readonly<Record<string, Route>> = {
   'window.close': 'close',
   'window.requestClose': 'requestClose',
@@ -60,6 +62,7 @@ export function route(service: string, method: string, args: readonly unknown[],
   if (caller.desktop && service === 'windows') return 'windows'
   if (service === 'page' && PICKERS.has(method)) return 'page'
   if (call === 'window.dialog') return 'dialog'
+  if (WRAPPED.has(call)) return 'wrapped'
   if (caller.managed) return 'manager'
   if (caller.opens && OPENS.has(call)) return 'open'
   if (call === 'actions.event') return 'actions'
@@ -73,6 +76,10 @@ export function route(service: string, method: string, args: readonly unknown[],
 
 export function unsupported(service: string, method: string): Error {
   return Object.assign(new Error(`acdev: ${service}.${method} is not supported in this session`), { status: 501, code: 'unsupported' })
+}
+
+export function wrapped(service: string, method: string): Error {
+  return Object.assign(new Error(`acdev: ${service}.${method} is asked by the launcher, not by a page`), { status: 403, code: 'forbidden' })
 }
 
 export interface DialogManager {

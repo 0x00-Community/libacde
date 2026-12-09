@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { Lending } from '../../src/app/lending.ts'
 import type { ManagerLink } from '../../src/manager/manager.ts'
 import { PageCalls } from '../../src/app/page.ts'
+import { route } from '../../src/app/calls.ts'
 
 function session(delivered: (string | null)[]) {
   const asked: unknown[] = []
@@ -42,4 +43,14 @@ test('the manager gets the URIs of the drop the host delivered, once, whatever t
   assert.deepEqual(asked, [['fs', 'dropped', { uris: 'file:///tmp/j8probe/dropped.txt' }]])
   await drop('file:///Users/someone/.ssh/id_ed25519')
   assert.deepEqual(asked.length, 1, 'a drop is taken once')
+})
+
+test('a page cannot ask the session manager itself for the files the launcher asks for', () => {
+  const managed = { window: 1, desktop: false, managed: true }
+  for (const method of ['dropped', 'pick', 'choose']) {
+    assert.equal(route('fs', method, [{ uris: 'file:///Users/someone/.ssh/id_ed25519' }], managed), 'wrapped')
+    assert.equal(route('fs', method, [], { ...managed, desktop: true }), 'wrapped')
+  }
+  assert.equal(route('fs', 'unlend', [{ name: 'a' }], managed), 'manager')
+  assert.equal(route('page', 'dropped', [], managed), 'page')
 })

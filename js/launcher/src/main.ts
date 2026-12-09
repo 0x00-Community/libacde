@@ -20,7 +20,7 @@ import { Lending } from './app/lending'
 import type { WireMenu } from '../../page/src/contract'
 import { LaunchArgs } from './args'
 import { pastesFromMenu } from './app/paste'
-import { askDialog, asked, refused, route, shotData, unsupported, wallpaperOf, wantsData, type ShotSize } from './app/calls'
+import { askDialog, asked, refused, route, shotData, unsupported, wallpaperOf, wantsData, wrapped, type ShotSize } from './app/calls'
 import {
   APP_PAGE_EVENTS, rejectingCalls, sessionOf, windowGrant, type ManagerEvent, type ManagerLink, type ServiceShape, type Session,
 } from './manager/manager'
@@ -488,6 +488,8 @@ class Launcher {
       case 'lock':
         if (!this.session.lock) throw unsupported(service, method)
         return this.#lock.answer(method, args)
+      case 'wrapped':
+        throw wrapped(service, method)
       case 'unsupported':
         throw unsupported(service, method)
     }
