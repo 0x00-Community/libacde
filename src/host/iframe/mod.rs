@@ -32,6 +32,7 @@ struct Frame {
 struct Pumped {
     round: u64,
     event: Event,
+    frame: Option<u32>,
 }
 
 #[derive(Default)]
@@ -259,13 +260,18 @@ fn relayed_focus(frame: u32, kind: &str) {
 }
 
 pub(crate) fn pumped(events: &[Event]) {
+    record(events, hit);
+}
+
+fn record(events: &[Event], hit: impl Fn(&Event) -> Option<u32>) {
     PUMPED.with(|p| {
         let mut ledger = p.borrow_mut();
         ledger.round += 1;
         let round = ledger.round;
         ledger.events.retain(|pumped| pumped.round + 1 >= round);
         for event in events.iter().filter(|event| FORWARDED.contains(&&*event.kind)) {
-            ledger.events.push_back(Pumped { round, event: event.clone() });
+            let frame = if event.kind == "pointerdown" { hit(event) } else { None };
+            ledger.events.push_back(Pumped { round, event: event.clone(), frame });
         }
         while ledger.events.len() > LEDGER {
             ledger.events.pop_front();
@@ -277,10 +283,11 @@ fn same_input(pumped: &Event, given: &Event) -> bool {
     *pumped.kind == *given.kind && pumped.key == given.key && pumped.code == given.code && pumped.button == given.button
 }
 
-fn genuine(given: &Event) -> Option<Event> {
+fn genuine(given: &Event, frame: u32) -> Option<Event> {
     PUMPED.with(|p| {
         let mut ledger = p.borrow_mut();
-        let at = ledger.events.iter().position(|pumped| same_input(&pumped.event, given))?;
+        let landed = |pumped: &Pumped| pumped.event.kind != "pointerdown" || pumped.frame == Some(frame);
+        let at = ledger.events.iter().position(|pumped| same_input(&pumped.event, given) && landed(pumped))?;
         ledger.events.remove(at).map(|pumped| pumped.event)
     })
 }
@@ -320,7 +327,7 @@ fn input(frame: u32, given: &serde_json::Value) {
         relayed_focus(frame, &given.kind);
         Some(Event { kind: given.kind, ..Default::default() })
     } else {
-        genuine(&given).and_then(|pumped| placed(element, pumped))
+        genuine(&given, frame).and_then(|pumped| placed(element, pumped))
     };
     match event {
         Some(event) => page.push(event),

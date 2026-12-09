@@ -784,13 +784,13 @@ mod tests {
             assert_eq!(heard.commands(), ["setClipboard", "requestGrab", "other"]);
         });
         with_window(Realm::Frame, |heard, eval, _| {
+            let write = "attempt(() => surface.setClipboard([{ type: 'text/plain', data: 'x' }]))";
+            heard.input("pointerup", None);
+            eval("surface.pump()");
+            assert_eq!(eval(write), "NotAllowedError", "a release relayed into a frame gives it no activation");
             heard.input("pointerdown", None);
             eval("surface.pump()");
-            assert_eq!(
-                eval("attempt(() => surface.setClipboard([{ type: 'text/plain', data: 'x' }]))"),
-                "NotAllowedError",
-                "input into a frame gives it no activation"
-            );
+            assert_eq!(eval(write), "sent", "a press Rust delivered into the frame does");
             assert_eq!(eval("attempt(() => surface.claim('0', {}))"), "claimSurface: this web has no document yet");
         });
     }

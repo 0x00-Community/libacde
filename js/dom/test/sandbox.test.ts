@@ -202,26 +202,12 @@ test('a parent that is itself a frame refuses a sandboxed child that asks to nav
   assert.deepEqual(left, [['http://acde.local/plain', '_self'], ['http://acde.local/top', '_top'], ['http://acde.local/window', 'new window']])
 })
 
-test('allow-top-navigation-by-user-activation counts only input the parent passed to that frame in the last five seconds', async () => {
+test('allow-top-navigation-by-user-activation is left to the frame\'s own activation, which the host checks before the request reaches the parent', async () => {
   const { native, send } = parentFrames()
   using web = await page(NESTED, { iframes: native })
   const left = leaves(web)
-  send(3, 'top', 'http://acde.local/no-input')
-  web.internals.input.key('keydown', 'a', 'KeyA')
-  send(3, 'top', 'http://acde.local/parent-input')
-  web.run(`__acdeDom.frameActivated(1)`)
-  send(3, 'top', 'http://acde.local/other-frame-input')
-  await web.wait(5)
-  assert.deepEqual(left, [])
-  assert.ok(logged(web, 'with a user activation in the frame'))
-  assert.equal(web.run(`__acdeDom.frameOf(document.querySelectorAll('iframe')[2])`), 3)
-  web.run(`__acdeDom.frameActivated(3)`)
+  assert.equal(web.run(`typeof __acdeDom.frameActivated`), 'undefined')
   send(3, 'top', 'http://acde.local/activated')
-  await web.wait(5)
-  assert.deepEqual(left, [['http://acde.local/activated', '_self']])
-  const now = web.host.now.bind(web.host)
-  web.host.now = () => now() + 5001
-  send(3, 'top', 'http://acde.local/stale')
   await web.wait(5)
   assert.deepEqual(left, [['http://acde.local/activated', '_self']])
 })

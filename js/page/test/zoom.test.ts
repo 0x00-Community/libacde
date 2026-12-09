@@ -79,18 +79,17 @@ test('pointer events for an iframe are hit-tested in the parent page\'s CSS pixe
 test('the parent passes pointer input to an iframe but never its keys, which the runtime routes to a focused frame itself', async () => {
   const { FrameInput } = await import('../src/iframe/input.ts')
   const { keycodeOf } = await import('../src/keys.ts')
-  const frame = { focus: () => {} }
-  const activated: number[] = []
+  let focused = 0
+  const frame = { focus: () => void focused++ }
   const passed: string[] = []
   const page = { input: { elementAt: () => frame, leave: () => {} }, document: { activeElement: frame } }
   const native = { input: (_frame: number, event: { type: string }) => void passed.push(event.type) }
-  const lookup = { of: (element: unknown) => (element === frame ? 7 : null), activated: (id: number) => void activated.push(id) }
+  const lookup = { of: (element: unknown) => (element === frame ? 7 : null) }
   const input = new FrameInput(page as never, native as never, new PageZoom(), lookup)
   input.take({ type: 'pointermove', x: 1, y: 1 })
-  assert.deepEqual(activated, [])
   input.take({ type: 'pointerdown', x: 1, y: 1 })
   input.take({ type: 'pointerup', x: 1, y: 1 })
-  assert.deepEqual(activated, [7])
+  assert.equal(focused, 1, 'a press focuses the <iframe>')
   assert.equal(input.take({ type: 'keydown', key: 'a', code: keycodeOf('KeyA')! }), false)
   assert.equal(input.take({ type: 'keyup', key: 'a', code: keycodeOf('KeyA')! }), false)
   assert.deepEqual(passed, ['pointermove', 'pointerdown', 'pointerup'])

@@ -163,10 +163,19 @@ impl User {
         }
     }
 
+    fn activates(&self, event: &Event) -> bool {
+        match &*event.kind {
+            "keydown" => event.key.as_deref() != Some("Escape"),
+            "pointerdown" => true,
+            "pointerup" | "framebutton" => self.realm != Realm::Frame,
+            _ => false,
+        }
+    }
+
     fn note(&self, event: &Event, now: Instant) {
         let mut state = self.state();
         state.track(event);
-        if self.realm != Realm::Frame && state.pastes(event) {
+        if state.pastes(event) {
             state.open_paste(now);
         }
         match &*event.kind {
@@ -188,17 +197,9 @@ impl User {
             }
             _ => {}
         }
-        if self.realm != Realm::Frame && activates(event) {
+        if self.activates(event) {
             state.last = Some(now);
         }
-    }
-}
-
-fn activates(event: &Event) -> bool {
-    match &*event.kind {
-        "keydown" => event.key.as_deref() != Some("Escape"),
-        "pointerdown" | "pointerup" | "framebutton" => true,
-        _ => false,
     }
 }
 
@@ -234,7 +235,7 @@ pub(crate) fn note(events: &[Event]) {
 pub(crate) fn relayed(events: &[Event]) {
     let now = Instant::now();
     with_user(|user| {
-        if user.realm != Realm::Frame && events.iter().any(activates) {
+        if events.iter().any(|event| user.activates(event)) {
             user.state().last = Some(now);
         }
     });
@@ -346,12 +347,19 @@ mod tests {
     }
 
     #[test]
-    fn input_into_a_frame_never_activates_it() {
+    fn a_frame_is_activated_by_the_presses_and_keys_delivered_to_it() {
         page(Realm::Frame, |user| {
-            note(&[event("keydown", Some("v")), event("pointerdown", None)]);
+            note(&[event("pointerup", None), event("framebutton", None), event("activate", None)]);
             user.grant();
-            assert!(!transient());
-            assert!(require("readClipboard").is_err());
+            assert!(!transient(), "releases, relayed focus and the launcher's grant do not activate a frame");
+            assert!(require("setClipboard").is_err());
+            note(&[event("keydown", Some("a"))]);
+            assert!(transient(), "a key routed to the frame activates it");
+            user.state().last = None;
+            note(&[event("pointerdown", None)]);
+            assert!(transient(), "a press that landed in the frame activates it");
+            note(&paste_keys());
+            assert!(paste("readClipboard", Flavour::Types).is_ok(), "the paste keys routed to a focused frame paste in it");
         });
     }
 

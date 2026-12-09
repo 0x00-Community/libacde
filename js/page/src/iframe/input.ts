@@ -1,13 +1,12 @@
-import { frameActivated, frameOf, type IframesNative, type WebInternals } from '@acde/dom'
+import { frameOf, type IframesNative, type WebInternals } from '@acde/dom'
 import type { RawShellEvent } from '../native'
 import { PageZoom } from '../zoom'
 
 export interface FrameLookup {
   of(element: unknown): number | null
-  activated(frame: number): void
 }
 
-const FRAMES: FrameLookup = { of: frameOf, activated: frameActivated }
+const FRAMES: FrameLookup = { of: frameOf }
 
 export class FrameInput {
   readonly #page: WebInternals
@@ -50,7 +49,6 @@ export class FrameInput {
     if (frame === null) return false
     if (raw.type === 'pointerdown') {
       this.#captured = frame
-      this.#frames.activated(frame)
       ;(element as unknown as { focus(): void }).focus()
     }
     if (raw.type === 'pointerup') this.#captured = null

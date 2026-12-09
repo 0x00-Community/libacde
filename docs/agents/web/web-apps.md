@@ -723,8 +723,11 @@
     它自己、它的子框架和顶层窗口); 开新窗口 (`_blank`、没有这个名字的 `<iframe>`) 要 `allow-popups`. 在框架里的页面再开 `<iframe>` 时, 子文档的标志是父页面的限制加上自己的属性 (允许的标志取两边都有的; 自己没有 `sandbox` 属性就照搬父页面的),
     所以限制一路传给更深的子文档. 子页面自己的检查可以被它的脚本绕过,
     所以父页面收到 `parent` / `top` / `open` 时照它给这个 `<iframe>` 定的标志再查一遍, 不信子页面: 有 `sandbox` 的框架要导航不是顶层的父页面一律不许;
-    到顶层要 `allow-top-navigation`, 或者 `…-by-user-activation` 加上父页面 5 秒内转给这个框架的输入 (按下指针、Escape 以外的按键;
-    acde-page `iframe/input.ts` 调 `frameActivated`, 框架换文档时清掉); `open` 要 `allow-popups`.
+    到顶层要 `allow-top-navigation` 或 `…-by-user-activation` (激活不在父页面查: 请求离开子框架前 Rust 的 `sandbox_lets` 已按子框架 realm
+    自己的激活查过, 父页面的胶水既改不了它也不该再信子页面); `open` 要 `allow-popups`. 子框架 realm 的用户激活 (`activation.rs`) 只来自 Rust
+    投给它的真输入: Rust 在父窗口命中测试落在这个 `<iframe>` 上的按下指针 (父页面转来的按下要和 Rust 找到的框架对上, `iframe/mod.rs` `record` /
+    `genuine`), 和焦点在它身上时 Rust 直接投给它的 Escape 以外的按键; 父页面转来的抬起、移动、滚轮不算. Rust 投给它的粘贴键同样给它开
+    粘贴会话. 但子框架的剪贴板和全屏命令现在仍到不了宿主 (`FrameWindow::send` 丢掉), 激活只对导航和页面里的判断有用.
   - 还没有: 输入法的提交和预编辑、拖放、指针锁定转给子页面; `postMessage` 的转移列表 (照常克隆, 不分离)、`MessagePort`;
     嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; `contentWindow.location`; 子文档的历史 (`history` 只记它自己的, 父页面的后退不经过它)、`beforeunload`; `sandbox` 的其余标志 (指针锁定; 下载: 子文档没有下载的路, 没有 `PageCalls`, 端口不通往启动器)、有 `sandbox` 的框架开的新窗口不带它的限制 (规范要继承, 除非 `allow-popups-to-escape-sandbox`)、不透明源对存储和 `fetch` 的限制; 子文档的图层 (毛玻璃等) 压平成一张图;
     `contentDocument` 一直是 null (同源同步访问不做, 子文档在另一个 isolate); `srcdoc` 和空文档的 `location` 是父页面的地址 (规范是

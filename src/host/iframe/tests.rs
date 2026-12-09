@@ -388,15 +388,25 @@ fn pointer(kind: &'static str, x: f64) -> Event {
 #[test]
 fn a_frame_gets_only_input_its_window_received_and_each_once() {
     super::pumped(&[]);
-    assert!(super::genuine(&pointer("pointerdown", 5.0)).is_none(), "a page cannot make up input for a frame");
-    super::pumped(&[pointer("pointerdown", 40.0), pointer("pointerup", 41.0), Event { kind: "resize".into(), ..Default::default() }]);
-    let taken = super::genuine(&pointer("pointerdown", 900.0)).expect("the pumped press");
+    assert!(super::genuine(&pointer("pointerdown", 5.0), 1).is_none(), "a page cannot make up input for a frame");
+    super::record(&[pointer("pointerdown", 40.0), pointer("pointerup", 41.0), Event { kind: "resize".into(), ..Default::default() }], |_| Some(1));
+    let taken = super::genuine(&pointer("pointerdown", 900.0), 1).expect("the pumped press");
     assert_eq!(taken.x, Some(40.0), "the window's coordinates, not the page's");
-    assert!(super::genuine(&pointer("pointerdown", 40.0)).is_none(), "each received input is forwarded at most once");
-    assert!(super::genuine(&Event { kind: "resize".into(), ..Default::default() }).is_none());
+    assert!(super::genuine(&pointer("pointerdown", 40.0), 1).is_none(), "each received input is forwarded at most once");
+    assert!(super::genuine(&Event { kind: "resize".into(), ..Default::default() }, 1).is_none());
     super::pumped(&[]);
     super::pumped(&[]);
-    assert!(super::genuine(&pointer("pointerup", 41.0)).is_none(), "input not forwarded soon after it arrived expires");
+    assert!(super::genuine(&pointer("pointerup", 41.0), 1).is_none(), "input not forwarded soon after it arrived expires");
+}
+
+#[test]
+fn a_press_reaches_only_the_frame_rust_found_under_it() {
+    super::record(&[pointer("pointerdown", 40.0), pointer("pointerdown", 60.0)], |event| (event.x == Some(40.0)).then_some(1));
+    assert!(super::genuine(&pointer("pointerdown", 40.0), 2).is_none(), "a press on frame 1 is not relayed to frame 2");
+    assert!(super::genuine(&pointer("pointerdown", 60.0), 2).is_none(), "nor one that landed on the parent, its overlays included");
+    assert!(super::genuine(&pointer("pointerdown", 40.0), 1).is_some());
+    super::pumped(&[]);
+    super::pumped(&[]);
 }
 
 fn framed_with(parent: &Realm, headers: &'static str) -> Document {
@@ -458,8 +468,8 @@ fn keys_reach_a_frame_only_through_the_focus_rust_keeps_not_the_parents_relay() 
     super::pumped(&[]);
     let key = |kind: &'static str| Event { kind: kind.into(), code: Some(47), key: Some("v".into()), ..Default::default() };
     super::pumped(&[key("keydown"), key("keyup")]);
-    assert!(super::genuine(&key("keydown")).is_none(), "a parent cannot relay a key it received to a frame of its choice");
-    assert!(super::genuine(&key("keyup")).is_none());
+    assert!(super::genuine(&key("keydown"), 1).is_none(), "a parent cannot relay a key it received to a frame of its choice");
+    assert!(super::genuine(&key("keyup"), 1).is_none());
 }
 
 #[test]
