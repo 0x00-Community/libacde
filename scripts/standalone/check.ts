@@ -17,8 +17,10 @@ const runtimeDir = await mkdtemp(join(tmpdir(), 'acde-check-'))
 const windows = process.platform === 'win32'
 const backend = join(pkg, 'backend')
 const web = join(pkg, 'web')
+const navWeb = join(pkg, 'nav')
+const navBackend = join(pkg, 'nav-backend')
 
-await Promise.all([web, join(backend, 'workers'), leveled, unversioned, home].map((path) => mkdir(path, { recursive: true })))
+await Promise.all([web, join(backend, 'workers'), navWeb, navBackend, leveled, unversioned, home].map((path) => mkdir(path, { recursive: true })))
 await Promise.all([
   Bun.write(join(pkg, 'package.json'), JSON.stringify({
     name: 'standalone-smoke',
@@ -33,8 +35,12 @@ await Promise.all([
           id: 'terminal-app', label: 'Terminal App', icon: 'term',
           entry: '/smoke/app.html', capabilities: { terminal: true },
         },
+        {
+          id: 'nav-app', label: 'Nav App', icon: 'app',
+          entry: '/nav/index.html', backend: { entry: '/app/nav-app/backend/server.mjs' },
+        },
       ],
-      assets: { '/smoke/': ['web'], '/app/smoke-app/backend/': ['backend'] },
+      assets: { '/smoke/': ['web'], '/app/smoke-app/backend/': ['backend'], '/nav/': ['nav'], '/app/nav-app/backend/': ['nav-backend'] },
     },
   })),
   Bun.write(join(leveled, 'package.json'), JSON.stringify({
@@ -66,6 +72,18 @@ export default {
     await child.closeStdin()
     await child.exited
     console.log('[smoke-app#backend] smoke backend closed')
+  }
+}
+`),
+  Bun.write(join(navWeb, 'index.html'), '<!doctype html><title>Nav</title><a id="other" href="/nav/other.html">other</a>'),
+  Bun.write(join(navWeb, 'other.html'), '<!doctype html><title>Nav other</title><a id="back" href="/nav/index.html">back</a>'),
+  Bun.write(join(navBackend, 'server.mjs'), `const boot = Date.now() + '-' + Math.random().toString(36).slice(2)
+export default {
+  fetch(request) {
+    const { pathname } = new URL(request.url)
+    if (pathname === '/api/login') return Response.json({ ok: true }, { headers: { 'set-cookie': 'sid=hello; Path=/; HttpOnly' } })
+    if (pathname === '/api/hello') return Response.json({ boot, cookie: request.headers.get('cookie') ?? '' })
+    return new Response('not found', { status: 404 })
   }
 }
 `),
@@ -287,8 +305,45 @@ async function refused(app: string, message: RegExp): Promise<void> {
   }
 }
 
+async function navigation(): Promise<void> {
+  const dev = devAddress('nav-app')
+  const child = start('nav-app', dev)
+  const exited = () => child.exitCode
+  let link: DevLink | null = null
+  try {
+    link = await DevLink.open(dev, exited)
+    const web = await until('the nav-app page', async () => (await link!.request<{ webs: Web[] }>('webs')).webs.find((w) => w.app === 'nav-app'), exited)
+    const evaluate = <T>(code: string) => link!.request<{ value: T }>('eval', { web: web.name, code }).then((answer) => answer.value)
+    const at = (path: string) => until(`the page at ${path}`, async () => ((await evaluate('location.pathname + " " + document.readyState')) === `${path} complete` ? true : undefined), exited, 30_000)
+    const hello = () => evaluate<{ boot: string; cookie: string }>("fetch('/api/hello').then((r) => r.json())")
+    await at('/')
+    assert.equal(await evaluate("fetch('/api/login').then((r) => r.status)"), 200)
+    const before = await hello()
+    assert.equal(before.cookie, 'sid=hello')
+    await evaluate("setTimeout(() => document.getElementById('other').click()), 'later'")
+    await at('/nav/other.html')
+    assert.deepEqual(await hello(), before, 'a same-origin link keeps the backend and the session cookie')
+    await evaluate("setTimeout(() => document.getElementById('back').click()), 'later'")
+    await at('/nav/index.html')
+    assert.deepEqual(await hello(), before)
+    await evaluate("globalThis.before = true; setTimeout(() => location.reload()), 'later'")
+    await until('the reloaded page', async () => ((await evaluate("globalThis.before ? 'not yet' : document.readyState")) === 'complete' ? true : undefined), exited, 30_000)
+    const after = await until('the restarted backend', async () => {
+      const answer = await hello()
+      return answer.boot !== before.boot ? answer : undefined
+    }, exited, 30_000)
+    assert.equal(after.cookie, 'sid=hello', 'the session cookie outlives the reload')
+    console.log('nav-app kept its backend and session cookie across links; a reload kept the cookie and started the backend again')
+  } finally {
+    link?.close()
+    if (child.exitCode === null) child.kill()
+    await child.exited
+  }
+}
+
 try {
   await smoke()
+  await navigation()
   await refused('missing-app', /acdev: no app missing-app in ACDE_PATH/)
   await refused('old-app', /acdev: old-app: no acde\.apiLevel: .*rebuild it with the current acde \(level 1\)/)
   await refused('level2-app', /acdev: level2-app: needs level 2, runtime is level 1/)
