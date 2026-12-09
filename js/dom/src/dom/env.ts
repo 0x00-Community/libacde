@@ -18,6 +18,8 @@ export const env = {
   },
   scripting: true,
   opaqueOrigin: false,
+  sandbox: null as readonly string[] | null,
+  parent: null as null | 'top' | 'frame',
   navigate: (_url: string, _target: string, _session?: SessionHandoff) => {},
   reload: (_session?: SessionHandoff) => {},
   close: () => {},

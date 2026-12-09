@@ -28,7 +28,7 @@ function followInParent(page: WebInternals, native: IframesNative, host: FrameNa
   const send = (kind: string, url: string) => native.postParent(kind, page.window.location.origin, host.encodeUtf8(url))
   page.env.navigate = (url, target, session) => {
     if (session?.entries[session.index]?.resource) return host.print(1, `acde-dom: a form POST to ${url.slice(0, 120)} is not sent: a frame loads its documents with GET only`)
-    send(target === '_self' ? 'navigate' : 'open', url)
+    send(target === '_self' ? 'navigate' : target === '_parent' ? 'parent' : target === '_top' ? 'top' : 'open', url)
   }
   page.env.reload = () => send('navigate', page.env.url)
 }
@@ -59,6 +59,8 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
     parentOrigin: init.parentOrigin,
     scripting: allows(init.sandbox, 'allow-scripts'),
     opaqueOrigin: !allows(init.sandbox, 'allow-same-origin'),
+    sandbox: init.sandbox,
+    parentIsFrame: init.inFrame ?? false,
   })
   Host.hook(host, page)
   if (natives.iframes) followInParent(page, natives.iframes, host)

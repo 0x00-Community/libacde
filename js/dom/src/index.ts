@@ -181,6 +181,8 @@ export interface InstallOptions extends CoreOptions, NavigatorOptions {
   readonly parentOrigin?: string
   readonly scripting?: boolean
   readonly opaqueOrigin?: boolean
+  readonly sandbox?: readonly string[] | null
+  readonly parentIsFrame?: boolean
   readonly session?: SessionHandoff | null
   /** the schemes the app's backend serves ([name, standard]): registered before the document's URL is parsed */
   readonly schemes?: readonly (readonly [string, boolean])[]
@@ -256,6 +258,8 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
   env.url = hostNative.parseUrl(options.url, null)?.href ?? options.url
   env.scripting = options.scripting ?? true
   env.opaqueOrigin = options.opaqueOrigin ?? false
+  env.sandbox = options.sandbox ?? null
+  env.parent = (options.parentOrigin ?? null) === null ? null : options.parentIsFrame ? 'frame' : 'top'
   objectUrlOrigin.value = new URL(env.url).origin
   net.base = () => env.url
   net.log = options.logNetwork ?? true

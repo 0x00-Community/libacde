@@ -636,13 +636,20 @@
     子文档的 `load` 事件之后父页面的 `<iframe>` 上发 `load`. 子文档的源: `src` 的源, `srcdoc` 和空文档继承父页面的源.
   - 导航: 连着的 `<iframe>` 改了 `src` / `srcdoc` 就换子文档 (旧线程停掉, 同一个 `<iframe>` 起新的, `contentWindow` 还是那个对象). 子页面自己导航
     (`location` 赋值、`reload()`、链接) 交给父页面 (`postParent('navigate')`), 父页面照新地址给这个 `<iframe>` 换子文档 (`src` 属性不变),
-    新文档加载完同样发 `load`; 链接要开到别处 (`target` 是 `_blank` 这类) 交给父页面的 `navigate`. 嵌套文档在父文档的 render 里按挂上的先后编号,
+    新文档加载完同样发 `load`; 链接要开到别处 (`target` 是 `_blank` 这类) 交给父页面的 `navigate`. 链接和表单的 `target` 是 `_parent` / `_top` 时
+    (acde-dom `dom/targets.ts` `chooseNavigable`) 交给父页面 (`postParent('parent' / 'top')`), 父页面导航它自己, `top` 而父页面也在框架里时再往上交;
+    子页面知道父页面是不是也在框架里 (`FrameSource.inFrame` → `FrameInit.inFrame` → `env.parent`). 嵌套文档在父文档的 render 里按挂上的先后编号,
     旧子文档摘下时不会摘掉同一个 `<iframe>` 上的新子文档 (`Cmd::Unnest` 带编号).
   - `sandbox` (最小支持, 照开子文档时的属性值, 之后改了下次导航才算): 没有 `allow-scripts` 时子文档不跑脚本 (`<script>` 不执行, `on…` 属性不编译;
     acde-dom 的 `env.scripting`); 没有 `allow-same-origin` 时子文档的源是不透明的 `null` (`window.origin`、它发出的 `message` 的 `origin`;
-    父页面只有 `targetOrigin` 为 `*` 的消息送得到; `location.origin` 照规范仍是地址的源); 没有 `allow-popups` 时它要开到别处的链接被丢掉.
+    父页面只有 `targetOrigin` 为 `*` 的消息送得到; `location.origin` 照规范仍是地址的源). 标志在子文档的 `env.sandbox` 里, 链接和表单照
+    HTML「allowed by sandboxing to navigate」选目标 (`chooseNavigable`, 不许就打一行日志、什么也不做, 同 Chrome): 没有 `allow-forms` 不提交表单
+    (在派 `submit` 之前就停, `submit()` / `requestSubmit()` / 按钮 / 回车都一样); 导航顶层窗口 (`_top`, 父页面是顶层时的 `_parent`) 要
+    `allow-top-navigation`, 或者 `allow-top-navigation-by-user-activation` 加上暂时激活; 开新窗口 (`_blank`、没有这个名字的 `<iframe>`) 要
+    `allow-popups`. 在框架里的页面再开 `<iframe>` 时, 子文档的标志是父页面的限制加上自己的属性 (允许的标志取两边都有的; 自己没有 `sandbox` 属性就照搬父页面的),
+    所以限制一路传给更深的子文档. 父页面收到 `parent` / `top` 时照 `<iframe>` 的 `sandbox` 再查一次 (`allow-top-navigation` 或 `…-by-user-activation`, 激活只有子页面知道).
   - 还没有: 输入法的提交和预编辑、拖放、指针锁定转给子页面; `postMessage` 的转移列表 (照常克隆, 不分离)、`MessagePort`;
-    嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; `contentWindow.location`; 子文档的历史 (`history` 只记它自己的, 父页面的后退不经过它)、`beforeunload`; `sandbox` 的其余标志 (表单、模态框、指针锁定、下载、顶层导航) 和继承给更深的子文档、不透明源对存储和 `fetch` 的限制; 子文档的图层 (毛玻璃等) 压平成一张图;
+    嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; `contentWindow.location`; 子文档的历史 (`history` 只记它自己的, 父页面的后退不经过它)、`beforeunload`; `sandbox` 的其余标志 (模态框、指针锁定、下载)、不透明源对存储和 `fetch` 的限制; 子文档的图层 (毛玻璃等) 压平成一张图;
     `contentDocument` 一直是 null (同源同步访问不做, 子文档在另一个 isolate); `srcdoc` 和空文档的 `location` 是父页面的地址 (规范是
     `about:srcdoc` / `about:blank`, 基准地址和源继承父页面).
 - **MessageChannel / MessagePort** (acde-dom `core/message.ts`): 同一个页面里两端互发, `postMessage` 当场结构化克隆; 没有 `start()` 也没设

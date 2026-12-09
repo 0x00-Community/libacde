@@ -139,4 +139,5 @@ export interface FrameInit {
   readonly srcdoc: string | null
   readonly parentOrigin: string
   readonly sandbox: readonly string[] | null
+  readonly inFrame?: boolean
 }

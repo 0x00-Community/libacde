@@ -24,7 +24,7 @@ import { DOMRect } from './geometry'
 import { FileSystemDirectoryHandle, FileSystemFileHandle, FileSystemHandle, FileSystemWritableFileStream, showDirectoryPicker, showOpenFilePicker, showSaveFilePicker } from './picker'
 import { documentId, dom, rootElementId, wrap } from './realm'
 import { urlParts } from './reflect'
-import { navigateNamedFrame } from './iframe/element'
+import { chooseNavigable, navigateChosen } from './targets'
 import { computedStyle, type CSSStyleDeclaration } from './style'
 
 export const viewport = { width: 0, height: 0, scale: 1 }
@@ -68,13 +68,10 @@ export function followLink(url: string, target: string, download: string | null,
     return
   }
   if (download !== null && (saves(next.href) || next.origin === here().origin)) return saveUrl(next.href, download)
-  const where = target.trim().toLowerCase()
-  if (where && where !== '_self' && where !== '_parent' && where !== '_top') {
-    if (saves(next.href)) return saveUrl(next.href, '')
-    if (navigateNamedFrame(target, next.href)) return
-    return env.navigate(next.href, target)
-  }
   if (saves(next.href)) return saveUrl(next.href, '')
+  const chosen = chooseNavigable(target, next.href)
+  if (!chosen) return
+  if (chosen.kind !== 'self') return navigateChosen(chosen, next.href)
   beginNavigation({ url: next.href, history: 'auto', user, source })
 }
 

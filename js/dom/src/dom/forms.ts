@@ -8,7 +8,8 @@ import { invokePopover, popoverTarget } from './popover'
 import { URL } from '../core/url'
 import { appSchemes } from '../core/schemes'
 import { ACTIVATION, activation, FileList, FormDataEvent, keyboardClick, MouseEvent, SubmitEvent, unpositioned } from './events'
-import { navigateNamedFrame } from './iframe/element'
+import { allows } from './iframe/element'
+import { chooseNavigable, navigateChosen, type Navigable } from './targets'
 import { documentState } from './document'
 import { beginNavigation, here, type UserInvolvement } from './navigation'
 import { entityBody, enctypeOf, methodOf, namePairs, scalar, textPlain, urlencoded, type Entry, type PostResource } from './submission'
@@ -1144,6 +1145,9 @@ function mailtoQuery(url: URL, pairs: [string, string][], body: string | null): 
 function submitForm(form: HTMLFormElement, submitter: Element | null, fromSubmitMethod: boolean, user: UserInvolvement): void {
   if (cannotNavigate(form) || constructing.has(form)) return
   const id = form[ID]
+  if (!allows(env.sandbox, 'allow-forms')) {
+    return host.print(1, `acde-dom: blocked form submission to ${documentAction(dom.getAttribute(id, 'action')).slice(0, 120)}: the form's frame is sandboxed without 'allow-forms'`)
+  }
   if (!fromSubmitMethod) {
     if (firing.has(form)) return
     firing.add(form)
@@ -1180,6 +1184,8 @@ function submitForm(form: HTMLFormElement, submitter: Element | null, fromSubmit
   }
   const enctype = enctypeOf(submitterAttribute(submitter, 'formenctype') ?? dom.getAttribute(id, 'enctype'))
   const target = targetOf(form, submitter)
+  const chosen = chooseNavigable(target, url.href)
+  if (!chosen) return
   const history = documentState.readyState !== 'complete' ? 'replace' : 'auto'
   const pairs = () => namePairs(entries)
   let body: Promise<PostResource> | null = null
@@ -1188,7 +1194,7 @@ function submitForm(form: HTMLFormElement, submitter: Element | null, fromSubmit
     else mailtoQuery(url, [], enctype === 'text/plain' ? textPlain(pairs()) : urlencoded(pairs()).replace(/\+/g, '%20'))
   } else if (method === 'get' && (sendsEntityBody(url) || url.protocol === 'data:')) url.search = urlencoded(pairs())
   else if (method === 'post' && sendsEntityBody(url)) {
-    if (!canPost(url, target)) return
+    if (!canPost(url, target, chosen)) return
     body = entityBody(entries, enctype)
   }
   const formData = body ? new FormData() : null
@@ -1198,8 +1204,7 @@ function submitForm(form: HTMLFormElement, submitter: Element | null, fromSubmit
   const navigate = (resource: PostResource | null) => {
     if (planned.get(form) !== token) return
     planned.delete(form)
-    const where = target.trim().toLowerCase()
-    if (where && where !== '_self' && where !== '_parent' && where !== '_top') return void (navigateNamedFrame(target, url.href) || env.navigate(url.href, target))
+    if (chosen.kind !== 'self') return navigateChosen(chosen, url.href)
     beginNavigation({ url: url.href, history, user, source: submitter ?? form, resource, formData })
   }
   if (!body) return queueTask(() => navigate(null))
@@ -1212,9 +1217,8 @@ function submitForm(form: HTMLFormElement, submitter: Element | null, fromSubmit
   )
 }
 
-function canPost(url: URL, target: string): boolean {
-  const where = target.trim().toLowerCase()
-  if (where && where !== '_self' && where !== '_parent' && where !== '_top') {
+function canPost(url: URL, target: string, chosen: Navigable): boolean {
+  if (chosen.kind !== 'self') {
     host.print(1, `acde-dom: a form POST to ${url.href.slice(0, 120)} is not sent: target "${target}" is a frame or another window, which loads documents with GET only`)
     return false
   }

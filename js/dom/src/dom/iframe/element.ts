@@ -5,6 +5,7 @@ import { env, resolveUrl } from '../env'
 import { activeHooks } from '../focus'
 import { HTMLElement, register } from '../html'
 import { bool, string } from '../reflect'
+import { beginNavigation } from '../navigation'
 import { loadedHooks } from '../page'
 import { documentId, dom, existing, ID, lifecycle, wrap } from '../realm'
 import { deliver, ownOrigin, RemoteWindow } from './remote'
@@ -14,6 +15,7 @@ export interface FrameSource {
   readonly srcdoc: string | null
   readonly parentOrigin: string
   readonly sandbox: readonly string[] | null
+  readonly inFrame: boolean
 }
 
 type Letter = [kind: string, origin: string, data: Uint8Array | null]
@@ -107,13 +109,20 @@ function activate(id: number, active: boolean): void {
   if (frame !== null) iframes?.input(frame, { type: active ? 'activate' : 'deactivate' })
 }
 
+function inherited(own: readonly string[] | null): readonly string[] | null {
+  const parent = env.sandbox
+  if (parent === null) return own
+  return (own ?? parent).filter((token) => parent.includes(token))
+}
+
 function source(frame: HTMLIFrameElement): FrameSource {
   const srcdoc = frame.getAttribute('srcdoc')
   const src = frame.getAttribute('src')
   const parentOrigin = ownOrigin()
-  const sandbox = frame.hasAttribute('sandbox') ? [...frame.sandbox] : null
-  if (srcdoc === null && src) return { url: resolveUrl(src), srcdoc: null, parentOrigin, sandbox }
-  return { url: env.url, srcdoc: srcdoc ?? '', parentOrigin, sandbox }
+  const sandbox = inherited(frame.hasAttribute('sandbox') ? [...frame.sandbox] : null)
+  const inFrame = env.parent !== null
+  if (srcdoc === null && src) return { url: resolveUrl(src), srcdoc: null, parentOrigin, sandbox, inFrame }
+  return { url: env.url, srcdoc: srcdoc ?? '', parentOrigin, sandbox, inFrame }
 }
 
 function arrived(global: EventTarget, element: HTMLIFrameElement, kind: string, origin: string, data: Uint8Array | null): void {
@@ -121,6 +130,7 @@ function arrived(global: EventTarget, element: HTMLIFrameElement, kind: string, 
   if (kind === 'message') deliver(global, origin, data, element[WINDOW])
   else if (kind === 'load') fire(element, new Event('load'))
   else if (kind === 'navigate') navigate(element, { ...source(element), url: url(), srcdoc: null })
+  else if (kind === 'parent' || kind === 'top') navigateAncestor(element, kind, url())
   else if (kind === 'open' && allows(element[SANDBOXED], 'allow-popups')) env.navigate(url(), '_blank')
 }
 
@@ -169,15 +179,27 @@ function close(frame: HTMLIFrameElement): void {
   frame[WINDOW] = null
 }
 
-export function navigateNamedFrame(name: string, url: string): boolean {
-  if (!name) return false
+export function namedFrame(name: string): HTMLIFrameElement | null {
+  if (!name) return null
   for (const id of dom.querySelectorAll(documentId, 'iframe[name]')) {
     const frame = wrap<HTMLIFrameElement>(id)
-    if (!frame || dom.getAttribute(id, 'name') !== name || frame[FRAME] === null) continue
-    navigate(frame, { ...source(frame), url, srcdoc: null })
-    return true
+    if (frame && dom.getAttribute(id, 'name') === name && frame[FRAME] !== null) return frame
   }
-  return false
+  return null
+}
+
+export function navigateFrame(frame: HTMLIFrameElement, url: string): void {
+  if (frame[FRAME] !== null) navigate(frame, { ...source(frame), url, srcdoc: null })
+}
+
+function navigateAncestor(element: HTMLIFrameElement, kind: 'parent' | 'top', url: string): void {
+  const sandbox = element[SANDBOXED]
+  const reachesTop = kind === 'top' || env.parent === null
+  if (reachesTop && !allows(sandbox, 'allow-top-navigation') && !allows(sandbox, 'allow-top-navigation-by-user-activation')) {
+    return host.print(1, `acde-dom: a frame may not navigate the top window to ${url.slice(0, 120)}: its sandbox sets neither 'allow-top-navigation' nor 'allow-top-navigation-by-user-activation'`)
+  }
+  if (kind === 'top' && env.parent !== null) return env.navigate(url, '_top')
+  beginNavigation({ url, history: 'auto', user: 'none' })
 }
 
 function navigate(frame: HTMLIFrameElement, given: FrameSource): void {
