@@ -21,7 +21,23 @@ export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'op
   crypto: CryptoNative
   randomUuid(): string
   moduleSource(url: string, source: string): void
+  defineModule(url: string, exports: object): void
+  refuseModule(url: string, reason: string): void
   runScript(source: string, url: string): unknown
+}
+
+export interface ModuleRegistry {
+  define(url: string, exports: object): void
+  refuse(url: string, reason: string): void
+}
+
+export const unregistered: ModuleRegistry = { define: () => {}, refuse: () => {} }
+
+export function nativeRegistry(n: J8Host): ModuleRegistry {
+  return {
+    define: (url, exports) => n.defineModule(url, exports),
+    refuse: (url, reason) => n.refuseModule(url, reason),
+  }
 }
 
 export type Next = [0, number] | [1, ((...args: unknown[]) => unknown) | undefined, ...unknown[]] | [2] | [3] | [4, ...unknown[]]
@@ -137,7 +153,7 @@ export class Tasks {
   }
 }
 
-export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object | string>, label = ''): HostNative {
+export function hostOf(n: J8Host, tasks: Tasks, modules: ModuleRegistry, label = ''): HostNative {
   return {
     now: () => n.now(),
     timeOrigin: () => n.timeOrigin(),
@@ -153,12 +169,8 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object |
     logEnabled: (level, target) => n.logEnabled(level, target),
     clock: () => n.clock(),
     importModule: (url) => import(url),
-    defineModule: (url, exports) => {
-      modules[url] = exports
-    },
-    refuseModule: (url, reason) => {
-      modules[url] = reason
-    },
+    defineModule: (url, exports) => modules.define(url, exports),
+    refuseModule: (url, reason) => modules.refuse(url, reason),
     runModule: (source, url) => {
       n.moduleSource(url, source)
       return import(url)
@@ -188,7 +200,7 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object |
   }
 }
 
-export function reportingHost(n: J8Host, tasks: Tasks, modules: Record<string, object | string>, label = ''): HostNative & { setReporter(fn: Reporter): void } {
+export function reportingHost(n: J8Host, tasks: Tasks, modules: ModuleRegistry, label = ''): HostNative & { setReporter(fn: Reporter): void } {
   let reporter: Reporter | null = null
   const host = {
     ...hostOf(n, tasks, modules, label),

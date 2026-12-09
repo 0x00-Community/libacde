@@ -120,6 +120,14 @@ impl HostNatives {
         super::modules::define(url, source);
     }
 
+    fn define_module<'scope>(a: &mut Scope<'scope, '_>, url: String, exports: Value<'scope>) -> Result<(), Error> {
+        super::modules::give(a, url, exports)
+    }
+
+    fn refuse_module(url: String, reason: String) {
+        super::modules::refuse(url, reason);
+    }
+
     fn random_uuid() -> String {
         crate::host::host::uuid_v4()
     }

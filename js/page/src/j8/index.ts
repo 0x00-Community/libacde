@@ -3,7 +3,7 @@ import type { ModuleNatives } from '../modules/index'
 import type { SurfaceNatives } from '../native'
 import start, { type PageNatives, type WebNatives } from '../worker'
 import { StructuredClone } from './clone'
-import { reportingHost, type J8Host, type J8Tasks, Tasks } from './host'
+import { nativeRegistry, reportingHost, type J8Host, type J8Tasks, Tasks } from './host'
 import { pageWorkers } from './workers'
 
 interface J8Natives extends ModuleNatives {
@@ -41,10 +41,9 @@ function cloningPort(port: J8Port): WebNatives['port'] {
 }
 
 function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
-  const modules: Record<string, object> = {}
-  Object.assign(n, { modules })
+  const dom = own(n.dom)
   const host = {
-    ...reportingHost(n.host, tasks, modules, n.host.init().name),
+    ...reportingHost(n.host, tasks, nativeRegistry(n.host), n.host.init().name),
     onTaskEnd: (fn: () => void) => {
       tasks.ended = fn
     },
@@ -59,19 +58,24 @@ function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
     env: n.host.env?.() ?? {},
     createDocument: (width, height, scale, look) => {
       n.host.createDocument(width, height, scale, look)
-      return own(n.dom)
+      return { ...dom }
     },
     beforeWait: () => n.tasks.ran(),
   }
 }
 
-const natives = (globalThis as unknown as { __j8_native: J8Natives }).__j8_native
-const tasks = new Tasks(natives.tasks, () => natives.host.now())
-const web = webNatives(natives, tasks)
-void tasks.run()
-start(web)
-  .catch((error: unknown) => {
-    const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
-    natives.host.print(2, `j8 page: ${text}`)
-  })
-  .finally(() => natives.tasks.close())
+let booted = false
+
+export default function boot(natives: J8Natives): void {
+  if (booted) throw new TypeError('the page is already running')
+  booted = true
+  const tasks = new Tasks(natives.tasks, () => natives.host.now())
+  const web = webNatives(natives, tasks)
+  void tasks.run()
+  start(web)
+    .catch((error: unknown) => {
+      const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
+      natives.host.print(2, `j8 page: ${text}`)
+    })
+    .finally(() => natives.tasks.close())
+}

@@ -1,6 +1,6 @@
 pub(crate) mod dom;
 mod grants;
-mod modules;
+pub(crate) mod modules;
 pub(crate) mod natives;
 pub(crate) mod spawn;
 pub(crate) mod tasks;
@@ -41,6 +41,11 @@ j8::runtime! {
     J8Web {
         natives: [dom::DomNatives, natives::HostNatives, tasks::TaskNatives],
     }
+}
+
+pub(crate) fn seal(a: &mut j8::frame::Scope<'_, '_>) -> Result<(), j8::frame::Error> {
+    let natives = j8::Glue::natives(a);
+    j8::Glue::seal(a, natives)
 }
 
 pub(crate) fn install_sys(
@@ -102,7 +107,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                 }
             }
             let inspector_isolate = js.handle();
-            js.enter(|a| {
+            let sealed = js.enter(|a| {
                 <J8Web as j8::Host>::install(a);
                 let mut start = start;
                 start.stats.adopt();
@@ -128,9 +133,10 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                 if let Some(grants) = grants {
                     grants::install(a, grants);
                 }
+                seal(a)
             });
             let page = j8::frame::Source { text: &source, file: crate::host::bundle::J8_URL };
-            let ran = js.eval(&page, j8::frame::ScriptKind::Module).and_then(|_| js.run());
+            let ran = sealed.and_then(|()| js.eval(&page, j8::frame::ScriptKind::Entry)).and_then(|_| js.run());
             let ended = match ran {
                 Ok(()) => Ok(()),
                 Err(j8::frame::Error::Exception | j8::frame::Error::Parked(_)) => Err(format!("j8: uncaught {}", uncaught(&js))),

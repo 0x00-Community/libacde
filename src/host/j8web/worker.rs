@@ -356,7 +356,7 @@ impl Start {
                 limit_heap(&js, share, stop.clone(), mailbox.clone());
             }
             let inside = Inside { id, events, mailbox, stop: stop.clone() };
-            js.enter(move |a| {
+            let sealed = js.enter(move |a| {
                 <J8Worker as j8::Host>::install(a);
                 super::natives::install_tables(a);
                 crate::host::rt::name_page(Some(name));
@@ -370,9 +370,11 @@ impl Start {
                 install_object(a, "worker", WORKER_SIDE, post_out);
                 Inbox::adopt(&inside.mailbox);
                 INSIDE.with(|i| *i.borrow_mut() = Some(inside));
+                super::seal(a)
             });
             let source = crate::host::bundle::source(crate::host::bundle::J8_WORKER_URL).unwrap_or_default();
-            let ran = js.eval(&Source { text: &source, file: crate::host::bundle::J8_WORKER_URL }, ScriptKind::Module).and_then(|_| js.run());
+            let ran =
+                sealed.and_then(|()| js.eval(&Source { text: &source, file: crate::host::bundle::J8_WORKER_URL }, ScriptKind::Entry)).and_then(|_| js.run());
             let ended = match ran {
                 Ok(()) | Err(JsError::Terminated) => Ok(()),
                 Err(_) if stop.stopping() => Ok(()),

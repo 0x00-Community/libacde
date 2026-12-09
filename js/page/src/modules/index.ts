@@ -93,7 +93,7 @@ export function nativeModules(natives: ModuleNatives, setup: ModuleSetup): Modul
     modules[name] = checkedModule(name, value)
   }
   if (natives.fs) modules['fs'] = fsModule(natives.fs, setup)
-  if (natives.terminal) modules['terminal'] = natives.terminal
+  if (natives.terminal) modules['terminal'] = { ...natives.terminal }
   if (natives.network) {
     const network = natives.network as WatchNatives & Modules
     checked('network', { ...Watched.module('network', network), watch: network.watch })

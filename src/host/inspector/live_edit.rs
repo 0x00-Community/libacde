@@ -393,6 +393,19 @@ pub(super) fn body_j8<'s>(a: &mut j8::frame::Scope<'s, '_>, _: j8::frame::Value<
     Ok(replacement(&url, index as usize, version as u32).map_or(j8::frame::Value::Undefined, |text| a.string(&text).into()))
 }
 
+pub(super) fn apply_j8<'s>(
+    a: &mut j8::frame::Scope<'s, '_>,
+    _: j8::frame::Value<'s>,
+    args: &[j8::frame::Value<'s>],
+) -> Result<j8::frame::Value<'s>, j8::frame::Error> {
+    let [target, this, list] = [0, 1, 2].map(|i| args.get(i).copied().unwrap_or_default());
+    if !a.is_callable(target) {
+        return Err(a.throw(j8::frame::ErrorKind::Type, "apply: the target is not a function"));
+    }
+    let list = a.list_from_array_like(list)?;
+    a.call(target, this, &list)
+}
+
 pub(super) fn source(url: &str) -> Option<String> {
     SCRIPTS.with(|scripts| scripts.borrow().get(url).map(|script| script.source.clone()))
 }

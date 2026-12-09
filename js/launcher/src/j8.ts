@@ -1,6 +1,6 @@
 import type { SysNative, WebGrants, WebThreadHandle } from '../../page/src/sys/natives'
 import { StructuredClone } from '../../page/src/j8/clone'
-import { reportingHost, Tasks, type J8Host, type J8Tasks } from '../../page/src/j8/host'
+import { reportingHost, Tasks, unregistered, type J8Host, type J8Tasks } from '../../page/src/j8/host'
 import launch from './main'
 
 interface J8Webs {
@@ -52,28 +52,30 @@ function webs(n: J8Webs) {
   }
 }
 
-const n = (globalThis as unknown as { __j8_native: J8LauncherNatives }).__j8_native
-const tasks = new Tasks(n.tasks, () => n.host.now(), false)
-const host = reportingHost(n.host, tasks, {}, 'launcher')
-const sys: SysNative = { ...n.sys, spawnWeb: webs(n.sys) }
-if (n.script !== undefined) {
-  host.setReporter((error, promise) => fail(error, promise ? 'unhandled rejection' : 'uncaught exception'))
-}
-void tasks.run()
+let booted = false
 
-async function boot(): Promise<void> {
-  if (n.script === undefined) return launch({ host, sys, native: n.native })
-  Object.assign(globalThis, { acde_host: host, acde_sys: sys, acde_native: n.native })
-  await import(n.script)
-}
-
-function fail(error: unknown, kind?: string): void {
-  try {
-    const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
-    n.host.print(2, `launcher: ${kind ? `${kind}: ` : ''}${text}`)
-  } finally {
-    sys.exit(1)
+export default function boot(n: J8LauncherNatives): void {
+  if (booted) throw new TypeError('the launcher is already running')
+  booted = true
+  const tasks = new Tasks(n.tasks, () => n.host.now(), false)
+  const host = reportingHost(n.host, tasks, unregistered, 'launcher')
+  const sys: SysNative = { ...n.sys, spawnWeb: webs(n.sys) }
+  const fail = (error: unknown, kind?: string): void => {
+    try {
+      const text = error instanceof Error ? (error.stack ?? error.message) : String(error)
+      n.host.print(2, `launcher: ${kind ? `${kind}: ` : ''}${text}`)
+    } finally {
+      sys.exit(1)
+    }
   }
+  if (n.script !== undefined) {
+    host.setReporter((error, promise) => fail(error, promise ? 'unhandled rejection' : 'uncaught exception'))
+  }
+  void tasks.run()
+  const start = async (): Promise<void> => {
+    if (n.script === undefined) return launch({ host, sys, native: n.native })
+    Object.assign(globalThis, { acde_host: host, acde_sys: sys, acde_native: n.native })
+    await import(n.script)
+  }
+  start().catch(fail)
 }
-
-boot().catch(fail)

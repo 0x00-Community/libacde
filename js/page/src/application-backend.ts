@@ -127,7 +127,8 @@ export async function installApplicationBackend(host: HostNative, native: Applic
     void Promise.resolve().then(() => service?.shutdown?.()).catch(console.error).finally(() => native.exit(code))
   }
   native.answerWith(answer)
-  host.defineModule('acde:backend', Object.freeze({ info, signal: closing.signal, spawnWorker, call: hostCall, data, exit: shutdown }))
+  const api = Object.freeze({ info, signal: closing.signal, spawnWorker, call: hostCall, data, exit: shutdown })
+  host.defineModule('acde:backend', { ...api, default: api })
   try {
     service = ((await import(info.entry)) as AppModule).default
     if (typeof service?.fetch !== 'function') throw new TypeError('application backend must default-export { fetch(request) }')

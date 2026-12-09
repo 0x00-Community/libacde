@@ -7,14 +7,14 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use cap_std::fs::Dir;
-use j8::frame::{Error as JsError, IsolateHandle, JsObject, Platform, Pool, Scope, ScriptKind, Source, Task, Value as JsValue};
+use j8::frame::{Error as JsError, IsolateHandle, JsObject, ModuleLoad, ModuleLookup, Platform, Pool, Scope, ScriptKind, Source, Task, Value as JsValue};
 use j8::platform::DefaultPlatform;
 use serde::Deserialize;
 
 use crate::host::{
     binding::{Callback, Error, ErrorKind, Hold, Input, Later, Value},
     bundle,
-    j8web::{dom, natives, tasks},
+    j8web::{self, dom, natives, tasks},
     modules,
 };
 use crate::runtime::time_zone::LocalZone;
@@ -450,13 +450,21 @@ impl Platform for BackendPlatform {
 
     fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), JsError> {
         use modules::Loader as _;
-        if specifier == "acde:backend" {
-            return Ok((specifier.into(), include_str!("module.js").into()));
-        }
         self.loader
             .resolve(specifier, referrer)
             .and_then(|url| self.loader.load(&url).map(|source| (url, source)))
             .map_err(|message| a.throw(j8::frame::ErrorKind::Type, &message))
+    }
+
+    fn load_module_with_cache(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str, _cached: &ModuleLookup<'_>) -> Result<ModuleLoad, JsError> {
+        if specifier.starts_with("acde:") {
+            return j8web::modules::given_exports(a, specifier);
+        }
+        self.load_module(a, referrer, specifier).map(ModuleLoad::from)
+    }
+
+    fn host_module<'scope>(&self, a: &mut Scope<'scope, '_>, path: &str, name: &str) -> Result<JsValue<'scope>, JsError> {
+        j8web::modules::given_export(a, path, name)
     }
 
     fn print(&self, line: &str) {
@@ -505,16 +513,18 @@ fn run(options: Options, loader: Loader, details: Details, endpoint: Arc<Endpoin
                     dom::install(a, backend, table)?;
                 }
                 dom::set_values(a, backend, vec![("info", Value::Json(info))])?;
-                a.set_named(natives.into(), "applicationBackend", backend.into())
+                a.set_named(natives.into(), "applicationBackend", backend.into())?;
+                j8web::seal(a)
             });
             if endpoint.stopping.load(Ordering::Acquire) {
                 endpoint.terminate();
             }
             let source = bundle::source(bundle::APP_BACKEND_URL).expect("application backend bundle");
-            let outcome = ready.and_then(|()| js.eval(&Source { text: &source, file: bundle::APP_BACKEND_URL }, ScriptKind::Module)).and_then(|_| js.run());
+            let outcome = ready.and_then(|()| js.eval(&Source { text: &source, file: bundle::APP_BACKEND_URL }, ScriptKind::Entry)).and_then(|_| js.run());
             js.enter(|a| {
                 worker::stop_all();
                 INSIDE.with(|slot| slot.borrow_mut().take());
+                j8web::modules::clear_given();
                 let code = tasks::exit_code();
                 tasks::clear();
                 match outcome {

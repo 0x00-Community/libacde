@@ -78,7 +78,7 @@ fn install(a: &mut Scope<'_, '_>, argv: &[String], platform: crate::host::platfo
         let script = a.string(&script);
         a.set_named(natives.into(), "script", script.into())?;
     }
-    Ok(())
+    j8web::seal(a)
 }
 
 fn launch(argv: &[String], platform: crate::host::platform::Shared, script: Option<String>) -> Result<i32, String> {
@@ -90,7 +90,7 @@ fn launch(argv: &[String], platform: crate::host::platform::Shared, script: Opti
             return Err(format!("j8: the launcher natives: {}", rt.exception_text()));
         }
         let source = crate::host::bundle::source(J8_LAUNCHER_URL).unwrap_or_default();
-        let ran = match rt.eval_module(&source, J8_LAUNCHER_URL).and_then(|_| rt.run_until_idle()) {
+        let ran = match rt.boot_module(&source, J8_LAUNCHER_URL).and_then(|_| rt.run_until_idle()) {
             Ok(()) | Err(j8::frame::Error::Terminated) => Ok(()),
             Err(j8::frame::Error::Exception | j8::frame::Error::Parked(_)) => Err(format!("j8: uncaught {}", rt.exception_text())),
             Err(e) => Err(format!("j8: {e}")),

@@ -150,14 +150,23 @@ pub(crate) fn stop() {
     }
 }
 
-pub(crate) fn editable_module(a: &mut Scope<'_, '_>, name: &str) -> Option<(String, String)> {
+pub(crate) fn editable_module(name: &str) -> Option<Vec<String>> {
     if name != live_edit::SPECIFIER || with(|_| ()).is_none() {
         return None;
     }
-    let native = j8::Glue::natives(a);
-    j8::Glue::function(a, native, "liveEditBody", live_edit::body_j8, 3);
-    let source = "export const body = globalThis.__j8_native.liveEditBody; export const apply = Reflect.apply;";
-    Some((name.to_owned(), source.to_owned()))
+    Some(vec!["body".to_owned(), "apply".to_owned()])
+}
+
+pub(crate) fn editable_export<'s>(a: &mut Scope<'s, '_>, path: &str, name: &str) -> Option<Result<JsValue<'s>, JsError>> {
+    if path != live_edit::SPECIFIER {
+        return None;
+    }
+    let made = match name {
+        "body" => a.context.named_native(a.mc, live_edit::body_j8, "body", 3),
+        "apply" => a.context.named_native(a.mc, live_edit::apply_j8, "apply", 3),
+        _ => return Some(Err(a.throw(j8::frame::ErrorKind::Type, &format!("{path} has no export '{name}'")))),
+    };
+    Some(Ok(made.into()))
 }
 
 pub(crate) fn prepare(url: &str, source: &str) -> Option<String> {
@@ -831,7 +840,7 @@ mod tests {
 
     #[test]
     fn an_edit_updates_the_existing_callback_and_keeps_its_captured_state() {
-        use j8::frame::{Error, Platform, Pool, Scope, Task};
+        use j8::frame::{Error, ModuleLoad, ModuleLookup, Platform, Pool, Scope, Task};
 
         const URL: &str = "http://acde.local/closure.mjs";
         const ORIGINAL: &str = "let n = 0; globalThis.callback = () => ++n;";
@@ -853,8 +862,12 @@ mod tests {
                 Duration::ZERO
             }
             fn print(&self, _line: &str) {}
-            fn load_module(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str) -> Result<(String, String), Error> {
-                super::editable_module(a, specifier).ok_or_else(|| a.module_not_found(referrer, specifier))
+            fn load_module_with_cache(&self, a: &mut Scope<'_, '_>, referrer: &str, specifier: &str, _cached: &ModuleLookup<'_>) -> Result<ModuleLoad, Error> {
+                let exports = super::editable_module(specifier).ok_or_else(|| a.module_not_found(referrer, specifier))?;
+                Ok(ModuleLoad::Host { path: specifier.to_owned(), exports })
+            }
+            fn host_module<'s>(&self, a: &mut Scope<'s, '_>, path: &str, name: &str) -> Result<j8::frame::Value<'s>, Error> {
+                super::editable_export(a, path, name).unwrap_or_else(|| Err(a.module_not_found("", path)))
             }
         }
         let platform = Module;
