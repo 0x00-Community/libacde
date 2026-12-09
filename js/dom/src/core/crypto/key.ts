@@ -1,5 +1,5 @@
 import { illegal, KEY, tag } from '../host'
-import { type Bytes, type KeyUsage, USAGES } from './idl'
+import type { Bytes, KeyUsage } from './idl'
 
 export type KeyType = 'public' | 'private' | 'secret'
 
@@ -8,14 +8,21 @@ export interface KeyAlgorithm {
   readonly [member: string]: unknown
 }
 
-export interface KeyState {
+export interface SealedKey {
   readonly type: KeyType
-  extractable: boolean
+  readonly extractable: boolean
+  readonly usages: readonly KeyUsage[]
+  readonly sealed: Bytes
+}
+
+export interface KeyState extends SealedKey {
   readonly algorithm: KeyAlgorithm
-  usages: readonly KeyUsage[]
-  readonly material: Bytes
   algorithmCache?: object
   usagesCache?: KeyUsage[]
+}
+
+export interface KeyHandle extends SealedKey {
+  readonly alg: string
 }
 
 let pending: KeyState | null = null
@@ -85,27 +92,24 @@ export function stateOf(key: CryptoKey): KeyState {
   return read(key)
 }
 
-export function normalizeUsages(usages: readonly string[]): KeyUsage[] {
-  return USAGES.filter((usage) => usages.includes(usage))
+export function keyHandle(key: CryptoKey): KeyHandle {
+  const state = read(key)
+  return { sealed: state.sealed, type: state.type, extractable: state.extractable, alg: state.algorithm.name, usages: state.usages }
 }
 
-export function intersect(usages: readonly string[], allowed: readonly KeyUsage[]): KeyUsage[] {
-  return USAGES.filter((usage) => allowed.includes(usage) && usages.includes(usage))
-}
-
-export function makeKey(type: KeyType, extractable: boolean, algorithm: KeyAlgorithm, usages: readonly KeyUsage[], material: Bytes): CryptoKey {
-  pending = { type, extractable, algorithm, usages, material }
+export function makeKey(algorithm: KeyAlgorithm, sealed: SealedKey): CryptoKey {
+  pending = { type: sealed.type, extractable: sealed.extractable, algorithm, usages: sealed.usages, sealed: sealed.sealed }
   return new CryptoKey(KEY)
 }
 
-export type KeyRecord = readonly [type: KeyType, extractable: boolean, algorithm: KeyAlgorithm, usages: readonly KeyUsage[], material: Bytes]
+export type KeyRecord = readonly [type: KeyType, extractable: boolean, algorithm: KeyAlgorithm, usages: readonly KeyUsage[], sealed: Bytes]
 
 export function keyRecord(key: CryptoKey): KeyRecord {
   const state = read(key)
-  return [state.type, state.extractable, state.algorithm, [...state.usages], state.material.slice()]
+  return [state.type, state.extractable, state.algorithm, [...state.usages], state.sealed.slice()]
 }
 
 export function fromRecord(record: readonly unknown[]): CryptoKey {
-  const [type, extractable, algorithm, usages, material] = record as KeyRecord
-  return makeKey(type, extractable, algorithm, usages, material)
+  const [type, extractable, algorithm, usages, sealed] = record as KeyRecord
+  return makeKey(algorithm, { type, extractable, usages, sealed })
 }

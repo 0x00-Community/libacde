@@ -1,9 +1,9 @@
 import { DOMException, QuotaExceededError } from '../exception'
 import { host, illegal, KEY, tag } from '../host'
-import { type Algorithm, algorithm as algorithmOf, type CryptoKeyPair } from './algorithms'
+import { type Algorithm, algorithm as algorithmOf, type CryptoKeyPair, type Fields, generate, importRequest, type Made, native } from './algorithms'
 import { arrayBufferView, type Bytes, bufferSource, copy, dom, Failure, identifier, isBufferSource, type KeyFormat, keyFormat, type KeyUsage, keyUsages, enforceRange, typedArrayName } from './idl'
-import { type Jwk, jwkBytes, parseJwk, toJwk, toObject } from './jwk'
-import { CryptoKey, isCryptoKey, normalizeUsages, stateOf } from './key'
+import { type Jwk, toJwk, toObject } from './jwk'
+import { CryptoKey, isCryptoKey, keyHandle, makeKey, stateOf } from './key'
 import { normalize, type Normalized, type Op } from './normalize'
 
 export { CryptoKey } from './key'
@@ -22,14 +22,6 @@ function checkKey(normalized: Normalized, key: CryptoKey, usage: KeyUsage): void
   if (!state.usages.includes(usage)) throw dom('InvalidAccessError', `The key does not support the '${usage}' operation.`)
 }
 
-function finish(key: CryptoKey, extractable: boolean, usages: readonly KeyUsage[]): CryptoKey {
-  const state = stateOf(key)
-  if ((state.type === 'secret' || state.type === 'private') && usages.length === 0) throw dom('SyntaxError', 'Usages cannot be empty when creating a key.')
-  state.extractable = extractable
-  state.usages = normalizeUsages(usages)
-  return key
-}
-
 function normalizeEither(first: Op, second: Op, alg: object | string, failure: Failure): Normalized {
   try {
     return normalize(first, alg, failure)
@@ -38,22 +30,26 @@ function normalizeEither(first: Op, second: Op, alg: object | string, failure: F
   }
 }
 
-async function exportKey(format: KeyFormat, key: CryptoKey): Promise<Bytes | Jwk> {
+function exportRequest(format: KeyFormat, key: CryptoKey): Fields {
   const state = stateOf(key)
   const spec = algorithmOf(state.algorithm.name)
-  if (!spec.export) throw dom('NotSupportedError', `${state.algorithm.name} keys cannot be exported.`)
+  if (!spec.exportFields) throw dom('NotSupportedError', `${state.algorithm.name} keys cannot be exported.`)
   if (!state.extractable) throw dom('InvalidAccessError', 'The key is not extractable.')
-  return spec.export(format, key)
+  return { key: keyHandle(key), format, ...spec.exportFields(key) }
 }
 
 async function importKey(format: KeyFormat, data: Bytes | Jwk, normalized: Normalized, extractable: boolean, usages: readonly KeyUsage[]): Promise<CryptoKey> {
   const spec = algorithmOf(normalized.name)
-  if (!spec.import) throw dom('NotSupportedError', `${normalized.name} keys cannot be imported.`)
-  return finish(await spec.import(format, data, normalized, extractable, usages), extractable, usages)
+  const keyData = spec.checkImport(format, data, normalized, extractable, usages)
+  const made = await native<Made>('import', { ...importRequest(spec, normalized, format, extractable, usages), keyData })
+  return makeKey(spec.keyAlgorithm(normalized, made), made)
 }
 
-function result(value: Bytes): ArrayBuffer {
-  return new Uint8Array(value).buffer
+function keyWrapping(normalized: Normalized, key: CryptoKey, op: 'encrypt' | 'decrypt'): Fields {
+  const spec = algorithmOf(normalized.name)
+  const fields = spec.wrapping?.(normalized, key) ?? spec.encryption?.(op, normalized, key)
+  if (!fields) throw dom('NotSupportedError', `${normalized.name} cannot wrap or unwrap keys.`)
+  return fields
 }
 
 export class SubtleCrypto {
@@ -95,7 +91,8 @@ export class SubtleCrypto {
       const message = copy(source)
       return async () => {
         checkKey(normalized, k, 'sign')
-        return lookup(normalized, 'sign').sign!(normalized, k, message)
+        const fields = lookup(normalized, 'signing', 'sign').signing!('sign', normalized, k)
+        return native<ArrayBuffer>('sign', { alg: normalized.name, key: keyHandle(k), data: message, ...fields })
       }
     })
   }
@@ -111,7 +108,8 @@ export class SubtleCrypto {
       const message = copy(source)
       return async () => {
         checkKey(normalized, k, 'verify')
-        return lookup(normalized, 'verify').verify!(normalized, k, signatureBytes, message)
+        const fields = lookup(normalized, 'signing', 'verify').signing!('verify', normalized, k)
+        return native<boolean>('verify', { alg: normalized.name, key: keyHandle(k), data: message, signature: signatureBytes, ...fields })
       }
     })
   }
@@ -132,16 +130,7 @@ export class SubtleCrypto {
       const ext = Boolean(extractable)
       const usages = keyUsages(keyUsages_, failure)
       const normalized = normalize('generateKey', alg, failure)
-      return async () => {
-        const generated = await algorithmOf(normalized.name).generate!(normalized, ext, usages)
-        if (isCryptoKey(generated)) {
-          const type = stateOf(generated).type
-          if ((type === 'secret' || type === 'private') && usages.length === 0) throw dom('SyntaxError', 'Usages cannot be empty when creating a key.')
-          return generated
-        }
-        if (stateOf(generated.privateKey).usages.length === 0) throw dom('SyntaxError', 'Usages cannot be empty when creating a key.')
-        return { privateKey: generated.privateKey, publicKey: generated.publicKey }
-      }
+      return () => generate(algorithmOf(normalized.name), normalized, ext, usages)
     })
   }
 
@@ -158,8 +147,11 @@ export class SubtleCrypto {
       return async () => {
         checkKey(normalized, base, 'deriveKey')
         const length = algorithmOf(lengthAlgorithm.name).length!(lengthAlgorithm)
-        const secret = await lookup(normalized, 'deriveBits').deriveBits!(normalized, base, length)
-        return importKey('raw', new Uint8Array(secret), importAlgorithm, ext, usages)
+        const fields = lookup(normalized, 'derivation', 'deriveBits').derivation!(normalized, base, length)
+        const target = algorithmOf(importAlgorithm.name)
+        const derived = importRequest(target, importAlgorithm, 'raw', ext, usages)
+        const made = await native<Made>('deriveKey', { alg: normalized.name, key: keyHandle(base), ...fields, import: derived })
+        return makeKey(target.keyAlgorithm(importAlgorithm, made), made)
       }
     })
   }
@@ -173,7 +165,8 @@ export class SubtleCrypto {
       const normalized = normalize('deriveBits', alg, failure)
       return async () => {
         checkKey(normalized, base, 'deriveBits')
-        return lookup(normalized, 'deriveBits').deriveBits!(normalized, base, bits)
+        const fields = lookup(normalized, 'derivation', 'deriveBits').derivation!(normalized, base, bits)
+        return native<ArrayBuffer>('deriveBits', { alg: normalized.name, key: keyHandle(base), ...fields })
       }
     })
   }
@@ -206,8 +199,8 @@ export class SubtleCrypto {
       const f = keyFormat(format, failure)
       const k = cryptoKey(key, failure, 2)
       return async () => {
-        const exported = await exportKey(f, k)
-        return ArrayBuffer.isView(exported) ? result(exported) : (toObject(exported) as JsonWebKey)
+        const exported = await native<ArrayBuffer | Jwk>('export', exportRequest(f, k))
+        return f === 'jwk' ? (toObject(exported as Jwk) as JsonWebKey) : (exported as ArrayBuffer)
       }
     })
   }
@@ -221,12 +214,9 @@ export class SubtleCrypto {
       const normalized = normalizeEither('wrapKey', 'encrypt', alg, failure)
       return async () => {
         checkKey(normalized, wrapping, 'wrapKey')
-        const exported = await exportKey(f, k)
-        const plain = ArrayBuffer.isView(exported) ? exported : jwkBytes(exported)
-        const spec = algorithmOf(normalized.name)
-        if (spec.wrap) return spec.wrap(normalized, wrapping, plain)
-        if (spec.encrypt) return spec.encrypt(normalized, wrapping, plain)
-        throw dom('NotSupportedError', `${normalized.name} cannot wrap keys.`)
+        const target = exportRequest(f, k)
+        const fields = keyWrapping(normalized, wrapping, 'encrypt')
+        return native<ArrayBuffer>('wrap', { alg: normalized.name, key: keyHandle(wrapping), ...fields, export: target })
       }
     })
   }
@@ -253,22 +243,20 @@ export class SubtleCrypto {
       const ciphertext = copy(wrapped)
       return async () => {
         checkKey(normalized, unwrapping, 'unwrapKey')
-        const spec = algorithmOf(normalized.name)
-        let plain: ArrayBuffer
-        if (spec.unwrap) plain = await spec.unwrap(normalized, unwrapping, ciphertext)
-        else if (spec.decrypt) plain = await spec.decrypt(normalized, unwrapping, ciphertext)
-        else throw dom('NotSupportedError', `${normalized.name} cannot unwrap keys.`)
-        const bytes = new Uint8Array(plain)
-        return importKey(f, f === 'jwk' ? parseJwk(bytes, failure) : bytes, importAlgorithm, ext, usages)
+        const fields = keyWrapping(normalized, unwrapping, 'decrypt')
+        const target = algorithmOf(importAlgorithm.name)
+        const unwrapped = importRequest(target, importAlgorithm, f, ext, usages)
+        const made = await native<Made>('unwrap', { alg: normalized.name, key: keyHandle(unwrapping), data: ciphertext, ...fields, import: unwrapped })
+        return makeKey(target.keyAlgorithm(importAlgorithm, made), made)
       }
     })
   }
 }
 tag(SubtleCrypto)
 
-function lookup(normalized: Normalized, op: 'encrypt' | 'decrypt' | 'sign' | 'verify' | 'deriveBits'): Algorithm {
+function lookup(normalized: Normalized, capability: 'encryption' | 'signing' | 'derivation', op: string): Algorithm {
   const spec = algorithmOf(normalized.name)
-  if (!spec[op]) throw dom('NotSupportedError', `${normalized.name} does not support ${op}.`)
+  if (!spec[capability]) throw dom('NotSupportedError', `${normalized.name} does not support ${op}.`)
   return spec
 }
 
@@ -280,7 +268,8 @@ function cipher(op: 'encrypt' | 'decrypt', algorithmArg: unknown, key: unknown, 
   const message = copy(source)
   return async () => {
     checkKey(normalized, k, op)
-    return lookup(normalized, op)[op]!(normalized, k, message)
+    const fields = lookup(normalized, 'encryption', op).encryption!(op, normalized, k)
+    return native<ArrayBuffer>(op, { alg: normalized.name, key: keyHandle(k), data: message, ...fields })
   }
 }
 

@@ -1,4 +1,4 @@
-import { TextDecoder, TextEncoder } from '../encoding'
+import { TextEncoder } from '../encoding'
 import { type Bytes, dictionary, dom, type Failure, type KeyUsage, sequence, string } from './idl'
 
 export interface OtherPrime {
@@ -67,18 +67,6 @@ export function toObject(jwk: Jwk): Record<string, unknown> {
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const VALUES = new Map([...ALPHABET].map((c, i) => [c, i]))
 
-export function encode(bytes: Uint8Array): string {
-  let out = ''
-  for (let i = 0; i < bytes.length; i += 3) {
-    const [a, b, c] = [bytes[i]!, bytes[i + 1], bytes[i + 2]]
-    const n = (a << 16) | ((b ?? 0) << 8) | (c ?? 0)
-    out += ALPHABET[n >> 18]! + ALPHABET[(n >> 12) & 63]!
-    if (b !== undefined) out += ALPHABET[(n >> 6) & 63]!
-    if (c !== undefined) out += ALPHABET[n & 63]!
-  }
-  return out
-}
-
 export function decode(text: string, member: string): Bytes {
   if (text.length % 4 === 1) throw dom('DataError', `The JWK member ${member} is not valid base64url.`)
   const out = new Uint8Array(Math.floor((text.length * 3) / 4))
@@ -123,20 +111,7 @@ export function checkOps(jwk: Jwk, usages: readonly KeyUsage[], extractable: boo
 }
 
 const stringify = JSON.stringify
-const parse = JSON.parse
 
 export function jwkBytes(jwk: Jwk): Bytes {
   return new TextEncoder().encode(stringify(toObject(jwk))) as Bytes
-}
-
-export function parseJwk(bytes: Uint8Array, failure: Failure): Jwk {
-  let result: unknown
-  try {
-    result = parse(new TextDecoder('utf-8').decode(bytes))
-  } catch {
-    throw dom('DataError', 'The unwrapped key is not a JSON Web Key.')
-  }
-  const jwk = toJwk(result, failure)
-  if (jwk.kty === undefined) throw dom('DataError', 'The unwrapped JSON Web Key has no kty member.')
-  return jwk
 }
