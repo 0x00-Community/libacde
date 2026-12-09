@@ -22,14 +22,14 @@ crate::host::binding::natives! { pub(super) FILES:
             let file = dir.open(&path).map_err(error)?;
             if !file.metadata().map_err(error)?.is_file() { return Err(error("readData needs a regular file")); }
             let mut bytes = Vec::new();
-            file.take(super::MAX_BODY as u64 + 1).read_to_end(&mut bytes).map_err(error)?;
-            if bytes.len() > super::MAX_BODY { return Err(error("the data file is too large")); }
+            file.take(super::MAX_FILE as u64 + 1).read_to_end(&mut bytes).map_err(error)?;
+            if bytes.len() > super::MAX_FILE { return Err(error("the data file is too large")); }
             Ok(bytes.into())
         })
     }
     "writeData" => fn write(args) {
         let data = args.bytes(1).ok_or_else(|| error("writeData needs bytes"))?;
-        if data.len() > super::MAX_BODY { return Err(error("the data file is too large")); }
+        if data.len() > super::MAX_FILE { return Err(error("the data file is too large")); }
         target(args.string(0), move |dir, path| {
             dir.write(path, data).map_err(error)?;
             Ok(Value::Undefined)

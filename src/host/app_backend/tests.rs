@@ -120,7 +120,7 @@ export default {
                 method.into(),
                 path.into(),
                 vec![],
-                body.map(Into::into),
+                body.map(|body| Upload::Bytes(body.into())),
                 Arc::new(move |event, done| {
                     let sent = send.send(event).is_ok();
                     _ = done.send(());
@@ -215,9 +215,14 @@ fn forget(route: &str) {
 }
 
 fn asked(route: &str, path: &str, patience: Patience) -> Result<(u16, String), String> {
-    let (route, path) = (route.to_owned(), path.to_owned());
+    exchanged(route, "GET", path, None, patience)
+}
+
+fn exchanged(route: &str, method: &str, path: &str, body: Option<Upload>, patience: Patience) -> Result<(u16, String), String> {
+    let (route, method, path) = (route.to_owned(), method.to_owned(), path.to_owned());
     ntex::rt::System::build().name("acde-backend-test").build(ntex::rt::DefaultRuntime).block_on(async move {
-        let incoming = respond(&route, PORT, "GET".into(), path, vec![], None, patience).await?;
+        let headers = body.as_ref().and_then(Upload::size).map(|size| ("content-length".to_owned(), size.to_string())).into_iter().collect();
+        let incoming = respond(&route, PORT, method, path, headers, body, patience).await?;
         let Event::Head { status, .. } = incoming.next().await? else { return Err("no response head".to_owned()) };
         let mut body = Vec::new();
         loop {
@@ -350,6 +355,73 @@ export default {
     stopped(route);
     launch(route, "ends", &scratch);
     assert_eq!(fetched(route, "/during"), (Some(200), "part".into(), Some("the application backend exited with code 5 in the middle of its response".into())));
+    stopped(route);
+    forget(route);
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+struct Producer {
+    taken: Arc<AtomicU32>,
+    done: std::thread::JoinHandle<bool>,
+}
+
+fn produce(pieces: usize, size: usize) -> (Upload, Producer) {
+    let (sender, received) = crate::runtime::pieces();
+    let taken = Arc::new(AtomicU32::new(0));
+    let counted = Arc::clone(&taken);
+    let done = std::thread::spawn(move || {
+        for index in 0..pieces {
+            let counted = Arc::clone(&counted);
+            let piece = crate::runtime::Piece {
+                bytes: ntex::util::Bytes::from(vec![index as u8; size]),
+                taken: Box::new(move || _ = counted.fetch_add(1, Ordering::SeqCst)),
+            };
+            if sender.send_blocking(crate::runtime::Sent::Piece(piece)).is_err() {
+                return false;
+            }
+        }
+        sender.send_blocking(crate::runtime::Sent::End).is_ok()
+    });
+    (Upload::Stream { size: Some((pieces * size) as u64), pieces: received }, Producer { taken, done })
+}
+
+#[test]
+fn a_streamed_body_reaches_the_backend_only_as_fast_as_it_reads() {
+    let route = "app-backend:996";
+    let server = r#"export default {
+  async fetch(request) {
+    const path = new URL(request.url).pathname
+    if (path === '/ignore') return new Response('not yours', { status: 401 })
+    const reader = request.body.getReader()
+    let total = 0, pieces = 0
+    for (;;) {
+      const part = await reader.read()
+      if (part.done) break
+      total += part.value.length
+      if (++pieces === 1) await new Promise((done) => setTimeout(done, 600))
+    }
+    return Response.json({ total, length: request.headers.get('content-length') })
+  },
+}
+"#;
+    let scratch = launched(route, "uploads", server);
+    let (body, producer) = produce(32, 256 * 1024);
+    let taken = Arc::clone(&producer.taken);
+    let watching = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        taken.load(Ordering::SeqCst)
+    });
+    let answer = exchanged(route, "POST", "/count", Some(body), PATIENT);
+    let while_waiting = watching.join().unwrap();
+    assert!((1..=3).contains(&while_waiting), "{while_waiting} pieces were taken while the backend read none");
+    assert_eq!(answer, Ok((200, format!(r#"{{"total":{},"length":"{}"}}"#, 32 * 256 * 1024, 32 * 256 * 1024))));
+    assert!(producer.done.join().unwrap());
+    assert_eq!(producer.taken.load(Ordering::SeqCst), 32);
+
+    let (body, producer) = produce(4096, 256 * 1024);
+    assert_eq!(exchanged(route, "POST", "/ignore", Some(body), PATIENT), Ok((401, "not yours".into())));
+    assert!(!producer.done.join().unwrap(), "the producer was not told the body is no longer wanted");
+    assert!(producer.taken.load(Ordering::SeqCst) < 8);
     stopped(route);
     forget(route);
     fs::remove_dir_all(scratch).unwrap();

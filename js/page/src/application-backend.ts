@@ -24,7 +24,7 @@ interface Info {
 export interface ApplicationBackendNative {
   readonly info: Info
   ready(
-    fetch: (id: number, method: string, path: string, headers: Header[], body: Uint8Array | null) => void,
+    fetch: (id: number, method: string, path: string, headers: Header[], body: Uint8Array | number | null) => void,
     stop: () => void,
     cancel: (id: number) => void,
   ): void
@@ -33,6 +33,8 @@ export interface ApplicationBackendNative {
   replyChunk(id: number, bytes: Uint8Array): Promise<boolean>
   replyEnd(id: number): Promise<boolean>
   replyFailed(id: number): void
+  readBody(id: number): Promise<Uint8Array | null>
+  dropBody(id: number): void
   call(line: string): boolean
   exit(code: number): void
   spawnWorker(url: string, args: readonly string[], event: WorkerEvent): number
@@ -134,8 +136,18 @@ export async function installApplicationBackend(host: HostNative, native: Applic
       const controller = new globalThis.AbortController()
       active.set(id, controller)
       let headed = false
+      const streamed = typeof body === 'number' ? new ReadableStream<Uint8Array>({
+        async pull(stream) {
+          const piece = await native.readBody(id)
+          if (piece === null) stream.close()
+          else stream.enqueue(piece)
+        },
+        cancel() {
+          native.dropBody(id)
+        },
+      }, { highWaterMark: 0 }) : body
       void Promise.resolve().then(async () => {
-        const request = new Request(`http://localhost:${info.port}${path}`, { method, headers, body: body ?? undefined, signal: controller.signal })
+        const request = new Request(`http://localhost:${info.port}${path}`, { method, headers, body: streamed ?? undefined, duplex: 'half', signal: controller.signal })
         const response = await fetch(request)
         if (!(response instanceof Response)) throw new TypeError('application backend fetch must return a Response')
         headed = native.replyHead(id, response.status, [...response.headers])
@@ -160,7 +172,10 @@ export async function installApplicationBackend(host: HostNative, native: Applic
         console.error(error)
         if (!headed && native.replyHead(id, 500, [])) await native.replyEnd(id)
         else native.replyFailed(id)
-      }).finally(() => { active.delete(id) })
+      }).finally(() => {
+        active.delete(id)
+        native.dropBody(id)
+      })
     }, () => shutdown(0), (id) => active.get(id)?.abort())
   } catch (error) {
     console.error(error)

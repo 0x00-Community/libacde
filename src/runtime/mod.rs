@@ -59,7 +59,8 @@ pub use devices::{DevCall, Devices, Topic};
 pub use devtools::{GUEST_KEY, dev_mode, managed};
 #[cfg(target_os = "linux")]
 pub use fcitx::{Fcitx, ImeController, ImeEntry, ImeGroup, ime_apply, ime_catalog, ime_state};
-pub use fetch::{Deliver, Dial, Event as FetchEvent, FetchClient};
+pub(crate) use fetch::Chunks;
+pub use fetch::{Deliver, Dial, Event as FetchEvent, FetchClient, PIECES_IN_FLIGHT, Piece, Sent, Upload, pieces};
 #[cfg(unix)]
 pub use fs::hand_fds;
 pub use fs::{Dropped, EntryKind, Files, Finder, FsCall, FsError, FsReply, LentFile, LentRoot, MAX_CHUNK, Opened, Outgoing, PickedFolders, Range, Workspace};
@@ -78,6 +79,7 @@ pub use portal::{Appearance, Filter as PortalFilter, choose_folder, open_files, 
 #[cfg(target_os = "linux")]
 pub use power::{Power, PowerCall, backlight_brightness};
 pub use proxy::backend_variables as backend_proxy_variables;
+pub(crate) use rt::spawn;
 #[cfg(target_os = "linux")]
 pub(crate) use sound::pw_context;
 #[cfg(target_os = "linux")]

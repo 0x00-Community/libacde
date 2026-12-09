@@ -18,10 +18,13 @@ use crate::host::{
     modules,
 };
 use crate::runtime::time_zone::LocalZone;
+use crate::runtime::{Chunks, Upload};
+use futures_util::StreamExt;
 
 const PREFIX: &str = "app-backend:";
 const SCHEME: &str = "acde-app-backend";
-const MAX_BODY: usize = 272 * 1024 * 1024;
+const INLINE: usize = 1 << 20;
+const MAX_FILE: usize = 272 * 1024 * 1024;
 const PATIENCE: Patience = Patience { notice: Duration::from_secs(10), limit: Duration::from_secs(300) };
 
 #[derive(Clone, Copy)]
@@ -300,6 +303,7 @@ struct Endpoint {
     on_answer: Mutex<Option<Callback>>,
     next: AtomicU32,
     pending: Mutex<HashMap<u32, async_channel::Sender<Event>>>,
+    bodies: Mutex<HashMap<u32, Chunks>>,
 }
 
 static ROUTES: LazyLock<Mutex<HashMap<String, Arc<Route>>>> = LazyLock::new(Mutex::default);
@@ -349,6 +353,7 @@ struct RequestGuard(Arc<Endpoint>, u32);
 
 impl Drop for RequestGuard {
     fn drop(&mut self) {
+        lock(&self.0.bodies).remove(&self.1);
         if lock(&self.0.pending).remove(&self.1).is_some()
             && let Some(cancel) = lock(&self.0.cancel).as_ref()
         {
@@ -363,9 +368,9 @@ pub(crate) async fn request(
     method: String,
     path: String,
     headers: Vec<(String, String)>,
-    bytes: Option<Vec<u8>>,
+    body: Option<Upload>,
 ) -> Result<Incoming, String> {
-    respond(route, port, method, path, headers, bytes, PATIENCE).await
+    respond(route, port, method, path, headers, body, PATIENCE).await
 }
 
 async fn respond(
@@ -374,12 +379,9 @@ async fn respond(
     method: String,
     path: String,
     headers: Vec<(String, String)>,
-    bytes: Option<Vec<u8>>,
+    body: Option<Upload>,
     patience: Patience,
 ) -> Result<Incoming, String> {
-    if bytes.as_ref().is_some_and(|body| body.len() > MAX_BODY) {
-        return Ok(Incoming::refused(413));
-    }
     let found = Route::find(route).ok_or_else(|| "the application backend is not running".to_owned())?;
     let (endpoint, handler, id, events) = loop {
         let (endpoint, handler) = found.ready(port, patience).await?;
@@ -396,9 +398,18 @@ async fn respond(
         drop(pending);
         break (endpoint, handler, id, events);
     };
+    let body = match body {
+        None => Value::Null,
+        Some(Upload::Bytes(bytes)) if bytes.len() <= INLINE => Value::from(bytes.to_vec()),
+        Some(upload) => {
+            let size = upload.size().map_or(-1.0, |size| size as f64);
+            lock(&endpoint.bodies).insert(id, upload.chunks(INLINE));
+            Value::Number(size)
+        }
+    };
     let guard = RequestGuard(endpoint, id);
     let headers = headers.into_iter().map(|(key, value)| Value::from(vec![key, value])).collect();
-    if !handler.call(vec![id.into(), method.into(), path.into(), Value::Array(headers), bytes.map(Value::from).unwrap_or(Value::Null)]) {
+    if !handler.call(vec![id.into(), method.into(), path.into(), Value::Array(headers), body]) {
         return Err("the application backend stopped before it took the request".into());
     }
     Ok(Incoming { events, request: Some(guard) })
@@ -589,6 +600,28 @@ crate::host::binding::natives! { REALM:
     "replyEnd" => fn reply_end(args) {
         send_response(args.u32(0), Event::End, true)
     }
+    "readBody" => fn read_body(args) {
+        let id = args.u32(0);
+        let (endpoint, chunks) = inside(|endpoint, _| Ok((Arc::clone(endpoint), lock(&endpoint.bodies).remove(&id))))?;
+        let Some(mut chunks) = chunks else { return Err(error("the request is over; its body can no longer be read")) };
+        let (later, settle) = Later::deferred();
+        crate::runtime::spawn(async move {
+            match chunks.next().await {
+                Some(Ok(bytes)) => {
+                    if lock(&endpoint.pending).contains_key(&id) {
+                        lock(&endpoint.bodies).insert(id, chunks);
+                    }
+                    settle.ok(Value::from(bytes.to_vec()));
+                }
+                Some(Err(why)) => settle.fail(error(why)),
+                None => settle.ok(Value::Null),
+            }
+        });
+        Ok(Value::Later(later))
+    }
+    "dropBody" => fn drop_body(args) {
+        inside(|endpoint, _| { lock(&endpoint.bodies).remove(&args.u32(0)); Ok(Value::Undefined) })
+    }
     "replyFailed" => fn failed(args) {
         inside(|endpoint, _| { lock(&endpoint.pending).remove(&args.u32(0)); Ok(Value::Undefined) })
     }
@@ -636,7 +669,7 @@ crate::host::binding::natives! { pub(crate) LAUNCHER:
             app: options.app.clone(), route: Arc::clone(&route), ended: OnceLock::new(),
             port: options.port, isolate: Mutex::new(None), close: Mutex::new(None), stopping: AtomicBool::new(false),
             handler: Mutex::new(None), shutdown: Mutex::new(None), cancel: Mutex::new(None), on_call, on_answer: Mutex::new(None),
-            pending: Mutex::default(), next: AtomicU32::new(1),
+            pending: Mutex::default(), bodies: Mutex::default(), next: AtomicU32::new(1),
         });
         {
             let mut state = lock(&route.state);

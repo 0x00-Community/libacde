@@ -5,18 +5,19 @@ use crate::runtime::sync::Locked;
 use futures_channel::oneshot;
 use futures_util::{StreamExt, future::AbortHandle};
 use ntex::connect::{Connect, ConnectError};
-use ntex::http::{Method, header};
+use ntex::http::{Method, body::SizedStream, header};
 use ntex::io::{Filter, Io, IoBoxed, Sealed};
 use ntex::service::fn_service;
 use ntex::time::{Deadline, Millis, Seconds};
 use ntex::url::Url;
-use ntex::util::{BytePageSize, Bytes};
+use ntex::util::BytePageSize;
 use ntex::ws::{CloseCode, CloseReason, Codec, Message, WsClient, WsClientConfig};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     future::{Future, poll_fn},
     pin::pin,
+    rc::Rc,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
@@ -24,6 +25,8 @@ use std::{
     task::Poll,
     time::{Duration, Instant},
 };
+pub(crate) use upload::Chunks;
+pub use upload::{PIECES_IN_FLIGHT, Piece, Sent, Upload, pieces};
 
 const HANDSHAKE: Seconds = Seconds(30);
 const CLOSING: Duration = Duration::from_secs(5);
@@ -244,11 +247,11 @@ pub(crate) struct Exchange {
     path: String,
     host: String,
     headers: Vec<(String, String)>,
-    body: Option<Bytes>,
+    body: Option<Upload>,
 }
 
 impl Exchange {
-    fn new(to: Dial, method: String, path: String, pairs: Vec<Vec<String>>, body: Option<Bytes>) -> Result<Self, String> {
+    fn new(to: Dial, method: String, path: String, pairs: Vec<Vec<String>>, body: Option<Upload>) -> Result<Self, String> {
         let to = to.check(&path, &["http", "https"])?;
         if !is_token(&method) {
             return Err("method must be an HTTP token".into());
@@ -269,13 +272,11 @@ impl Exchange {
         {
             let mut headers = self.headers;
             headers.push(("host".into(), self.host));
-            if let Some(body) = &self.body {
-                headers.push(("content-length".into(), body.len().to_string()));
+            if let Some(size) = self.body.as_ref().and_then(Upload::size) {
+                headers.push(("content-length".into(), size.to_string()));
             }
             use crate::host::app_backend::Event as BackendEvent;
-            let reply = crate::host::app_backend::request(app, *port, self.method, self.path, headers, self.body.map(|body| body.to_vec()))
-                .await
-                .map_err(Stop::Failed)?;
+            let reply = crate::host::app_backend::request(app, *port, self.method, self.path, headers, self.body).await.map_err(Stop::Failed)?;
             let BackendEvent::Head { status, headers } = reply.next().await.map_err(|why| Stop::Failed(format!("{why} before it answered")))? else {
                 return Err(Stop::Failed("the application backend sent no response headers".into()));
             };
@@ -317,7 +318,15 @@ impl Exchange {
             request = request.header(name.as_str(), value.as_str());
         }
         let sent = match self.body {
-            Some(body) => request.send_body(body).await,
+            Some(Upload::Bytes(body)) => request.send_body(body).await,
+            Some(Upload::Stream { size: Some(size), pieces }) => {
+                let chunks = Upload::Stream { size: Some(size), pieces }.chunks(BATCH);
+                let chunks = chunks.map(|chunk| chunk.map_err(|why| Rc::new(std::io::Error::other(why)) as Rc<dyn std::error::Error>));
+                request.send_body(SizedStream::new(size, chunks)).await
+            }
+            Some(streamed @ Upload::Stream { size: None, .. }) => {
+                request.send_stream(streamed.chunks(BATCH).map(|chunk| chunk.map_err(std::io::Error::other))).await
+            }
             None => request.send().await,
         };
         if let Some(dialed) = dialed {
@@ -631,7 +640,7 @@ impl FetchClient {
         }
     }
 
-    pub fn request(&self, to: Dial, method: String, path: String, headers: Vec<Vec<String>>, body: Option<Bytes>, deliver: Deliver) -> Result<u32, String> {
+    pub fn request(&self, to: Dial, method: String, path: String, headers: Vec<Vec<String>>, body: Option<Upload>, deliver: Deliver) -> Result<u32, String> {
         Ok(self.exchange(Exchange::new(to, method, path, headers, body)?, Delivered(deliver)))
     }
 
@@ -669,3 +678,4 @@ impl Drop for FetchClient {
 
 #[cfg(test)]
 mod tests;
+mod upload;

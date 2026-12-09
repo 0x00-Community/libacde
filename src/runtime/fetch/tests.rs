@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime::http::frames;
+use ntex::util::Bytes;
 use std::io::{BufRead, Read, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream as StdStream;
@@ -73,7 +74,7 @@ fn request(socket: &str, method: &str, path: &str, headers: &[(&str, &str)], bod
         path: path.into(),
         host: "localhost".into(),
         headers: headers.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
-        body: body.map(Bytes::copy_from_slice),
+        body: body.map(|body| Upload::Bytes(Bytes::copy_from_slice(body))),
     }
 }
 
@@ -146,7 +147,7 @@ fn remote_url_over_tcp() {
         "POST".into(),
         String::new(),
         vec![vec!["Origin".into(), "http://acde.local".into()]],
-        Some(Bytes::from_static(b"hi")),
+        Some(Upload::Bytes(Bytes::from_static(b"hi"))),
     )
     .expect("a valid request");
     let (sender, events) = channel();
@@ -613,7 +614,7 @@ fn channel_exchange_past_the_initial_credit() {
     let client = FetchClient::default();
     let body: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
     let to = Dial::App { app: "fetch.channel.test".into(), port: 3000 };
-    let mut exchange = Exchange::new(to, "POST".into(), "/echo".into(), vec![], Some(Bytes::copy_from_slice(&body))).expect("valid");
+    let mut exchange = Exchange::new(to, "POST".into(), "/echo".into(), vec![], Some(Upload::Bytes(Bytes::copy_from_slice(&body)))).expect("valid");
     exchange.host = "localhost:3000".into();
     client.exchange(exchange, sender);
     std::thread::sleep(Duration::from_millis(200));
@@ -704,4 +705,117 @@ fn app_dials_are_checked() {
     assert!(Exchange::new(to(""), "GET".into(), "/".into(), vec![], None).is_err());
     assert!(Exchange::new(to("x"), "GET".into(), "no-slash".into(), vec![], None).is_err());
     assert!(Exchange::new(to("x"), "GET".into(), "/".into(), vec![], None).is_ok());
+}
+
+fn streamed(parts: &[&'static [u8]], last: Sent, size: Option<u64>) -> Upload {
+    let (sender, pieces) = super::pieces();
+    let parts = parts.to_vec();
+    std::thread::spawn(move || {
+        for part in parts {
+            let piece = Piece { bytes: Bytes::from_static(part), taken: Box::new(|| ()) };
+            if sender.send_blocking(Sent::Piece(piece)).is_err() {
+                return;
+            }
+        }
+        _ = sender.send_blocking(last);
+    });
+    Upload::Stream { size, pieces }
+}
+
+fn uploaded(reader: &mut std::io::BufReader<std::net::TcpStream>, lines: &[String]) -> std::io::Result<Vec<u8>> {
+    if let Some(length) = lines.iter().find_map(|line| line.strip_prefix("content-length: ")) {
+        let mut body = vec![0; length.parse().expect("a length")];
+        reader.read_exact(&mut body)?;
+        return Ok(body);
+    }
+    assert!(lines.contains(&"transfer-encoding: chunked".to_owned()), "{lines:?}");
+    let mut body = Vec::new();
+    loop {
+        let mut size = String::new();
+        reader.read_line(&mut size)?;
+        let size = usize::from_str_radix(size.trim(), 16).map_err(std::io::Error::other)?;
+        let mut chunk = vec![0; size + 2];
+        reader.read_exact(&mut chunk)?;
+        if size == 0 {
+            return Ok(body);
+        }
+        body.extend_from_slice(&chunk[..size]);
+    }
+}
+
+fn upload_server(requests: usize) -> (u16, std::thread::JoinHandle<Vec<(Vec<String>, Vec<u8>)>>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for _ in 0..requests {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+            let mut lines = Vec::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                let line = line.trim_end().to_ascii_lowercase();
+                if line.is_empty() {
+                    break;
+                }
+                lines.push(line);
+            }
+            if lines.is_empty() {
+                continue;
+            }
+            let Ok(body) = uploaded(&mut reader, &lines) else { continue };
+            _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            seen.push((lines, body));
+        }
+        seen
+    });
+    (port, server)
+}
+
+fn posted(client: &FetchClient, port: u16, body: Upload) -> Vec<Event> {
+    let exchange = Exchange::new(Dial::Url(format!("http://127.0.0.1:{port}/up")), "POST".into(), String::new(), vec![], Some(body)).expect("valid");
+    let (sender, events) = channel();
+    client.exchange(exchange, sender);
+    let mut seen = Vec::new();
+    while let Some(event) = recv(&events) {
+        let last = matches!(event, Event::End | Event::Error(_));
+        seen.push(event);
+        if last {
+            break;
+        }
+    }
+    seen
+}
+
+#[test]
+fn a_streamed_body_with_a_size_has_a_content_length_and_one_without_is_chunked() {
+    let (port, server) = upload_server(2);
+    let client = unproxied();
+    let sized = posted(&client, port, streamed(&[b"abc", b"def"], Sent::End, Some(6)));
+    assert_eq!(sized.last(), Some(&Event::End), "{sized:?}");
+    let chunked = posted(&client, port, streamed(&[b"ghi", b"jk"], Sent::End, None));
+    assert_eq!(chunked.last(), Some(&Event::End), "{chunked:?}");
+    let seen = server.join().expect("server");
+    assert!(seen[0].0.contains(&"content-length: 6".to_owned()), "{:?}", seen[0].0);
+    assert_eq!(seen[0].1, b"abcdef");
+    assert!(seen[1].0.contains(&"transfer-encoding: chunked".to_owned()), "{:?}", seen[1].0);
+    assert_eq!(seen[1].1, b"ghijk");
+}
+
+#[test]
+fn a_streamed_body_that_fails_or_runs_short_fails_the_request_and_the_next_one_works() {
+    let (port, server) = upload_server(3);
+    let client = unproxied();
+    let failed = posted(&client, port, streamed(&[b"abc"], Sent::Failed("the file could not be read".into()), None));
+    assert!(matches!(failed.last(), Some(Event::Error(_))), "{failed:?}");
+    let short = posted(&client, port, streamed(&[b"abc"], Sent::End, Some(6)));
+    let Some(Event::Error(message)) = short.last() else { panic!("{short:?}") };
+    assert!(message.contains("ended after 3 of its 6 bytes"), "{message}");
+    let next = posted(&client, port, Upload::Bytes(Bytes::from_static(b"fine")));
+    assert_eq!(next.last(), Some(&Event::End), "{next:?}");
+    drop(client);
+    let _ = server.join();
 }

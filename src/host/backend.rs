@@ -5,15 +5,35 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_channel::oneshot;
 
-use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event};
+use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event, Piece, Sent, Upload};
 
-use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Slab, Value};
+use crate::host::binding::{Args, Callback, Error, ErrorKind, Input, Later, Settle, Slab, Value};
 
 const NAME: &str = "acde.backend";
+const MAX_PIECE: usize = 1 << 20;
 
 struct Open {
     connection: u32,
     websocket: bool,
+    upload: Option<async_channel::Sender<Sent>>,
+}
+
+struct Ack(Option<Settle>);
+
+impl Ack {
+    fn taken(mut self) {
+        if let Some(settle) = self.0.take() {
+            settle.ok(true.into());
+        }
+    }
+}
+
+impl Drop for Ack {
+    fn drop(&mut self) {
+        if let Some(settle) = self.0.take() {
+            settle.ok(false.into());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -156,7 +176,12 @@ fn arrived(id: u32, event: Event) -> Option<Vec<Value>> {
     Some(vec![event_value(event)])
 }
 
-fn open(on_event: Option<Callback>, websocket: bool, start: impl FnOnce(&FetchClient, Deliver) -> Result<u32, String>) -> Result<Value, Error> {
+fn open(
+    on_event: Option<Callback>,
+    websocket: bool,
+    upload: Option<async_channel::Sender<Sent>>,
+    start: impl FnOnce(&FetchClient, Deliver) -> Result<u32, String>,
+) -> Result<Value, Error> {
     let Some(on_event) = on_event else {
         return Err(Error::new(ErrorKind::Type, format!("{NAME}: onEvent is not a function")));
     };
@@ -168,7 +193,7 @@ fn open(on_event: Option<Callback>, websocket: bool, start: impl FnOnce(&FetchCl
         start(client, deliver)
     });
     let connection = started.map_err(|message| Error::new(ErrorKind::Type, format!("{NAME}: {message}")))?;
-    STATE.with(|s| s.borrow_mut().open.insert(id, Open { connection, websocket }));
+    STATE.with(|s| s.borrow_mut().open.insert(id, Open { connection, websocket, upload }));
     Ok(id.into())
 }
 
@@ -233,7 +258,7 @@ fn blocking_capped(
     let started = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let client = s.client.get_or_insert_with(FetchClient::default);
-        client.request(to, method, path, headers, body, deliver)
+        client.request(to, method, path, headers, body.map(Upload::Bytes), deliver)
     });
     let connection = match started {
         Ok(connection) => connection,
@@ -277,7 +302,9 @@ fn blocking_capped(
     }
 }
 
-fn idle_while<T>(_page: bool, wait: impl FnOnce() -> T) -> T { wait() }
+fn idle_while<T>(_page: bool, wait: impl FnOnce() -> T) -> T {
+    wait()
+}
 
 fn connection(args: &mut dyn Args, websocket: bool) -> Option<u32> {
     let id = args.f64(0) as u32;
@@ -290,18 +317,52 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         let method = args.string(1);
         let path = args.string(2);
         let headers = headers(args, 3)?;
-        let body = if args.given(4) {
-            match args.bytes(4) {
-                Some(bytes) => Some(ntex::util::Bytes::from(bytes)),
-                None => return Err(Error::new(ErrorKind::Type, format!("{NAME}: the body is a Uint8Array or null"))),
-            }
+        let (body, upload) = if !args.given(4) {
+            (None, None)
+        } else if let Some(bytes) = args.bytes(4) {
+            (Some(Upload::Bytes(ntex::util::Bytes::from(bytes))), None)
+        } else if let Input::Number(size) = args.input(4) {
+            let size = (size >= 0.0 && size.fract() == 0.0 && size <= u64::MAX as f64).then_some(size as u64);
+            let (sender, pieces) = crate::runtime::pieces();
+            (Some(Upload::Stream { size, pieces }), Some(sender))
         } else {
-            None
+            return Err(Error::new(ErrorKind::Type, format!("{NAME}: the body is a Uint8Array, the size of a streamed body (-1 when unknown) or null")));
         };
         let (path, headers) = scheme_request(&to, path, headers)?;
         let headers = stamped(&to, headers);
         let on_event = args.callback(5);
-        open(on_event, false, |client, deliver| client.request(to, method, path, headers, body, deliver))
+        open(on_event, false, upload, |client, deliver| client.request(to, method, path, headers, body, deliver))
+    }
+    "write" => fn write(args) {
+        let id = args.f64(0) as u32;
+        let Some(bytes) = args.bytes(1) else {
+            return Err(Error::new(ErrorKind::Type, format!("{NAME}: a body piece is a Uint8Array")));
+        };
+        if bytes.len() > MAX_PIECE {
+            return Err(Error::new(ErrorKind::Range, format!("{NAME}: a body piece is at most {MAX_PIECE} bytes")));
+        }
+        let Some(upload) = STATE.with(|s| s.borrow().open.get(&id).and_then(|open| open.upload.clone())) else {
+            return Ok(false.into());
+        };
+        let (later, settle) = Later::deferred();
+        let ack = Ack(Some(settle));
+        let piece = Piece { bytes: ntex::util::Bytes::from(bytes), taken: Box::new(move || ack.taken()) };
+        match upload.try_send(Sent::Piece(piece)) {
+            Ok(()) => Ok(Value::Later(later)),
+            Err(async_channel::TrySendError::Full(_)) => {
+                Err(Error::new(ErrorKind::Error, format!("{NAME}: at most {} body pieces wait at once", crate::runtime::PIECES_IN_FLIGHT)))
+            }
+            Err(async_channel::TrySendError::Closed(_)) => Ok(Value::Later(later)),
+        }
+    }
+    "finish" => fn finish(args) {
+        let id = args.f64(0) as u32;
+        let failed = args.given(1).then(|| args.string(1));
+        let upload = STATE.with(|s| s.borrow_mut().open.get_mut(&id).and_then(|open| open.upload.take()));
+        if let Some(upload) = upload {
+            _ = upload.try_send(failed.map_or(Sent::End, Sent::Failed));
+        }
+        Ok(Value::Undefined)
     }
     "requestSync" => fn request_sync(args) {
         let to = dial(args, 0)?;
@@ -346,7 +407,7 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         let (path, headers) = scheme_request(&to, path, headers)?;
         let headers = stamped(&to, headers);
         let on_event = args.callback(4);
-        open(on_event, true, |client, deliver| client.websocket(to, path, headers, protocols, deliver))
+        open(on_event, true, None, |client, deliver| client.websocket(to, path, headers, protocols, deliver))
     }
     "abort" => fn abort(args) {
         let id = args.f64(0) as u32;
