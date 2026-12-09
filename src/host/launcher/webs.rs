@@ -44,7 +44,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
     let entitled = j8web::entitled::Entitled::launched(&init);
     let start = j8web::Start {
         name,
-        init: init.to_string(),
+        init: entitled.shown(init),
         env,
         mailbox: mailbox.clone(),
         upstream: Some(on_message),

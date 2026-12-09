@@ -48,6 +48,18 @@ impl Entitled {
         Self { resources: resources_of(init), page, schemes: if window { schemes_of(init) } else { Vec::new() }, serves_schemes: window && app }
     }
 
+    pub(crate) fn prefixes(&self) -> serde_json::Value {
+        self.resources.iter().map(|r| serde_json::json!({ "prefix": r.prefix, "dirs": [] })).collect()
+    }
+
+    pub(crate) fn shown(&self, mut init: serde_json::Value) -> String {
+        if let Some(fields) = init.as_object_mut() {
+            fields.remove("page");
+            fields.insert("resources".into(), self.prefixes());
+        }
+        init.to_string()
+    }
+
     pub(crate) fn frame(url: Option<&str>, parent: Vec<crate::render::Resource>) -> Self {
         let own = url.and_then(|url| url::Url::parse(url).ok()).is_some_and(|url| url.origin().ascii_serialization() == crate::host::dom::ORIGIN);
         Self { resources: if own { parent } else { Vec::new() }, ..Self::default() }
@@ -79,6 +91,13 @@ mod tests {
         assert_eq!(desktop.page.as_deref(), Some(std::path::Path::new("/d/index.html")));
         assert!(desktop.schemes.is_empty() && !desktop.serves_schemes, "a desktop serves no app schemes");
         assert!(Entitled::launched(&serde_json::json!({ "kind": "window", "resources": "/" })).resources.is_empty());
+    }
+
+    #[test]
+    fn a_page_sees_its_roots_prefixes_but_not_their_folders_or_its_page_file() {
+        let init = serde_json::json!({ "kind": "desktop", "name": "d", "page": "/d/index.html", "resources": [{ "prefix": "/ui/", "dirs": ["/d/dist/ui/"] }] });
+        let shown: serde_json::Value = serde_json::from_str(&Entitled::launched(&init).shown(init)).unwrap();
+        assert_eq!(shown, serde_json::json!({ "kind": "desktop", "name": "d", "resources": [{ "prefix": "/ui/", "dirs": [] }] }));
     }
 
     #[test]

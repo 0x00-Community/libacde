@@ -38,14 +38,13 @@ fn described(
     (width, height, scale): (u32, u32, f64),
     entitled: &crate::host::j8web::entitled::Entitled,
 ) -> String {
-    let resources: Vec<_> = entitled.resources.iter().map(|r| serde_json::json!({ "prefix": r.prefix, "dirs": r.dirs })).collect();
     init.extend([
         ("kind".to_owned(), "frame".into()),
         ("name".to_owned(), name.into()),
         ("width".to_owned(), width.into()),
         ("height".to_owned(), height.into()),
         ("scale".to_owned(), scale.into()),
-        ("resources".to_owned(), resources.into()),
+        ("resources".to_owned(), entitled.prefixes()),
     ]);
     serde_json::Value::Object(init).to_string()
 }

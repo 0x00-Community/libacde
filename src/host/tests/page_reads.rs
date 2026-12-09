@@ -60,7 +60,7 @@ fn start(init: &serde_json::Value, sys: bool, entitled: super::entitled::Entitle
     let none = serde_json::json!({});
     super::Start {
         name: "probe".into(),
-        init: init.to_string(),
+        init: entitled.shown(init.clone()),
         env: vec![("HOME".into(), "/home/probe".into()), ("ACDE_DEV".into(), "1".into()), ("AWS_SECRET_ACCESS_KEY".into(), MARKER.into())],
         mailbox: super::spawn::Mailbox::default(),
         upstream: None,
@@ -112,6 +112,8 @@ const leaked = (bytes) => bytes != null && String.fromCharCode(...new Uint8Array
 const attempt = (f) => { try { return f() } catch (error) { return null } }
 export default async function (n) {
   const leaks = []
+  const shown = JSON.stringify(n.host.init())
+  if (shown.includes('j8probe')) leaks.push(`init ${shown}`)
   const own = n.host.readAsset('http://acde.local/index.html')
   const ownSeen = own != null && String.fromCharCode(...new Uint8Array(own)).includes('own')
   const urls = [
