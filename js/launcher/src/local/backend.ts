@@ -339,7 +339,7 @@ export class DesktopBackend {
       return this.#options.log(`desktop backend not started: ${missing}`)
     }
     const generation = ++this.#generation
-    const argv = [bun!, entry as string, ...(this.#options.target().program?.args ?? [])]
+    const argv = [bun!, '--no-install', entry as string, ...(this.#options.target().program?.args ?? [])]
     this.#ended = new Promise((done) => (this.#end = done))
     this.#served = false
     this.#mtime = stat(entry as string)?.mtimeMs ?? 0

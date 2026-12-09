@@ -138,7 +138,8 @@
     10 秒没收到 `pending` 回 `no_handler` 并给页面发 `cancel`; 页面经 `actions.event` (只许应用页面) 回 `pending`、`progress` 和结果, 前两种作这个请求的 update (`Shell.devUpdate`) 发回问的那条连接,
     结果检查形状后加上 `approved: false` 作应答 (宿主上没有系统总管, 没人批这次调用). 取消和页面关掉都结束这次调用. 64 KiB 上限和 `untrusted` 只由管家加.
   - 桌面后台 (`local/backend.ts`, libacde-next #59): acdes 由 systemd 起桌面清单 `backend.unit`、用 `SCM_RIGHTS` 交连接 (acdes `docs/agents/manager/backend.md`);
-    宿主上没有这一套, 本地会话照清单的 `backend.program` 自己起: 先于服务, 用 PATH 上的 `bun` 跑包里的 `entry` (实际路径出了包、文件不在、没有 bun 时
+    宿主上没有这一套, 本地会话照清单的 `backend.program` 自己起: 先于服务, 用 PATH 上的 `bun --no-install` 跑包里的 `entry` (打包好的程序不在运行时装依赖: 缺包就是模块找不到的错, 写进后台的日志; 不带这个开关,
+    Bun 在包和上级目录都找不到 `node_modules` 时会把缺的包下载进 `~/.bun`, 没网时卡住, libacde #58; 实际路径出了包、文件不在、没有 bun 时
     只记一行不起, 开发重载再试), 工作目录是包目录, 环境只给 `BACKEND_ENV` 那几项 (HOME、PATH、语言、XDG 目录等, 和 systemd 单元一样干净; 开发时另带
     `ACDE_DEV`) 加代理变量和 `ACDE_MANAGER=stdio`. 会话没有 `XDG_RUNTIME_DIR` (macOS) 时另给它本会话自己的 `<ownRuntimeDir>/<会话 pid>/@b` (0700,
     像 systemd 给单元的 `/run/user/<uid>`, 但一个会话一个, 两个并行会话的后台不会抢对方的套接字; 名字短是因为后台在它下面的套接字路径在 macOS 很长的

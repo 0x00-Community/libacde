@@ -106,7 +106,7 @@ describe('the desktop backend of acdev dev\'s local session (#59)', () => {
     const { host, processes, logs } = backend()
     host.start()
     const { argv, env, cwd } = processes.last()
-    assert.deepEqual(argv, ['/bin/bun', '/pkg/dist/backend/main.js', 'serve'])
+    assert.deepEqual(argv, ['/bin/bun', '--no-install', '/pkg/dist/backend/main.js', 'serve'], 'a missing package fails, Bun never installs one (#58)')
     assert.equal(cwd, '/pkg')
     assert.deepEqual(env, { HOME: '/home/dev', PATH: '/bin', ACDE_DEV: '1', XDG_RUNTIME_DIR: '/run/acde/4242/@b', ACDE_MANAGER: 'stdio' }, 'only the allowed variables, never SECRET_TOKEN')
     assert.deepEqual(folders.splice(0), ['private /run/acde/4242/@b'], 'its own runtime folder: the session has none')
