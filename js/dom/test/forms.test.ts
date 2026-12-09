@@ -340,3 +340,14 @@ test('editing history: typing runs, deletes and pastes undo and redo with their 
   assert.equal(web.run(`document.getElementById('ed').textContent`), 'hello!')
   assert.deepEqual(log(), [])
 })
+
+test('a control in the first legend of a disabled fieldset is not disabled', async () => {
+  using web = createWeb()
+  await web.internals.loadPage(`<!doctype html><html><body>
+    <fieldset disabled><legend><input id="first" value="a"></legend><legend><input id="second" value="b"></legend><input id="body" value="c">
+      <fieldset><legend><input id="nested" value="d"></legend></fieldset></fieldset>
+    <fieldset disabled><div><legend><input id="deep" value="e"></legend></div></fieldset>
+  </body></html>`)
+  assert.deepEqual(web.json(`['first', 'second', 'body', 'nested', 'deep'].map((id) => document.getElementById(id).willValidate)`), [true, false, false, false, false])
+  assert.deepEqual(web.json(`['first', 'second', 'body', 'nested', 'deep'].map((id) => (document.getElementById(id).focus(), document.activeElement.id))`), ['first', 'first', 'first', 'first', 'first'])
+})

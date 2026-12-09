@@ -3,6 +3,7 @@ import { Event, fire } from '../core/event'
 import { getters, host, queueTask, tag } from '../core/host'
 import { Blob, File } from '../core/blob'
 import { NONE } from '../native'
+import { disabledNode } from './disabled'
 import { legacy } from './legacy'
 import { invokePopover, popoverTarget } from './popover'
 import { URL } from '../core/url'
@@ -61,8 +62,7 @@ function labelsOf(element: Element): NodeList {
 }
 
 export function disabledControl(element: Element): boolean {
-  const id = element[ID]
-  return dom.hasAttribute(id, 'disabled') || dom.closest(id, 'fieldset[disabled] *') !== NONE
+  return disabledNode(element[ID])
 }
 
 const VALIDITY = ['valueMissing', 'typeMismatch', 'patternMismatch', 'tooShort', 'rangeUnderflow', 'rangeOverflow'] as const

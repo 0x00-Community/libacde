@@ -1,5 +1,6 @@
 import { fire } from '../core/event'
 import { NONE, NodeType } from '../native'
+import { disabledNode } from './disabled'
 import { FocusEvent } from './events'
 import type { Element } from './element'
 import { metricsOf } from './layout'
@@ -32,7 +33,7 @@ export function focusable(id: number): boolean {
     else candidate = editable(id)
   }
   if (!candidate) return false
-  if ((local === 'button' || local === 'input' || local === 'select' || local === 'textarea') && (dom.hasAttribute(id, 'disabled') || dom.closest(id, 'fieldset[disabled] *') !== NONE)) return false
+  if ((local === 'button' || local === 'input' || local === 'select' || local === 'textarea') && disabledNode(id)) return false
   if (dom.closest(id, '[inert]') !== NONE) return false
   return metricsOf(id) !== null || local === 'body' || local === 'html'
 }
