@@ -67,7 +67,6 @@ impl AsRef<[u8]> for Store {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
-    #[allow(dead_code)]
     ArrayBuffer,
     Uint8,
     Int32,

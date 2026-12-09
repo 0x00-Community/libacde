@@ -107,7 +107,7 @@ test('encoding, URL, structuredClone, crypto, atob, MessageChannel, AbortSignal.
   assert.deepEqual(web.host.logs, [[0, 'logged x 5 { k: [ 1 ] }'], [1, '<body>']])
 })
 
-test('crypto.subtle.digest: SHA-1/256/384/512 off the page thread, input copied at call time, WebCrypto errors; nothing else', async () => {
+test('crypto.subtle.digest: SHA-1/256/384/512 off the page thread, input copied at call time, WebCrypto errors', async () => {
   using web = await page()
   const result = await web.run<Promise<string>>(`(async () => {
     const out = {}
@@ -146,7 +146,7 @@ test('crypto.subtle.digest: SHA-1/256/384/512 off the page thread, input copied 
     same: true,
     iface: [true, '[object SubtleCrypto]', 'function'],
     construct: true,
-    others: [],
+    others: ['encrypt', 'decrypt', 'sign', 'verify', 'generateKey', 'importKey', 'exportKey', 'deriveBits', 'deriveKey', 'wrapKey', 'unwrapKey'],
     sha1: 'a9993e364706816aba3e25717850c26c9cd0d89d',
     sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
     sha384: 'cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7',
@@ -163,6 +163,71 @@ test('crypto.subtle.digest: SHA-1/256/384/512 off the page thread, input copied 
       ['TypeError', 'TypeError'],
     ],
     thrown: false,
+  })
+})
+
+test('crypto.subtle keys: CryptoKey slots, usage order, JWK and raw round trips, errors in WebCrypto order', async () => {
+  using web = await page()
+  const result = await web.run<Promise<string>>(`(async () => {
+    const out = {}
+    const why = (p) => p.then(() => 'resolved', (e) => [e.constructor.name, e.name])
+    const key = await crypto.subtle.generateKey({ name: 'hmac', hash: 'sha-256' }, true, ['verify', 'sign', 'sign'])
+    out.key = [key instanceof CryptoKey, Object.prototype.toString.call(key), key.type, key.extractable, key.algorithm.name, key.algorithm.hash.name, key.algorithm.length, key.usages.join()]
+    out.cached = [key.algorithm === key.algorithm, key.usages === key.usages]
+    try { new CryptoKey(); out.construct = 'made' } catch (e) { out.construct = e instanceof TypeError }
+    const data = new TextEncoder().encode('message')
+    const tag = await crypto.subtle.sign('HMAC', key, data)
+    out.verify = [await crypto.subtle.verify({ name: 'HMAC' }, key, tag, data), await crypto.subtle.verify('HMAC', key, tag, new Uint8Array(3))]
+    const jwk = await crypto.subtle.exportKey('jwk', key)
+    out.jwk = [Object.keys(jwk).join(), jwk.alg, jwk.kty, jwk.ext, jwk.key_ops.join()]
+    const raw = new Uint8Array(await crypto.subtle.exportKey('raw', key))
+    const again = await crypto.subtle.importKey('jwk', jwk, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    out.reimported = [again.extractable, again.usages.join(), raw.length, new Uint8Array(await crypto.subtle.sign('HMAC', again, data)).join() === new Uint8Array(tag).join()]
+    const aes = await crypto.subtle.importKey('raw', new Uint8Array(16).fill(1), 'AES-GCM', false, ['decrypt', 'encrypt'])
+    const iv = new Uint8Array(12)
+    const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, data)
+    out.gcm = [sealed.byteLength, new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aes, sealed))]
+    const pbkdf2 = await crypto.subtle.importKey('raw', new Uint8Array(4), 'PBKDF2', false, ['deriveBits'])
+    out.errors = [
+      await why(crypto.subtle.exportKey('raw', aes)),
+      await why(crypto.subtle.encrypt({ name: 'AES-CBC', iv: new Uint8Array(16) }, aes, data)),
+      await why(crypto.subtle.sign('HMAC', aes, data)),
+      await why(crypto.subtle.importKey('raw', new Uint8Array(15), 'AES-GCM', false, ['encrypt'])),
+      await why(crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-GCM', false, ['sign'])),
+      await why(crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-GCM', false, [])),
+      await why(crypto.subtle.importKey('jwk', new Uint8Array(16), 'AES-GCM', false, ['encrypt'])),
+      await why(crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-GCM', false, ['bogus'])),
+      await why(crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aes, new Uint8Array(20))),
+      await why(crypto.subtle.generateKey({ name: 'AES-GCM', length: 100 }, true, ['encrypt'])),
+      await why(crypto.subtle.exportKey('raw', pbkdf2)),
+      await why(crypto.subtle.importKey('raw', new Uint8Array(4), 'PBKDF2', true, ['deriveBits'])),
+      await why(crypto.subtle.importKey('raw', new Uint8Array(16), { name: 'AES-\u212AW' }, false, ['wrapKey'])),
+    ]
+    return JSON.stringify(out)
+  })()`)
+  assert.deepEqual(JSON.parse(result), {
+    key: [true, '[object CryptoKey]', 'secret', true, 'HMAC', 'SHA-256', 512, 'sign,verify'],
+    cached: [true, true],
+    construct: true,
+    verify: [true, false],
+    jwk: ['alg,ext,k,key_ops,kty', 'HS256', 'oct', true, 'sign,verify'],
+    reimported: [false, 'sign', 64, true],
+    gcm: [23, 'message'],
+    errors: [
+      ['DOMException', 'InvalidAccessError'],
+      ['DOMException', 'InvalidAccessError'],
+      ['DOMException', 'InvalidAccessError'],
+      ['DOMException', 'DataError'],
+      ['DOMException', 'SyntaxError'],
+      ['DOMException', 'SyntaxError'],
+      ['TypeError', 'TypeError'],
+      ['TypeError', 'TypeError'],
+      ['DOMException', 'OperationError'],
+      ['DOMException', 'OperationError'],
+      ['DOMException', 'NotSupportedError'],
+      ['DOMException', 'SyntaxError'],
+      ['DOMException', 'NotSupportedError'],
+    ],
   })
 })
 

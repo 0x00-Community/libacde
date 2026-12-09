@@ -138,7 +138,7 @@ export { hostTime, type ClockRequest, type ClockState } from './core/clock'
 export type { Pace } from './core/timers'
 export type { DeviceNative } from './device'
 export type {
-  AudioNative, CaptureNative, CodecsNative, CompressionNative, DomNative, ErrorPlace, GpuNative, HostNative, Reporter, StorageAreaNative, StorageNative,
+  AudioNative, CaptureNative, CodecsNative, CompressionNative, CryptoNative, DomNative, ErrorPlace, GpuNative, HostNative, Reporter, StorageAreaNative, StorageNative,
 } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'

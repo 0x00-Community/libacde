@@ -130,9 +130,11 @@ pub(crate) fn install_tables(a: &mut Scope<'_, '_>) {
     let host = a.get_named(natives.into(), "host").ok().and_then(Value::as_object);
     let installed = host.ok_or(()).and_then(|host| {
         let compression = a.object();
+        let crypto = a.object();
         crate::host::inspector::j8side::page::install(a, host);
         super::dom::install(a, host, crate::host::encoding::ENCODING)
-            .and_then(|()| super::dom::install(a, host, crate::host::crypto::CRYPTO))
+            .and_then(|()| super::dom::install(a, crypto, crate::host::crypto::CRYPTO))
+            .and_then(|()| a.set_named(host.into(), "crypto", crypto.into()))
             .and_then(|()| super::dom::install(a, host, crate::host::schemes::SCHEMES_NATIVE))
             .and_then(|()| super::dom::install(a, compression, crate::host::compression::COMPRESSION))
             .and_then(|()| a.set_named(host.into(), "compression", compression.into()))

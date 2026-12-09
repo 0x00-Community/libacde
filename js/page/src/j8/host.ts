@@ -1,8 +1,8 @@
-import type { CompressionNative, HostNative, Reporter } from '@acde/dom'
+import type { CompressionNative, CryptoNative, HostNative, Reporter } from '@acde/dom'
 import type { FrameInit, WebInit } from '../contract'
 import { StructuredClone } from './clone'
 
-export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'openDecoder' | 'decodeChunk' | 'closeDecoder' | 'digest' | 'devtoolsHandler' | 'devtoolsSend' | 'inspected' | 'addUrlAlias' | 'urlAlias' | 'urlAliases'> {
+export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'openDecoder' | 'decodeChunk' | 'closeDecoder' | 'devtoolsHandler' | 'devtoolsSend' | 'inspected' | 'addUrlAlias' | 'urlAlias' | 'urlAliases'> {
   init(): WebInit | FrameInit
   env?(): Record<string, string>
   createDocument(width: number, height: number, scale: number, look: { resources: WebInit['resources']; dark: boolean }): void
@@ -18,6 +18,7 @@ export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'op
   encodeUtf8(text: string): Uint8Array
   random(length: number): Uint8Array
   compression: CompressionNative
+  crypto: CryptoNative
   randomUuid(): string
   moduleSource(url: string, source: string): void
   runScript(source: string, url: string): unknown
@@ -176,7 +177,6 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object |
     cloneHooks: (brand, revive) => StructuredClone.hooks(brand, revive),
     randomBytes: (buffer) => buffer.set(n.random(buffer.length)),
     randomUUID: () => n.randomUuid(),
-    digest: (algorithm, input) => n.digest(algorithm, input),
     devtoolsHandler: n.devtoolsHandler,
     devtoolsSend: n.devtoolsSend,
     inspected: n.inspected,
@@ -184,6 +184,7 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object |
     urlAlias: n.urlAlias,
     urlAliases: n.urlAliases,
     compression: n.compression,
+    crypto: n.crypto,
   }
 }
 
