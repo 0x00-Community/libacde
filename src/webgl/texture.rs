@@ -345,6 +345,9 @@ impl Context {
         if (target == TEXTURE_2D_ARRAY && d > self.limits.array_layers) || (target == TEXTURE_3D && d > max >> level) {
             return self.error(INVALID_VALUE);
         }
+        if self.image_too_large(format, ty, [w, h, d]) {
+            return;
+        }
         if !self.ensure_level(id, face, level as u32, [w, h, d], fmt) {
             return;
         }
@@ -392,6 +395,9 @@ impl Context {
         }
         if data.is_none() {
             return self.error(INVALID_VALUE);
+        }
+        if self.image_too_large(format, ty, [w, h, d]) {
+            return;
         }
         self.upload(id, face, level as u32, [x, y, z], [w, h, d], format, ty, data, &fmt, false);
     }
@@ -468,18 +474,14 @@ impl Context {
     #[allow(clippy::too_many_arguments, reason = "mirrors the GL entry point")]
     fn upload(&mut self, id: Id, face: u32, level: u32, origin: [u32; 3], size: [u32; 3], format: u32, ty: u32, data: Option<&[u8]>, fmt: &Format, zero: bool) {
         let Some(texel) = format::texel_bytes(format, ty) else { return self.error(INVALID_ENUM) };
-        let unpack = Unpack {
-            alignment: self.state.unpack_alignment,
-            row_length: self.state.unpack_row_length,
-            image_height: self.state.unpack_image_height,
-            skip_pixels: self.state.unpack_skip_pixels,
-            skip_rows: self.state.unpack_skip_rows,
-            skip_images: self.state.unpack_skip_images,
-        };
+        if !self.fits_one_buffer(fmt.wgpu, size) {
+            return;
+        }
+        let unpack = self.unpack();
         let [w, h, d] = size;
         let out_texel = format::wgpu_texel_bytes(fmt.wgpu);
-        let row_out = (w * out_texel) as usize;
-        let mut out = vec![0u8; row_out * (h * d) as usize];
+        let row_out = w as usize * out_texel as usize;
+        let mut out = vec![0u8; row_out * h as usize * d as usize];
         if let Some(data) = data.filter(|_| !zero) {
             let (start, row, image, needed) = unpack.layout(w, h, d, texel);
             if (data.len() as u64) < needed {
@@ -513,7 +515,39 @@ impl Context {
         self.write_texels(id, (face, level), origin, size, &out, fmt);
     }
 
+    fn unpack(&self) -> Unpack {
+        Unpack {
+            alignment: self.state.unpack_alignment,
+            row_length: self.state.unpack_row_length,
+            image_height: self.state.unpack_image_height,
+            skip_pixels: self.state.unpack_skip_pixels,
+            skip_rows: self.state.unpack_skip_rows,
+            skip_images: self.state.unpack_skip_images,
+        }
+    }
+
+    fn image_too_large(&mut self, format: u32, ty: u32, [w, h, d]: [u32; 3]) -> bool {
+        let Some(texel) = format::texel_bytes(format, ty) else { return false };
+        let (start, _, _, needed) = self.unpack().layout(w, h, d, texel);
+        let too_large = needed.saturating_sub(start) > u64::from(u32::MAX);
+        if too_large {
+            self.error(INVALID_VALUE);
+        }
+        too_large
+    }
+
+    fn fits_one_buffer(&mut self, format: wgpu::TextureFormat, size: [u32; 3]) -> bool {
+        let fits = staged_bytes(format, size) <= self.gpu.device.limits().max_buffer_size;
+        if !fits {
+            self.error(OUT_OF_MEMORY);
+        }
+        fits
+    }
+
     pub(crate) fn write_texels(&mut self, id: Id, (face, level): (u32, u32), origin: [u32; 3], size: [u32; 3], tight: &[u8], fmt: &Format) {
+        if !self.fits_one_buffer(fmt.wgpu, size) {
+            return;
+        }
         let generation = self.generation;
         let Some(t) = self.texture_mut(id) else { return };
         let Some(alloc) = t.alloc.as_ref() else { return };
@@ -550,8 +584,8 @@ impl Context {
         let extent = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: d };
         if ordered {
             let aligned = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-            let mut staged = vec![0u8; (aligned * rows * d) as usize];
-            for r in 0..(rows * d) as usize {
+            let mut staged = vec![0u8; staged_bytes(fmt.wgpu, size) as usize];
+            for r in 0..rows as usize * d as usize {
                 staged[r * aligned as usize..r * aligned as usize + row as usize].copy_from_slice(&tight[r * row as usize..(r + 1) * row as usize]);
             }
             let device = self.gpu.device.clone();
@@ -1118,4 +1152,50 @@ fn from_rgba(rgba: &[u8], width: u32, height: u32, format: u32, ty: u32, premult
         }
     }
     Some(out)
+}
+
+fn staged_bytes(format: wgpu::TextureFormat, [w, h, d]: [u32; 3]) -> u64 {
+    let (bw, bh) = format.block_dimensions();
+    let row = u64::from(w.div_ceil(bw)) * u64::from(format::wgpu_texel_bytes(format));
+    row.next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)) * u64::from(h.div_ceil(bh)) * u64::from(d)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::webgl::consts::*;
+    use crate::webgl::context::{Attributes, Context};
+
+    fn context() -> Option<Context> {
+        let Some(gpu) = crate::gpu::Gpu::shared() else {
+            eprintln!("no GPU adapter here: the texture upload bounds are unverified");
+            return None;
+        };
+        Some(Context::new(gpu, true, Attributes::default(), 1, 1))
+    }
+
+    #[test]
+    fn an_image_of_four_gibibytes_or_more_is_refused_before_anything_is_allocated() {
+        let Some(mut gl) = context() else { return };
+        for (target, internal, format, ty, size) in [
+            (TEXTURE_3D, RGBA32F, RGBA, FLOAT, [2048, 2048, 64]),
+            (TEXTURE_2D_ARRAY, RGBA8, RGBA, UNSIGNED_BYTE, [2048, 2048, 256]),
+            (TEXTURE_2D, RGBA32F, RGBA, FLOAT, [16384, 16384, 1]),
+        ] {
+            let t = gl.create_texture();
+            gl.bind_texture(target, Some(t));
+            let [w, h, d] = size;
+            gl.tex_image(target, 0, internal, w, h, d, 0, format, ty, None);
+            assert_eq!(gl.get_error(), INVALID_VALUE, "{size:?}");
+            assert!(gl.texture(t).is_some_and(|t| t.images.is_empty() && t.alloc.is_none()), "{size:?}");
+            gl.tex_image(target, 0, internal, 4, 4, 4, 0, format, ty, None);
+            assert_eq!(gl.get_error(), NO_ERROR, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn staged_uploads_count_padded_rows_past_32_bits() {
+        assert_eq!(super::staged_bytes(wgpu::TextureFormat::Rgba32Float, [16383, 16384, 1]), 1 << 32);
+        assert_eq!(super::staged_bytes(wgpu::TextureFormat::Rgba8Unorm, [1, 2048, 2048]), 1 << 30);
+        assert_eq!(super::staged_bytes(wgpu::TextureFormat::Bc1RgbaUnorm, [5, 5, 1]), 512);
+    }
 }
