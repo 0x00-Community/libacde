@@ -2,6 +2,7 @@ use crate::runtime::channel::Route;
 use crate::runtime::http::{Incoming, Messages};
 use crate::runtime::proxy;
 use crate::runtime::sync::Locked;
+pub(crate) use address::is_private;
 use futures_channel::oneshot;
 use futures_util::{StreamExt, future::AbortHandle};
 use ntex::connect::{Connect, ConnectError};

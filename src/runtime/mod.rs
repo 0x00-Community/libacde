@@ -59,11 +59,11 @@ pub use devices::{DevCall, Devices, Topic};
 pub use devtools::{GUEST_KEY, dev_mode, managed};
 #[cfg(target_os = "linux")]
 pub use fcitx::{Fcitx, ImeController, ImeEntry, ImeGroup, ime_apply, ime_catalog, ime_state};
-pub(crate) use fetch::Chunks;
 pub use fetch::{
     BLOCKED, Deliver, Dial, Event as FetchEvent, FetchClient, Mode as FetchMode, PIECES_IN_FLIGHT, Piece, Policy as FetchPolicy, Redirect as FetchRedirect,
     Sent, Tainting, Upload, pieces,
 };
+pub(crate) use fetch::{Chunks, is_private as is_private_address};
 #[cfg(unix)]
 pub use fs::hand_fds;
 pub use fs::{Dropped, EntryKind, Files, Finder, FsCall, FsError, FsReply, LentFile, LentRoot, MAX_CHUNK, Opened, Outgoing, PickedFolders, Range, Workspace};

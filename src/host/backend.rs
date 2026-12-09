@@ -791,6 +791,19 @@ mod tests {
     }
 
     #[test]
+    fn a_page_served_from_this_machine_still_reaches_its_own_server() {
+        let (port, server) = site(b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+        let own = format!("http://127.0.0.1:{port}");
+        let events = in_window(&format!("{own}/index.html"), || fetched(format!("{own}/app.js"), vec![], serde_json::json!({ "mode": "no-cors" })));
+        assert!(matches!(events.first(), Some(Event::Response { status: 200, .. })), "a loopback page loads its own script: {events:?}");
+        server.join().expect("server");
+        let (port, server) = site(b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+        let events = in_window("http://localhost:5173/", || fetched(format!("http://127.0.0.1:{port}/"), vec![], serde_json::json!({ "mode": "no-cors" })));
+        assert!(matches!(events.first(), Some(Event::Response { status: 200, .. })), "a localhost page is in the private address space: {events:?}");
+        server.join().expect("server");
+    }
+
+    #[test]
     fn only_a_worker_or_page_thread_may_block() {
         assert!(crate::host::worker::stopping().is_none(), "a thread that runs no worker has no worker flag");
         assert!(crate::host::webnative::page_stopping().is_none(), "a thread that runs no page has no page flag");

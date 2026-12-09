@@ -165,7 +165,7 @@ impl Realm {
     }
 
     pub(crate) fn may_reach_private_networks(&self) -> bool {
-        self.is_app_owned()
+        self.is_app_owned() || self.origin.tuple().is_some_and(in_private_space)
     }
 
     pub(crate) fn worker(&self) -> Self {
@@ -183,6 +183,15 @@ impl Realm {
 
     pub(crate) fn held(self) -> Held {
         Arc::new(Mutex::new(self))
+    }
+}
+
+fn in_private_space(origin: &str) -> bool {
+    match url::Url::parse(origin).ok().and_then(|url| url.host().map(|host| host.to_owned())) {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost") || name.to_ascii_lowercase().ends_with(".localhost"),
+        Some(url::Host::Ipv4(address)) => crate::runtime::is_private_address(address.into()),
+        Some(url::Host::Ipv6(address)) => crate::runtime::is_private_address(address.into()),
+        None => false,
     }
 }
 
@@ -257,6 +266,12 @@ mod tests {
         let remote = window(serde_json::json!({ "kind": "window", "url": "https://bank.example/" }));
         assert_eq!(remote.origin(), &Origin::Tuple("https://bank.example".into()));
         assert!(!remote.is_app_owned() && !remote.may_reach_private_networks());
+        for local in ["http://127.0.0.1:5173/", "http://localhost:3000/", "http://[::1]/", "http://192.168.1.2/", "http://app.localhost/"] {
+            let page = window(serde_json::json!({ "kind": "window", "url": local }));
+            assert!(!page.is_app_owned() && page.may_reach_private_networks(), "{local} is in the private address space");
+        }
+        let named = window(serde_json::json!({ "kind": "window", "url": "http://router.example/" }));
+        assert!(!named.may_reach_private_networks(), "a DNS name is public whatever it resolves to");
         let reserved = window(serde_json::json!({ "kind": "window", "url": "https://bank.example/", "schemes": [["https", true]] }));
         assert!(!reserved.is_app_owned(), "a web scheme is never the app's own");
     }
