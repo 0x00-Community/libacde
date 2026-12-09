@@ -7,6 +7,38 @@ use crate::webgl::context::Context;
 use crate::webgl::format::{self, Class, Expand, Format, Unpack};
 use crate::webgl::objects::*;
 
+const STAGING_CHUNK: usize = 4 << 20;
+
+pub(crate) enum Texels<'a> {
+    Zero,
+    Tight(&'a [u8]),
+    Rows(&'a mut dyn FnMut(usize, &mut [u8])),
+}
+
+impl Texels<'_> {
+    fn fill(&mut self, r: usize, row: &mut [u8]) {
+        match self {
+            Texels::Zero => row.fill(0),
+            Texels::Tight(tight) => row.copy_from_slice(&tight[r * row.len()..(r + 1) * row.len()]),
+            Texels::Rows(fill) => fill(r, row),
+        }
+    }
+
+    fn any_set(&mut self, rows: usize, len: usize) -> bool {
+        match self {
+            Texels::Zero => false,
+            Texels::Tight(tight) => tight.iter().any(|&b| b != 0),
+            Texels::Rows(fill) => {
+                let mut row = vec![0; len];
+                (0..rows).any(|r| {
+                    fill(r, &mut row);
+                    row.iter().any(|&b| b != 0)
+                })
+            }
+        }
+    }
+}
+
 pub enum TexSource {
     Cpu { width: u32, height: u32, rgba: Vec<u8> },
     Gpu(Arc<crate::gpu::GpuImage>),
@@ -473,42 +505,38 @@ impl Context {
         if !self.fits_one_buffer(fmt.wgpu, size) {
             return;
         }
-        let unpack = self.unpack();
+        let Some(data) = data.filter(|_| !zero) else {
+            return self.write_texels(id, (face, level), origin, size, Texels::Zero, fmt);
+        };
         let [w, h, d] = size;
-        let out_texel = format::wgpu_texel_bytes(fmt.wgpu);
-        let row_out = w as usize * out_texel as usize;
-        let mut out = vec![0u8; row_out * h as usize * d as usize];
-        if let Some(data) = data.filter(|_| !zero) {
-            let (start, row, image, needed) = unpack.layout(w, h, d, texel);
-            if (data.len() as u64) < needed {
-                return self.error(INVALID_OPERATION);
+        let (start, row, image, needed) = self.unpack().layout(w, h, d, texel);
+        if (data.len() as u64) < needed {
+            return self.error(INVALID_OPERATION);
+        }
+        let passthrough = format::passthrough(format, ty, fmt);
+        let flip = self.state.unpack_flip_y;
+        let premultiply = self.state.unpack_premultiply && fmt.wgpu == wgpu::TextureFormat::Rgba8Unorm && ty == UNSIGNED_BYTE && format == RGBA;
+        let (h, src_len) = (h as usize, (w * texel) as usize);
+        let mut rows = |r: usize, dst: &mut [u8]| {
+            let (z, y) = (r / h, r % h);
+            let src_y = if flip { h - 1 - y } else { y };
+            let at = (start + z as u64 * image + src_y as u64 * row) as usize;
+            let src = &data[at..at + src_len];
+            if passthrough {
+                dst.copy_from_slice(src);
+            } else {
+                dst.copy_from_slice(&format::convert(src, format, ty, fmt, w));
             }
-            let passthrough = format::passthrough(format, ty, fmt);
-            let flip = self.state.unpack_flip_y;
-            let premultiply = self.state.unpack_premultiply && fmt.wgpu == wgpu::TextureFormat::Rgba8Unorm && ty == UNSIGNED_BYTE && format == RGBA;
-            for z in 0..d {
-                for y in 0..h {
-                    let src_y = if flip { h - 1 - y } else { y };
-                    let at = (start + u64::from(z) * image + u64::from(src_y) * row) as usize;
-                    let src = &data[at..at + (w * texel) as usize];
-                    let dst = &mut out[((z * h + y) as usize) * row_out..((z * h + y) as usize + 1) * row_out];
-                    if passthrough {
-                        dst.copy_from_slice(src);
-                    } else {
-                        dst.copy_from_slice(&format::convert(src, format, ty, fmt, w));
-                    }
-                    if premultiply {
-                        for px in dst.as_chunks_mut::<4>().0 {
-                            let a = u16::from(px[3]);
-                            for c in &mut px[..3] {
-                                *c = ((u16::from(*c) * a + 127) / 255) as u8;
-                            }
-                        }
+            if premultiply {
+                for px in dst.as_chunks_mut::<4>().0 {
+                    let a = u16::from(px[3]);
+                    for c in &mut px[..3] {
+                        *c = ((u16::from(*c) * a + 127) / 255) as u8;
                     }
                 }
             }
-        }
-        self.write_texels(id, (face, level), origin, size, &out, fmt);
+        };
+        self.write_texels(id, (face, level), origin, size, Texels::Rows(&mut rows), fmt);
     }
 
     fn unpack(&self) -> Unpack {
@@ -553,7 +581,7 @@ impl Context {
         fits
     }
 
-    pub(crate) fn write_texels(&mut self, id: Id, (face, level): (u32, u32), origin: [u32; 3], size: [u32; 3], tight: &[u8], fmt: &Format) {
+    pub(crate) fn write_texels(&mut self, id: Id, (face, level): (u32, u32), origin: [u32; 3], size: [u32; 3], mut texels: Texels<'_>, fmt: &Format) {
         if !self.fits_one_buffer(fmt.wgpu, size) {
             return;
         }
@@ -568,6 +596,9 @@ impl Context {
         let [x, y, z] = origin;
         let [w, h, d] = size;
         let layer = if t.target == TEXTURE_CUBE_MAP { face } else { z };
+        let texel = format::wgpu_texel_bytes(fmt.wgpu);
+        let (bw, bh) = fmt.wgpu.block_dimensions();
+        let (row, rows, layers) = ((w.div_ceil(bw) * texel) as usize, h.div_ceil(bh) as usize, d as usize);
         if matches!(
             fmt.wgpu,
             wgpu::TextureFormat::Depth24Plus
@@ -575,53 +606,51 @@ impl Context {
                 | wgpu::TextureFormat::Depth32Float
                 | wgpu::TextureFormat::Depth32FloatStencil8
         ) {
-            if tight.iter().any(|&b| b != 0) {
+            if texels.any_set(rows * layers, row) {
                 log::warn!("webgl: uploading data into a {:?} texture is not supported; it stays cleared", fmt.wgpu);
             }
             return;
         }
-        let texel = format::wgpu_texel_bytes(fmt.wgpu);
-        let (bw, bh) = fmt.wgpu.block_dimensions();
-        let row = w.div_ceil(bw) * texel;
-        let rows = h.div_ceil(bh);
-        let destination = wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: level,
-            origin: wgpu::Origin3d { x, y, z: if is_3d { z } else { layer } },
-            aspect: wgpu::TextureAspect::All,
-        };
-        let extent = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: d };
+        let stride = if ordered { row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize) } else { row };
+        let per_chunk = (STAGING_CHUNK / stride).clamp(1, rows.max(1));
+        let mut chunk = Vec::new();
+        if chunk.try_reserve_exact(per_chunk * stride).is_err() {
+            return self.error(OUT_OF_MEMORY);
+        }
         if ordered {
-            let aligned = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-            let mut staged = vec![0u8; staged_bytes(fmt.wgpu, size) as usize];
-            for r in 0..rows as usize * d as usize {
-                staged[r * aligned as usize..r * aligned as usize + row as usize].copy_from_slice(&tight[r * row as usize..(r + 1) * row as usize]);
-            }
-            let device = self.gpu.device.clone();
-            let staging = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("acde webgl upload"),
-                contents: &staged,
-                usage: wgpu::BufferUsages::COPY_SRC,
-            });
             self.flush_pass();
-            self.encoder().copy_buffer_to_texture(
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &staging,
-                    layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(aligned), rows_per_image: Some(rows) },
-                },
-                destination,
-                extent,
-            );
-        } else {
-            if in_flight {
-                self.settle();
+        } else if in_flight {
+            self.settle();
+        }
+        let first_layer = if is_3d { z } else { layer };
+        let device = self.gpu.device.clone();
+        for at in 0..layers {
+            for first in (0..rows).step_by(per_chunk) {
+                let count = per_chunk.min(rows - first);
+                chunk.clear();
+                chunk.resize(count * stride, 0);
+                for k in 0..count {
+                    texels.fill(at * rows + first + k, &mut chunk[k * stride..k * stride + row]);
+                }
+                let destination = wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level,
+                    origin: wgpu::Origin3d { x, y: y + first as u32 * bh, z: first_layer + at as u32 },
+                    aspect: wgpu::TextureAspect::All,
+                };
+                let extent = wgpu::Extent3d { width: w, height: (h - first as u32 * bh).min(count as u32 * bh), depth_or_array_layers: 1 };
+                let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(stride as u32), rows_per_image: Some(count as u32) };
+                if ordered {
+                    let staging = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("acde webgl upload"),
+                        contents: &chunk,
+                        usage: wgpu::BufferUsages::COPY_SRC,
+                    });
+                    self.encoder().copy_buffer_to_texture(wgpu::TexelCopyBufferInfo { buffer: &staging, layout }, destination, extent);
+                } else {
+                    self.gpu.queue.write_texture(destination, &chunk, layout, extent);
+                }
             }
-            self.gpu.queue.write_texture(
-                destination,
-                tight,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(rows) },
-                extent,
-            );
         }
     }
 
@@ -732,7 +761,7 @@ impl Context {
             return self.error(INVALID_VALUE);
         }
         let (pw, ph) = (w.next_multiple_of(bw).min(lw.next_multiple_of(bw) - origin[0]), h.next_multiple_of(bh).min(lh.next_multiple_of(bh) - origin[1]));
-        self.write_texels(id, (face, level as u32), origin, [pw.max(w), ph.max(h), d], data, &fmt);
+        self.write_texels(id, (face, level as u32), origin, [pw.max(w), ph.max(h), d], Texels::Tight(data), &fmt);
     }
 
     #[allow(clippy::too_many_arguments, reason = "mirrors the GL entry point")]
@@ -1279,5 +1308,121 @@ mod rgba_source_tests {
         assert!(gl.texture(t).is_some_and(|t| t.images.is_empty() && t.alloc.is_none()));
         gl.tex_image_source(TEXTURE_2D, 0, RGBA, RGBA, UNSIGNED_BYTE, TexSource::Cpu { width: 2, height: 2, rgba: vec![9; 16] }, None, None);
         assert_eq!(gl.get_error(), NO_ERROR);
+    }
+}
+
+#[cfg(test)]
+mod chunked_upload_tests {
+    use crate::webgl::consts::*;
+    use crate::webgl::context::{Attributes, Context};
+
+    const HOST_MOST: usize = 8 << 20;
+
+    fn context() -> Option<Context> {
+        let Some(gpu) = crate::gpu::Gpu::shared() else {
+            eprintln!("no GPU adapter here: chunked texture uploads are unverified");
+            return None;
+        };
+        Some(Context::new(gpu, true, Attributes::default(), 1, 1))
+    }
+
+    fn pattern(w: usize, h: usize, seed: u8) -> Vec<u8> {
+        (0..w * h).flat_map(|i| [(i % w) as u8, (i / w) as u8 ^ seed, ((i % w) >> 8) as u8 | (((i / w) >> 8) as u8) << 4, 255]).collect()
+    }
+
+    fn flipped(rgba: &[u8], w: usize) -> Vec<u8> {
+        rgba.chunks_exact(w * 4).rev().flatten().copied().collect()
+    }
+
+    fn read_back(gl: &mut Context, t: u32, w: usize, h: usize) -> Vec<u8> {
+        let f = gl.create_framebuffer();
+        gl.bind_framebuffer(FRAMEBUFFER, Some(f));
+        gl.framebuffer_texture(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, Some(t), 0, 0);
+        let mut out = vec![0; w * h * 4];
+        gl.read_pixels(0, 0, w as i32, h as i32, RGBA, UNSIGNED_BYTE, &mut out);
+        gl.bind_framebuffer(FRAMEBUFFER, None);
+        out
+    }
+
+    #[test]
+    fn texels_larger_than_a_staging_chunk_land_whole_on_both_upload_paths() {
+        let Some(mut gl) = context() else { return };
+        let (w, h) = (1100, 1000);
+        let t = gl.create_texture();
+        gl.bind_texture(TEXTURE_2D, Some(t));
+        let first = pattern(w, h, 0);
+        gl.tex_image(TEXTURE_2D, 0, RGBA, w as i32, h as i32, 1, 0, RGBA, UNSIGNED_BYTE, Some(&first));
+        assert_eq!(gl.get_error(), NO_ERROR);
+        assert!(read_back(&mut gl, t, w, h) == first, "the queued upload");
+        let f = gl.create_framebuffer();
+        gl.bind_framebuffer(FRAMEBUFFER, Some(f));
+        gl.framebuffer_texture(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, Some(t), 0, 0);
+        gl.clear_color(0.0, 0.0, 0.0, 0.0);
+        gl.clear(COLOR_BUFFER_BIT);
+        gl.bind_framebuffer(FRAMEBUFFER, None);
+        let second = pattern(w, h, 0x5a);
+        gl.pixel_store(UNPACK_FLIP_Y_WEBGL, 1);
+        assert_eq!(gl.texture(t).map(|t| t.used), Some(gl.generation), "the texture is in the open encoder, so the upload is ordered after it");
+        gl.tex_sub_image(TEXTURE_2D, 0, 0, 0, 0, w as i32, h as i32, 1, RGBA, UNSIGNED_BYTE, Some(&second));
+        gl.pixel_store(UNPACK_FLIP_Y_WEBGL, 0);
+        assert_eq!(gl.get_error(), NO_ERROR);
+        assert!(read_back(&mut gl, t, w, h) == flipped(&second, w), "the ordered, flipped upload");
+    }
+
+    #[test]
+    fn each_layer_of_an_array_or_3d_upload_lands_in_its_own_layer() {
+        let Some(mut gl) = context() else { return };
+        let (w, h, d) = (6, 5, 3);
+        for (target, origin) in [(TEXTURE_2D_ARRAY, 0), (TEXTURE_3D, 1)] {
+            let t = gl.create_texture();
+            gl.bind_texture(target, Some(t));
+            gl.tex_image(target, 0, RGBA8, w as i32, h as i32, (d + origin) as i32, 0, RGBA, UNSIGNED_BYTE, None);
+            let layers: Vec<Vec<u8>> = (0..d).map(|l| pattern(w, h, 0x10 * (l as u8 + 1))).collect();
+            gl.tex_sub_image(target, 0, 0, 0, origin as i32, w as i32, h as i32, d as i32, RGBA, UNSIGNED_BYTE, Some(&layers.concat()));
+            assert_eq!(gl.get_error(), NO_ERROR);
+            for layer in 0..d + origin {
+                let f = gl.create_framebuffer();
+                gl.bind_framebuffer(FRAMEBUFFER, Some(f));
+                gl.framebuffer_texture(FRAMEBUFFER, COLOR_ATTACHMENT0, target, Some(t), 0, layer as i32);
+                let mut out = vec![0; w * h * 4];
+                gl.read_pixels(0, 0, w as i32, h as i32, RGBA, UNSIGNED_BYTE, &mut out);
+                gl.bind_framebuffer(FRAMEBUFFER, None);
+                let expected = if layer < origin { vec![0; w * h * 4] } else { layers[layer - origin].clone() };
+                assert!(out == expected, "{target:#x} layer {layer}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_level_specified_again_without_data_reads_back_as_zeros() {
+        let Some(mut gl) = context() else { return };
+        let (w, h) = (1100, 1000);
+        let t = gl.create_texture();
+        gl.bind_texture(TEXTURE_2D, Some(t));
+        gl.tex_image(TEXTURE_2D, 0, RGBA, w as i32, h as i32, 1, 0, RGBA, UNSIGNED_BYTE, Some(&pattern(w, h, 1)));
+        assert!(read_back(&mut gl, t, w, h).iter().any(|&b| b != 0));
+        gl.tex_image(TEXTURE_2D, 0, RGBA, w as i32, h as i32, 1, 0, RGBA, UNSIGNED_BYTE, None);
+        assert_eq!(gl.get_error(), NO_ERROR);
+        assert!(read_back(&mut gl, t, w, h).iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn uploads_hold_no_host_copy_as_large_as_the_texture() {
+        let Some(mut gl) = context() else { return };
+        gl.enable_extension("EXT_color_buffer_float");
+        let t = gl.create_texture();
+        gl.bind_texture(TEXTURE_2D, Some(t));
+        let ((), empty) = crate::alloc_probe::largest_allocation(|| gl.tex_image(TEXTURE_2D, 0, RGBA32F, 2048, 2048, 1, 0, RGBA, FLOAT, None));
+        assert_eq!(gl.get_error(), NO_ERROR);
+        assert!(empty <= HOST_MOST, "a 64 MiB texture without data took a {empty}-byte block");
+        let ((), short) = crate::alloc_probe::largest_allocation(|| gl.tex_image(TEXTURE_2D, 0, RGBA32F, 2048, 2048, 1, 0, RGBA, FLOAT, Some(&[0; 16])));
+        assert_eq!(gl.get_error(), INVALID_OPERATION);
+        assert!(short <= HOST_MOST, "16 bytes for a 64 MiB texture took a {short}-byte block before being refused");
+        let data = vec![7u8; 2048 * 2048 * 4];
+        let u = gl.create_texture();
+        gl.bind_texture(TEXTURE_2D, Some(u));
+        let ((), given) = crate::alloc_probe::largest_allocation(|| gl.tex_image(TEXTURE_2D, 0, RGBA, 2048, 2048, 1, 0, RGBA, UNSIGNED_BYTE, Some(&data)));
+        assert_eq!(gl.get_error(), NO_ERROR);
+        assert!(given <= HOST_MOST, "16 MiB of page texels took a {given}-byte block");
     }
 }
