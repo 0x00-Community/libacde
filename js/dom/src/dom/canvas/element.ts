@@ -7,7 +7,7 @@ import { contexts as gpuContexts, type GPUCanvasContext } from '../../gpu/index'
 import { webglContexts, type WebGLContextBase } from '../../webgl/index'
 import { ATTRIBUTE_CHANGED, setAttribute } from '../element'
 import { createHtml, HTMLElement, register } from '../html'
-import { dom, ID } from '../realm'
+import { dom, idOf } from '../realm'
 import { exportQuality } from './surface'
 import { offscreen, placeholders, type OffscreenCanvas } from '../bitmap'
 import { CanvasContext2d, canvases, SURFACE, type CanvasElement, type Surface } from '../canvas'
@@ -16,7 +16,7 @@ const transferred = new WeakSet<object>()
 
 export class HTMLCanvasElement extends HTMLElement {
   get width(): number {
-    const n = parseInt(dom.getAttribute(this[ID], 'width') ?? '', 10)
+    const n = parseInt(dom.getAttribute(idOf(this), 'width') ?? '', 10)
     return Number.isNaN(n) || n < 0 ? 300 : n
   }
   set width(value: number) {
@@ -25,7 +25,7 @@ export class HTMLCanvasElement extends HTMLElement {
   }
 
   get height(): number {
-    const n = parseInt(dom.getAttribute(this[ID], 'height') ?? '', 10)
+    const n = parseInt(dom.getAttribute(idOf(this), 'height') ?? '', 10)
     return Number.isNaN(n) || n < 0 ? 150 : n
   }
   set height(value: number) {
@@ -34,7 +34,7 @@ export class HTMLCanvasElement extends HTMLElement {
   }
 
   get [SURFACE](): Surface {
-    return { id: this[ID], native: dom }
+    return { id: idOf(this), native: dom }
   }
 
   override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
@@ -50,7 +50,7 @@ export class HTMLCanvasElement extends HTMLElement {
     const kind = String(type)
     const webgl = webglContexts.has(this)
     if (kind === '2d') return gpuContexts.has(this) || webgl ? null : canvases.context(this as unknown as CanvasElement, CanvasContext2d)
-    if (kind === 'webgpu') return canvases.has(this as unknown as CanvasElement) || webgl ? null : gpuContexts.of(this, this[ID])
+    if (kind === 'webgpu') return canvases.has(this as unknown as CanvasElement) || webgl ? null : gpuContexts.of(this, idOf(this))
     if (kind === 'webgl' || kind === 'experimental-webgl' || kind === 'webgl2') {
       if (canvases.has(this as unknown as CanvasElement) || gpuContexts.has(this)) return null
       return webglContexts.of(this, kind === 'webgl2' ? 'webgl2' : 'webgl', options)
@@ -94,7 +94,7 @@ export class HTMLCanvasElement extends HTMLElement {
       throw new DOMException('The canvas has a rendering context', 'InvalidStateError')
     }
     transferred.add(this)
-    return placeholders.canvas(this.width, this.height, this[ID])
+    return placeholders.canvas(this.width, this.height, idOf(this))
   }
 
   #controlled(): void {

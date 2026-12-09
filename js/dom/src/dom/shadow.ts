@@ -7,7 +7,7 @@ import { SHADOW_ROOT } from './events'
 import { focusedElement } from './focus'
 import { pointerLockElement } from './pointerlock'
 import { DocumentFragment } from './node'
-import { CONNECTED, GROUP, HOLDER, ID } from './realm'
+import { CONNECTED, GROUP, HOLDER, idOf, setId } from './realm'
 import { getSelection, type Selection } from './range'
 
 const HOST = Symbol('host')
@@ -89,7 +89,7 @@ export function attachShadow(host: Element, init: { mode?: string; delegatesFocu
   if (holder[SHADOW_ROOT]) throw new DOMException("Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.", 'NotSupportedError')
   if (init?.mode !== 'open' && init?.mode !== 'closed') throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value must be 'open' or 'closed'.")
   const root = Object.create(ShadowRoot.prototype) as ShadowRoot
-  ;(root as unknown as { [ID]: number })[ID] = host[ID]
+  setId(root, idOf(host))
   root[HOST] = host
   root[HOLDER] = host
   root[MODE] = init.mode

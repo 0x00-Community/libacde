@@ -4,7 +4,7 @@ import { constants, getters, tag } from '../core/host'
 import { NONE, NodeType, Ns } from '../native'
 import { legacy, type LegacyShape } from './legacy'
 import { characterDataObservers, childListObservers, observing, recordCharacterData, recordChildList, type Observers } from './mutation'
-import { adopt, changed, connect, CONNECTED, constructing, disconnect, documentId, dom, emptiedInto, fragmentHolds, fragmentSpans, GROUP, type Group, SLOT, ID, joined, nodeConstructing, rehome, separated, treeChanged, treeVersion, version, wrap, type Wrapper, inner } from './realm'
+import { adopt, changed, connect, CONNECTED, constructing, disconnect, documentId, dom, emptiedInto, fragmentHolds, fragmentSpans, GROUP, type Group, SLOT, joined, nodeConstructing, rehome, separated, treeChanged, treeVersion, version, wrap, type Wrapper, inner, idOf } from './realm'
 import type { Document } from './document'
 import type { Element } from './element'
 import { documents, locateNamespace, lookupPrefixOf, namespaceOf, nullable } from './namespaces'
@@ -229,7 +229,7 @@ function siblings(id: number): [Node | null, Node | null] {
 }
 
 export function insert(parent: Node, node: Node, ref: Node | null): void {
-  const pid = parent[ID], nid = node[ID], rid = ref ? ref[ID] : NONE
+  const pid = idOf(parent), nid = idOf(node), rid = ref ? idOf(ref) : NONE
   const fragment = inner(node, 'nodeType') === NodeType.DocumentFragment
   const mo = observing(), ranges = rangeHooks.active()
   let oldParent = NONE
@@ -279,7 +279,7 @@ export function insert(parent: Node, node: Node, ref: Node | null): void {
 }
 
 export function remove(node: Node): void {
-  const nid = node[ID]
+  const nid = idOf(node)
   const mo = observing(), ranges = rangeHooks.active() && rangeHooks.relevant(ANY_PARENT, node)
   if (!mo && !ranges) {
     const pinned = node[CONNECTED] ? dom.pinnedIn(nid) : null
@@ -303,7 +303,7 @@ export function remove(node: Node): void {
 }
 
 export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () => Uint32Array | null): void {
-  const pid = parent[ID]
+  const pid = idOf(parent)
   const observers = observing() ? childListObservers(pid) : null
   const removed: Node[] = []
   if (observers) for (const id of dom.childNodes(pid)) removed.push(wrap<Node>(id)!)
@@ -313,7 +313,7 @@ export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () =
   const arriving: (ArrayLike<number> | null)[] = []
   const wasConnected: boolean[] = []
   for (const node of incoming) {
-    const id = node[ID]
+    const id = idOf(node)
     const fragment = node[KIND] === NodeType.DocumentFragment
     fragments.push(fragment)
     wasConnected.push(!fragment && node[CONNECTED])
@@ -321,16 +321,16 @@ export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () =
   }
   const added: Node[] = []
   if (observers) for (const node of incoming) {
-    if (dom.nodeType(node[ID]) === NodeType.DocumentFragment) for (const id of dom.childNodes(node[ID])) added.push(wrap<Node>(id)!)
+    if (dom.nodeType(idOf(node)) === NodeType.DocumentFragment) for (const id of dom.childNodes(idOf(node))) added.push(wrap<Node>(id)!)
     else added.push(node)
   }
   const dropped = guard(mutate)
   treeChanged()
   for (let i = 0; i < incoming.length; i++) {
     const node = incoming[i]!
-    if (fragments[i]) emptiedInto(parent, node[ID], arriving[i]!)
+    if (fragments[i]) emptiedInto(parent, idOf(node), arriving[i]!)
     else {
-      if (wasConnected[i] !== connected) arriving[i] = node[GROUP] === null ? [node[ID]] : dom.pinnedIn(node[ID])
+      if (wasConnected[i] !== connected) arriving[i] = node[GROUP] === null ? [idOf(node)] : dom.pinnedIn(idOf(node))
       joined(parent, node, arriving[i]!)
     }
   }
@@ -342,7 +342,7 @@ export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () =
     const ids = arriving[i]
     if (!ids || (!fragments[i] && wasConnected[i] === connected)) continue
     if (!connected) disconnect(ids)
-    else if (fragments[i]) connect(Array.prototype.filter.call(ids, (id: number) => id !== incoming[i]![ID]) as number[])
+    else if (fragments[i]) connect(Array.prototype.filter.call(ids, (id: number) => id !== idOf(incoming[i]!)) as number[])
     else connect(ids)
   }
   if (observers) {
@@ -355,7 +355,7 @@ export function replaceAll(parent: Node, incoming: readonly Node[], mutate: () =
 }
 
 export function replaceData(node: CharacterData, offset: number, count: number, data: string, whole: string | null = null): void {
-  const id = node[ID]
+  const id = idOf(node)
   const old = whole ?? dom.data(id)
   if (offset > old.length) throw new DOMException(`The offset ${offset} is larger than the node's length (${old.length}).`, 'IndexSizeError')
   const end = Math.min(old.length, offset + count)
@@ -375,7 +375,6 @@ export function nodeKind(cls: { prototype: object }, kind: NodeType): void {
 
 export class Node extends EventTarget implements Wrapper {
 
-  declare [ID]: number
   declare [CONNECTED]: boolean
   declare [GROUP]: Group | null
   declare [SLOT]: number
@@ -401,13 +400,13 @@ export class Node extends EventTarget implements Wrapper {
       case NodeType.CDataSection:
         return '#cdata-section'
       case NodeType.ProcessingInstruction:
-        return dom.processingInstructionTarget(this[ID])
+        return dom.processingInstructionTarget(idOf(this))
       case NodeType.Comment:
         return '#comment'
       case NodeType.Document:
         return '#document'
       case NodeType.DocumentType:
-        return dom.documentType(this[ID])[0] ?? ''
+        return dom.documentType(idOf(this))[0] ?? ''
       case NodeType.DocumentFragment:
         return '#document-fragment'
       default:
@@ -421,7 +420,7 @@ export class Node extends EventTarget implements Wrapper {
   set nodeValue(_value: string | null) {}
 
   get textContent(): string | null {
-    return dom.textContent(this[ID])
+    return dom.textContent(idOf(this))
   }
   set textContent(value: string | null) {
     setTextContent(this, value === null || value === undefined ? '' : String(value))
@@ -436,49 +435,49 @@ export class Node extends EventTarget implements Wrapper {
   }
 
   get ownerDocument(): Document | null {
-    return wrap<Document>(documents.others ? dom.ownerDocument(this[ID]) : documentId)
+    return wrap<Document>(documents.others ? dom.ownerDocument(idOf(this)) : documentId)
   }
 
   get parentNode(): Node | null {
-    return wrap<Node>(dom.parent(this[ID]))
+    return wrap<Node>(dom.parent(idOf(this)))
   }
 
   get parentElement(): Element | null {
-    const parent = dom.parent(this[ID])
+    const parent = dom.parent(idOf(this))
     return parent !== NONE && dom.nodeType(parent) === NodeType.Element ? wrap<Element>(parent) : null
   }
 
   get childNodes(): NodeList {
     let list = this[CHILD_LIST]
     if (!list) {
-      const id = this[ID]
+      const id = idOf(this)
       list = this[CHILD_LIST] = liveCollection(this, () => dom.childNodes(id), NodeList, true)
     }
     return list
   }
 
   get firstChild(): Node | null {
-    return wrap<Node>(dom.firstChild(this[ID]))
+    return wrap<Node>(dom.firstChild(idOf(this)))
   }
 
   get lastChild(): Node | null {
-    return wrap<Node>(dom.lastChild(this[ID]))
+    return wrap<Node>(dom.lastChild(idOf(this)))
   }
 
   get previousSibling(): Node | null {
-    return wrap<Node>(dom.previousSibling(this[ID]))
+    return wrap<Node>(dom.previousSibling(idOf(this)))
   }
 
   get nextSibling(): Node | null {
-    return wrap<Node>(dom.nextSibling(this[ID]))
+    return wrap<Node>(dom.nextSibling(idOf(this)))
   }
 
   hasChildNodes(): boolean {
-    return dom.firstChild(this[ID]) !== NONE
+    return dom.firstChild(idOf(this)) !== NONE
   }
 
   getRootNode(_options?: { composed?: boolean }): Node {
-    const ancestors = dom.ancestors(this[ID])
+    const ancestors = dom.ancestors(idOf(this))
     return ancestors.length ? wrap<Node>(ancestors[ancestors.length - 1]!)! : this
   }
 
@@ -486,13 +485,13 @@ export class Node extends EventTarget implements Wrapper {
     if (other === null || other === undefined) return false
     if (!(other instanceof Node)) throw new TypeError("Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'.")
     if (other === this) return true
-    return (dom.compareDocumentPosition(this[ID], other[ID]) & 16) !== 0
+    return (dom.compareDocumentPosition(idOf(this), idOf(other)) & 16) !== 0
   }
 
   compareDocumentPosition(other: Node): number {
     nodeArg(other, 'compareDocumentPosition')
     if (other === this) return 0
-    return dom.compareDocumentPosition(this[ID], other[ID])
+    return dom.compareDocumentPosition(idOf(this), idOf(other))
   }
 
   isSameNode(other: Node | null): boolean {
@@ -535,7 +534,7 @@ export class Node extends EventTarget implements Wrapper {
         child = next
       }
     }
-    walk(this[ID])
+    walk(idOf(this))
   }
 
   appendChild<T extends Node>(node: T): T {
@@ -554,7 +553,7 @@ export class Node extends EventTarget implements Wrapper {
 
   removeChild<T extends Node>(child: T): T {
     nodeArg(child, 'removeChild')
-    if (dom.parent(child[ID]) !== this[ID]) throw new DOMException("Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.", 'NotFoundError')
+    if (dom.parent(idOf(child)) !== idOf(this)) throw new DOMException("Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.", 'NotFoundError')
     remove(child)
     return child
   }
@@ -562,7 +561,7 @@ export class Node extends EventTarget implements Wrapper {
   replaceChild<T extends Node>(node: Node, child: T): T {
     nodeArg(node, 'replaceChild')
     nodeArg(child, 'replaceChild')
-    if (dom.parent(child[ID]) !== this[ID]) throw new DOMException("Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.", 'NotFoundError')
+    if (dom.parent(idOf(child)) !== idOf(this)) throw new DOMException("Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.", 'NotFoundError')
     if (node === child) return child
     let ref = inner(child, 'nextSibling')
     if (ref === node) ref = inner(node, 'nextSibling')
@@ -572,15 +571,15 @@ export class Node extends EventTarget implements Wrapper {
   }
 
   lookupNamespaceURI(prefix: string | null): string | null {
-    return locateNamespace(this[ID], nullable(prefix))
+    return locateNamespace(idOf(this), nullable(prefix))
   }
 
   lookupPrefix(namespace: string | null): string | null {
-    return lookupPrefixOf(this[ID], nullable(namespace))
+    return lookupPrefixOf(idOf(this), nullable(namespace))
   }
 
   isDefaultNamespace(namespace: string | null): boolean {
-    return locateNamespace(this[ID], null) === nullable(namespace)
+    return locateNamespace(idOf(this), null) === nullable(namespace)
   }
 
   [BUILD_PATH](event: Event, path: EventTarget[]): void {
@@ -592,20 +591,20 @@ tag(Node)
 
 function equalNodes(one: Node, other: Node): boolean {
   if (other === one) return true
-  const type = dom.nodeType(one[ID])
-  if (type !== dom.nodeType(other[ID])) return false
+  const type = dom.nodeType(idOf(one))
+  if (type !== dom.nodeType(idOf(other))) return false
   switch (type) {
-    case NodeType.Element: return equalElements(one[ID], other[ID])
+    case NodeType.Element: return equalElements(idOf(one), idOf(other))
     case NodeType.Text:
     case NodeType.CDataSection:
-    case NodeType.Comment: return dom.data(one[ID]) === dom.data(other[ID])
-    case NodeType.ProcessingInstruction: return dom.data(one[ID]) === dom.data(other[ID]) && dom.processingInstructionTarget(one[ID]) === dom.processingInstructionTarget(other[ID])
+    case NodeType.Comment: return dom.data(idOf(one)) === dom.data(idOf(other))
+    case NodeType.ProcessingInstruction: return dom.data(idOf(one)) === dom.data(idOf(other)) && dom.processingInstructionTarget(idOf(one)) === dom.processingInstructionTarget(idOf(other))
     case NodeType.DocumentType: {
-      const a = dom.documentType(one[ID]), b = dom.documentType(other[ID])
+      const a = dom.documentType(idOf(one)), b = dom.documentType(idOf(other))
       return a[0] === b[0] && a[1] === b[1] && a[2] === b[2]
     }
     default: {
-      const a = dom.childNodes(one[ID]), b = dom.childNodes(other[ID])
+      const a = dom.childNodes(idOf(one)), b = dom.childNodes(idOf(other))
       return a.length === b.length && a.every((id, i) => equalNodes(wrap<Node>(id)!, wrap<Node>(b[i]!)!))
     }
   }
@@ -631,7 +630,7 @@ export const baseHooks = { url: () => '' }
 export const clonedHooks: ((clone: Node) => void)[] = []
 
 export function cloneOf(node: Node, deep: boolean): Node {
-  const clone = wrap<Node>(guard(() => dom.clone(node[ID], deep)))!
+  const clone = wrap<Node>(guard(() => dom.clone(idOf(node), deep)))!
   for (const hook of clonedHooks) hook(clone)
   return clone
 }
@@ -639,7 +638,7 @@ export function cloneOf(node: Node, deep: boolean): Node {
 export function setTextContent(node: Node, text: string): void {
   const type = inner(node, 'nodeType')
   if (type === NodeType.Element || type === NodeType.DocumentFragment) {
-    replaceAll(node, [], () => dom.setTextContent(node[ID], text))
+    replaceAll(node, [], () => dom.setTextContent(idOf(node), text))
   } else if (type === NodeType.Text || type === NodeType.Comment || type === NodeType.CDataSection || type === NodeType.ProcessingInstruction) {
     replaceData(node as CharacterData, 0, Infinity, text)
   }
@@ -660,22 +659,22 @@ export class ParentNodeMixin {
     const self = this as unknown as Node & { [CHILDREN]?: HTMLCollection }
     let list = self[CHILDREN]
     if (!list) {
-      const id = self[ID]
+      const id = idOf(self)
       list = self[CHILDREN] = liveCollection(self, () => dom.children(id), HTMLCollection, true)
     }
     return list
   }
 
   get firstElementChild(): Element | null {
-    return elementFrom(dom.firstChild((this as unknown as Node)[ID]), true)
+    return elementFrom(dom.firstChild(idOf((this as unknown as Node))), true)
   }
 
   get lastElementChild(): Element | null {
-    return elementFrom(dom.lastChild((this as unknown as Node)[ID]), false)
+    return elementFrom(dom.lastChild(idOf((this as unknown as Node))), false)
   }
 
   get childElementCount(): number {
-    return dom.children((this as unknown as Node)[ID]).length
+    return dom.children(idOf((this as unknown as Node))).length
   }
 
   append(this: Node, ...nodes: unknown[]): void {
@@ -691,30 +690,30 @@ export class ParentNodeMixin {
   replaceChildren(this: Node, ...nodes: unknown[]): void {
     const node = convertNodes(nodes)
     const incoming = node ? [node] : []
-    const id = this[ID]
-    replaceAll(this, incoming, () => dom.replaceChildren(id, Uint32Array.from(incoming, (n) => n[ID])))
+    const id = idOf(this)
+    replaceAll(this, incoming, () => dom.replaceChildren(id, Uint32Array.from(incoming, (n) => idOf(n))))
   }
 
   querySelector(this: Node, selectors: string): Element | null {
-    return wrap<Element>(guard(() => dom.querySelector(this[ID], String(selectors))))
+    return wrap<Element>(guard(() => dom.querySelector(idOf(this), String(selectors))))
   }
 
   querySelectorAll(this: Node, selectors: string): NodeList {
-    return staticNodeListOfIds(guard(() => dom.querySelectorAll(this[ID], String(selectors))))
+    return staticNodeListOfIds(guard(() => dom.querySelectorAll(idOf(this), String(selectors))))
   }
 
   getElementsByTagName(this: Node, name: string): HTMLCollection {
-    const id = this[ID], n = String(name)
+    const id = idOf(this), n = String(name)
     return liveCollection(this, () => dom.getElementsByTagName(id, n), HTMLCollection, true)
   }
 
   getElementsByTagNameNS(this: Node, namespace: string | null, name: string): HTMLCollection {
-    const id = this[ID], ns = namespace === '*' ? '*' : (nullable(namespace) ?? ''), local = String(name)
+    const id = idOf(this), ns = namespace === '*' ? '*' : (nullable(namespace) ?? ''), local = String(name)
     return liveCollection(this, () => dom.getElementsByTagNameNS(id, ns, local), HTMLCollection, true)
   }
 
   getElementsByClassName(this: Node, names: string): HTMLCollection {
-    const id = this[ID], n = String(names)
+    const id = idOf(this), n = String(names)
     return liveCollection(this, () => dom.getElementsByClassName(id, n))
   }
 }
@@ -743,7 +742,7 @@ export class ChildNodeMixin {
     if (!parent) return
     const ref = viable(inner(this, 'nextSibling'), nodes, true)
     const node = convertNodes(nodes)
-    if (dom.parent(this[ID]) === parent[ID]) remove(this)
+    if (dom.parent(idOf(this)) === idOf(parent)) remove(this)
     if (node) insert(parent, node, ref)
   }
 
@@ -752,11 +751,11 @@ export class ChildNodeMixin {
   }
 
   get previousElementSibling(): Element | null {
-    return elementFrom(dom.previousSibling((this as unknown as Node)[ID]), false)
+    return elementFrom(dom.previousSibling(idOf((this as unknown as Node))), false)
   }
 
   get nextElementSibling(): Element | null {
-    return elementFrom(dom.nextSibling((this as unknown as Node)[ID]), true)
+    return elementFrom(dom.nextSibling(idOf((this as unknown as Node))), true)
   }
 }
 
@@ -771,17 +770,17 @@ export class CharacterData extends Node {
   declare data: string
 
   get length(): number {
-    return dom.data(this[ID]).length
+    return dom.data(idOf(this)).length
   }
 
   substringData(offset: number, count: number): string {
-    const data = dom.data(this[ID])
+    const data = dom.data(idOf(this))
     if (offset > data.length) throw new DOMException(`The offset ${offset} is larger than the node's length (${data.length}).`, 'IndexSizeError')
     return data.substr(offset, count)
   }
 
   appendData(data: string): void {
-    const whole = dom.data(this[ID])
+    const whole = dom.data(idOf(this))
     replaceData(this, whole.length, 0, String(data), whole)
   }
 
@@ -800,7 +799,7 @@ export class CharacterData extends Node {
 for (const name of ['data', 'nodeValue', 'textContent']) {
   Object.defineProperty(CharacterData.prototype, name, {
     get(this: CharacterData) {
-      return dom.data(this[ID])
+      return dom.data(idOf(this))
     },
     set(this: CharacterData, value: unknown) {
       replaceData(this, 0, Infinity, value === null ? '' : String(value))
@@ -821,7 +820,7 @@ export class Text extends CharacterData {
 
   get wholeText(): string {
     let first: Node = this
-    while (dom.previousSibling(first[ID]) !== NONE && dom.nodeType(dom.previousSibling(first[ID])) === NodeType.Text) first = wrap<Node>(dom.previousSibling(first[ID]))!
+    while (dom.previousSibling(idOf(first)) !== NONE && dom.nodeType(dom.previousSibling(idOf(first))) === NodeType.Text) first = wrap<Node>(dom.previousSibling(idOf(first)))!
     let text = ''
     for (let n: Node | null = first; n && inner(n, 'nodeType') === NodeType.Text; n = inner(n, 'nextSibling')) text += (n as Text).data
     return text
@@ -834,7 +833,7 @@ export class Text extends CharacterData {
     const parent = this.parentNode
     if (parent) {
       insert(parent, tail, this.nextSibling)
-      if (rangeHooks.active()) rangeHooks.split(this[ID], tail[ID], offset)
+      if (rangeHooks.active()) rangeHooks.split(idOf(this), idOf(tail), offset)
     }
     replaceData(this, offset, data.length - offset, '')
     return tail
@@ -859,7 +858,7 @@ tag(Comment)
 
 export class ProcessingInstruction extends CharacterData {
   get target(): string {
-    return dom.processingInstructionTarget(this[ID])
+    return dom.processingInstructionTarget(idOf(this))
   }
 }
 nodeKind(ProcessingInstruction, NodeType.ProcessingInstruction)
@@ -867,13 +866,13 @@ tag(ProcessingInstruction)
 
 export class DocumentType extends Node {
   get name(): string {
-    return dom.documentType(this[ID])[0] ?? ''
+    return dom.documentType(idOf(this))[0] ?? ''
   }
   get publicId(): string {
-    return dom.documentType(this[ID])[1] ?? ''
+    return dom.documentType(idOf(this))[1] ?? ''
   }
   get systemId(): string {
-    return dom.documentType(this[ID])[2] ?? ''
+    return dom.documentType(idOf(this))[2] ?? ''
   }
 }
 mixin(DocumentType, ChildNodeMixin, ['before', 'after', 'replaceWith', 'remove'])
@@ -888,7 +887,7 @@ export class DocumentFragment extends Node {
   }
 
   getElementById(id: string): Element | null {
-    return elementById(this[ID], String(id))
+    return elementById(idOf(this), String(id))
   }
 }
 mixin(DocumentFragment, ParentNodeMixin)

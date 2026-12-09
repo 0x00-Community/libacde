@@ -6,7 +6,7 @@ import type { Modifiers } from './input'
 import { computedStyleOf } from './layout'
 import type { Node } from './node'
 import { getSelection, Range } from './range'
-import { dom, ID, inner, wrap } from './realm'
+import { dom, inner, wrap, idOf } from './realm'
 
 const NOT_SELECTING = 'input, textarea, select, button, option, label, a[href], img, [draggable="true" i]'
 const INLINE = new Set(['inline', 'inline-block', 'inline-flex', 'inline-grid', 'contents', 'ruby', 'ruby-text', 'none'])
@@ -27,14 +27,14 @@ function caretAt(x: number, y: number): Point | null {
 }
 
 function inEditingHost(target: Element, point: Point | null): Point | null {
-  const host = wrap<Element>(dom.closest(target[ID], EDITING_HOST))
+  const host = wrap<Element>(dom.closest(idOf(target), EDITING_HOST))
   if (!host || (point && inner(host, 'contains').call(host, point.node))) return point
   return { node: host, offset: 0 }
 }
 
 function selectable(element: Element): boolean {
   for (let at: Element | null = element; at; at = inner(at, 'parentElement')) {
-    const value = computedStyleOf(at[ID], '', 'user-select')
+    const value = computedStyleOf(idOf(at), '', 'user-select')
     if (value === 'none') return false
     if (value && value !== 'auto') return true
   }
@@ -63,7 +63,7 @@ function word(point: Point): Range {
 
 function paragraph(point: Point): Range {
   let block = elementOf(point.node)
-  while (block && inner(block, 'parentElement') && INLINE.has(computedStyleOf(block[ID], '', 'display'))) block = inner(block, 'parentElement')
+  while (block && inner(block, 'parentElement') && INLINE.has(computedStyleOf(idOf(block), '', 'display'))) block = inner(block, 'parentElement')
   const range = new Range()
   if (block) range.selectNodeContents(block)
   else range.setStart(point.node, point.offset)
@@ -80,7 +80,7 @@ function expand(point: Point, granularity: Granularity): Range {
 
 function before(a: Point, b: Point): boolean {
   if (a.node === b.node) return a.offset <= b.offset
-  return (dom.compareDocumentPosition(a.node[ID], b.node[ID]) & 4) !== 0
+  return (dom.compareDocumentPosition(idOf(a.node), idOf(b.node)) & 4) !== 0
 }
 
 export class PointerSelection {

@@ -2,7 +2,7 @@ import { Event, fire } from '../core/event'
 import type { Element } from './element'
 import { disabledControl, HTMLInputElement } from './forms'
 import { rectOf } from './layout'
-import { dom, ID } from './realm'
+import { dom, idOf } from './realm'
 
 const THUMB = 8
 
@@ -12,7 +12,7 @@ function rangeOf(target: Element): HTMLInputElement | null {
 
 function bounds(input: HTMLInputElement): { min: number; max: number } {
   const number = (name: string, fallback: number) => {
-    const value = Number.parseFloat(dom.getAttribute(input[ID], name) ?? '')
+    const value = Number.parseFloat(dom.getAttribute(idOf(input), name) ?? '')
     return Number.isFinite(value) ? value : fallback
   }
   const min = number('min', 0)
@@ -48,7 +48,7 @@ export class RangeInput {
   move(x: number): void {
     const input = this.#active
     if (!input) return
-    const r = rectOf(input[ID])
+    const r = rectOf(idOf(input))
     const width = Math.max(1, r[2]! - 2 * THUMB)
     const fraction = Math.min(1, Math.max(0, (x - r[0]! - THUMB) / width))
     const { min, max } = bounds(input)
@@ -65,7 +65,7 @@ export class RangeInput {
     const input = rangeOf(target)
     if (!input) return false
     const { min, max } = bounds(input)
-    const raw = dom.getAttribute(input[ID], 'step')
+    const raw = dom.getAttribute(idOf(input), 'step')
     const parsed = Number.parseFloat(raw ?? '')
     const step = raw?.trim().toLowerCase() === 'any' ? (max - min) / 100 : Number.isFinite(parsed) && parsed > 0 ? parsed : 1
     const now = input.valueAsNumber

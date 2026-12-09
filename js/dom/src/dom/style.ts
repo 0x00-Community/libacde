@@ -4,7 +4,7 @@ import { setAttribute, type Element } from './element'
 import { parseDescriptors, serializeDescriptors } from './descriptors'
 import { counterStyleName, counterStyleParts, counterStyleSettable, counterStyleText, identOf, type CounterStyleDescriptor } from './counter-style'
 import { computedStyleOf } from './layout'
-import { changed, dom, ID, version } from './realm'
+import { changed, dom, version, idOf } from './realm'
 
 const INLINE = Symbol('inlineStyle')
 
@@ -77,7 +77,7 @@ const STATE = Symbol('state')
 function sourceOf(style: CSSStyleDeclaration): string {
   const s = style[STATE]
   if (!s.element || s.textVersion === version) return s.text
-  s.text = dom.getAttribute(s.element[ID], 'style') ?? ''
+  s.text = dom.getAttribute(idOf(s.element), 'style') ?? ''
   s.textVersion = version
   return s.text
 }
@@ -102,7 +102,7 @@ export function editInline(style: CSSStyleDeclaration, edits: Iterable<readonly 
   if (element) {
     const flat: string[] = []
     for (const [name, value, important] of edits) flat.push(name, value, important ? '1' : '0')
-    const text = flat.length ? dom.inlineStyleEdit(element[ID], flat) : null
+    const text = flat.length ? dom.inlineStyleEdit(idOf(element), flat) : null
     if (text !== null) store(style, text)
     return
   }
@@ -128,7 +128,7 @@ function nameList(style: CSSStyleDeclaration): string[] {
   const key = s.computed ? version : sourceOf(style)
   if (s.names && s.namesOf === key) return s.names
   if (s.computed) {
-    const all = dom.computedStyleAll(s.element![ID], s.pseudo)
+    const all = dom.computedStyleAll(idOf(s.element!), s.pseudo)
     const names: string[] = []
     for (let i = 0; i < all.length; i += 2) names.push(all[i]!)
     s.names = names
@@ -158,7 +158,7 @@ export class CSSStyleDeclaration {
       s.text = serializeDescriptors(parseDescriptors(String(text)))
       return
     }
-    const serialized = (s.element && dom.inlineStyleText(s.element[ID], String(text))) ?? dom.styleText(String(text))
+    const serialized = (s.element && dom.inlineStyleText(idOf(s.element), String(text))) ?? dom.styleText(String(text))
     if (s.element) {
       setAttribute(s.element, 'style', serialized)
       s.textVersion = version
@@ -177,7 +177,7 @@ export class CSSStyleDeclaration {
   getPropertyValue(name: string): string {
     const key = propertyKey(String(name))
     const s = this[STATE]
-    if (s.computed) return computedStyleOf(s.element![ID], s.pseudo, key)
+    if (s.computed) return computedStyleOf(idOf(s.element!), s.pseudo, key)
     if (s.raw) return parseDescriptors(s.text).get(key)?.value ?? ''
     return dom.styleGet(sourceOf(this), key)
   }
@@ -576,21 +576,21 @@ export class CSSStyleSheet implements RuleOwner {
   constructor(options?: { media?: string; disabled?: boolean }, owner: Element | null = null) {
     this.#owner = owner
     if (!owner) this.#disabled = !!options?.disabled
-    if (!owner || dom.localName(owner[ID]) !== 'link') return
-    this.#serial = dom.sheetSerial(owner[ID])
-    this.#href = dom.sheetUrl(owner[ID])
-    this.#opaque = dom.sheetOpaque(owner[ID])
+    if (!owner || dom.localName(idOf(owner)) !== 'link') return
+    this.#serial = dom.sheetSerial(idOf(owner))
+    this.#href = dom.sheetUrl(idOf(owner))
+    this.#opaque = dom.sheetOpaque(idOf(owner))
   }
 
   get disabled(): boolean {
-    return this.#owner ? dom.sheetDisabled(this.#owner[ID]) : this.#disabled
+    return this.#owner ? dom.sheetDisabled(idOf(this.#owner)) : this.#disabled
   }
   set disabled(value: boolean) {
     if (!this.#owner) {
       this.#disabled = !!value
       return
     }
-    dom.setSheetDisabled(this.#owner[ID], !!value)
+    dom.setSheetDisabled(idOf(this.#owner), !!value)
     changed()
   }
 
@@ -601,7 +601,7 @@ export class CSSStyleSheet implements RuleOwner {
     return this.#href
   }
   get media(): { mediaText: string; length: number } {
-    const text = (this.#owner ? dom.getAttribute(this.#owner[ID], 'media') : null) ?? ''
+    const text = (this.#owner ? dom.getAttribute(idOf(this.#owner), 'media') : null) ?? ''
     return { mediaText: text, length: text.trim() ? text.split(',').length : 0 }
   }
 
@@ -615,12 +615,12 @@ export class CSSStyleSheet implements RuleOwner {
 
   #native(): number {
     if (!this.#owner) return -1
-    if (this.#serial !== NO_SERIAL && (this.#opaque || dom.sheetSerial(this.#owner[ID]) !== this.#serial)) return -1
-    return dom.sheetRuleCount(this.#owner[ID])
+    if (this.#serial !== NO_SERIAL && (this.#opaque || dom.sheetSerial(idOf(this.#owner)) !== this.#serial)) return -1
+    return dom.sheetRuleCount(idOf(this.#owner))
   }
 
   #text(): string[] {
-    if (this.#owner && this.#serial === NO_SERIAL) this.#rules = splitRules(dom.textContent(this.#owner[ID]))
+    if (this.#owner && this.#serial === NO_SERIAL) this.#rules = splitRules(dom.textContent(idOf(this.#owner)))
     return this.#rules
   }
 
@@ -642,10 +642,10 @@ export class CSSStyleSheet implements RuleOwner {
       }
       const sheet = rule.parentStyleSheet
       const at = sheet ? sheet.#cache.objects.indexOf(rule) : -1
-      const current = sheet && at >= 0 ? (sheet.#native() >= 0 ? dom.sheetRule(sheet.#owner![ID], at) : sheet.#text()[at]) : undefined
+      const current = sheet && at >= 0 ? (sheet.#native() >= 0 ? dom.sheetRule(idOf(sheet.#owner!), at) : sheet.#text()[at]) : undefined
       if (!sheet || current !== rule[TEXT]) return void (rule[TEXT] = text)
       if (sheet.#native() >= 0) {
-        const owner = sheet.#owner![ID]
+        const owner = idOf(sheet.#owner!)
         guard(() => {
           dom.sheetDeleteRule(owner, at)
           dom.sheetInsertRule(owner, text, at)
@@ -660,8 +660,8 @@ export class CSSStyleSheet implements RuleOwner {
     }
     fontFaceTexts = (sheet) => {
       const owner = sheet.#owner
-      const live = owner !== null && sheet.#serial !== NO_SERIAL && dom.sheetSerial(owner[ID]) === sheet.#serial
-      return live ? dom.sheetFontFaces(owner[ID]) : sheet.#text().filter((text) => /^\s*@font-face\b/i.test(text))
+      const live = owner !== null && sheet.#serial !== NO_SERIAL && dom.sheetSerial(idOf(owner)) === sheet.#serial
+      return live ? dom.sheetFontFaces(idOf(owner)) : sheet.#text().filter((text) => /^\s*@font-face\b/i.test(text))
     }
   }
 
@@ -670,7 +670,7 @@ export class CSSStyleSheet implements RuleOwner {
   }
 
   [AT](index: number): CSSRule {
-    const text = this.#native() >= 0 ? dom.sheetRule(this.#owner![ID], index) : (this.#text()[index] ?? '')
+    const text = this.#native() >= 0 ? dom.sheetRule(idOf(this.#owner!), index) : (this.#text()[index] ?? '')
     return this.#cache.at(index, text, () => ruleOf(text, this, null))
   }
 
@@ -689,7 +689,7 @@ export class CSSStyleSheet implements RuleOwner {
     const text = String(rule)
     const at = Number(index) >>> 0
     if (this.#native() >= 0) {
-      const inserted = guard(() => dom.sheetInsertRule(this.#owner![ID], text, at))
+      const inserted = guard(() => dom.sheetInsertRule(idOf(this.#owner!), text, at))
       changed()
       this.#cache.insert(inserted)
       return inserted
@@ -713,7 +713,7 @@ export class CSSStyleSheet implements RuleOwner {
     this.#open("Failed to execute 'deleteRule' on 'CSSStyleSheet': Cannot access StyleSheet to deleteRule")
     const at = Number(index) >>> 0
     if (this.#native() >= 0) {
-      guard(() => dom.sheetDeleteRule(this.#owner![ID], at))
+      guard(() => dom.sheetDeleteRule(idOf(this.#owner!), at))
       changed()
       this.#cache.remove(at)
       return

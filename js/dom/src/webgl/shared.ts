@@ -3,7 +3,7 @@ import { bitmaps, ImageBitmap } from '../dom/bitmap'
 import { VideoFrame, videoFrames } from '../dom/videoframe'
 import { ImageData } from '../core/imagedata'
 import { canvases, SURFACE, type Surface } from '../dom/canvas'
-import { ID } from '../dom/realm'
+import { idOf, hasId } from '../dom/realm'
 import { WEBGL1, WEBGL2 } from './constants'
 import type { WebGLContextBase } from './context'
 import type { WebglNative } from './index'
@@ -71,10 +71,10 @@ export function webglSource(source: unknown): [number, number, number, Uint8Arra
   if (source instanceof VideoFrame) {
     const canvas = videoFrames.canvas(source)
     if (!canvas) throw new DOMException('The VideoFrame has been closed', 'InvalidStateError')
-    return [2, (canvas as unknown as Record<symbol, number>)[ID] ?? 0, 0, null]
+    return [2, hasId(canvas) ? idOf(canvas) : 0, 0, null]
   }
   if (source && typeof source === 'object' && SURFACE in source) return [0, (source as CanvasLike)[SURFACE].id, 0, null]
-  if (source && typeof source === 'object' && ID in source) return [0, (source as Record<symbol, number>)[ID] ?? 0, 0, null]
+  if (hasId(source)) return [0, idOf(source), 0, null]
   return null
 }
 

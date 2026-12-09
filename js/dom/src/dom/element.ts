@@ -7,7 +7,7 @@ import { DOMRect, rectList, type DOMRectList } from './geometry'
 import { computedStyleOf, metricGetters, metricsOf, rectOf } from './layout'
 import { attributeObservers, observing, recordAttribute } from './mutation'
 import { ChildNodeMixin, insert, KIND, mixin, Node, nodeKind, ParentNodeMixin, remove, replaceAll, Text, type DocumentFragment } from './node'
-import { bodyId, changed, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved, version, wrap, inner } from './realm'
+import { bodyId, changed, CONNECTED as CONNECTED_KEY, documentId, dom, moved, version, wrap, inner, idOf, setId } from './realm'
 import { legacy } from './legacy'
 import { requestPointerLock, type PointerLockOptions } from './pointerlock'
 import { string } from './reflect'
@@ -69,7 +69,7 @@ function attributesChanged(element: Element): void {
 }
 
 export function setAttribute(element: Element, name: string, value: string | null): void {
-  const id = element[ID]
+  const id = idOf(element)
   const key = element[NS] === Ns.Html && inHtmlDocument(id) ? name.toLowerCase() : name
   const interest = observing() ? attributeObservers(id, key) : null
   let old: string | null = null
@@ -86,10 +86,10 @@ export function setAttribute(element: Element, name: string, value: string | nul
 
 function setAttributeNamespaced(element: Element, namespace: string | null, prefix: string | null, local: string, value: string | null): void {
   if (namespace === null) {
-    if (value !== null || dom.getAttributeNS(element[ID], '', local) !== null) setAttributeExact(element, local, prefix, value)
+    if (value !== null || dom.getAttributeNS(idOf(element), '', local) !== null) setAttributeExact(element, local, prefix, value)
     return
   }
-  const id = element[ID]
+  const id = idOf(element)
   const interest = observing() ? attributeObservers(id, local) : null
   const old = interest ? dom.getAttributeNS(id, namespace, local) : null
   if (value === null && interest && old === null) return
@@ -99,7 +99,7 @@ function setAttributeNamespaced(element: Element, namespace: string | null, pref
 }
 
 function setAttributeExact(element: Element, local: string, prefix: string | null, value: string | null): void {
-  const id = element[ID]
+  const id = idOf(element)
   const interest = observing() ? attributeObservers(id, local) : null
   const old = interest || value === null ? dom.getAttributeNS(id, '', local) : null
   if (value === null && old === null) return
@@ -112,7 +112,7 @@ function setAttributeExact(element: Element, local: string, prefix: string | nul
 }
 
 function attributeKey(element: Element, name: string): string {
-  return element[NS] === Ns.Html && inHtmlDocument(element[ID]) ? name.toLowerCase() : name
+  return element[NS] === Ns.Html && inHtmlDocument(idOf(element)) ? name.toLowerCase() : name
 }
 
 export class Element extends Node {
@@ -128,8 +128,8 @@ export class Element extends Node {
     super()
     const local = pendingElement.local
     pendingElement.local = null
-    this[LOCAL] = local ?? dom.localName(this[ID])
-    this[NS] = local !== null ? pendingElement.ns : dom.namespace(this[ID])
+    this[LOCAL] = local ?? dom.localName(idOf(this))
+    this[NS] = local !== null ? pendingElement.ns : dom.namespace(idOf(this))
   }
 
   get localName(): string {
@@ -139,16 +139,16 @@ export class Element extends Node {
   get tagName(): string {
     const prefix = inner(this, 'prefix')
     const name = prefix === null ? this[LOCAL] : `${prefix}:${this[LOCAL]}`
-    return this[NS] === Ns.Html && inHtmlDocument(this[ID]) ? name.toUpperCase() : name
+    return this[NS] === Ns.Html && inHtmlDocument(idOf(this)) ? name.toUpperCase() : name
   }
 
   get namespaceURI(): string | null {
-    if (this[NAMESPACE_URI] === undefined) this[NAMESPACE_URI] = namespaceOf(this[ID])
+    if (this[NAMESPACE_URI] === undefined) this[NAMESPACE_URI] = namespaceOf(idOf(this))
     return this[NAMESPACE_URI]
   }
 
   get prefix(): string | null {
-    if (this[PREFIX] === undefined) this[PREFIX] = nullable(dom.prefix(this[ID]))
+    if (this[PREFIX] === undefined) this[PREFIX] = nullable(dom.prefix(idOf(this)))
     return this[PREFIX]
   }
 
@@ -167,14 +167,14 @@ export class Element extends Node {
   }
 
   get id(): string {
-    return dom.id(this[ID])
+    return dom.id(idOf(this))
   }
   set id(value: string) {
     setAttribute(this, 'id', String(value))
   }
 
   get className(): string {
-    return dom.className(this[ID])
+    return dom.className(idOf(this))
   }
   set className(value: string) {
     setAttribute(this, 'class', String(value))
@@ -192,11 +192,11 @@ export class Element extends Node {
   }
 
   getAttribute(name: string): string | null {
-    return dom.getAttribute(this[ID], String(name))
+    return dom.getAttribute(idOf(this), String(name))
   }
 
   getAttributeNS(namespace: string | null, name: string): string | null {
-    return dom.getAttributeNS(this[ID], nullable(namespace) ?? '', String(name))
+    return dom.getAttributeNS(idOf(this), nullable(namespace) ?? '', String(name))
   }
 
   setAttribute(name: string, value: string): void {
@@ -217,24 +217,24 @@ export class Element extends Node {
   }
 
   hasAttribute(name: string): boolean {
-    return dom.hasAttribute(this[ID], String(name))
+    return dom.hasAttribute(idOf(this), String(name))
   }
 
   hasAttributeNS(namespace: string | null, name: string): boolean {
-    return dom.getAttributeNS(this[ID], nullable(namespace) ?? '', String(name)) !== null
+    return dom.getAttributeNS(idOf(this), nullable(namespace) ?? '', String(name)) !== null
   }
 
   hasAttributes(): boolean {
-    return dom.attributes(this[ID]).length > 0
+    return dom.attributes(idOf(this)).length > 0
   }
 
   getAttributeNames(): string[] {
-    return attributeNames(this[ID])
+    return attributeNames(idOf(this))
   }
 
   toggleAttribute(name: string, force?: boolean): boolean {
     const n = String(name)
-    const has = dom.hasAttribute(this[ID], n)
+    const has = dom.hasAttribute(idOf(this), n)
     if (has && force !== true) {
       setAttribute(this, n, null)
       return false
@@ -248,7 +248,7 @@ export class Element extends Node {
 
   getAttributeNode(name: string): Attr | null {
     const key = attributeKey(this, String(name))
-    const list = dom.attributesNS(this[ID])
+    const list = dom.attributesNS(idOf(this))
     for (let i = 0; i < list.length; i += 4) {
       const qualified = list[i + 1] ? `${list[i + 1]}:${list[i + 2]}` : list[i + 2]!
       if (qualified === key) return attrFor(this, list[i]!, list[i + 1]!, list[i + 2]!)
@@ -258,7 +258,7 @@ export class Element extends Node {
 
   getAttributeNodeNS(namespace: string | null, name: string): Attr | null {
     const ns = nullable(namespace) ?? '', local = String(name)
-    const list = dom.attributesNS(this[ID])
+    const list = dom.attributesNS(idOf(this))
     for (let i = 0; i < list.length; i += 4) {
       if (list[i] === ns && list[i + 2] === local) return attrFor(this, list[i]!, list[i + 1]!, local)
     }
@@ -290,20 +290,20 @@ export class Element extends Node {
   }
 
   get innerHTML(): string {
-    return dom.innerHTML(this[ID])
+    return dom.innerHTML(idOf(this))
   }
   set innerHTML(html: string) {
     setInnerHTML(this, html === null ? '' : String(html))
   }
 
   get outerHTML(): string {
-    return dom.outerHTML(this[ID])
+    return dom.outerHTML(idOf(this))
   }
   set outerHTML(html: string) {
     const parent = inner(this, 'parentNode')
     if (!parent) return
     if (inner(parent, 'nodeType') === NodeType.Document) throw new DOMException("Failed to set the 'outerHTML' property on 'Element': This element's parent is of type '#document', which is not an element node.", 'NoModificationAllowedError')
-    const context = inner(parent, 'nodeType') === NodeType.Element ? parent[ID] : bodyId() === NONE ? this[ID] : bodyId()
+    const context = inner(parent, 'nodeType') === NodeType.Element ? idOf(parent) : bodyId() === NONE ? idOf(this) : bodyId()
     const markup = html === null ? '' : String(html)
     noteMarkup(markup)
     const fragment = wrap<DocumentFragment>(guard(() => dom.parseFragment(context, markup)))!
@@ -320,7 +320,7 @@ export class Element extends Node {
     if (outside && (!parent || inner(parent, 'nodeType') === NodeType.Document)) throw new DOMException("Failed to execute 'insertAdjacentHTML' on 'Element': The element has no parent.", 'NoModificationAllowedError')
     const markup = String(html)
     noteMarkup(markup)
-    const context = outside ? parent![ID] : this[ID]
+    const context = outside ? idOf(parent!) : idOf(this)
     const fragment = wrap<DocumentFragment>(guard(() => dom.parseFragment(context, markup)))!
     adjacent(this, where, fragment)
     parsed(outside ? parent! : this)
@@ -335,7 +335,7 @@ export class Element extends Node {
   }
 
   matches(selectors: string): boolean {
-    return guard(() => dom.matches(this[ID], String(selectors)))
+    return guard(() => dom.matches(idOf(this), String(selectors)))
   }
 
   webkitMatchesSelector(selectors: string): boolean {
@@ -343,27 +343,27 @@ export class Element extends Node {
   }
 
   closest(selectors: string): Element | null {
-    return wrap<Element>(guard(() => dom.closest(this[ID], String(selectors))))
+    return wrap<Element>(guard(() => dom.closest(idOf(this), String(selectors))))
   }
 
   getBoundingClientRect(): DOMRect {
-    const r = rectOf(this[ID])
+    const r = rectOf(idOf(this))
     return new DOMRect(r[0], r[1], r[2], r[3])
   }
 
   getClientRects(): DOMRectList {
-    return rectList(dom.clientRects(this[ID]))
+    return rectList(dom.clientRects(idOf(this)))
   }
 
   get scrollTop(): number {
-    return metricsOf(this[ID])?.scrollTop ?? 0
+    return metricsOf(idOf(this))?.scrollTop ?? 0
   }
   set scrollTop(value: number) {
     scrollElement(this, null, Number(value), false)
   }
 
   get scrollLeft(): number {
-    return metricsOf(this[ID])?.scrollLeft ?? 0
+    return metricsOf(idOf(this))?.scrollLeft ?? 0
   }
   set scrollLeft(value: number) {
     scrollElement(this, Number(value), null, false)
@@ -378,7 +378,7 @@ export class Element extends Node {
   }
 
   scrollBy(x?: number | ScrollToOptions, y?: number): void {
-    const m = metricsOf(this[ID])
+    const m = metricsOf(idOf(this))
     if (!m) return
     const [dx, dy, smooth] = scrollArgs(x, y, true)
     scrollElement(this, m.scrollLeft + dx!, m.scrollTop + dy!, smooth)
@@ -394,9 +394,9 @@ export class Element extends Node {
   }
 
   checkVisibility(options?: { checkOpacity?: boolean; checkVisibilityCSS?: boolean; visibilityProperty?: boolean; opacityProperty?: boolean }): boolean {
-    if (metricsOf(this[ID]) === null && this[LOCAL] !== 'body' && this[LOCAL] !== 'html') return false
-    if ((options?.checkVisibilityCSS || options?.visibilityProperty) && computedStyleOf(this[ID], '', 'visibility') !== 'visible') return false
-    if ((options?.checkOpacity || options?.opacityProperty) && parseFloat(computedStyleOf(this[ID], '', 'opacity')) === 0) return false
+    if (metricsOf(idOf(this)) === null && this[LOCAL] !== 'body' && this[LOCAL] !== 'html') return false
+    if ((options?.checkVisibilityCSS || options?.visibilityProperty) && computedStyleOf(idOf(this), '', 'visibility') !== 'visible') return false
+    if ((options?.checkOpacity || options?.opacityProperty) && parseFloat(computedStyleOf(idOf(this), '', 'opacity')) === 0) return false
     return true
   }
 
@@ -443,9 +443,10 @@ export function parsed(container: Node): void {
 
 function setInnerHTML(element: Element, html: string): void {
   noteMarkup(html)
-  const id = element[ID]
+  const id = idOf(element)
   const fragment = guard(() => dom.parseFragment(id, html))
-  const stand = { [ID]: fragment, [CONNECTED_KEY]: false, [KIND]: NodeType.DocumentFragment } as unknown as Node
+  const stand = { [CONNECTED_KEY]: false, [KIND]: NodeType.DocumentFragment } as unknown as Node
+  setId(stand, fragment)
   replaceAll(element, [stand], () => dom.replaceChildren(id, Uint32Array.of(fragment)))
   parsed(element)
 }
@@ -465,7 +466,7 @@ export function scrollArgs(x?: number | ScrollToOptions, y?: number, by = false)
 }
 
 export function scrollElement(element: Element, left: number | null, top: number | null, smooth: boolean): void {
-  const id = element[ID]
+  const id = idOf(element)
   const m = metricsOf(id)
   if (!m) return
   const x = left === null || !Number.isFinite(left) ? m.scrollLeft : left
@@ -476,8 +477,8 @@ export function scrollElement(element: Element, left: number | null, top: number
 }
 
 function scrollIntoView(element: Element, block: string, inline: string, smooth: boolean): void {
-  const ancestors = dom.ancestors(element[ID])
-  let target = rectOf(element[ID])
+  const ancestors = dom.ancestors(idOf(element))
+  let target = rectOf(idOf(element))
   for (let i = 0; i < ancestors.length; i++) {
     const id = ancestors[i]!
     if (dom.nodeType(id) !== NodeType.Element) continue
@@ -498,7 +499,7 @@ function scrollIntoView(element: Element, block: string, inline: string, smooth:
     if (dy || dx) {
       dom.scrollTo(id, m.scrollLeft + dx, m.scrollTop + dy, smooth)
       moved()
-      target = rectOf(element[ID])
+      target = rectOf(idOf(element))
     }
   }
 }
@@ -586,7 +587,7 @@ export class Attr {
   }
   get value(): string {
     if (!this.#element) return this.#value
-    return dom.getAttributeNS(this.#element[ID], this.#namespace ?? '', this.#local) ?? this.#value
+    return dom.getAttributeNS(idOf(this.#element), this.#namespace ?? '', this.#local) ?? this.#value
   }
   set value(value: string) {
     this.#value = String(value)
@@ -634,7 +635,7 @@ function mapOwner(map: object): Element {
 function attributeList(element: Element): string[] {
   const cached = mapLists.get(element)
   if (cached && cached.version === version) return cached.list
-  const list = dom.attributesNS(element[ID])
+  const list = dom.attributesNS(idOf(element))
   mapLists.set(element, { version, list })
   return list
 }
@@ -647,7 +648,7 @@ function attributeAt(element: Element, index: number): Attr | null {
 
 function qualifiedNames(element: Element): string[] {
   const list = attributeList(element)
-  const html = element[NS] === Ns.Html && inHtmlDocument(element[ID])
+  const html = element[NS] === Ns.Html && inHtmlDocument(idOf(element))
   const names = new Set<string>()
   for (let i = 0; i < list.length; i += 4) {
     const prefix = list[i + 1]!
@@ -658,7 +659,7 @@ function qualifiedNames(element: Element): string[] {
 }
 
 function namedAttribute(element: Element, name: string): Attr | undefined {
-  if (element[NS] === Ns.Html && /[A-Z]/.test(name) && inHtmlDocument(element[ID])) return undefined
+  if (element[NS] === Ns.Html && /[A-Z]/.test(name) && inHtmlDocument(idOf(element))) return undefined
   const list = attributeList(element)
   for (let i = 0; i < list.length; i += 4) {
     const prefix = list[i + 1]!
@@ -749,7 +750,7 @@ const SEEN = Symbol('handlersSeen')
 
 export function reflectsWindow(element: Element, type: string): boolean {
   if (!BODY_WINDOW_TYPES.has(type) || element[NS] !== Ns.Html || element[LOCAL] !== 'body') return false
-  return (documents.others ? dom.ownerDocument(element[ID]) : documentId) === documentId
+  return (documents.others ? dom.ownerDocument(idOf(element)) : documentId) === documentId
 }
 
 export function setWindowHandler(type: string, value: unknown): void {
@@ -778,7 +779,7 @@ export function handlerOf(element: Element, type: string): unknown {
   const seen = (holder[SEEN] ??= new Set())
   if (!seen.has(type)) {
     seen.add(type)
-    const source = dom.getAttribute(element[ID], `on${type.toLowerCase()}`)
+    const source = dom.getAttribute(idOf(element), `on${type.toLowerCase()}`)
     if (source !== null && getHandler(element, type) === null) setHandler(element, type, source)
   }
   return getHandler(element, type)

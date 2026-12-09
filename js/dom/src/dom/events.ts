@@ -2,13 +2,13 @@ import { File } from '../core/blob'
 import { serializable } from '../core/clone'
 import { eventPath, fireFromTask, hooks, type Event, Event as BaseEvent, type EventInit, type EventTarget } from '../core/event'
 import { constants, G, listClass, queueTask, tag } from '../core/host'
-import { NodeType } from '../native'
+import { NONE, NodeType } from '../native'
 import { Element, flags, handlerOf, handlerSet, windowHandlerOf, windowHandlerSet } from './element'
 import { metricsOf, rectOf, rootScroll } from './layout'
 import { indexKey } from './legacy'
 import { pathHooks, type Node } from './node'
 import type { FileSystemHandle } from './picker'
-import { documentId, dom, existing, ID, wrap, type Wrapper, inner } from './realm'
+import { documentId, dom, existing, wrap, type Wrapper, inner, idOf } from './realm'
 
 export const SHADOW_ROOT = Symbol('shadowRoot')
 export const ACTIVATION = Symbol('activation')
@@ -28,7 +28,7 @@ pathHooks.build = (node: Node, event: Event, path: EventTarget[]) => {
   const full = isClick(event)
   const inline = flags.inlineHandlers
   if (inline && inner(node, 'nodeType') === NodeType.Element) handlerOf(node as unknown as Element, type)
-  const ancestors = dom.ancestors(node[ID])
+  const ancestors = dom.ancestors(idOf(node))
   let previous: Wrapper = node
   const last = ancestors.length - 1
   for (let i = 0; i < ancestors.length; i++) {
@@ -45,7 +45,7 @@ pathHooks.build = (node: Node, event: Event, path: EventTarget[]) => {
     path.push(w as unknown as EventTarget)
     previous = w
   }
-  const root = ancestors.length ? ancestors[ancestors.length - 1]! : node[ID]
+  const root = ancestors.length ? ancestors[ancestors.length - 1]! : idOf(node)
   if (root === documentId && type !== 'load') path.push(G as unknown as EventTarget)
   if (!full) {
     eventPath(event, () => {
@@ -94,7 +94,7 @@ hooks.inline = (target, type, set) => {
 hooks.passiveDefault = (target, type) => {
   if (type !== 'wheel' && type !== 'mousewheel' && type !== 'touchstart' && type !== 'touchmove') return false
   if (target === (G as unknown as EventTarget)) return true
-  const id = (target as unknown as Wrapper)[ID]
+  const id = idOf((target as unknown as Wrapper))
   if (id === documentId) return true
   if (id === undefined) return false
   const local = dom.nodeType(id) === NodeType.Element ? dom.localName(id) : ''
@@ -235,8 +235,8 @@ initFields(MouseEvent, {
 tag(MouseEvent)
 
 function targetOrigin(target: EventTarget | null, axis: 0 | 1): number {
-  const id = (target as unknown as Wrapper | null)?.[ID]
-  if (id === undefined || dom.nodeType(id) !== NodeType.Element) return 0
+  const id = idOf(target)
+  if (id === NONE || dom.nodeType(id) !== NodeType.Element) return 0
   const r = rectOf(id)
   const m = metricsOf(id)
   return r[axis]! + (m ? (axis === 0 ? m.clientLeft : m.clientTop) : 0)

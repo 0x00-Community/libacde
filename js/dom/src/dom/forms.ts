@@ -21,7 +21,7 @@ import { createHtml, HTMLElement, register } from './html'
 import { acceptFilters, readPicked } from './picker'
 import { collectionShape, cssString, DocumentFragment, HTMLCollection, listShape, liveCollection, liveIds, mixin, namedBy, namesOf, NodeList, staticNodeList, type Node } from './node'
 import { bool, long, string, url } from './reflect'
-import { documentId, dom, exotic, ID, version, wrap, inner } from './realm'
+import { documentId, dom, exotic, version, wrap, inner, idOf, hasId } from './realm'
 
 const SELECTION = Symbol('selection')
 const CUSTOM_VALIDITY = Symbol('customValidity')
@@ -47,11 +47,11 @@ function formOwnerId(id: number): number {
 }
 
 function formOwner(element: Element): HTMLFormElement | null {
-  return wrap<HTMLFormElement>(formOwnerId(element[ID]))
+  return wrap<HTMLFormElement>(formOwnerId(idOf(element)))
 }
 
 function labelsOf(element: Element): NodeList {
-  const id = element[ID]
+  const id = idOf(element)
   const list: Node[] = []
   const root = dom.ancestors(id).at(-1) ?? id
   for (const label of dom.querySelectorAll(root, 'label')) {
@@ -62,13 +62,13 @@ function labelsOf(element: Element): NodeList {
 }
 
 export function disabledControl(element: Element): boolean {
-  return disabledNode(element[ID])
+  return disabledNode(idOf(element))
 }
 
 const READ_ONLY_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number'])
 
 export function readOnlyControl(element: Element): boolean {
-  if (!dom.hasAttribute(element[ID], 'readonly')) return false
+  if (!dom.hasAttribute(idOf(element), 'readonly')) return false
   if (element[LOCAL] === 'textarea') return true
   return element[LOCAL] === 'input' && READ_ONLY_TYPES.has((element as unknown as HTMLInputElement).type)
 }
@@ -118,7 +118,7 @@ tag(ValidityState)
 
 function validity(element: Element): Record<(typeof VALIDITY)[number], boolean> {
   const result = { valueMissing: false, typeMismatch: false, patternMismatch: false, tooShort: false, rangeUnderflow: false, rangeOverflow: false }
-  const id = element[ID]
+  const id = idOf(element)
   if (!willValidate(element)) return result
   const required = dom.hasAttribute(id, 'required')
   const local = element[LOCAL]
@@ -161,7 +161,7 @@ function validity(element: Element): Record<(typeof VALIDITY)[number], boolean> 
 }
 
 function willValidate(element: Element): boolean {
-  const id = element[ID]
+  const id = idOf(element)
   if (disabledControl(element) || dom.closest(id, 'datalist') !== NONE) return false
   const local = element[LOCAL]
   if (local === 'input') {
@@ -211,7 +211,7 @@ export function fieldSelection(field: Field): Selection {
   let s = holder[SELECTION]
   if (!s) {
     s = holder[SELECTION] = { start: length, end: length, direction: 'none' }
-    dom.setSelectionRange(field[ID], length, length)
+    dom.setSelectionRange(idOf(field), length, length)
   }
   if (s.end > length) s.end = length
   if (s.start > s.end) s.start = s.end
@@ -224,7 +224,7 @@ function setSelection(field: Field, start: number, end: number, direction: strin
   let s = Math.min(Math.max(0, Math.trunc(start) || 0), length)
   if (s > e) s = e
   ;(field as unknown as { [SELECTION]?: Selection })[SELECTION] = { start: s, end: e, direction: direction === 'forward' || direction === 'backward' ? direction : 'none' }
-  dom.setSelectionRange(field[ID], s, e)
+  dom.setSelectionRange(idOf(field), s, e)
 }
 
 export type TextField = Field
@@ -295,7 +295,7 @@ class TextSelection {
     if (from > to) throw new DOMException("Failed to execute 'setRangeText': The provided start value is larger than the end value.", 'IndexSizeError')
     const text = String(replacement)
     const oldStart = s.start, oldEnd = s.end
-    dom.setValue(this[ID], value.slice(0, from) + text + value.slice(to))
+    dom.setValue(idOf(this), value.slice(0, from) + text + value.slice(to))
     const newEnd = from + text.length
     if (mode === 'select') setSelection(this, from, newEnd, 'none')
     else if (mode === 'start') setSelection(this, from, from, 'none')
@@ -333,11 +333,11 @@ function sanitize(type: string, value: string): string {
 }
 
 function radioGroup(input: HTMLInputElement): number[] {
-  const id = input[ID]
+  const id = idOf(input)
   const name = dom.getAttribute(id, 'name')
   if (!name) return [id]
   const form = formOwner(input)
-  const root = form ? form[ID] : (dom.ancestors(id).at(-1) ?? id)
+  const root = form ? idOf(form) : (dom.ancestors(id).at(-1) ?? id)
   const all = dom.querySelectorAll(root, `input[name=${cssString(name)}]`)
   const out: number[] = []
   for (const other of all) {
@@ -351,7 +351,7 @@ function radioGroup(input: HTMLInputElement): number[] {
 }
 
 function setChecked(input: HTMLInputElement, checked: boolean): void {
-  const id = input[ID]
+  const id = idOf(input)
   if (checked && input.type === 'radio') for (const other of radioGroup(input)) if (other !== id && dom.checked(other)) dom.setChecked(other, false)
   dom.setChecked(id, checked)
 }
@@ -379,9 +379,9 @@ function pickFiles(input: HTMLInputElement): void {
   const cancel = () => fire(input, new Event('cancel', { bubbles: true }))
   if (!chooser) return void host.setTimer(0, cancel)
   picking.add(input)
-  const accept = dom.getAttribute(input[ID], 'accept') ?? ''
+  const accept = dom.getAttribute(idOf(input), 'accept') ?? ''
   void chooser
-    .open({ multiple: dom.hasAttribute(input[ID], 'multiple'), directory: false, filters: acceptFilters(accept) })
+    .open({ multiple: dom.hasAttribute(idOf(input), 'multiple'), directory: false, filters: acceptFilters(accept) })
     .then(async (picked) => {
       if (!picked || picked.length === 0) return cancel()
       setFiles(input, await Promise.all(picked.map(readPicked)))
@@ -396,7 +396,7 @@ function pickFiles(input: HTMLInputElement): void {
 
 export class HTMLInputElement extends HTMLElement {
   get type(): string {
-    return inputType(this[ID])
+    return inputType(idOf(this))
   }
   set type(value: string) {
     setAttribute(this, 'type', String(value))
@@ -404,9 +404,9 @@ export class HTMLInputElement extends HTMLElement {
 
   get value(): string {
     const type = this.type
-    if (VALUE_MODE.has(type)) return dom.value(this[ID])
-    if (DEFAULT_MODE.has(type)) return dom.getAttribute(this[ID], 'value') ?? ''
-    if (type === 'checkbox' || type === 'radio') return dom.getAttribute(this[ID], 'value') ?? 'on'
+    if (VALUE_MODE.has(type)) return dom.value(idOf(this))
+    if (DEFAULT_MODE.has(type)) return dom.getAttribute(idOf(this), 'value') ?? ''
+    if (type === 'checkbox' || type === 'radio') return dom.getAttribute(idOf(this), 'value') ?? 'on'
     const first = type === 'file' ? filesOf(this)[0] : undefined
     return first ? `C:\\fakepath\\${first.name}` : ''
   }
@@ -415,11 +415,11 @@ export class HTMLInputElement extends HTMLElement {
     const text = value === null ? '' : String(value)
     if (VALUE_MODE.has(type)) {
       const next = sanitize(type, text)
-      if (next === dom.value(this[ID])) {
-        dom.setValue(this[ID], next)
+      if (next === dom.value(idOf(this))) {
+        dom.setValue(idOf(this), next)
         return
       }
-      dom.setValue(this[ID], next)
+      dom.setValue(idOf(this), next)
       valueChanged(this)
     } else if (type === 'file') {
       if (text !== '') throw new DOMException("Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.", 'InvalidStateError')
@@ -428,21 +428,21 @@ export class HTMLInputElement extends HTMLElement {
   }
 
   get defaultValue(): string {
-    return dom.getAttribute(this[ID], 'value') ?? ''
+    return dom.getAttribute(idOf(this), 'value') ?? ''
   }
   set defaultValue(value: string) {
     setAttribute(this, 'value', String(value))
   }
 
   get checked(): boolean {
-    return dom.checked(this[ID])
+    return dom.checked(idOf(this))
   }
   set checked(value: boolean) {
     setChecked(this, !!value)
   }
 
   get defaultChecked(): boolean {
-    return dom.hasAttribute(this[ID], 'checked')
+    return dom.hasAttribute(idOf(this), 'checked')
   }
   set defaultChecked(value: boolean) {
     setAttribute(this, 'checked', value ? '' : null)
@@ -493,7 +493,7 @@ export class HTMLInputElement extends HTMLElement {
   }
 
   get list(): Element | null {
-    const attr = dom.getAttribute(this[ID], 'list')
+    const attr = dom.getAttribute(idOf(this), 'list')
     if (!attr) return null
     const found = dom.getElementById(attr)
     return found !== NONE && dom.localName(found) === 'datalist' ? wrap<Element>(found) : null
@@ -507,16 +507,16 @@ export class HTMLInputElement extends HTMLElement {
   }
   #step(n: number): void {
     if (this.type !== 'number' && this.type !== 'range') throw new DOMException("Failed to execute 'stepUp' on 'HTMLInputElement': This form element is not steppable.", 'InvalidStateError')
-    const step = parseFloat(dom.getAttribute(this[ID], 'step') ?? '1') || 1
+    const step = parseFloat(dom.getAttribute(idOf(this), 'step') ?? '1') || 1
     let next = (Number(this.value) || 0) + n * step
-    const min = parseFloat(dom.getAttribute(this[ID], 'min') ?? ''), max = parseFloat(dom.getAttribute(this[ID], 'max') ?? '')
+    const min = parseFloat(dom.getAttribute(idOf(this), 'min') ?? ''), max = parseFloat(dom.getAttribute(idOf(this), 'max') ?? '')
     if (!Number.isNaN(min)) next = Math.max(min, next)
     if (!Number.isNaN(max)) next = Math.min(max, next)
     this.value = String(next)
   }
 
   showPicker(): void {
-    if (disabledControl(this) || dom.hasAttribute(this[ID], 'readonly')) throw new DOMException("Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.", 'InvalidStateError')
+    if (disabledControl(this) || dom.hasAttribute(idOf(this), 'readonly')) throw new DOMException("Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.", 'InvalidStateError')
     if (this.type === 'file') pickFiles(this)
   }
 
@@ -541,7 +541,7 @@ export class HTMLInputElement extends HTMLElement {
     }
     if (type === 'radio') {
       const was = this.checked
-      const previous = was ? NONE : (radioGroup(this).find((id) => id !== this[ID] && dom.checked(id)) ?? NONE)
+      const previous = was ? NONE : (radioGroup(this).find((id) => id !== idOf(this) && dom.checked(id)) ?? NONE)
       setChecked(this, true)
       return {
         run: () => !was && this.isConnected && fireChange(this),
@@ -581,16 +581,16 @@ export interface HTMLInputElement extends ConstraintValidation, TextSelection {}
 
 export class HTMLTextAreaElement extends HTMLElement {
   get value(): string {
-    return dom.value(this[ID])
+    return dom.value(idOf(this))
   }
   set value(value: string) {
     const text = (value === null ? '' : String(value)).replace(/\r\n?/g, '\n')
-    if (text === dom.value(this[ID])) return
-    dom.setValue(this[ID], text)
+    if (text === dom.value(idOf(this))) return
+    dom.setValue(idOf(this), text)
     valueChanged(this)
   }
   get defaultValue(): string {
-    return dom.textContent(this[ID])
+    return dom.textContent(idOf(this))
   }
   set defaultValue(value: string) {
     this.textContent = String(value)
@@ -652,7 +652,7 @@ function optionIds(select: number): Uint32Array {
 }
 
 function setOptionCount(select: HTMLSelectElement, value: number): void {
-  const ids = optionIds(select[ID])
+  const ids = optionIds(idOf(select))
   const count = Number(value) >>> 0
   if (count > ids.length) {
     if (count > 100000) return
@@ -667,7 +667,7 @@ function setOptionCount(select: HTMLSelectElement, value: number): void {
 function setOption(select: HTMLSelectElement, index: number, value: unknown): void {
   if (value === null || value === undefined) return select.remove(index)
   if (!(value instanceof HTMLOptionElement)) throw new TypeError("Failed to set an indexed property on 'HTMLSelectElement': parameter 2 is not of type 'HTMLOptionElement'.")
-  const ids = optionIds(select[ID])
+  const ids = optionIds(idOf(select))
   if (index > ids.length) setOptionCount(select, index)
   if (index >= ids.length) select.appendChild(value)
   else wrap<Element>(ids[index]!)!.replaceWith(value)
@@ -675,8 +675,8 @@ function setOption(select: HTMLSelectElement, index: number, value: unknown): vo
 
 const selectShape = legacy<HTMLSelectElement>({
   identity: true,
-  length: (select) => optionIds(select[ID]).length,
-  item: (select, index) => wrap<Element>(optionIds(select[ID])[index] ?? NONE),
+  length: (select) => optionIds(idOf(select)).length,
+  item: (select, index) => wrap<Element>(optionIds(idOf(select))[index] ?? NONE),
   setItem: setOption,
 })
 
@@ -687,13 +687,13 @@ export class HTMLSelectElement extends HTMLElement {
   }
 
   get type(): string {
-    return dom.hasAttribute(this[ID], 'multiple') ? 'select-multiple' : 'select-one'
+    return dom.hasAttribute(idOf(this), 'multiple') ? 'select-multiple' : 'select-one'
   }
 
   get options(): HTMLOptionsCollection {
     const holder = this as unknown as { [OPTIONS]?: HTMLOptionsCollection }
     if (!holder[OPTIONS]) {
-      const id = this[ID]
+      const id = idOf(this)
       const list = liveCollection(this, () => optionIds(id), HTMLOptionsCollection)
       list[SELECT] = this
       holder[OPTIONS] = list
@@ -702,14 +702,14 @@ export class HTMLSelectElement extends HTMLElement {
   }
 
   get length(): number {
-    return optionIds(this[ID]).length
+    return optionIds(idOf(this)).length
   }
   set length(value: number) {
     setOptionCount(this, value)
   }
 
   item(index: number): Element | null {
-    return wrap<Element>(optionIds(this[ID])[Number(index) >>> 0] ?? NONE)
+    return wrap<Element>(optionIds(idOf(this))[Number(index) >>> 0] ?? NONE)
   }
 
   namedItem(name: string): Element | null {
@@ -717,11 +717,11 @@ export class HTMLSelectElement extends HTMLElement {
   }
 
   get selectedIndex(): number {
-    return dom.selectedIndex(this[ID])
+    return dom.selectedIndex(idOf(this))
   }
   set selectedIndex(value: number) {
     const index = Math.trunc(Number(value))
-    dom.setSelectedIndex(this[ID], Number.isFinite(index) ? index : -1)
+    dom.setSelectedIndex(idOf(this), Number.isFinite(index) ? index : -1)
   }
 
   get value(): string {
@@ -731,11 +731,11 @@ export class HTMLSelectElement extends HTMLElement {
   }
   set value(value: string) {
     const text = String(value)
-    this.selectedIndex = optionIds(this[ID]).findIndex((id) => wrap<HTMLOptionElement>(id)!.value === text)
+    this.selectedIndex = optionIds(idOf(this)).findIndex((id) => wrap<HTMLOptionElement>(id)!.value === text)
   }
 
   get selectedOptions(): HTMLCollection {
-    const id = this[ID]
+    const id = idOf(this)
     return liveCollection(this, () => optionIds(id).filter((o) => dom.optionSelected(o)))
   }
 
@@ -753,7 +753,7 @@ export class HTMLSelectElement extends HTMLElement {
   showPicker(): void {
     if (disabledControl(this)) throw new DOMException("Failed to execute 'showPicker' on 'HTMLSelectElement': HTMLSelectElement::showPicker() cannot be used on immutable controls.", 'InvalidStateError')
     if (!this.isConnected || this.type === 'select-multiple' || this.size > 1) return
-    dom.openPicker(this[ID])
+    dom.openPicker(idOf(this))
   }
 }
 for (const name of ['name', 'autocomplete']) string(HTMLSelectElement.prototype, name)
@@ -783,48 +783,48 @@ function ownerSelect(option: number): number {
 
 export class HTMLOptionElement extends HTMLElement {
   get value(): string {
-    return dom.getAttribute(this[ID], 'value') ?? this.text
+    return dom.getAttribute(idOf(this), 'value') ?? this.text
   }
   set value(value: string) {
     setAttribute(this, 'value', String(value))
   }
 
   get text(): string {
-    return dom.textContent(this[ID]).replace(/[\t\n\f\r ]+/g, ' ').trim()
+    return dom.textContent(idOf(this)).replace(/[\t\n\f\r ]+/g, ' ').trim()
   }
   set text(value: string) {
     this.textContent = String(value)
   }
 
   get label(): string {
-    return dom.getAttribute(this[ID], 'label') ?? this.text
+    return dom.getAttribute(idOf(this), 'label') ?? this.text
   }
   set label(value: string) {
     setAttribute(this, 'label', String(value))
   }
 
   get index(): number {
-    const select = ownerSelect(this[ID])
+    const select = ownerSelect(idOf(this))
     if (select === NONE) return 0
-    return optionIds(select).indexOf(this[ID])
+    return optionIds(select).indexOf(idOf(this))
   }
 
   get selected(): boolean {
-    return dom.optionSelected(this[ID])
+    return dom.optionSelected(idOf(this))
   }
   set selected(value: boolean) {
-    dom.setOptionSelected(this[ID], !!value)
+    dom.setOptionSelected(idOf(this), !!value)
   }
 
   get defaultSelected(): boolean {
-    return dom.hasAttribute(this[ID], 'selected')
+    return dom.hasAttribute(idOf(this), 'selected')
   }
   set defaultSelected(value: boolean) {
     setAttribute(this, 'selected', value ? '' : null)
   }
 
   get form(): HTMLFormElement | null {
-    const select = ownerSelect(this[ID])
+    const select = ownerSelect(idOf(this))
     return select === NONE ? null : formOwner(wrap<Element>(select)!)
   }
 }
@@ -841,7 +841,7 @@ register(HTMLOptGroupElement, 'optgroup')
 
 export class HTMLButtonElement extends HTMLElement {
   get type(): string {
-    const raw = dom.getAttribute(this[ID], 'type')?.toLowerCase()
+    const raw = dom.getAttribute(idOf(this), 'type')?.toLowerCase()
     return raw === 'button' || raw === 'reset' ? raw : 'submit'
   }
   set type(value: string) {
@@ -864,7 +864,7 @@ for (const proto of [HTMLButtonElement.prototype, HTMLInputElement.prototype]) {
   const reflect = (prop: string, attr: string, read: (raw: string | null) => string) =>
     Object.defineProperty(proto, prop, {
       get(this: Element) {
-        return read(dom.getAttribute(this[ID], attr))
+        return read(dom.getAttribute(idOf(this), attr))
       },
       set(this: Element, value: unknown) {
         setAttribute(this, attr, String(value))
@@ -985,7 +985,7 @@ function formNamed(form: HTMLFormElement, key: string): Named | undefined {
     cache.version = version
     cache.found.clear()
     const past = form[PAST]
-    if (past) for (const [name, element] of past) if (formOwnerId(element[ID]) !== form[ID]) past.delete(name)
+    if (past) for (const [name, element] of past) if (formOwnerId(idOf(element)) !== idOf(form)) past.delete(name)
   }
   let found = cache.found.get(key)
   if (found === undefined) {
@@ -996,7 +996,7 @@ function formNamed(form: HTMLFormElement, key: string): Named | undefined {
 }
 
 function formLookup(form: HTMLFormElement, key: string): Named | null {
-  const id = form[ID]
+  const id = idOf(form)
   const ids = candidates(id, key)
   if (ids.length === 0) return form[PAST]?.get(key) ?? null
   if (ids.length > 1) return liveCollection(form, () => candidates(id, key), RadioNodeList)
@@ -1006,13 +1006,13 @@ function formLookup(form: HTMLFormElement, key: string): Named | null {
 }
 
 function formNames(form: HTMLFormElement): string[] {
-  const names = namesOf(owned(form[ID], `${FORM_LISTED}, img`))
+  const names = namesOf(owned(idOf(form), `${FORM_LISTED}, img`))
   const past = form[PAST]
   return past ? names.concat([...past.keys()]) : names
 }
 
 function elementsOf(form: HTMLFormElement): HTMLFormControlsCollection {
-  const id = form[ID]
+  const id = idOf(form)
   return (form[ELEMENTS] ??= liveCollection(form, () => formControls(id), HTMLFormControlsCollection))
 }
 
@@ -1056,7 +1056,7 @@ function cannotNavigate(form: HTMLFormElement): boolean {
 }
 
 function submitterAttribute(submitter: Element | null, name: string): string | null {
-  return submitter && submitButton(submitter) ? dom.getAttribute(submitter[ID], name) : null
+  return submitter && submitButton(submitter) ? dom.getAttribute(idOf(submitter), name) : null
 }
 
 function documentAction(raw: string | null): string {
@@ -1069,7 +1069,7 @@ function processedTarget(value: string): string {
 }
 
 function targetOf(form: HTMLFormElement, submitter: Element | null): string {
-  const given = submitterAttribute(submitter, 'formtarget') ?? dom.getAttribute(form[ID], 'target')
+  const given = submitterAttribute(submitter, 'formtarget') ?? dom.getAttribute(idOf(form), 'target')
   if (given !== null) return processedTarget(given)
   const base = dom.querySelector(documentId, 'base[target]')
   return base === NONE ? '' : processedTarget(dom.getAttribute(base, 'target') ?? '')
@@ -1079,11 +1079,11 @@ const RTL = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800
 const STRONG = /[A-Za-z\u00C0-\u02B8\u0370-\u03FF\u0400-\u052F\u0590-\u08FF\u0900-\u1FFF\u2C00-\uFB1C\uFB1D-\uFDFF\uFE70-\uFEFF]/u
 
 function directionality(control: Element, value: string): 'ltr' | 'rtl' {
-  for (let id = control[ID]; id !== NONE && dom.nodeType(id) === 1; id = dom.parent(id)) {
+  for (let id = idOf(control); id !== NONE && dom.nodeType(id) === 1; id = dom.parent(id)) {
     const dir = dom.getAttribute(id, 'dir')?.toLowerCase()
     if (dir === 'ltr' || dir === 'rtl') return dir
     if (dir === 'auto') {
-      const strong = id === control[ID] ? STRONG.exec(value)?.[0] : STRONG.exec(dom.textContent(id))?.[0]
+      const strong = id === idOf(control) ? STRONG.exec(value)?.[0] : STRONG.exec(dom.textContent(id))?.[0]
       return strong && RTL.test(strong) ? 'rtl' : 'ltr'
     }
   }
@@ -1104,7 +1104,7 @@ export function constructEntryList(form: HTMLFormElement, submitter: Element | n
   try {
     const list: Entry[] = []
     const add = (name: string, value: string | Blob) => void list.push([scalar(name), entryValue(value)])
-    for (const id of owned(form[ID], SUBMITTABLE)) {
+    for (const id of owned(idOf(form), SUBMITTABLE)) {
       const control = wrap<Element>(id)!
       const local = control[LOCAL]
       if (dom.closest(id, 'datalist') !== NONE || disabledControl(control)) continue
@@ -1156,7 +1156,7 @@ function mailtoQuery(url: URL, pairs: [string, string][], body: string | null): 
 
 function submitForm(form: HTMLFormElement, submitter: Element | null, fromSubmitMethod: boolean, user: UserInvolvement): void {
   if (cannotNavigate(form) || constructing.has(form)) return
-  const id = form[ID]
+  const id = idOf(form)
   if (!allows(env.sandbox, 'allow-forms')) {
     return host.print(1, `acde-dom: blocked form submission to ${documentAction(dom.getAttribute(id, 'action')).slice(0, 120)}: the form's frame is sandboxed without 'allow-forms'`)
   }
@@ -1165,7 +1165,7 @@ function submitForm(form: HTMLFormElement, submitter: Element | null, fromSubmit
     firing.add(form)
     let proceed = false
     try {
-      const noValidate = dom.hasAttribute(id, 'novalidate') || (submitter ? dom.hasAttribute(submitter[ID], 'formnovalidate') : false)
+      const noValidate = dom.hasAttribute(id, 'novalidate') || (submitter ? dom.hasAttribute(idOf(submitter), 'formnovalidate') : false)
       if (!noValidate && !formValid(id)) return
       proceed = fire(form, new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter }))
     } finally {
@@ -1183,7 +1183,7 @@ function submitForm(form: HTMLFormElement, submitter: Element | null, fromSubmit
     if (submitter && submitter[LOCAL] === 'input' && (submitter as unknown as HTMLInputElement).type === 'image') {
       const [x, y] = imageCoordinates.get(submitter) ?? [0, 0]
       result = `${x},${y}`
-    } else if (submitter) result = dom.getAttribute(submitter[ID], 'value') ?? undefined
+    } else if (submitter) result = dom.getAttribute(idOf(submitter), 'value') ?? undefined
     ;(wrap<HTMLElement>(dialog) as unknown as { close(v?: string): void }).close(result)
     return
   }
@@ -1241,7 +1241,7 @@ function canPost(url: URL, target: string, chosen: Navigable): boolean {
 
 function resetForm(form: HTMLFormElement): void {
   if (!fire(form, new Event('reset', { bubbles: true, cancelable: true }))) return
-  for (const id of formControls(form[ID])) {
+  for (const id of formControls(idOf(form))) {
     const control = wrap<Element>(id)!
     const local = control[LOCAL]
     if (local === 'input') {
@@ -1282,7 +1282,7 @@ export function submitImplicitly(control: Element): void {
   if (!form) return
   const field = blocksImplicitSubmission(control)
   let blocking = 0
-  for (const id of formControls(form[ID])) {
+  for (const id of formControls(idOf(form))) {
     const listed = wrap<Element>(id)!
     if (submitButton(listed)) {
       if (!disabledControl(listed)) return void keyboardClick(listed)
@@ -1315,28 +1315,28 @@ export class HTMLFormElement extends HTMLElement {
   }
 
   get action(): string {
-    return documentAction(dom.getAttribute(this[ID], 'action'))
+    return documentAction(dom.getAttribute(idOf(this), 'action'))
   }
   set action(value: string) {
     setAttribute(this, 'action', String(value))
   }
 
   get method(): string {
-    return formMethod(this[ID])
+    return formMethod(idOf(this))
   }
   set method(value: string) {
     setAttribute(this, 'method', String(value))
   }
 
   get enctype(): string {
-    return enctypeOf(dom.getAttribute(this[ID], 'enctype'))
+    return enctypeOf(dom.getAttribute(idOf(this), 'enctype'))
   }
   set enctype(value: string) {
     setAttribute(this, 'enctype', String(value))
   }
 
   get encoding(): string {
-    return enctypeOf(dom.getAttribute(this[ID], 'enctype'))
+    return enctypeOf(dom.getAttribute(idOf(this), 'enctype'))
   }
   set encoding(value: string) {
     setAttribute(this, 'enctype', String(value))
@@ -1349,7 +1349,7 @@ export class HTMLFormElement extends HTMLElement {
   requestSubmit(submitter?: Element | null): void {
     if (submitter !== undefined && submitter !== null) {
       if (!submitButton(submitter)) throw new TypeError("Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not a submit button.")
-      if (formOwnerId(submitter[ID]) !== this[ID]) throw new DOMException("Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element.", 'NotFoundError')
+      if (formOwnerId(idOf(submitter)) !== idOf(this)) throw new DOMException("Failed to execute 'requestSubmit' on 'HTMLFormElement': The specified element is not owned by this form element.", 'NotFoundError')
     }
     submitForm(this, submitter ?? null, false, 'none')
   }
@@ -1359,11 +1359,11 @@ export class HTMLFormElement extends HTMLElement {
   }
 
   checkValidity(): boolean {
-    return formValid(this[ID])
+    return formValid(idOf(this))
   }
 
   reportValidity(): boolean {
-    return formValid(this[ID])
+    return formValid(idOf(this))
   }
 }
 for (const name of ['name', 'target', 'acceptCharset', 'autocomplete', 'rel']) string(HTMLFormElement.prototype, name, name === 'acceptCharset' ? 'accept-charset' : name.toLowerCase())
@@ -1374,19 +1374,19 @@ const LABELABLE = 'button, input:not([type="hidden" i]), meter, output, progress
 
 export class HTMLLabelElement extends HTMLElement {
   get htmlFor(): string {
-    return dom.getAttribute(this[ID], 'for') ?? ''
+    return dom.getAttribute(idOf(this), 'for') ?? ''
   }
   set htmlFor(value: string) {
     setAttribute(this, 'for', String(value))
   }
 
   get control(): HTMLElement | null {
-    const target = dom.getAttribute(this[ID], 'for')
+    const target = dom.getAttribute(idOf(this), 'for')
     if (target !== null) {
       const id = dom.getElementById(target)
-      return id !== NONE && dom.matches(id, LABELABLE) && dom.ancestors(id).at(-1) === dom.ancestors(this[ID]).at(-1) ? wrap<HTMLElement>(id) : null
+      return id !== NONE && dom.matches(id, LABELABLE) && dom.ancestors(id).at(-1) === dom.ancestors(idOf(this)).at(-1) ? wrap<HTMLElement>(id) : null
     }
-    return wrap<HTMLElement>(dom.querySelector(this[ID], LABELABLE))
+    return wrap<HTMLElement>(dom.querySelector(idOf(this), LABELABLE))
   }
 
   get form(): HTMLFormElement | null {
@@ -1398,9 +1398,9 @@ export class HTMLLabelElement extends HTMLElement {
     const control = this.control
     const target = event.target as Node | null
     if (!control || (target && inner(control, 'contains').call(control, target))) return null
-    if (target && target !== this && (target as unknown as Element)[ID] !== undefined && dom.closest((target as unknown as Element)[ID], 'a[href], button, input, select, textarea, label') !== this[ID]) return null
+    if (target && target !== this && hasId(target) && dom.closest(idOf((target as unknown as Element)), 'a[href], button, input, select, textarea, label') !== idOf(this)) return null
     return activation(() => {
-      if (focusable(control[ID])) setFocus(control)
+      if (focusable(idOf(control))) setFocus(control)
       if (control[LOCAL] !== 'textarea' && !(control[LOCAL] === 'input' && SELECTABLE.has((control as unknown as HTMLInputElement).type))) inner(control, 'click').call(control)
     })
   }
@@ -1409,7 +1409,7 @@ register(HTMLLabelElement, 'label')
 
 export class HTMLFieldSetElement extends HTMLElement {
   get elements(): HTMLCollection {
-    const id = this[ID]
+    const id = idOf(this)
     const holder = this as unknown as { [ELEMENTS]?: HTMLCollection }
     return (holder[ELEMENTS] ??= liveCollection(this, () => dom.querySelectorAll(id, LISTED)))
   }
@@ -1422,7 +1422,7 @@ register(HTMLFieldSetElement, 'fieldset')
 
 export class HTMLLegendElement extends HTMLElement {
   get form(): HTMLFormElement | null {
-    const fieldset = dom.parent(this[ID])
+    const fieldset = dom.parent(idOf(this))
     return fieldset !== NONE && dom.localName(fieldset) === 'fieldset' ? formOwner(wrap<Element>(fieldset)!) : null
   }
 }
@@ -1432,14 +1432,14 @@ register(HTMLLegendElement, 'legend')
 export class HTMLOutputElement extends HTMLElement {
   #default: string | null = null
   get value(): string {
-    return dom.textContent(this[ID])
+    return dom.textContent(idOf(this))
   }
   set value(value: string) {
-    this.#default ??= dom.textContent(this[ID])
+    this.#default ??= dom.textContent(idOf(this))
     this.textContent = String(value)
   }
   get defaultValue(): string {
-    return this.#default ?? dom.textContent(this[ID])
+    return this.#default ?? dom.textContent(idOf(this))
   }
   set defaultValue(value: string) {
     if (this.#default === null) this.textContent = String(value)
@@ -1463,15 +1463,15 @@ function numberSetters(cls: { prototype: object }, names: readonly string[]): vo
 
 export class HTMLProgressElement extends HTMLElement {
   get value(): number {
-    const v = parseFloat(dom.getAttribute(this[ID], 'value') ?? '')
+    const v = parseFloat(dom.getAttribute(idOf(this), 'value') ?? '')
     return Number.isFinite(v) && v > 0 ? Math.min(v, this.max) : 0
   }
   get max(): number {
-    const v = parseFloat(dom.getAttribute(this[ID], 'max') ?? '')
+    const v = parseFloat(dom.getAttribute(idOf(this), 'max') ?? '')
     return Number.isFinite(v) && v > 0 ? v : 1
   }
   get position(): number {
-    return dom.hasAttribute(this[ID], 'value') ? this.value / this.max : -1
+    return dom.hasAttribute(idOf(this), 'value') ? this.value / this.max : -1
   }
 }
 numberSetters(HTMLProgressElement, ['value', 'max'])
@@ -1480,7 +1480,7 @@ register(HTMLProgressElement, 'progress')
 
 export class HTMLMeterElement extends HTMLElement {
   #num(name: string, fallback: number): number {
-    const v = parseFloat(dom.getAttribute(this[ID], name) ?? '')
+    const v = parseFloat(dom.getAttribute(idOf(this), name) ?? '')
     return Number.isFinite(v) ? v : fallback
   }
   get min(): number {
@@ -1522,7 +1522,7 @@ export class FormData {
     if (!(form instanceof HTMLFormElement)) throw new TypeError("Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.")
     if (submitter !== undefined && submitter !== null) {
       if (!submitButton(submitter)) throw new TypeError("Failed to construct 'FormData': The specified element is not a submit button.")
-      if (formOwnerId(submitter[ID]) !== form[ID]) throw new DOMException("Failed to construct 'FormData': The specified element is not owned by this form element.", 'NotFoundError')
+      if (formOwnerId(idOf(submitter)) !== idOf(form)) throw new DOMException("Failed to construct 'FormData': The specified element is not owned by this form element.", 'NotFoundError')
     }
     const list = constructEntryList(form, submitter ?? null)
     if (!list) throw new DOMException("Failed to construct 'FormData': The form is constructing its entry list already.", 'InvalidStateError')

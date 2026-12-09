@@ -1,4 +1,4 @@
-import { dom, ID } from '../realm'
+import { dom, hasId, idOf } from '../realm'
 
 export const canvasRealm = {
   parseColor: (text: string): ArrayLike<number> | null => dom.parseColor(text),
@@ -60,12 +60,12 @@ export interface Drawable {
 }
 
 export function drawable(source: unknown): Drawable | null {
-  const image = canvasSources.resolve(source) as { localName?: string, [ID]?: number, naturalWidth?: number, naturalHeight?: number } | null
+  const image = canvasSources.resolve(source) as { localName?: string, naturalWidth?: number, naturalHeight?: number } | null
   if (image && typeof image === 'object' && SURFACE in image) {
     const canvas = image as unknown as CanvasElement
     canvasSources.present(canvas)
     return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height }
   }
-  if (image?.localName !== 'img') return null
-  return { kind: 0, id: image[ID]!, width: image.naturalWidth || NaN, height: image.naturalHeight || NaN }
+  if (image?.localName !== 'img' || !hasId(image)) return null
+  return { kind: 0, id: idOf(image), width: image.naturalWidth || NaN, height: image.naturalHeight || NaN }
 }

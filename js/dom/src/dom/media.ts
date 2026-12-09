@@ -12,7 +12,7 @@ import { frames, loads, resolveUrl } from './env'
 import { deliverSheet, HTMLElement, register } from './html'
 import { metricGetters, metricsOf } from './layout'
 import { bool, long, nullable, string, url } from './reflect'
-import { dom, existing, ID, lifecycle, wrap, inner } from './realm'
+import { dom, existing, lifecycle, wrap, inner, idOf } from './realm'
 
 const loading = new Map<number, Element | undefined>()
 
@@ -25,7 +25,7 @@ const enum ImageState {
 
 export class HTMLImageElement extends HTMLElement {
   #state(): Float64Array {
-    return dom.imageState(this[ID])
+    return dom.imageState(idOf(this))
   }
 
   get naturalWidth(): number {
@@ -37,19 +37,19 @@ export class HTMLImageElement extends HTMLElement {
   }
 
   get complete(): boolean {
-    if (!dom.getAttribute(this[ID], 'src') && !dom.getAttribute(this[ID], 'srcset')) return true
+    if (!dom.getAttribute(idOf(this), 'src') && !dom.getAttribute(idOf(this), 'srcset')) return true
     return this.#state()[2] !== ImageState.Loading
   }
 
   get currentSrc(): string {
-    const src = dom.getAttribute(this[ID], 'src')
+    const src = dom.getAttribute(idOf(this), 'src')
     return src ? resolveUrl(src) : ''
   }
 
   get width(): number {
-    const m = metricsOf(this[ID])
+    const m = metricsOf(idOf(this))
     if (m) return m.offsetWidth
-    const attr = parseInt(dom.getAttribute(this[ID], 'width') ?? '', 10)
+    const attr = parseInt(dom.getAttribute(idOf(this), 'width') ?? '', 10)
     return Number.isNaN(attr) ? this.naturalWidth : attr
   }
   set width(value: number) {
@@ -57,9 +57,9 @@ export class HTMLImageElement extends HTMLElement {
   }
 
   get height(): number {
-    const m = metricsOf(this[ID])
+    const m = metricsOf(idOf(this))
     if (m) return m.offsetHeight
-    const attr = parseInt(dom.getAttribute(this[ID], 'height') ?? '', 10)
+    const attr = parseInt(dom.getAttribute(idOf(this), 'height') ?? '', 10)
     return Number.isNaN(attr) ? this.naturalHeight : attr
   }
   set height(value: number) {
@@ -73,8 +73,8 @@ export class HTMLImageElement extends HTMLElement {
         if (state === ImageState.Loaded) resolve()
         else reject(new DOMException('The source image cannot be decoded.', 'EncodingError'))
       }
-      if (this.complete && dom.getAttribute(this[ID], 'src')) return settle()
-      if (!dom.getAttribute(this[ID], 'src')) return reject(new DOMException('The source image cannot be decoded.', 'EncodingError'))
+      if (this.complete && dom.getAttribute(idOf(this), 'src')) return settle()
+      if (!dom.getAttribute(idOf(this), 'src')) return reject(new DOMException('The source image cannot be decoded.', 'EncodingError'))
       const done = () => {
         this.removeEventListener('load', done)
         this.removeEventListener('error', done)
@@ -88,7 +88,7 @@ export class HTMLImageElement extends HTMLElement {
   override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
     super[ATTRIBUTE_CHANGED](name, value)
     if ((name === 'src' || name === 'srcset') && value) {
-      loading.set(this[ID], this)
+      loading.set(idOf(this), this)
       frames.request()
     }
   }
@@ -233,7 +233,7 @@ export class HTMLMediaElement extends HTMLElement {
   }
 
   #source(): string {
-    const src = dom.getAttribute(this[ID], 'src')
+    const src = dom.getAttribute(idOf(this), 'src')
     if (src) return resolveUrl(src)
     const url = this.querySelector('source[src]')?.getAttribute('src')
     return url ? resolveUrl(url) : ''
@@ -280,7 +280,7 @@ export class HTMLMediaElement extends HTMLElement {
       return
     }
     this.#emit('loadstart')
-    if (!stream && !wanted && !this.autoplay && dom.getAttribute(this[ID], 'preload')?.trim().toLowerCase() === 'none') {
+    if (!stream && !wanted && !this.autoplay && dom.getAttribute(idOf(this), 'preload')?.trim().toLowerCase() === 'none') {
       this.#network = 1
       this.#loading = false
       this.#suspended = true
@@ -360,7 +360,7 @@ export class HTMLMediaElement extends HTMLElement {
     const audio = stream.getAudioTracks().find((t) => t.readyState === 'live')
     if (!video && !audio) throw new Error('the MediaStream has no live track')
     this.#streamSources = [video ? trackSource(video) : 0, audio ? trackSource(audio) : 0]
-    const info = native.openStream(media, video ? this[ID] : 0, this.#streamSources[0], this.#streamSources[1])
+    const info = native.openStream(media, video ? idOf(this) : 0, this.#streamSources[0], this.#streamSources[1])
     this.#audioEnabled = audio?.enabled ?? true
     if (video && !video.enabled) native.streamEnabled(media, false)
     for (const track of [video, audio]) if (track) this.#unwatch.push(watchTrack(track, (t) => this.#trackChanged(t)))
@@ -504,7 +504,7 @@ export class HTMLMediaElement extends HTMLElement {
   }
 
   get muted(): boolean {
-    return this.#muted ?? dom.hasAttribute(this[ID], 'muted')
+    return this.#muted ?? dom.hasAttribute(idOf(this), 'muted')
   }
   set muted(value: boolean) {
     const muted = !!value
@@ -611,7 +611,7 @@ mediaEvents.ended = (media) => playingMedia.get(media)?.[ENDED]()
 function created(root: Node, withRoot: boolean): void {
   const type = inner(root, 'nodeType')
   if (type !== NodeType.Element && type !== NodeType.Document && type !== NodeType.DocumentFragment) return
-  const id = root[ID]
+  const id = idOf(root)
   const ids = [...dom.querySelectorAll(id, 'video, audio')]
   if (withRoot && root instanceof HTMLMediaElement) ids.unshift(id)
   for (const media of ids) {
@@ -662,11 +662,11 @@ export class HTMLVideoElement extends HTMLMediaElement {
   }
 
   override [OPEN](native: AudioNative, media: number, bytes: Uint8Array): Promise<Opened> {
-    return native.openVideo(media, this[ID], bytes)
+    return native.openVideo(media, idOf(this), bytes)
   }
 
   override [OPEN_FILE](native: AudioNative, media: number, url: string): Promise<Opened> | null {
-    return native.openVideo(media, this[ID], url)
+    return native.openVideo(media, idOf(this), url)
   }
 
   override [OPENED](media: number, info: Opened, fresh: boolean): void {
@@ -699,7 +699,7 @@ export class HTMLVideoElement extends HTMLMediaElement {
     for (const [media, video] of videos) if (video === this) videos.delete(media)
     this.#running = this.#seeking = false
     this.#frames = 0
-    audioNative()?.clearVideo(this[ID])
+    audioNative()?.clearVideo(idOf(this))
     this.#width = this.#height = 0
   }
 

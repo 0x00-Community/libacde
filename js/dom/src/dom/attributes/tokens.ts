@@ -1,7 +1,7 @@
 import { DOMException } from '../../core/exception'
 import { tag } from '../../core/host'
 import { setAttribute, type Element } from '../element'
-import { dom, ID } from '../realm'
+import { dom, idOf } from '../realm'
 
 export const DATASET = Symbol('dataset')
 
@@ -21,7 +21,7 @@ export class DOMTokenList {
   }
 
   #current(): string {
-    const id = this.#element[ID]
+    const id = idOf(this.#element)
     return this.#attribute === 'class' ? dom.className(id) : (dom.getAttribute(id, this.#attribute) ?? '')
   }
 
@@ -37,7 +37,7 @@ export class DOMTokenList {
   }
 
   #write(tokens: string[]): void {
-    if (tokens.length === 0 && !dom.hasAttribute(this.#element[ID], this.#attribute)) return
+    if (tokens.length === 0 && !dom.hasAttribute(idOf(this.#element), this.#attribute)) return
     setAttribute(this.#element, this.#attribute, tokens.join(' '))
   }
 
@@ -169,7 +169,7 @@ export function dataset(element: Element): DOMStringMap {
     get(target, key) {
       if (typeof key !== 'string') return Reflect.get(target, key)
       const name = dataName(key)
-      return name === null ? undefined : (dom.getAttribute(element[ID], name) ?? undefined)
+      return name === null ? undefined : (dom.getAttribute(idOf(element), name) ?? undefined)
     },
     set(target, key, value) {
       if (typeof key !== 'string') return Reflect.set(target, key, value)
@@ -187,10 +187,10 @@ export function dataset(element: Element): DOMStringMap {
     has(target, key) {
       if (typeof key !== 'string') return Reflect.has(target, key)
       const name = dataName(key)
-      return name !== null && dom.hasAttribute(element[ID], name)
+      return name !== null && dom.hasAttribute(idOf(element), name)
     },
     ownKeys() {
-      const list = dom.attributes(element[ID])
+      const list = dom.attributes(idOf(element))
       const keys: string[] = []
       for (let i = 0; i < list.length; i += 2) {
         const key = dataKey(list[i]!)
@@ -201,7 +201,7 @@ export function dataset(element: Element): DOMStringMap {
     getOwnPropertyDescriptor(_target, key) {
       if (typeof key !== 'string') return undefined
       const name = dataName(key)
-      const value = name === null ? null : dom.getAttribute(element[ID], name)
+      const value = name === null ? null : dom.getAttribute(idOf(element), name)
       return value === null ? undefined : { value, writable: true, enumerable: true, configurable: true }
     },
   })

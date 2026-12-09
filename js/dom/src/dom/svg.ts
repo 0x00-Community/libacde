@@ -7,7 +7,7 @@ import { HTMLOrSVGElementMixin, svgClasses, svgFallback } from './html'
 import { computedStyleOf, metricsOf, rectOf } from './layout'
 import { DOMException } from '../core/exception'
 import { elementById, mixin } from './node'
-import { dom, ID, wrap } from './realm'
+import { dom, wrap, idOf } from './realm'
 import { fitViewBox, shapeBox } from './svgbox'
 import { createSVGLength, enumerations, lengths, numbers, SVGLength } from './svgtypes'
 
@@ -29,7 +29,7 @@ export class SVGAnimatedString {
     readonly attribute: string,
   ) {}
   get baseVal(): string {
-    return dom.getAttribute(this.element[ID], this.attribute) ?? ''
+    return dom.getAttribute(idOf(this.element), this.attribute) ?? ''
   }
   set baseVal(value: string) {
     setAttribute(this.element, this.attribute, String(value))
@@ -42,7 +42,7 @@ tag(SVGAnimatedString)
 
 export class SVGElement extends Element {
   get ownerSVGElement(): SVGSVGElement | null {
-    const parent = dom.parent(this[ID])
+    const parent = dom.parent(idOf(this))
     if (parent === NONE || dom.nodeType(parent) !== NodeType.Element) return null
     return wrap<SVGSVGElement>(dom.closest(parent, 'svg'))
   }
@@ -80,7 +80,7 @@ export class SVGTransformList {
   constructor(readonly element: Element) {}
 
   #items(): SVGTransform[] {
-    const text = dom.getAttribute(this.element[ID], 'transform') ?? ''
+    const text = dom.getAttribute(idOf(this.element), 'transform') ?? ''
     const items: SVGTransform[] = []
     for (const m of text.matchAll(/[a-zA-Z]+\s*\([^)]*\)/g)) {
       const matrix = transformMatrix(m[0])
@@ -112,7 +112,7 @@ export class SVGTransformList {
     setAttribute(this.element, 'transform', null)
   }
   appendItem(item: SVGTransform): SVGTransform {
-    const now = dom.getAttribute(this.element[ID], 'transform') ?? ''
+    const now = dom.getAttribute(idOf(this.element), 'transform') ?? ''
     setAttribute(this.element, 'transform', `${now} ${item.matrix.toString().replace(/,/g, '')}`.trim())
     return item
   }
@@ -187,24 +187,24 @@ export class SVGGraphicsElement extends SVGElement {
   }
 
   getScreenCTM(): DOMMatrix | null {
-    return screenCTM(this[ID])
+    return screenCTM(idOf(this))
   }
 
   getCTM(): DOMMatrix | null {
     const owner = this.ownerSVGElement
-    const screen = screenCTM(this[ID])
+    const screen = screenCTM(idOf(this))
     if (!owner) return screen
-    return viewportMatrix(owner[ID]).inverse().multiply(screen)
+    return viewportMatrix(idOf(owner)).inverse().multiply(screen)
   }
 
   getBBox(): DOMRect {
-    const box = shapeBox(this[ID], ownTransform, userBox) ?? (this instanceof SVGGeometryElement ? null : userBox(this[ID]))
+    const box = shapeBox(idOf(this), ownTransform, userBox) ?? (this instanceof SVGGeometryElement ? null : userBox(idOf(this)))
     return box ? new DOMRect(box[0], box[1], box[2] - box[0], box[3] - box[1]) : new DOMRect()
   }
 
   get farthestViewportElement(): SVGElement | null {
     let found: SVGElement | null = null
-    for (const a of dom.ancestors(this[ID])) if (dom.nodeType(a) === NodeType.Element && dom.localName(a) === 'svg') found = wrap<SVGElement>(a)
+    for (const a of dom.ancestors(idOf(this))) if (dom.nodeType(a) === NodeType.Element && dom.localName(a) === 'svg') found = wrap<SVGElement>(a)
     return found
   }
 
@@ -260,10 +260,10 @@ export class SVGSVGElement extends SVGGraphicsElement {
     return new SVGTransform(DOMMatrix.fromMatrix(matrix))
   }
   getElementById(id: string): Element | null {
-    return elementById(this[ID], String(id))
+    return elementById(idOf(this), String(id))
   }
   get viewBox(): { baseVal: DOMRect | null; animVal: DOMRect | null } {
-    const box = viewBox(this[ID])
+    const box = viewBox(idOf(this))
     const rect = box && new DOMRect(...box)
     return { baseVal: rect, animVal: rect }
   }
@@ -321,18 +321,18 @@ function advance(id: number, text: string): number {
 
 export class SVGTextContentElement extends SVGGraphicsElement {
   getNumberOfChars(): number {
-    return svgText(this[ID]).length
+    return svgText(idOf(this)).length
   }
 
   getComputedTextLength(): number {
-    return advance(this[ID], svgText(this[ID]))
+    return advance(idOf(this), svgText(idOf(this)))
   }
 
   getSubStringLength(charnum: number, nchars: number): number {
-    const text = svgText(this[ID])
+    const text = svgText(idOf(this))
     const start = charnum >>> 0
     if (start > text.length) throw new DOMException('getSubStringLength: charnum is past the last character', 'IndexSizeError')
-    return advance(this[ID], text.slice(start, start + (nchars >>> 0)))
+    return advance(idOf(this), text.slice(start, start + (nchars >>> 0)))
   }
 }
 tag(SVGTextContentElement)

@@ -4,14 +4,12 @@ import { NONE, type DomNative, type NodeType, type Ns } from '../native'
 export let dom: DomNative = null as unknown as DomNative
 export let documentId = 0
 
-export const ID = Symbol('id')
 export const CONNECTED = Symbol('connected')
 export const GROUP = Symbol('group')
 export const SLOT = Symbol('slot')
 export const HOLDER = Symbol('holder')
 
 export interface Wrapper {
-  [ID]: number;
   [CONNECTED]: boolean;
   [GROUP]: Group | null;
   [SLOT]: number;
@@ -82,7 +80,7 @@ function rekey(group: Group, root: number, top = existing(root)): void {
 }
 
 function enter(group: Group, node: Wrapper): void {
-  if (group === DOCUMENT_GROUP) strong.set(node[ID], node)
+  if (group === DOCUMENT_GROUP) strong.set(idOf(node), node)
   else node[SLOT] = group.members.push(node) - 1
   node[GROUP] = group
 }
@@ -90,7 +88,7 @@ function enter(group: Group, node: Wrapper): void {
 function leave(node: Wrapper): void {
   const group = node[GROUP]
   if (group === DOCUMENT_GROUP) {
-    const id = node[ID]
+    const id = idOf(node)
     strong.delete(id)
     if (weak.get(id)?.deref() !== node) weak.set(id, new WeakRef(node))
   } else if (group) {
@@ -124,7 +122,7 @@ function detachedGroup(root: number): Group {
 }
 
 function groupOf(node: Wrapper): Group {
-  return node[GROUP] ?? newGroup(node[ID], node)
+  return node[GROUP] ?? newGroup(idOf(node), node)
 }
 
 function merge(from: Group, into: Group): void {
@@ -143,7 +141,7 @@ function takeInto(parent: Wrapper, from: Group): void {
   const to = parent[GROUP]
   if (to) merge(from, to)
   else {
-    rekey(from, parent[ID], parent)
+    rekey(from, idOf(parent), parent)
     enter(from, parent)
   }
 }
@@ -156,8 +154,8 @@ export function joined(target: Wrapper, node: Wrapper, pinned: ArrayLike<number>
     return
   }
   if (from === parent[GROUP]) return
-  if (from !== DOCUMENT_GROUP && from.root === node[ID]) takeInto(parent, from)
-  else relocateAll(pinned ?? dom.pinnedIn(node[ID]), groupOf(parent))
+  if (from !== DOCUMENT_GROUP && from.root === idOf(node)) takeInto(parent, from)
+  else relocateAll(pinned ?? dom.pinnedIn(idOf(node)), groupOf(parent))
 }
 
 function fragmentGroup(fragment: number): [Wrapper | undefined, Group | null] {
@@ -225,7 +223,7 @@ export function rehome(ids: Uint32Array): void {
     const now = node[GROUP]
     if (root === documentId) relocate(node, DOCUMENT_GROUP)
     else if (now !== null && now !== DOCUMENT_GROUP && now.root === root) continue
-    else if (root === node[ID]) relocate(node, groupAt(root) ?? null)
+    else if (root === idOf(node)) relocate(node, groupAt(root) ?? null)
     else relocate(node, detachedGroup(root))
   }
 }
@@ -258,13 +256,14 @@ export function adopt<T extends Wrapper>(wrapper: T): T {
   const id = creating
   if (id === NONE) throw new TypeError('Illegal constructor')
   creating = NONE
-  wrapper[ID] = id
+  recordId(wrapper, id)
   wrapper[CONNECTED] = creatingConnected
   wrapper[GROUP] = null
   wrapper[SLOT] = -1
   let outer = wrapper
   if (shaping) {
     outer = new Proxy(wrapper, shaping as ProxyHandler<T>)
+    recordId(outer, id)
     shaping = null
   }
   const root = creatingRoot
@@ -326,8 +325,21 @@ export function wrap<T = Wrapper>(id: number): T | null {
   return construct(classes.of(type, ns, local), id, connected, root) as T
 }
 
+const ids = new WeakMap<object, number>()
+const lookupId = WeakMap.prototype.get.bind(ids) as (node: unknown) => number | undefined
+const recordId = WeakMap.prototype.set.bind(ids) as (node: object, id: number) => unknown
+const knownId = WeakMap.prototype.has.bind(ids) as (node: unknown) => boolean
+
 export function idOf(node: unknown): number {
-  return node !== null && typeof node === 'object' && ID in node ? (node as Wrapper)[ID] : NONE
+  return lookupId(node) ?? NONE
+}
+
+export function hasId(node: unknown): boolean {
+  return knownId(node)
+}
+
+export function setId(node: object, id: number): void {
+  recordId(node, id)
 }
 
 export const lifecycle = {

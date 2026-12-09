@@ -13,7 +13,7 @@ import { SelectInput } from './select'
 import { PointerSelection } from './textselect'
 import { RangeInput } from './rangeinput'
 import { ScrollbarDrag } from './scrollbar'
-import { CONNECTED, dom, documentId, ID, inner, moved, rootElementId, wrap } from './realm'
+import { CONNECTED, dom, documentId, inner, moved, rootElementId, wrap, idOf } from './realm'
 import { flags } from './element'
 
 export interface Modifiers {
@@ -179,8 +179,8 @@ export class Input {
 
   #chain(node: Element | null): number[] {
     if (!node) return []
-    const list = [node[ID]]
-    const up = dom.ancestors(node[ID])
+    const list = [idOf(node)]
+    const up = dom.ancestors(idOf(node))
     for (let i = 0; i < up.length && up[i] !== documentId; i++) list.push(up[i]!)
     return list
   }
@@ -304,13 +304,13 @@ export class Input {
     this.#hoverTo(target, init)
     activate()
     this.#pressed = target
-    dom.setActive(target[ID])
+    dom.setActive(idOf(target))
     const now = host.now(), last = this.#lastDown
     const count = button === 0 && now - last.at < DOUBLE_CLICK_MS && Math.hypot(x - last.x, y - last.y) < CLICK_SLOP ? last.count + 1 : 1
     if (button === 0) this.#lastDown = { at: now, x, y, count }
     if (this.#pointer(target, 'down', init, count)) {
       const candidate = inner(target, 'closest').call(target, FOCUSABLE)
-      if (candidate && focusable(candidate[ID])) setFocus(candidate)
+      if (candidate && focusable(idOf(candidate))) setFocus(candidate)
       else if (focusedElement()) setFocus(null)
       if (button === 0) {
         this.selects.pressed(target, x, y, options.modifiers ?? {})
@@ -409,7 +409,7 @@ export class Input {
   }
 
   #keyboardButton(target: Element): boolean {
-    return target instanceof HTMLButtonElement && focus.windowActive && focus.id === target[ID] && focusable(target[ID])
+    return target instanceof HTMLButtonElement && focus.windowActive && focus.id === idOf(target) && focusable(idOf(target))
   }
 
   #keyboardClick(target: Element, modifiers: Modifiers | undefined): void {

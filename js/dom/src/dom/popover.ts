@@ -2,9 +2,9 @@ import { DOMException } from '../core/exception'
 import { fire, type EventTarget } from '../core/event'
 import { queueTask } from '../core/host'
 import { ToggleEvent } from './events'
-import { dom, ID, wrap } from './realm'
+import { dom, wrap, idOf } from './realm'
 
-type Popover = EventTarget & { readonly [ID]: number; readonly isConnected: boolean }
+type Popover = EventTarget & { readonly isConnected: boolean }
 type Kind = 'auto' | 'manual' | 'hint'
 
 const open = new Set<Popover>()
@@ -12,14 +12,14 @@ const autos: Popover[] = []
 const modals: Popover[] = []
 
 function kind(el: Popover): Kind | null {
-  const value = dom.getAttribute(el[ID], 'popover')
+  const value = dom.getAttribute(idOf(el), 'popover')
   if (value === null) return null
   const v = value.toLowerCase()
   return v === '' || v === 'auto' ? 'auto' : v === 'hint' ? 'hint' : 'manual'
 }
 
 function contains(outer: Popover, inner: Popover): boolean {
-  return outer === inner || dom.ancestors(inner[ID]).includes(outer[ID])
+  return outer === inner || dom.ancestors(idOf(inner)).includes(idOf(outer))
 }
 
 function check(el: Popover, method: string, opening: boolean): Kind {
@@ -33,7 +33,7 @@ function check(el: Popover, method: string, opening: boolean): Kind {
   if (opening && !el.isConnected) {
     throw new DOMException(`Failed to execute '${method}' on 'HTMLElement': Invalid on disconnected popover elements.`, 'InvalidStateError')
   }
-  if (opening && dom.localName(el[ID]) === 'dialog' && dom.hasAttribute(el[ID], 'open')) {
+  if (opening && dom.localName(idOf(el)) === 'dialog' && dom.hasAttribute(idOf(el), 'open')) {
     throw new DOMException(`Failed to execute '${method}' on 'HTMLElement': The dialog is already open as a dialog.`, 'InvalidStateError')
   }
   return k
@@ -64,7 +64,7 @@ export function showPopover(el: Popover): void {
   if (k !== 'manual') closeAbove(el)
   open.add(el)
   if (k !== 'manual') autos.push(el)
-  dom.setOpenState(el[ID], false, true)
+  dom.setOpenState(idOf(el), false, true)
   toggled(el, true)
 }
 
@@ -78,7 +78,7 @@ export function hidePopover(el: Popover): void {
   if (!open.delete(el)) return
   const i = autos.indexOf(el)
   if (i >= 0) autos.splice(i, 1)
-  dom.setOpenState(el[ID], false, false)
+  dom.setOpenState(idOf(el), false, false)
   toggled(el, false)
 }
 
@@ -91,7 +91,7 @@ export function togglePopover(el: Popover, force?: boolean | { force?: boolean }
 }
 
 export function popoverTarget(invoker: Popover): Popover | null {
-  const id = dom.getAttribute(invoker[ID], 'popovertarget')
+  const id = dom.getAttribute(idOf(invoker), 'popovertarget')
   if (!id) return null
   const target = dom.getElementById(id)
   const el = target >= 0 ? wrap<Popover>(target) : null
@@ -101,7 +101,7 @@ export function popoverTarget(invoker: Popover): Popover | null {
 export function invokePopover(invoker: Popover): boolean {
   const target = popoverTarget(invoker)
   if (!target) return false
-  const action = dom.getAttribute(invoker[ID], 'popovertargetaction')?.toLowerCase()
+  const action = dom.getAttribute(idOf(invoker), 'popovertargetaction')?.toLowerCase()
   if (action === 'show') {
     if (!open.has(target)) showPopover(target)
   } else if (action === 'hide') {
@@ -114,7 +114,7 @@ export function setModal(el: Popover, modal: boolean): void {
   const at = modals.indexOf(el)
   if (modal && at < 0) modals.push(el)
   if (!modal && at >= 0) modals.splice(at, 1)
-  dom.setOpenState(el[ID], true, modal)
+  dom.setOpenState(idOf(el), true, modal)
 }
 
 export function lightDismiss(target: Popover | null): void {

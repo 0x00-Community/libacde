@@ -6,7 +6,7 @@ import { DOMRect, DOMRectList } from './geometry'
 import { rectOf } from './layout'
 import { ANY_PARENT, CharacterData, DocumentFragment, insert, Node, rangeHooks, remove, type Text } from './node'
 import { noteMarkup } from './element'
-import { bodyId, CONNECTED, documentId, dom, ID, rootElementId, wrap, inner } from './realm'
+import { bodyId, CONNECTED, documentId, dom, rootElementId, wrap, inner, idOf } from './realm'
 
 const enum Position {
   Before = -1,
@@ -20,14 +20,14 @@ const CONTAINED_BY = 16
 
 function nodeLength(node: Node): number {
   const type = inner(node, 'nodeType')
-  if (type === NodeType.Text || type === NodeType.Comment) return dom.data(node[ID]).length
+  if (type === NodeType.Text || type === NodeType.Comment) return dom.data(idOf(node)).length
   if (type === NodeType.DocumentType) return 0
-  return dom.childCount(node[ID])
+  return dom.childCount(idOf(node))
 }
 
 function indexOf(node: Node): number {
-  const parent = dom.parent(node[ID])
-  return parent === NONE ? 0 : dom.childNodes(parent).indexOf(node[ID])
+  const parent = dom.parent(idOf(node))
+  return parent === NONE ? 0 : dom.childNodes(parent).indexOf(idOf(node))
 }
 
 function root(id: number): number {
@@ -111,8 +111,8 @@ function moveBoundaries(move: (container: Node, offset: number) => [Node, number
 rangeHooks.active = () => live.size > 0 || selectionRange !== null
 
 function boundaryRelevant(container: Node, parent: number, inside: Node | null): boolean {
-  if (parent === ANY_PARENT ? !isCharacterData(container) && (!inside || container[CONNECTED] === inside[CONNECTED]) : container[ID] === parent) return true
-  return inside !== null && (container === inside || (container[CONNECTED] === inside[CONNECTED] && contains(inside[ID], container[ID])))
+  if (parent === ANY_PARENT ? !isCharacterData(container) && (!inside || container[CONNECTED] === inside[CONNECTED]) : idOf(container) === parent) return true
+  return inside !== null && (container === inside || (container[CONNECTED] === inside[CONNECTED] && contains(idOf(inside), idOf(container))))
 }
 
 rangeHooks.relevant = (parent, inside) =>
@@ -123,29 +123,29 @@ rangeHooks.relevant = (parent, inside) =>
 
 rangeHooks.removing = (parent, index, node) =>
   moveBoundaries((container, offset) => {
-    const id = container[ID]
+    const id = idOf(container)
     if (id === parent) return offset > index ? [container, offset - 1] : null
-    if (container === node || (container[CONNECTED] === node[CONNECTED] && contains(node[ID], id))) return [wrap<Node>(parent)!, index]
+    if (container === node || (container[CONNECTED] === node[CONNECTED] && contains(idOf(node), id))) return [wrap<Node>(parent)!, index]
     return null
   })
 
-rangeHooks.inserted = (parent, index, count) => moveBoundaries((container, offset) => (container[ID] === parent && offset > index ? [container, offset + count] : null))
+rangeHooks.inserted = (parent, index, count) => moveBoundaries((container, offset) => (idOf(container) === parent && offset > index ? [container, offset + count] : null))
 
 rangeHooks.replacing = (parent) =>
   moveBoundaries((container, offset) => {
-    if (container === parent ? offset === 0 : !(container[CONNECTED] === parent[CONNECTED] && contains(parent[ID], container[ID]))) return null
+    if (container === parent ? offset === 0 : !(container[CONNECTED] === parent[CONNECTED] && contains(idOf(parent), idOf(container)))) return null
     return [parent, 0]
   })
 
 rangeHooks.replaced = (node, offset, count, length) =>
   moveBoundaries((container, o) => {
-    if (container[ID] !== node) return null
+    if (idOf(container) !== node) return null
     if (o > offset && o <= offset + count) return [container, offset]
     if (o > offset + count) return [container, o + length - count]
     return null
   })
 
-rangeHooks.split = (node, tail, offset) => moveBoundaries((container, o) => (container[ID] === node && o > offset ? [wrap<Node>(tail)!, o - offset] : null))
+rangeHooks.split = (node, tail, offset) => moveBoundaries((container, o) => (idOf(container) === node && o > offset ? [wrap<Node>(tail)!, o - offset] : null))
 
 function checkPoint(node: Node, offset: number, method: string, iface = 'Range'): void {
   if (!(node instanceof Node)) throw new TypeError(`Failed to execute '${method}' on '${iface}': parameter 1 is not of type 'Node'.`)
@@ -225,14 +225,14 @@ export class Range extends AbstractRange {
   }
 
   get commonAncestorContainer(): Node {
-    const common = commonAncestor(this[START_NODE][ID], this[END_NODE][ID])
+    const common = commonAncestor(idOf(this[START_NODE]), idOf(this[END_NODE]))
     return common === NONE ? this[START_NODE] : wrap<Node>(common)!
   }
 
   setStart(node: Node, offset: number): void {
     const o = Number(offset) >>> 0
     checkPoint(node, o, 'setStart')
-    if (root(node[ID]) !== root(this[END_NODE][ID]) || compare(node[ID], o, this[END_NODE][ID], this[END_OFFSET]) === Position.After) setBoundary(this, false, node, o)
+    if (root(idOf(node)) !== root(idOf(this[END_NODE])) || compare(idOf(node), o, idOf(this[END_NODE]), this[END_OFFSET]) === Position.After) setBoundary(this, false, node, o)
     setBoundary(this, true, node, o)
     changed(this)
   }
@@ -240,7 +240,7 @@ export class Range extends AbstractRange {
   setEnd(node: Node, offset: number): void {
     const o = Number(offset) >>> 0
     checkPoint(node, o, 'setEnd')
-    if (root(node[ID]) !== root(this[START_NODE][ID]) || compare(node[ID], o, this[START_NODE][ID], this[START_OFFSET]) === Position.Before) setBoundary(this, true, node, o)
+    if (root(idOf(node)) !== root(idOf(this[START_NODE])) || compare(idOf(node), o, idOf(this[START_NODE]), this[START_OFFSET]) === Position.Before) setBoundary(this, true, node, o)
     setBoundary(this, false, node, o)
     changed(this)
   }
@@ -287,34 +287,34 @@ export class Range extends AbstractRange {
 
   compareBoundaryPoints(how: number, source: Range): number {
     if (how < 0 || how > 3) throw new DOMException("Failed to execute 'compareBoundaryPoints' on 'Range': The comparison method provided must be one of 'START_TO_START', 'START_TO_END', 'END_TO_END', or 'END_TO_START'.", 'NotSupportedError')
-    if (root(this[START_NODE][ID]) !== root(source.startContainer[ID])) throw new DOMException("Failed to execute 'compareBoundaryPoints' on 'Range': The source range is in a different document than this range.", 'WrongDocumentError')
+    if (root(idOf(this[START_NODE])) !== root(idOf(source.startContainer))) throw new DOMException("Failed to execute 'compareBoundaryPoints' on 'Range': The source range is in a different document than this range.", 'WrongDocumentError')
     const [a, ao] = how === 0 || how === 3 ? [this[START_NODE], this[START_OFFSET]] : [this[END_NODE], this[END_OFFSET]]
     const [b, bo] = how === 0 || how === 1 ? [source.startContainer, source.startOffset] : [source.endContainer, source.endOffset]
-    return compare(a[ID], ao, b[ID], bo)
+    return compare(idOf(a), ao, idOf(b), bo)
   }
 
   comparePoint(node: Node, offset: number): number {
-    if (root(node[ID]) !== root(this[START_NODE][ID])) throw new DOMException("Failed to execute 'comparePoint' on 'Range': The node provided and the Range are not in the same tree.", 'WrongDocumentError')
+    if (root(idOf(node)) !== root(idOf(this[START_NODE]))) throw new DOMException("Failed to execute 'comparePoint' on 'Range': The node provided and the Range are not in the same tree.", 'WrongDocumentError')
     const o = Number(offset) >>> 0
     checkPoint(node, o, 'comparePoint')
-    if (compare(node[ID], o, this[START_NODE][ID], this[START_OFFSET]) === Position.Before) return -1
-    if (compare(node[ID], o, this[END_NODE][ID], this[END_OFFSET]) === Position.After) return 1
+    if (compare(idOf(node), o, idOf(this[START_NODE]), this[START_OFFSET]) === Position.Before) return -1
+    if (compare(idOf(node), o, idOf(this[END_NODE]), this[END_OFFSET]) === Position.After) return 1
     return 0
   }
 
   isPointInRange(node: Node, offset: number): boolean {
-    if (root(node[ID]) !== root(this[START_NODE][ID])) return false
+    if (root(idOf(node)) !== root(idOf(this[START_NODE]))) return false
     if (offset > nodeLength(node)) throw new DOMException(`Failed to execute 'isPointInRange' on 'Range': The offset ${offset} is larger than the node's length.`, 'IndexSizeError')
-    return compare(node[ID], offset, this[START_NODE][ID], this[START_OFFSET]) !== Position.Before && compare(node[ID], offset, this[END_NODE][ID], this[END_OFFSET]) !== Position.After
+    return compare(idOf(node), offset, idOf(this[START_NODE]), this[START_OFFSET]) !== Position.Before && compare(idOf(node), offset, idOf(this[END_NODE]), this[END_OFFSET]) !== Position.After
   }
 
   intersectsNode(node: Node): boolean {
-    const id = node[ID]
-    if (root(id) !== root(this[START_NODE][ID])) return false
+    const id = idOf(node)
+    if (root(id) !== root(idOf(this[START_NODE]))) return false
     const parent = dom.parent(id)
     if (parent === NONE) return true
     const index = dom.childNodes(parent).indexOf(id)
-    return compare(parent, index, this[END_NODE][ID], this[END_OFFSET]) === Position.Before && compare(parent, index + 1, this[START_NODE][ID], this[START_OFFSET]) === Position.After
+    return compare(parent, index, idOf(this[END_NODE]), this[END_OFFSET]) === Position.Before && compare(parent, index + 1, idOf(this[START_NODE]), this[START_OFFSET]) === Position.After
   }
 
   cloneRange(): Range {
@@ -328,20 +328,20 @@ export class Range extends AbstractRange {
 
   override toString(): string {
     const sc = this[START_NODE], ec = this[END_NODE]
-    if (sc === ec && isText(sc)) return dom.data(sc[ID]).slice(this[START_OFFSET], this[END_OFFSET])
+    if (sc === ec && isText(sc)) return dom.data(idOf(sc)).slice(this[START_OFFSET], this[END_OFFSET])
     let out = ''
-    if (isText(sc)) out += dom.data(sc[ID]).slice(this[START_OFFSET])
+    if (isText(sc)) out += dom.data(idOf(sc)).slice(this[START_OFFSET])
     for (const id of this.#contained()) {
       const type = dom.nodeType(id)
       if (type === NodeType.Text) out += dom.data(id)
       else if (type === NodeType.Element || type === NodeType.DocumentFragment) out += dom.textContent(id)
     }
-    if (isText(ec)) out += dom.data(ec[ID]).slice(0, this[END_OFFSET])
+    if (isText(ec)) out += dom.data(idOf(ec)).slice(0, this[END_OFFSET])
     return out
   }
 
   #contained(): number[] {
-    const sc = this[START_NODE][ID], ec = this[END_NODE][ID], so = this[START_OFFSET], eo = this[END_OFFSET]
+    const sc = idOf(this[START_NODE]), ec = idOf(this[END_NODE]), so = this[START_OFFSET], eo = this[END_OFFSET]
     if (sc === ec) return isCharacterData(this[START_NODE]) ? [] : Array.from(dom.childNodes(sc).subarray(so, eo))
     const starts = [sc, ...dom.ancestors(sc)], ends = [ec, ...dom.ancestors(ec)]
     const endAt = new Map<number, number>()
@@ -376,7 +376,7 @@ export class Range extends AbstractRange {
   }
 
   #collapsePoint(): [Node, number] {
-    const sc = this[START_NODE][ID], ec = this[END_NODE][ID]
+    const sc = idOf(this[START_NODE]), ec = idOf(this[END_NODE])
     const common = commonAncestor(sc, ec)
     if (common === sc || common === NONE) return [this[START_NODE], this[START_OFFSET]]
     const child = childToward(common, sc)
@@ -416,7 +416,7 @@ export class Range extends AbstractRange {
       const clone = inner(node, 'cloneNode').call(node, false)
       fragment.appendChild(clone)
       if (isCharacterData(node)) {
-        ;(clone as CharacterData).data = dom.data(node[ID]).slice(ao, bo)
+        ;(clone as CharacterData).data = dom.data(idOf(node)).slice(ao, bo)
         if (move) (node as CharacterData).replaceData(ao, bo - ao, '')
         return
       }
@@ -429,10 +429,10 @@ export class Range extends AbstractRange {
       partial(sc, sc, so, ec, eo)
       return fragment
     }
-    const common = commonAncestor(sc[ID], ec[ID])
+    const common = commonAncestor(idOf(sc), idOf(ec))
     const children = dom.childNodes(common)
-    const firstId = sc[ID] === common ? NONE : childToward(common, sc[ID])
-    const lastId = ec[ID] === common ? NONE : childToward(common, ec[ID])
+    const firstId = idOf(sc) === common ? NONE : childToward(common, idOf(sc))
+    const lastId = idOf(ec) === common ? NONE : childToward(common, idOf(ec))
     const firstAt = firstId === NONE ? -1 : children.indexOf(firstId)
     const lo = firstId === NONE ? so : firstAt + 1
     const hi = lastId === NONE ? eo : children.indexOf(lastId)
@@ -464,7 +464,7 @@ export class Range extends AbstractRange {
       ref = (sc as Text).splitText(this[START_OFFSET])
       parent = inner(ref, 'parentNode')!
     } else {
-      ref = wrap<Node>(dom.childNodes(sc[ID])[this[START_OFFSET]] ?? NONE)
+      ref = wrap<Node>(dom.childNodes(idOf(sc))[this[START_OFFSET]] ?? NONE)
       parent = sc
     }
     if (ref === node) ref = inner(node, 'nextSibling')
@@ -491,7 +491,7 @@ export class Range extends AbstractRange {
     noteMarkup(markup)
     let context = this[START_NODE]
     if (inner(context, 'nodeType') !== NodeType.Element) context = inner(context, 'parentNode') ?? wrap<Node>(bodyId()) ?? wrap<Node>(rootElementId())!
-    return wrap<DocumentFragment>(guard(() => dom.parseFragment(context[ID], markup)))!
+    return wrap<DocumentFragment>(guard(() => dom.parseFragment(idOf(context), markup)))!
   }
 
   #rects(): Float64Array[] {
@@ -501,11 +501,11 @@ export class Range extends AbstractRange {
       for (let i = 0; i + 3 < list.length; i += 4) rects.push(list.subarray(i, i + 4))
     }
     if (isText(sc) && sc === ec) {
-      push(dom.textRects(sc[ID], this[START_OFFSET], this[END_OFFSET]))
-      if (rects.length === 0 && this.collapsed) push(dom.caretRect(sc[ID], this[START_OFFSET]))
+      push(dom.textRects(idOf(sc), this[START_OFFSET], this[END_OFFSET]))
+      if (rects.length === 0 && this.collapsed) push(dom.caretRect(idOf(sc), this[START_OFFSET]))
       return rects
     }
-    if (isText(sc)) push(dom.textRects(sc[ID], this[START_OFFSET], nodeLength(sc)))
+    if (isText(sc)) push(dom.textRects(idOf(sc), this[START_OFFSET], nodeLength(sc)))
     const visit = (id: number) => {
       const type = dom.nodeType(id)
       if (type === NodeType.Text) push(dom.textRects(id, 0, dom.data(id).length))
@@ -515,10 +515,10 @@ export class Range extends AbstractRange {
       }
     }
     for (const id of this.#contained()) visit(id)
-    if (isText(ec)) push(dom.textRects(ec[ID], 0, this[END_OFFSET]))
+    if (isText(ec)) push(dom.textRects(idOf(ec), 0, this[END_OFFSET]))
     if (rects.length === 0 && inner(sc, 'nodeType') === NodeType.Element) {
-      const child = dom.childNodes(sc[ID])[this[START_OFFSET]]
-      rects.push(child !== undefined && dom.nodeType(child) === NodeType.Element ? rectOf(child) : rectOf(sc[ID]))
+      const child = dom.childNodes(idOf(sc))[this[START_OFFSET]]
+      rects.push(child !== undefined && dom.nodeType(child) === NodeType.Element ? rectOf(child) : rectOf(idOf(sc)))
     }
     return rects
   }
@@ -569,10 +569,10 @@ export class Selection {
 
   #changed(): void {
     const r = this.#range
-    const key = r ? `${this.anchorNode![ID]}:${this.anchorOffset}:${this.focusNode![ID]}:${this.focusOffset}` : ''
+    const key = r ? `${idOf(this.anchorNode!)}:${this.anchorOffset}:${idOf(this.focusNode!)}:${this.focusOffset}` : ''
     if (key !== this.#painted) {
       this.#painted = key
-      if (r) dom.setSelection(this.anchorNode![ID], this.anchorOffset, this.focusNode![ID], this.focusOffset)
+      if (r) dom.setSelection(idOf(this.anchorNode!), this.anchorOffset, idOf(this.focusNode!), this.focusOffset)
       else dom.setSelection(NONE, 0, NONE, 0)
     }
     if (!changeQueued) {
@@ -696,8 +696,8 @@ export class Selection {
     checkPoint(anchor, ao, 'setBaseAndExtent', 'Selection')
     checkPoint(focus, fo, 'setBaseAndExtent', 'Selection')
     const range = unlistedRange()
-    const same = anchor === focus || root(anchor[ID]) === root(focus[ID])
-    const backward = same && compare(focus[ID], fo, anchor[ID], ao) === Position.Before
+    const same = anchor === focus || root(idOf(anchor)) === root(idOf(focus))
+    const backward = same && compare(idOf(focus), fo, idOf(anchor), ao) === Position.Before
     setBoundary(range, true, !same ? focus : backward ? focus : anchor, !same ? fo : backward ? fo : ao)
     setBoundary(range, false, backward ? anchor : focus, backward ? ao : fo)
     this.#set(range, backward)
@@ -715,12 +715,12 @@ export class Selection {
 
   containsNode(node: Node, allowPartial = false): boolean {
     const r = this.#range
-    if (!r || root(node[ID]) !== root(r.startContainer[ID])) return false
+    if (!r || root(idOf(node)) !== root(idOf(r.startContainer))) return false
     const parent = inner(node, 'parentNode')
     if (!parent) return false
     if (allowPartial) return r.intersectsNode(node)
     const index = indexOf(node)
-    return compare(parent[ID], index, r.startContainer[ID], r.startOffset) !== Position.Before && compare(parent[ID], index + 1, r.endContainer[ID], r.endOffset) !== Position.After
+    return compare(idOf(parent), index, idOf(r.startContainer), r.startOffset) !== Position.Before && compare(idOf(parent), index + 1, idOf(r.endContainer), r.endOffset) !== Position.After
   }
 
   modify(_alter?: string, _direction?: string, _granularity?: string): void {}
@@ -747,7 +747,7 @@ export class CaretPosition {
     readonly offset: number,
   ) {}
   getClientRect(): DOMRect | null {
-    const r = isText(this.offsetNode) ? dom.caretRect(this.offsetNode[ID], this.offset) : rectOf(this.offsetNode[ID])
+    const r = isText(this.offsetNode) ? dom.caretRect(idOf(this.offsetNode), this.offset) : rectOf(idOf(this.offsetNode))
     return new DOMRect(r[0], r[1], r[2], r[3])
   }
 }

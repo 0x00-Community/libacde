@@ -14,7 +14,7 @@ import { focus, focusable, setFocus } from './focus'
 import { metricGetters, metricsOf } from './layout'
 import { CDATASection, CharacterData, Comment, DocumentFragment, DocumentType, type HTMLCollection, liveCollection, mixin, Node, ProcessingInstruction, replaceAll, setTextContent, Text } from './node'
 import { bool, clampedUnsigned, long, nullable, string, url, urlParts } from './reflect'
-import { classes, construct, constructing, dom, existing, ID, lifecycle, nodeConstructing, wrap, inner } from './realm'
+import { classes, construct, constructing, dom, existing, lifecycle, nodeConstructing, wrap, inner, idOf } from './realm'
 import { CSSStyleSheet, inlineStyle, type CSSStyleDeclaration } from './style'
 import { followLink } from './window'
 import { hidePopover, setModal, showPopover, togglePopover } from './popover'
@@ -45,7 +45,7 @@ export class HTMLOrSVGElementMixin {
 
   get tabIndex(): number {
     const self = this as unknown as Element
-    const raw = dom.getAttribute(self[ID], 'tabindex')
+    const raw = dom.getAttribute(idOf(self), 'tabindex')
     const n = raw === null ? NaN : parseInt(raw, 10)
     if (!Number.isNaN(n)) return n
     return defaultFocusable(self) ? 0 : -1
@@ -55,12 +55,12 @@ export class HTMLOrSVGElementMixin {
   }
 
   focus(this: Element, options?: { preventScroll?: boolean; focusVisible?: boolean }): void {
-    if (!inner(this, 'isConnected') || !focusable(this[ID])) return
+    if (!inner(this, 'isConnected') || !focusable(idOf(this))) return
     setFocus(this, options?.focusVisible)
   }
 
   blur(this: Element): void {
-    if (focus.id === this[ID]) setFocus(null)
+    if (focus.id === idOf(this)) setFocus(null)
   }
 }
 string(HTMLOrSVGElementMixin.prototype, 'nonce')
@@ -68,9 +68,9 @@ bool(HTMLOrSVGElementMixin.prototype, 'autofocus')
 
 function defaultFocusable(element: Element): boolean {
   const local = element[LOCAL]
-  if (element[NS] !== Ns.Html) return local === 'a' && dom.hasAttribute(element[ID], 'href')
-  if (local === 'a' || local === 'area') return dom.hasAttribute(element[ID], 'href')
-  return ['button', 'input', 'select', 'textarea', 'iframe', 'summary', 'object', 'embed'].includes(local) || dom.closest(element[ID], '[contenteditable]:not([contenteditable="false" i])') === element[ID]
+  if (element[NS] !== Ns.Html) return local === 'a' && dom.hasAttribute(idOf(element), 'href')
+  if (local === 'a' || local === 'area') return dom.hasAttribute(idOf(element), 'href')
+  return ['button', 'input', 'select', 'textarea', 'iframe', 'summary', 'object', 'embed'].includes(local) || dom.closest(idOf(element), '[contenteditable]:not([contenteditable="false" i])') === idOf(element)
 }
 
 export class HTMLElement extends Element {
@@ -91,27 +91,27 @@ export class HTMLElement extends Element {
   }
 
   get hidden(): boolean | string {
-    const value = dom.getAttribute(this[ID], 'hidden')
+    const value = dom.getAttribute(idOf(this), 'hidden')
     if (value === null) return false
     return value.toLowerCase() === 'until-found' ? 'until-found' : true
   }
   set hidden(value: boolean | string) {
     if (value === 'until-found') setAttribute(this, 'hidden', 'until-found')
-    else if (!!value !== dom.hasAttribute(this[ID], 'hidden')) setAttribute(this, 'hidden', value ? '' : null)
+    else if (!!value !== dom.hasAttribute(idOf(this), 'hidden')) setAttribute(this, 'hidden', value ? '' : null)
   }
 
   get draggable(): boolean {
-    const value = dom.getAttribute(this[ID], 'draggable')?.toLowerCase()
+    const value = dom.getAttribute(idOf(this), 'draggable')?.toLowerCase()
     if (value === 'true') return true
     if (value === 'false') return false
-    return this[LOCAL] === 'img' || (this[LOCAL] === 'a' && dom.hasAttribute(this[ID], 'href'))
+    return this[LOCAL] === 'img' || (this[LOCAL] === 'a' && dom.hasAttribute(idOf(this), 'href'))
   }
   set draggable(value: boolean) {
     setAttribute(this, 'draggable', value ? 'true' : 'false')
   }
 
   get spellcheck(): boolean {
-    for (let id = this[ID]; id !== NONE; id = dom.parent(id)) {
+    for (let id = idOf(this); id !== NONE; id = dom.parent(id)) {
       if (dom.nodeType(id) !== NodeType.Element) break
       const value = dom.getAttribute(id, 'spellcheck')?.toLowerCase()
       if (value === 'true' || value === '') return true
@@ -124,7 +124,7 @@ export class HTMLElement extends Element {
   }
 
   get translate(): boolean {
-    const id = dom.closest(this[ID], '[translate]')
+    const id = dom.closest(idOf(this), '[translate]')
     return id === NONE || dom.getAttribute(id, 'translate')?.toLowerCase() !== 'no'
   }
   set translate(value: boolean) {
@@ -132,7 +132,7 @@ export class HTMLElement extends Element {
   }
 
   get contentEditable(): string {
-    const value = dom.getAttribute(this[ID], 'contenteditable')
+    const value = dom.getAttribute(idOf(this), 'contenteditable')
     if (value === null) return 'inherit'
     const lower = value.toLowerCase()
     return lower === '' || lower === 'true' ? 'true' : lower === 'false' ? 'false' : lower === 'plaintext-only' ? 'plaintext-only' : 'inherit'
@@ -145,11 +145,11 @@ export class HTMLElement extends Element {
   }
 
   get isContentEditable(): boolean {
-    return editable(this[ID])
+    return editable(idOf(this))
   }
 
   get innerText(): string {
-    return dom.innerText(this[ID])
+    return dom.innerText(idOf(this))
   }
   set innerText(value: string) {
     setInnerText(this, value === null || value === undefined ? '' : String(value))
@@ -166,12 +166,12 @@ export class HTMLElement extends Element {
   }
 
   get offsetParent(): Element | null {
-    const m = metricsOf(this[ID])
+    const m = metricsOf(idOf(this))
     return m ? wrap<Element>(m.offsetParent) : null
   }
 
   click(): void {
-    if (clicking.has(this) || (dom.hasAttribute(this[ID], 'disabled') && /^(button|input|select|textarea|fieldset|option|optgroup)$/.test(this[LOCAL]))) return
+    if (clicking.has(this) || (dom.hasAttribute(idOf(this), 'disabled') && /^(button|input|select|textarea|fieldset|option|optgroup)$/.test(this[LOCAL]))) return
     clicking.add(this)
     try {
       const event = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: G })
@@ -236,8 +236,8 @@ function setInnerText(element: Element, text: string): void {
     if (i > 0) fragment.appendChild(createHtml('br'))
     if (part) fragment.appendChild(new Text(part))
   })
-  const id = element[ID]
-  replaceAll(element, [fragment], () => dom.replaceChildren(id, Uint32Array.of(fragment[ID])))
+  const id = idOf(element)
+  replaceAll(element, [fragment], () => dom.replaceChildren(id, Uint32Array.of(idOf(fragment))))
 }
 
 function simple(name: string, locals: string, setup?: (proto: object) => void): typeof HTMLElement {
@@ -362,12 +362,12 @@ export const HTMLTableCellElement = simple('HTMLTableCellElement', 'td th', (p) 
   string(p, 'abbr')
   Object.defineProperty(p, 'cellIndex', {
     get(this: Element) {
-      const parent = dom.parent(this[ID])
+      const parent = dom.parent(idOf(this))
       if (parent === NONE) return -1
       const cells = dom.children(parent)
       let index = 0
       for (let i = 0; i < cells.length; i++) {
-        if (cells[i] === this[ID]) return index
+        if (cells[i] === idOf(this)) return index
         const local = dom.localName(cells[i]!)
         if (local === 'td' || local === 'th') index++
       }
@@ -398,7 +398,7 @@ const CELLS = Symbol('cells')
 
 function within(element: Element, key: symbol, selector: string): HTMLCollection {
   const holder = element as unknown as Record<symbol, HTMLCollection | undefined>
-  const id = element[ID]
+  const id = idOf(element)
   return (holder[key] ??= liveCollection<HTMLCollection>(element, () => dom.querySelectorAll(id, selector)))
 }
 
@@ -488,12 +488,12 @@ export class HTMLTableRowElement extends HTMLElement {
     return within(this, CELLS, ':scope > td, :scope > th')
   }
   get rowIndex(): number {
-    const table = dom.closest(this[ID], 'table')
-    return table === NONE ? -1 : dom.querySelectorAll(table, TABLE_ROWS).indexOf(this[ID])
+    const table = dom.closest(idOf(this), 'table')
+    return table === NONE ? -1 : dom.querySelectorAll(table, TABLE_ROWS).indexOf(idOf(this))
   }
   get sectionRowIndex(): number {
-    const parent = dom.parent(this[ID])
-    return parent === NONE ? -1 : dom.children(parent).indexOf(this[ID])
+    const parent = dom.parent(idOf(this))
+    return parent === NONE ? -1 : dom.children(parent).indexOf(idOf(this))
   }
   insertCell(index = -1): Element {
     const cell = createHtml('td')
@@ -521,10 +521,10 @@ string(HTMLDetailsElement.prototype, 'name')
 register(HTMLDetailsElement, 'details')
 
 function summaryActivation(this: HTMLElement): { run(): void; cancel(): void } | null {
-  const parent = dom.parent(this[ID])
+  const parent = dom.parent(idOf(this))
   if (parent === NONE || dom.localName(parent) !== 'details') return null
   const first = dom.querySelector(parent, ':scope > summary')
-  if (first !== this[ID]) return null
+  if (first !== idOf(this)) return null
   return activation(() => {
     const details = wrap<HTMLDetailsElement>(parent)! as unknown as { open: boolean }
     details.open = !details.open
@@ -535,13 +535,13 @@ export class HTMLDialogElement extends HTMLElement {
   returnValue = ''
 
   show(): void {
-    if (dom.hasAttribute(this[ID], 'open')) return
+    if (dom.hasAttribute(idOf(this), 'open')) return
     setAttribute(this, 'open', '')
   }
 
   showModal(): void {
     if (!this.isConnected) throw new DOMException("Failed to execute 'showModal' on 'HTMLDialogElement': The element is not in a Document.", 'InvalidStateError')
-    if (dom.hasAttribute(this[ID], 'open')) return
+    if (dom.hasAttribute(idOf(this), 'open')) return
     setAttribute(this, 'open', '')
     setModal(this as never, true)
     const first = this.querySelector('[autofocus]') ?? this.querySelector('button, input, select, textarea, a[href], [tabindex]')
@@ -549,7 +549,7 @@ export class HTMLDialogElement extends HTMLElement {
   }
 
   close(returnValue?: string): void {
-    if (!dom.hasAttribute(this[ID], 'open')) return
+    if (!dom.hasAttribute(idOf(this), 'open')) return
     setAttribute(this, 'open', null)
     setModal(this as never, false)
     if (returnValue !== undefined) this.returnValue = String(returnValue)
@@ -565,22 +565,22 @@ register(HTMLDialogElement, 'dialog')
 
 export class HTMLTemplateElement extends HTMLElement {
   get content(): DocumentFragment {
-    return wrap<DocumentFragment>(dom.templateContent(this[ID]))!
+    return wrap<DocumentFragment>(dom.templateContent(idOf(this)))!
   }
 
   override get innerHTML(): string {
-    return dom.innerHTML(this[ID])
+    return dom.innerHTML(idOf(this))
   }
   override set innerHTML(html: string) {
     const content = this.content
     const markup = html === null ? '' : String(html)
-    const parsed = dom.parseFragment(this[ID], markup)
-    const id = content[ID]
+    const parsed = dom.parseFragment(idOf(this), markup)
+    const id = idOf(content)
     replaceAll(content, [wrap<Node>(parsed)!], () => dom.replaceChildren(id, Uint32Array.of(parsed)))
   }
 
   get shadowRootMode(): string {
-    return dom.getAttribute(this[ID], 'shadowrootmode') ?? ''
+    return dom.getAttribute(idOf(this), 'shadowrootmode') ?? ''
   }
 }
 register(HTMLTemplateElement, 'template')
@@ -632,7 +632,7 @@ export class HTMLLinkElement extends HTMLElement {
   }
 
   get sheet(): CSSStyleSheet | null {
-    const serial = dom.sheetSerial(this[ID])
+    const serial = dom.sheetSerial(idOf(this))
     if (serial < 0) return (this.#sheet = null)
     if (!this.#sheet || serial !== this.#serial) {
       this.#sheet = new CSSStyleSheet(undefined, this)
@@ -679,10 +679,10 @@ export class HTMLAnchorElement extends HTMLElement {
   }
 
   [ACTIVATION](event?: Event): { run(): void; cancel(): void } | null {
-    const href = dom.getAttribute(this[ID], 'href')
+    const href = dom.getAttribute(idOf(this), 'href')
     if (href === null) return null
     const user = event?.isTrusted ? 'activation' : 'none'
-    return activation(() => followLink(resolveUrl(href), dom.getAttribute(this[ID], 'target') ?? '', dom.getAttribute(this[ID], 'download'), this as never, user))
+    return activation(() => followLink(resolveUrl(href), dom.getAttribute(idOf(this), 'target') ?? '', dom.getAttribute(idOf(this), 'download'), this as never, user))
   }
 }
 hyperlink(HTMLAnchorElement.prototype)
@@ -704,7 +704,7 @@ register(HTMLAreaElement, 'area')
 function textAlias(proto: object): void {
   Object.defineProperty(proto, 'text', {
     get(this: Element) {
-      return dom.textContent(this[ID])
+      return dom.textContent(idOf(this))
     },
     set(this: Element, value: string) {
       setTextContent(this, String(value))
@@ -716,7 +716,7 @@ function textAlias(proto: object): void {
 
 function hyperlink(proto: object): void {
   const parsed = (el: Element): URL | null => {
-    const raw = dom.getAttribute(el[ID], 'href')
+    const raw = dom.getAttribute(idOf(el), 'href')
     if (raw === null) return null
     try {
       return new URL(raw, resolveUrl('.'))

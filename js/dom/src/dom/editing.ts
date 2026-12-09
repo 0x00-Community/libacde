@@ -8,7 +8,7 @@ import * as history from './history'
 import type { HTMLElement } from './html'
 import { Text } from './node'
 import { getSelection, type Range } from './range'
-import { dom, ID, wrap, inner } from './realm'
+import { dom, wrap, inner, idOf } from './realm'
 
 export { disabledControl, readOnlyControl } from './forms'
 
@@ -21,7 +21,7 @@ export function textField(target: Element): TextField | null {
 }
 
 export function editable(target: Element): boolean {
-  return !!inner((target as HTMLElement), 'isContentEditable') || dom.closest(target[ID], EDITING_HOST) !== NONE
+  return !!inner((target as HTMLElement), 'isContentEditable') || dom.closest(idOf(target), EDITING_HOST) !== NONE
 }
 
 export function selectedText(target: Element): string {
@@ -99,7 +99,7 @@ export function insertHTML(target: Element, html: string, before = true): boolea
     const last = fragment.lastChild
     range.insertNode(fragment)
     const parent = last && inner(last, 'parentNode')
-    if (last && parent) getSelection().collapse(parent, dom.childNodes(parent[ID]).indexOf(last[ID]) + 1)
+    if (last && parent) getSelection().collapse(parent, dom.childNodes(idOf(parent)).indexOf(idOf(last)) + 1)
   })
 }
 
@@ -147,7 +147,7 @@ export function selectAll(target: Element): boolean {
     return true
   }
   if (!editable(target)) return false
-  getSelection().selectAllChildren(wrap<Element>(dom.closest(target[ID], '[contenteditable]:not([contenteditable="false" i])')) ?? target)
+  getSelection().selectAllChildren(wrap<Element>(dom.closest(idOf(target), '[contenteditable]:not([contenteditable="false" i])')) ?? target)
   return true
 }
 

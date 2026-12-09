@@ -5,7 +5,7 @@ import type { Element } from './element'
 import { frames } from './env'
 import { DOMRectReadOnly } from './geometry'
 import { computedStyleOf, metricsOf, rectOf } from './layout'
-import { dom, documentId, ID, inner } from './realm'
+import { dom, documentId, inner, idOf } from './realm'
 
 let gatherResize: (observer: ResizeObserver) => void
 let gatherIntersection: (observer: IntersectionObserver, time: number) => void
@@ -80,12 +80,12 @@ export class ResizeObserver {
 tag(ResizeObserver)
 
 function measure(target: Element, observation: Observation): NonNullable<Observation['sizes']> {
-  const m: Metrics | null = inner(target, 'isConnected') ? metricsOf(target[ID]) : null
+  const m: Metrics | null = inner(target, 'isConnected') ? metricsOf(idOf(target)) : null
   const key = m ? `${m.offsetWidth},${m.offsetHeight},${m.clientWidth},${m.clientHeight}` : ''
   if (observation.sizes && key === observation.key) return observation.sizes
   observation.key = key
   if (!m) return (observation.sizes = { content: [0, 0], border: [0, 0], padding: [0, 0] })
-  const id = target[ID]
+  const id = idOf(target)
   const px = (name: string) => parseFloat(computedStyleOf(id, '', name)) || 0
   const left = px('padding-left'), right = px('padding-right'), top = px('padding-top'), bottom = px('padding-bottom')
   const clientW = m.clientWidth || m.offsetWidth, clientH = m.clientHeight || m.offsetHeight
@@ -136,7 +136,7 @@ export class IntersectionObserver {
     if (typeof callback !== 'function') throw new TypeError("Failed to construct 'IntersectionObserver': The callback provided as parameter 1 is not a function.")
     this.#callback = callback
     const root = options?.root ?? null
-    this.#root = root && (root as unknown as { [ID]: number })[ID] === documentId ? null : root
+    this.#root = root && idOf(root) === documentId ? null : root
     this.#margin = parseMargin(options?.rootMargin ?? '0px')
     const threshold = options?.threshold ?? 0
     this.#thresholds = (Array.isArray(threshold) ? threshold : [threshold]).map(Number).sort((a, b) => a - b)
@@ -158,8 +158,8 @@ export class IntersectionObserver {
       const entries: IntersectionObserverEntry[] = []
       const root = observer.#rootBounds()
       for (const [target, previous] of observer.#targets) {
-        const rendered = inner(target, 'isConnected') && metricsOf(target[ID]) !== null
-        const r = rendered ? rectOf(target[ID]) : Float64Array.of(0, 0, 0, 0)
+        const rendered = inner(target, 'isConnected') && metricsOf(idOf(target)) !== null
+        const r = rendered ? rectOf(idOf(target)) : Float64Array.of(0, 0, 0, 0)
         const box = new DOMRectReadOnly(r[0], r[1], r[2], r[3])
         let inter = new DOMRectReadOnly(0, 0, 0, 0)
         let intersecting = false
@@ -188,9 +188,9 @@ export class IntersectionObserver {
     let x: number, y: number, w: number, h: number
     if (this.#root) {
       if (!inner(this.#root, 'isConnected')) return null
-      const m = metricsOf(this.#root[ID])
+      const m = metricsOf(idOf(this.#root))
       if (!m) return null
-      const r = rectOf(this.#root[ID])
+      const r = rectOf(idOf(this.#root))
       x = r[0]! + m.clientLeft
       y = r[1]! + m.clientTop
       w = m.clientWidth

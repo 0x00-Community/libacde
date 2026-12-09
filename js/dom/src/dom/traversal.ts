@@ -2,7 +2,7 @@ import { DOMException } from '../core/exception'
 import { tag } from '../core/host'
 import { NONE } from '../native'
 import type { Node } from './node'
-import { dom, ID, wrap } from './realm'
+import { dom, wrap, idOf } from './realm'
 
 export const NodeFilter = {
   FILTER_ACCEPT: 1,
@@ -69,18 +69,18 @@ export class TreeWalker extends Traversal {
 
   constructor(root: Node, whatToShow: number, filter: Filter) {
     super(root, whatToShow, filter)
-    this.#current = root[ID]
+    this.#current = idOf(root)
   }
 
   get currentNode(): Node {
     return wrap<Node>(this.#current)!
   }
   set currentNode(node: Node) {
-    this.#current = node[ID]
+    this.#current = idOf(node)
   }
 
   #rootId(): number {
-    return this.root[ID]
+    return idOf(this.root)
   }
 
   #move(node: number): Node {
@@ -216,7 +216,7 @@ export class NodeIterator extends Traversal {
 
   constructor(root: Node, whatToShow: number, filter: Filter) {
     super(root, whatToShow, filter)
-    this.#reference = root[ID]
+    this.#reference = idOf(root)
   }
 
   get referenceNode(): Node {
@@ -229,7 +229,7 @@ export class NodeIterator extends Traversal {
   #following(id: number): number {
     const child = dom.firstChild(id)
     if (child !== NONE) return child
-    for (let node = id; node !== NONE && node !== this.root[ID]; node = dom.parent(node)) {
+    for (let node = id; node !== NONE && node !== idOf(this.root); node = dom.parent(node)) {
       const sibling = dom.nextSibling(node)
       if (sibling !== NONE) return sibling
     }
@@ -237,7 +237,7 @@ export class NodeIterator extends Traversal {
   }
 
   #preceding(id: number): number {
-    if (id === this.root[ID]) return NONE
+    if (id === idOf(this.root)) return NONE
     let node = dom.previousSibling(id)
     if (node === NONE) return dom.parent(id)
     while (dom.lastChild(node) !== NONE) node = dom.lastChild(node)

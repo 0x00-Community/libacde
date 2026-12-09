@@ -7,7 +7,7 @@ import { HTMLElement, register } from '../html'
 import { bool, string } from '../reflect'
 import { beginNavigation } from '../navigation'
 import { loadedHooks } from '../page'
-import { documentId, dom, existing, ID, lifecycle, wrap } from '../realm'
+import { documentId, dom, existing, lifecycle, wrap, idOf } from '../realm'
 import { deliver, RemoteWindow } from './remote'
 import { openAuxiliary } from '../window'
 
@@ -153,7 +153,7 @@ function remote(frame: HTMLIFrameElement, own: IframesNative): RemoteWindow {
 
 function start(frame: HTMLIFrameElement, given: FrameSource): void {
   if (!iframes) return
-  const id = iframes.open(frame[ID], given)
+  const id = iframes.open(idOf(frame), given)
   if (id === null) return
   frame[FRAME] = id
   frame[SANDBOXED] = given.sandbox
@@ -217,7 +217,7 @@ lifecycle.disconnected.push((node) => {
 })
 activeHooks.push(activate)
 parsedHooks.push((container) => {
-  for (const id of dom.querySelectorAll(container[ID], 'iframe')) {
+  for (const id of dom.querySelectorAll(idOf(container), 'iframe')) {
     const frame = wrap<HTMLIFrameElement>(id)
     if (frame?.isConnected) open(frame)
   }

@@ -2,7 +2,7 @@ import { Event, fire } from '../core/event'
 import { host } from '../core/host'
 import type { Element } from './element'
 import { disabledControl, HTMLOptionElement, HTMLSelectElement } from './forms'
-import { dom, ID, wrap, inner } from './realm'
+import { dom, wrap, inner, idOf } from './realm'
 
 export interface SelectModifiers {
   readonly shift?: boolean
@@ -16,13 +16,13 @@ const CLOSED_PAGE = 10
 const OUTSIDE = -2
 
 function options(select: HTMLSelectElement): HTMLOptionElement[] {
-  return [...dom.options(select[ID])].map((id) => wrap<HTMLOptionElement>(id)!)
+  return [...dom.options(idOf(select))].map((id) => wrap<HTMLOptionElement>(id)!)
 }
 
 function enabled(option: HTMLOptionElement | undefined): option is HTMLOptionElement {
   if (!option || option.disabled) return false
   const parent = option.parentElement
-  return !(parent && dom.localName(parent[ID]) === 'optgroup' && dom.hasAttribute(parent[ID], 'disabled'))
+  return !(parent && dom.localName(idOf(parent)) === 'optgroup' && dom.hasAttribute(idOf(parent), 'disabled'))
 }
 
 function listBox(select: HTMLSelectElement): boolean {
@@ -108,10 +108,10 @@ export class SelectInput {
     if (!(target instanceof HTMLSelectElement) || disabledControl(target)) return
     if (!listBox(target)) {
       if (this.picker === target) return this.close()
-      if (dom.openPicker(target[ID])) this.#press = { inPicker: false, moved: false }
+      if (dom.openPicker(idOf(target))) this.#press = { inPicker: false, moved: false }
       return
     }
-    const index = dom.listBoxOptionAt(target[ID], x, y)
+    const index = dom.listBoxOptionAt(idOf(target), x, y)
     const list = options(target)
     if (index < 0 || !enabled(list[index])) return
     this.#pickInList(target, list, index, modifiers, true)
@@ -170,10 +170,10 @@ export class SelectInput {
   keyDefault(target: Element, key: string, modifiers: SelectModifiers): boolean {
     if (!(target instanceof HTMLSelectElement) || disabledControl(target)) return false
     const list = options(target)
-    const current = dom.selectedIndex(target[ID])
+    const current = dom.selectedIndex(idOf(target))
     if (!listBox(target)) {
       if ((modifiers.alt && (key === 'ArrowDown' || key === 'ArrowUp')) || key === 'F4' || (key === ' ' && !this.#typing())) {
-        if (dom.openPicker(target[ID])) this.#press = null
+        if (dom.openPicker(idOf(target))) this.#press = null
         return true
       }
       const to = this.#target(list, current, key, modifiers, CLOSED_PAGE)

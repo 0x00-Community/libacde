@@ -10,7 +10,7 @@ import { env, resolveUrl } from './env'
 import { documentState } from './document'
 import { documents } from './namespaces'
 import { HTMLScriptElement } from './html'
-import { disconnect, documentId, dom, ID, lifecycle, rehome, roots, strongIds, treeChanged, wrap, type Wrapper } from './realm'
+import { disconnect, documentId, dom, lifecycle, rehome, roots, strongIds, treeChanged, wrap, type Wrapper, idOf } from './realm'
 
 const STARTED = Symbol('started')
 let parsing = false
@@ -27,8 +27,8 @@ function documentType(contentType: string): string {
 
 function kind(script: Element): 'classic' | 'module' | 'importmap' | null {
   if (!env.scripting) return null
-  const type = dom.getAttribute(script[ID], 'type')
-  if (type === null || type === '' || JS_TYPE.test(type.trim())) return dom.hasAttribute(script[ID], 'nomodule') ? null : 'classic'
+  const type = dom.getAttribute(idOf(script), 'type')
+  if (type === null || type === '' || JS_TYPE.test(type.trim())) return dom.hasAttribute(idOf(script), 'nomodule') ? null : 'classic'
   const lower = type.trim().toLowerCase()
   return lower === 'module' ? 'module' : lower === 'importmap' ? 'importmap' : null
 }
@@ -48,7 +48,7 @@ function specifierMap(value: unknown, base: string): [string, string][] {
 
 function runImportMap(script: Script): void {
   try {
-    const map = JSON.parse(dom.textContent(script[ID])) as { imports?: unknown; scopes?: Record<string, unknown> }
+    const map = JSON.parse(dom.textContent(idOf(script))) as { imports?: unknown; scopes?: Record<string, unknown> }
     const base = env.url
     const scopes = Object.entries(map.scopes ?? {}).map(([prefix, value]) => [new URL(prefix, base).href, specifierMap(value, base)] as [string, [string, string][]])
     host.addImportMap?.(specifierMap(map.imports, base), scopes)
@@ -87,9 +87,9 @@ function inlineColumn(lineText: string, text: string): number {
 }
 
 function inlineSource(script: Script): string {
-  const text = dom.textContent(script[ID])
+  const text = dom.textContent(idOf(script))
   const named = /^\/\/[#@] sourceURL=/m.test(text) ? text : `${text}\n//# sourceURL=${env.url}`
-  const line = dom.scriptLine(script[ID])
+  const line = dom.scriptLine(idOf(script))
   const lineText = pageLines[line - 1]
   if (lineText === undefined) return named
   return '\n'.repeat(line - 1) + ' '.repeat(inlineColumn(lineText, text)) + named
@@ -120,7 +120,7 @@ function executeInTask(script: Script, source: ClassicSource, url: string): Prom
 }
 
 async function runClassic(script: Script, inserted = false): Promise<void> {
-  const src = dom.getAttribute(script[ID], 'src')
+  const src = dom.getAttribute(idOf(script), 'src')
   if (src === null) {
     const source = inlineSource(script)
     return inserted ? execute(script, source, inlineUrl()) : executeInTask(script, source, inlineUrl())
@@ -139,11 +139,11 @@ async function runClassic(script: Script, inserted = false): Promise<void> {
 }
 
 function blocking(script: Script): boolean {
-  return !(dom.hasAttribute(script[ID], 'src') && dom.hasAttribute(script[ID], 'async'))
+  return !(dom.hasAttribute(idOf(script), 'src') && dom.hasAttribute(idOf(script), 'async'))
 }
 
 async function runModule(script: Script): Promise<void> {
-  const src = dom.getAttribute(script[ID], 'src')
+  const src = dom.getAttribute(idOf(script), 'src')
   try {
     if (src !== null) await host.importModule(resolveUrl(src))
     else await host.runModule(inlineSource(script), inlineUrl())
@@ -223,7 +223,7 @@ lifecycle.connected.push((node: Wrapper) => {
   if (script[STARTED] || parsing) return
   const type = kind(script)
   if (!type) return
-  if (!dom.hasAttribute(script[ID], 'src') && dom.textContent(script[ID]) === '') return
+  if (!dom.hasAttribute(idOf(script), 'src') && dom.textContent(idOf(script)) === '') return
   script[STARTED] = true
   if (type === 'classic') void runClassic(script, true)
   else if (type === 'importmap') runImportMap(script)

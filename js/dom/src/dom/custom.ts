@@ -3,7 +3,7 @@ import { report, tag } from '../core/host'
 import { Ns } from '../native'
 import { customAttributes, type Element, parsedHooks } from './element'
 import { customHooks, type HTMLElement } from './html'
-import { dom, existing, ID, lifecycle, wrap, type Wrapper, inner } from './realm'
+import { dom, existing, lifecycle, wrap, type Wrapper, inner, idOf } from './realm'
 import type { Node } from './node'
 
 interface Definition {
@@ -55,7 +55,7 @@ lifecycle.disconnected.push((node: Wrapper) => {
 
 customAttributes.before = (element, name) => {
   const def = definitionOf(element)
-  return def && def.observed.has(name) ? dom.getAttribute(element[ID], name) : undefined
+  return def && def.observed.has(name) ? dom.getAttribute(idOf(element), name) : undefined
 }
 customAttributes.after = (element, name, old, value) => {
   call(element, definitionOf(element)?.changed, name, old, value)
@@ -88,14 +88,14 @@ function upgradeExisting(element: Element, def: Definition): void {
     customHooks.upgrading = null
   }
   for (const name of def.observed) {
-    const value = dom.getAttribute(element[ID], name)
+    const value = dom.getAttribute(idOf(element), name)
     if (value !== null) call(element, def.changed, name, null, value)
   }
   if (inner(element, 'isConnected')) call(element, def.connected)
 }
 
 parsedHooks.push((container: Node) => {
-  if (byName.size) upgradeIn(container[ID], [...byName.keys()])
+  if (byName.size) upgradeIn(idOf(container), [...byName.keys()])
 })
 
 export class CustomElementRegistry {
@@ -151,7 +151,7 @@ export class CustomElementRegistry {
   }
 
   upgrade(root: Node): void {
-    upgradeIn(root[ID], [...byName.keys()])
+    upgradeIn(idOf(root), [...byName.keys()])
   }
 }
 tag(CustomElementRegistry)

@@ -19,7 +19,7 @@ import {
 } from './node'
 import { HTML_NS, KNOWN, SVG_NS, validateAndExtract, validElementLocalName, documents } from './namespaces'
 import { CaretPosition, getSelection, Range, type Selection } from './range'
-import { bodyId, classes, CONNECTED, construct, constructing, documentElementOf, documentId, dom, headId, ID, inner, nodeConstructing, rootElementId, wrap } from './realm'
+import { bodyId, classes, CONNECTED, construct, constructing, documentElementOf, documentId, dom, headId, inner, nodeConstructing, rootElementId, wrap, idOf } from './realm'
 import { CSSStyleSheet, fontFaceTexts, StyleSheetList } from './style'
 import { NodeIterator, TreeWalker } from './traversal'
 import { exitPointerLock, pointerLockElement } from './pointerlock'
@@ -54,7 +54,7 @@ export class Document extends Node {
 
   get #info(): string[] {
     if (this.#live) return [documentState.kind[0]!, documentState.kind[1]!, env.url]
-    return (this.#kind ??= dom.documentInfo(this[ID]))
+    return (this.#kind ??= dom.documentInfo(idOf(this)))
   }
 
   get #html(): boolean {
@@ -66,7 +66,7 @@ export class Document extends Node {
   }
 
   #own<T extends Node | Element>(node: T): T {
-    if (!this.#live) dom.adopt(node[ID], this[ID])
+    if (!this.#live) dom.adopt(idOf(node), idOf(this))
     return node
   }
 
@@ -87,11 +87,11 @@ export class Document extends Node {
   }
 
   get #live(): boolean {
-    return this[ID] === documentId
+    return idOf(this) === documentId
   }
 
   get documentElement(): Element | null {
-    return wrap<Element>(this.#live ? rootElementId() : documentElementOf(this[ID]))
+    return wrap<Element>(this.#live ? rootElementId() : documentElementOf(idOf(this)))
   }
 
   get head(): HTMLElement | null {
@@ -119,7 +119,7 @@ export class Document extends Node {
   }
 
   get doctype(): DocumentType | null {
-    let id = dom.firstChild(this[ID])
+    let id = dom.firstChild(idOf(this))
     while (id !== NONE && dom.nodeType(id) !== NodeType.DocumentType) id = dom.nextSibling(id)
     return wrap<DocumentType>(id)
   }
@@ -128,10 +128,10 @@ export class Document extends Node {
     const root = this.documentElement
     if (!root) return NONE
     if (root.namespaceURI === SVG_NS && root.localName === 'svg') {
-      for (const child of root.children) if (child.localName === 'title' && child.namespaceURI === SVG_NS) return child[ID]
+      for (const child of root.children) if (child.localName === 'title' && child.namespaceURI === SVG_NS) return idOf(child)
       return NONE
     }
-    const all = dom.getElementsByTagNameNS(this[ID], HTML_NS, 'title')
+    const all = dom.getElementsByTagNameNS(idOf(this), HTML_NS, 'title')
     return all.length ? all[0]! : NONE
   }
 
@@ -158,7 +158,7 @@ export class Document extends Node {
     return this.URL
   }
   override get baseURI(): string {
-    const base = this.documentElement ? dom.querySelector(this.documentElement[ID], 'base[href]') : NONE
+    const base = this.documentElement ? dom.querySelector(idOf(this.documentElement), 'base[href]') : NONE
     if (base === NONE) return this.URL
     return URL.canParse(dom.getAttribute(base, 'href') ?? '', this.URL) ? new URL(dom.getAttribute(base, 'href')!, this.URL).href : this.URL
   }
@@ -241,7 +241,7 @@ export class Document extends Node {
     const html = this.documentElement
     if (!html) return new StyleSheetList([])
     const sheets: CSSStyleSheet[] = []
-    for (const id of dom.querySelectorAll(html[ID], 'style, link[rel~="stylesheet" i]')) {
+    for (const id of dom.querySelectorAll(idOf(html), 'style, link[rel~="stylesheet" i]')) {
       const element = wrap<Element & { sheet: unknown }>(id)!
       const sheet = element.sheet
       if (sheet) sheets.push(sheet as CSSStyleSheet)
@@ -250,7 +250,7 @@ export class Document extends Node {
   }
 
   #collection(selector: string, tree = true): HTMLCollection {
-    const id = this[ID]
+    const id = idOf(this)
     return liveCollection(this, () => dom.querySelectorAll(id, selector), HTMLCollection, tree)
   }
   get images(): HTMLCollection {
@@ -360,14 +360,14 @@ export class Document extends Node {
   importNode<T extends Node>(node: T, deep = false): T {
     if (node instanceof Document) throw new DOMException("Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported.", 'NotSupportedError')
     const copy = cloneOf(node, typeof deep === 'object' ? false : !!deep) as T
-    dom.adopt(copy[ID], this[ID])
+    dom.adopt(idOf(copy), idOf(this))
     return copy
   }
 
   adoptNode<T extends Node>(node: T): T {
     if (node instanceof Document) throw new DOMException("Failed to execute 'adoptNode' on 'Document': The node provided is a document, which may not be adopted.", 'NotSupportedError')
     if (inner(node, 'parentNode')) remove(node)
-    dom.adopt(node[ID], this[ID])
+    dom.adopt(idOf(node), idOf(this))
     return node
   }
 
@@ -375,11 +375,11 @@ export class Document extends Node {
     const key = String(id)
     if (this.#live) return wrap<Element>(dom.getElementById(key))
     if (!key) return null
-    return elementById(this[ID], key)
+    return elementById(idOf(this), key)
   }
 
   getElementsByName(name: string): NodeList {
-    return staticNodeListOfIds(dom.querySelectorAll(this[ID], `[name=${cssString(String(name))}]`))
+    return staticNodeListOfIds(dom.querySelectorAll(idOf(this), `[name=${cssString(String(name))}]`))
   }
 
   elementFromPoint(x: number, y: number): Element | null {
@@ -547,7 +547,7 @@ export class XMLSerializer {
   serializeToString(node: Node): string {
     if (node instanceof Attr) return ''
     if (!(node instanceof Node)) throw new TypeError("Failed to execute 'serializeToString' on 'XMLSerializer': parameter 1 is not of type 'Node'.")
-    return guard(() => dom.serializeXml(node[ID]))
+    return guard(() => dom.serializeXml(idOf(node)))
   }
 }
 tag(XMLSerializer)

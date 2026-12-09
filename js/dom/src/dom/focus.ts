@@ -5,7 +5,7 @@ import { FocusEvent } from './events'
 import type { Element } from './element'
 import { metricsOf } from './layout'
 import { getSelection } from './range'
-import { CONNECTED, dom, ID, inner, lifecycle, wrap, type Wrapper } from './realm'
+import { CONNECTED, dom, inner, lifecycle, wrap, type Wrapper, idOf } from './realm'
 
 export const focus = {
   id: NONE,
@@ -62,7 +62,7 @@ export function focusedElement(): Element | null {
 }
 
 export function setFocus(element: Element | null, visible?: boolean): void {
-  const next = element ? element[ID] : NONE
+  const next = element ? idOf(element) : NONE
   const previous = focus.id
   if (next === previous) {
     if (next !== NONE) dom.setFocus(next, visible ?? (focus.modality === 'keyboard' || isTextField(next)))
@@ -91,7 +91,7 @@ export function setFocus(element: Element | null, visible?: boolean): void {
 }
 
 lifecycle.disconnected.push((node: Wrapper) => {
-  if (node[ID] === focus.id) {
+  if (idOf(node) === focus.id) {
     focus.id = NONE
     focus.revision++
     dom.setFocus(NONE, false)

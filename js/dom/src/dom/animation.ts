@@ -5,7 +5,7 @@ import { getters, host, tag } from '../core/host'
 import { now as clockNow } from '../core/clock'
 import { later } from '../core/timers'
 import type { Element } from './element'
-import { documentId, dom, ID, wrap, inner } from './realm'
+import { documentId, dom, wrap, inner, idOf } from './realm'
 import { editInline, inlineDeclaration, inlineStyle, propertyName } from './style'
 
 export class AnimationTimeline {
@@ -364,7 +364,7 @@ export class Animation extends EventTarget {
     for (const key of new Set(frames.flatMap((frame) => Object.keys(frame).filter((k) => !META.has(k))))) {
       const name = cssProperty(key)
       const at = frames.findLast((frame) => frame['computedOffset'] === edge && frame[key] !== undefined && frame[key] !== null)
-      const value = at ? String(at[key]).trim() : dom.computedStyle(target[ID], '', name)
+      const value = at ? String(at[key]).trim() : dom.computedStyle(idOf(target), '', name)
       if (value && safe(value)) edits.push([name, value, false])
     }
     editInline(inlineStyle(target), edits)

@@ -3,7 +3,7 @@ import { constants, G, illegal, KEY, tag } from '../core/host'
 import { NONE, NodeType } from '../native'
 import { setAttribute, type Element } from './element'
 import { computedStyleOf, metricsOf } from './layout'
-import { CONNECTED, dom, ID, rootElementId, wrap } from './realm'
+import { CONNECTED, dom, idOf, rootElementId, wrap } from './realm'
 
 export type Axis = 'x' | 'y' | 'other'
 
@@ -72,7 +72,7 @@ function boxSize(id: number): [number, number] {
 }
 
 function viewport(element: Element): [number, number] | null {
-  const id = element[ID]
+  const id = idOf(element)
   const owner = svgAncestor(id)
   if (owner === NONE) return dom.localName(id) === 'svg' ? boxSize(id) : null
   const box = viewBoxSize(owner)
@@ -100,9 +100,9 @@ function percentBase(element: Element, axis: Axis): number {
 function pixelsPer(unit: string, element: Element): number {
   switch (unit) {
     case 'em':
-      return fontSize(element[ID])
+      return fontSize(idOf(element))
     case 'ex':
-      return fontSize(element[ID]) / 2
+      return fontSize(idOf(element)) / 2
     case 'rem':
       return fontSize(rootElementId())
     case 'vw':
@@ -156,7 +156,7 @@ export class SVGLength {
   #read(): Value {
     const reflected = this.#reflected
     if (!reflected) return this.#own
-    const text = dom.getAttribute(reflected.element[ID], reflected.name)
+    const text = dom.getAttribute(idOf(reflected.element), reflected.name)
     if (text !== null && text === reflected.last?.text) return reflected.last.value
     return (text !== null && parseLength(text)) || parseLength(reflected.initial)!
   }
@@ -283,7 +283,7 @@ export class SVGAnimatedNumber {
   }
 
   get baseVal(): number {
-    const text = dom.getAttribute(this.#element[ID], this.#name)
+    const text = dom.getAttribute(idOf(this.#element), this.#name)
     if (text === null) return this.#initial
     if (text === this.#last?.text) return this.#last.value
     const trimmed = text.trim()
@@ -356,7 +356,7 @@ export class SVGAnimatedEnumeration {
   }
 
   get baseVal(): number {
-    const text = dom.getAttribute(this.#element[ID], this.#name)
+    const text = dom.getAttribute(idOf(this.#element), this.#name)
     return (text !== null && Object.hasOwn(this.#values, text) ? this.#values[text] : undefined) ?? this.#initial
   }
 

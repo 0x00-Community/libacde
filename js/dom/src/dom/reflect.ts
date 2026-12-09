@@ -1,7 +1,7 @@
 import { setAttribute, type Element } from './element'
 import { URL } from '../core/url'
 import { resolveUrl } from './env'
-import { dom, ID } from './realm'
+import { dom, idOf } from './realm'
 
 type Proto = object
 
@@ -11,7 +11,7 @@ function define(proto: Proto, prop: string, get: (this: Element) => unknown, set
 
 export function string(proto: Proto, prop: string, attr = prop.toLowerCase()): void {
   define(proto, prop, function () {
-    return dom.getAttribute(this[ID], attr) ?? ''
+    return dom.getAttribute(idOf(this), attr) ?? ''
   }, function (value) {
     setAttribute(this, attr, String(value))
   })
@@ -19,7 +19,7 @@ export function string(proto: Proto, prop: string, attr = prop.toLowerCase()): v
 
 export function nullable(proto: Proto, prop: string, attr = prop.toLowerCase()): void {
   define(proto, prop, function () {
-    return dom.getAttribute(this[ID], attr)
+    return dom.getAttribute(idOf(this), attr)
   }, function (value) {
     setAttribute(this, attr, value === null ? null : String(value))
   })
@@ -27,16 +27,16 @@ export function nullable(proto: Proto, prop: string, attr = prop.toLowerCase()):
 
 export function bool(proto: Proto, prop: string, attr = prop.toLowerCase()): void {
   define(proto, prop, function () {
-    return dom.hasAttribute(this[ID], attr)
+    return dom.hasAttribute(idOf(this), attr)
   }, function (value) {
     const on = !!value
-    if (on !== dom.hasAttribute(this[ID], attr)) setAttribute(this, attr, on ? '' : null)
+    if (on !== dom.hasAttribute(idOf(this), attr)) setAttribute(this, attr, on ? '' : null)
   })
 }
 
 export function long(proto: Proto, prop: string, fallback: number, attr = prop.toLowerCase(), min = -Infinity): void {
   define(proto, prop, function () {
-    const raw = dom.getAttribute(this[ID], attr)
+    const raw = dom.getAttribute(idOf(this), attr)
     if (raw === null) return fallback
     const n = parseInt(raw, 10)
     return Number.isNaN(n) || n < min ? fallback : n
@@ -47,7 +47,7 @@ export function long(proto: Proto, prop: string, fallback: number, attr = prop.t
 
 export function clampedUnsigned(proto: Proto, prop: string, [min, max]: readonly [number, number], fallback: number, attr = prop.toLowerCase()): void {
   define(proto, prop, function () {
-    const raw = dom.getAttribute(this[ID], attr)
+    const raw = dom.getAttribute(idOf(this), attr)
     const n = raw === null ? NaN : parseInt(raw, 10)
     return Number.isNaN(n) || n < 0 ? fallback : Math.min(max, Math.max(min, n))
   }, function (value) {
@@ -58,7 +58,7 @@ export function clampedUnsigned(proto: Proto, prop: string, [min, max]: readonly
 
 export function url(proto: Proto, prop: string, attr = prop.toLowerCase()): void {
   define(proto, prop, function () {
-    const raw = dom.getAttribute(this[ID], attr)
+    const raw = dom.getAttribute(idOf(this), attr)
     return raw === null ? '' : resolveUrl(raw)
   }, function (value) {
     setAttribute(this, attr, String(value))

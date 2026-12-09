@@ -1,6 +1,6 @@
 import { guarded, host, tag } from '../core/host'
 import { staticNodeList, type Node, type NodeList } from './node'
-import { dom, existing, ID, wrap, type Wrapper } from './realm'
+import { dom, existing, wrap, type Wrapper, hasId } from './realm'
 
 interface MutationObserverInit {
   childList?: boolean
@@ -88,7 +88,7 @@ export class MutationObserver {
 
   observe(target: object, init: MutationObserverInit = {}): void {
     const node = target as Observed
-    if (!node || typeof node !== 'object' || !(ID in node)) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.")
+    if (!node || typeof node !== 'object' || !hasId(node)) throw new TypeError("Failed to execute 'observe' on 'MutationObserver': parameter 1 is not of type 'Node'.")
     let attributes = init.attributes
     let characterData = init.characterData
     if (attributes === undefined && (init.attributeOldValue !== undefined || init.attributeFilter !== undefined)) attributes = true
