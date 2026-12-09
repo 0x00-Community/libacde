@@ -99,8 +99,7 @@ impl Framer {
 }
 
 impl Engine {
-    /// The document now has `url`: when its origin is not the app's own (`base`), or the host knows it is `abroad`, the app's files are
-    /// another origin's to it.
+    /// The document now has `url`: when its origin is not the app's own (`base`), the app's files are another origin's to it.
     pub(crate) fn document_at(&mut self, url: &Url, abroad: bool) {
         self.foreign.store(abroad || url.origin() != self.home.origin(), Ordering::Release);
     }
