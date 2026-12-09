@@ -293,3 +293,27 @@ fn an_img_is_fetched_with_its_own_cors_mode() {
     assert_eq!(page.take_cors("https://cdn.example/mixed.png", "").cors, "");
     assert_eq!(page.take_cors("https://cdn.example/mixed.png", "anonymous").cors, "anonymous", "each CORS mode is its own request");
 }
+
+impl Page {
+    fn drew(&self, canvas: u32) -> bool {
+        let commands = self.dom.read(|e| Ok(e.ids.node(canvas).ok().and_then(|n| e.doc.canvas_picture(n)).map_or(0, |picture| picture.commands.len())));
+        commands.unwrap() > 0
+    }
+}
+
+#[test]
+fn a_canvas_draws_as_an_image_only_an_html_img() {
+    let page = Page::new(&format!(
+        "<!doctype html><svg id=own width=2 height=2><rect width=2 height=2 fill='#123456'/></svg><img id=img src='{}'>{CANVASES}",
+        svg_data(2, "#123456")
+    ));
+    let (own, img, a, b) = (page.id("own"), page.id("img"), page.id("a"), page.id("b"));
+    page.shown(img, 1);
+    page.dom.layout_rect(own).unwrap();
+    let pictured = page.dom.read(|e| Ok(e.ids.node(own).ok().and_then(|n| e.doc.get_node(n)?.element_data()?.image_data().map(|_| ())).is_some()));
+    assert_eq!(pictured.ok(), Some(true), "the inline <svg> holds a picture of itself");
+    page.draw(b, 0, img);
+    assert!(page.drew(b), "an <img> is drawn");
+    page.draw(a, 0, own);
+    assert!(!page.drew(a), "an <svg> id passed as an <img> draws nothing");
+}

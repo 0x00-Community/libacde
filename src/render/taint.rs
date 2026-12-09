@@ -31,6 +31,10 @@ impl Arrival {
 
 pub(crate) type Images = Arc<parking_lot::Mutex<VecDeque<Arrival>>>;
 
+pub(crate) fn html_name(element: &ElementData) -> Option<&str> {
+    (element.name.ns == acdom::ns!(html)).then_some(&*element.name.local)
+}
+
 pub(crate) fn foreign_image(element: &ElementData) -> bool {
     element.image_data().is_some_and(|image| !image.origin_clean())
 }

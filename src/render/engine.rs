@@ -205,7 +205,7 @@ impl Engine {
     }
 
     fn pixels_of(&self, id: u32, node: NodeId, element: &acdom::node::ElementData) -> Option<crate::render::Pixels> {
-        match &*element.name.local {
+        match taint::html_name(element)? {
             "img" => {
                 if let Some(acdom::node::ImageData::Svg(svg)) = element.image_data() {
                     let size = svg.tree.size();

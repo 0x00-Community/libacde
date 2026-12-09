@@ -199,9 +199,9 @@ impl Tree<'_> {
 
     fn canvas_node(&self, id: u32) -> Result<NodeId> {
         let node = self.ids.node(id)?;
-        match self.m.doc.get_node(node).and_then(|n| n.element_data()).is_some_and(|e| &*e.name.local == "canvas") {
-            true => Ok(node),
-            false => Err(Error::new(format!("node {id} is not a <canvas>"))),
+        match self.m.doc.get_node(node).and_then(|n| n.element_data()).and_then(crate::render::taint::html_name) {
+            Some("canvas") => Ok(node),
+            _ => Err(Error::new(format!("node {id} is not a <canvas>"))),
         }
     }
 
@@ -240,7 +240,7 @@ impl Tree<'_> {
     pub(crate) fn video_image(&mut self, id: u32, image: Option<peniko::ImageData>) -> Result<bool> {
         use crate::gpu::PaintScene;
         let node = self.ids.node(id)?;
-        if !self.m.doc.get_node(node).and_then(|n| n.element_data()).is_some_and(|e| &*e.name.local == "video") {
+        if self.m.doc.get_node(node).and_then(|n| n.element_data()).and_then(crate::render::taint::html_name) != Some("video") {
             return Err(Error::new(format!("node {id} is not a <video>")));
         }
         let before = self.m.doc.video_size(node);
@@ -292,7 +292,11 @@ impl crate::render::canvas::Env for CanvasEnv<'_> {
         use crate::render::canvas::{Canvas, Drawn, Source};
         let (doc, ids) = (&*self.doc, self.ids);
         let element = doc.get_node(ids.node(source).ok()?)?.element_data()?;
+        let name = crate::render::taint::html_name(element)?;
         if kind == 0 {
+            if name != "img" {
+                return None;
+            }
             let foreign = crate::render::taint::foreign_image(element);
             if let Some(acdom::node::ImageData::Svg(svg)) = element.image_data() {
                 let size = svg.tree.size();
@@ -313,7 +317,7 @@ impl crate::render::canvas::Env for CanvasEnv<'_> {
             });
             return Some(Drawn { source, foreign });
         }
-        if !matches!(&*element.name.local, "canvas" | "video") {
+        if !matches!(name, "canvas" | "video") {
             return None;
         }
         let foreign = ids.foreign.contains(&source);
