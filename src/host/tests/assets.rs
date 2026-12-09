@@ -73,6 +73,45 @@ fn icons_and_sounds_are_read_only_by_the_apps_own_realms() {
 }
 
 #[test]
+fn an_opaque_frame_at_the_apps_url_draws_no_system_icons() {
+    use crate::host::origin::{self, Origin, Realm, Sandbox};
+    let scratch = Scratch::new("drawn");
+    let icons = scratch.0.join("share/icons");
+    std::fs::create_dir_all(&icons).unwrap();
+    std::fs::write(icons.join("j8probe.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    let icon = format!("http://acde.local/acde-icons{}", std::fs::canonicalize(icons.join("j8probe.png")).unwrap().display());
+    let drawn = |realm: Realm| {
+        super::ASSETS
+            .with(|a| *a.borrow_mut() = Assets { roots: Vec::new(), system: crate::render::SystemFiles { icons: vec![icons.clone()], sounds: Vec::new() } });
+        origin::adopt(realm.held());
+        let loads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = loads.clone();
+        let loader = crate::render::Loader::new(move |load: crate::render::Load| sink.lock().unwrap().push((load.url.clone(), load.destination, load.served)));
+        let options = crate::render::Options { base_url: Some("http://acde.local/".into()), loader: Some(loader), ..Default::default() };
+        super::open_document(400, 300, 1.0, &options, Box::new(|| {})).expect("a document");
+        let dom = super::with_dom(Clone::clone).expect("its dom");
+        dom.set_base_url("http://acde.local/frame.html").unwrap();
+        dom.parse_document(&format!("<body><img id=a src='{icon}'><div id=b style='width:10px;height:10px;background-image:url({icon})'></div></body>"))
+            .unwrap();
+        let b = dom.get_element_by_id("b");
+        _ = dom.computed_style(b, "", "background-image");
+        _ = dom.layout_rect(b);
+        super::close_document();
+        origin::clear();
+        super::ASSETS.with(|a| *a.borrow_mut() = Assets::default());
+        let read: Vec<&'static str> =
+            loads.lock().unwrap().iter().filter(|(url, _, served)| *url == icon && *served).map(|(_, destination, _)| *destination).collect();
+        read
+    };
+    let app = Realm::window(&serde_json::json!({ "kind": "window", "url": "http://acde.local/" }));
+    let own = drawn(app.clone());
+    assert!(own.len() >= 2, "the app's page draws the icon in <img> and as a CSS background: {own:?}");
+    let sandboxed = app.frame(Some(Sandbox::parse(["allow-scripts"]))).with_origin(Origin::home(), true);
+    assert!(sandboxed.origin().is_opaque());
+    assert_eq!(drawn(sandboxed), Vec::<&str>::new(), "a sandboxed frame at the app's URL reads no system file");
+}
+
+#[test]
 fn a_sealed_body_finishes_its_load_as_opaque_and_only_for_its_destination() {
     use crate::host::sealed::{self, Sealed};
     use crate::runtime::FetchDestination;

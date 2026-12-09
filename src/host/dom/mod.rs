@@ -70,13 +70,21 @@ pub fn adopt_resources(resources: Vec<crate::render::Resource>) {
     ASSETS.with(|a| *a.borrow_mut() = Assets::new(resources));
 }
 
+fn serves_system_files() -> bool {
+    crate::host::origin::is_app_owned()
+}
+
+fn system_files() -> Option<crate::render::SystemFiles> {
+    serves_system_files().then(|| ASSETS.with(|a| a.borrow().system.clone()))
+}
+
 fn asset_file(url: &str) -> Option<PathBuf> {
-    let system = crate::host::origin::is_app_owned();
+    let system = serves_system_files();
     ASSETS.with(|a| a.borrow().file(url, false, system))
 }
 
 pub(crate) fn read_asset_in(resources: &[crate::render::Resource], url: &str) -> Option<Vec<u8>> {
-    std::fs::read(Assets::new(resources.to_vec()).file(url, false, crate::host::origin::is_app_owned())?).ok()
+    std::fs::read(Assets::new(resources.to_vec()).file(url, false, serves_system_files())?).ok()
 }
 
 pub fn read_asset(url: &str) -> Option<Vec<u8>> {
@@ -94,7 +102,7 @@ pub fn read_source_map(url: &str) -> Option<Vec<u8>> {
 
 pub(crate) fn open_document(width: u32, height: u32, scale: f32, options: &crate::render::Options, wake: Box<dyn Fn() + Send>) -> Result<(), String> {
     let document = crate::render::Document::new(width, height, scale, options).map_err(|e| format!("createDocument: {e}"))?;
-    document.serve_system_files(Some(ASSETS.with(|a| a.borrow().system.clone())));
+    document.serve_system_files(system_files());
     let dom = document.dom();
     dom.wake_page_with(wake).map_err(|e| format!("createDocument: {e}"))?;
     DOC.with(|d| *d.borrow_mut() = Some((document, dom)));
