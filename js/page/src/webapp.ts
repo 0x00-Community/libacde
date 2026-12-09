@@ -34,13 +34,14 @@ export class WebAppPage {
   readonly #rpc: Rpc
   readonly #name: string
   readonly #alerts: string[] = []
-  readonly #opens: boolean
+  readonly #opens: true | 'needs-multiple' | 'not-here'
+  #hinted = false
   readonly #opened = new Map<number, () => void>()
   #title: string | null = null
   #leaving = false
   onTitle: (title: string) => void = () => {}
 
-  constructor(page: WebInternals, rpc: Rpc, name: string, dialogs: DialogNatives | null = null, opens = false) {
+  constructor(page: WebInternals, rpc: Rpc, name: string, dialogs: DialogNatives | null = null, opens: true | 'needs-multiple' | 'not-here' = 'not-here') {
     this.#page = page
     this.#rpc = rpc
     this.#name = name
@@ -105,8 +106,8 @@ export class WebAppPage {
   }
 
   #open(url: string): OpenedPeer | null {
-    if (url === '' || url === 'about:blank') return this.#opens ? this.#pending() : null
-    if (url.startsWith(`${PageSource.ORIGIN}/`)) return this.#opens ? this.#window(url) : null
+    if (url === '' || url === 'about:blank') return this.#opens === true ? this.#pending() : this.#stays()
+    if (url.startsWith(`${PageSource.ORIGIN}/`)) return this.#opens === true ? this.#window(url) : this.#stays()
     if (appSchemes.documentUrl(url)) return null
     if (/^https?:\/\//i.test(url)) {
       this.#call('openUrl', url)
@@ -114,6 +115,16 @@ export class WebAppPage {
     }
     Log.write(Level.Info, 'acde_host', `[${this.#name}] does not open ${url} in a new window`)
     return SEVERED
+  }
+
+  #stays(): null {
+    if (this.#hinted) return null
+    this.#hinted = true
+    const why = this.#opens === 'needs-multiple'
+      ? 'the app opens one window; add "multiple": true to acde.config.jsonc to let window.open and target=_blank open new windows'
+      : 'this session opens no new windows for a page yet'
+    console.warn(`window.open: the page loads in this window instead of a new one: ${why}`)
+    return null
   }
 
   #pending(): OpenedPeer {

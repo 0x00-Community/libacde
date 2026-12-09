@@ -74,7 +74,7 @@
   一个后端 (`BackendCallsHost`, 同一应用 id 的 `SharedBackend` 只起一个)、外观和 DevTools 端点. 页面名照本地会话是 `<id>#<实例号>` (主窗口 `#1`); 调试通道的
   `webs` 和 `console` / `network` 的 `pages` 列出每个窗口, 带 `web` 的请求按页面名 (或应用 id, 指主窗口) 交给那个窗口, 没给 `web` 的 `snapshot` 给有焦点的窗口,
   别的给主窗口; `devreload` / `devbuild` 给每个窗口.
-  启动器给页面 `WebInit.opens` (清单 `multiple` 的应用, 坐在会话里时), 页面的 `apps.open`、`window.open`、`window.opened`、`window.openUrl` 走 `calls.ts` 的
+  启动器给页面 `WebInit.opens`: 坐在会话里的 `multiple` 应用是 `true`, 坐在会话里但不是 `multiple` 是 `'needs-multiple'`, 桌面和 acdes 会话是 `'not-here'`; 页面的 `apps.open`、`window.open`、`window.opened`、`window.openUrl` 走 `calls.ts` 的
   `open` 路由交给会话 (有管家时仍交管家):
   - `apps.open`: 先过本地会话那套准入 (`grants.ts` `mayOpen`: 点名要 `open` 列着, 按类型开要 `openFiles`). 只能开它自己: 带 `newWindow` 且 `multiple` 时起新窗口
     (`size` / `parent` / `modal` / `hidden` / `path` 同本地会话, `app/placing.ts`), 否则请求交给主窗口 (`{type: 'request'}`, 回 `running: true`) 并聚焦它;

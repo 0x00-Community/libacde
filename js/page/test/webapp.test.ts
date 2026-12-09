@@ -169,7 +169,7 @@ test('acde.window.serveScheme takes a scheme name and hands it to the page', asy
   assert.throws(() => self.api.serveScheme('1x'), /a URL scheme/)
 })
 
-function opening(opens: boolean, answer: (url: string) => unknown = () => ({ window: 7 })) {
+function opening(opens: true | 'needs-multiple' | 'not-here', answer: (url: string) => unknown = () => ({ window: 7 })) {
   const web = createWeb()
   const calls: [string, string, unknown[]][] = []
   const rpc = {
@@ -228,10 +228,36 @@ test('a refused window.open gives a closed handle; without new windows the page 
   refused.web.run(`globalThis.w = window.open('second.html')`)
   await nextTask()
   assert.equal(refused.web.run('w.closed'), true)
-  const alone = opening(false)
+  const alone = opening('needs-multiple')
   using __ = alone.web
-  assert.equal(alone.web.run(`window.open('second.html')`), null)
-  await nextTask()
+  const warned: unknown[][] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => void warned.push(args)
+  try {
+    assert.equal(alone.web.run(`window.open('second.html')`), null)
+    await nextTask()
+  } finally {
+    console.warn = warn
+  }
   assert.deepEqual(alone.ofOpened(), [])
   assert.deepEqual(alone.calls.map(([, method, args]) => [method, args[0]]), [['reload', 'http://acde.local/second.html']])
+  assert.equal(warned.length, 1, 'the fallback is told once on the console')
+  assert.match(String(warned[0]![0]), /"multiple": true/)
+})
+
+test('without new windows the console hint names the reason once: the manifest for a single-window app, the session otherwise', async () => {
+  const warned: unknown[][] = []
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => void warned.push(args)
+  try {
+    const session = opening('not-here')
+    using _ = session.web
+    session.web.run(`window.open(''); window.open('')`)
+    await nextTask()
+  } finally {
+    console.warn = warn
+  }
+  assert.equal(warned.length, 1)
+  assert.match(String(warned[0]![0]), /session opens no new windows/)
+  assert.doesNotMatch(String(warned[0]![0]), /multiple/)
 })

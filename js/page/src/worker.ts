@@ -382,7 +382,7 @@ async function boot(natives: WebNatives): Promise<void> {
   })
   Object.assign(bridge.value, modules)
   bridge.define(host)
-  const app = self ? new WebAppPage(page, rpc, init.name, natives.dialog ?? null, init.opens === true) : null
+  const app = self ? new WebAppPage(page, rpc, init.name, natives.dialog ?? null, init.opens ?? 'not-here') : null
   if (init.kind === 'desktop') WebAppPage.reloadable(page, rpc, init.name)
   StartupTimeline.mark('page load started')
   const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources) : null

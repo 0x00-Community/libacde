@@ -121,7 +121,7 @@ export interface WebInit {
   readonly session?: { readonly own: boolean }
   readonly lock?: boolean
   readonly anchors?: boolean
-  readonly opens?: boolean
+  readonly opens?: true | 'needs-multiple' | 'not-here'
   readonly port?: { readonly data: unknown }
 }
 
