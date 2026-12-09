@@ -735,7 +735,7 @@ const UPLOADS = `(() => {
         if (!moved) on({ type: 'end' })
       }, 1)
       if (typeof body !== 'number') answer()
-      else streams.set(id, { call, answer, held: [] })
+      else streams.set(id, { call, answer, held: [], on })
       return id
     },
     write(id, piece) {
@@ -743,6 +743,10 @@ const UPLOADS = `(() => {
       if (!open) return Promise.resolve(false)
       open.call.body += dec.decode(piece)
       open.call.pieces++
+      if (open.call.path === '/drop' && open.call.pieces > 1) {
+        setTimeout(() => open.on({ type: 'error', message: 'connection reset' }), 1)
+        return new Promise(() => {})
+      }
       if (open.call.path !== '/stall' || open.call.pieces < 2) return Promise.resolve(true)
       return new Promise((done) => open.held.push(done))
     },
@@ -761,6 +765,61 @@ const UPLOADS = `(() => {
     },
   })
 })()`
+
+test('XMLHttpRequest.upload fires loadstart, throttled progress, load and loadend as Chrome does; abort and error end it with the bytes sent', async () => {
+  using web = await page()
+  const big = new Uint8Array(3 << 20).fill(65)
+  const files = new Map<string, Node>([['/home/u/big.bin', big]])
+  const r = rangedFiles(files, [])
+  web.internals.env.files = { ...chooser({}, files).files, ranged: r.ranged }
+  ;(web.context as Record<string, unknown>)['bigHandle'] = web.internals.handles.of({ name: 'big.bin', path: '/home/u/big.bin' }, 'file', 'read')
+  web.run(UPLOADS)
+  web.run(`globalThis.log = []; (async () => {
+    const file = await bigHandle.getFile()
+    const run = (name, path, body, stop) => new Promise((done) => {
+      const x = new XMLHttpRequest()
+      const rec = (who) => (e) => log.push(name + ' ' + who + ':' + e.type + (e.type === 'readystatechange' ? x.readyState : '(' + e.loaded + '/' + e.total + ',' + e.lengthComputable + ')'))
+      for (const t of ['loadstart', 'progress', 'load', 'loadend', 'error', 'abort']) { x.addEventListener(t, rec('xhr')); x.upload.addEventListener(t, rec('up')) }
+      x.addEventListener('readystatechange', rec('xhr'))
+      x.addEventListener('loadend', () => done())
+      if (stop === 'progress') x.upload.addEventListener('progress', () => x.abort(), { once: true })
+      x.open('POST', path)
+      x.send(body)
+      log.push(name + ' sent')
+      if (stop === true) x.abort()
+    })
+    await run('small', '/small', file.slice(0, 5))
+    await run('text', '/text', 'hello')
+    await run('empty', '/empty', '')
+    await run('none', '/none', null)
+    await run('abort', '/stall', file, true)
+    await run('drop', '/drop', file)
+    await run('late', '/stall', file, 'progress')
+    log.push('done')
+  })().catch((e) => log.push('error ' + e))`)
+  await web.wait(60)
+  const log = web.json('log') as string[]
+  const of = (name: string) => log.filter((line) => line.startsWith(name + ' ') && !line.endsWith('readystatechange1')).map((line) => line.slice(name.length + 1))
+  const body = (total: number) => [`up:progress(${total}/${total},true)`, `up:load(${total}/${total},true)`, `up:loadend(${total}/${total},true)`]
+  const answered = ['xhr:readystatechange2', 'xhr:readystatechange4', 'xhr:load(0/0,false)', 'xhr:loadend(0/0,false)']
+  assert.deepEqual(of('small'), ['xhr:loadstart(0/0,false)', 'up:loadstart(0/5,true)', 'sent', ...body(5), ...answered])
+  assert.deepEqual(of('text'), ['xhr:loadstart(0/0,false)', 'up:loadstart(0/5,true)', 'sent', ...body(5), ...answered])
+  assert.deepEqual(of('empty'), ['xhr:loadstart(0/0,false)', 'up:loadstart(0/0,true)', 'sent', ...answered])
+  assert.deepEqual(of('none'), ['xhr:loadstart(0/0,false)', 'sent', ...answered])
+  assert.deepEqual(of('abort'), [
+    'xhr:loadstart(0/0,false)', 'up:loadstart(0/3145728,true)', 'sent', 'xhr:readystatechange4',
+    'up:abort(0/0,false)', 'up:loadend(0/0,false)', 'xhr:abort(0/0,false)', 'xhr:loadend(0/0,false)',
+  ])
+  assert.deepEqual(of('drop'), [
+    'xhr:loadstart(0/0,false)', 'up:loadstart(0/3145728,true)', 'sent', 'up:progress(1048576/3145728,true)', 'xhr:readystatechange4',
+    'up:error(1048576/3145728,true)', 'up:loadend(1048576/3145728,true)', 'xhr:error(0/0,false)', 'xhr:loadend(0/0,false)',
+  ])
+  assert.deepEqual(of('late'), [
+    'xhr:loadstart(0/0,false)', 'up:loadstart(0/3145728,true)', 'sent', 'up:progress(1048576/3145728,true)', 'xhr:readystatechange4',
+    'up:abort(1048576/3145728,true)', 'up:loadend(1048576/3145728,true)', 'xhr:abort(0/0,false)', 'xhr:loadend(0/0,false)',
+  ])
+  assert.equal(log.at(-1), 'done')
+})
 
 test('a streamed body: a 307 sends a file again, not a ReadableStream; a failing stream and an abort stop the upload', async () => {
   using web = await page()

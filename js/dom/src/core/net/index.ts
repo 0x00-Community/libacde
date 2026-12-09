@@ -603,6 +603,7 @@ function tracking(tracked: Tracked | null, given: ExchangeHandlers): ExchangeHan
       tracked.error(message)
       given.error(message)
     },
+    sent: given.sent && ((bytes, done) => given.sent!(bytes, done)),
   }
 }
 
@@ -675,7 +676,11 @@ export function exchange(
   const ask = (target: Target, method: string, headers: Header[], body: Upload | null, onEvent: (event: HttpEvent) => void): number | null => {
     const [to, path] = dialOf(target)
     try {
-      if (!body || 'bytes' in body) return backend.request(to, method, path, headers, body?.bytes ?? null, onEvent)
+      if (!body || 'bytes' in body) {
+        const id = backend.request(to, method, path, headers, body?.bytes ?? null, onEvent)
+        if (body) host.queueMicrotask(() => on.sent?.(body.bytes.length, true))
+        return id
+      }
       if (!backend.write || !backend.finish) throw new Error('this request cannot send a body read on demand')
       const stream = body.open()
       if (!stream) throw new Error('the request body is a stream, which cannot be sent again')

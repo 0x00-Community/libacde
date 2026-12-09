@@ -7,13 +7,15 @@ import { DOMException } from '../exception'
 import { constants, getters, host, tag } from '../host'
 import { URL } from '../url'
 import { Headers } from './headers'
-import { type BodyInit, NULL_BODY, assetHead, backendFailed, exchange, exchangeSync, extractBody, headerOf, net, onDemandObject, route, unreachable, uploadOf } from './index'
+import { type BodyInit, NULL_BODY, assetHead, backendFailed, exchange, exchangeSync, extractBody, headerOf, net, onDemandObject, route, unreachable, uploadOf, uploadSize } from './index'
 
 export class XMLHttpRequestEventTarget extends EventTarget {}
 defineHandlers(XMLHttpRequestEventTarget.prototype, ['loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'])
 tag(XMLHttpRequestEventTarget)
 
 export class XMLHttpRequestUpload extends XMLHttpRequestEventTarget {}
+
+const UPLOAD_PROGRESS_EVERY = 50
 tag(XMLHttpRequestUpload)
 
 export class XMLHttpRequest extends XMLHttpRequestEventTarget {
@@ -35,11 +37,13 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
   #headers = new Headers()
   #sent = 0
   #stop: (() => void) | null = null
+  #uploading: { total: number; loaded: number; fired: number } | null = null
 
   open(method: string, url: string, async = true): void {
     this.#stop?.()
     this.#stop = null
     this.#sent++
+    this.#uploading = null
     this.#method = String(method).toUpperCase()
     this.#url = new URL(String(url), net.base()).href
     this.#async = async !== false
@@ -59,6 +63,42 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.#headers.append(name, value)
   }
 
+  #uploadStart(total: number): void {
+    this.#uploading = { total, loaded: 0, fired: -Infinity }
+    fire(this.upload, new ProgressEvent('loadstart', { lengthComputable: true, loaded: 0, total }))
+  }
+
+  #uploadLocal(body: BodyInit | undefined): void {
+    if (body === undefined || body === null || this.#method === 'GET' || this.#method === 'HEAD') return
+    this.#uploadStart(uploadSize(uploadOf(extractBody(body))) ?? 0)
+  }
+
+  #uploadSent(loaded: number, done: boolean): void {
+    const up = this.#uploading
+    if (!up) return
+    up.loaded = loaded
+    if (done) {
+      if (!up.total) return
+      this.#uploading = null
+      const sizes = { lengthComputable: true, loaded, total: up.total }
+      for (const type of ['progress', 'load', 'loadend']) fire(this.upload, new ProgressEvent(type, sizes))
+      return
+    }
+    const now = host.now()
+    if (loaded >= up.total || now - up.fired < UPLOAD_PROGRESS_EVERY) return
+    up.fired = now
+    fire(this.upload, new ProgressEvent('progress', { lengthComputable: true, loaded, total: up.total }))
+  }
+
+  #uploadFailed(event: 'abort' | 'error' | 'timeout'): void {
+    const up = this.#uploading
+    if (!up) return
+    this.#uploading = null
+    const sizes = up.loaded ? { lengthComputable: true, loaded: up.loaded, total: up.total } : {}
+    fire(this.upload, new ProgressEvent(event, sizes))
+    fire(this.upload, new ProgressEvent('loadend', sizes))
+  }
+
   #state(state: number): void {
     this.readyState = state
     fire(this, new Event('readystatechange'))
@@ -68,7 +108,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     if (this.readyState !== 1) throw new DOMException("Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.", 'InvalidStateError')
     const token = ++this.#sent
     const mock = mocked('xhr', this.#method, this.#url)
-    if (mock) return this.#mocked(mock, token)
+    if (mock) return this.#mocked(mock, token, body)
     const routed = route(this.#url, this.#method)
     if (routed && 'target' in routed) {
       if (!this.#async) return this.#backendSync(routed.target, body)
@@ -82,6 +122,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
         tracked?.error(unreachable(this.#url))
         this.#state(4)
         if (!this.#async) throw new DOMException(`Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${this.#url}'.`, 'NetworkError')
+        this.#uploadFailed('error')
         fire(this, new ProgressEvent('error'))
         fire(this, new ProgressEvent('loadend'))
         return
@@ -89,6 +130,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
       tracked?.response(200, 'OK', assetHead(found))
       tracked?.received(found.bytes.length, found.bytes)
       tracked?.end(found.bytes.length)
+      if (this.#uploading) this.#uploadSent(this.#uploading.total, true)
       this.#bytes = found.bytes
       this.#type = found.type
       this.#responseHeaders = assetHead(found)
@@ -104,12 +146,13 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     }
     if (!this.#async) return finish()
     fire(this, new ProgressEvent('loadstart'))
+    this.#uploadLocal(body)
     const onDemand = onDemandObject(this.#url)
     if (onDemand) return void blobRead(onDemand).then((bytes) => finish({ bytes, type: onDemand.type }), () => finish(null))
     host.setTimer(0, () => finish())
   }
 
-  #mocked(mock: MockReply, token: number): void {
+  #mocked(mock: MockReply, token: number, sent: BodyInit | undefined): void {
     const tracked = Tracked.start('xhr', this.#method, this.#url, 0, true, this.#headers)
     const finish = () => {
       if (token !== this.#sent) return tracked?.error('aborted')
@@ -117,6 +160,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
         tracked?.error(mock.error)
         this.#state(4)
         if (!this.#async) throw new DOMException(`Failed to execute 'send' on 'XMLHttpRequest': Failed to load '${this.#url}'.`, 'NetworkError')
+        this.#uploadFailed('error')
         fire(this, new ProgressEvent('error'))
         fire(this, new ProgressEvent('loadend'))
         return
@@ -125,6 +169,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
       tracked?.response(mock.status, mock.statusText, mock.headers)
       tracked?.received(body.length, body)
       tracked?.end(body.length)
+      if (this.#uploading) this.#uploadSent(this.#uploading.total, true)
       this.#bytes = body
       this.#responseHeaders = mock.headers.map(([name, value]) => [name, value] as Header)
       this.#type = headerOf(this.#responseHeaders, 'content-type') ?? ''
@@ -140,6 +185,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     }
     if (!this.#async) return finish()
     fire(this, new ProgressEvent('loadstart'))
+    this.#uploadLocal(sent)
     host.setTimer(0, finish)
   }
 
@@ -147,6 +193,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     const extracted = this.#method === 'GET' || this.#method === 'HEAD' ? null : extractBody(init)
     if (extracted?.type && !this.#headers.has('content-type')) this.#headers.set('content-type', extracted.type)
     const body = extracted && uploadOf(extracted)
+    if (body) this.#uploadStart(uploadSize(body) ?? 0)
     const live = () => token === this.#sent
     let loaded = 0
     let total = 0
@@ -161,6 +208,7 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
         if (event === 'error') backendFailed(this.#method, this.#url, message)
       }
       this.#state(4)
+      if (event !== 'load') this.#uploadFailed(event)
       const sizes = { lengthComputable: total > 0, loaded, total }
       fire(this, new ProgressEvent(event, sizes))
       fire(this, new ProgressEvent('loadend', sizes))
@@ -193,6 +241,9 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
         },
         error: (message) => {
           if (live()) finish('error', message)
+        },
+        sent: (bytes, done) => {
+          if (live()) this.#uploadSent(bytes, done)
         },
       }, 'xhr')
       if (this.timeout > 0) {
@@ -252,8 +303,9 @@ export class XMLHttpRequest extends XMLHttpRequestEventTarget {
     this.#sent++
     this.#stop?.()
     this.#stop = null
-    if (this.readyState === 0 || this.readyState === 4) return
+    if (this.readyState === 0 || this.readyState === 4) return void (this.#uploading = null)
     this.#state(4)
+    this.#uploadFailed('abort')
     fire(this, new ProgressEvent('abort'))
     fire(this, new ProgressEvent('loadend'))
     this.readyState = 0
