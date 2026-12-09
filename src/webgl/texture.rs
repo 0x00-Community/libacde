@@ -758,6 +758,9 @@ impl Context {
             TexSource::Cpu { width, height, .. } => (*width, *height),
             TexSource::Gpu(image) => (image.texture.width(), image.texture.height()),
         };
+        if width > self.limits.texture_size || height > self.limits.texture_size {
+            return self.error(INVALID_VALUE);
+        }
         let gpu_ok = matches!(source, TexSource::Gpu(_)) && format == RGBA && matches!(ty, UNSIGNED_BYTE | HALF_FLOAT | FLOAT | HALF_FLOAT_OES);
         let rgba = match source {
             TexSource::Cpu { rgba, .. } => rgba,
@@ -773,8 +776,10 @@ impl Context {
                 }
             }
         };
-        let data = from_rgba(&rgba, width, height, format, ty, self.state.unpack_premultiply);
-        let Some(data) = data else { return self.error(INVALID_OPERATION) };
+        let data = match from_rgba(&rgba, width, height, format, ty, self.state.unpack_premultiply) {
+            Ok(data) => data,
+            Err(code) => return self.error(code),
+        };
         let saved = (
             self.state.unpack_alignment,
             self.state.unpack_row_length,
@@ -1125,10 +1130,16 @@ fn get_sampler_param(p: &SamplerParams, name: u32, webgl2: bool) -> Option<f32> 
     })
 }
 
-fn from_rgba(rgba: &[u8], width: u32, height: u32, format: u32, ty: u32, premultiply: bool) -> Option<Vec<u8>> {
-    let n = (width * height) as usize;
-    let comps = format::components(format)? as usize;
-    let mut out = Vec::with_capacity(n * 16);
+fn from_rgba(rgba: &[u8], width: u32, height: u32, format: u32, ty: u32, premultiply: bool) -> Result<Vec<u8>, u32> {
+    if crate::host::binding::rgba_len(width, height) != Some(rgba.len()) {
+        return Err(INVALID_VALUE);
+    }
+    let n = rgba.len() / 4;
+    let comps = format::components(format).ok_or(INVALID_OPERATION)? as usize;
+    let texel = format::texel_bytes(format, ty).ok_or(INVALID_OPERATION)? as usize;
+    let size = n.checked_mul(texel).ok_or(OUT_OF_MEMORY)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(size).map_err(|_| OUT_OF_MEMORY)?;
     for i in 0..n {
         let mut p = [rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]];
         if premultiply {
@@ -1160,10 +1171,10 @@ fn from_rgba(rgba: &[u8], width: u32, height: u32, format: u32, ty: u32, premult
                 let c = |v: u8| u32::from(v) * 1023 / 255;
                 out.extend_from_slice(&(c(p[0]) | (c(p[1]) << 10) | (c(p[2]) << 20) | ((u32::from(p[3]) * 3 / 255) << 30)).to_le_bytes())
             }
-            _ => return None,
+            _ => return Err(INVALID_OPERATION),
         }
     }
-    Some(out)
+    Ok(out)
 }
 
 fn staged_bytes(format: wgpu::TextureFormat, [w, h, d]: [u32; 3]) -> u64 {
@@ -1237,5 +1248,36 @@ mod tests {
         assert_eq!(super::staged_bytes(wgpu::TextureFormat::Rgba32Float, [16383, 16384, 1]), 1 << 32);
         assert_eq!(super::staged_bytes(wgpu::TextureFormat::Rgba8Unorm, [1, 2048, 2048]), 1 << 30);
         assert_eq!(super::staged_bytes(wgpu::TextureFormat::Bc1RgbaUnorm, [5, 5, 1]), 512);
+    }
+}
+
+#[cfg(test)]
+mod rgba_source_tests {
+    use super::TexSource;
+    use crate::webgl::consts::*;
+    use crate::webgl::context::{Attributes, Context};
+
+    fn context() -> Option<Context> {
+        let Some(gpu) = crate::gpu::Gpu::shared() else {
+            eprintln!("no GPU adapter here: the RGBA source bounds are unverified");
+            return None;
+        };
+        Some(Context::new(gpu, true, Attributes::default(), 1, 1))
+    }
+
+    #[test]
+    fn rgba_pixels_shorter_than_their_size_are_refused_before_conversion() {
+        assert_eq!(super::from_rgba(&[0; 4], 2, 2, RGBA, UNSIGNED_BYTE, false), Err(INVALID_VALUE));
+        assert_eq!(super::from_rgba(&[0; 16], 2, 2, RGBA, UNSIGNED_BYTE, false).map(|v| v.len()), Ok(16));
+        assert_eq!(super::from_rgba(&[0; 16], 2, 2, RGBA, FLOAT, false).map(|v| v.len()), Ok(64));
+        assert_eq!(super::from_rgba(&[0; 16], 2, 2, LUMINANCE_ALPHA, HALF_FLOAT, false).map(|v| v.len()), Ok(16));
+        let Some(mut gl) = context() else { return };
+        let t = gl.create_texture();
+        gl.bind_texture(TEXTURE_2D, Some(t));
+        gl.tex_image_source(TEXTURE_2D, 0, RGBA, RGBA, FLOAT, TexSource::Cpu { width: 4096, height: 4096, rgba: vec![0; 4] }, None, None);
+        assert_eq!(gl.get_error(), INVALID_VALUE);
+        assert!(gl.texture(t).is_some_and(|t| t.images.is_empty() && t.alloc.is_none()));
+        gl.tex_image_source(TEXTURE_2D, 0, RGBA, RGBA, UNSIGNED_BYTE, TexSource::Cpu { width: 2, height: 2, rgba: vec![9; 16] }, None, None);
+        assert_eq!(gl.get_error(), NO_ERROR);
     }
 }
