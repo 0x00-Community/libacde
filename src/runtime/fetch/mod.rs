@@ -14,7 +14,7 @@ use ntex::time::{Deadline, Millis, Seconds};
 use ntex::url::Url;
 use ntex::util::BytePageSize;
 use ntex::ws::{CloseCode, CloseReason, Codec, Message, WsClient, WsClientConfig};
-pub use share::{Held, Share};
+pub use share::{Held, Patience, Pool, Share};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

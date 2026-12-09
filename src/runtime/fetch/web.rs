@@ -128,14 +128,14 @@ impl Served {
 
     fn answer(&self, method: &Method, url: &Url) -> Local {
         if !matches!(*method, Method::GET | Method::HEAD) {
-            return Local { status: 405, headers: vec![("allow".into(), "GET, HEAD".into())], body: Vec::new() };
+            return Local { status: 405, headers: vec![("allow".into(), "GET, HEAD".into())], body: Vec::new(), held: None };
         }
         let (status, headers, body) = match (self.answer)(url) {
             Found::File { body, kind } => (200, vec![("content-type".into(), kind), ("content-length".into(), body.len().to_string())], body),
             Found::Moved(to) => (301, vec![("location".into(), to.to_string())], Vec::new()),
             Found::Missing => (404, Vec::new(), Vec::new()),
         };
-        Local { status, headers, body: if *method == Method::HEAD { Vec::new() } else { body } }
+        Local { status, headers, body: if *method == Method::HEAD { Vec::new() } else { body }, held: None }
     }
 }
 
@@ -340,6 +340,7 @@ struct Local {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    held: Option<Held>,
 }
 
 enum Response {
@@ -363,9 +364,9 @@ impl Response {
     }
 
     async fn relay(self, events: &impl Events) -> Result<(), Stop> {
-        let body = match self {
+        let (body, _held) = match self {
             Self::Network(response) => return super::relay(response, events).await,
-            Self::Local(local) => local.body,
+            Self::Local(local) => (local.body, local.held),
         };
         if (!body.is_empty() && !events.emit(Event::Chunk(body)).await) || !events.emit(Event::End).await {
             return Err(Stop::Gone);
@@ -555,6 +556,7 @@ async fn read(response: &mut Response, body: &mut Vec<u8>, wanted: usize, held: 
         Response::Local(local) => {
             let more = local.body.len();
             body.append(&mut local.body);
+            drop(local.held.take());
             kept(body, held, more)?;
             return Ok(true);
         }
@@ -668,7 +670,11 @@ async fn respond(
     policy: &Policy,
 ) -> Result<Response, Stop> {
     if let Some(served) = policy.served(url) {
-        return Ok(Response::Local(served.answer(method, url)));
+        let mut local = served.answer(method, url);
+        let mut held = policy.share.hold();
+        held.grow(local.body.len()).map_err(|short| Stop::Failed(short.to_string()))?;
+        local.held = Some(held);
+        return Ok(Response::Local(local));
     }
     hop(method, url, headers, body, proxies, policy).await.map(Response::Network)
 }

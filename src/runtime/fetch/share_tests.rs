@@ -2,7 +2,6 @@ use std::io::{BufRead, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::share::{Patience, Pool};
 use super::*;
 
 const PNG: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -171,4 +170,37 @@ fn whole(size: usize) -> u16 {
         _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body));
     });
     port
+}
+
+fn package_of(size: usize) -> Served {
+    Served::new("http://acde.local", move |_: &url::Url| Found::File { body: vec![b' '; size], kind: "text/javascript".into() })
+}
+
+fn unacknowledged(client: &FetchClient, policy: Policy) -> mpsc::Receiver<(Event, futures_channel::oneshot::Sender<()>)> {
+    let (tx, rx) = mpsc::channel();
+    let deliver: Deliver = std::sync::Arc::new(move |event, taken| tx.send((event, taken)).is_ok());
+    client.request(Dial::Web { url: "http://acde.local/big.js".into(), policy }, "GET".into(), String::new(), Vec::new(), None, deliver).expect("started");
+    rx
+}
+
+#[test]
+fn the_apps_files_a_page_has_not_taken_yet_count_in_its_share() {
+    let share = Share::new(pool(0), 1 << 20, 1 << 20, patient());
+    let policy = Policy { mode: Mode::Cors, destination: Destination::Script, served: Some(package_of(700 * KIB)), ..image(&share) };
+    let client = client();
+    let first = unacknowledged(&client, policy.clone());
+    let (head, taken) = first.recv_timeout(Duration::from_secs(5)).expect("the head");
+    assert!(matches!(head, Event::Response { status: 200, .. }), "{head:?}");
+    _ = taken.send(());
+    let (chunk, waiting) = first.recv_timeout(Duration::from_secs(5)).expect("the body");
+    assert!(matches!(&chunk, Event::Chunk(body) if body.len() == 700 * KIB));
+    assert_eq!(share.held(), 700 * KIB, "a file read for the page counts until the page has taken it");
+    let second = unacknowledged(&client, policy.clone());
+    let (refused, _) = second.recv_timeout(Duration::from_secs(5)).expect("an answer");
+    assert!(matches!(&refused, Event::Error(message) if message.contains("buffers")), "{refused:?}");
+    _ = waiting.send(());
+    let (end, done) = first.recv_timeout(Duration::from_secs(5)).expect("the end");
+    assert!(matches!(end, Event::End));
+    _ = done.send(());
+    wait_for("the taken file stops counting", || share.held() == 0);
 }

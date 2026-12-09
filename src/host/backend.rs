@@ -460,9 +460,14 @@ fn blocking(
     body: Option<ntex::util::Bytes>,
     stopping: &AtomicBool,
     credentials: Option<&Credentials>,
-) -> Vec<Event> {
-    let events = blocking_capped(to, method, path, headers, body, stopping, BLOCKING_MAX_BYTES);
-    events.into_iter().map(|event| received(event, credentials)).collect()
+) -> Blocked {
+    let Blocked { events, held } = blocking_capped(to, method, path, headers, body, stopping, BLOCKING_MAX_BYTES);
+    Blocked { events: events.into_iter().map(|event| received(event, credentials)).collect(), held }
+}
+
+struct Blocked {
+    events: Vec<Event>,
+    held: crate::runtime::FetchHeld,
 }
 
 fn blocking_capped(
@@ -473,7 +478,7 @@ fn blocking_capped(
     body: Option<ntex::util::Bytes>,
     stopping: &AtomicBool,
     max_bytes: usize,
-) -> Vec<Event> {
+) -> Blocked {
     use std::sync::mpsc::RecvTimeoutError;
     const POLL: std::time::Duration = std::time::Duration::from_millis(20);
     let (tx, rx) = std::sync::mpsc::channel::<(Event, oneshot::Sender<()>)>();
@@ -484,9 +489,10 @@ fn blocking_capped(
         let client = s.client.get_or_insert_with(FetchClient::default);
         client.request(to, method, path, headers, body.map(Upload::Bytes), deliver)
     });
+    let mut held = STATE.with(|s| s.borrow().share.hold());
     let connection = match started {
         Ok(connection) => connection,
-        Err(message) => return vec![Event::Error(message)],
+        Err(message) => return Blocked { events: vec![Event::Error(message)], held },
     };
     let abort = |events: &mut Vec<Event>, why: String| {
         STATE.with(|s| s.borrow().client.as_ref().map(|client| client.abort(connection)));
@@ -497,33 +503,40 @@ fn blocking_capped(
     loop {
         if stopping.load(Ordering::SeqCst) {
             abort(&mut events, "the worker is stopping".into());
-            return events;
+            break;
         }
         match rx.recv_timeout(POLL) {
             Ok((event, taken)) => {
-                bytes += match &event {
+                let size = match &event {
                     Event::Chunk(data) | Event::Sealed { body: data, .. } => data.len(),
                     Event::Head { headers, .. } | Event::Response { headers, .. } => headers.iter().map(|(n, v)| n.len() + v.len()).sum(),
                     _ => 0,
                 };
+                bytes += size;
                 if bytes > max_bytes {
                     abort(&mut events, format!("the response is larger than {} MiB", max_bytes >> 20));
-                    return events;
+                    break;
+                }
+                let sealed = matches!(event, Event::Sealed { .. });
+                if !sealed && let Err(short) = held.grow(size) {
+                    abort(&mut events, short.to_string());
+                    break;
                 }
                 let last = matches!(event, Event::End | Event::Error(_));
                 events.push(event);
                 _ = taken.send(());
                 if last {
-                    return events;
+                    break;
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 events.push(Event::Error("the connection closed before the response ended".into()));
-                return events;
+                break;
             }
         }
     }
+    Blocked { events, held }
 }
 
 fn idle_while<T>(_page: bool, wait: impl FnOnce() -> T) -> T {
@@ -613,13 +626,15 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         let (path, headers) = outgoing(&to, port, Some(&method), path, headers, credentials.as_ref())?;
         let started = std::time::Instant::now();
         let shown = log::log_enabled!(target: "perf::sync", log::Level::Debug).then(|| path.clone());
-        let events = idle_while(page, || blocking(to, method, path, headers, body, &stopping, credentials.as_ref()));
+        let Blocked { events, held } = idle_while(page, || blocking(to, method, path, headers, body, &stopping, credentials.as_ref()));
         let (events, chunks, bytes) = one_body(events);
         if let Some(path) = shown {
             let ms = crate::log::since_ms(started);
             log::debug!(target: "perf::sync", "{} {path} bytes={bytes} chunks={chunks} ms={ms:.3}", crate::host::rt::web_name());
         }
-        Ok(Value::Array(events.into_iter().map(event_value).collect()))
+        let values = Value::Array(events.into_iter().map(event_value).collect());
+        drop(held);
+        Ok(values)
     }
     "websocket" => fn websocket(args) {
         let (to, port) = dial(args, 0, None)?;
@@ -677,6 +692,9 @@ crate::host::binding::natives! { pub(crate) BACKEND:
 }
 
 #[cfg(all(test, unix))]
+mod share_tests;
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
@@ -694,7 +712,7 @@ mod tests {
 
     fn get(socket: &str, stopping: &AtomicBool) -> Vec<Event> {
         let headers = vec![vec!["host".to_owned(), "localhost".to_owned()]];
-        blocking(Dial::Socket(socket.to_owned()), "GET".into(), "/lib.js".into(), headers, None, stopping, None)
+        blocking(Dial::Socket(socket.to_owned()), "GET".into(), "/lib.js".into(), headers, None, stopping, None).events
     }
 
     #[test]
@@ -772,7 +790,7 @@ mod tests {
             {}
         });
         let headers = vec![vec!["host".to_owned(), "localhost".to_owned()]];
-        let events = blocking_capped(Dial::Socket(socket.clone()), "GET".into(), "/big.js".into(), headers, None, &AtomicBool::new(false), 1 << 20);
+        let events = blocking_capped(Dial::Socket(socket.clone()), "GET".into(), "/big.js".into(), headers, None, &AtomicBool::new(false), 1 << 20).events;
         let read: usize = events.iter().map(|e| if let Event::Chunk(data) = e { data.len() } else { 0 }).sum();
         assert!(read <= 1 << 20, "kept {read} bytes");
         assert!(matches!(events.last(), Some(Event::Error(message)) if message.contains("larger")), "{:?}", events.last());
@@ -806,7 +824,7 @@ mod tests {
         let credentials = Credentials { jar: crate::storage::CookieJar::open(None, 0.0), target: "/login".into() };
         let send = |headers: Vec<Vec<String>>| {
             let headers = with_cookies(headers, Some(&credentials));
-            blocking(Dial::Socket(socket.clone()), "GET".into(), "/login".into(), headers, None, &AtomicBool::new(false), Some(&credentials))
+            blocking(Dial::Socket(socket.clone()), "GET".into(), "/login".into(), headers, None, &AtomicBool::new(false), Some(&credentials)).events
         };
         let host = || vec!["host".to_owned(), "localhost".to_owned()];
         let first = send(vec![host(), vec!["Cookie".to_owned(), "forged=1".to_owned()]]);
@@ -867,7 +885,7 @@ mod tests {
     }
 
     fn fetched(url: String, headers: Vec<Vec<String>>, options: serde_json::Value) -> Vec<Event> {
-        blocking(Dial::Web { url, policy: policy(&options) }, "GET".into(), String::new(), headers, None, &AtomicBool::new(false), None)
+        blocking(Dial::Web { url, policy: policy(&options) }, "GET".into(), String::new(), headers, None, &AtomicBool::new(false), None).events
     }
 
     #[test]

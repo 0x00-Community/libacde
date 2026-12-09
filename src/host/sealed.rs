@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use crate::host::realm::realm_local;
 use crate::runtime::FetchDestination as Destination;
 
-const MAX_HELD_BYTES: usize = 512 << 20;
 const MAX_HELD: usize = 4096;
 
 #[derive(Debug)]
@@ -19,7 +18,6 @@ pub(crate) struct Sealed {
 struct Held {
     next: u32,
     bodies: HashMap<u32, Sealed>,
-    bytes: usize,
 }
 
 realm_local! {
@@ -29,27 +27,21 @@ realm_local! {
 pub(crate) fn hold(sealed: Sealed) -> Result<u32, String> {
     HELD.with(|held| {
         let mut held = held.borrow_mut();
-        if held.bodies.len() >= MAX_HELD || held.bytes + sealed.body.len() > MAX_HELD_BYTES {
-            return Err(format!("more than {MAX_HELD} opaque responses or {} MiB of them wait to be used", MAX_HELD_BYTES >> 20));
+        if held.bodies.len() >= MAX_HELD {
+            return Err(format!("more than {MAX_HELD} opaque responses wait to be used"));
         }
         held.next = held.next.wrapping_add(1).max(1);
         while held.bodies.contains_key(&held.next) {
             held.next = held.next.wrapping_add(1).max(1);
         }
         let handle = held.next;
-        held.bytes += sealed.body.len();
         held.bodies.insert(handle, sealed);
         Ok(handle)
     })
 }
 
 pub(crate) fn take(handle: u32, destination: Destination) -> Option<Sealed> {
-    let sealed = HELD.with(|held| {
-        let mut held = held.borrow_mut();
-        let sealed = held.bodies.remove(&handle)?;
-        held.bytes -= sealed.body.len();
-        Some(sealed)
-    })?;
+    let sealed = HELD.with(|held| held.borrow_mut().bodies.remove(&handle))?;
     (sealed.destination == destination).then_some(sealed)
 }
 
@@ -82,9 +74,9 @@ mod tests {
     #[test]
     fn unused_bodies_are_bounded_and_cleared_with_the_realm() {
         clear();
-        let big = hold(sealed(Destination::Image, MAX_HELD_BYTES)).expect("held");
-        assert!(hold(sealed(Destination::Image, 1)).is_err(), "past the byte bound");
-        assert!(take(big, Destination::Image).is_some());
+        let handles: Vec<u32> = (0..MAX_HELD).map(|_| hold(sealed(Destination::Image, 1)).expect("held")).collect();
+        assert!(hold(sealed(Destination::Image, 1)).is_err(), "past the count bound");
+        assert!(take(handles[0], Destination::Image).is_some());
         let again = hold(sealed(Destination::Image, 1)).expect("room again once used");
         clear();
         assert!(take(again, Destination::Image).is_none());
