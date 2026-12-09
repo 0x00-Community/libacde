@@ -51,6 +51,10 @@ impl User {
         Self { realm, state: Mutex::default() }
     }
 
+    pub(crate) fn realm(&self) -> Realm {
+        self.realm
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -112,6 +116,10 @@ fn with_user<R>(f: impl FnOnce(&User) -> R) -> R {
         Some(user) => f(&user),
         None => f(&User::default()),
     }
+}
+
+pub(crate) fn realm() -> Realm {
+    with_user(User::realm)
 }
 
 pub(crate) fn note(events: &[Event]) {

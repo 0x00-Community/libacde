@@ -73,6 +73,7 @@ pub(crate) struct Grants {
     pub(crate) app: Option<String>,
     pub(crate) dialogs: Arc<crate::host::webnative::Dialogs>,
     pub(crate) user: Arc<crate::host::activation::User>,
+    pub(crate) claim: Option<u64>,
     pub(crate) backend: crate::host::backend::Config,
     pub(crate) storage: Option<crate::storage::Place>,
     pub(crate) fs: Option<crate::runtime::Workspace>,
@@ -160,6 +161,7 @@ impl System {
         Grants {
             dialogs: Arc::default(),
             user: Arc::default(),
+            claim: None,
             backend: Default::default(),
             storage: crate::host::storage::place(wanted),
             #[cfg(target_os = "linux")]
@@ -194,6 +196,7 @@ pub(crate) fn grants_of(init: &serde_json::Value, wanted: &serde_json::Value) ->
     let mut grants = SYSTEM.with(|s| s.borrow_mut().grants(wanted));
     grants.backend = crate::host::backend::config_of(init);
     grants.user = Arc::new(crate::host::activation::User::new(crate::host::activation::Realm::of(init)));
+    grants.claim = init.get("token").and_then(serde_json::Value::as_str).and_then(|token| token.parse().ok());
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     if init["tier"]["system"] == true {
         grants.system = grants.system.map(|_| capabilities::system::Access::Change);

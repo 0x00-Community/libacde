@@ -71,6 +71,29 @@ fn token(a: &mut dyn Args, i: usize, name: &str) -> Result<u64, Error> {
     a.string(i).parse().map_err(|_| type_error(format!("{name}: not a token")))
 }
 
+fn claimed(token: u64) -> Result<(), Error> {
+    if activation::realm() == activation::Realm::Frame {
+        return Ok(());
+    }
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        match s.claim == Some(token) {
+            true => {
+                s.claim = None;
+                Ok(())
+            }
+            false => Err(Error::failure("claimSurface: not the window this page was given", None, "NotAllowedError")),
+        }
+    })
+}
+
+fn desktop_only(what: &str) -> Result<(), Error> {
+    match activation::realm() {
+        activation::Realm::Desktop => Ok(()),
+        _ => Err(Error::failure(format!("{what}: panels belong to the desktop"), None, "NotAllowedError")),
+    }
+}
+
 fn number(input: Option<&Input>) -> Option<f64> {
     match input {
         Some(Input::Number(n)) if n.is_finite() => Some(*n),
@@ -226,6 +249,7 @@ fn window_frame(a: &mut dyn Args) -> Result<(WindowFrame, crate::render::WindowC
 crate::host::binding::natives! { pub(crate) SURFACE:
     "claim" => fn surface_claim(a) {
         let token = token(a, 0, "claimSurface")?;
+        claimed(token)?;
         let render = crate::host::dom::render_handle().ok_or_else(|| Error::new(ErrorKind::Error, "claimSurface: this web has no document yet"))?;
         let options = a.input(1);
         let height = number(options.get("frame")).filter(|height| *height >= 1.0).map(|height| height.round().min(f64::from(u16::MAX)) as u32);
@@ -405,6 +429,7 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         Ok(Value::Undefined)
     }
     "openPanel" => fn surface_open_panel(a) {
+        desktop_only("openPanel")?;
         let id = a.f64(0) as u32;
         let token = token(a, 1, "openPanel")?;
         let rect = round_rect(a, 2);
@@ -415,16 +440,19 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         Ok(surface(|surface| surface.open_panel(opening))?.into())
     }
     "placePanel" => fn surface_place_panel(a) {
+        desktop_only("placePanel")?;
         let (id, rect, input) = (a.f64(0) as u32, round_rect(a, 1), round_rect(a, 5));
         surface(|surface| surface.place_panel(id, rect, input))?;
         Ok(Value::Undefined)
     }
     "closePanel" => fn surface_close_panel(a) {
+        desktop_only("closePanel")?;
         let id = a.f64(0) as u32;
         surface(|surface| surface.close_panel(id))?;
         Ok(Value::Undefined)
     }
     "reservePanel" => fn surface_reserve_panel(a) {
+        desktop_only("reservePanel")?;
         let (id, edge, thickness) = (a.f64(0) as u32, a.f64(1) as u32, a.f64(2).max(0.0));
         surface(|surface| surface.reserve_panel(id, edge, thickness))?;
         Ok(Value::Undefined)
@@ -611,7 +639,7 @@ mod tests {
         let user = Arc::new(User::new(realm));
         let (window, adopted) = (heard.clone(), user.clone());
         let setup = move || {
-            super::super::adopt(None, Arc::new(crate::host::platform::Headless), Arc::default());
+            super::super::adopt(None, Arc::new(crate::host::platform::Headless), Some(42), Arc::default());
             crate::host::activation::adopt(adopted);
             super::STATE.with(|s| s.borrow_mut().surface = Some(Surface::of(Box::new(Recording(window)))));
         };
@@ -701,6 +729,16 @@ mod tests {
             assert_eq!(eval("attempt(() => surface.lockPointer(true))"), "NotAllowedError", "full screen used the gesture up");
             assert_eq!(eval("attempt(() => surface.lockPointer(false))"), "sent");
             assert_eq!(eval("attempt(() => surface.lockPointer(true))"), "sent", "the page released the lock itself");
+        });
+    }
+
+    #[test]
+    fn a_page_claims_only_its_own_window_and_opens_no_panels() {
+        with_window(Realm::Window, |_, eval, _| {
+            assert_eq!(eval("attempt(() => surface.claim('41', {}))"), "NotAllowedError");
+            assert_eq!(eval("attempt(() => surface.claim('42', {}))"), "claimSurface: this web has no document yet");
+            assert_eq!(eval("attempt(() => surface.openPanel(1, '42', 0, 0, 10, 10))"), "NotAllowedError");
+            assert_eq!(eval("attempt(() => surface.reservePanel(1, 1, 30))"), "NotAllowedError");
         });
     }
 

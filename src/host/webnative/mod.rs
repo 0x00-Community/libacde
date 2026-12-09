@@ -15,6 +15,7 @@ pub(crate) use surface::{SURFACE, clipboard_files};
 struct State {
     app: Option<String>,
     platform: Option<crate::host::platform::Shared>,
+    claim: Option<u64>,
     surface: Option<Surface>,
     armed: Arc<AtomicBool>,
     wake: Arc<Mutex<surface::Wake>>,
@@ -25,11 +26,12 @@ realm_local! {
 }
 
 
-pub(crate) fn adopt(app: Option<String>, platform: crate::host::platform::Shared, dialogs: Arc<Dialogs>) {
+pub(crate) fn adopt(app: Option<String>, platform: crate::host::platform::Shared, claim: Option<u64>, dialogs: Arc<Dialogs>) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.app = app;
         s.platform = Some(platform);
+        s.claim = claim;
     });
     dialog::adopt(dialogs);
 }

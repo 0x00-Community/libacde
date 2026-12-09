@@ -22,7 +22,7 @@ fn set_values<'s>(a: &mut Scope<'s, '_>, target: JsObject<'s>, values: crate::ho
 pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
     let natives = j8::Glue::natives(a);
     if let Some(platform) = super::with_start(|s| s.platform.clone()) {
-        crate::host::webnative::adopt(grants.app.clone(), platform, grants.dialogs.clone());
+        crate::host::webnative::adopt(grants.app.clone(), platform, grants.claim, grants.dialogs.clone());
     }
     crate::host::activation::adopt(grants.user.clone());
     add(a, natives, "surface", crate::host::webnative::SURFACE);
