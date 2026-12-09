@@ -177,7 +177,8 @@
     `mediaText` / `length`); `<img crossorigin>` 仍按 no-cors 取.
 - **别的源的经典脚本** (`<script src>` 不带 `crossorigin`、worker 的 `importScripts`): no-cors 取 (`SCRIPT_REQUEST`, destination `script`),
   Rust 过 ORB 和脚本的 MIME 检查后封存, 页面只拿到句柄, `host.runSealed(handle, url)` 在 Rust 里按响应的字符集 (BOM 优先) 解码、当经典脚本跑,
-  不回任何值. 没做: 它抛的错不静音 (浏览器会静音); 页面能用 `Function.prototype.toString` 读到脚本里函数的源码、能读它设的全局 (浏览器也一样).
+  不回任何值. 编译或运行当场抛的错一律换成新的 `Error('Script error.')`, 真错只写进 Rust 的 `js` 日志. 没做: 脚本定义的函数以后被调用时抛的错
+  不静音 (浏览器会静音); 页面能用 `Function.prototype.toString` 读到脚本里函数的源码、能读它设的全局 (浏览器也一样).
 - **音视频**: `<video>` / `<audio>` 仍按 CORS 用 `fetch()` 取 (`openVideo` 只读包里的文件), 没有 no-cors 的媒体请求, 因此不透明的字节不进 JS;
   别的源不给 CORS 的媒体放不了. 要改成 no-cors 得先有视频帧的 taint (否则 canvas `drawImage` 能读像素).
 - **本地资源的类型** (acde-dom `core/net/index.ts` `TYPES`): 应用包里的文件经 `fetch` / XHR 读到时按扩展名给 `Content-Type`, 只列页面加载要的类型

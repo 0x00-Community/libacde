@@ -111,7 +111,20 @@ impl HostNatives {
         let Some(sealed) = sealed else { return Err(a.throw(ErrorKind::Type, "runSealed: no script of another origin is held under that handle")) };
         let source = sealed.encoding.decode(&sealed.body).0;
         let named = if url.is_empty() || source.contains("//# sourceURL=") { source.into_owned() } else { format!("{source}\n//# sourceURL={url}") };
-        a.eval_code(&named, CodeKind::Script).map(drop)
+        match a.eval_code(&named, CodeKind::Script) {
+            Ok(_) => Ok(()),
+            Err(Error::Syntax(message)) => {
+                log::error!(target: "js", "{url}: {message}");
+                Err(a.throw(ErrorKind::Error, "Script error."))
+            }
+            Err(Error::Exception) => {
+                let thrown = a.take_exception();
+                let text = a.stack_text(thrown).map(|text| String::from(&**text)).unwrap_or_else(|_| String::from(&*a.describe(a.take_exception())));
+                log::error!(target: "js", "{url}: {text}");
+                Err(a.throw(ErrorKind::Error, "Script error."))
+            }
+            Err(other) => Err(other),
+        }
     }
 
     fn module_source(url: String, source: String) {
@@ -295,6 +308,40 @@ mod tests {
             })
         });
         assert_eq!(seen, r#"{"got":true,"ran":"sealed","again":true,"image":true,"ranImage":null}"#);
+    }
+
+    #[test]
+    fn a_sealed_script_that_throws_shows_the_page_no_word_of_it() {
+        use crate::host::sealed::{Sealed, hold};
+        let platform = j8::platform::DefaultPlatform::default();
+        let seen = j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            let handles = js
+                .enter(|a| {
+                    <HostOnly as j8::Host>::install(a);
+                    super::super::seal(a).map(|()| {
+                        let sealed =
+                            |body: &[u8]| Sealed { body: body.to_vec(), destination: crate::runtime::FetchDestination::Script, encoding: encoding_rs::UTF_8 };
+                        [&b"J8PROBE_TOKEN_abc"[..], b"throw new Error('J8PROBE in a message')", b"J8PROBE secret words"]
+                            .map(|body| hold(sealed(body)).expect("held"))
+                    })
+                })
+                .expect("the host natives were installed");
+            let text = format!(
+                "export default function (n) {{
+                    const said = (handle) => {{ try {{ n.host.runSealed(handle, 'https://cdn.example/lib.js'); return 'ran' }} catch (e) {{ return [String(e?.message), String(e?.stack)] }} }}
+                    globalThis.seen = JSON.stringify({handles:?}.map(said))
+                }}"
+            );
+            js.eval(&Source { text: &text, file: "http://acde.local/entry.mjs" }, ScriptKind::Entry).expect("the entry ran");
+            let seen = js.eval(&Source { text: "seen", file: "seen.js" }, ScriptKind::Classic).expect("the entry left its answer");
+            js.enter(|a| {
+                let seen = a.local(&seen);
+                a.text_of(seen).map(|text| text.to_string()).unwrap_or_default()
+            })
+        });
+        assert!(!seen.contains("J8PROBE"), "{seen}");
+        assert!(seen.matches("Script error.").count() >= 3, "{seen}");
     }
 
     #[test]
