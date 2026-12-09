@@ -155,6 +155,35 @@ fn a_letter_carries_its_senders_origin_whatever_the_page_claims() {
     origin::clear();
 }
 
+#[test]
+fn a_letter_sent_before_the_frame_loads_is_checked_against_the_origin_it_settles_to() {
+    let home = window("http://acde.local/index.html");
+    origin::adopt(home.clone().held());
+    let child = home.frame(None).held();
+    let frame = link::Link::new(1, 1, child.clone(), load(&home, "http://acde.local/a.html", None));
+    for target in ["/", "https://other.example", "http://acde.local/a.html"] {
+        frame.to_child(Letter { kind: "message".into(), target: target.into(), data: None });
+    }
+    origin::settle(&child, Origin::home());
+    let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = got.clone();
+    let listener = crate::host::binding::Callback::new(
+        move |delivery| {
+            kept.lock().expect("lock").extend((delivery.make)());
+            true
+        },
+        || true,
+        || {},
+    );
+    link::enter(frame);
+    link::listen_parent(listener);
+    link::clear();
+    origin::clear();
+    let got = got.lock().expect("lock");
+    assert_eq!(got.len(), 2, "the letter for another origin is dropped, the others wait for the document");
+    assert!(got.iter().all(|letter| as_text(&letter[1]) == "http://acde.local"));
+}
+
 fn pointer(kind: &'static str, x: f64) -> Event {
     Event { kind: kind.into(), x: Some(x), y: Some(x), button: Some(0), ..Default::default() }
 }

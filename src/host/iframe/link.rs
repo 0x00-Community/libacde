@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::host::binding::{Args, Callback, Value};
-use crate::host::origin::{self, Held};
+use crate::host::origin::{self, Held, Origin};
 use crate::host::realm::realm_local;
 
 pub(super) struct Link {
@@ -19,7 +19,7 @@ pub(super) struct Link {
 #[derive(Default)]
 struct Mailbox {
     listener: Option<Callback>,
-    queued: Vec<Vec<Value>>,
+    queued: Vec<(Letter, Origin)>,
 }
 
 pub(super) struct Letter {
@@ -38,9 +38,12 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 pub(super) fn addressed(letter: Letter, receiver: &Held) -> Option<Vec<Value>> {
-    let sender = origin::current();
+    sent(letter, origin::current().origin(), receiver)
+}
+
+fn sent(letter: Letter, sender: &Origin, receiver: &Held) -> Option<Vec<Value>> {
     let receiver = origin::read(receiver);
-    if !receiver.origin().matches_target(&letter.target, sender.origin()) {
+    if !receiver.origin().matches_target(&letter.target, sender) {
         log::debug!(
             "{}: a '{}' letter for {} is not delivered to a frame of {}",
             crate::host::rt::web_name(),
@@ -50,7 +53,7 @@ pub(super) fn addressed(letter: Letter, receiver: &Held) -> Option<Vec<Value>> {
         );
         return None;
     }
-    Some(vec![letter.kind.into(), sender.origin().serialized().into(), letter.data.into()])
+    Some(vec![letter.kind.into(), sender.serialized().into(), letter.data.into()])
 }
 
 impl Link {
@@ -70,11 +73,15 @@ impl Link {
     }
 
     pub(super) fn to_child(&self, letter: Letter) {
-        let Some(letter) = addressed(letter, &self.child_origin) else { return };
+        let sender = origin::current().origin().clone();
         let mut mailbox = lock(&self.child);
         match &mailbox.listener {
-            Some(listener) => _ = listener.call(letter),
-            None => mailbox.queued.push(letter),
+            Some(listener) => {
+                if let Some(letter) = sent(letter, &sender, &self.child_origin) {
+                    listener.call(letter);
+                }
+            }
+            None => mailbox.queued.push((letter, sender)),
         }
     }
 
@@ -89,8 +96,10 @@ impl Link {
 
     fn listen(&self, listener: Callback) {
         let mut mailbox = lock(&self.child);
-        for letter in std::mem::take(&mut mailbox.queued) {
-            listener.call(letter);
+        for (letter, sender) in std::mem::take(&mut mailbox.queued) {
+            if let Some(letter) = sent(letter, &sender, &self.child_origin) {
+                listener.call(letter);
+            }
         }
         mailbox.listener = Some(listener);
     }
