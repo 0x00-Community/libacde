@@ -37,6 +37,7 @@ fn load(parent: &Realm, url: &str, srcdoc: Option<&str>) -> Load {
         user_agent: None,
         package: Vec::new(),
         ancestors: vec![parent.clone().held()],
+        share: crate::runtime::FetchShare::default(),
     }
 }
 
@@ -79,7 +80,7 @@ fn a_sandboxed_frame_of_an_app_page_loads_it_on_the_parents_authority_with_an_op
     let app = window("http://acde.local/jz/index.html");
     let scripts = || Some(Sandbox::parse(["allow-scripts"]));
     let (document, child) = opened(&app, scripts(), package.load(&app, "http://acde.local/jz/sb.html"));
-    let Document::Fetched { url, status, kind, bytes } = document else { panic!("the document from the app's package, got {document:?}") };
+    let Document::Fetched { url, status, kind, bytes, .. } = document else { panic!("the document from the app's package, got {document:?}") };
     assert_eq!((url.as_str(), status, kind.as_deref(), bytes.as_slice()), ("http://acde.local/jz/sb.html", 200, Some("text/html"), &b"<p>sandboxed</p>"[..]));
     assert!(child.origin().is_opaque() && !child.is_app_owned() && child.is_from_app(), "{child:?}");
     let entitled = crate::host::j8web::entitled::Entitled::frame(child.origin(), child.is_from_app(), package.roots());
@@ -584,4 +585,38 @@ fn a_page_and_all_its_frames_hold_at_most_max_frames_at_once() {
     assert!(first.is_some(), "a closed frame frees its seat");
     drop((seats, first));
     link::clear();
+}
+
+#[test]
+fn a_frame_document_counts_in_its_pages_share_until_the_frame_has_taken_it() {
+    const KIB: usize = 1 << 10;
+    let pool: &'static crate::runtime::FetchPool = Box::leak(Box::new(crate::runtime::FetchPool::new(0)));
+    let share = crate::runtime::FetchShare::new(pool, 1 << 20, 1 << 20, crate::runtime::FetchPatience::default());
+    let app = window("http://acde.local/index.html");
+    let served = |size: usize| {
+        site(move |_| format!("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {size}\r\nconnection: close\r\n\r\n{}", "x".repeat(size)))
+    };
+    let fetch = |port: u16| {
+        let load = Load { share: share.clone(), ..load(&app, &format!("http://127.0.0.1:{port}/f"), None) };
+        load.run(&app.frame(None).held(), &crate::runtime::FetchClient::default())
+    };
+    let (port, server) = served(700 * KIB);
+    let first = fetch(port);
+    server.join().expect("server");
+    assert!(matches!(&first, Document::Fetched { bytes, .. } if bytes.len() == 700 * KIB), "{first:?}");
+    assert_eq!(share.held(), 700 * KIB, "a fetched frame document counts in its page's share until the frame takes it");
+    let (port, server) = served(700 * KIB);
+    let second = fetch(port);
+    _ = server.join();
+    assert!(matches!(&second, Document::Failed { .. }), "the page's share has no room for a second one: {second:?}");
+    drop(first);
+    assert_eq!(share.held(), 0, "a document the frame has taken no longer counts");
+    let package = Package::new("held");
+    std::fs::write(package.0.join("jz/big.html"), "y".repeat(700 * KIB)).expect("file");
+    let packaged = Load { share: share.clone(), ..package.load(&app, "http://acde.local/jz/big.html") }
+        .run(&app.frame(None).held(), &crate::runtime::FetchClient::default());
+    assert!(matches!(&packaged, Document::Fetched { bytes, .. } if bytes.len() == 700 * KIB), "{packaged:?}");
+    assert_eq!(share.held(), 700 * KIB, "a document read from the app's package counts too");
+    drop(packaged);
+    assert_eq!(share.held(), 0);
 }

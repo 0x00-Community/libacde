@@ -5,7 +5,9 @@ use std::sync::mpsc::RecvTimeoutError;
 use crate::host::binding::Value;
 use crate::host::origin::{self, Authority, HOME, Held, Origin};
 use crate::render::Resource;
-use crate::runtime::{Deliver, Dial, FetchClient, FetchDestination, FetchEvent as Event, FetchFound as Found, FetchMode, FetchPolicy, FetchRedirect};
+use crate::runtime::{
+    Deliver, Dial, FetchClient, FetchDestination, FetchEvent as Event, FetchFound as Found, FetchHeld, FetchMode, FetchPolicy, FetchRedirect, FetchShare,
+};
 
 const MAX_BYTES: usize = 64 << 20;
 const POLL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -18,13 +20,14 @@ pub(super) struct Load {
     pub(super) user_agent: Option<String>,
     pub(super) package: Vec<Resource>,
     pub(super) ancestors: Vec<Held>,
+    pub(super) share: FetchShare,
 }
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Document {
     Inline { url: String, text: String },
     Page { url: String },
-    Fetched { url: String, status: u16, kind: Option<String>, bytes: Vec<u8> },
+    Fetched { url: String, status: u16, kind: Option<String>, bytes: Vec<u8>, held: FetchHeld },
     Failed { url: String, error: String },
 }
 
@@ -109,7 +112,13 @@ impl Load {
         };
         let realm = origin::settle(child, target, true);
         match found {
-            Found::File { body, kind } => Document::Fetched { url: landed.to_string(), status: 200, kind: Some(kind), bytes: body },
+            Found::File { body, kind } => {
+                let mut held = self.share.hold();
+                if let Err(short) = held.grow(body.len()) {
+                    return refused(&self.url, &short.to_string());
+                }
+                Document::Fetched { url: landed.to_string(), status: 200, kind: Some(kind), bytes: body, held }
+            }
             _ if realm.origin().is_opaque() => refused(&self.url, "the app's package has no such file, and a sandboxed frame does not reach the app's backend"),
             _ => Document::Page { url: self.url.clone() },
         }
@@ -132,7 +141,7 @@ impl Load {
             tainted: false,
             unreachable: vec![HOME.to_owned()],
             served: None,
-            share: crate::runtime::FetchShare::default(),
+            share: self.share.clone(),
         };
         let mut headers = vec![vec!["accept".to_owned(), ACCEPT.to_owned()]];
         headers.extend(self.user_agent.iter().map(|agent| vec!["user-agent".to_owned(), agent.clone()]));
@@ -143,7 +152,7 @@ impl Load {
             Ok(connection) => connection,
             Err(error) => return refused(&asked, &error),
         };
-        let (mut landed, mut status, mut kind, mut bytes) = (asked.clone(), 0, None, Vec::new());
+        let (mut landed, mut status, mut kind, mut bytes, mut held) = (asked.clone(), 0, None, Vec::new(), self.share.hold());
         loop {
             if stopping.load(Ordering::SeqCst) {
                 client.abort(connection);
@@ -165,10 +174,15 @@ impl Load {
                     kind = headers.into_iter().find(|(name, _)| name.eq_ignore_ascii_case("content-type")).map(|(_, value)| value);
                 }
                 Event::Chunk(data) => {
-                    bytes.extend_from_slice(&data);
-                    if bytes.len() > MAX_BYTES {
+                    if bytes.len() + data.len() > MAX_BYTES {
+                        client.abort(connection);
                         return refused(&asked, "the document is larger than 64 MiB");
                     }
+                    if let Err(short) = held.grow(data.len()) {
+                        client.abort(connection);
+                        return refused(&asked, &short.to_string());
+                    }
+                    bytes.extend_from_slice(&data);
                 }
                 Event::End => break,
                 Event::Error(error) => return failed(&asked, &error, crate::runtime::NETWORK_ERROR),
@@ -176,7 +190,7 @@ impl Load {
             }
         }
         origin::settle(child, Origin::of_url(&landed, self.initiator.app_schemes()), false);
-        Document::Fetched { url: landed, status, kind, bytes }
+        Document::Fetched { url: landed, status, kind, bytes, held }
     }
 }
 
@@ -184,7 +198,7 @@ pub(super) fn value(document: Document) -> Value {
     let fields: Vec<(&'static str, Value)> = match document {
         Document::Inline { url, text } => vec![("url", url.into()), ("text", text.into())],
         Document::Page { url } => vec![("url", url.into()), ("page", true.into())],
-        Document::Fetched { url, status, kind, bytes } => {
+        Document::Fetched { url, status, kind, bytes, held: _ } => {
             vec![("url", url.into()), ("status", status.into()), ("type", kind.into()), ("bytes", bytes.into())]
         }
         Document::Failed { url, error } => vec![("url", url.into()), ("error", error.into())],

@@ -88,7 +88,11 @@ pub fn config() -> Config {
 }
 
 pub(crate) fn frame_config() -> Config {
-    Config { share: STATE.with(|s| s.borrow().share.clone()), ..Config::default() }
+    Config { share: share(), ..Config::default() }
+}
+
+pub(crate) fn share() -> FetchShare {
+    STATE.with(|s| s.borrow().share.clone())
 }
 
 /// the header that names the window a request to the app's own backend comes from; the runtime writes it, a page cannot

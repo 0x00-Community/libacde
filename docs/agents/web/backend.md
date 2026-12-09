@@ -84,7 +84,7 @@
     合计最多 128 MiB, 其中 32 MiB 是页面自己的, 再多的从全进程 256 MiB 的池 (`Pool`) 里借; 每个响应边读边记, body 读完 (封进表或交出) 后仍算到用掉
     或作废为止 (`Held` 跟着 body 走), 失败时立刻还. 满了的新块直接让那个请求失败, 不排队, 所以一个页面卡住的响应占不满别的页面的那份.
     卡住的 body 有期限 (`Patience`): 20 秒没有新字节或整段 120 秒没读完就是网络错误, 字节还回去. 同步请求 (`requestSync`、worker 的
-    `importScripts`) 攒的字节、交给 fetch 的包里文件也记在同一份里. 选项 `destination` (`image` /
+    `importScripts`) 攒的字节、交给 fetch 的包里文件、iframe 的文档 (网络上取的边读边记, 包里读的整个记; frame 拿到文档时还) 也记在同一份里. 选项 `destination` (`image` /
     `style` / `script`, 别的都算空) 说这次是给谁取的: 过了 ORB 而且合这个 destination (样式表要 2xx 的 `text/css`; 脚本要 2xx, 不能是
     音视频、图片、`text/csv`, `nosniff` 时要 JS 的 MIME, 没有 JS 的 MIME 时整段要是经典脚本) 的 body 由 Rust 收进封存表
     (`src/host/sealed.rs`, 每个 realm 一张, 最多 4096 个; 字节记在上面那一份里), 页面只拿到事件 `{type: 'sealed', handle}`;

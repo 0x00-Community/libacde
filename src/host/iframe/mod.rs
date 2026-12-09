@@ -164,7 +164,8 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let initiator = initiator(element, &parent_realm);
     let package = crate::host::dom::package();
     let ancestors = link::ancestors();
-    let load = document::Load { url: request.url.clone(), srcdoc: request.srcdoc.clone(), initiator, user_agent, package, ancestors };
+    let share = crate::host::backend::share();
+    let load = document::Load { url: request.url.clone(), srcdoc: request.srcdoc.clone(), initiator, user_agent, package, ancestors, share };
     let origin = child.clone().held();
     let step = load.begin(&origin);
     let entitled = entitled(&origin);
@@ -352,11 +353,14 @@ fn document_native() -> Result<Value, Error> {
         document::Step::Fetch(url) => url,
     };
     let stopping = crate::host::webnative::page_stopping().unwrap_or_default();
-    Ok(Value::Later(crate::host::binding::Later::new("acde-frame-document", move || {
-        let client = crate::runtime::FetchClient::default();
-        let done = load.fetched(url, &child, &client, &stopping);
-        Ok(document::value(done))
-    })))
+    Ok(Value::Later(crate::host::binding::Later::then(
+        crate::host::binding::Runner::Thread("acde-frame-document"),
+        move || {
+            let client = crate::runtime::FetchClient::default();
+            Ok(load.fetched(url, &child, &client, &stopping))
+        },
+        |done| Ok(document::value(done)),
+    )))
 }
 
 crate::host::binding::natives! { pub(crate) IFRAMES:
