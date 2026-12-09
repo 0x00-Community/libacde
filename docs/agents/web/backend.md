@@ -111,6 +111,8 @@
     公网; 别的源 (含域名, 不管解析到哪) 和不透明源只能到公网. 应用自己的源 (`http://acde.local` 和应用的标准 scheme) 当本机看, 什么都能到 (应用要连
     本机的开发服务器、局域网设备). 判断的是解析出来的地址: 不能全到时 Rust 自己解析主机名, 有一个地址不许就拒, 然后连这个查过的地址
     (`fetch/address.rs`), 不会被 DNS 重绑定绕过.
+    `localhost` 和 `*.localhost` 不查 DNS, 在哪个地址空间都一样: 先过上面的判断, 再直接连 127.0.0.1, 不行再 ::1 (`fetch/web.rs` `Pinned`), 不经代理
+    (glibc 本身会把 `x.localhost` 送去 DNS).
   - 应用自己的 scheme 的地址 (`acde:window` `serveScheme`, 见 `web-apps.md`「应用自己的 scheme」) 也到自己应用的后端: 原生层把整个地址拆成路径和 `Host`, 加上
     `acde-scheme: <scheme>`, 页面写的同名头去掉; 不带这个头的请求就是 `http://acde.local` 的.
   - 到自己应用后端的请求 (HTTP、同步 XHR、EventSource) 由原生层 (`src/host/backend.rs` `stamped`) 加上 `acde-window: <窗口号>`, 即发请求的应用窗口的
