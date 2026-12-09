@@ -877,6 +877,7 @@ fn web_policy(mode: Mode) -> Policy {
         reach: Space::Local,
         tainted: false,
         unreachable: vec!["http://acde.local".into()],
+        served: None,
     }
 }
 
@@ -1141,4 +1142,87 @@ fn a_websocket_carries_the_runtimes_origin_not_the_pages() {
     let seen = server.join().expect("server");
     assert!(has(&seen, "origin: http://acde.local"), "{seen:?}");
     assert!(!seen.iter().any(|l| l.contains("forged") || l.starts_with("cookie")), "{seen:?}");
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+fn package() -> Served {
+    Served::new("http://acde.local", |url: &url::Url| {
+        let file = |body: &[u8], kind: &str| Found::File { body: body.to_vec(), kind: kind.into() };
+        match url.path() {
+            "/lib.js" => file(b"globalThis.ran = 1", "text/javascript"),
+            "/a.png" => file(PNG, "image/png"),
+            "/look.css" => file(b"p { color: red }", "text/css"),
+            "/data.json" => file(br#"{"secret": "J8PROBE"}"#, "application/json"),
+            "/dir" => Found::Moved(url.join("/dir/").expect("a folder URL")),
+            "/dir/" => file(b"<p>index</p>", "text/html"),
+            _ => Found::Missing,
+        }
+    })
+}
+
+fn from_opaque(mode: Mode, destination: &str) -> Policy {
+    Policy { origin: None, destination: Destination::asked(destination), reach: Space::Public, served: Some(package()), ..web_policy(mode) }
+}
+
+fn sealed_as(events: &[Event]) -> Option<(Destination, Vec<u8>)> {
+    match events {
+        [Event::Response { status: 0, tainting: Tainting::Opaque, headers, url, .. }, Event::Sealed { body, destination, .. }, Event::End]
+            if headers.is_empty() && url.is_empty() =>
+        {
+            Some((*destination, body.clone()))
+        }
+        _ => None,
+    }
+}
+
+#[test]
+fn an_opaque_document_gets_the_apps_package_only_as_sealed_no_cors_bodies() {
+    let get = |path: &str, policy: Policy| web_fetch(format!("http://acde.local{path}"), "GET", &[], None, policy);
+    let script = get("/lib.js", from_opaque(Mode::NoCors, "script"));
+    assert_eq!(sealed_as(&script), Some((Destination::Script, b"globalThis.ran = 1".to_vec())), "{script:?}");
+    let image = get("/a.png", from_opaque(Mode::NoCors, "image"));
+    assert_eq!(sealed_as(&image), Some((Destination::Image, PNG.to_vec())), "{image:?}");
+    let sheet = get("/look.css", from_opaque(Mode::NoCors, "style"));
+    assert_eq!(sealed_as(&sheet), Some((Destination::Style, b"p { color: red }".to_vec())), "{sheet:?}");
+    for (path, policy, why) in [
+        ("/data.json", from_opaque(Mode::Cors, ""), "a CORS read: the package sends no Access-Control-Allow-Origin"),
+        ("/lib.js", from_opaque(Mode::Cors, "script"), "a module script is a CORS read too"),
+        ("/data.json", from_opaque(Mode::SameOrigin, ""), "another origin"),
+        ("/data.json", from_opaque(Mode::NoCors, "script"), "ORB: JSON is no script"),
+        ("/data.json", from_opaque(Mode::NoCors, ""), "ORB: JSON is never handed over opaque"),
+        ("/missing.js", from_opaque(Mode::NoCors, "script"), "a missing script"),
+        ("/dir", from_opaque(Mode::NoCors, "script"), "a folder's page is no script"),
+    ] {
+        assert_eq!(get(path, policy), vec![Event::Error(BLOCKED.into())], "{path}: {why}");
+    }
+    let preflighted = web_fetch("http://acde.local/data.json".into(), "GET", &[("x-asked", "1")], None, from_opaque(Mode::Cors, ""));
+    assert_eq!(preflighted, vec![Event::Error(BLOCKED.into())], "the package answers no preflight");
+}
+
+#[test]
+fn the_apps_own_origin_reads_its_package_and_follows_a_folder_to_its_page() {
+    let own = || Policy { served: Some(package()), ..web_policy(Mode::Cors) };
+    let events = web_fetch("http://acde.local/dir".into(), "GET", &[], None, own());
+    let [Event::Response { status: 200, url, redirected: true, tainting: Tainting::Basic, headers, .. }, Event::Chunk(body), Event::End] = &events[..] else {
+        panic!("{events:?}")
+    };
+    assert_eq!((url.as_str(), body.as_slice()), ("http://acde.local/dir/", &b"<p>index</p>"[..]));
+    assert!(headers.contains(&("content-type".into(), "text/html".into())), "{headers:?}");
+    let head = web_fetch("http://acde.local/lib.js".into(), "HEAD", &[], None, own());
+    assert!(matches!(&head[..], [Event::Response { status: 200, .. }, Event::End]), "{head:?}");
+    let missing = web_fetch("http://acde.local/nothing".into(), "GET", &[], None, own());
+    assert!(matches!(&missing[..], [Event::Response { status: 404, .. }, Event::End]), "{missing:?}");
+    let put = web_fetch("http://acde.local/lib.js".into(), "PUT", &[], None, own());
+    assert!(matches!(&put[..], [Event::Response { status: 405, .. }, Event::End]), "{put:?}");
+}
+
+#[test]
+fn the_package_answers_only_http_requests_to_its_own_origin() {
+    let served = Policy { served: Some(package()), ..web_policy(Mode::NoCors) };
+    let (sender, events) = channel();
+    let upgrade = Upgrade::new(Dial::Web { url: "ws://acde.local/socket".into(), policy: served }, String::new(), vec![], vec![]).expect("valid");
+    let client = unproxied();
+    client.upgrade(upgrade, sender);
+    assert_eq!(next(&events), Event::Error(BLOCKED.into()), "no websocket reaches the package");
 }

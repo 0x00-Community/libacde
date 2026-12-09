@@ -87,6 +87,11 @@
     重定向最多 20 次, 301 / 302 的 POST 和 303 改 GET, 换到第三个源后 `Origin: null`; 跳到别的源时去掉 `Authorization`. 跨源请求不带也不存 cookie; 同源 (后端) 的 cookie 照旧.
     应用自己的源 (`http://acde.local`) 由运行时供, 从不经网络 (WebSocket 的 `ws://acde.local` 也一样). JS 的 CORS (acde-dom `core/cors.ts`)
     只剩应用各源之间的请求 (`crossApp`) 用.
+  - 应用包当一台别的源的服务器 (`fetch/web.rs` `Served`, 策略的 `served`): 策略带着它时, 发往它那个源 (`http://acde.local`, 只认 http) 的请求不经网络,
+    由 Rust 按 `Served` 带的查找答 (`Found`: 文件和它的类型、要跳到的目录地址、没有): 只答 GET / HEAD (别的 405), 有文件 200 带 `content-type`
+    和 `content-length`, 不带斜杠的目录有首页时 301 到带斜杠的, 没有 404, 从不带
+    `Access-Control-Allow-Origin`, 也不答预检. 之后照常走 tainting、CORS、ORB 和封存 (同一段代码), 所以别的源只拿得到 no-cors 的脚本、图片、样式表
+    (封存), CORS 读 (`fetch` / XHR、模块脚本、字体) 都失败. 现在还没有文档的策略带它.
   - 地址空间 (照 Private Network Access): 本机 (环回、`0.0.0.0`、IPv4 映射或内嵌的环回) > 私有网络 (RFC 1918、链路本地、ULA、CGNAT 等) > 公网.
     一个源能到它自己那一层和更公开的: 主机是 `localhost` / `*.localhost` 或环回地址的页面能到本机和私有网络; 主机是私有地址的页面只能到私有网络和
     公网; 别的源 (含域名, 不管解析到哪) 和不透明源只能到公网. 应用自己的源 (`http://acde.local` 和应用的标准 scheme) 当本机看, 什么都能到 (应用要连

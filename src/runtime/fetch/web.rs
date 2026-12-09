@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use futures_util::StreamExt;
 use ntex::client::ClientResponse;
-use ntex::http::Method;
+use ntex::http::{Method, StatusCode};
 use url::Url;
 
 use super::orb::{Orb, Verdict};
@@ -99,6 +101,56 @@ impl Destination {
     }
 }
 
+pub enum Found {
+    File { body: Vec<u8>, kind: String },
+    Moved(Url),
+    Missing,
+}
+
+type Answering = dyn Fn(&Url) -> Found + Send + Sync;
+
+#[derive(Clone)]
+pub struct Served {
+    origin: String,
+    answer: Arc<Answering>,
+}
+
+impl Served {
+    pub fn new(origin: &str, answer: impl Fn(&Url) -> Found + Send + Sync + 'static) -> Self {
+        Self { origin: origin.to_owned(), answer: Arc::new(answer) }
+    }
+
+    fn serves(&self, url: &Url) -> bool {
+        matches!(url.scheme(), "http" | "https") && url.origin().ascii_serialization() == self.origin
+    }
+
+    fn answer(&self, method: &Method, url: &Url) -> Local {
+        if !matches!(*method, Method::GET | Method::HEAD) {
+            return Local { status: 405, headers: vec![("allow".into(), "GET, HEAD".into())], body: Vec::new() };
+        }
+        let (status, headers, body) = match (self.answer)(url) {
+            Found::File { body, kind } => (200, vec![("content-type".into(), kind), ("content-length".into(), body.len().to_string())], body),
+            Found::Moved(to) => (301, vec![("location".into(), to.to_string())], Vec::new()),
+            Found::Missing => (404, Vec::new(), Vec::new()),
+        };
+        Local { status, headers, body: if *method == Method::HEAD { Vec::new() } else { body } }
+    }
+}
+
+impl std::fmt::Debug for Served {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Served").field("origin", &self.origin).finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for Served {
+    fn eq(&self, other: &Self) -> bool {
+        self.origin == other.origin && Arc::ptr_eq(&self.answer, &other.answer)
+    }
+}
+
+impl Eq for Served {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Policy {
     pub origin: Option<String>,
@@ -109,6 +161,7 @@ pub struct Policy {
     pub reach: super::address::Space,
     pub tainted: bool,
     pub unreachable: Vec<String>,
+    pub served: Option<Served>,
 }
 
 impl Policy {
@@ -128,7 +181,14 @@ impl Policy {
         (!(origin.starts_with("https:") && to.scheme() == "http")).then(|| format!("{origin}/"))
     }
 
+    fn served(&self, url: &Url) -> Option<&Served> {
+        self.served.as_ref().filter(|served| served.serves(url))
+    }
+
     pub(super) fn check(&self, url: &Url) -> Result<(), String> {
+        if self.served(url).is_some() {
+            return Ok(());
+        }
         let mut here = url.clone();
         let http = match url.scheme() {
             "ws" => Some("http"),
@@ -273,6 +333,48 @@ fn response_headers(response: &ClientResponse) -> Vec<(String, String)> {
     response.headers().iter().map(|(name, value)| (name.as_str().to_owned(), String::from_utf8_lossy(value.as_bytes()).trim().to_owned())).collect()
 }
 
+struct Local {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+enum Response {
+    Network(ClientResponse),
+    Local(Local),
+}
+
+impl Response {
+    fn status(&self) -> u16 {
+        match self {
+            Self::Network(response) => response.status().as_u16(),
+            Self::Local(local) => local.status,
+        }
+    }
+
+    fn headers(&self) -> Vec<(String, String)> {
+        match self {
+            Self::Network(response) => response_headers(response),
+            Self::Local(local) => local.headers.clone(),
+        }
+    }
+
+    async fn relay(self, events: &impl Events) -> Result<(), Stop> {
+        let body = match self {
+            Self::Network(response) => return super::relay(response, events).await,
+            Self::Local(local) => local.body,
+        };
+        if (!body.is_empty() && !events.emit(Event::Chunk(body)).await) || !events.emit(Event::End).await {
+            return Err(Stop::Gone);
+        }
+        Ok(())
+    }
+}
+
+fn status_text(status: u16) -> String {
+    StatusCode::from_u16(status).ok().and_then(|status| status.canonical_reason()).unwrap_or_default().into()
+}
+
 pub(super) struct Fetch {
     pub(super) url: Url,
     pub(super) policy: Policy,
@@ -351,9 +453,9 @@ impl Fetch {
                         headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("user-agent") || name.eq_ignore_ascii_case("accept-language")).cloned(),
                     );
                     asked.extend(referer.map(|referer| ("referer".to_owned(), referer)));
-                    let answer = hop(&Method::OPTIONS, &url, &asked, None, proxies, &policy).await?;
-                    let status = answer.status().as_u16();
-                    let all = response_headers(&answer);
+                    let answer = respond(&Method::OPTIONS, &url, &asked, None, proxies, &policy).await?;
+                    let status = answer.status();
+                    let all = answer.headers();
                     drop(answer);
                     if !(200..300).contains(&status) {
                         return Err(blocked(&url, format!("the preflight answered {status}")));
@@ -364,13 +466,13 @@ impl Fetch {
                 }
             }
             let upload = body.next().map_err(Stop::Failed)?;
-            let response = hop(&method, &url, &sent, upload, proxies, &policy).await?;
+            let response = respond(&method, &url, &sent, upload, proxies, &policy).await?;
             let status = response.status();
-            let all = response_headers(&response);
+            let all = response.headers();
             if tainting == Tainting::Cors {
                 cors_check(&all, &origin, policy.credentials).map_err(|why| blocked(&url, why))?;
             }
-            let location = value_of(&all, "location").filter(|_| REDIRECTS.contains(&status.as_u16()));
+            let location = value_of(&all, "location").filter(|_| REDIRECTS.contains(&status));
             if let Some(location) = location {
                 drop(response);
                 match policy.redirect {
@@ -409,7 +511,7 @@ impl Fetch {
                 if next.origin() != url.origin() && !same {
                     tainted = true;
                 }
-                let code = status.as_u16();
+                let code = status;
                 if (code == 303 && method != Method::HEAD) || ((code == 301 || code == 302) && method == Method::POST) {
                     method = Method::GET;
                     body = Sending::Kept(None);
@@ -419,11 +521,11 @@ impl Fetch {
                 continue;
             }
             if tainting == Tainting::Opaque {
-                return opaque(response, status.as_u16(), &all, &url, policy.destination, events).await;
+                return opaque(response, status, &all, &url, policy.destination, events).await;
             }
             let head = Event::Response {
-                status: status.as_u16(),
-                status_text: status.canonical_reason().unwrap_or_default().into(),
+                status,
+                status_text: status_text(status),
                 headers: filtered(all, tainting, policy.credentials),
                 url: url.to_string(),
                 redirected: redirects > 0,
@@ -432,12 +534,22 @@ impl Fetch {
             if !events.emit(head).await {
                 return Err(Stop::Gone);
             }
-            return super::relay(response, events).await;
+            return response.relay(events).await;
         }
     }
 }
 
-async fn read(response: &mut ClientResponse, body: &mut Vec<u8>, wanted: usize) -> Result<bool, Stop> {
+async fn read(response: &mut Response, body: &mut Vec<u8>, wanted: usize) -> Result<bool, Stop> {
+    let response = match response {
+        Response::Network(response) => response,
+        Response::Local(local) => {
+            body.append(&mut local.body);
+            if body.len() > OPAQUE_MAX_BYTES {
+                return Err(Stop::Failed(format!("the response is larger than {} MiB", OPAQUE_MAX_BYTES >> 20)));
+            }
+            return Ok(true);
+        }
+    };
     while body.len() < wanted {
         match response.next().await {
             Some(Ok(chunk)) => body.extend_from_slice(&chunk),
@@ -471,7 +583,7 @@ fn unfit(destination: Destination, status: u16, orb: &Orb<'_>, body: &[u8]) -> O
 }
 
 async fn opaque(
-    mut response: ClientResponse,
+    mut response: Response,
     status: u16,
     headers: &[(String, String)],
     url: &Url,
@@ -528,6 +640,20 @@ pub(super) async fn connect(url: &Url, policy: &Policy, proxies: &proxy::Shared)
     Ok(Some((hops, target.pinned_to(address))))
 }
 
+async fn respond(
+    method: &Method,
+    url: &Url,
+    headers: &[(String, String)],
+    body: Option<Upload>,
+    proxies: &proxy::Shared,
+    policy: &Policy,
+) -> Result<Response, Stop> {
+    if let Some(served) = policy.served(url) {
+        return Ok(Response::Local(served.answer(method, url)));
+    }
+    hop(method, url, headers, body, proxies, policy).await.map(Response::Network)
+}
+
 async fn hop(
     method: &Method,
     url: &Url,
@@ -560,6 +686,16 @@ mod tests {
 
     fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
         list.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn a_served_origin_answers_only_its_own_http_urls() {
+        let served = Served::new("http://acde.local", |_| Found::Missing);
+        let serves = |url: &str| served.serves(&Url::parse(url).expect("a URL"));
+        assert!(serves("http://acde.local/a.js") && serves("http://ACDE.local:80/"));
+        for url in ["https://acde.local/a.js", "http://acde.local:8080/", "ws://acde.local/", "http://acde.local.evil/", "blob:http://acde.local/1"] {
+            assert!(!serves(url), "{url}");
+        }
     }
 
     #[test]

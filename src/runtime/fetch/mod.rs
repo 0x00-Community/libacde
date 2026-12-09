@@ -29,7 +29,7 @@ use std::{
 };
 pub(crate) use upload::Chunks;
 pub use upload::{PIECES_IN_FLIGHT, Piece, Sent, Upload, pieces};
-pub use web::{BLOCKED, Destination, Mode, Policy, Redirect, Tainting};
+pub use web::{BLOCKED, Destination, Found, Mode, Policy, Redirect, Served, Tainting};
 
 const HANDSHAKE: Seconds = Seconds(30);
 const CLOSING: Duration = Duration::from_secs(5);

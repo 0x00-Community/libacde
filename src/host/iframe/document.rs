@@ -92,6 +92,7 @@ impl Load {
             reach: self.initiator.reach(),
             tainted: false,
             unreachable: vec![HOME.to_owned()],
+            served: None,
         };
         let mut headers = vec![vec!["accept".to_owned(), ACCEPT.to_owned()]];
         headers.extend(self.user_agent.iter().map(|agent| vec!["user-agent".to_owned(), agent.clone()]));

@@ -195,6 +195,7 @@ fn policy(options: &serde_json::Value) -> FetchPolicy {
         reach: realm.reach(),
         tainted: options.get("tainted").and_then(serde_json::Value::as_bool) == Some(true),
         unreachable: vec![crate::host::origin::HOME.to_owned()],
+        served: None,
     }
 }
 
