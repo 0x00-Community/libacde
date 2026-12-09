@@ -277,7 +277,7 @@ fn space_of(origin: &str) -> Space {
 
 fn host_space(url: &url::Url) -> Space {
     match url.host().map(|host| host.to_owned()) {
-        Some(url::Host::Domain(name)) if name.eq_ignore_ascii_case("localhost") || name.to_ascii_lowercase().ends_with(".localhost") => Space::Local,
+        Some(url::Host::Domain(name)) if crate::runtime::is_loopback_name(&name) => Space::Local,
         Some(url::Host::Ipv4(address)) => crate::runtime::address_space(address.into()),
         Some(url::Host::Ipv6(address)) => crate::runtime::address_space(address.into()),
         _ => Space::Public,

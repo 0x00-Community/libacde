@@ -3,7 +3,7 @@ use crate::runtime::http::{Incoming, Messages};
 use crate::runtime::proxy;
 use crate::runtime::sync::Locked;
 pub use address::Space;
-pub(crate) use address::space;
+pub(crate) use address::{is_loopback_name, space};
 use futures_channel::oneshot;
 use futures_util::{StreamExt, future::AbortHandle};
 use ntex::connect::{Connect, ConnectError};
