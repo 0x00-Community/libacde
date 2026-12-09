@@ -1046,6 +1046,40 @@ fn no_cors_sends_no_origin_on_a_get_and_shows_no_header() {
     assert_eq!(refused, vec![Event::Error(BLOCKED.into())]);
 }
 
+fn endless(kind: &'static str) -> (u16, std::thread::JoinHandle<usize>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("address").port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut reader = std::io::BufReader::new(stream.try_clone().expect("clone"));
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+            line.clear();
+        }
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\nconnection: close\r\n\r\n");
+        stream.write_all(head.as_bytes()).expect("head");
+        let chunk = vec![b' '; 64 << 10];
+        let mut written = 0;
+        while written < 1 << 30 && stream.write_all(&chunk).is_ok() {
+            written += chunk.len();
+        }
+        written
+    });
+    (port, server)
+}
+
+#[test]
+fn an_endless_no_cors_body_is_dropped_after_64_mib() {
+    for (kind, destination) in [("application/octet-stream", ""), ("text/javascript", "script")] {
+        let (port, server) = endless(kind);
+        let policy = Policy { destination: Destination::asked(destination), ..web_policy(Mode::NoCors) };
+        let events = web_fetch(format!("http://127.0.0.1:{port}/big"), "GET", &[], None, policy);
+        let written = server.join().expect("server");
+        assert!(matches!(&events[..], [Event::Error(_)]), "{kind}: {events:?}");
+        assert!(written < (64 << 20) + (32 << 20), "{kind}: the server wrote {} MiB", written >> 20);
+    }
+}
+
 #[test]
 fn a_no_cors_request_that_went_to_another_origin_stays_opaque_when_redirected_home() {
     let home = scripted(vec![reply("200 OK", &["content-type: text/javascript"], "home()")]);

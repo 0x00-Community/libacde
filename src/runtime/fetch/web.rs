@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_util::StreamExt;
 use ntex::client::ClientResponse;
@@ -13,7 +14,9 @@ pub const BLOCKED: &str = "the request was blocked by the runtime's network poli
 pub const NETWORK_ERROR: &str = "network error";
 
 const MAX_REDIRECTS: u32 = 20;
-pub const OPAQUE_MAX_BYTES: usize = 256 << 20;
+pub const OPAQUE_MAX_BYTES: usize = 64 << 20;
+const OPAQUE_BUDGET: usize = 256 << 20;
+static OPAQUE: Budget = Budget::new(OPAQUE_BUDGET);
 const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const BODY_HEADERS: [&str; 5] = ["content-type", "content-encoding", "content-language", "content-location", "content-length"];
 const SAFE_RESPONSE: [&str; 7] = ["cache-control", "content-language", "content-length", "content-type", "expires", "last-modified", "pragma"];
@@ -540,25 +543,71 @@ impl Fetch {
     }
 }
 
-async fn read(response: &mut Response, body: &mut Vec<u8>, wanted: usize) -> Result<bool, Stop> {
+struct Budget {
+    most: usize,
+    held: AtomicUsize,
+}
+
+impl Budget {
+    const fn new(most: usize) -> Self {
+        Self { most, held: AtomicUsize::new(0) }
+    }
+
+    fn hold(&self) -> Held<'_> {
+        Held { budget: self, size: 0 }
+    }
+}
+
+struct Held<'a> {
+    budget: &'a Budget,
+    size: usize,
+}
+
+impl Held<'_> {
+    fn grow(&mut self, more: usize) -> bool {
+        let most = self.budget.most;
+        let taken = self.budget.held.try_update(Ordering::AcqRel, Ordering::Acquire, |now| now.checked_add(more).filter(|sum| *sum <= most)).is_ok();
+        if taken {
+            self.size += more;
+        }
+        taken
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.budget.held.fetch_sub(self.size, Ordering::AcqRel);
+    }
+}
+
+fn kept(body: &[u8], held: &mut Held<'_>, more: usize) -> Result<(), Stop> {
+    if body.len() > OPAQUE_MAX_BYTES {
+        return Err(Stop::Failed(format!("the response is larger than {} MiB", OPAQUE_MAX_BYTES >> 20)));
+    }
+    if !held.grow(more) {
+        return Err(Stop::Failed(format!("the runtime already holds {} MiB of opaque responses", held.budget.most >> 20)));
+    }
+    Ok(())
+}
+
+async fn read(response: &mut Response, body: &mut Vec<u8>, wanted: usize, held: &mut Held<'_>) -> Result<bool, Stop> {
     let response = match response {
         Response::Network(response) => response,
         Response::Local(local) => {
+            let more = local.body.len();
             body.append(&mut local.body);
-            if body.len() > OPAQUE_MAX_BYTES {
-                return Err(Stop::Failed(format!("the response is larger than {} MiB", OPAQUE_MAX_BYTES >> 20)));
-            }
+            kept(body, held, more)?;
             return Ok(true);
         }
     };
     while body.len() < wanted {
         match response.next().await {
-            Some(Ok(chunk)) => body.extend_from_slice(&chunk),
+            Some(Ok(chunk)) => {
+                body.extend_from_slice(&chunk);
+                kept(body, held, chunk.len())?;
+            }
             Some(Err(error)) => return Err(Stop::caused(error)),
             None => return Ok(true),
-        }
-        if body.len() > OPAQUE_MAX_BYTES {
-            return Err(Stop::Failed(format!("the response is larger than {} MiB", OPAQUE_MAX_BYTES >> 20)));
         }
     }
     Ok(false)
@@ -592,23 +641,24 @@ async fn opaque(
     events: &impl Events,
 ) -> Result<(), Stop> {
     let orb = Orb::new(status, headers);
+    let mut held = OPAQUE.hold();
     let mut body = Vec::new();
     let mut complete = false;
     loop {
         match orb.check(&body, complete) {
             Verdict::Allowed => break,
             Verdict::Blocked(why) => return Err(blocked(url, why)),
-            Verdict::Wants(size) => complete = read(&mut response, &mut body, size).await?,
+            Verdict::Wants(size) => complete = read(&mut response, &mut body, size, &mut held).await?,
         }
     }
     if destination == Destination::Script && !orb.mime.as_ref().is_some_and(super::orb::Mime::is_javascript) && !complete {
-        complete = read(&mut response, &mut body, usize::MAX).await?;
+        complete = read(&mut response, &mut body, usize::MAX, &mut held).await?;
     }
     if let Some(why) = unfit(destination, status, &orb, &body) {
         return Err(blocked(url, why));
     }
     if destination.seals() && !complete {
-        read(&mut response, &mut body, usize::MAX).await?;
+        read(&mut response, &mut body, usize::MAX, &mut held).await?;
     }
     drop(response);
     let hidden =
@@ -687,6 +737,20 @@ mod tests {
 
     fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
         list.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn opaque_bodies_share_one_budget_and_give_it_back_when_done() {
+        let budget = Budget::new(10);
+        let mut first = budget.hold();
+        let mut second = budget.hold();
+        assert!(first.grow(6));
+        assert!(!second.grow(5), "past the budget");
+        assert!(second.grow(4));
+        drop(first);
+        assert!(second.grow(5));
+        drop(second);
+        assert_eq!(budget.held.load(Ordering::Acquire), 0);
     }
 
     #[test]

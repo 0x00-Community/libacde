@@ -77,7 +77,9 @@
   - 不透明响应 (runtime `fetch/web.rs` `opaque`, `fetch/orb.rs`): tainting 一旦离开 basic 就不回来 (no-cors 请求跳到别的源再跳回本源仍不透明).
     页面只拿到一个空的头 (`tainting: 'opaque'`, status 0, 没有头、地址、statusText, `redirected` 为假), 从不拿到 body 的任何字节. 每个这样的响应
     先过 ORB (Fetch PR #1442 的 opaque-response-safelist check: 安全名单的 MIME、永不嗅探的 MIME、206、`nosniff`、前 1024 字节按 mimesniff
-    嗅图片和音视频 (另认 AVIF), 最后整段解析: 是 JSON 或不是经典脚本就挡); 挡下的是网络错误 (`BLOCKED`). 选项 `destination` (`image` /
+    嗅图片和音视频 (另认 AVIF), 最后整段解析: 是 JSON 或不是经典脚本就挡); 挡下的是网络错误 (`BLOCKED`).
+    这些 body 在 Rust 里攒着时有界 (`web.rs`): 一个响应最多 `OPAQUE_MAX_BYTES` 64 MiB, 超了是网络错误 (整段解析读不完就算没过, 照 ORB 宁挡勿放);
+    全进程同时攒着的合计最多 256 MiB (`OPAQUE` 预算, 每个响应边读边记, 交出或失败时还), 满了的新块直接让那个请求失败, 不排队. 选项 `destination` (`image` /
     `style` / `script`, 别的都算空) 说这次是给谁取的: 过了 ORB 而且合这个 destination (样式表要 2xx 的 `text/css`; 脚本要 2xx, 不能是
     音视频、图片、`text/csv`, `nosniff` 时要 JS 的 MIME, 没有 JS 的 MIME 时整段要是经典脚本) 的 body 由 Rust 收进封存表
     (`src/host/sealed.rs`, 每个 realm 一张, 最多 4096 个、512 MiB, 单个 256 MiB), 页面只拿到事件 `{type: 'sealed', handle}`.
