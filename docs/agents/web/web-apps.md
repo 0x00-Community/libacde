@@ -715,7 +715,10 @@
     acde-dom 的 `env.scripting`), Rust 也按 realm 的 `sandbox` 拒绝把页面文字变成代码的入口: `runScript`、`runSealed`、`moduleSource` 和
     `acde:` 以外的模块加载 (`j8web/natives.rs` `scripted`、`modules.rs` `load_module`), 所以页面脚本一行也跑不起来, 胶水改不动, 它的其余检查才可信;
     引擎自带的 `Function` / `eval` Rust 拦不住 (j8 没有禁止从字符串生成代码的开关), 只有胶水自己用 (`on…` 属性, 已按 `env.scripting` 跳过),
-    没有页面脚本就没人能让它用别的文字. 没有 `allow-modals` 时 `dialog.token` 回 `NotAllowedError` (子文档本来也没有显示对话框的路). 没有 `allow-same-origin` 时子文档的源是不透明的 `null` (`window.origin`、它发出的 `message` 的 `origin`;
+    没有页面脚本就没人能让它用别的文字. 没有 `allow-modals` 时 `dialog.token` 回 `NotAllowedError` (子文档本来也没有显示对话框的路). `allow-forms` 只由胶水查,
+    Rust 不查: 子框架交给父页面的导航只有种类和地址, 表单的 POST 在 `iframe/boot.ts` `followInParent` 就不发, 所以提交表单和脚本给
+    `location` 赋值送出的是同一封信; 没有 `allow-scripts` 时胶水改不了, 检查可信, 有 `allow-scripts` 时表单也给不了脚本导航以外的东西.
+    子框架以后要是能带请求体导航, `allow-forms` 就得在 Rust 里查. 没有 `allow-same-origin` 时子文档的源是不透明的 `null` (`window.origin`、它发出的 `message` 的 `origin`;
     父页面只有 `targetOrigin` 为 `*` 的消息送得到; `location.origin` 照规范仍是地址的源). 标志在子文档的 `env.sandbox` 里, 链接和表单照
     HTML「allowed by sandboxing to navigate」选目标 (`chooseNavigable`, 不许就打一行日志、什么也不做, 同 Chrome): 没有 `allow-forms` 不提交表单
     (在派 `submit` 之前就停, `submit()` / `requestSubmit()` / 按钮 / 回车都一样); 导航顶层窗口 (`_top`, 父页面是顶层时的 `_parent`) 要
