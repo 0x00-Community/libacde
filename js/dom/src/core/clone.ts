@@ -1,4 +1,5 @@
 import { Blob, blobBytes, File } from './blob'
+import { CryptoKey, fromRecord, isCryptoKey, keyRecord } from './crypto/key'
 import { Event, EventTarget } from './event'
 import { DOMException } from './exception'
 import { host } from './host'
@@ -35,6 +36,40 @@ export function serializable<T extends object>(
     },
   })
   revivers.set(kind, revive)
+}
+
+interface Sealed {
+  owns(value: object): boolean
+  write(value: object): readonly unknown[]
+}
+
+const sealed = new Map<string, Sealed>()
+
+export function sealedSerializable<T extends object>(
+  cls: { prototype: T },
+  kind: string,
+  owns: (value: object) => value is T,
+  write: (value: T) => readonly unknown[],
+  revive: (payload: Payload) => object,
+): void {
+  Object.defineProperty(cls.prototype, CLONE, {
+    value() {
+      throw new DOMException(`${kind} object could not be cloned.`, 'DataCloneError')
+    },
+  })
+  sealed.set(kind, { owns, write: write as (value: object) => readonly unknown[] })
+  revivers.set(kind, revive)
+}
+
+function writeHost(object: object): unknown {
+  for (const [kind, entry] of sealed) {
+    if (entry.owns(object)) return [kind, ...entry.write(object)]
+  }
+  const writer = (object as Record<symbol, unknown>)[CLONE]
+  if (typeof writer !== 'function') throw new DOMException('The object could not be cloned.', 'DataCloneError')
+  const payload = writer.call(object) as Payload
+  if (sealed.has(String(payload?.[0]))) throw new DOMException('The object could not be cloned.', 'DataCloneError')
+  return payload
 }
 
 export function unserializable(cls: { prototype: object; name: string }): void {
@@ -93,7 +128,8 @@ export function installClone(): void {
   serializable(File, 'File', (f) => [blobBytes(f).slice(), f.type, f.name, f.lastModified], ([bytes, type, name, lastModified]) =>
     new File([bytes as Uint8Array], name as string, { type: type as string, lastModified: lastModified as number }))
   serializable(Blob, 'Blob', (b) => [blobBytes(b).slice(), b.type], ([bytes, type]) => new Blob([bytes as Uint8Array], { type: type as string }))
+  sealedSerializable(CryptoKey, 'CryptoKey', isCryptoKey, keyRecord, fromRecord)
   unserializable(EventTarget)
   unserializable(Event)
-  host.cloneHooks?.(CLONE, reviveAll)
+  host.cloneHooks?.(CLONE, reviveAll, writeHost)
 }

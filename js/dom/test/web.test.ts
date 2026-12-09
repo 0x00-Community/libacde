@@ -231,6 +231,30 @@ test('crypto.subtle keys: CryptoKey slots, usage order, JWK and raw round trips,
   })
 })
 
+test('CryptoKey clones through structuredClone; the page can neither read key bytes through the clone hook nor forge a key', async () => {
+  using web = await page()
+  const result = await web.run<Promise<string>>(`(async () => {
+    const out = {}
+    const why = (p) => p.then(() => 'resolved', (e) => [e.constructor.name, e.name])
+    const aes = await crypto.subtle.importKey('raw', new Uint8Array(16).fill(1), 'AES-GCM', false, ['decrypt', 'encrypt'])
+    const copy = structuredClone(aes)
+    out.clone = [copy instanceof CryptoKey, copy !== aes, copy.type, copy.extractable, copy.usages.join(), copy.algorithm.name, copy.algorithm.length]
+    const iv = new Uint8Array(12)
+    const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aes, new Uint8Array([1, 2, 3]))
+    out.works = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, copy, sealed)).join()
+    const marks = Object.getOwnPropertySymbols(CryptoKey.prototype).filter((s) => typeof CryptoKey.prototype[s] === 'function')
+    out.sealed = marks.map((s) => { try { aes[s](); return 'leaked' } catch (e) { return e.name } })
+    out.forged = await why((async () => structuredClone({ [marks[0]]: () => ['CryptoKey', 'secret', true, { name: 'AES-GCM', length: 128 }, ['encrypt'], new Uint8Array(16)] }))())
+    return JSON.stringify(out)
+  })()`)
+  assert.deepEqual(JSON.parse(result), {
+    clone: [true, true, 'secret', false, 'encrypt,decrypt', 'AES-GCM', 128],
+    works: '1,2,3',
+    sealed: ['DataCloneError'],
+    forged: ['DOMException', 'DataCloneError'],
+  })
+})
+
 test('MessagePort: closing one end fires close at the other, once; later messages are dropped; unstarted ports queue', async () => {
   using web = await page()
   const result = await web.run<Promise<string>>(`(async () => {

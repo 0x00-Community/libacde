@@ -330,6 +330,7 @@ struct Clone;
 struct Hooks {
     brand: v8::Global<v8::Symbol>,
     revive: v8::Global<v8::Function>,
+    write: v8::Global<v8::Function>,
 }
 
 type Placeholder = (v8::Global<v8::Object>, v8::Global<v8::Value>);
@@ -361,17 +362,23 @@ pub fn clear() {
 }
 
 fn clone_hooks(scope: &mut v8::PinScope, args: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
-    let (Ok(brand), Ok(revive)) = (v8::Local::<v8::Symbol>::try_from(args.get(0)), v8::Local::<v8::Function>::try_from(args.get(1))) else {
-        return bind::throw_type_error(scope, "cloneHooks: a symbol and a function");
+    let (Ok(brand), Ok(revive), Ok(write)) =
+        (v8::Local::<v8::Symbol>::try_from(args.get(0)), v8::Local::<v8::Function>::try_from(args.get(1)), v8::Local::<v8::Function>::try_from(args.get(2)))
+    else {
+        return bind::throw_type_error(scope, "cloneHooks: a symbol and two functions");
     };
-    let hooks = Hooks { brand: v8::Global::new(scope, brand), revive: v8::Global::new(scope, revive) };
+    let hooks = Hooks { brand: v8::Global::new(scope, brand), revive: v8::Global::new(scope, revive), write: v8::Global::new(scope, write) };
     HOOKS.with(|h| *h.borrow_mut() = Some(hooks));
 }
 
-fn brand_writer<'s>(scope: &mut v8::PinScope<'s, '_>, object: v8::Local<'s, v8::Object>) -> Option<v8::Local<'s, v8::Function>> {
-    let (brand, _) = hooks(scope)?;
-    let write = object.get(scope, brand.into())?;
-    v8::Local::<v8::Function>::try_from(write).ok()
+fn branded<'s>(scope: &mut v8::PinScope<'s, '_>, object: v8::Local<'s, v8::Object>) -> bool {
+    let Some((brand, _)) = hooks(scope) else { return false };
+    object.get(scope, brand.into()).is_some_and(|marker| marker.is_function())
+}
+
+fn host_writer<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Function>> {
+    let write = HOOKS.with(|h| h.borrow().as_ref().map(|h| h.write.clone()))?;
+    Some(v8::Local::new(scope, write))
 }
 
 impl v8::ValueSerializerImpl for Clone {
@@ -388,7 +395,7 @@ impl v8::ValueSerializerImpl for Clone {
         if object.is_proxy() {
             return Some(false);
         }
-        Some(brand_writer(scope, object).is_some())
+        Some(branded(scope, object))
     }
 
     fn write_host_object<'s>(
@@ -397,8 +404,9 @@ impl v8::ValueSerializerImpl for Clone {
         object: v8::Local<'s, v8::Object>,
         serializer: &dyn ValueSerializerHelper,
     ) -> Option<bool> {
-        let write = brand_writer(scope, object)?;
-        let payload = write.call(scope, object.into(), &[])?;
+        let write = host_writer(scope)?;
+        let receiver = v8::undefined(scope).into();
+        let payload = write.call(scope, receiver, &[object.into()])?;
         let context = scope.get_current_context();
         serializer.write_value(context, payload)
     }

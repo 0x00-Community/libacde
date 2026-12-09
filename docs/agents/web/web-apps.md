@@ -838,6 +838,8 @@
     长度上限) 和 JWK (`jwk.ts`: `JsonWebKey` 字典按字典序读, base64url 不带填充、非法字符是 `DataError`; 导出的 JWK 也按字典序给成员).
   - `CryptoKey` (`key.ts`) 的槽在私有字段里: `type`、`extractable`、内部的算法字典、用途 (按规范的次序去重)、密钥材料 (对称是原始字节, 公钥是 SPKI DER,
     私钥是 PKCS#8 DER, 导入时就规范化: EC 私钥带公钥点、不带参数, 压缩点解开). `algorithm` 和 `usages` 是缓存的对象, 每次同一个.
+    `CryptoKey` 能结构化克隆 (postMessage、IndexedDB): `clone.ts` 的 `sealedSerializable` 让序列化走 `cloneHooks` 的第三个参数 (只有原生一侧拿得到的
+    `write`), 原型上的标记函数只抛 `DataCloneError`, 页面拿不到密钥字节; 别的对象伪造的 `CryptoKey` 载荷也报 `DataCloneError`.
   - 原生一侧 (`src/host/crypto/`): `digest(name, data)` 和 `run(op, request)` 两个方法, 都返回 `Later`, 在 `acde-crypto` 线程池 (2 个线程) 上算.
     `op` 是 `generate` / `import` / `export` / `encrypt` / `decrypt` / `sign` / `verify` / `derive`, `request` 是一个对象 (`alg`、`hash`、`curve`、`key` (密钥材料)、
     `data` 等). 失败是带 `code` 的错误, `code` 是 DOMException 的名字, JS 换成 `DOMException`. 每次操作从 DER 重新解析密钥 (RSA 私钥每次做一遍校验和预计算).

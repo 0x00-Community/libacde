@@ -181,9 +181,9 @@ export class MockHost implements HostNative {
       return null
     }
   }
-  #hooks: { brand: symbol; revive: (root: unknown, placeholders: readonly [object, unknown][]) => unknown } | null = null
-  cloneHooks(brand: symbol, revive: (root: unknown, placeholders: readonly [object, unknown][]) => unknown): void {
-    this.#hooks = { brand, revive }
+  #hooks: { brand: symbol; revive: (root: unknown, placeholders: readonly [object, unknown][]) => unknown; write: (object: object) => unknown } | null = null
+  cloneHooks(brand: symbol, revive: (root: unknown, placeholders: readonly [object, unknown][]) => unknown, write: (object: object) => unknown): void {
+    this.#hooks = { brand, revive, write }
   }
   serialize(value: unknown): Uint8Array {
     const hooks = this.#hooks
@@ -192,11 +192,10 @@ export class MockHost implements HostNative {
     const copy = (item: unknown): unknown => {
       if (item === null || typeof item !== 'object') return item
       if (copies.has(item)) return copies.get(item)
-      const write = (item as Record<symbol, unknown>)[hooks.brand]
-      if (typeof write === 'function') {
+      if (typeof (item as Record<symbol, unknown>)[hooks.brand] === 'function') {
         const marker = { [HOST_OBJECT]: null as unknown }
         copies.set(item, marker)
-        marker[HOST_OBJECT] = copy(write.call(item))
+        marker[HOST_OBJECT] = copy(hooks.write(item))
         return marker
       }
       if (Array.isArray(item)) {

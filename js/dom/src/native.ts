@@ -349,7 +349,7 @@ export interface HostNative {
   serialize(value: unknown): Uint8Array
   isProxy?(value: unknown): boolean
   runMicrotasks?(): void
-  cloneHooks?(brand: symbol, revive: (root: unknown, placeholders: readonly [object, unknown][]) => unknown): void
+  cloneHooks?(brand: symbol, revive: (root: unknown, placeholders: readonly [object, unknown][]) => unknown, write: (object: object) => unknown): void
   deserialize(bytes: Uint8Array): unknown
   randomBytes(buffer: Uint8Array): void
   randomUUID(): string
