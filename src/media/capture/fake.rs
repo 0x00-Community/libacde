@@ -58,8 +58,13 @@ impl Source for Fake {
 }
 
 pub(crate) fn open(device: &Device, mode: Option<Mode>, feed: Arc<Feed>) -> Result<Box<dyn Source>, Error> {
-    if !devices().iter().any(|d| d.id == device.id) {
+    let Some(known) = devices().into_iter().find(|d| d.id == device.id) else {
         return Err(Error::NotFound(format!("no device {}", device.label)));
+    };
+    if let Some(mode) = mode.filter(|_| known.kind == Kind::Camera)
+        && !known.modes.iter().any(|m| (m.width, m.height) == (mode.width, mode.height) && m.frame_rate + 0.5 >= mode.frame_rate)
+    {
+        return Err(Error::NotReadable(format!("{} has no {}x{} mode", known.label, mode.width, mode.height)));
     }
     {
         let mut live = lock(&LIVE);
@@ -68,8 +73,8 @@ pub(crate) fn open(device: &Device, mode: Option<Mode>, feed: Arc<Feed>) -> Resu
     }
     let stop = Arc::new(AtomicBool::new(false));
     let running = stop.clone();
-    let kind = device.kind;
-    let mode = mode.or_else(|| device.modes.first().copied());
+    let kind = known.kind;
+    let mode = mode.or_else(|| known.modes.first().copied());
     let thread = std::thread::Builder::new()
         .name("acde-fake-capture".into())
         .spawn(move || match (kind, mode) {
@@ -123,5 +128,27 @@ fn microphone(feed: &Feed, stop: &AtomicBool) {
         feed.audio(&buffer);
         let next = start + Duration::from_millis(10) * (index + 1);
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fake_camera_opens_only_the_modes_it_lists() {
+        let camera = devices().into_iter().find(|d| d.kind == Kind::Camera).unwrap();
+        for mode in [Mode { width: 1 << 16, height: 1 << 16, frame_rate: 30.0 }, Mode { width: 640, height: 480, frame_rate: 240.0 }] {
+            match open(&camera, Some(mode), Arc::new(Feed::default())) {
+                Ok(source) => {
+                    source.stop();
+                    panic!("{mode:?} was opened");
+                }
+                Err(e) => assert!(matches!(e, Error::NotReadable(_)), "{mode:?}: {e}"),
+            }
+        }
+        for mode in [None, Some(Mode { width: 640, height: 480, frame_rate: 30.0 })] {
+            open(&camera, mode, Arc::new(Feed::default())).unwrap().stop();
+        }
     }
 }
