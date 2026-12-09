@@ -42,5 +42,6 @@
   `url` 和 `encoding` (`encoding` 不含 `legacy-mb*`): 992 个测试, 时好时坏的 6 个标了 flaky, 守门表 898 个, 6 个工作进程约 60 秒跑完.
   其余目录还没有期望, 跑全量后再补.
 - `expectations/darwin` 只有 `WebCryptoAPI` (336 个测试, debug 构建两次运行合并, 3 个工作进程约 8 分钟; 文件大是因为 `modern-algos` / `secure-curves` 里没做的算法每个子测试记一行).
-  debug 构建下依赖不优化, 机器忙时 `pbkdf2` 和 `successes_RSA-OAEP` 偶尔有一个分块超时; Linux 还没有这一组的期望.
+  五次运行里有一次 `successes_RSA-OAEP.https.any.html?101-110` 和 `pbkdf2.https.any.html?4001-5000` 各超时一次 (63 秒, 平时约 3 秒和 27 秒, 在不同的运行时进程里),
+  原因没查明 (同一个 debug 运行时连续生成 80 个 2048 位 RSA 密钥最长 0.7 秒, 没有 panic); 再出现时用 `--log-grep` 留运行时日志. Linux 还没有这一组的期望.
 - 没有 CI: 守门和全量都手动跑; 全量可以用 `run --shard i/n` (按分块的名字分) 分到几台机器上跑, 再合并结果.
