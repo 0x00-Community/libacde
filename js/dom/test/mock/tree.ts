@@ -58,6 +58,11 @@ export abstract class MockTree {
     if (!node) throw new Error(`NotFoundError: no node ${id}`)
     return node
   }
+  _element(id: number): HNode {
+    const node = this._node(id)
+    if (node.nodeType !== 1) throw new Error(`InvalidNodeTypeError: node ${id} is not an element`)
+    return node
+  }
 
   _ids(list: Iterable<HNode>): Uint32Array {
     return Uint32Array.from([...list].map((n) => this._id(n)))
@@ -276,22 +281,22 @@ export abstract class MockTree {
   }
 
   localName(id: number): string {
-    const node = this._node(id)
+    const node = this._element(id)
     return node.localName
   }
   namespace(id: number): number {
-    const at = NS.indexOf(this._node(id).namespaceURI)
+    const at = NS.indexOf(this._element(id).namespaceURI)
     return at < 0 ? 3 : at
   }
   namespaceURI(id: number): string {
-    return this._node(id).namespaceURI ?? ''
+    return this._element(id).namespaceURI ?? ''
   }
   prefix(id: number): string {
-    return this._node(id).prefix ?? ''
+    return this._element(id).prefix ?? ''
   }
   attributesNS(id: number): string[] {
     const out: string[] = []
-    for (const attr of [...this._node(id).attributes]) out.push(attr.namespaceURI ?? '', attr.prefix ?? '', attr.localName, attr.value)
+    for (const attr of [...this._element(id).attributes]) out.push(attr.namespaceURI ?? '', attr.prefix ?? '', attr.localName, attr.value)
     return out
   }
   getAttributeNS(id: number, namespace: string, localName: string): string | null {
@@ -383,14 +388,14 @@ export abstract class MockTree {
   }
   attributes(id: number): string[] {
     const out: string[] = []
-    for (const attr of [...this._node(id).attributes]) out.push(attr.name, attr.value)
+    for (const attr of [...this._element(id).attributes]) out.push(attr.name, attr.value)
     return out
   }
   id(id: number): string {
-    return this._node(id).getAttribute('id') ?? ''
+    return this._element(id).getAttribute('id') ?? ''
   }
   className(id: number): string {
-    return this._node(id).getAttribute('class') ?? ''
+    return this._element(id).getAttribute('class') ?? ''
   }
 
   data(id: number): string {
@@ -443,7 +448,7 @@ export abstract class MockTree {
     return this._made(fragment)
   }
   templateContent(id: number): number {
-    return this._id(this._content(this._node(id)))
+    return this._id(this._content(this._element(id)))
   }
   parseInert(html: string, _url: string): number {
     const parsed = new this.window.DOMParser().parseFromString(html, 'text/html')
