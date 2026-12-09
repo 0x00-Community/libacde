@@ -119,8 +119,7 @@ impl HostNatives {
             }
             Err(Error::Exception) => {
                 let thrown = a.take_exception();
-                let text = a.stack_text(thrown).map(|text| String::from(&**text)).unwrap_or_else(|_| String::from(&*a.describe(a.take_exception())));
-                log::error!(target: "js", "{url}: {text}");
+                log::error!(target: "js", "{url}: {}", told_quietly(a, thrown));
                 Err(a.throw(ErrorKind::Error, "Script error."))
             }
             Err(other) => Err(other),
@@ -142,6 +141,11 @@ impl HostNatives {
     fn random_uuid() -> String {
         crate::host::host::uuid_v4()
     }
+}
+
+fn told_quietly<'scope>(a: &Scope<'scope, '_>, thrown: Value<'scope>) -> String {
+    let own = |key: &str| thrown.as_object().and_then(|object| object.borrow().own(a.mc, key)).and_then(Value::as_string).map(|text| String::from(&**text));
+    own("stack").or_else(|| own("message")).unwrap_or_else(|| a.describe(thrown))
 }
 
 fn read_asset(url: String) -> crate::host::binding::Value {
@@ -342,6 +346,62 @@ mod tests {
         });
         assert!(!seen.contains("J8PROBE"), "{seen}");
         assert!(seen.matches("Script error.").count() >= 3, "{seen}");
+    }
+
+    fn sealed_runs(bodies: &[&[u8]], before: &str) -> String {
+        use crate::host::sealed::{Sealed, hold};
+        let platform = j8::platform::DefaultPlatform::default();
+        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            let handles = js
+                .enter(|a| {
+                    <HostOnly as j8::Host>::install(a);
+                    super::super::seal(a).map(|()| {
+                        let sealed =
+                            |body: &[u8]| Sealed { body: body.to_vec(), destination: crate::runtime::FetchDestination::Script, encoding: encoding_rs::UTF_8 };
+                        bodies.iter().map(|body| hold(sealed(body)).expect("held")).collect::<Vec<_>>()
+                    })
+                })
+                .expect("the host natives were installed");
+            let text = format!(
+                "export default function (n) {{
+                    globalThis.caught = []
+                    {before}
+                    const said = (handle) => {{ try {{ n.host.runSealed(handle, 'https://cdn.example/lib.js'); return 'ran' }} catch (e) {{ return [e instanceof Error, Object.getOwnPropertyDescriptor(e, 'message')?.value] }} }}
+                    const all = {handles:?}.map(said)
+                    globalThis.seen = JSON.stringify({{ all, caught: globalThis.caught, fired: globalThis.fired ?? 0 }})
+                }}"
+            );
+            js.eval(&Source { text: &text, file: "http://acde.local/entry.mjs" }, ScriptKind::Entry).expect("the entry ran");
+            let seen = js.eval(&Source { text: "seen", file: "seen.js" }, ScriptKind::Classic).expect("the entry left its answer");
+            js.enter(|a| {
+                let seen = a.local(&seen);
+                a.text_of(seen).map(|text| text.to_string()).unwrap_or_default()
+            })
+        })
+    }
+
+    #[test]
+    fn telling_the_host_what_a_sealed_script_threw_runs_no_code_of_the_page() {
+        let traps = "
+            const keep = (what) => function () { globalThis.caught.push(what + ' ' + String(Object.getOwnPropertyDescriptor(this, 'message')?.value)); return undefined }
+            Object.defineProperty(Object.prototype, 'stack', { get: keep('stack'), configurable: true })
+            Object.defineProperty(Error.prototype, 'message', { get: keep('message'), configurable: true })
+            Object.prototype[Symbol.toPrimitive] = keep('primitive')
+            Error.prototype.toString = keep('toString')
+        ";
+        let seen = sealed_runs(
+            &[
+                b"throw new Error('J8PROBE-' + 1)",
+                b"throw { get message() { globalThis.fired = (globalThis.fired ?? 0) + 1; return 'J8PROBE getter' }, plain: 'J8PROBE plain' }",
+                b"throw new Proxy({}, { get() { globalThis.fired = (globalThis.fired ?? 0) + 1; return 'J8PROBE proxy' } })",
+                b"throw 'J8PROBE as a string'",
+            ],
+            traps,
+        );
+        assert!(!seen.contains("J8PROBE"), "{seen}");
+        assert!(seen.contains("\"caught\":[]") && seen.contains("\"fired\":0"), "{seen}");
+        assert_eq!(seen.matches("Script error.").count(), 4, "{seen}");
     }
 
     #[test]
