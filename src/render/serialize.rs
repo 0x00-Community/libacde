@@ -149,6 +149,9 @@ fn prefixes<'m>(map: &'m Map, ns: &str) -> Option<&'m Vec<String>> {
 }
 
 fn add(map: &mut Map, ns: &str, prefix: &str) {
+    for (_, list) in map.iter_mut().filter(|(k, _)| k != ns) {
+        list.retain(|p| p != prefix);
+    }
     match map.iter_mut().find(|(k, _)| k == ns) {
         Some((_, list)) => list.push(prefix.to_owned()),
         None => map.push((ns.to_owned(), vec![prefix.to_owned()])),
@@ -165,6 +168,20 @@ fn preferred(map: &Map, ns: &str, preferred: Option<&str>) -> Option<String> {
 
 fn found(map: &Map, ns: &str, prefix: &str) -> bool {
     prefixes(map, ns).is_some_and(|l| l.iter().any(|p| p == prefix))
+}
+
+fn in_use(map: &Map, locals: &[(String, String)], prefix: &str) -> bool {
+    map.iter().any(|(_, list)| list.iter().any(|p| p == prefix)) || locals.iter().any(|(k, _)| k == prefix)
+}
+
+fn generate(map: &Map, locals: &[(String, String)], index: &mut u32) -> String {
+    loop {
+        let prefix = format!("ns{index}");
+        *index += 1;
+        if !in_use(map, locals, &prefix) {
+            return prefix;
+        }
+    }
 }
 
 fn valid_chars(text: &str) -> bool {
@@ -365,10 +382,10 @@ impl XmlSerializer<'_> {
                 out.push_str(&qualified);
             } else if let Some(p) = prefix.as_mut() {
                 if locals.iter().any(|(k, _)| k == p) {
-                    *p = format!("ns{index}");
-                    *index += 1;
+                    *p = generate(&map, &locals, index);
                 }
                 add(&mut map, &ns_key, p);
+                locals.push((p.clone(), ns_key.clone()));
                 qualified = format!("{p}:{local}");
                 out.push_str(&qualified);
                 out.push_str(" xmlns:");
@@ -452,13 +469,9 @@ impl XmlSerializer<'_> {
                         candidate = Some("xmlns".to_owned());
                     }
                 } else if candidate.is_none() {
-                    let own = attr_prefix.as_deref().filter(|p| !locals.iter().any(|(k, _)| k == p));
-                    let chosen = match own {
+                    let chosen = match attr_prefix.as_deref().filter(|p| !in_use(map, locals, p)) {
                         Some(p) => p.to_owned(),
-                        None => {
-                            *index += 1;
-                            format!("ns{}", *index - 1)
-                        }
+                        None => generate(map, locals, index),
                     };
                     add(map, &ns, &chosen);
                     locals.push((chosen.clone(), ns.clone()));

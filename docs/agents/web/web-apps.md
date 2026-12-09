@@ -254,9 +254,11 @@
   属性名和 `getElementsByTagName` 只在 HTML 文档里的 HTML 元素上转小写, `tagName` 同理. XML 文档里元素的 `innerHTML` / `outerHTML` 用 XML
   序列化 (require well-formed, 不良构抛 `InvalidStateError`), 赋值用 XML 片段解析 (上下文元素的命名空间声明都在作用域里, 出错 `SyntaxError`).
   `XMLSerializer` 照 DOM Parsing 现在的编辑稿 (2026-11) 的 XML 序列化 (命名空间前缀表、`ns1` 生成前缀、空元素 `/>`): 元素的命名空间和继承的
-  相同时去掉它自己的默认命名空间声明 (包括 `xmlns=""`), 属性的前缀在本元素没声明过时照留 (`xlink:href`), 否则生成 `ns1`. 这两条和
-  WPT 里两个旧的子测试不一致 (`prefix bound to an empty namespace URI`、`prefix of an attribute is NOT preserved`), 和 Chrome 各对一条
-  (Chrome 留着所有 `xmlns` 属性, 前缀在祖先声明过时换 `ns1`). HTML 里的内联 SVG 的 `xmlns` 属性解析成没有前缀的声明 (html5ever 给的是
+  相同时去掉它自己的默认命名空间声明 (包括 `xmlns=""`), 属性的前缀在作用域里没绑定过时照留 (`xlink:href`), 否则生成没用过的 `nsN`.
+  比编辑稿多一条, 和 Chrome 一样: 前缀表里一个前缀只算它最近绑定的命名空间, 已绑定到别的命名空间的前缀 (祖先声明的、元素自己的)
+  不再给属性用, 所以序列化再解析不会把元素或属性挪到别的命名空间 (编辑稿照字面会写出 `xmlns:p` 把作用域里的 `p` 改掉). 和 WPT 里三个
+  子测试不一致 (`prefix bound to an empty namespace URI`、`prefix of an attribute is NOT preserved`、`nearest-declared prefix even if the
+  prefix is assigned to another namespace`, 最后这个要的输出再解析后属性在错的命名空间); Chrome 只在 `xmlns=""` 上和我们不同 (它都留着). HTML 里的内联 SVG 的 `xmlns` 属性解析成没有前缀的声明 (html5ever 给的是
   空串前缀), 不再序列化成 `<xmlns:svg>`. WPT macOS 上 `domparsing`
   147 → 277 / 2369 (`DOMParser-parseFromString-xml-parsererror` 23 / 23、`XMLSerializer-serializeToString` 29 / 33、实体、CDATA、往返全过;
   剩下的大多是 `innerHTML` 的 Trusted Types、`createContextualFragment`、`positional-methods` 那批和 iframe); `dom/nodes` 3066 → 4114 / 6112
