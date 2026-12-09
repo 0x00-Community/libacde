@@ -1,4 +1,5 @@
 import { installWorkerScope, type WorkerNatives } from '@acde/dom/worker'
+import { bare } from '../primordials'
 import { reportingHost, type J8Host, type J8Tasks, Tasks, unregistered } from './host'
 import { workerSide } from './workers'
 
@@ -14,11 +15,11 @@ export default function boot(natives: J8WorkerNatives): void {
   booted = true
   const tasks = new Tasks(natives.tasks, () => natives.host.now())
   void tasks.run().finally(() => natives.tasks.close())
-  const host = {
+  const host = bare({
     ...reportingHost(natives.host, tasks, unregistered),
     onTaskEnd: (fn: () => void) => {
       tasks.ended = fn
     },
-  }
+  })
   installWorkerScope(globalThis, host, { ...natives, worker: workerSide(natives.worker) })
 }

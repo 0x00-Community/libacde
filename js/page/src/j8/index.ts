@@ -2,6 +2,7 @@ import type { AudioNative, BackendTransport, DomNative, GpuNative, IframesNative
 import type { ModuleNatives } from '../modules/index'
 import type { SurfaceNatives } from '../native'
 import start, { type PageNatives, type WebNatives } from '../worker'
+import { bare } from '../primordials'
 import { StructuredClone } from './clone'
 import { nativeRegistry, reportingHost, type J8Host, type J8Tasks, Tasks } from './host'
 import { pageWorkers } from './workers'
@@ -23,7 +24,7 @@ interface J8Natives extends ModuleNatives {
 
 function own<T extends object>(natives: T): T {
   const methods = Object.getOwnPropertyNames(natives).map((name) => [name, (natives as Record<string, unknown>)[name]] as const)
-  return Object.fromEntries(methods.map(([name, f]) => [name, typeof f === 'function' ? f.bind(natives) : f])) as T
+  return bare(Object.fromEntries(methods.map(([name, f]) => [name, typeof f === 'function' ? f.bind(natives) : f])) as T)
 }
 
 const unconnected: WebNatives['port'] = { post: () => {}, onMessage: () => {} }
@@ -42,15 +43,15 @@ function cloningPort(port: J8Port): WebNatives['port'] {
 
 function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
   const dom = own(n.dom)
-  const host = {
+  const host = bare({
     ...reportingHost(n.host, tasks, nativeRegistry(n.host), n.host.init().name),
     onTaskEnd: (fn: () => void) => {
       tasks.ended = fn
     },
     readSourceMap: (url: string) => n.host.readSourceMap?.(url) ?? null,
     readPage: () => n.host.readPage?.() ?? null,
-  }
-  return {
+  })
+  return bare({
     ...n,
     host,
     port: n.port ? cloningPort(n.port) : unconnected,
@@ -60,11 +61,11 @@ function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
     createDocument: (width, height, scale, look) => {
       if (!n.host.createDocument) throw new TypeError('this realm shows no document')
       n.host.createDocument(width, height, scale, { dark: look.dark })
-      return { ...dom }
+      return bare({ ...dom })
     },
     beforeWait: () => n.tasks.ran(),
     end: () => n.tasks.end(),
-  }
+  })
 }
 
 let booted = false
