@@ -78,7 +78,11 @@ export class Host {
     this.#dnd = new DragDrop(page)
     this.#drag = new DragSource(page, (data, icon, files) => {
       this.#dnd.ownDragStarted()
-      this.#surface?.startDrag(data, icon, files)
+      try {
+        this.#surface?.startDrag(data, icon, files)
+      } catch (error) {
+        if ((error as { code?: unknown } | null)?.code !== 'NotAllowedError') throw error
+      }
     }, (element) => {
       const id = page.idOf(element)
       try {

@@ -61,7 +61,9 @@ impl User {
 
     pub(crate) fn grant(&self) {
         if self.realm != Realm::Frame {
-            self.state().last = Some(Instant::now());
+            let mut state = self.state();
+            state.last = Some(Instant::now());
+            state.focused = None;
         }
     }
 
@@ -273,12 +275,15 @@ mod tests {
 
     #[test]
     fn an_unfocused_window_does_not_read_the_clipboard() {
-        page(Realm::Window, |_| {
+        page(Realm::Window, |user| {
             note(&[event("keydown", Some("v")), event("deactivate", None)]);
             assert!(require("setClipboard").is_ok());
             assert!(require_focused("readClipboard").is_err());
             note(&[event("activate", None)]);
             assert!(require_focused("readClipboard").is_ok());
+            note(&[event("deactivate", None)]);
+            user.grant();
+            assert!(require_focused("readClipboard").is_ok(), "Edit > Paste from the desktop's menu bar, which took the focus");
         });
     }
 
