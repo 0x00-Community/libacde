@@ -1,3 +1,4 @@
+import { callOn } from './primordials'
 import { natives } from './sys/natives'
 
 export const enum Level {
@@ -8,13 +9,15 @@ export const enum Level {
   Trace,
 }
 
+const { get: mapGet, set: mapSet } = Map.prototype
+
 export class Log {
   static readonly #enabled = new Map<string, boolean>()
 
   static enabled(target: string, level = Level.Debug): boolean {
     const key = `${level}${target}`
-    let on = Log.#enabled.get(key)
-    if (on === undefined) Log.#enabled.set(key, (on = natives().host.logEnabled(level, target)))
+    let on = callOn(Log.#enabled, mapGet, key) as boolean | undefined
+    if (on === undefined) callOn(Log.#enabled, mapSet, key, (on = natives().host.logEnabled(level, target)))
     return on
   }
 

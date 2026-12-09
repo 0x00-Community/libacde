@@ -1,4 +1,5 @@
 import { Level, Log } from './log'
+import { callOn } from './primordials'
 
 type RpcMessage =
   | { rpc: 'call'; id: number; service: string; method: string; args: unknown[]; refs?: true }
@@ -16,12 +17,52 @@ interface RemoteError {
 const FN = '__acdeFn'
 const PERF = 'perf::rpc'
 
+const { apply, defineProperty, getOwnPropertyDescriptor, getPrototypeOf } = Reflect
+const { isArray } = Array
+const { hasOwn, is, keys } = Object
+const OBJECT = Object.prototype
+const ERROR = Error.prototype
+const NewError = Error
+const NewPromise = Promise
+const text = String
+const { get: mapGet, set: mapSet, delete: mapDelete, clear: mapClear, forEach: mapForEach } = Map.prototype
+const { register } = FinalizationRegistry.prototype
+
+function own(object: object, key: PropertyKey): unknown {
+  const found = getOwnPropertyDescriptor(object, key)
+  return found !== undefined && hasOwn(found, 'value') ? found.value : undefined
+}
+
+function data(object: object, key: PropertyKey): unknown {
+  for (let at: object | null = object; at !== null; at = getPrototypeOf(at) as object | null) {
+    const found = getOwnPropertyDescriptor(at, key)
+    if (found !== undefined) return hasOwn(found, 'value') ? found.value : undefined
+  }
+  return undefined
+}
+
+function put(object: object, key: PropertyKey, value: unknown): void {
+  defineProperty(object, key, { __proto__: null, value, writable: true, enumerable: true, configurable: true } as PropertyDescriptor)
+}
+
+function isError(value: unknown): value is Error {
+  if (typeof value !== 'object' || value === null) return false
+  for (let at = getPrototypeOf(value) as object | null; at !== null; at = getPrototypeOf(at) as object | null) if (at === ERROR) return true
+  return false
+}
+
 type RpcServer = (service: string, method: string, args: unknown[]) => unknown
+
+interface Pending {
+  readonly resolve: (value: unknown) => void
+  readonly reject: (error: Error) => void
+  readonly timed: [string, number] | undefined
+}
 
 export class Rpc {
   readonly #post: (message: RpcMessage) => void
   #next = 1
-  readonly #pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timed?: [string, number] }>()
+  readonly #pending = new Map<number, Pending>()
   readonly #functions = new Map<number, (...args: unknown[]) => unknown>()
   readonly #held = new FinalizationRegistry<number>((fn) => this.#post({ rpc: 'release', fn }))
   #server: RpcServer | null = null
@@ -31,8 +72,8 @@ export class Rpc {
   }
 
   receive(message: unknown): boolean {
-    if (typeof message !== 'object' || message === null || !('rpc' in message)) return false
-    void this.#receive(message as RpcMessage)
+    if (typeof message !== 'object' || message === null || !hasOwn(message, 'rpc')) return false
+    void this.#receive(message)
     return true
   }
 
@@ -47,119 +88,147 @@ export class Rpc {
   call(service: string, method: string, args: readonly unknown[] = []): Promise<unknown> {
     const id = this.#next++
     const timed: [string, number] | undefined = Log.enabled(PERF) ? [`${service}.${method}`, Log.clock()] : undefined
-    return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject, timed })
+    return new NewPromise((resolve, reject) => {
+      callOn(this.#pending, mapSet, id, { resolve, reject, timed })
       const out = this.#out(args) as unknown[]
       this.#post({ rpc: 'call', id, service, method, args: out, ...(out !== args ? { refs: true as const } : {}) })
     })
   }
 
   fail(reason: string): void {
-    for (const { reject } of this.#pending.values()) reject(new Error(reason))
-    this.#pending.clear()
-    this.#functions.clear()
+    callOn(this.#pending, mapForEach, (waiting: Pending) => waiting.reject(new NewError(reason)))
+    callOn(this.#pending, mapClear)
+    callOn(this.#functions, mapClear)
   }
 
-  async #receive(message: RpcMessage): Promise<void> {
-    if (message.rpc === 'release') {
-      this.#functions.delete(message.fn)
+  async #receive(message: object): Promise<void> {
+    const kind = own(message, 'rpc')
+    if (kind === 'release') {
+      callOn(this.#functions, mapDelete, own(message, 'fn') as number)
       return
     }
-    if (message.rpc === 'violation') {
-      console.error(message.text)
+    if (kind === 'violation') {
+      console.error(own(message, 'text'))
       return
     }
-    const incoming = <T>(value: T): T => (message.refs ? (this.#in(value) as T) : value)
-    if (message.rpc === 'result') {
-      const waiting = this.#pending.get(message.id)
+    const refs = !!own(message, 'refs')
+    const incoming = <T>(value: T): T => (refs ? (this.#in(value) as T) : value)
+    if (kind === 'result') {
+      const id = own(message, 'id') as number
+      const waiting = callOn(this.#pending, mapGet, id) as Pending | undefined
       if (!waiting) return
-      this.#pending.delete(message.id)
-      if (waiting.timed) Log.write(Level.Debug, PERF, `call ${waiting.timed[0]} error=${!!message.error} ms=${(Log.clock() - waiting.timed[1]).toFixed(3)}`)
-      if (message.error) waiting.reject(Rpc.#error(message.error))
-      else waiting.resolve(incoming(message.value))
+      callOn(this.#pending, mapDelete, id)
+      const error = own(message, 'error')
+      if (waiting.timed) Log.write(Level.Debug, PERF, `call ${waiting.timed[0]} error=${!!error} ms=${(Log.clock() - waiting.timed[1]).toFixed(3)}`)
+      if (error) waiting.reject(Rpc.#error(error))
+      else waiting.resolve(incoming(own(message, 'value')))
       return
     }
-    if (message.rpc === 'invoke') {
+    if (kind === 'invoke') {
+      const fn = callOn(this.#functions, mapGet, own(message, 'fn') as number) as ((...args: unknown[]) => unknown) | undefined
+      const args = incoming(own(message, 'args'))
       try {
-        await this.#functions.get(message.fn)?.(...incoming(message.args))
+        if (fn) await apply(fn, undefined, isArray(args) ? args : [])
       } catch (error) {
-        Log.write(Level.Warn, 'acde_host', `callback failed: ${(error as Error).message}`)
+        Log.write(Level.Warn, 'acde_host', `callback failed: ${text(data(error as object, 'message'))}`)
       }
       return
     }
+    const id = own(message, 'id')
+    const service = text(own(message, 'service'))
+    const method = text(own(message, 'method'))
     const started = Log.enabled(PERF) ? Log.clock() : -1
     try {
-      if (!this.#server) throw new Error('acde: nothing serves calls here')
-      const value = await this.#server(message.service, message.method, incoming(message.args))
-      if (started >= 0) Log.write(Level.Debug, PERF, `serve ${message.service}.${message.method} ms=${(Log.clock() - started).toFixed(3)}`)
+      if (!this.#server) throw new NewError('acde: nothing serves calls here')
+      const args = incoming(own(message, 'args'))
+      const value = await this.#server(service, method, isArray(args) ? args : [])
+      if (started >= 0) Log.write(Level.Debug, PERF, `serve ${service}.${method} ms=${(Log.clock() - started).toFixed(3)}`)
       const out = this.#out(value)
-      this.#post({ rpc: 'result', id: message.id, value: out, ...(out !== value ? { refs: true as const } : {}) })
+      this.#post({ rpc: 'result', id, value: out, ...(out !== value ? { refs: true as const } : {}) } as RpcMessage)
     } catch (error) {
-      this.#post({ rpc: 'result', id: message.id, error: Rpc.#remote(error) })
+      this.#post({ rpc: 'result', id, error: Rpc.#remote(error) } as RpcMessage)
     }
   }
 
   #out(value: unknown): unknown {
     if (typeof value === 'function') {
       const fn = this.#next++
-      this.#functions.set(fn, value as (...args: unknown[]) => unknown)
+      callOn(this.#functions, mapSet, fn, value as (...args: unknown[]) => unknown)
       return { [FN]: fn }
     }
     return Rpc.#map(value, (item) => this.#out(item))
   }
 
   #in(value: unknown): unknown {
-    if (Rpc.#plain(value) && typeof value[FN] === 'number') {
-      const fn = value[FN]
+    const fn = Rpc.#plain(value) ? own(value, FN) : undefined
+    if (typeof fn === 'number') {
       const call = (...args: unknown[]) => {
         const out = this.#out(args) as unknown[]
         this.#post({ rpc: 'invoke', fn, args: out, ...(out !== args ? { refs: true as const } : {}) })
       }
-      this.#held.register(call, fn)
+      callOn(this.#held, register, call, fn)
       return call
     }
     return Rpc.#map(value, (item) => this.#in(item))
   }
 
   static #map(value: unknown, convert: (item: unknown) => unknown): unknown {
-    if (Array.isArray(value)) {
+    if (isArray(value)) {
+      const length = value.length
       let copy: unknown[] | null = null
-      for (let i = 0; i < value.length; i++) {
-        const item: unknown = value[i]
+      for (let i = 0; i < length; i++) {
+        const item = own(value, i)
         const converted = convert(item)
-        if (copy) copy.push(converted)
-        else if (!Object.is(converted, item)) copy = [...value.slice(0, i), converted]
+        if (!copy && is(converted, item)) continue
+        if (!copy) {
+          copy = []
+          for (let j = 0; j < i; j++) put(copy, j, own(value, j))
+        }
+        put(copy, i, converted)
       }
       return copy ?? value
     }
     if (!Rpc.#plain(value)) return value
+    const names = keys(value)
     let copy: Record<string, unknown> | null = null
-    for (const key of Object.keys(value)) {
-      const item = value[key]
+    for (let i = 0; i < names.length; i++) {
+      const key = names[i]!
+      const item = own(value, key)
       const converted = convert(item)
-      if (!copy && Object.is(converted, item)) continue
+      if (!copy && is(converted, item)) continue
       copy ??= { ...value }
-      Object.defineProperty(copy, key, { value: converted, writable: true, enumerable: true, configurable: true })
+      put(copy, key, converted)
     }
     return copy ?? value
   }
 
   static #plain(value: unknown): value is Record<string, unknown> {
     if (typeof value !== 'object' || value === null) return false
-    const proto = Object.getPrototypeOf(value)
-    return proto === Object.prototype || proto === null
+    const proto = getPrototypeOf(value)
+    return proto === OBJECT || proto === null
   }
 
   static #remote(error: unknown): RemoteError {
-    if (!(error instanceof Error)) return { name: 'Error', message: String(error), fields: {} }
+    if (!isError(error)) return { name: 'Error', message: text(error), fields: {} }
     const fields: Record<string, unknown> = {}
-    for (const [key, value] of Object.entries(error)) if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) fields[key] = value
-    return { name: error.name, message: error.message, fields }
+    const names = keys(error)
+    for (let i = 0; i < names.length; i++) {
+      const key = names[i]!
+      const value = own(error, key)
+      if (value === null || typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') put(fields, key, value)
+    }
+    return { name: text(data(error, 'name')), message: text(data(error, 'message')), fields }
   }
 
-  static #error(remote: RemoteError): Error {
-    const error = new Error(remote.message)
-    error.name = remote.name
-    return Object.assign(error, remote.fields)
+  static #error(remote: unknown): Error {
+    const given = typeof remote === 'object' && remote !== null ? remote : {}
+    const error = new NewError(text(own(given, 'message') ?? ''))
+    put(error, 'name', text(own(given, 'name') ?? 'Error'))
+    const fields = own(given, 'fields')
+    if (typeof fields === 'object' && fields !== null) {
+      const names = keys(fields)
+      for (let i = 0; i < names.length; i++) put(error, names[i]!, own(fields, names[i]!))
+    }
+    return error
   }
 }
