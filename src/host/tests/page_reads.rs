@@ -470,7 +470,7 @@ export default async function (n) {
 
 #[cfg(unix)]
 fn backend_start(init: &serde_json::Value, url: &str, dir: &Path) -> super::Start {
-    let realm = crate::host::origin::Realm::window(&serde_json::json!({ "kind": "window", "url": url })).held();
+    let realm = crate::host::origin::Realm::at(url).held();
     let mut start = start_as(init, false, super::entitled::Entitled::launched(init), realm);
     let backend = serde_json::json!({ "kind": "window", "sockets": dir.display().to_string() });
     start.grants = Some(crate::host::web::grants_of(&backend, &serde_json::json!({})));
