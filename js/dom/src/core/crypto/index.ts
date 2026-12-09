@@ -1,6 +1,6 @@
 import { DOMException, guard, QuotaExceededError } from '../exception'
 import { host, illegal, KEY, tag } from '../host'
-import { type Algorithm, algorithm as algorithmOf, type CryptoKeyPair, type Fields, generate, importRequest, type Made, native } from './algorithms'
+import { type Algorithm, algorithm as algorithmOf, type CryptoKeyPair, digested, type Fields, generate, importRequest, type Made, native } from './algorithms'
 import { arrayBufferView, type Bytes, bufferSource, copy, dom, Failure, identifier, isBufferSource, type KeyFormat, keyFormat, type KeyUsage, keyUsages, enforceRange, typedArrayName } from './idl'
 import { type Jwk, toJwk, toObject } from './jwk'
 import { CryptoKey, isCryptoKey, keyHandle, makeKey, stateOf } from './key'
@@ -120,7 +120,7 @@ export class SubtleCrypto {
       const source = bufferSource(data, failure, 'parameter 2')
       const normalized = normalize('digest', alg, failure)
       const message = copy(source)
-      return () => host.crypto.digest(normalized.name, message)
+      return () => digested(normalized.name, message)
     })
   }
 

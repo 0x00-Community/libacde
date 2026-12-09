@@ -63,7 +63,8 @@ fn threads() -> usize {
 
 fn lanes() -> &'static Arc<offload::Lanes> {
     static LANES: OnceLock<Arc<offload::Lanes>> = OnceLock::new();
-    LANES.get_or_init(|| Arc::new(offload::Lanes::new("acde-crypto", threads(), WORKERS, LINGER)))
+    let limits = offload::Limits { jobs: QUEUED_JOBS, lane_bytes: LANE_BYTES, group_bytes: APP_BYTES };
+    LANES.get_or_init(|| Arc::new(offload::Lanes::new("acde-crypto", threads(), WORKERS, limits, LINGER)))
 }
 
 fn lane<R>(with: impl FnOnce(&offload::Lane) -> R) -> R {
@@ -71,8 +72,32 @@ fn lane<R>(with: impl FnOnce(&offload::Lane) -> R) -> R {
     LANE.with(|l| with(l.borrow_mut().get_or_insert_with(|| lanes().open(partition))))
 }
 
-fn workers() -> Arc<dyn Executor> {
-    lane(offload::Lane::executor)
+const QUEUED_JOBS: usize = 1024;
+
+const LANE_BYTES: usize = 256 << 20;
+
+const APP_BYTES: usize = 512 << 20;
+
+fn queued(bytes: usize) -> Result<Arc<dyn Executor>, Failure> {
+    lane(|lane| lane.reserve(bytes)).map_err(|full| {
+        let told = match full {
+            offload::Full::Jobs => format!("This realm already has {QUEUED_JOBS} crypto operations pending"),
+            offload::Full::LaneBytes => format!("This realm's pending crypto operations already hold up to {} MiB", LANE_BYTES >> 20),
+            offload::Full::GroupBytes => format!("This app's pending crypto operations already hold up to {} MiB", APP_BYTES >> 20),
+            offload::Full::Closed => "This realm's crypto has closed".to_owned(),
+        };
+        Error::failure(told, None, "QuotaExceededError")
+    })
+}
+
+fn weight(input: &Input) -> usize {
+    match input {
+        Input::Bytes(bytes) => bytes.len(),
+        Input::String(text) => text.len(),
+        Input::Array(items) => items.iter().map(weight).sum(),
+        Input::Object(fields) => fields.iter().map(|(name, value)| name.len() + weight(value)).sum(),
+        Input::Undefined | Input::Null | Input::Bool(_) | Input::Number(_) | Input::Other => 0,
+    }
 }
 
 pub type Failure = Error;
@@ -362,13 +387,15 @@ crate::host::binding::natives! { pub(crate) CRYPTO:
         let name = args.string(0);
         let hash = Hash::named(&name).ok_or_else(|| malformed(format!("digest: unknown algorithm {name}")))?;
         let data = args.bytes(1).ok_or_else(|| malformed("digest: data is not an ArrayBuffer or a view"))?;
-        Ok(Value::Later(Later::on(workers(), move || Ok(buffer(hash.digest(&data))))))
+        let executor = queued(data.len())?;
+        Ok(Value::Later(Later::on(executor, move || Ok(buffer(hash.digest(&data))))))
     }
     "run" => fn run_native(args) {
         let op = args.string(0);
         let request = args.input(1);
         let scope = here();
-        let (executor, stop) = lane(|lane| (lane.executor(), lane.stop()));
+        let executor = queued(weight(&request))?;
+        let stop = lane(offload::Lane::stop);
         Ok(Value::Later(Later::on(executor, move || run(&op, &Request(&request, &Sealer::of(&scope), &stop)))))
     }
 }
@@ -590,7 +617,7 @@ mod tests {
     fn served_from_another_realm() -> bool {
         let (tx, rx) = std::sync::mpsc::channel();
         let realm = std::thread::spawn(move || {
-            assert!(workers().submit(Box::new(move || _ = tx.send(()))));
+            assert!(queued(0).unwrap().submit(Box::new(move || _ = tx.send(()))));
             rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok()
         });
         realm.join().unwrap()
@@ -600,16 +627,16 @@ mod tests {
     fn one_realms_long_jobs_leave_other_realms_crypto_running() {
         let gate = Arc::new(Gate(std::sync::Mutex::new(false), std::sync::Condvar::new()));
         let held = gate.clone();
-        let (queued, leave) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let (filled, leave) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
         let busy = std::thread::spawn(move || {
             for _ in 0..WORKERS * 2 {
                 let held = held.clone();
-                assert!(workers().submit(Box::new(move || held.wait())));
+                assert!(queued(0).unwrap().submit(Box::new(move || held.wait())));
             }
-            _ = queued.0.send(());
+            _ = filled.0.send(());
             _ = leave.1.recv();
         });
-        queued.1.recv().unwrap();
+        filled.1.recv().unwrap();
         let served = served_from_another_realm();
         gate.open();
         _ = leave.0.send(());
@@ -627,7 +654,7 @@ mod tests {
             std::thread::spawn(move || {
                 for _ in 0..each {
                     let (running, most, ran) = (running.clone(), most.clone(), ran.clone());
-                    assert!(workers().submit(Box::new(move || {
+                    assert!(queued(0).unwrap().submit(Box::new(move || {
                         most.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
                         std::thread::sleep(std::time::Duration::from_millis(50));
                         running.fetch_sub(1, Ordering::SeqCst);
@@ -643,14 +670,83 @@ mod tests {
         assert!(ran.load(Ordering::SeqCst) < realms * each, "every job of the exited realms still ran");
     }
 
+    fn refused(result: Result<Arc<dyn Executor>, Failure>) -> Option<String> {
+        result.err().and_then(|e| e.code)
+    }
+
+    fn in_realm<T: Send + 'static>(partition: &'static str, body: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::spawn(move || {
+            adopt(Some(Arc::from(partition)));
+            body()
+        })
+        .join()
+        .unwrap()
+    }
+
+    #[test]
+    fn a_realms_pending_crypto_is_capped_in_jobs_and_in_bytes() {
+        in_realm("app-queue", || {
+            let gate = Arc::new(Gate(std::sync::Mutex::new(false), std::sync::Condvar::new()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let block = |executor: Arc<dyn Executor>| {
+                let (gate, tx) = (gate.clone(), tx.clone());
+                assert!(executor.submit(Box::new(move || {
+                    gate.wait();
+                    _ = tx.send(());
+                })));
+            };
+            block(queued(LANE_BYTES / 2).unwrap());
+            block(queued(LANE_BYTES / 2).unwrap());
+            assert_eq!(refused(queued(1)).as_deref(), Some("QuotaExceededError"), "a realm queued past its bytes");
+            let mut admitted = 2;
+            while admitted <= QUEUED_JOBS {
+                let Ok(executor) = queued(0) else { break };
+                block(executor);
+                admitted += 1;
+            }
+            assert_eq!(admitted, QUEUED_JOBS, "a realm queued past its jobs");
+            gate.open();
+            for _ in 0..admitted {
+                rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while queued(LANE_BYTES).is_err() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(queued(LANE_BYTES).is_ok(), "finished jobs did not give back their share");
+        });
+    }
+
+    #[test]
+    fn a_lone_big_job_is_taken_and_an_apps_realms_share_one_byte_budget() {
+        let gate = Arc::new(Gate(std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let (hold, leave) = (std::sync::mpsc::channel::<()>(), std::sync::mpsc::channel::<()>());
+        let held = gate.clone();
+        let big = std::thread::spawn(move || {
+            adopt(Some(Arc::from("app-shared")));
+            let executor = queued(LANE_BYTES * 2).expect("a lone job bigger than the lane's budget on an empty lane");
+            assert!(executor.submit(Box::new(move || held.wait())));
+            let next = refused(queued(1));
+            _ = hold.0.send(());
+            _ = leave.1.recv();
+            next
+        });
+        hold.1.recv().unwrap();
+        assert_eq!(in_realm("app-shared", || refused(queued(1))).as_deref(), Some("QuotaExceededError"), "another realm of the app went past its budget");
+        assert!(in_realm("app-other", || queued(LANE_BYTES).is_ok()), "one app's bytes held another app back");
+        gate.open();
+        _ = leave.0.send(());
+        assert_eq!(big.join().unwrap().as_deref(), Some("QuotaExceededError"));
+    }
+
     #[test]
     fn panicking_jobs_leave_their_realms_crypto_running() {
         let realm = std::thread::spawn(move || {
             let (tx, rx) = std::sync::mpsc::channel();
             for _ in 0..WORKERS * 2 {
-                assert!(workers().submit(Box::new(|| panic!("a crypto job panicked on purpose"))));
+                assert!(queued(0).unwrap().submit(Box::new(|| panic!("a crypto job panicked on purpose"))));
             }
-            assert!(workers().submit(Box::new(move || _ = tx.send(()))));
+            assert!(queued(0).unwrap().submit(Box::new(move || _ = tx.send(()))));
             rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok()
         });
         assert!(realm.join().unwrap(), "the realm's jobs after the panics never ran");

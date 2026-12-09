@@ -1,3 +1,4 @@
+import { QuotaExceededError } from '../exception'
 import { host } from '../host'
 import { type Bytes, dom, type KeyFormat, type KeyUsage } from './idl'
 import { checkKty, checkOps, checkUse, type Jwk, jwkBytes, member } from './jwk'
@@ -35,13 +36,26 @@ export interface Algorithm {
   length?(alg: Normalized): number | null
 }
 
+function refused(error: unknown): never {
+  const code = (error as { code?: unknown })?.code
+  if (code === 'QuotaExceededError') throw new QuotaExceededError((error as Error).message)
+  if (typeof code === 'string') throw dom(code, (error as Error).message)
+  throw error
+}
+
 export async function native<T>(op: string, request: Fields): Promise<T> {
   try {
     return (await host.crypto.run(op, request)) as T
   } catch (error) {
-    const code = (error as { code?: unknown })?.code
-    if (typeof code === 'string') throw dom(code, (error as Error).message)
-    throw error
+    refused(error)
+  }
+}
+
+export async function digested(name: string, data: Uint8Array): Promise<ArrayBuffer> {
+  try {
+    return await host.crypto.digest(name, data)
+  } catch (error) {
+    refused(error)
   }
 }
 

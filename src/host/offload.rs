@@ -60,20 +60,56 @@ impl Queue {
 
 type LaneId = u64;
 
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub jobs: usize,
+    pub lane_bytes: usize,
+    pub group_bytes: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Full {
+    Jobs,
+    LaneBytes,
+    GroupBytes,
+    Closed,
+}
+
+struct Ticket {
+    lanes: std::sync::Arc<Lanes>,
+    id: LaneId,
+    group: std::sync::Arc<str>,
+    bytes: usize,
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        self.lanes.lock().release(self.id, &self.group, self.bytes);
+    }
+}
+
+struct Queued {
+    job: Job,
+    ticket: Ticket,
+}
+
 struct Line {
     group: std::sync::Arc<str>,
-    queue: std::collections::VecDeque<Job>,
+    queue: std::collections::VecDeque<Queued>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    jobs: usize,
+    bytes: usize,
 }
 
 struct Group {
     name: std::sync::Arc<str>,
     running: usize,
     lines: std::collections::VecDeque<LaneId>,
+    bytes: usize,
 }
 
 impl Group {
-    fn take(&mut self, lines: &mut std::collections::HashMap<LaneId, Line>) -> Option<Job> {
+    fn take(&mut self, lines: &mut std::collections::HashMap<LaneId, Line>) -> Option<Queued> {
         for _ in 0..self.lines.len() {
             let id = self.lines.pop_front()?;
             self.lines.push_back(id);
@@ -108,7 +144,7 @@ impl Board {
         self.groups.iter().any(|group| group.running < width && group.waiting(&self.lines))
     }
 
-    fn pick(&mut self, width: usize) -> Option<(std::sync::Arc<str>, Job)> {
+    fn pick(&mut self, width: usize) -> Option<(std::sync::Arc<str>, Queued)> {
         for _ in 0..self.groups.len() {
             let mut group = self.groups.pop_front()?;
             let job = if group.running < width { group.take(&mut self.lines) } else { None };
@@ -132,7 +168,38 @@ impl Board {
     }
 
     fn forget_empty(&mut self) {
-        self.groups.retain(|group| group.running > 0 || !group.lines.is_empty());
+        self.groups.retain(|group| group.running > 0 || !group.lines.is_empty() || group.bytes > 0);
+    }
+
+    fn reserve(&mut self, id: LaneId, bytes: usize, limits: &Limits) -> Result<std::sync::Arc<str>, Full> {
+        let line = self.lines.get(&id).ok_or(Full::Closed)?;
+        let name = line.group.clone();
+        if line.jobs >= limits.jobs {
+            return Err(Full::Jobs);
+        }
+        if line.bytes > 0 && line.bytes.saturating_add(bytes) > limits.lane_bytes {
+            return Err(Full::LaneBytes);
+        }
+        let group = self.group(&name).ok_or(Full::Closed)?;
+        if group.bytes > 0 && group.bytes.saturating_add(bytes) > limits.group_bytes {
+            return Err(Full::GroupBytes);
+        }
+        group.bytes += bytes;
+        let line = self.lines.get_mut(&id).ok_or(Full::Closed)?;
+        line.jobs += 1;
+        line.bytes += bytes;
+        Ok(name)
+    }
+
+    fn release(&mut self, id: LaneId, name: &str, bytes: usize) {
+        if let Some(line) = self.lines.get_mut(&id) {
+            line.jobs -= 1;
+            line.bytes -= bytes;
+        }
+        if let Some(group) = self.group(name) {
+            group.bytes -= bytes;
+        }
+        self.forget_empty();
     }
 }
 
@@ -140,14 +207,16 @@ pub struct Lanes {
     thread: &'static str,
     threads: usize,
     width: usize,
+    limits: Limits,
     linger: std::time::Duration,
     board: std::sync::Mutex<Board>,
     wake: std::sync::Condvar,
 }
 
 impl Lanes {
-    pub fn new(thread: &'static str, threads: usize, width: usize, linger: std::time::Duration) -> Lanes {
-        Lanes { thread, threads: threads.max(1), width: width.max(1), linger, board: std::sync::Mutex::default(), wake: std::sync::Condvar::new() }
+    pub fn new(thread: &'static str, threads: usize, width: usize, limits: Limits, linger: std::time::Duration) -> Lanes {
+        let (threads, width) = (threads.max(1), width.max(1));
+        Lanes { thread, threads, width, limits, linger, board: std::sync::Mutex::default(), wake: std::sync::Condvar::new() }
     }
 
     pub fn open(self: &std::sync::Arc<Self>, group: std::sync::Arc<str>) -> Lane {
@@ -155,10 +224,10 @@ impl Lanes {
         let mut board = self.lock();
         let id = board.next;
         board.next += 1;
-        board.lines.insert(id, Line { group: group.clone(), queue: Default::default(), stop: stop.clone() });
+        board.lines.insert(id, Line { group: group.clone(), queue: Default::default(), stop: stop.clone(), jobs: 0, bytes: 0 });
         match board.group(&group) {
             Some(known) => known.lines.push_back(id),
-            None => board.groups.push_back(Group { name: group, running: 0, lines: [id].into() }),
+            None => board.groups.push_back(Group { name: group, running: 0, lines: [id].into(), bytes: 0 }),
         }
         Lane { lanes: self.clone(), id, stop: Stop(stop) }
     }
@@ -167,10 +236,14 @@ impl Lanes {
         self.board.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn submit(self: &std::sync::Arc<Self>, id: LaneId, job: Job) -> bool {
+    fn submit(self: &std::sync::Arc<Self>, id: LaneId, queued: Queued) -> bool {
         let mut board = self.lock();
-        let Some(line) = board.lines.get_mut(&id) else { return false };
-        line.queue.push_back(job);
+        let Some(line) = board.lines.get_mut(&id) else {
+            drop(board);
+            drop(queued);
+            return false;
+        };
+        line.queue.push_back(queued);
         if board.idle > board.woken {
             board.woken += 1;
             self.wake.notify_one();
@@ -211,11 +284,12 @@ impl Lanes {
     fn serve(&self) {
         let mut board = self.lock();
         loop {
-            if let Some((group, job)) = board.pick(self.width) {
+            if let Some((group, Queued { job, ticket })) = board.pick(self.width) {
                 drop(board);
                 if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
                     log::error!("{}: a job panicked", self.thread);
                 }
+                drop(ticket);
                 board = self.lock();
                 board.finished(&group);
                 continue;
@@ -259,8 +333,10 @@ pub struct Lane {
 }
 
 impl Lane {
-    pub fn executor(&self) -> std::sync::Arc<dyn crate::host::binding::Executor> {
-        std::sync::Arc::new(LaneOf { lanes: self.lanes.clone(), id: self.id })
+    pub fn reserve(&self, bytes: usize) -> Result<std::sync::Arc<dyn crate::host::binding::Executor>, Full> {
+        let group = self.lanes.lock().reserve(self.id, bytes, &self.lanes.limits)?;
+        let ticket = Ticket { lanes: self.lanes.clone(), id: self.id, group, bytes };
+        Ok(std::sync::Arc::new(Reserved { id: self.id, ticket: std::sync::Mutex::new(Some(ticket)) }))
     }
 
     pub fn stop(&self) -> Stop {
@@ -274,14 +350,17 @@ impl Drop for Lane {
     }
 }
 
-struct LaneOf {
-    lanes: std::sync::Arc<Lanes>,
+struct Reserved {
     id: LaneId,
+    ticket: std::sync::Mutex<Option<Ticket>>,
 }
 
-impl crate::host::binding::Executor for LaneOf {
+impl crate::host::binding::Executor for Reserved {
     fn submit(&self, job: Job) -> bool {
-        self.lanes.submit(self.id, job)
+        let ticket = self.ticket.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let Some(ticket) = ticket else { return false };
+        let lanes = ticket.lanes.clone();
+        lanes.submit(self.id, Queued { job, ticket })
     }
 }
 
@@ -291,6 +370,11 @@ impl Lanes {
         let board = self.lock();
         [board.lines.len(), board.groups.len(), board.threads, board.lines.values().map(|line| line.queue.len()).sum()]
     }
+
+    fn held(&self) -> [usize; 2] {
+        let board = self.lock();
+        [board.lines.values().map(|line| line.jobs).sum(), board.groups.iter().map(|group| group.bytes).sum()]
+    }
 }
 
 #[cfg(test)]
@@ -299,10 +383,11 @@ mod tests {
     use std::sync::{Arc, Condvar, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
-    use super::{Lanes, Stop};
+    use super::{Full, Lanes, Limits, Stop};
 
     fn lanes(threads: usize) -> Arc<Lanes> {
-        Arc::new(Lanes::new("acde-lanes-test", threads, 2, Duration::from_millis(50)))
+        let limits = Limits { jobs: 64, lane_bytes: 1000, group_bytes: 1500 };
+        Arc::new(Lanes::new("acde-lanes-test", threads, 2, limits, Duration::from_millis(50)))
     }
 
     fn settles(lanes: &Lanes, wanted: [usize; 4]) -> bool {
@@ -379,7 +464,7 @@ mod tests {
                 all.leave();
                 _ = tx.send(());
             });
-            assert!(if mine { a.executor().submit(job) } else { b.executor().submit(job) });
+            assert!(if mine { a.reserve(0).unwrap().submit(job) } else { b.reserve(0).unwrap().submit(job) });
         }
         for _ in 0..12 {
             rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -397,13 +482,13 @@ mod tests {
         let lane = lanes.open("app-a".into());
         let count = Arc::new(Count::default());
         for _ in 0..10 {
-            assert!(lane.executor().submit(until_stopped(lane.stop(), count.clone())));
+            assert!(lane.reserve(0).unwrap().submit(until_stopped(lane.stop(), count.clone())));
         }
         let deadline = Instant::now() + Duration::from_secs(5);
         while count.started.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }
-        let executor = lane.executor();
+        let executor = lane.reserve(0).unwrap();
         drop(lane);
         assert!(!executor.submit(Box::new(|| ())), "a closed lane took a job");
         assert!(settles(&lanes, [0, 0, 0, 0]), "{:?}", lanes.census());
@@ -419,14 +504,14 @@ mod tests {
         for realm in 0..50 {
             let lane = lanes.open(format!("app-{realm}").into());
             for _ in 0..5 {
-                assert!(lane.executor().submit(until_stopped(lane.stop(), count.clone())));
+                assert!(lane.reserve(0).unwrap().submit(until_stopped(lane.stop(), count.clone())));
             }
             most_threads = most_threads.max(lanes.census()[2]);
             drop(lane);
         }
         let fresh = lanes.open("app-fresh".into());
         let (tx, rx) = mpsc::channel();
-        assert!(fresh.executor().submit(Box::new(move || _ = tx.send(()))));
+        assert!(fresh.reserve(0).unwrap().submit(Box::new(move || _ = tx.send(()))));
         assert!(rx.recv_timeout(Duration::from_secs(2)).is_ok(), "a new realm's job waited behind closed realms");
         assert!(count.most.load(Ordering::SeqCst) <= 4 && most_threads <= 4, "{} jobs, {most_threads} threads", count.most.load(Ordering::SeqCst));
         drop(fresh);
@@ -443,7 +528,7 @@ mod tests {
         for lane in &held {
             for _ in 0..3 {
                 let (gate, greedy) = (gate.clone(), greedy.clone());
-                assert!(lane.executor().submit(Box::new(move || {
+                assert!(lane.reserve(0).unwrap().submit(Box::new(move || {
                     greedy.enter();
                     gate.wait();
                     greedy.leave();
@@ -452,7 +537,7 @@ mod tests {
         }
         let other = lanes.open("app-other".into());
         let (tx, rx) = mpsc::channel();
-        assert!(other.executor().submit(Box::new(move || _ = tx.send(()))));
+        assert!(other.reserve(0).unwrap().submit(Box::new(move || _ = tx.send(()))));
         let served = rx.recv_timeout(Duration::from_secs(5)).is_ok();
         gate.open();
         assert!(served, "the other app's job waited for the greedy app's 30 jobs");
@@ -467,14 +552,67 @@ mod tests {
     }
 
     #[test]
+    fn pending_jobs_and_bytes_are_capped_per_lane_and_per_group_and_given_back() {
+        let lanes = lanes(2);
+        let refused = |result: Result<Arc<dyn crate::host::binding::Executor>, Full>| result.err();
+        let (a1, a2, b, c, d) =
+            (lanes.open("app-a".into()), lanes.open("app-a".into()), lanes.open("app-b".into()), lanes.open("app-c".into()), lanes.open("app-d".into()));
+        let mut kept = vec![a1.reserve(600).unwrap()];
+        assert_eq!(refused(a1.reserve(600)), Some(Full::LaneBytes));
+        kept.push(a1.reserve(400).unwrap());
+        assert_eq!(refused(a2.reserve(600)), Some(Full::GroupBytes));
+        kept.push(a2.reserve(500).unwrap());
+        kept.push(b.reserve(1000).unwrap());
+        kept.push(c.reserve(5000).expect("a lone job past the budget on an empty lane"));
+        assert_eq!(refused(c.reserve(1)), Some(Full::LaneBytes));
+        kept.extend((0..64).map(|_| d.reserve(0).unwrap()));
+        assert_eq!(refused(d.reserve(0)), Some(Full::Jobs));
+        assert_eq!(lanes.held(), [69, 7500]);
+        drop(kept);
+        assert_eq!(lanes.held(), [0, 0], "unsubmitted reservations kept their share");
+        let gate = Arc::new(Gate::default());
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..4 {
+            let (gate, tx) = (gate.clone(), tx.clone());
+            assert!(a1.reserve(250).unwrap().submit(Box::new(move || {
+                gate.wait();
+                _ = tx.send(());
+            })));
+        }
+        assert_eq!(lanes.held(), [4, 1000]);
+        assert_eq!(refused(a2.reserve(501)), Some(Full::GroupBytes));
+        gate.open();
+        for _ in 0..4 {
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        assert!(settles(&lanes, [5, 4, 0, 0]));
+        assert_eq!(lanes.held(), [0, 0], "finished jobs kept their share");
+        let gate = Arc::new(Gate::default());
+        for _ in 0..4 {
+            let gate = gate.clone();
+            assert!(a2.reserve(100).unwrap().submit(Box::new(move || gate.wait())));
+        }
+        let left = b.reserve(300).unwrap();
+        drop((a1, a2, c, d));
+        gate.open();
+        assert!(settles(&lanes, [1, 1, 0, 0]), "{:?}", lanes.census());
+        assert_eq!(lanes.held(), [1, 300]);
+        drop(b);
+        assert_eq!(lanes.held(), [0, 300], "a reservation outlived its lane");
+        drop(left);
+        assert_eq!(lanes.census(), [0, 0, 0, 0]);
+        assert_eq!(lanes.held(), [0, 0]);
+    }
+
+    #[test]
     fn a_panicking_job_leaves_its_lane_running() {
         let lanes = lanes(2);
         let lane = lanes.open("app-a".into());
         let (tx, rx) = mpsc::channel();
         for _ in 0..3 {
-            assert!(lane.executor().submit(Box::new(|| panic!("a lane job panicked on purpose"))));
+            assert!(lane.reserve(0).unwrap().submit(Box::new(|| panic!("a lane job panicked on purpose"))));
         }
-        assert!(lane.executor().submit(Box::new(move || _ = tx.send(()))));
+        assert!(lane.reserve(0).unwrap().submit(Box::new(move || _ = tx.send(()))));
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
         drop(lane);
         assert!(settles(&lanes, [0, 0, 0, 0]), "{:?}", lanes.census());
