@@ -107,7 +107,7 @@ const took = meta.seconds ? `, ${Math.round(meta.seconds / 60)} min` : ''
 const runtime = meta.runtime ?? meta.acdert
 lines.push(`- WPT ${String(meta.wpt).slice(0, 10)}, runtime \`${runtime}\`, ${meta.platform}, ${meta.workers} workers, started ${meta.started}${took}`)
 lines.push('- testharness, reftest and crashtest files; a reftest or crashtest counts as one subtest.')
-lines.push(`- The runner cannot host yet: ${notRun('https')} need https/h2, ${notRun('websocket')} websockets (wptserve's ws port is not the page's), ${notRun('print')} print reftests${notYet ? `; ${notYet} not reached yet` : ''}. Not applicable: see scripts/wpt/not-applicable.`)
+lines.push(`- The runner cannot host yet: ${notRun('h2')} need h2, ${notRun('websocket')} websockets (wptserve's ws port is not the page's), ${notRun('print')} print reftests${notYet ? `; ${notYet} not reached yet` : ''}. Not applicable: see scripts/wpt/not-applicable.`)
 lines.push(`- Ran ${total.files} test files: ${Object.entries(statusCount).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}.`)
 lines.push(`- Subtests: **${total.pass} / ${total.subs} pass (${pct(total.pass, total.subs)})**; files with every subtest passing: ${total.filesAllPass} / ${total.files} (${pct(total.filesAllPass, total.files)}).`)
 lines.push('- A TIMEOUT or ERROR file with no subtests counts as one failing subtest.', '')
@@ -131,7 +131,7 @@ writeFileSync(
       meta,
       total,
       statusCount,
-      notRun: { worker: notRun('worker'), server: notRun('server'), https: notRun('https'), notReached: notYet },
+      notRun: { worker: notRun('worker'), server: notRun('server'), h2: notRun('h2'), notReached: notYet },
       dirs: Object.fromEntries(rows),
       flags: Object.fromEntries(flagStats),
       missing: Object.fromEntries([...missing.entries()].sort((a, b) => b[1].files.size - a[1].files.size).map(([k, v]) => [k, { count: v.count, files: v.files.size }])),

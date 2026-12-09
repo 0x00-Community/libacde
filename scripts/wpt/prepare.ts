@@ -19,7 +19,7 @@ const WORKERS = Number(values.workers)
 const FIRST = Number(values.first)
 
 export type Kind = 'testharness' | 'reftest' | 'crashtest'
-export type Unhosted = 'https' | 'print' | 'websocket'
+export type Unhosted = 'h2' | 'print' | 'websocket'
 export type Reference = { url: string; relation: '==' | '!=' }
 export type Fuzzy = { ref: string | null; maxDifference: [number, number]; totalPixels: [number, number] }
 export type Test = {
@@ -79,7 +79,7 @@ function walk(node: Record<string, unknown>, prefix: string, visit: (path: strin
 
 function unhostedReason(url: string, file: string, kind: Kind | 'print-reftest'): Unhosted | undefined {
   if (kind === 'print-reftest') return 'print'
-  if (/\.(https|h2)\./.test(url.split('?')[0]!) || /\.(https|h2)\./.test(file)) return 'https'
+  if (/\.h2\./.test(url.split('?')[0]!) || /\.h2\./.test(file)) return 'h2'
   if (file.startsWith('websockets/')) return 'websocket'
   return undefined
 }
@@ -155,5 +155,5 @@ const count = (pred: (t: Test) => boolean) => tests.filter(pred).length
 const sha = headOf(WPT)
 writeFileSync(join(WORK, 'wpt-sha'), sha + '\n')
 const kinds = (['testharness', 'reftest', 'crashtest'] as const).map((k) => `${k} ${count((t) => t.kind === k && !t.unhosted)}`).join(', ')
-const unhosted = (['websocket', 'https', 'print'] as const).map((r) => `${r} ${count((t) => t.unhosted === r)}`).join(', ')
+const unhosted = (['websocket', 'h2', 'print'] as const).map((r) => `${r} ${count((t) => t.unhosted === r)}`).join(', ')
 console.log(`wpt ${sha.slice(0, 10)}: ${tests.length} applicable test urls; to run: ${kinds}; the runner cannot host yet: ${unhosted}; not applicable: ${na.length} directories; ${WORKERS} apps in ${WORK}, wptserve on ${SERVE_PORT}`)

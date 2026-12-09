@@ -17,7 +17,9 @@
   `"entry": "/"` 的测试应用 (页面由后端给), 后端 `proxy.ts` 把页面的请求原样转给 wptserve (字节流, 不经 HTTP 客户端改写); 它还原运行时为后端改的
   `Host` / `Origin` / `Referer` (后端看到的是 `localhost`, 见 `docs/agents/web/backend.md`「路由」) 成 `acde.local`, 并换上本目录的 `testharnessreport.js` /
   `testdriver-vendor.js`. wptserve 由 `serve.py` 起: 对外 (模板里) 的端口是 80 / 8001 / 8443 …, 实际监听 `--serve-port` 起的几个端口
-  (缺省 18000), 所以不用 root. 运行器还托管不了的 (不是不适用, 计数, 报告里单列): https / h2 (页面不是 https)、websockets (ws 服务器在另一个端口,
+  (缺省 18000), 所以不用 root. 文件名带 `.https.` 的测试照样经 `http://acde.local` 跑: WPT 用这个标记要求安全上下文, 运行时的页面都是安全上下文
+  (`isSecureContext` 为真, `crypto.subtle` 这类 `[SecureContext]` 接口都在), 只有真要 `https:` 协议或 `HTTPS_ORIGIN` 的子测试会失败, 记在期望里.
+  运行器还托管不了的 (不是不适用, 计数, 报告里单列): h2、websockets (ws 服务器在另一个端口,
   `acde.local:<端口>` 不进后端)、打印 reftest. 跨端口 / 子域名 (`HTTP_PORT2`、`www.`) 的子测试会失败, 记在期望里.
 - 三种测试: testharness (`harness/testharnessreport.js` 收结果; `testdriver-vendor.js` 把 click / send_keys / action_sequence 交给驱动的真实输入);
   reftest (无边框窗口 800x600, 等 `reftest-wait` 去掉、字体就绪、两帧, 截图逐像素比, 按清单的 fuzzy 范围, 参考链, 同一会话缓存参考图);
