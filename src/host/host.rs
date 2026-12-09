@@ -44,7 +44,6 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
         "deserialize" => deserialize,
         "cloneHooks" => clone_hooks,
         "runMicrotasks" => run_microtasks,
-        "digest" => crate::host::crypto::digest,
         "queueMicrotask" => queue_microtask,
         "onTaskEnd" => on_task_end,
         "setReporter" => set_reporter,
@@ -54,6 +53,9 @@ pub fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object>
     let compression = v8::Object::new(scope);
     crate::host::binding::v8::install(scope, compression, crate::host::compression::COMPRESSION);
     bind::set(scope, obj, "compression", compression.into());
+    let crypto = v8::Object::new(scope);
+    crate::host::binding::v8::install(scope, crypto, crate::host::crypto::CRYPTO);
+    bind::set(scope, obj, "crypto", crypto.into());
     obj
 }
 

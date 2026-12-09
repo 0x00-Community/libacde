@@ -3,7 +3,7 @@ import { AbortController, AbortSignal } from './abort'
 import { Blob, File, FileReader } from './blob'
 import { installClone } from './clone'
 import { createConsole } from './console'
-import { Crypto, SubtleCrypto } from './crypto'
+import { Crypto, CryptoKey, SubtleCrypto } from './crypto'
 import { atob, btoa, TextDecoder, TextEncoder } from './encoding'
 import { CloseEvent, CustomEvent, ErrorEvent, Event, EventTarget, MessageEvent, ProgressEvent, PromiseRejectionEvent } from './event'
 import { DOMException, QuotaExceededError } from './exception'
@@ -34,7 +34,7 @@ export function installCore(global: typeof globalThis, native: HostNative, optio
   globals(global, {
     console: createConsole(),
     URL, URLSearchParams, TextEncoder, TextDecoder,
-    Crypto, SubtleCrypto, Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList,
+    Crypto, CryptoKey, SubtleCrypto, Performance, PerformanceEntry, PerformanceMark, PerformanceMeasure, PerformanceObserver, PerformanceObserverEntryList,
     ...(options.window ? { PerformancePaintTiming, PerformanceNavigationTiming, PerformanceTiming, PerformanceNavigation } : {}),
     AbortController, AbortSignal,
     Event, EventTarget, CustomEvent, ErrorEvent, MessageEvent, ProgressEvent, CloseEvent, PromiseRejectionEvent,

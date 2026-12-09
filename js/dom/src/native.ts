@@ -276,6 +276,11 @@ export interface DomStats {
   readonly mallocBytes: number
 }
 
+export interface CryptoNative {
+  digest(algorithm: string, data: Uint8Array): Promise<ArrayBuffer>
+  run(op: string, request: Record<string, unknown>): Promise<unknown>
+}
+
 export interface CompressionNative {
   open(format: string, compress: boolean): number
   push(id: number, chunk: ArrayBuffer | ArrayBufferView): Uint8Array
@@ -348,7 +353,7 @@ export interface HostNative {
   deserialize(bytes: Uint8Array): unknown
   randomBytes(buffer: Uint8Array): void
   randomUUID(): string
-  digest(algorithm: string, data: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer>
+  crypto: CryptoNative
   compression: CompressionNative
 }
 

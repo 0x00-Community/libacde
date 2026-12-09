@@ -1,8 +1,8 @@
-import { createHash, randomFillSync, randomUUID } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomFillSync, randomUUID, timingSafeEqual } from 'node:crypto'
 import { deserialize, serialize } from 'node:v8'
 import zlib from 'node:zlib'
 import vm from 'node:vm'
-import type { CompressionNative, HostNative } from '../../src/native.ts'
+import type { CompressionNative, CryptoNative, HostNative } from '../../src/native.ts'
 
 const HOST_OBJECT = '\u0000acde-host-object'
 
@@ -14,6 +14,7 @@ export class MockHost implements HostNative {
   frameRequests = 0
   context: vm.Context | null = null
   readonly compression: CompressionNative = mockCompression(() => this.context)
+  readonly crypto: CryptoNative = mockCrypto(() => this.context)
   afterTask: () => void = () => {}
   #timers = new Map<number, NodeJS.Timeout>()
   #next = 1
@@ -267,18 +268,6 @@ export class MockHost implements HostNative {
   randomUUID(): string {
     return randomUUID()
   }
-  digest(algorithm: string, data: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer> {
-    const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice() : new Uint8Array(data).slice()
-    const name = { 'SHA-1': 'sha1', 'SHA-256': 'sha256', 'SHA-384': 'sha384', 'SHA-512': 'sha512' }[algorithm]
-    if (!name) throw new TypeError(`digest: unknown algorithm ${algorithm}`)
-    const view = this.context ? vm.runInContext('(n) => new Uint8Array(n)', this.context) as (n: number) => Uint8Array : (n: number) => new Uint8Array(n)
-    return new Promise((resolve) => setTimeout(() => {
-      const hash = createHash(name).update(bytes).digest()
-      const out = view(hash.length)
-      out.set(hash)
-      resolve(out.buffer as ArrayBuffer)
-    }, 0))
-  }
 }
 
 const CODERS: Record<string, [(b: Uint8Array) => Uint8Array, (b: Uint8Array) => Uint8Array]> = {
@@ -316,6 +305,80 @@ function mockCompression(context: () => vm.Context | null): CompressionNative {
     },
     close(id) {
       open.delete(id)
+    },
+  }
+}
+
+const HASHES: Record<string, string> = { 'SHA-1': 'sha1', 'SHA-256': 'sha256', 'SHA-384': 'sha384', 'SHA-512': 'sha512' }
+
+class MockCryptoError extends Error {
+  constructor(message: string, readonly code: string) {
+    super(message)
+  }
+}
+
+function mockCrypto(context: () => vm.Context | null): CryptoNative {
+  const buffer = (data: Uint8Array): ArrayBuffer => {
+    const make = context() ? vm.runInContext('(n) => new ArrayBuffer(n)', context()!) as (n: number) => ArrayBuffer : (n: number) => new ArrayBuffer(n)
+    const out = make(data.length)
+    new Uint8Array(out).set(data)
+    return out
+  }
+  const later = <T>(work: () => T): Promise<T> => new Promise((resolve, reject) => setTimeout(() => {
+    try {
+      resolve(work())
+    } catch (error) {
+      reject(error)
+    }
+  }, 0))
+  const aesGcm = (request: Record<string, unknown>, encrypt: boolean): Uint8Array => {
+    const key = request.key as Uint8Array
+    const iv = request.iv as Uint8Array
+    const tag = (request.tagLength as number) / 8
+    const data = request.data as Uint8Array
+    const name = `aes-${key.length * 8}-gcm` as 'aes-128-gcm'
+    if (encrypt) {
+      const cipher = createCipheriv(name, key, iv, { authTagLength: tag })
+      if (request.additionalData) cipher.setAAD(request.additionalData as Uint8Array)
+      return Buffer.concat([cipher.update(data), cipher.final(), cipher.getAuthTag()])
+    }
+    if (data.length < tag) throw new MockCryptoError('The AES-GCM ciphertext is shorter than the tag', 'OperationError')
+    const decipher = createDecipheriv(name, key, iv, { authTagLength: tag })
+    if (request.additionalData) decipher.setAAD(request.additionalData as Uint8Array)
+    decipher.setAuthTag(data.subarray(data.length - tag))
+    try {
+      return Buffer.concat([decipher.update(data.subarray(0, data.length - tag)), decipher.final()])
+    } catch {
+      throw new MockCryptoError('The AES-GCM tag does not match', 'OperationError')
+    }
+  }
+  return {
+    digest(algorithm, data) {
+      const name = HASHES[algorithm]
+      if (!name) throw new TypeError(`digest: unknown algorithm ${algorithm}`)
+      const bytes = data.slice()
+      return later(() => buffer(createHash(name).update(bytes).digest()))
+    },
+    run(op, request) {
+      return later(() => {
+        const alg = request.alg as string
+        const mac = () => createHmac(HASHES[request.hash as string]!, request.key as Uint8Array).update(request.data as Uint8Array).digest()
+        if (op === 'generate' && (alg === 'HMAC' || alg.startsWith('AES-'))) {
+          const bits = request.length as number
+          const out = new Uint8Array(Math.ceil(bits / 8))
+          randomFillSync(out)
+          if (bits % 8) out[out.length - 1]! &= 0xff << (8 - (bits % 8))
+          return out
+        }
+        if (op === 'sign' && alg === 'HMAC') return buffer(mac())
+        if (op === 'verify' && alg === 'HMAC') {
+          const signature = request.signature as Uint8Array
+          const expected = mac()
+          return signature.length === expected.length && timingSafeEqual(expected, signature)
+        }
+        if ((op === 'encrypt' || op === 'decrypt') && alg === 'AES-GCM') return buffer(aesGcm(request, op === 'encrypt'))
+        throw new MockCryptoError(`The mock host does not run ${op} for ${alg}`, 'NotSupportedError')
+      })
     },
   }
 }

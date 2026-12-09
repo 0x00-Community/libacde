@@ -106,15 +106,6 @@ impl Pool {
         }
         Pool { tx: std::sync::Mutex::new(tx) }
     }
-
-    pub fn run<T: Send + 'static>(&self, scope: &mut v8::PinScope, rv: &mut v8::ReturnValue, work: impl FnOnce() -> T + Send + 'static, settle: Settle<T>) {
-        let Some((token, job)) = settled(scope, rv, work, settle) else { return };
-        let sent = self.tx.lock().map_err(|_| ()).and_then(|tx| tx.send(job).map_err(|_| ()));
-        if sent.is_err() {
-            unsettle(rv, token);
-            bind::throw_error(scope, "the pool's threads are gone");
-        }
-    }
 }
 
 pub struct Queue {

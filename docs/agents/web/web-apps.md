@@ -822,18 +822,37 @@
   `visibility` 可见、自己和祖先的 `opacity` 不是 0 (跳过 `display: none` 的子树; 每帧最多看 3000 个节点, 没看完下一帧接着看;
   看完而 DOM 没变 (`realm` 的 `version`) 就不再看, 只每 30 帧再看一遍, 因为图片和网页字体加载完不改 DOM; 没看的帧也不查背景); 有就记 `first-paint` 和
   `first-contentful-paint` (时刻是这次渲染更新的), 根元素或 `<body>` 背景不是透明也不是白色时 `first-paint` 先记. 页面隐藏时不记.
-- **`crypto.subtle`** (acde-dom `core/crypto.ts` `SubtleCrypto`, src/host `crypto.rs`): 只有 `digest(algorithm, data)`, SHA-1 / SHA-256 / SHA-384 /
-  SHA-512. 照 WebCrypto: `algorithm` 是字符串或 `{name}`, 名字按 ASCII 不分大小写规范化, 不认识的 reject `NotSupportedError`, `{}` (没有 `name`)、
-  `data` 不是 `ArrayBuffer` / 视图 (共享或可变长的也不行)、参数不够、`this` 不是 `SubtleCrypto` 都 reject `TypeError`, 不同步抛.
-  `data` 在调用时复制 (之后改原数组不影响结果), 在 `acde-digest` 线程池 (2 个线程, 第一次用时建, `offload::Pool`) 算, 结果是新的 `ArrayBuffer`.
-  `crypto.subtle` 是 `Crypto` 原型上的取值器, 每次同一个对象 (`[SameObject]`); 全局有 `SubtleCrypto` 接口, `new SubtleCrypto()` 是
-  `TypeError: Illegal constructor` (同浏览器). 页面和 worker 都有 (`installCore`). sha1 用 `sha1` 包 (digest 0.10), 其余用 `sha2` (digest 0.11).
+- **`crypto.subtle`** (https://w3c.github.io/webcrypto/, acde-dom `core/crypto/`, src/host `crypto/` 的 `CRYPTO` 表, 装在 `host.crypto` 上): 全部方法
+  (`encrypt` / `decrypt` / `sign` / `verify` / `digest` / `generateKey` / `deriveKey` / `deriveBits` / `importKey` / `exportKey` / `wrapKey` / `unwrapKey`) 和
+  `CryptoKey`. 算法: RSASSA-PKCS1-v1_5、RSA-PSS、RSA-OAEP (哈希 SHA-1/256/384/512, 模长 1024–16384 位且是 8 的倍数才能生成, 导入收 256–16384 位)、
+  ECDSA 和 ECDH (P-256 / P-384 / P-521)、Ed25519、X25519、AES-CTR / AES-CBC / AES-GCM / AES-KW (128/192/256 位)、HMAC、SHA-1/256/384/512、HKDF、PBKDF2;
+  格式 raw / spki / pkcs8 / jwk 照各算法的登记表. 没有 Ed448 / X448 和 `modern-algos` 草案里的算法 (ML-KEM、ML-DSA、ChaCha20-Poly1305、SHA-3、Argon2 …), 它们报 `NotSupportedError`.
+  - JS 一侧 (`core/crypto/`) 照规范做所有在原生之前的事: WebIDL 参数转换 (`idl.ts`: `AlgorithmIdentifier`、`[EnforceRange]`、`BufferSource` 不收共享或可变长的、
+    `sequence<KeyUsage>` (枚举按 WPT `interfaces/webcrypto-modern-algos.idl` 多收 `encapsulateKey` / `encapsulateBits` / `decapsulateKey` / `decapsulateBits`,
+    同 Chrome 和 Firefox; 现有算法都不认它们, 用途检查照常报 `SyntaxError`)、`KeyFormat`、`(BufferSource or JsonWebKey)`), 算法规范化 (`normalize.ts`: 每种操作一张登记表, 名字按 ASCII 不分大小写
+    (U+212A 不算 K), 先按 `Algorithm` 读一次 `name` 再按目标字典读一遍, 成员按字典继承次序、每层按字典序读; `BufferSource` 成员复制, `hash` 再按 `digest`
+    规范化), 方法的步骤 (`index.ts`: 参数错误、规范化错误都是 reject 不同步抛; 名字不配、用途不含这个操作是 `InvalidAccessError`; 私钥和对称密钥用途为空是
+    `SyntaxError`; `exportKey` 先看算法能不能导出 (`HKDF` / `PBKDF2` 不能, `NotSupportedError`) 再看 `extractable`; `wrapKey` 先按 `wrapKey` 规范化, 不行再按
+    `encrypt`, `unwrapKey` 对应 `unwrapKey` / `decrypt`; jwk 包装时是 `JSON.stringify` 的 UTF-8), 各算法的导入导出检查 (`algorithms.ts`: 用途子集、
+    JWK 的 `kty` / `use` / `key_ops` (重复也是 `DataError`) / `ext` / `alg` / `crv`、HMAC 的 `length`、AES 长度、RSA 生成参数、ECDH / X25519 的对端检查和
+    长度上限) 和 JWK (`jwk.ts`: `JsonWebKey` 字典按字典序读, base64url 不带填充、非法字符是 `DataError`; 导出的 JWK 也按字典序给成员).
+  - `CryptoKey` (`key.ts`) 的槽在私有字段里: `type`、`extractable`、内部的算法字典、用途 (按规范的次序去重)、密钥材料 (对称是原始字节, 公钥是 SPKI DER,
+    私钥是 PKCS#8 DER, 导入时就规范化: EC 私钥带公钥点、不带参数, 压缩点解开). `algorithm` 和 `usages` 是缓存的对象, 每次同一个.
+  - 原生一侧 (`src/host/crypto/`): `digest(name, data)` 和 `run(op, request)` 两个方法, 都返回 `Later`, 在 `acde-crypto` 线程池 (2 个线程) 上算.
+    `op` 是 `generate` / `import` / `export` / `encrypt` / `decrypt` / `sign` / `verify` / `derive`, `request` 是一个对象 (`alg`、`hash`、`curve`、`key` (密钥材料)、
+    `data` 等). 失败是带 `code` 的错误, `code` 是 DOMException 的名字, JS 换成 `DOMException`. 每次操作从 DER 重新解析密钥 (RSA 私钥每次做一遍校验和预计算).
+    全部用 RustCrypto 的包 (纯 Rust; `aes` / `cbc` / `hmac` / `sha1` / `sha2` 原来就有): `ctr`、`ghash` (AES-GCM 由 `ghash` + `ctr` 照 SP 800-38D 拼出来,
+    因为 `aes-gcm` 包的 nonce 长度是类型参数, WebCrypto 的 IV 长度任意; 单元测试对 NIST 的向量, 包括 96 位以外的 IV)、`aes-kw`、`pbkdf2`、`hkdf`、`p256` / `p384` /
+    `p521`、`rsa`、`ed25519-dalek` (`verify_strict`: 小阶点和非规范的 R 都验不过, 同规范)、`x25519-dalek` (全零的共享密钥是 `OperationError`)、
+    `pkcs8` / `spki` / `sec1` / `der` (DER 的读写, `asn1.rs`). ring 只在 rustls 里, 做不了 RSA 生成、OAEP、导出私钥、AES-CBC/CTR/KW、P-521, 所以没用.
+  `crypto.subtle` 是 `Crypto` 原型上的取值器, 每次同一个对象 (`[SameObject]`); `new SubtleCrypto()` / `new CryptoKey()` 是 `TypeError: Illegal constructor`.
+  页面和 worker 都有 (`installCore`).
 - **压缩流** (acde-dom `core/streams/compression.ts` 的 `CompressionStream` / `DecompressionStream`, src/host `compression.rs` 的 `COMPRESSION` 表): 格式是 `gzip`、`deflate`、
   `deflate-raw`, 别的在构造时抛 `TypeError`. 每个流在原生一侧开一个 flate2 的编码器或解码器 (`open`, 线程局部的表里按编号存), 每块经 `push` 交过去,
   当场拿回已经产出的字节 (空的不入队), 结束时 `finish` 取出剩下的并关掉; 数据损坏、被截断或结束后还有多余字节时 `push` / `finish` 报 `TypeError`,
   流随之出错, 原生一侧同时关掉; 流被取消 (transformer 的 `cancel`) 时 `close`. 表在 `host.compression` 上 (`host::object`),
   页面和 worker 都有.
-- **还没有**: Shadow DOM 只有样式的封装 (见 `docs/agents/web/wrappers.md`「ShadowRoot」): 影子根的孩子和宿主的 light 孩子按原生顺序排版、没有 slot 的分配和事件的重定向, `querySelector` 不分树; 规则的 `style` (`CSSStyleRule.style`) 是一份拷贝, 改它不回写表; 节点被别的文档收养 (`adoptNode`、插进别的文档) 时影子根的 `adoptedStyleSheets` 不按规范清空; XML 文档里的样式表处理指令 (`<?xml-stylesheet?>`)、从文件读的页面 (`PageSource.html`) 只认 `.html` 入口 (`.xhtml` 文件不按 XML 解析)、页面按响应的字符编码解码 (现在总按 UTF-8)、`speechSynthesis`; `<select>` 的 `appearance: base-select` / `::picker(select)`、`<datalist>`、Storage Buckets、`SharedWorker` 和 Service Worker、`crypto.subtle` 除 `digest` 以外的方法 (`encrypt` / `sign` / `importKey` / `generateKey` / `deriveBits` … 都不在 `SubtleCrypto.prototype` 上, 也没有 `CryptoKey`)、全屏、`:target`、WebGL 版的 `OffscreenCanvas`; 从别的主机 `import` ES 模块 (`modules.rs`; `blob:` 和 `data:` 模块可以: `compile_graph` 经 `host.setModuleBytes` 登记的 acde-dom `moduleBytes` 同步取字节, 只认 JavaScript MIME 类型, 和 fetch 走同一个 `inline`).
+- **还没有**: Shadow DOM 只有样式的封装 (见 `docs/agents/web/wrappers.md`「ShadowRoot」): 影子根的孩子和宿主的 light 孩子按原生顺序排版、没有 slot 的分配和事件的重定向, `querySelector` 不分树; 规则的 `style` (`CSSStyleRule.style`) 是一份拷贝, 改它不回写表; 节点被别的文档收养 (`adoptNode`、插进别的文档) 时影子根的 `adoptedStyleSheets` 不按规范清空; XML 文档里的样式表处理指令 (`<?xml-stylesheet?>`)、从文件读的页面 (`PageSource.html`) 只认 `.html` 入口 (`.xhtml` 文件不按 XML 解析)、页面按响应的字符编码解码 (现在总按 UTF-8)、`speechSynthesis`; `<select>` 的 `appearance: base-select` / `::picker(select)`、`<datalist>`、Storage Buckets、`SharedWorker` 和 Service Worker、`crypto.subtle` 的 Ed448 / X448 和 `modern-algos` 草案的算法、全屏、`:target`、WebGL 版的 `OffscreenCanvas`; 从别的主机 `import` ES 模块 (`modules.rs`; `blob:` 和 `data:` 模块可以: `compile_graph` 经 `host.setModuleBytes` 登记的 acde-dom `moduleBytes` 同步取字节, 只认 JavaScript MIME 类型, 和 fetch 走同一个 `inline`).
 - **指针事件** (https://w3c.github.io/pointerevents/, acde-dom `dom/input.ts` / `dom/events.ts`): 一个指针, 鼠标或数位笔. 鼠标: `pointerId` 1, `pointerType`
   `'mouse'`, `isPrimary` true, `width` / `height` 1, `pressure` 按着按钮时 0.5、否则 0 (规范给鼠标的值), `tiltX` / `tiltY` / `twist` /
   `tangentialPressure` 0. 宿主给的事件带 `pen` (model `Event.pen`, 见下) 时是数位笔: `pointerId` 2, `pointerType` `'pen'`, `pressure` /
