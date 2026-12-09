@@ -71,7 +71,7 @@ describe('the single-app launcher', () => {
     assert.deepEqual([init.services, init.tier.shell, init.app?.id], [{}, [], 'hello'])
   })
 
-  test('a window asked to open at a page of the app (apps.open path) has that address; anything else falls back to the entry', () => {
+  test('a window asked to open at a page of the app (apps.open path, window.open) has that address; anything else falls back to the entry', () => {
     const found = lookup({ '/w/package.json': pkg([app('hello')]) }).find('/w', [], '/')
     const place = {
       width: 800, height: 600, scale: 1, languages: { language: 'en-US' }, navigator: hostNavigator('linux'),
@@ -80,7 +80,8 @@ describe('the single-app launcher', () => {
     }
     assert.equal(webInit(found, 1n, place, { path: '/__start.html?bw=3' }).url, 'http://acde.local/__start.html?bw=3')
     const entry = webInit(found, 1n, place).url
-    for (const path of ['//evil.example/x', 'x.html', '/a#b', null]) assert.equal(webInit(found, 1n, place, { path }).url, entry, String(path))
+    assert.equal(webInit(found, 1n, place, { path: '/a#b' }).url, 'http://acde.local/a#b', 'window.open keeps the fragment of the page it opens')
+    for (const path of ['//evil.example/x', 'x.html', null]) assert.equal(webInit(found, 1n, place, { path }).url, entry, String(path))
     const served = lookup({ '/s/package.json': pkg([{ ...app('srv', '/app/srv/'), backend: { entry: '/app/srv/backend/server.js' } }]) }).find('/s', [], '/')
     assert.deepEqual([webInit(served, 1n, place).url, webInit(served, 1n, place, { path: '/?bw=3' }).url], [null, 'http://acde.local/?bw=3'])
   })
@@ -138,6 +139,16 @@ describe('where the single-app launcher sends a page call', () => {
     assert.equal(route('session', 'lock', [], alone), 'session')
     assert.equal(route('lock', 'unlock', ['pw'], alone), 'lock')
     assert.equal(route('desktops', 'list', [], alone), 'session')
+  })
+
+  test('in a single-app session, opening apps and windows goes to the session that owns the host window', () => {
+    const seated = { ...alone, opens: true }
+    for (const [service, method] of [['apps', 'open'], ['window', 'open'], ['window', 'opened'], ['window', 'openUrl']] as const) {
+      assert.equal(route(service, method, [], seated), 'open', `${service}.${method}`)
+      assert.notEqual(route(service, method, [], alone), 'open', `${service}.${method} without a session`)
+      assert.equal(route(service, method, [], { ...managed, opens: true }), 'manager', `${service}.${method} managed`)
+    }
+    assert.equal(route('apps', 'list', [], seated), 'unsupported')
   })
 
   test('with a manager: window state, reload and capabilities stay here, everything else goes to the manager', () => {

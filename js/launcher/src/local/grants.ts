@@ -1,4 +1,4 @@
-import { API_LEVEL, Manifest, SHARED_PLACES, SHELL_MODULES } from '@acde/api/manifest'
+import { API_LEVEL, Manifest, SHARED_PLACES, SHELL_MODULES, type AppManifest } from '@acde/api/manifest'
 import type { Welcome } from '../manager/manager'
 import { join } from '../../../page/src/sys/path'
 import { xdgHome } from '../../../page/src/sys/os'
@@ -124,14 +124,14 @@ export class LocalGrants {
       shell(service)
       return 'manager'
     }
-    const plain = ['window.ready', 'window.setTitle', 'window.setMenus', 'window.requestAttention', 'window.openUrl', 'page.shown', 'page.notify', 'apps.list']
+    const plain = ['window.ready', 'window.setTitle', 'window.setMenus', 'window.requestAttention', 'window.openUrl', 'window.open', 'window.opened', 'page.shown', 'page.notify', 'apps.list']
     if (plain.includes(call)) return 'manager'
     if (call === 'actions.event') {
       if (!app) throw forbidden('actions.event: only an app\'s page answers the operations handed to it')
       return 'manager'
     }
     if (call === 'apps.open') {
-      this.#mayOpen(peer, args)
+      if (!desktop) mayOpen(app?.app ?? null, args)
       return 'manager'
     }
     if (call === 'apps.openPath' || call === 'apps.handlers') {
@@ -167,23 +167,20 @@ export class LocalGrants {
     if ((SHELL_MODULES as readonly string[]).includes(service) && (granted as readonly string[]).includes(service)) return
     throw forbidden(`service ${peer.service} may call acde:${service} only if the desktop lists it in the service's modules`)
   }
+}
 
-  #mayOpen(peer: Peer, args: readonly unknown[]): void {
-    if (peer.kind === 'desktop') return
-    const caller = peer.app ? (this.#registry().app(peer.app) ?? null) : null
-    const label = caller?.app.label ?? 'this caller'
-    const [target, request] = typeof args[0] === 'string' ? [args[0], args[1]] : [null, args[0]]
-    const kind = (request as { kind?: unknown } | null | undefined)?.kind
-    if (target === null) {
-      if (kind !== 'open-file' && kind !== 'open-link') throw badRequest('apps.open needs an app id or a system request (open-file, open-link)')
-      if (caller && declares(caller, 'openFiles')) return
-      throw forbidden(`opening files and links by type needs "openFiles" in the capabilities of ${label}`)
-    }
-    if (kind === 'open-file' && !(caller && declares(caller, 'openFiles'))) {
-      throw forbidden(`handing a file to ${target} needs "openFiles" in the capabilities of ${label}`)
-    }
-    const open = (caller?.app.capabilities as Record<string, unknown> | undefined)?.['open']
-    if (open === true || (Array.isArray(open) && open.includes(target))) return
-    throw forbidden(`open ${target} needs "open" (true or a list with ${target}) in the capabilities of ${label}`)
+export function mayOpen(caller: AppManifest | null, args: readonly unknown[]): void {
+  const label = caller?.label ?? 'this caller'
+  const holds = (capability: string) => !!(caller?.capabilities as Record<string, unknown> | undefined)?.[capability]
+  const [target, request] = typeof args[0] === 'string' ? [args[0], args[1]] : [null, args[0]]
+  const kind = (request as { kind?: unknown } | null | undefined)?.kind
+  if (target === null) {
+    if (kind !== 'open-file' && kind !== 'open-link') throw badRequest('apps.open needs an app id or a system request (open-file, open-link)')
+    if (holds('openFiles')) return
+    throw forbidden(`opening files and links by type needs "openFiles" in the capabilities of ${label}`)
   }
+  if (kind === 'open-file' && !holds('openFiles')) throw forbidden(`handing a file to ${target} needs "openFiles" in the capabilities of ${label}`)
+  const open = (caller?.capabilities as Record<string, unknown> | undefined)?.['open']
+  if (open === true || (Array.isArray(open) && open.includes(target))) return
+  throw forbidden(`open ${target} needs "open" (true or a list with ${target}) in the capabilities of ${label}`)
 }
