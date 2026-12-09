@@ -41,6 +41,7 @@ import { BackendCallsHost, hostMessageBox, mayChoose } from './backend/calls'
 import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePortal, type Glass, WallToneOf } from './app/appearance'
 import { PagePort } from './manager/pageport'
 import { LentCallbacks } from './manager/lent'
+import { StorageHold } from './app/storage'
 import type { Grant, GrantOptions, LauncherShell } from './shell'
 
 interface LauncherNatives extends Natives {
@@ -103,6 +104,7 @@ class Launcher {
   readonly #seat: Seat | null
   #grants: WebGrants | null = null
   #tier: WebTier | null = null
+  readonly #storage = new StorageHold(() => sys())
 
   constructor(natives: LauncherNatives, readonly session: Session, readonly manager: ManagerLink | null, readonly args: LaunchArgs, seat: Seat | null = null) {
     this.#seat = seat
@@ -385,12 +387,14 @@ class Launcher {
     const rpc = new Rpc((message) => thread.post(message))
     rpc.serve((service, method, args) => this.#serve(service, method, args))
     const env = { ...Launcher.env(), ...(this.#shell.socketName && { WAYLAND_DISPLAY: this.#shell.socketName }) }
+    const grants = this.#grants ?? this.session.grants ?? {} as WebGrants
+    this.#storage.hold(grants.storage)
     const thread = sys().spawnWeb(init.name, init, this.session.heapMb ?? HEAP_MB, env, (message) => this.#fromPage(message, rpc), (code, reason) => {
       rpc.fail(Inspect.PAGE_GONE)
       if (this.#reloading) return this.#respawn()
       if (reason) process.stderr.write(`acdev: ${init.name} stopped: ${reason}\n`)
       this.#end(code, `the page ${init.name} stopped${reason ? `: ${reason}` : ''}`)
-    }, this.#grants ?? this.session.grants ?? {} as WebGrants)
+    }, grants)
     this.#rpc = rpc
     this.#thread = thread
     this.#init = init
@@ -771,10 +775,14 @@ class Launcher {
       })
     }
     this.#trace?.left(this.#ended)
-    await this.#dev.settle(Launcher.DEV_SETTLE_MS)
-    this.#port?.close()
-    await this.#backend?.close()
-    if (!this.#seat) await SharedBackend.stopAll()
+    try {
+      await this.#dev.settle(Launcher.DEV_SETTLE_MS)
+      this.#port?.close()
+      await this.#backend?.close()
+      if (!this.#seat) await SharedBackend.stopAll()
+    } finally {
+      this.#storage.release()
+    }
     return this.#ended
   }
 

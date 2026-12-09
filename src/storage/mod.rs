@@ -238,6 +238,28 @@ mod tests {
         let c = Lease::open(place);
         assert_eq!(c.local().get(&text("k")), Some(text("v")));
     }
+
+    #[test]
+    fn a_held_lease_keeps_session_cookies_and_memory_storage_from_one_page_to_the_next() {
+        let dir = TempDir::new("held");
+        for place in
+            [Place { key: "held-memory".into(), dir: None, legacy: None }, Place { key: "held-disk".into(), dir: Some(dir.0.join("app-x")), legacy: None }]
+        {
+            let session = |name: &'static str| NewCookie { name, value: "1", path: "/", expires: None, http_only: true, from_script: false };
+            let window = Lease::open(place.clone());
+            let page = Lease::open(place.clone());
+            page.cookies().set(session("sid"), 1000.0);
+            page.local().set(text("k"), text("v"), 1, "").unwrap();
+            drop(page);
+            let next = Lease::open(place.clone());
+            assert_eq!(next.cookies().matching("/", false, 1000.0), vec![("sid".into(), "1".into())], "{}", place.key);
+            assert_eq!(next.local().get(&text("k")), Some(text("v")), "{}", place.key);
+            drop(next);
+            drop(window);
+            let after = Lease::open(place.clone());
+            assert_eq!(after.cookies().matching("/", false, 1000.0), vec![], "{}: the session ends with the last lease", place.key);
+        }
+    }
 }
 
 #[cfg(test)]

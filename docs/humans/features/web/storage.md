@@ -36,7 +36,7 @@ IndexedDB is complete enough to run promise wrappers such as `idb` exactly as in
 
 ## Cookies
 
-`document.cookie` and the `Cookie` / `Set-Cookie` headers of same-origin requests (the app's own backend) share one cookie jar per app. Cookies with `Expires` or `Max-Age` are saved; session cookies last until the runtime exits. Scripts never see `HttpOnly` cookies. Every other host is a third party to `acde.local`, so cross-origin requests neither send nor store cookies, as Safari's third-party cookie blocking does.
+`document.cookie` and the `Cookie` / `Set-Cookie` headers of same-origin requests (the app's own backend) share one cookie jar per app. Cookies with `Expires` or `Max-Age` are saved. Session cookies live in memory for the browsing session, which is one run of the app: reloads and full-page navigations keep them, and they go when the app's last window closes. Scripts never see `HttpOnly` cookies. Every other host is a third party to `acde.local`, so cross-origin requests neither send nor store cookies, as Safari's third-party cookie blocking does.
 
 ## The Cache API
 

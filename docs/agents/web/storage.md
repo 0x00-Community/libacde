@@ -2,8 +2,11 @@
 
 - **网页存储** (src/storage `acde-storage`, src/host `storage.rs`, acde-dom `src/storage/`): 所有 web 都是同一个进程里的线程, 存储按
   **分区**放在进程里共享: 每个应用一个 (`app-<id>`), 每个桌面一个 (`desktop-<id>`), 登录页 `greeter` (只在内存). Broker 在 `#spawn` 时把
-  `{key, dir, legacy}` 作为 grant 交给 web (acde-host `storage.ts` `StoragePlaces`), Rust 用 `Lease` 引用分区, 最后一个 web 退出时写盘并放掉;
-  进程退出前 `acde_storage::flush_all()`. 目录 `$ACDE_STORAGE/<key>/` (默认 `$XDG_DATA_HOME/acde/storage`), 文件是 SQLite (rusqlite 自带的,
+  `{key, dir, legacy}` 作为 grant 交给 web (acde-host `storage.ts` `StoragePlaces`), Rust 用 `Lease` 引用分区, 最后一个租约放掉时写盘并放掉
+  (内存分区的内容就没了); 进程退出前 `acde_storage::flush_all()`.
+  - 谁持租约: 每个 web (页面、它的 worker 和 iframe) 各一个; 窗口的启动器另持一个 (`js/launcher/src/app/storage.ts` `StorageHold`, 启动器原生
+    `holdStorage(place)` / `releaseStorage(id)`, `src/host/storage/mod.rs` `HOLD`), 起页面线程前拿, 启动器结束 (`run` 收尾) 才放, 换了存储位置先拿新的再放旧的.
+    所以重载和跨文档导航 (页面线程换一条) 时分区一直在: 会话 cookie 和内存分区的 localStorage、IndexedDB 都留着, 和浏览器同一个标签页一样. 目录 `$ACDE_STORAGE/<key>/` (默认 `$XDG_DATA_HOME/acde/storage`), 文件是 SQLite (rusqlite 自带的,
   WAL, 坏了挪成 `.bad-<毫秒>` 再从空的开始, 打不开就只在内存里, 都打 warn).
   - `localStorage`: 同一应用的所有窗口共用一份 (`LocalArea`, 内存里的表是准的, 改动由 `acde-storage` 线程按顺序批量写进
     `localstorage.sqlite3`); 键和值按 UTF-16 存 (单独的代理项原样保留); 配额 5 MiB, 按键和值的 UTF-16 码元数算, 超了 `setItem` 抛
@@ -56,8 +59,8 @@
   - **配额**: IndexedDB 和私有文件系统现在不按 `estimate()` 的 quota 拒绝写入 (不会抛 `QuotaExceededError`), 是缺口; 页面本来就能经
     `sys` 写任意文件 (见 `docs/agents/runtime/webs.md`「沙箱」), 所以这不是安全边界的问题, 是和浏览器行为的差别.
   - **cookie** (`document.cookie`, 同源请求的 `Cookie` / `Set-Cookie`): 解析在 acde-dom `core/backend.ts`, 存在分区的 `CookieJar`
-    (src/storage `cookies.rs`): 同一应用的窗口共用; 有 `Expires` / `Max-Age` 的写进 `cookies.sqlite3`, 会话 cookie 只在进程里
-    (运行时退出就没了, 和浏览器关掉一样); 按路径长、再按创建先后排; 脚本碰不到 `HttpOnly`.
+    (src/storage `cookies.rs`): 同一应用的窗口共用; 有 `Expires` / `Max-Age` 的写进 `cookies.sqlite3`, 会话 cookie 只在分区的内存里:
+    重载和导航都留着, 应用最后一个窗口关掉 (分区放掉) 才没 (浏览会话 = 应用这一次运行; acdes 里每个实例一个进程, 即这个实例关掉); 按路径长、再按创建先后排; 脚本碰不到 `HttpOnly`.
   - **Cache API** (`caches`, `Cache` / `CacheStorage`, acde-dom `storage/cache.ts`, src/storage `caches.rs`, src/host `storage/caches.rs`):
     `caches.sqlite3`, 每个缓存一行 (按创建先后), 条目存请求的 URL (含 `#片段`)、方法、请求头, 回应的 status / statusText / type / url /
     redirected (JSON)、回应头和整段 body. 匹配在 Rust 里照规范的「request matches cached item」: 比的时候去掉片段, `ignoreSearch` 再去掉
