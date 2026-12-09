@@ -89,7 +89,7 @@ thiserror = { version = "=2.0.21", default-features = false }
 bitflags = "=2.13.2"
 # runtime
 jiff = "=0.2.46"
-serde = { version = "=1.0.229", features = ["derive"] }
+serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["preserve_order", "float_roundtrip"] }
 ntex = { version = "=4.12.3", features = ["rustls"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }

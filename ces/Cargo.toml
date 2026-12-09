@@ -247,7 +247,7 @@ default-features = false
 version = "=0.7.1"
 
 [dependencies.serde]
-version = "=1.0.229"
+version = "=1.0.230"
 features = ["derive"]
 
 [dependencies.serde_json]
