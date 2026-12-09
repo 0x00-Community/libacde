@@ -190,10 +190,17 @@ fn answer_within<T: Send + 'static>(settle: Settle, wait: Duration, fallback: T,
 
 fn drag_icon(input: &Input) -> Option<DragImage> {
     let (width, height) = (number(input.get("width"))? as u32, number(input.get("height"))? as u32);
+    let (side, area) = crate::render::canvas_limits();
+    if width == 0 || height == 0 || width > side || height > side || u64::from(width) * u64::from(height) > area {
+        return None;
+    }
     let hotspot = (number(input.get("hotX")).unwrap_or(0.0) as i32, number(input.get("hotY")).unwrap_or(0.0) as i32);
     let scene = match number(input.get("picture")).and_then(|id| crate::host::dom::take_picture(id as u32)) {
         Some(scene) => scene,
-        None => crate::render::Capture::bitmap(width, height, input.get("rgba")?.bytes().filter(|b| b.len() == (width * height * 4) as usize)?.to_vec()),
+        None => {
+            let rgba = input.get("rgba")?.bytes().filter(|b| crate::host::binding::rgba_len(width, height) == Some(b.len()))?;
+            crate::render::Capture::bitmap(width, height, rgba.to_vec())
+        }
     };
     Some(DragImage { width, height, scene, hotspot })
 }
@@ -575,11 +582,16 @@ mod tests {
     struct Heard {
         events: Mutex<Vec<Event>>,
         commands: Mutex<Vec<&'static str>>,
+        icons: Mutex<Vec<Option<(u32, u32)>>>,
     }
 
     impl Heard {
         fn commands(&self) -> Vec<&'static str> {
             self.commands.lock().unwrap().clone()
+        }
+
+        fn icons(&self) -> Vec<Option<(u32, u32)>> {
+            self.icons.lock().unwrap().clone()
         }
 
         fn input(&self, kind: &str, key: Option<&str>) {
@@ -634,7 +646,10 @@ mod tests {
                     "clipboardTypes"
                 }
                 SurfaceCommand::SetClipboard(_) => "setClipboard",
-                SurfaceCommand::StartDrag(..) => "startDrag",
+                SurfaceCommand::StartDrag(_, icon) => {
+                    self.0.icons.lock().unwrap().push(icon.map(|icon| (icon.width, icon.height)));
+                    "startDrag"
+                }
                 SurfaceCommand::State(_) => "requestState",
                 SurfaceCommand::Activate => "requestActivate",
                 SurfaceCommand::Grab(_, true) => "requestGrab",
@@ -727,6 +742,23 @@ mod tests {
             assert_eq!(eval(drag), "sent");
             assert_eq!(eval(drag), "NotAllowedError", "one press, one drag");
             assert_eq!(heard.commands(), ["startDrag"]);
+        });
+    }
+
+    #[test]
+    fn a_drag_icon_beyond_the_canvas_limits_is_left_out() {
+        with_window(Realm::Window, |heard, eval, _| {
+            let icons = [
+                ("{ width: 2, height: 2, rgba: new Uint8Array(16) }", Some((2, 2))),
+                ("{ width: 40000, height: 1, rgba: new Uint8Array(160000) }", None),
+                ("{ width: 65536, height: 16384, rgba: new Uint8Array(0) }", None),
+            ];
+            for (icon, kept) in icons {
+                heard.input("pointerdown", None);
+                eval("surface.pump()");
+                assert_eq!(eval(&format!("attempt(() => surface.startDrag({{ 'text/plain': 'x' }}, {icon}))")), "sent", "{icon}");
+                assert_eq!(heard.icons().pop().flatten(), kept, "{icon}");
+            }
         });
     }
 
