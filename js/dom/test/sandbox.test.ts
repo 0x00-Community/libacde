@@ -159,7 +159,7 @@ function parentFrames(): { native: IframesNative; send: (frame: number, kind: st
     },
     postParent: () => {},
     onParent: () => {},
-    document: async () => ({ url: '', resources: [] }),
+    document: async () => ({ url: '' }),
   }
   return { native, opened, send: (frame, kind, url) => listener!(frame, kind, 'http://acde.local', new TextEncoder().encode(url)) }
 }

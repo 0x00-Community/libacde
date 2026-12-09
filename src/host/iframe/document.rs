@@ -4,7 +4,6 @@ use std::sync::mpsc::RecvTimeoutError;
 
 use crate::host::binding::Value;
 use crate::host::origin::{self, Authority, HOME, Held, Origin};
-use crate::render::Resource;
 use crate::runtime::{Deliver, Dial, FetchClient, FetchEvent as Event, FetchMode, FetchPolicy, FetchRedirect};
 
 const MAX_BYTES: usize = 64 << 20;
@@ -15,7 +14,6 @@ pub(super) struct Load {
     pub(super) url: String,
     pub(super) srcdoc: Option<String>,
     pub(super) initiator: Authority,
-    pub(super) resources: Vec<Resource>,
     pub(super) user_agent: Option<String>,
 }
 
@@ -39,16 +37,11 @@ pub(super) enum Step {
 
 impl Load {
     #[cfg(test)]
-    pub(super) fn run(self, child: &Held, client: &FetchClient) -> (Document, Vec<Resource>) {
-        let document = match self.begin(child) {
+    pub(super) fn run(self, child: &Held, client: &FetchClient) -> Document {
+        match self.begin(child) {
             Step::Done(document) => document,
             Step::Fetch(url) => self.fetched(url, child, client, &AtomicBool::new(false)),
-        };
-        (document, self.resources(child))
-    }
-
-    pub(super) fn resources(self, child: &Held) -> Vec<Resource> {
-        if origin::read(child).is_app_owned() { self.resources } else { Vec::new() }
+        }
     }
 
     pub(super) fn begin(&self, child: &Held) -> Step {
@@ -141,12 +134,8 @@ impl Load {
     }
 }
 
-fn resource(resource: Resource) -> Value {
-    Value::Object(vec![("prefix", resource.prefix.into()), ("dirs", Value::Array(resource.dirs.into_iter().map(Value::from).collect()))])
-}
-
-pub(super) fn value((document, resources): (Document, Vec<Resource>)) -> Value {
-    let mut fields: Vec<(&'static str, Value)> = match document {
+pub(super) fn value(document: Document) -> Value {
+    let fields: Vec<(&'static str, Value)> = match document {
         Document::Inline { url, text } => vec![("url", url.into()), ("text", text.into())],
         Document::Page { url } => vec![("url", url.into()), ("page", true.into())],
         Document::Fetched { url, status, kind, bytes } => {
@@ -154,6 +143,5 @@ pub(super) fn value((document, resources): (Document, Vec<Resource>)) -> Value {
         }
         Document::Failed { url, error } => vec![("url", url.into()), ("error", error.into())],
     };
-    fields.push(("resources", Value::Array(resources.into_iter().map(resource).collect())));
     Value::Object(fields)
 }

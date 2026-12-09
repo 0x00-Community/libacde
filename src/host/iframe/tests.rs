@@ -30,14 +30,20 @@ fn window(url: &str) -> Realm {
 }
 
 fn load(parent: &Realm, url: &str, srcdoc: Option<&str>) -> Load {
-    let resources = vec![Resource { prefix: "/".into(), dirs: vec!["/tmp/j8probe/app".into()] }];
-    Load { url: url.into(), srcdoc: srcdoc.map(str::to_owned), initiator: Authority::of(parent), resources, user_agent: None }
+    Load { url: url.into(), srcdoc: srcdoc.map(str::to_owned), initiator: Authority::of(parent), user_agent: None }
+}
+
+fn linked(frame: u32, depth: u32, child: origin::Held, load: Load) -> std::sync::Arc<link::Link> {
+    let step = load.begin(&child);
+    link::Link::new(frame, depth, child, load, step)
 }
 
 fn framed(parent: &Realm, sandbox: Option<Sandbox>, url: &str, srcdoc: Option<&str>) -> (Document, Vec<Resource>, Origin) {
     let child = parent.frame(sandbox).held();
     let client = crate::runtime::FetchClient::default();
-    let (document, resources) = load(parent, url, srcdoc).run(&child, &client);
+    let document = load(parent, url, srcdoc).run(&child, &client);
+    let roots = vec![Resource { prefix: "/".into(), dirs: vec!["/tmp/j8probe/app".into()] }];
+    let resources = crate::host::j8web::entitled::Entitled::frame(origin::read(&child).origin(), roots).resources;
     (document, resources, origin::read(&child).origin().clone())
 }
 
@@ -101,7 +107,7 @@ fn navigated(app: &Realm, by: Option<(&str, &str)>, url: &str) -> Option<Documen
         origin::adopt(app.clone().held());
         link::listen_frames(Some(listener));
         let child = window(page).held();
-        let frame = link::Link::new(1, 1, child.clone(), load(app, page, None));
+        let frame = linked(1, 1, child.clone(), load(app, page, None));
         link::listen_frames(None);
         origin::adopt(child);
         link::enter(frame.clone());
@@ -120,7 +126,7 @@ fn navigated(app: &Realm, by: Option<(&str, &str)>, url: &str) -> Option<Documen
     let client = crate::runtime::FetchClient::default();
     let mut opened = load(app, url, None);
     opened.initiator = initiator;
-    Some(opened.run(&child, &client).0)
+    Some(opened.run(&child, &client))
 }
 
 #[test]
@@ -167,11 +173,11 @@ fn a_frame_asking_its_ancestors_to_navigate_has_only_its_own_authority() {
     let (listener, got) = heard();
     origin::adopt(app.clone().held());
     link::listen_frames(Some(listener));
-    let middle = link::Link::new(1, 1, app.clone().held(), load(&app, "http://acde.local/m.html", None));
+    let middle = linked(1, 1, app.clone().held(), load(&app, "http://acde.local/m.html", None));
     link::listen_frames(None);
     let grandchild = window("https://remote.example/");
     origin::adopt(grandchild.clone().held());
-    let below = link::Link::new(2, 2, grandchild.clone().held(), load(&app, "https://remote.example/", None));
+    let below = linked(2, 2, grandchild.clone().held(), load(&app, "https://remote.example/", None));
     link::enter(middle.clone());
     for (kind, url) in [
         ("top", "http://127.0.0.1:8080/"),
@@ -227,7 +233,7 @@ fn a_letter_sent_before_the_frame_loads_is_checked_against_the_origin_it_settles
     let home = window("http://acde.local/index.html");
     origin::adopt(home.clone().held());
     let child = home.frame(None).held();
-    let frame = link::Link::new(1, 1, child.clone(), load(&home, "http://acde.local/a.html", None));
+    let frame = linked(1, 1, child.clone(), load(&home, "http://acde.local/a.html", None));
     for target in ["/", "https://other.example", "http://acde.local/a.html"] {
         frame.to_child(Letter { kind: "message".into(), target: target.into(), data: None });
     }

@@ -197,7 +197,7 @@ fn a_frame_of_another_origin_reads_none_of_the_apps_files_whatever_its_init_says
     init["kind"] = "frame".into();
     init["page"] = "/tmp/j8probe/secret.txt".into();
     let parent = super::entitled::Entitled::launched(&probe.init()).resources;
-    let seen = seen_by(start(&init, false, super::entitled::Entitled::frame(Some("https://example.com/"), parent)), PROBE);
+    let seen = seen_by(start(&init, false, super::entitled::Entitled::frame(&crate::host::origin::Origin::of_url("https://example.com/", &[]), parent)), PROBE);
     assert_eq!(seen["leaks"], serde_json::json!([]), "{seen}");
     assert_eq!(seen["ownSeen"], false, "a frame of another origin has no files of the app's: {seen}");
     assert_eq!(seen["ownMap"], false, "{seen}");

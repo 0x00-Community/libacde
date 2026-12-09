@@ -26,7 +26,6 @@ export interface FrameDocument {
   readonly type?: string | null
   readonly bytes?: Uint8Array
   readonly error?: string
-  readonly resources: { prefix: string; dirs: string[] }[]
 }
 
 type Sent = [kind: string, targetOrigin: string, data: Uint8Array | null]

@@ -54,7 +54,7 @@ async function documentOf(loaded: FrameDocument, host: FrameNatives['host'], pag
 
 function loadOf(init: FrameInit, native: IframesNative | undefined): Promise<FrameDocument> {
   if (native) return native.document()
-  return Promise.resolve({ url: init.url, ...(init.srcdoc === null ? { error: 'the frame has no way to load its document' } : { text: init.srcdoc }), resources: [] })
+  return Promise.resolve({ url: init.url, ...(init.srcdoc === null ? { error: 'the frame has no way to load its document' } : { text: init.srcdoc }) })
 }
 
 export async function bootFrame(natives: FrameNatives): Promise<void> {

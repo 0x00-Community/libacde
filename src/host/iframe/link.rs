@@ -11,7 +11,7 @@ pub(super) struct Link {
     parent: Option<Callback>,
     parent_origin: Held,
     child_origin: Held,
-    load: Mutex<Option<super::document::Load>>,
+    load: Mutex<Option<(super::document::Load, super::document::Step)>>,
     navigation: Mutex<Option<Authority>>,
     ancestor: Mutex<Option<Authority>>,
     child: Mutex<Mailbox>,
@@ -60,7 +60,7 @@ fn sent(letter: Letter, sender: &Origin, receiver: &Held) -> Option<Vec<Value>> 
 }
 
 impl Link {
-    pub(super) fn new(frame: u32, depth: u32, child_origin: Held, load: super::document::Load) -> Arc<Self> {
+    pub(super) fn new(frame: u32, depth: u32, child_origin: Held, load: super::document::Load, step: super::document::Step) -> Arc<Self> {
         let parent = LISTENER.with(|l| l.borrow().clone());
         let parent_origin = origin::held().unwrap_or_else(|| origin::Realm::unset().held());
         Arc::new(Self {
@@ -69,7 +69,7 @@ impl Link {
             parent,
             parent_origin,
             child_origin,
-            load: Mutex::new(Some(load)),
+            load: Mutex::new(Some((load, step))),
             navigation: Mutex::default(),
             ancestor: Mutex::default(),
             child: Mutex::default(),
@@ -131,8 +131,8 @@ impl Link {
         lock(&self.ancestor).take()
     }
 
-    fn take_load(&self) -> Option<(super::document::Load, Held)> {
-        lock(&self.load).take().map(|load| (load, self.child_origin.clone()))
+    fn take_load(&self) -> Option<(super::document::Load, super::document::Step, Held)> {
+        lock(&self.load).take().map(|(load, step)| (load, step, self.child_origin.clone()))
     }
 }
 
@@ -148,7 +148,7 @@ pub(super) fn depth() -> u32 {
     UP.with(|u| u.borrow().as_ref().map_or(0, |link| link.depth))
 }
 
-pub(super) fn load() -> Option<(super::document::Load, Held)> {
+pub(super) fn load() -> Option<(super::document::Load, super::document::Step, Held)> {
     UP.with(|u| u.borrow().clone()).and_then(|link| link.take_load())
 }
 

@@ -48,8 +48,8 @@ fn failed(message: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::Error, format!("iframes.open: {message}"))
 }
 
-fn entitled(url: &str) -> crate::host::j8web::entitled::Entitled {
-    crate::host::j8web::entitled::Entitled::frame(Some(url), crate::host::dom::resources())
+fn entitled(child: &crate::host::origin::Held) -> crate::host::j8web::entitled::Entitled {
+    crate::host::j8web::entitled::Entitled::frame(crate::host::origin::read(child).origin(), crate::host::dom::resources())
 }
 
 const INHERITED: [&str; 3] = ["dark", "languages", "navigator"];
@@ -128,15 +128,16 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let grants = crate::host::web::grants_of(&none, &none);
     let page = Arc::<Inbox>::default();
     let request = Request::of(&given);
-    let entitled = entitled(&request.url);
     let parent_realm = crate::host::origin::current();
     let child = parent_realm.frame(request.sandbox.clone());
-    let init = described(&given, &request, &child, &name, size, &entitled);
     let user_agent = given.get("navigator").and_then(|n| n.get("userAgent")).and_then(serde_json::Value::as_str).map(str::to_owned);
     let initiator = initiator(element, &parent_realm);
-    let load = document::Load { url: request.url, srcdoc: request.srcdoc, initiator, resources: crate::host::dom::resources(), user_agent };
-    let origin = child.held();
-    let link = link::Link::new(id, depth, origin.clone(), load);
+    let load = document::Load { url: request.url.clone(), srcdoc: request.srcdoc.clone(), initiator, user_agent };
+    let origin = child.clone().held();
+    let step = load.begin(&origin);
+    let entitled = entitled(&origin);
+    let init = described(&given, &request, &child, &name, size, &entitled);
+    let link = link::Link::new(id, depth, origin.clone(), load, step);
     let platform = Arc::new(window::Embedding { parent, element, page: page.clone(), size, link: link.clone() });
     match engine::start(name.clone(), init, entitled, grants, platform, origin) {
         Ok(running) => {
@@ -237,18 +238,18 @@ fn input(frame: u32, given: &serde_json::Value) {
 }
 
 fn document_native() -> Result<Value, Error> {
-    let Some((load, child)) = link::load() else {
+    let Some((load, step, child)) = link::load() else {
         return Err(Error::new(ErrorKind::Error, "iframes.document: this is not a frame, or its document was already asked for"));
     };
-    let url = match load.begin(&child) {
-        document::Step::Done(done) => return Ok(document::value((done, load.resources(&child)))),
+    let url = match step {
+        document::Step::Done(done) => return Ok(document::value(done)),
         document::Step::Fetch(url) => url,
     };
     let stopping = crate::host::webnative::page_stopping().unwrap_or_default();
     Ok(Value::Later(crate::host::binding::Later::new("acde-frame-document", move || {
         let client = crate::runtime::FetchClient::default();
         let done = load.fetched(url, &child, &client, &stopping);
-        Ok(document::value((done, load.resources(&child))))
+        Ok(document::value(done))
     })))
 }
 

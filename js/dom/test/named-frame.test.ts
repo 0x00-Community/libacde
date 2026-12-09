@@ -20,7 +20,7 @@ function frames(): { native: IframesNative; opened: [string, string | null][]; c
     onEvent: () => {},
     postParent: () => {},
     onParent: () => {},
-    document: async () => ({ url: '', resources: [] }),
+    document: async () => ({ url: '' }),
   }
   return { native, opened, closed }
 }

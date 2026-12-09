@@ -60,8 +60,8 @@ impl Entitled {
         init.to_string()
     }
 
-    pub(crate) fn frame(url: Option<&str>, parent: Vec<crate::render::Resource>) -> Self {
-        let own = url.and_then(|url| url::Url::parse(url).ok()).is_some_and(|url| url.origin().ascii_serialization() == crate::host::dom::ORIGIN);
+    pub(crate) fn frame(origin: &crate::host::origin::Origin, parent: Vec<crate::render::Resource>) -> Self {
+        let own = *origin == crate::host::origin::Origin::home();
         Self { resources: if own { parent } else { Vec::new() }, ..Self::default() }
     }
 }
@@ -69,6 +69,7 @@ impl Entitled {
 #[cfg(test)]
 mod tests {
     use super::Entitled;
+    use crate::host::origin::Origin;
 
     fn resources(entitled: &Entitled) -> Vec<(String, Vec<String>)> {
         entitled.resources.iter().map(|r| (r.prefix.clone(), r.dirs.clone())).collect()
@@ -104,11 +105,11 @@ mod tests {
     fn a_frame_gets_its_parents_roots_only_at_the_apps_origin() {
         let parent = || vec![crate::render::Resource { prefix: "/".into(), dirs: vec!["/apps/x/".into()] }];
         for url in ["http://acde.local/sub/frame.html", "http://acde.local:80/", "blob:http://acde.local/5f0c"] {
-            assert_eq!(resources(&Entitled::frame(Some(url), parent())).len(), 1, "{url}");
+            assert_eq!(resources(&Entitled::frame(&Origin::of_url(url, &[]), parent())).len(), 1, "{url}");
         }
         let others = ["https://example.com/", "http://acde.local.evil/", "http://acde.local:8080/", "app://acde.local/", "blob:https://example.com/5f0c"];
-        for url in others.into_iter().chain(["about:blank", "about:srcdoc", "data:text/html,<p>", "not a url"]).map(Some).chain([None]) {
-            let entitled = Entitled::frame(url, parent());
+        for url in others.into_iter().chain(["about:blank", "about:srcdoc", "data:text/html,<p>", "not a url"]) {
+            let entitled = Entitled::frame(&Origin::of_url(url, &[]), parent());
             assert!(entitled.resources.is_empty() && entitled.page.is_none() && !entitled.serves_schemes, "{url:?}");
         }
     }
