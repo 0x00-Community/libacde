@@ -87,7 +87,7 @@
   - `window.open(url?, target?, features?)`: `url` 按文档地址解析, 解析不了抛 `SyntaxError` (DOMException, 不是 TypeError); `target` 空是 `_blank`;
     `features` 按规范的分词 (`tokenizeFeatures`: 分隔符、`=` 两边空白、`screenx` → `left` 这类旧名、小写) 只看 `noopener` / `noreferrer` (`yes` / `true` / 空 / 非零整数为真).
     `_self` / `_parent` / `_top` 和窗口自己的 `name` 导航当前窗口, 回当前 `window`; 这个页面开过、还没关的同名窗口再用 (有 `url` 就导航它); 否则经 `env.open(url, noopener)`
-    开新窗口. `noopener` / `noreferrer` 时照常开, 但回 null. 开不了新窗口的环境 (`env.open` 回 null) 按规范「选当前的 navigable」: 导航当前窗口, 回 `window`.
+    开新窗口. `noopener` / `noreferrer` 时照常开, 但回 null. 开不了新窗口的环境 (`env.open` 回 null) 在当前窗口打开这个地址 (同以前), 回 null (规范是选当前窗口时回它): 不回当前 `window` 当新窗口, 否则页面对它 `close()` / `document.write()` 就关掉或改写应用自己.
   - 回的是跨 agent cluster 的 `WindowProxy` (`OpenedWindow`, 继承 iframe 的 `RemoteWindow`): `closed`、`close()`、`focus()`、`blur()`、`window` / `self` / `frames`、
     `parent` / `top` 是它自己、`opener` 是开它的窗口、`location` 只能写 (`href` 赋值、`assign`、`replace`, 按开它的页面的文档地址解析, 不合法抛 `SyntaxError`),
     读 `location.href` 抛 `SecurityError` (Chrome 对跨 agent cluster 一样). 新窗口在另一个线程和 isolate, 同源也不能同步访问它的 DOM.
@@ -97,7 +97,7 @@
     会话推 `openedclosed` 时句柄变成 `closed`; 被开的页面收 `navigate` 就照页面自己设 `location` 那样导航. `window.open('')` / `about:blank` 先给一个还没开的句柄,
     开它的页面给它设了地址才真开 (常见的「先开空窗口再写地址」不会留下一个空白窗口); 没设就关掉的什么都不开. 别的 http(s) 地址交系统浏览器 (`window.openUrl`),
     回一个已经 `closed` 的句柄 (同 COOP 断开的 `WindowProxy`: 打开了, 但拿不到它). 没有 `opens` 时 (应用不是 `multiple`, 或 acdes 会话) 应用源上的页和应用 scheme 的文档
-    回 null, 按上面的规矩在当前窗口打开. `<iframe>` 里的页面开新窗口交给父页面 (`postParent('open')`, 父页面以 noopener 开), 它自己拿到断开的句柄.
+    `env.open` 回 null, 按上面的规矩在当前窗口打开, `window.open` 回 null. `<iframe>` 里的页面开新窗口交给父页面 (`postParent('open')`, 父页面以 noopener 开), 它自己拿到断开的句柄.
   - 还没有: 开的窗口和开它的窗口之间的 `postMessage` (发出去丢掉, `opener.postMessage` 也没有) 和被开的页面里的 `window.opener` (是 null);
     新窗口的 `name` (同名再用只认这个页面开过的); `features` 里的 `popup` / `width` / `height` / `left` / `top` (新窗口用清单的 `size`); 应用 scheme 的文档开新窗口
     (在当前窗口打开); 表单的 `target` / `formtarget` (提交仍在当前窗口); acdes 会话里开新窗口 (见 `docs/agents/runtime/desktop.md`「还没有的」).

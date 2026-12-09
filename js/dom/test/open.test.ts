@@ -99,10 +99,11 @@ test('window.open targets: _self, _parent, _top and the window\'s own name navig
   assert.equal(web.run('c !== a && !c.closed'), true, 'a closed window by that name is not reused')
 })
 
-test('a session that cannot open windows chooses the current window, as the rules for choosing a navigable allow', async () => {
+test('a session that cannot open windows loads the URL in the current window and returns null, never this window as the new one', async () => {
   using web = await page()
   const seen = watch(web, false)
-  assert.equal(web.run(`window.open('next.html') === window`), true)
+  assert.equal(web.run(`window.open('next.html')`), null)
+  assert.equal(web.run(`window.open('')`), null)
   assert.equal(web.run(`window.open('next.html', '_blank', 'noopener')`), null)
   await web.wait(5)
   assert.deepEqual(seen.navigated.map(([url]) => url), ['http://acde.local/next.html', 'http://acde.local/next.html'])
