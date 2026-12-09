@@ -7,6 +7,27 @@ import { host } from './host'
 const CLONE = Symbol('clone')
 const isArray = Array.isArray
 const defineProperty = Object.defineProperty
+const { apply, getPrototypeOf } = Reflect
+const weakMapGet = WeakMap.prototype.get
+const weakMapSet = WeakMap.prototype.set
+const toString = String
+
+type Writer = (this: object) => unknown
+
+const writers = new WeakMap<object, Writer>()
+
+function brand(cls: { prototype: object }, writer: Writer, configurable: boolean): void {
+  defineProperty(cls.prototype, CLONE, { configurable, value: writer })
+  apply(weakMapSet, writers, [cls.prototype, writer])
+}
+
+function writerOf(object: object): Writer | undefined {
+  for (let at: object | null = object; at !== null; at = getPrototypeOf(at) as object | null) {
+    const writer = apply(weakMapGet, writers, [at]) as Writer | undefined
+    if (writer) return writer
+  }
+  return undefined
+}
 
 type Payload = readonly unknown[]
 
@@ -30,22 +51,32 @@ export function serializable<T extends object>(
   revive: (payload: Payload) => object,
   options: { storable?: boolean } = {},
 ): void {
-  Object.defineProperty(cls.prototype, CLONE, {
-    configurable: true,
-    value(this: T) {
-      if (storing && options.storable === false) throw new DOMException(`${kind} object could not be cloned.`, 'DataCloneError')
-      return [kind, ...write(this)]
-    },
-  })
+  brand(cls, function (this: object) {
+    if (storing && options.storable === false) throw new DOMException(`${kind} object could not be cloned.`, 'DataCloneError')
+    return [kind, ...write(this as T)]
+  }, true)
   revivers.set(kind, revive)
 }
 
 interface Sealed {
-  owns(value: object): boolean
-  write(value: object): readonly unknown[]
+  readonly kind: string
+  readonly owns: (value: object) => boolean
+  readonly write: (value: object) => readonly unknown[]
 }
 
-const sealed = new Map<string, Sealed>()
+const sealed: Sealed[] = []
+
+function sealedKind(kind: string): boolean {
+  for (let i = 0; i < sealed.length; i++) if (sealed[i]!.kind === kind) return true
+  return false
+}
+
+function listed(kind: string, payload: readonly unknown[], from: number): unknown[] {
+  const copy: unknown[] = []
+  defineProperty(copy, 0, { value: kind, writable: true, enumerable: true, configurable: true })
+  for (let i = from; i < payload.length; i++) defineProperty(copy, i - from + 1, { value: payload[i], writable: true, enumerable: true, configurable: true })
+  return copy
+}
 
 export function sealedSerializable<T extends object>(
   cls: { prototype: T },
@@ -54,39 +85,31 @@ export function sealedSerializable<T extends object>(
   write: (value: T) => readonly unknown[],
   revive: (payload: Payload) => object,
 ): void {
-  Object.defineProperty(cls.prototype, CLONE, {
-    value() {
-      throw new DOMException(`${kind} object could not be cloned.`, 'DataCloneError')
-    },
-  })
-  sealed.set(kind, { owns, write: write as (value: object) => readonly unknown[] })
+  brand(cls, () => {
+    throw new DOMException(`${kind} object could not be cloned.`, 'DataCloneError')
+  }, false)
+  defineProperty(sealed, sealed.length, { value: Object.freeze({ __proto__: null, kind, owns, write: write as (value: object) => readonly unknown[] }) })
   revivers.set(kind, revive)
 }
 
 function writeHost(object: object): unknown {
-  for (const [kind, entry] of sealed) {
-    if (entry.owns(object)) return [kind, ...entry.write(object)]
+  for (let i = 0; i < sealed.length; i++) {
+    const entry = sealed[i]!
+    if (entry.owns(object)) return listed(entry.kind, entry.write(object), 0)
   }
-  const writer = (object as Record<symbol, unknown>)[CLONE]
-  if (typeof writer !== 'function') throw new DOMException('The object could not be cloned.', 'DataCloneError')
-  const payload = writer.call(object) as unknown
+  const writer = writerOf(object)
+  if (!writer) throw new DOMException('The object could not be cloned.', 'DataCloneError')
+  const payload = apply(writer, object, []) as unknown
   if (!isArray(payload)) throw new DOMException('The object could not be cloned.', 'DataCloneError')
-  const length = payload.length
-  const kind = String(payload[0])
-  if (sealed.has(kind)) throw new DOMException('The object could not be cloned.', 'DataCloneError')
-  const copy: unknown[] = []
-  defineProperty(copy, 0, { value: kind, writable: true, enumerable: true, configurable: true })
-  for (let i = 1; i < length; i++) defineProperty(copy, i, { value: payload[i], writable: true, enumerable: true, configurable: true })
-  return copy
+  const kind = toString(payload[0])
+  if (sealedKind(kind)) throw new DOMException('The object could not be cloned.', 'DataCloneError')
+  return listed(kind, payload, 1)
 }
 
 export function unserializable(cls: { prototype: object; name: string }): void {
-  Object.defineProperty(cls.prototype, CLONE, {
-    configurable: true,
-    value(this: object) {
-      throw new DOMException(`${Object.prototype.toString.call(this).slice(8, -1)} object could not be cloned.`, 'DataCloneError')
-    },
-  })
+  brand(cls, function (this: object) {
+    throw new DOMException(`${Object.prototype.toString.call(this).slice(8, -1)} object could not be cloned.`, 'DataCloneError')
+  }, true)
 }
 
 function revive(payload: unknown): object {

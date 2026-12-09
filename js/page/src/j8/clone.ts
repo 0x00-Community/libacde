@@ -158,6 +158,14 @@ function branded(read: ((this: unknown, ...args: never[]) => unknown) | null | u
   }
 }
 
+function carriesBrand(object: object, symbol: symbol): boolean {
+  for (let at: object | null = object; at !== null; at = getPrototypeOf(at) as object | null) {
+    const found = getOwnPropertyDescriptor(at, symbol)
+    if (found) return hasOwn(found, 'value') && typeof found.value === 'function'
+  }
+  return false
+}
+
 function inherits(value: object, proto: object): boolean {
   for (let at = getPrototypeOf(value); at !== null; at = getPrototypeOf(at)) if (at === proto) return true
   return false
@@ -370,7 +378,7 @@ function writeObject(out: CloneWriter, object: object, memory: Memory): void {
     return
   }
   if (inherits(object, ErrorProto)) return writeError(out, object as Error)
-  if (brand && writeHost && typeof (object as Record<symbol, unknown>)[brand] === 'function') {
+  if (brand && writeHost && carriesBrand(object, brand)) {
     const payload = writeHost(object)
     out.byte(Tag.Host)
     return write(out, payload, memory)
