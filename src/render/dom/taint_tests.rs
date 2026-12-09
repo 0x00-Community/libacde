@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -10,7 +9,7 @@ struct Page {
     _doc: Document,
     dom: Dom,
     loads: Receiver<Load>,
-    held: HashMap<String, Load>,
+    held: Vec<Load>,
 }
 
 fn png(rgba: [u8; 4]) -> Vec<u8> {
@@ -28,7 +27,7 @@ impl Page {
         let doc = Document::new(400, 300, 1.0, &Options { loader: Some(loader), ..Options::default() }).unwrap();
         let dom = doc.dom();
         dom.parse_document(html).unwrap();
-        Self { _doc: doc, dom, loads, held: HashMap::new() }
+        Self { _doc: doc, dom, loads, held: Vec::new() }
     }
 
     fn id(&self, id: &str) -> u32 {
@@ -36,16 +35,24 @@ impl Page {
     }
 
     fn take(&mut self, url: &str) -> Load {
+        self.take_where(url, |_| true)
+    }
+
+    fn take_cors(&mut self, url: &str, cors: &str) -> Load {
+        self.take_where(url, |load| load.cors == cors)
+    }
+
+    fn take_where(&mut self, url: &str, wanted: impl Fn(&Load) -> bool) -> Load {
         let deadline = Instant::now() + WAIT;
         loop {
-            if let Some(load) = self.held.remove(url) {
-                return load;
+            if let Some(at) = self.held.iter().position(|load| load.url == url && wanted(load)) {
+                return self.held.remove(at);
             }
             let load = self.loads.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| panic!("{url} was never asked for"));
             if load.served {
                 continue;
             }
-            self.held.insert(load.url.clone(), load);
+            self.held.push(load);
         }
     }
 
@@ -182,22 +189,63 @@ fn an_opaque_decode_nobody_waited_for_stays_foreign_when_taken_from_the_cache() 
 }
 
 #[test]
-fn the_same_url_asked_for_with_cors_after_an_opaque_load_is_still_the_opaque_decode() {
+fn the_same_url_asked_for_with_cors_after_an_opaque_load_is_its_own_request() {
     let mut page = Page::new(&format!("<!doctype html><img id=plain src='https://cdn.example/far.png'><img id=cors crossorigin=anonymous>{CANVASES}"));
     page.opaque("https://cdn.example/far.png", RED);
     page.shown(page.id("plain"), 1);
     let cors = page.id("cors");
     page.dom.set_attribute(cors, "src", "https://cdn.example/far.png").unwrap();
+    page.take_cors("https://cdn.example/far.png", "anonymous").finish(Some(png(GREEN)));
     page.shown(cors, 1);
     page.draw(page.id("a"), 0, cors);
-    assert!(page.refused(page.id("a")), "acdom's image cache is keyed by URL alone, so this is the opaque decode");
+    assert!(!page.refused(page.id("a")), "the CORS-approved decode, not the cached opaque one");
+    page.draw(page.id("b"), 0, page.id("plain"));
+    assert!(page.refused(page.id("b")), "the no-cors <img> keeps its opaque decode");
+}
+
+fn svg(width: u32, fill: &str) -> Vec<u8> {
+    format!("<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{width}' viewBox='0 0 {width} {width}'><rect width='{width}' height='{width}' fill='{fill}'/></svg>").into_bytes()
+}
+
+fn svg_data(width: u32, fill: &str) -> String {
+    format!("data:image/svg+xml;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, svg(width, fill)))
+}
+
+#[test]
+fn a_clean_svg_of_the_same_shape_does_not_make_an_opaque_svg_readable() {
+    let mut page = Page::new(&format!("<!doctype html><img id=primer src=\"{}\"><img id=far>{CANVASES}", svg_data(2, "#0000ff")));
+    page.shown(page.id("primer"), 1);
+    page.draw(page.id("a"), 0, page.id("primer"));
+    assert!(!page.refused(page.id("a")), "the data: SVG itself");
+    let far = page.id("far");
+    page.dom.set_attribute(far, "src", "https://cdn.example/secret.svg").unwrap();
+    page.take("https://cdn.example/secret.svg").finish_opaque(svg(2, "#ff0000"));
+    page.shown(far, 1);
+    assert!(page.image_refused(far), "an opaque SVG's own pixels");
+    page.draw(page.id("b"), 0, far);
+    assert!(page.refused(page.id("b")), "a canvas that drew an opaque SVG shaped like a clean one");
+}
+
+#[test]
+fn an_opaque_svg_does_not_make_a_clean_svg_of_the_same_shape_foreign() {
+    let mut page = Page::new(&format!("<!doctype html><img id=far src='https://cdn.example/secret.svg'><img id=near>{CANVASES}"));
+    page.take("https://cdn.example/secret.svg").finish_opaque(svg(2, "#ff0000"));
+    let far = page.id("far");
+    page.shown(far, 1);
+    let near = page.id("near");
+    page.dom.set_attribute(near, "src", "https://cdn.example/own.svg").unwrap();
+    page.take("https://cdn.example/own.svg").finish(Some(svg(2, "#00ff00")));
+    page.shown(near, 1);
+    assert!(!page.image_refused(near), "a clean SVG's own pixels");
+    page.draw(page.id("a"), 0, near);
+    assert!(!page.refused(page.id("a")), "a canvas that drew a clean SVG shaped like an opaque one");
 }
 
 #[test]
 fn same_origin_and_cors_approved_images_stay_readable() {
     let data = format!("data:image/png;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png(GREEN)));
     let mut page = Page::new(&format!(
-        "<!doctype html><img id=approved crossorigin=anonymous src='https://cdn.example/ok.png'><img id=inline src='{data}'><img id=again><img id=gone src='https://cdn.example/pre.png'><img id=after>{CANVASES}"
+        "<!doctype html><img id=approved crossorigin=anonymous src='https://cdn.example/ok.png'><img id=inline src='{data}'><img id=again crossorigin=anonymous><img id=gone src='https://cdn.example/pre.png'><img id=after>{CANVASES}"
     ));
     let ok = page.take("https://cdn.example/ok.png");
     assert_eq!(ok.cors, "anonymous", "an <img crossorigin> is fetched in CORS mode");
@@ -234,7 +282,7 @@ impl Page {
 }
 
 #[test]
-fn an_img_is_fetched_with_the_cors_mode_its_requesters_agree_on() {
+fn an_img_is_fetched_with_its_own_cors_mode() {
     let mut page = Page::new(&format!(
         "<!doctype html><img src='https://cdn.example/plain.png'><img crossorigin src='https://cdn.example/cors.png'><img crossorigin=use-credentials src='https://cdn.example/creds.png'>\
          <img src='https://cdn.example/mixed.png'><img crossorigin src='https://cdn.example/mixed.png'>{CANVASES}"
@@ -242,5 +290,6 @@ fn an_img_is_fetched_with_the_cors_mode_its_requesters_agree_on() {
     assert_eq!(page.take("https://cdn.example/plain.png").cors, "");
     assert_eq!(page.take("https://cdn.example/cors.png").cors, "anonymous");
     assert_eq!(page.take("https://cdn.example/creds.png").cors, "use-credentials");
-    assert_eq!(page.take("https://cdn.example/mixed.png").cors, "", "acdom makes one request for both: no-cors, so the CORS one is foreign");
+    assert_eq!(page.take_cors("https://cdn.example/mixed.png", "").cors, "");
+    assert_eq!(page.take_cors("https://cdn.example/mixed.png", "anonymous").cors, "anonymous", "each CORS mode is its own request");
 }

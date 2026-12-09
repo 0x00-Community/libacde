@@ -156,7 +156,6 @@ impl Ids {
 pub(crate) struct Tree<'d> {
     pub(crate) m: DocumentMutator<'d>,
     pub(crate) ids: &'d mut Ids,
-    pub(crate) taint: &'d crate::render::taint::Taint,
 }
 
 impl Tree<'_> {
@@ -266,7 +265,7 @@ impl Tree<'_> {
         let size = Canvas::size_of(self.m.doc, node);
         let mut canvas = self.ids.canvases.remove(&id).filter(|c| c.size() == size).unwrap_or_else(|| Canvas::new(size));
         self.m.doc.set_canvas_picture(node, None);
-        let result = canvas.run(&mut CanvasEnv { doc: self.m.doc, ids: &*self.ids, taint: self.taint }, ops);
+        let result = canvas.run(&mut CanvasEnv { doc: self.m.doc, ids: &*self.ids }, ops);
         let picture = canvas.picture();
         if canvas.foreign() {
             self.ids.foreign.insert(id);
@@ -280,7 +279,6 @@ impl Tree<'_> {
 struct CanvasEnv<'a> {
     doc: &'a mut acdom::BaseDocument,
     ids: &'a Ids,
-    taint: &'a crate::render::taint::Taint,
 }
 
 impl crate::render::canvas::Shaper for CanvasEnv<'_> {
@@ -295,7 +293,7 @@ impl crate::render::canvas::Env for CanvasEnv<'_> {
         let (doc, ids) = (&*self.doc, self.ids);
         let element = doc.get_node(ids.node(source).ok()?)?.element_data()?;
         if kind == 0 {
-            let foreign = self.taint.foreign_image(element);
+            let foreign = crate::render::taint::foreign_image(element);
             if let Some(acdom::node::ImageData::Svg(svg)) = element.image_data() {
                 let size = svg.tree.size();
                 let picture = acrender::svg_picture(svg, size.width(), size.height());

@@ -12,7 +12,7 @@ use crate::render::canvas::Canvas;
 use crate::render::commands::Commands;
 use crate::render::damage::Damage;
 use crate::render::net::LocalNet;
-use crate::render::taint::Taint;
+use crate::render::taint::{self, Images};
 use crate::render::tree::{Ids, Tree};
 use crate::render::verify::Mismatch;
 use crate::render::{Error, Frame, Options, Panel, Plane, Rect, Result, Stats};
@@ -38,7 +38,7 @@ static UA_STYLES: LazyLock<UserAgentStyles> =
 pub(crate) struct Engine {
     pub(crate) doc: BaseDocument,
     pub(crate) ids: Ids,
-    pub(crate) taint: Taint,
+    pub(crate) images: Images,
     clock: Clock,
     resolved_at: f64,
     pub(crate) in_task: Option<u64>,
@@ -116,7 +116,7 @@ impl Engine {
         let net = LocalNet::new(base.clone(), resources, arrived.clone(), options.loader.clone(), wake);
         let foreign = net.foreign.clone();
         let system = net.system.clone();
-        let taint = Taint::new(net.images.clone(), net.starter());
+        let images = net.images.clone();
         let home = base.clone();
         let mut this = Self {
             doc: BaseDocument::new(DocumentConfig {
@@ -130,7 +130,7 @@ impl Engine {
                 ..Default::default()
             }),
             ids: Ids::default(),
-            taint,
+            images,
             clock: Clock::default(),
             resolved_at: 0.0,
             in_task: None,
@@ -198,7 +198,7 @@ impl Engine {
     pub(crate) fn image_pixels(&self, id: u32, node: NodeId) -> Result<Option<crate::render::Pixels>> {
         let Some(element) = self.doc.get_node(node).and_then(|n| n.element_data()) else { return Ok(None) };
         let foreign = match &*element.name.local {
-            "img" => self.taint.foreign_image(element),
+            "img" => taint::foreign_image(element),
             _ => self.ids.foreign.contains(&id),
         };
         if foreign {
@@ -572,11 +572,11 @@ impl Engine {
 
     pub(crate) fn tree(&mut self) -> Tree<'_> {
         self.touch();
-        Tree { m: self.doc.mutate(), ids: &mut self.ids, taint: &self.taint }
+        Tree { m: self.doc.mutate(), ids: &mut self.ids }
     }
 
     pub(crate) fn settle_loads(&mut self) {
-        self.taint.settle(&mut self.doc);
+        taint::settle(&self.images, &mut self.doc);
     }
 
     pub(crate) fn touch(&mut self) {

@@ -123,7 +123,7 @@ impl Starter {
         let mut handler = handler;
         let done: Done = Box::new(move |bytes, opaque| {
             match images {
-                Some(images) => images.lock().arrive(Arrival::new(handler, resolved, bytes.map(Bytes::from), opaque)),
+                Some(images) => images.lock().push_back(Arrival::new(handler, resolved, bytes.map(Bytes::from), opaque)),
                 None => {
                     if opaque {
                         handler.opaque();
@@ -140,13 +140,6 @@ impl Starter {
             }
         });
         (self.loader.0)(Load { url, destination, cors, served: false, cached: false, done: Some(done) });
-    }
-
-    fn arrived(&self) {
-        self.arrived.store(true, Ordering::Release);
-        if let Some(wake) = self.wake.upgrade() {
-            _ = wake.send(());
-        }
     }
 }
 
@@ -259,9 +252,6 @@ pub(crate) fn within(dir: &Path, path: &Path) -> Option<PathBuf> {
 
 impl NetProvider for LocalNet {
     fn reused(&self, url: &Url, destination: &'static str) {
-        if destination == "image" {
-            self.images.lock().reused(url.as_str());
-        }
         if let Some(loader) = &self.loader
             && matches!(url.scheme(), "http" | "https" | "blob")
         {
@@ -279,10 +269,6 @@ impl NetProvider for LocalNet {
         if let (None, Some(starter)) = (&bytes, self.starter())
             && !matches!(url.scheme(), "data" | "file" | "acde")
         {
-            if handler.destination() == "image" {
-                self.images.lock().ask(url.to_string(), handler);
-                return starter.arrived();
-            }
             let (destination, cors) = (handler.destination(), handler.cors());
             return starter.start(url.to_string(), destination, cors, handler);
         }
@@ -295,7 +281,7 @@ impl NetProvider for LocalNet {
             log::warn!("not loaded: {url}");
         }
         if handler.destination() == "image" {
-            self.images.lock().arrive(Arrival::new(handler, url.to_string(), bytes.map(Bytes::from), false));
+            self.images.lock().push_back(Arrival::new(handler, url.to_string(), bytes.map(Bytes::from), false));
         } else {
             match bytes {
                 Some(bytes) => handler.bytes(url.to_string(), Bytes::from(bytes)),
