@@ -3,7 +3,7 @@ import type { FrameInit, WebInit } from '../contract'
 import { StructuredClone } from './clone'
 import { bare } from '../primordials'
 
-export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'openDecoder' | 'decodeChunk' | 'closeDecoder' | 'devtoolsHandler' | 'devtoolsSend' | 'inspected' | 'addUrlAlias' | 'urlAlias' | 'urlAliases'> {
+export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'openDecoder' | 'decodeChunk' | 'closeDecoder' | 'devtoolsHandler' | 'devtoolsSend' | 'inspected' | 'addUrlAlias' | 'urlAlias' | 'urlAliases' | 'addAppScheme' | 'appSchemes'> {
   init(): WebInit | FrameInit
   env?(): Record<string, string>
   createDocument?(width: number, height: number, scale: number, look: { dark: boolean }): void
@@ -200,6 +200,8 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: ModuleRegistry, label =
     addUrlAlias: n.addUrlAlias,
     urlAlias: n.urlAlias,
     urlAliases: n.urlAliases,
+    addAppScheme: n.addAppScheme,
+    appSchemes: n.appSchemes,
     compression: n.compression,
     crypto: n.crypto,
   })
