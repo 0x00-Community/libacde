@@ -64,6 +64,15 @@ impl Engine {
         }
     }
 
+    pub(in crate::render::dom) fn adopting_tree(&self, root: u32) -> Result<Option<NodeId>> {
+        let node = self.n(root)?;
+        match self.kind(node) {
+            NodeType::Document if node == self.doc.root_node().id => Ok(None),
+            NodeType::Element => Ok(Some(node)),
+            _ => Err(fail("NotSupportedError", format!("{root} is neither the document nor a shadow host"))),
+        }
+    }
+
     pub(in crate::render::dom) fn sibling(&self, node: NodeId, step: isize) -> Option<NodeId> {
         let n = self.doc.get_node(node)?;
         let parent = self.doc.get_node(n.parent?)?;

@@ -240,6 +240,20 @@ export class MockDom extends MockTree implements DomNative {
     const sheet = this._node(id).sheet
     if (sheet) sheet.disabled = disabled
   }
+  readonly constructedSheets = new Map<number, { text: string; media: string; disabled: boolean; baseUrl: string | null }>()
+  readonly adoptedSheets = new Map<number, number[]>()
+  constructedSheet(key: number, text: string, media: string, disabled: boolean, baseUrl: string | null): void {
+    this.constructedSheets.set(key, { text, media, disabled, baseUrl })
+  }
+  dropConstructedSheet(key: number): void {
+    this.constructedSheets.delete(key)
+    for (const [root, keys] of this.adoptedSheets) this.adoptedSheets.set(root, keys.filter((k) => k !== key))
+  }
+  adoptSheets(root: number, keys: Uint32Array): void {
+    const node = this._node(root)
+    if (node !== this.doc && node.nodeType !== 1) throw new Error(`NotSupportedError: ${root} is neither the document nor a shadow host`)
+    this.adoptedSheets.set(root, [...keys].filter((key) => this.constructedSheets.has(key)))
+  }
   matchMedia(query: string): boolean {
     const m = /^\s*\(\s*([a-z-]+)\s*:\s*([a-z0-9-]+)\s*\)\s*$/.exec(query)
     if (m && m[1]! in this.media) return this.media[m[1]!] === m[2]

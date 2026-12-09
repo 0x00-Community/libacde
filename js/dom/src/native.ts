@@ -188,6 +188,9 @@ export interface DomNative {
   sheetDeleteRule(id: number, index: number): void
   sheetDisabled(id: number): boolean
   setSheetDisabled(id: number, disabled: boolean): void
+  constructedSheet(key: number, text: string, media: string, disabled: boolean, baseUrl: string | null): void
+  dropConstructedSheet(key: number): void
+  adoptSheets(root: number, keys: Uint32Array): void
 
   scrollTo(id: number, left: number, top: number, smooth: boolean): void
   takeScrolled(): Uint32Array
