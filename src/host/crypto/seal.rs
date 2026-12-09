@@ -290,8 +290,26 @@ fn random_seal_key() -> SealKey {
 }
 
 fn read_seal_key(path: &Path) -> std::io::Result<SealKey> {
-    let bytes = std::fs::read(path)?;
+    let mut file = std::fs::File::open(path)?;
+    keep_private(&file)?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes)?;
     SealKey::try_from(bytes.as_slice()).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "the key seal file is not 32 bytes long"))
+}
+
+#[cfg(unix)]
+fn keep_private(file: &std::fs::File) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = file.metadata()?.permissions().mode();
+    if mode & 0o077 == 0 {
+        return Ok(());
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(mode & 0o700))
+}
+
+#[cfg(not(unix))]
+fn keep_private(_: &std::fs::File) -> std::io::Result<()> {
+    Ok(())
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -408,6 +426,18 @@ mod tests {
         assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
         std::fs::write(&path, b"short").unwrap();
         assert!(load_or_create(&path).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_seal_key_file_is_made_private_when_it_is_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("crypto-seal-mode");
+        let path = dir.0.join(SEAL_KEY_FILE);
+        std::fs::write(&path, [3u8; SEAL_KEY_SIZE]).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(load_or_create(&path).unwrap(), [3u8; SEAL_KEY_SIZE]);
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
     #[test]
