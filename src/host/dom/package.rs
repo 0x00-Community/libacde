@@ -57,9 +57,9 @@ pub(crate) fn type_of(path: &str) -> &'static str {
     TYPES.iter().find(|(known, _)| *known == extension).map_or("application/octet-stream", |(_, kind)| kind)
 }
 
-pub(crate) fn found(roots: &[Resource], url: &Url, system: bool) -> Found {
+pub(crate) fn found(roots: &[Resource], url: &Url, allowed: super::Allowance) -> Found {
     let assets = super::Assets::new(roots.to_vec());
-    let read = |url: &Url| assets.file(url.as_str(), false, system).and_then(|file| std::fs::read(file).ok());
+    let read = |url: &Url| assets.read(url.as_str(), allowed);
     let mut url = url.clone();
     url.set_fragment(None);
     if let Some(body) = read(&url) {
@@ -73,13 +73,15 @@ pub(crate) fn found(roots: &[Resource], url: &Url, system: bool) -> Found {
     if read(&folder).is_some() { Found::Moved(folder) } else { Found::Missing }
 }
 
-pub(crate) fn served(roots: Vec<Resource>, system: bool) -> Option<Served> {
-    (!roots.is_empty()).then(|| Served::new(super::ORIGIN, move |url| found(&roots, url, system)))
+pub(crate) fn served(roots: Vec<Resource>, allowed: super::Allowance) -> Option<Served> {
+    (!roots.is_empty()).then(|| Served::new(super::ORIGIN, move |url| found(&roots, url, allowed)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const ALL: super::super::Allowance = super::super::Allowance { system: true, most: crate::render::MAX_READ };
 
     #[test]
     fn the_package_types_are_the_pages_own() {
@@ -109,15 +111,15 @@ mod tests {
         std::fs::write(root.join("app/sub/index.html"), "<p>sub</p>").unwrap();
         std::fs::write(root.join("secret.txt"), "J8PROBE").unwrap();
         let roots = vec![Resource { prefix: "/".into(), dirs: vec![format!("{}/app/", root.display())] }];
-        let at = |path: &str| found(&roots, &Url::parse(&format!("http://acde.local{path}")).unwrap(), true);
+        let at = |path: &str| found(&roots, &Url::parse(&format!("http://acde.local{path}")).unwrap(), ALL);
         assert!(matches!(at("/a.js#x"), Found::File { body, kind } if body == b"a()" && kind == "text/javascript"));
         assert!(matches!(at("/sub/"), Found::File { body, kind } if body == b"<p>sub</p>" && kind == "text/html"));
         assert!(matches!(at("/sub?q=1"), Found::Moved(to) if to.as_str() == "http://acde.local/sub/?q=1"));
         for path in ["/missing.js", "/%2e%2e/secret.txt", "/../secret.txt", "/nothing/"] {
             assert!(matches!(at(path), Found::Missing), "{path}");
         }
-        assert!(matches!(found(&roots, &Url::parse("https://acde.local/a.js").unwrap(), true), Found::Missing), "another origin");
-        assert!(served(Vec::new(), true).is_none(), "no roots, nothing served");
+        assert!(matches!(found(&roots, &Url::parse("https://acde.local/a.js").unwrap(), ALL), Found::Missing), "another origin");
+        assert!(served(Vec::new(), ALL).is_none(), "no roots, nothing served");
         _ = std::fs::remove_dir_all(&root);
     }
 
@@ -129,7 +131,7 @@ mod tests {
         std::fs::write(root.join("a.js"), "a()").unwrap();
         std::fs::write(root.join("a.js.map"), "J8PROBE-MAP").unwrap();
         let roots = vec![Resource { prefix: "/".into(), dirs: vec![format!("{}/", root.display())] }];
-        let at = |path: &str| found(&roots, &Url::parse(&format!("http://acde.local{path}")).unwrap(), true);
+        let at = |path: &str| found(&roots, &Url::parse(&format!("http://acde.local{path}")).unwrap(), ALL);
         assert!(matches!(at("/a.js"), Found::File { .. }));
         for path in ["/a.js.map", "/a.js%2emap", "/a.js%2Emap", "/a%2ejs%2emap", "/a.js.%6dap"] {
             assert!(matches!(at(path), Found::Missing), "{path}");

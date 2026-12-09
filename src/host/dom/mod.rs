@@ -11,6 +11,22 @@ pub(crate) mod surface;
 
 pub(crate) use package::{adopt_package, found as package_found, package, served as package_served};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Allowance {
+    pub(crate) system: bool,
+    pub(crate) most: u64,
+}
+
+impl Allowance {
+    pub(crate) fn here() -> Self {
+        Self { system: serves_system_files(), most: read_budget() }
+    }
+}
+
+pub(crate) fn read_budget() -> u64 {
+    crate::host::j8web::heap_mb().map_or(crate::render::MAX_READ, |mb| u64::try_from(mb).unwrap_or(u64::MAX).saturating_mul(1 << 20))
+}
+
 use crate::host::binding::{Callback, Error, ErrorKind, Input, Slab, Value};
 use crate::host::realm::realm_local;
 
@@ -56,6 +72,10 @@ impl Assets {
         let source_map = file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("map"));
         (source_map == map).then_some(file)
     }
+
+    fn read(&self, url: &str, allowed: Allowance) -> Option<Vec<u8>> {
+        crate::render::read_capped(&self.file(url, false, allowed.system)?, allowed.most)
+    }
 }
 
 realm_local! {
@@ -84,11 +104,12 @@ fn asset_file(url: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn read_asset_in(resources: &[crate::render::Resource], url: &str) -> Option<Vec<u8>> {
-    std::fs::read(Assets::new(resources.to_vec()).file(url, false, serves_system_files())?).ok()
+    Assets::new(resources.to_vec()).read(url, Allowance::here())
 }
 
 pub fn read_asset(url: &str) -> Option<Vec<u8>> {
-    std::fs::read(asset_file(url)?).ok()
+    let allowed = Allowance::here();
+    ASSETS.with(|a| a.borrow().read(url, allowed))
 }
 
 pub fn open_asset(url: &str) -> Option<std::fs::File> {
@@ -96,7 +117,7 @@ pub fn open_asset(url: &str) -> Option<std::fs::File> {
 }
 
 pub fn read_source_map(url: &str) -> Option<Vec<u8>> {
-    std::fs::read(ASSETS.with(|a| a.borrow().file(url, true, false))?).ok()
+    crate::render::read_capped(&ASSETS.with(|a| a.borrow().file(url, true, false))?, read_budget())
 }
 
 

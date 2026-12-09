@@ -112,6 +112,18 @@ fn an_opaque_frame_at_the_apps_url_draws_no_system_icons() {
 }
 
 #[test]
+fn a_file_larger_than_the_read_budget_is_not_read_whole() {
+    let scratch = Scratch::new("budget");
+    std::fs::File::create(scratch.0.join("lent/huge.bin")).unwrap().set_len((256 << 20) + 1).unwrap();
+    super::adopt_resources(vec![Resource { prefix: "/media/".into(), dirs: vec![scratch.0.join("lent").to_string_lossy().into_owned()] }]);
+    let huge = super::read_asset("http://acde.local/media/huge.bin").map(|bytes| bytes.len());
+    let small = super::read_asset("http://acde.local/media/ok.mp4");
+    super::adopt_resources(Vec::new());
+    assert_eq!(huge, None, "a realm without a heap budget reads at most 256 MiB at once");
+    assert_eq!(small.as_deref(), Some(&b"ok"[..]));
+}
+
+#[test]
 fn a_sealed_body_finishes_its_load_as_opaque_and_only_for_its_destination() {
     use crate::host::sealed::{self, Sealed};
     use crate::runtime::FetchDestination;

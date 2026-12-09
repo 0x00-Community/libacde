@@ -195,7 +195,15 @@ fn policy(options: &serde_json::Value) -> FetchPolicy {
         reach: realm.reach(),
         tainted: options.get("tainted").and_then(serde_json::Value::as_bool) == Some(true),
         unreachable: vec![crate::host::origin::HOME.to_owned()],
-        served: realm.is_from_app().then(|| crate::host::dom::package_served(crate::host::dom::package(), realm.is_app_owned())).flatten(),
+        served: realm
+            .is_from_app()
+            .then(|| {
+                crate::host::dom::package_served(
+                    crate::host::dom::package(),
+                    crate::host::dom::Allowance { system: realm.is_app_owned(), most: crate::host::dom::read_budget() },
+                )
+            })
+            .flatten(),
     }
 }
 

@@ -233,6 +233,24 @@ fn icon_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+pub(crate) const MAX_READ: u64 = 256 << 20;
+
+pub(crate) fn read_capped(path: &Path, most: u64) -> Option<Vec<u8>> {
+    let file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size > most {
+        log::warn!("{} is not read: its {size} bytes are more than the {most} one read may take", path.display());
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(usize::try_from(size).ok()?);
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, most.saturating_add(1)), &mut bytes).ok()?;
+    if bytes.len() as u64 > most {
+        log::warn!("{} is not read: it grew past the {most} bytes one read may take", path.display());
+        return None;
+    }
+    Some(bytes)
+}
+
 pub(crate) fn within(dir: &Path, path: &Path) -> Option<PathBuf> {
     let root = std::fs::canonicalize(dir).ok()?;
     let real = std::fs::canonicalize(path).ok()?;
@@ -255,7 +273,7 @@ impl NetProvider for LocalNet {
         let url = request.url;
         let bytes = match url.scheme() {
             "data" => data_url::DataUrl::process(url.as_str()).ok().and_then(|d| d.decode_to_vec().ok()).map(|(bytes, _)| bytes),
-            _ => self.path(&url).and_then(|p| std::fs::read(p).ok()),
+            _ => self.path(&url).and_then(|p| read_capped(&p, MAX_READ)),
         };
         // the page's loader also takes the app's own schemes, which a URL alias (acde:window alias) may serve from the page's origin
         if let (None, Some(starter)) = (&bytes, self.starter())
