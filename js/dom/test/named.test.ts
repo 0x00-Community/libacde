@@ -449,3 +449,50 @@ test('window named properties: ids and the names of forms, images, embeds and ob
   `)
   assert.equal(calls.get('querySelectorAll') ?? 0, 0, 'named access answers from the id and name maps')
 })
+
+test('NamedNodeMap: attributes by qualified name, builtins first, not enumerable, HTML names lowercase only', async () => {
+  using web = await page('<!doctype html><html><body><div id="simple" class="fancy">s</div><svg id="s" viewBox="0 0 1 1"></svg></body></html>')
+  const result = web.json(`(() => {
+    const div = document.getElementById('simple')
+    const map = div.attributes
+    const out = {}
+    out.named = [map.id === map[0], map['class'].value, map.nothing === undefined, 'id' in map, 'nothing' in map]
+    out.names = Object.getOwnPropertyNames(map)
+    out.keys = Object.keys(map)
+    const forIn = []
+    for (const key in map) forIn.push(key)
+    out.forIn = forIn.filter((k) => /^\\d+$/.test(k) || k === 'id' || k === 'class')
+    out.descriptor = Object.getOwnPropertyDescriptor(map, 'class')
+    out.descriptor.value = out.descriptor.value === map[1]
+    div.setAttributeNS(null, 'Upper', 'u')
+    div.setAttributeNS('urn:x', 'p:id', 'other')
+    div.setAttribute('length', '9')
+    div.setAttribute('item', 'i')
+    out.html = [map.Upper === undefined, map.upper === undefined, map.getNamedItem('Upper') === null, map[2].name, map['p:id'].value, map.id.value]
+    out.after = Object.getOwnPropertyNames(map)
+    out.builtins = [typeof map.length, map.length, map.item === NamedNodeMap.prototype.item, map.getNamedItem('length').value]
+    div.removeAttribute('class')
+    out.live = [map['class'] === undefined, map.length, Object.getOwnPropertyNames(map).includes('class')]
+    const svg = document.getElementById('s')
+    svg.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#a')
+    out.svg = [svg.attributes.viewBox.value, svg.attributes['xlink:href'].value, Object.getOwnPropertyNames(svg.attributes)]
+    out.same = div.attributes === map
+    const strict = (fn) => { try { fn(); return 'ok' } catch (e) { return e.constructor.name } }
+    out.writes = [strict(function () { 'use strict'; map.id = 1 }), map.id.value, strict(function () { 'use strict'; delete map.id }), strict(() => new NamedNodeMap())]
+    return out
+  })()`)
+  assert.deepEqual(result, {
+    named: [true, 'fancy', true, true, false],
+    names: ['0', '1', 'id', 'class'],
+    keys: ['0', '1'],
+    forIn: ['0', '1'],
+    descriptor: { value: true, writable: false, enumerable: false, configurable: true },
+    html: [true, true, true, 'Upper', 'other', 'simple'],
+    after: ['0', '1', '2', '3', '4', '5', 'id', 'class', 'p:id'],
+    builtins: ['number', 6, true, '9'],
+    live: [true, 5, false],
+    svg: ['0 0 1 1', '#a', ['0', '1', '2', 'id', 'viewBox', 'xlink:href']],
+    same: true,
+    writes: ['TypeError', 'simple', 'TypeError', 'TypeError'],
+  })
+})

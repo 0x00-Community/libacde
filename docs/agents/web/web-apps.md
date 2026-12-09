@@ -216,7 +216,11 @@
     之后同一个名字不再调原生接口 (`test/cost.test.ts`: React 挂 500 个 input 的表单, 每次 append 一次查询).
   - `HTMLSelectElement` / `HTMLOptionsCollection`: `select[i]`、`select[i] = option` (null 是删掉, 超出长度先补空的 option, 不是
     `HTMLOptionElement` 抛 TypeError)、`length = n`.
-  - 还没有: `document.<name>` 和 `window.<id>` (Document / Window 的具名属性)、`element.attributes.<name>` (`NamedNodeMap`)、
+  - `NamedNodeMap` (`element.attributes`): `attributes[i]`、`attributes['name']`、`attributes.name` 按限定名取 `Attr`,
+    同名取第一个; HTML 文档里的 HTML 元素只列全小写的名字; 内置的 `length` / `item` 等优先, 具名属性不可枚举
+    (WebIDL `[LegacyUnenumerableNamedProperties]`). 名单按 DOM 版本号缓存. Chrome 把 `length` / `item` 也列进
+    `Object.getOwnPropertyNames`, 我们按规范不列.
+  - 还没有: `document.<name>` 和 `window.<id>` (Document / Window 的具名属性)、
     `classList[0]` (`DOMTokenList`)、`map.areas`; 解析器给的 form owner (错位嵌套时 `img` 和控件属于哪个表单) 不记, 一律按最近的
     祖先 `form` 和 `form` 属性算.
 - **通知**: `Notification` 转给桌面 (`on('notification')`); 桌面没在显示时 (调试窗口) 由宿主窗口发系统通知 (hostwin `system/notify.rs`). 页面给的文字

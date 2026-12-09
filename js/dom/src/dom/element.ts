@@ -7,7 +7,8 @@ import { DOMRect, rectList, type DOMRectList } from './geometry'
 import { computedStyleOf, metricGetters, metricsOf, rectOf } from './layout'
 import { attributeObservers, observing, recordAttribute } from './mutation'
 import { ChildNodeMixin, insert, KIND, mixin, Node, nodeKind, ParentNodeMixin, remove, replaceAll, Text, type DocumentFragment } from './node'
-import { bodyId, changed, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved, wrap, inner } from './realm'
+import { bodyId, changed, CONNECTED as CONNECTED_KEY, documentId, dom, ID, moved, version, wrap, inner } from './realm'
+import { legacy } from './legacy'
 import { requestPointerLock, type PointerLockOptions } from './pointerlock'
 import { string } from './reflect'
 import { documents, inHtmlDocument, namespaceOf, nullable, validAttributeLocalName, validateAndExtract } from './namespaces'
@@ -65,8 +66,6 @@ export const customAttributes = {
 
 function attributesChanged(element: Element): void {
   changed()
-  const map = element[ATTRIBUTE_MAP]
-  if (map) refreshAttributes(map)
 }
 
 export function setAttribute(element: Element, name: string, value: string | null): void {
@@ -189,9 +188,7 @@ export class Element extends Node {
   }
 
   get attributes(): NamedNodeMap {
-    const map = (this[ATTRIBUTE_MAP] ??= new NamedNodeMap(this))
-    refreshAttributes(map)
-    return map
+    return (this[ATTRIBUTE_MAP] ??= attributeMap(this))
   }
 
   getAttribute(name: string): string | null {
@@ -624,70 +621,129 @@ export function createAttr(namespace: string | null, prefix: string | null, loca
   return new Attr(null, namespace, prefix, local)
 }
 
-let refreshAttributes: (map: NamedNodeMap) => void
+const mapOwners = new WeakMap<object, Element>()
+const mapLists = new WeakMap<Element, { version: number; list: string[] }>()
+let mapConstructing = false
+
+function mapOwner(map: object): Element {
+  const element = mapOwners.get(map)
+  if (!element) throw new TypeError('Illegal invocation')
+  return element
+}
+
+function attributeList(element: Element): string[] {
+  const cached = mapLists.get(element)
+  if (cached && cached.version === version) return cached.list
+  const list = dom.attributesNS(element[ID])
+  mapLists.set(element, { version, list })
+  return list
+}
+
+function attributeAt(element: Element, index: number): Attr | null {
+  const list = attributeList(element)
+  const i = index * 4
+  return i < list.length ? attrFor(element, list[i]!, list[i + 1]!, list[i + 2]!) : null
+}
+
+function qualifiedNames(element: Element): string[] {
+  const list = attributeList(element)
+  const html = element[NS] === Ns.Html && inHtmlDocument(element[ID])
+  const names = new Set<string>()
+  for (let i = 0; i < list.length; i += 4) {
+    const prefix = list[i + 1]!
+    const name = prefix ? `${prefix}:${list[i + 2]!}` : list[i + 2]!
+    if (!(html && /[A-Z]/.test(name))) names.add(name)
+  }
+  return [...names]
+}
+
+function namedAttribute(element: Element, name: string): Attr | undefined {
+  if (element[NS] === Ns.Html && /[A-Z]/.test(name) && inHtmlDocument(element[ID])) return undefined
+  const list = attributeList(element)
+  for (let i = 0; i < list.length; i += 4) {
+    const prefix = list[i + 1]!
+    if ((prefix ? `${prefix}:${list[i + 2]!}` : list[i + 2]!) === name) return attrFor(element, list[i]!, prefix, list[i + 2]!)
+  }
+  return undefined
+}
+
+export function attributeMap(element: Element): NamedNodeMap {
+  mapConstructing = true
+  try {
+    const target = new NamedNodeMap()
+    mapOwners.set(target, element)
+    const map = new Proxy(target, NAMED_NODE_MAP)
+    mapOwners.set(map, element)
+    return map
+  } finally {
+    mapConstructing = false
+  }
+}
 
 export class NamedNodeMap {
-  readonly #element: Element
-  #length = 0
-
-  constructor(element: Element) {
-    this.#element = element
-  }
-
-  static {
-    refreshAttributes = (map) => {
-      const list = dom.attributesNS(map.#element[ID])
-      const length = list.length / 4
-      for (let i = length; i < map.#length; i++) delete (map as unknown as Record<number, Attr>)[i]
-      map.#length = length
-      for (let i = 0; i < length; i++) {
-        const attr = attrFor(map.#element, list[i * 4]!, list[i * 4 + 1]!, list[i * 4 + 2]!)
-        Object.defineProperty(map, i, { value: attr, enumerable: true, configurable: true })
-      }
-    }
+  constructor() {
+    if (!mapConstructing) throw new TypeError('Illegal constructor')
   }
 
   get length(): number {
-    return this.#length
+    return attributeList(mapOwner(this)).length / 4
   }
 
   item(index: number): Attr | null {
-    return (this as unknown as Record<number, Attr>)[index] ?? null
+    return attributeAt(mapOwner(this), Number(index) >>> 0)
   }
 
   getNamedItem(name: string): Attr | null {
-    return inner(this.#element, 'getAttributeNode').call(this.#element, name)
+    const element = mapOwner(this)
+    return inner(element, 'getAttributeNode').call(element, name)
   }
 
   getNamedItemNS(namespace: string | null, name: string): Attr | null {
-    return inner(this.#element, 'getAttributeNodeNS').call(this.#element, namespace, name)
+    const element = mapOwner(this)
+    return inner(element, 'getAttributeNodeNS').call(element, namespace, name)
   }
 
   setNamedItem(attr: Attr): Attr | null {
-    return inner(this.#element, 'setAttributeNode').call(this.#element, attr)
+    const element = mapOwner(this)
+    return inner(element, 'setAttributeNode').call(element, attr)
   }
 
   setNamedItemNS(attr: Attr): Attr | null {
-    return inner(this.#element, 'setAttributeNode').call(this.#element, attr)
+    const element = mapOwner(this)
+    return inner(element, 'setAttributeNode').call(element, attr)
   }
 
   removeNamedItem(name: string): Attr {
-    const attr = inner(this.#element, 'getAttributeNode').call(this.#element, name)
+    const element = mapOwner(this)
+    const attr = inner(element, 'getAttributeNode').call(element, name)
     if (!attr) throw new DOMException(`Failed to execute 'removeNamedItem' on 'NamedNodeMap': No item with name '${name}' was found.`, 'NotFoundError')
-    return inner(this.#element, 'removeAttributeNode').call(this.#element, attr)
+    return inner(element, 'removeAttributeNode').call(element, attr)
   }
 
   removeNamedItemNS(namespace: string | null, name: string): Attr {
-    const attr = this.getNamedItemNS(namespace, name)
+    const element = mapOwner(this)
+    const attr = inner(element, 'getAttributeNodeNS').call(element, namespace, name)
     if (!attr) throw new DOMException(`Failed to execute 'removeNamedItemNS' on 'NamedNodeMap': No item with name '${name}' was found.`, 'NotFoundError')
-    return inner(this.#element, 'removeAttributeNode').call(this.#element, attr)
+    return inner(element, 'removeAttributeNode').call(element, attr)
   }
 
   *[Symbol.iterator](): IterableIterator<Attr> {
-    for (let i = 0; i < this.#length; i++) yield this.item(i)!
+    const element = mapOwner(this)
+    for (let i = 0; ; i++) {
+      const attr = attributeAt(element, i)
+      if (!attr) return
+      yield attr
+    }
   }
 }
 tag(NamedNodeMap)
+
+const NAMED_NODE_MAP = legacy<NamedNodeMap>({
+  length: (map) => attributeList(mapOwner(map)).length / 4,
+  item: (map, index) => attributeAt(mapOwner(map), index),
+  named: (map, key) => namedAttribute(mapOwner(map), key),
+  names: (map) => qualifiedNames(mapOwner(map)),
+})
 
 const SEEN = Symbol('handlersSeen')
 
