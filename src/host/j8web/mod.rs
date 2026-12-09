@@ -54,7 +54,7 @@ pub(crate) fn install_sys(
     a: &mut j8::frame::Scope<'_, '_>,
     platform: crate::host::platform::Shared,
     tables: &[&'static crate::host::binding::Table],
-    argv: &[String],
+    values: crate::host::binding::Values,
 ) -> Result<(), j8::frame::Error> {
     crate::host::sys::adopt(platform);
     let natives = j8::Glue::natives(a);
@@ -62,7 +62,7 @@ pub(crate) fn install_sys(
     for &table in tables {
         dom::install(a, sys, table)?;
     }
-    dom::set_values(a, sys, crate::host::sys::values(argv))?;
+    dom::set_values(a, sys, values)?;
     a.set_named(natives.into(), "sys", sys.into())
 }
 
@@ -101,7 +101,7 @@ fn adopt(a: &mut j8::frame::Scope<'_, '_>, mut start: Start, sources: std::sync:
     natives::install_document(a);
     if !start.sys {
         crate::host::sys::adopt(start.platform.clone());
-    } else if install_sys(a, start.platform.clone(), &crate::host::sys::page_tables(), &[]).is_err() {
+    } else if install_sys(a, start.platform.clone(), &crate::host::sys::page_tables(), crate::host::sys::page_values()).is_err() {
         _ = a.take_exception();
         log::error!("j8: the sys natives could not be installed");
     }
@@ -211,7 +211,7 @@ mod tests {
             let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
             let sealed = js.enter(|a| {
                 <super::J8Web as j8::Host>::install(a);
-                super::install_sys(a, std::sync::Arc::new(crate::host::platform::Headless), tables, &[])?;
+                super::install_sys(a, std::sync::Arc::new(crate::host::platform::Headless), tables, crate::host::sys::page_values())?;
                 super::seal(a)
             });
             sealed.expect("the sys natives were installed");
@@ -227,9 +227,7 @@ mod tests {
 
     #[test]
     fn a_page_entry_gets_a_frozen_sys_with_only_the_page_natives() {
-        let mut expected = vec!["argv", "cwd", "env", "exists", "homedir", "pid", "platform", "readDir", "readFile", "readText", "stat", "stderr", "stdout"];
-        #[cfg(unix)]
-        expected.push("getuid");
+        let mut expected = vec!["mimeDatabase", "platform"];
         #[cfg(windows)]
         expected.push("contentType");
         expected.sort_unstable();

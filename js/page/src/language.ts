@@ -1,4 +1,4 @@
-import type { Env } from './sys/process'
+export type Env = Record<string, string | undefined>
 
 export interface Languages {
   readonly language?: string

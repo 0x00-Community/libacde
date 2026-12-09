@@ -166,17 +166,18 @@ pub(crate) fn launcher_tables() -> Vec<&'static binding::Table> {
 }
 
 pub(crate) fn page_tables() -> Vec<&'static binding::Table> {
-    let mut tables = vec![PAGE_SYS];
-    #[cfg(unix)]
-    tables.push(UNIX);
-    #[cfg(windows)]
-    tables.push(WINDOWS);
-    tables
+    cfg_select! {
+        windows => vec![PAGE_SYS, WINDOWS],
+        _ => vec![PAGE_SYS],
+    }
 }
 
 pub(crate) fn tables() -> Vec<&'static binding::Table> {
     let mut tables = page_tables();
     tables.push(SYS);
+    tables.push(FILES);
+    #[cfg(unix)]
+    tables.push(UNIX);
     #[cfg(target_os = "linux")]
     tables.push(crate::host::web::SESSION);
     tables.push(crate::host::child::CHILD);
@@ -196,13 +197,20 @@ pub(crate) fn platform() -> Result<crate::host::platform::Shared, Error> {
     PLATFORM.with(|p| p.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, "sys: no platform on this thread"))
 }
 
-pub(crate) fn values(argv: &[String]) -> binding::Values {
-    let platform = match std::env::consts::OS {
+fn node_platform() -> &'static str {
+    match std::env::consts::OS {
         "macos" => "darwin",
         "windows" => "win32",
         os => os,
-    };
-    vec![("argv", argv.to_vec().into()), ("platform", platform.into()), ("pid", std::process::id().into())]
+    }
+}
+
+pub(crate) fn values(argv: &[String]) -> binding::Values {
+    vec![("argv", argv.to_vec().into()), ("platform", node_platform().into()), ("pid", std::process::id().into())]
+}
+
+pub(crate) fn page_values() -> binding::Values {
+    vec![("platform", node_platform().into())]
 }
 
 fn to_int32(n: f64) -> i32 {
@@ -215,6 +223,57 @@ const DEBUG_DIR: &str = "ACDE_DEBUG_DIR";
 
 fn dev_value(dev: bool, given: Option<String>) -> Option<String> {
     dev.then(|| given.filter(|v| !v.is_empty()).unwrap_or_else(|| "guest".into()))
+}
+
+fn page_env_kept(key: &str, dev: bool) -> bool {
+    key == DEBUG_DIR && (dev || !crate::runtime::managed())
+}
+
+pub(crate) fn page_env(given: &[(String, String)]) -> Vec<(String, String)> {
+    let dev = crate::runtime::dev_mode();
+    let mut env: Vec<(String, String)> = given.iter().filter(|(key, _)| page_env_kept(key, dev)).cloned().collect();
+    let given_dev = given.iter().find(|(key, _)| key == DEV).map(|(_, value)| value.clone());
+    if let Some(value) = dev_value(dev, given_dev) {
+        env.push((DEV.to_owned(), value));
+    }
+    env
+}
+
+const MIME_DIRS_MACOS: [&str; 3] = ["/opt/homebrew/share/mime", "/usr/local/share/mime", "/opt/local/share/mime"];
+
+fn mime_dirs() -> Vec<PathBuf> {
+    let absolute = |dir: &std::ffi::OsStr| Some(PathBuf::from(dir)).filter(|dir| dir.is_absolute());
+    let home = std::env::var_os("HOME").and_then(|home| absolute(&home)).or_else(std::env::home_dir);
+    let data_home = std::env::var_os("XDG_DATA_HOME").and_then(|dir| absolute(&dir)).or_else(|| home.map(|home| home.join(".local/share")));
+    let data_dirs = std::env::var_os("XDG_DATA_DIRS").filter(|dirs| !dirs.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    let system = std::env::split_paths(&data_dirs).filter(|dir| dir.is_absolute()).collect::<Vec<_>>();
+    let mut dirs: Vec<PathBuf> = data_home.into_iter().chain(system).map(|dir| dir.join("mime")).collect();
+    if cfg!(target_os = "macos") {
+        dirs.extend(MIME_DIRS_MACOS.iter().map(PathBuf::from));
+    }
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|dir| seen.insert(dir.clone()));
+    dirs
+}
+
+const MIME_FILE_LIMIT: u64 = 16 << 20;
+
+fn mime_file(dir: &Path, name: &str) -> binding::Value {
+    let path = dir.join(name);
+    let small = std::fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= MIME_FILE_LIMIT);
+    match small.then(|| std::fs::read(&path).ok()).flatten() {
+        Some(bytes) => String::from_utf8_lossy(&bytes).into_owned().into(),
+        None => binding::Value::Null,
+    }
+}
+
+fn mime_database() -> binding::Value {
+    binding::Value::Array(
+        mime_dirs()
+            .iter()
+            .map(|dir| binding::Value::Object(vec![("globs2", mime_file(dir, "globs2")), ("subclasses", mime_file(dir, "subclasses"))]))
+            .collect(),
+    )
 }
 
 fn env_fields() -> binding::Value {
@@ -467,6 +526,10 @@ fn inks_of(path: &Path, areas: &[(String, crate::host::ink::Area)]) -> Value {
 }
 
 binding::natives! { PAGE_SYS:
+    "mimeDatabase" => fn mime_database_native(args) { Ok(mime_database()) }
+}
+
+binding::natives! { FILES:
     "env" => fn env(args) { Ok(env_fields()) }
     "cwd" => fn cwd(args) {
         Ok(std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_else(|_| "/".into()).into())
@@ -799,26 +862,50 @@ mod tests {
     }
 
     #[test]
-    fn a_page_reads_files_and_writes_only_its_own_output() {
-        let mut expected = vec!["cwd", "env", "exists", "homedir", "readDir", "readFile", "readText", "stat", "stderr", "stdout"];
-        #[cfg(unix)]
-        expected.push("getuid");
+    fn a_page_gets_only_the_mime_database() {
+        let mut expected = vec!["mimeDatabase"];
         #[cfg(windows)]
         expected.push("contentType");
         expected.sort_unstable();
         assert_eq!(names(&page_tables()), expected);
+        assert_eq!(page_values().iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["platform"]);
     }
 
     #[test]
-    fn writes_processes_and_exit_stay_with_the_launcher() {
+    fn file_reads_writes_processes_and_exit_stay_with_the_launcher() {
         let all = names(&tables());
         let page = names(&page_tables());
         let mut launcher_only: Vec<_> = all.iter().copied().filter(|name| !page.contains(name)).collect();
         launcher_only.dedup();
         assert_eq!(launcher_only.len(), all.len() - page.len(), "a native is in two tables");
-        for name in ["writeFile", "mkdir", "rename", "remove", "chmod", "privateDir", "kill", "run", "exit", "onSignal", "spawn", "startAppBackend"] {
+        for name in [
+            "readFile",
+            "readText",
+            "readDir",
+            "stat",
+            "exists",
+            "env",
+            "homedir",
+            "cwd",
+            "stdout",
+            "stderr",
+            "writeFile",
+            "mkdir",
+            "rename",
+            "remove",
+            "chmod",
+            "privateDir",
+            "kill",
+            "run",
+            "exit",
+            "onSignal",
+            "spawn",
+            "startAppBackend",
+        ] {
             assert!(launcher_only.contains(&name), "{name} is not a launcher native");
         }
+        #[cfg(unix)]
+        assert!(launcher_only.contains(&"getuid"));
         let expected = [
             "chmod",
             "exit",
@@ -836,5 +923,20 @@ mod tests {
             "writeFile",
         ];
         assert_eq!(names(&[SYS]), expected);
+        assert_eq!(names(&[FILES]), ["cwd", "env", "exists", "homedir", "readDir", "readFile", "readText", "stat", "stderr", "stdout"]);
+    }
+
+    #[test]
+    fn a_page_sees_only_the_dev_and_debug_folder_variables() {
+        let given = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<Vec<_>>();
+        let env = page_env(&given(&[("HOME", "/home/u"), ("AWS_SECRET_ACCESS_KEY", "x"), ("PATH", "/bin"), ("LANG", "C"), ("ACDE_DEBUG_DIR", "/d")]));
+        assert!(env.iter().all(|(key, _)| key == "ACDE_DEV" || key == "ACDE_DEBUG_DIR"), "{env:?}");
+    }
+
+    #[test]
+    fn the_mime_database_is_read_from_the_data_folders_only() {
+        for dir in mime_dirs() {
+            assert!(dir.is_absolute() && dir.ends_with("mime"), "{}", dir.display());
+        }
     }
 }

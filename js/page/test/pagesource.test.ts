@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { PageSource } from '../src/page.ts'
+import { PageSource, type AppFiles } from '../src/page.ts'
 import { bindNatives } from '../src/sys/natives.ts'
 
 const assets = new Set(['http://acde.local/boot/page.html'])
@@ -30,7 +30,7 @@ test('the backend\'s document counts only when it is a successful HTML answer', 
 })
 
 test('a page rooted at its app keeps the app\'s own dot folders under its root, and nothing else moves', () => {
-  bindNatives({ host: { logEnabled: () => false }, sys: { platform: 'linux', argv: [], pid: 1 } } as never)
+  bindNatives({ host: { logEnabled: () => false }, sys: { platform: 'linux' } } as never)
   const resources = [
     { prefix: '/app/notes/', dirs: ['/pkg/web'] },
     { prefix: '/app/notes/.webpack/', dirs: ['/pkg/web/.webpack'] },
@@ -67,18 +67,30 @@ test('a document the backend redirected to lives at the address it landed on, if
 })
 
 test('the address a redirect landed on is one of the app\'s HTML files, or not', () => {
-  const files = new Set(['/pkg/web/index.html', '/pkg/web/sub/page.htm'])
-  bindNatives({
-    host: { logEnabled: () => false },
-    sys: { platform: 'linux', argv: [], pid: 1, stat: (path: string) => (files.has(path) ? { isFile: true, isDirectory: false } : null) },
-  } as never)
-  const resources = [{ prefix: '/', dirs: ['/pkg/web'] }]
+  const resources = served(['/index.html', '/sub/page.htm'])
   assert.equal(PageSource.htmlFile('http://acde.local/index.html?x=1#y', resources), '/index.html')
   assert.equal(PageSource.htmlFile('http://acde.local/sub/page.htm', resources), '/sub/page.htm')
   assert.equal(PageSource.htmlFile('http://acde.local/gone.html', resources), null)
   assert.equal(PageSource.htmlFile('http://acde.local/__acde_electron/protocol/app/~x/page.html', resources), null)
   assert.equal(PageSource.htmlFile('http://acde.local/', resources), null)
   assert.equal(PageSource.htmlFile('https://example.com/index.html', resources), null)
+})
+
+function served(paths: readonly string[]): AppFiles {
+  const files = new Map(paths.map((path) => [`http://acde.local${path}`, new TextEncoder().encode(`<p>${path}</p>`)]))
+  return PageSource.files((url) => files.get(url) ?? null, (bytes) => new TextDecoder().decode(bytes))
+}
+
+test('the app\'s files are read by path of its origin, and only by such a path', () => {
+  const asked: string[] = []
+  const files = PageSource.files((url) => (asked.push(url), url === 'http://acde.local/docs/a%20b.html' ? new TextEncoder().encode('<p>a b</p>') : null), (bytes) => new TextDecoder().decode(bytes))
+  assert.equal(files.text('/docs/a%20b.html'), '<p>a b</p>')
+  assert.equal(files.has('/docs/gone.html'), false)
+  assert.equal(files.text('//example.com/x.html'), null)
+  assert.equal(files.text('x.html'), null)
+  assert.equal(PageSource.html('/docs/a%20b.html', files), '<p>a b</p>')
+  assert.throws(() => PageSource.html('/docs/gone.html', files), /not a file of the installed packages' assets/)
+  assert.deepEqual(asked, ['http://acde.local/docs/a%20b.html', 'http://acde.local/docs/gone.html', 'http://acde.local/docs/a%20b.html', 'http://acde.local/docs/gone.html'])
 })
 
 function poster(answers: Record<string, { status: number; location?: string; type?: string; text?: string }>) {
@@ -123,12 +135,7 @@ test('a form POST asks for the document with its body; 303, 301 and 302 turn it 
 })
 
 test('a window\'s document is the file at its address, a folder\'s index (moving to the slash), or the app\'s fallback', () => {
-  const files = new Set(['/pkg/web/index.html', '/pkg/web/404.html', '/pkg/web/docs/index.html', '/pkg/web/old/index.htm', '/pkg/web/docs/page.html'])
-  bindNatives({
-    host: { logEnabled: () => false },
-    sys: { platform: 'linux', argv: [], pid: 1, stat: (path: string) => (files.has(path) ? { isFile: true, isDirectory: false } : null) },
-  } as never)
-  const resources = [{ prefix: '/', dirs: ['/pkg/web'] }]
+  const resources = served(['/index.html', '/404.html', '/docs/index.html', '/old/index.htm', '/docs/page.html'])
   assert.deepEqual(PageSource.located('http://acde.local/docs/', resources), { path: '/docs/index.html', url: 'http://acde.local/docs/' })
   assert.deepEqual(PageSource.located('http://acde.local/docs?x=1#y', resources), { path: '/docs/index.html', url: 'http://acde.local/docs/?x=1#y' })
   assert.deepEqual(PageSource.located('http://acde.local/old/', resources), { path: '/old/index.htm', url: 'http://acde.local/old/' })

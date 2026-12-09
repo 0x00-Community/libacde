@@ -1,13 +1,7 @@
 import { Level, Log } from './log'
-import { readTextOr } from './sys/fs'
-import { hasSys, sys } from './sys/natives'
-import { xdgDirs } from './sys/os'
-import { join } from './sys/path'
+import { hasSys, sys, type MimeSource } from './sys/natives'
 
-export interface MimeSource {
-  readonly globs2: string | null
-  readonly subclasses: string | null
-}
+export type { MimeSource }
 
 interface Glob {
   readonly weight: number
@@ -215,9 +209,7 @@ export class FileTypes {
   }
 
   static #sharedMimeInfo(): MimeDb | null {
-    const macos = sys().platform === 'darwin' ? ['/opt/homebrew/share/mime', '/usr/local/share/mime', '/opt/local/share/mime'] : []
-    const dirs = [...new Set([...xdgDirs('data', 'mime'), ...macos])]
-    const db = MimeDb.parse(dirs.map((dir) => ({ globs2: readTextOr(join(dir, 'globs2'), null), subclasses: readTextOr(join(dir, 'subclasses'), null) })))
+    const db = MimeDb.parse(sys().mimeDatabase())
     if (!db) {
       const hint = sys().platform === 'darwin' ? ' (brew install shared-mime-info)' : ''
       Log.write(Level.Warn, 'acde_host', `no shared-mime-info database${hint}: file types come from file(1) and may differ from Dopame OS`)

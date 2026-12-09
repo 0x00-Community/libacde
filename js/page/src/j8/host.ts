@@ -6,6 +6,7 @@ export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'op
   init(): WebInit | FrameInit
   env?(): Record<string, string>
   createDocument?(width: number, height: number, scale: number, look: { dark: boolean }): void
+  readPage?(): string | null
   now(): number
   timeOrigin(): number
   clock(): number

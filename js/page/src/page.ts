@@ -1,5 +1,9 @@
-import { readFileSync, stat } from './sys/fs'
-import { dirname, join, normalize } from './sys/path'
+import { dirname, normalize } from './sys/path'
+
+export interface AppFiles {
+  has(path: string): boolean
+  text(path: string): string | null
+}
 
 /** what a window asks its backend for its document with (the page's own fetch) */
 interface DocumentFetch {
@@ -131,16 +135,27 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     }
   }
 
-  static html(entry: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
-    const file = PageSource.file(entry, resources)
-    if (!file) throw new Error(`${entry}: not a file of the installed packages' assets`)
-    return readFileSync(file, 'utf8')
+  static files(read: (url: string) => Uint8Array | null, decode: (bytes: Uint8Array) => string): AppFiles {
+    const at = (path: string) => (path.startsWith('/') && !path.startsWith('//') ? read(`${PageSource.ORIGIN}${path}`) : null)
+    return {
+      has: (path) => at(path) !== null,
+      text: (path) => {
+        const bytes = at(path)
+        return bytes ? decode(bytes) : null
+      },
+    }
+  }
+
+  static html(entry: string, files: AppFiles): string {
+    const text = files.text(entry)
+    if (text === null) throw new Error(`${entry}: not a file of the installed packages' assets`)
+    return text
   }
 
   static rooted(entry: string, resources: readonly { prefix: string; dirs: string[] }[]): { prefix: string; dirs: string[] }[] {
     const path = entry.split(/[?#]/)[0]!
     const dir = PageSource.isServer(path) ? path : `${dirname(normalize(path))}/`.replace(/\/+$/, '/')
-    const match = PageSource.#longest(dir, resources)
+    const match = PageSource.longest(dir, resources)
     if (!match || match.prefix === '/') return [...resources]
     const root = resources.find((r) => r.prefix === '/')
     // a dot folder of the app with a prefix of its own (Electron Forge's /app/<id>/.webpack/) is under the page's root
@@ -153,7 +168,7 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
 
   static pageUrl(entry: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
     const path = normalize(entry.split(/[?#]/)[0]!)
-    const match = PageSource.isServer(entry) ? undefined : PageSource.#longest(path, resources)
+    const match = PageSource.isServer(entry) ? undefined : PageSource.longest(path, resources)
     if (!match || match.prefix === '/') return `${PageSource.ORIGIN}/`
     const inside = `/${path.slice(match.prefix.length)}`.replace(/(^|\/)index\.html?$/i, '$1')
     return `${PageSource.ORIGIN}${inside}`
@@ -171,13 +186,13 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
   }
 
   static assetUrl(path: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
-    const match = PageSource.#longest(path, resources)
+    const match = PageSource.longest(path, resources)
     return `${PageSource.ORIGIN}/${match ? path.slice(match.prefix.length) : path.replace(/^\/+/, '')}`
   }
 
   static readonly INDEX = ['index.html', 'index.htm'] as const
 
-  static located(url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): { path: string; url: string } | null {
+  static located(url: string | null | undefined, files: AppFiles): { path: string; url: string } | null {
     if (!url) return null
     let parsed: URL
     try {
@@ -188,26 +203,23 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     if (parsed.origin !== PageSource.ORIGIN) return null
     const path = parsed.pathname
     if (path.endsWith('/')) {
-      const index = PageSource.#index(path, resources)
+      const index = PageSource.#index(path, files)
       return index === null ? null : { path: index, url: parsed.href }
     }
-    if (PageSource.isHtml(path) && PageSource.file(path, resources)) return { path, url: parsed.href }
-    const index = PageSource.#index(`${path}/`, resources)
+    if (PageSource.isHtml(path) && files.has(path)) return { path, url: parsed.href }
+    const index = PageSource.#index(`${path}/`, files)
     if (!index) return null
     parsed.pathname = `${path}/`
     return { path: index, url: parsed.href }
   }
 
-  static #index(folder: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string | null {
-    for (const name of PageSource.INDEX) if (PageSource.file(`${folder}${name}`, resources)) return `${folder}${name}`
+  static #index(folder: string, files: AppFiles): string | null {
+    for (const name of PageSource.INDEX) if (files.has(`${folder}${name}`)) return `${folder}${name}`
     return null
   }
 
-  static htmlFor(
-    app: { readonly entry: string; readonly fallback?: string | null }, url: string | null | undefined,
-    resources: readonly { prefix: string; dirs: readonly string[] }[],
-  ): string {
-    return PageSource.located(url, resources)?.path ?? PageSource.fallback(app)
+  static htmlFor(app: { readonly entry: string; readonly fallback?: string | null }, url: string | null | undefined, files: AppFiles): string {
+    return PageSource.located(url, files)?.path ?? PageSource.fallback(app)
   }
 
   static fallback(app: { readonly entry: string; readonly fallback?: string | null }): string {
@@ -215,7 +227,7 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
   }
 
   /** the path of the app's HTML file at `url` of its origin, or null when it is no such file */
-  static htmlFile(url: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string | null {
+  static htmlFile(url: string, files: AppFiles): string | null {
     let parsed: URL
     try {
       parsed = new globalThis.URL(url)
@@ -223,27 +235,10 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
       return null
     }
     if (parsed.origin !== PageSource.ORIGIN || !PageSource.isHtml(parsed.pathname) || PageSource.isServer(parsed.pathname)) return null
-    return PageSource.file(parsed.pathname, resources) ? parsed.pathname : null
+    return files.has(parsed.pathname) ? parsed.pathname : null
   }
 
-  static file(path: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string | null {
-    let clean: string
-    try {
-      clean = normalize(decodeURIComponent(path.split(/[?#]/)[0]!))
-    } catch {
-      return null
-    }
-    if (!clean.startsWith('/')) return null
-    const match = PageSource.#longest(clean, resources)
-    if (!match) return null
-    for (const dir of match.dirs) {
-      const file = join(dir, clean.slice(match.prefix.length))
-      if (file.startsWith(dir.endsWith('/') ? dir : `${dir}/`) && stat(file)?.isFile) return file
-    }
-    return null
-  }
-
-  static #longest<T extends { prefix: string }>(path: string, resources: readonly T[]): T | undefined {
+  static longest<T extends { prefix: string }>(path: string, resources: readonly T[]): T | undefined {
     let best: T | undefined
     for (const r of resources) if (path.startsWith(r.prefix) && (!best || r.prefix.length > best.prefix.length)) best = r
     return best

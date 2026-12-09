@@ -1,5 +1,5 @@
 import { Level, Log } from '../../../page/src/log'
-import type { Env } from '../../../page/src/sys/process'
+import type { Env } from '../sys/process'
 import type { WallTone } from '@acde/api'
 
 export interface Glass {

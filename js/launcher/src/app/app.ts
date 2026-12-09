@@ -3,8 +3,10 @@ import type { DesktopManifest, WallTone } from '@acde/api'
 import type { PageHost, WebInit, WebTier } from '../../../page/src/contract'
 import type { Languages } from '../../../page/src/language'
 import { PageSource } from '../../../page/src/page'
+import { stat } from '../sys/fs'
 import { sys } from '../sys/natives'
-import { isAbsolute, join, normalize, resolve } from '../../../page/src/sys/path'
+import { isAbsolute, join, normalize } from '../../../page/src/sys/path'
+import { resolve } from '../sys/path'
 
 export interface Found {
   readonly dir: string
@@ -30,8 +32,25 @@ function inside(directory: string, root: string): boolean {
   return directory === root || directory.startsWith(`${root}/`)
 }
 
+export function assetFile(path: string, resources: readonly { prefix: string; dirs: readonly string[] }[]): string | null {
+  let clean: string
+  try {
+    clean = normalize(decodeURIComponent(path.split(/[?#]/)[0]!))
+  } catch {
+    return null
+  }
+  if (!clean.startsWith('/')) return null
+  const match = PageSource.longest(clean, resources)
+  if (!match) return null
+  for (const dir of match.dirs) {
+    const file = join(dir, clean.slice(match.prefix.length))
+    if (file.startsWith(dir.endsWith('/') ? dir : `${dir}/`) && stat(file)?.isFile) return file
+  }
+  return null
+}
+
 export function appIconFile(found: Found): string | null {
-  return Manifest.iconImage(found.app.icon) ? PageSource.file(found.app.icon, found.resources) : null
+  return Manifest.iconImage(found.app.icon) ? assetFile(found.app.icon, found.resources) : null
 }
 
 export interface HostNavigator {

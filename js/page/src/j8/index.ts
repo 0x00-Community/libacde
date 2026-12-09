@@ -48,6 +48,7 @@ function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
       tasks.ended = fn
     },
     readSourceMap: (url: string) => n.host.readSourceMap?.(url) ?? null,
+    readPage: () => n.host.readPage?.() ?? null,
   }
   return {
     ...n,

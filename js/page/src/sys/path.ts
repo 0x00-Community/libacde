@@ -37,12 +37,8 @@ export function isAbsolute(path: string): boolean {
   return split(path)[0] !== ''
 }
 
-export function resolve(...parts: string[]): string {
-  let path = ''
-  for (let i = parts.length - 1; i >= 0 && !isAbsolute(path); i--) path = parts[i] ? `${parts[i]}/${path}` : path
-  if (!isAbsolute(path)) path = `${sys().cwd()}/${path}`
-  const out = normalize(path)
-  return out.length > split(out)[0].length && out.endsWith('/') ? out.slice(0, -1) : out
+export function rootOf(path: string): string {
+  return split(path)[0]
 }
 
 export function dirname(path: string): string {

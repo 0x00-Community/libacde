@@ -17,8 +17,8 @@ impl HostNatives {
     }
 
     fn env() -> Json<serde_json::Map<String, serde_json::Value>> {
-        let env = super::with_start(|start| start.env.iter().map(|(key, value)| (key.clone(), value.clone().into())).collect()).unwrap_or_default();
-        Json(env)
+        let env = super::with_start(|start| crate::host::sys::page_env(&start.env)).unwrap_or_default();
+        Json(env.into_iter().map(|(key, value)| (key, value.into())).collect())
     }
 
     fn now() -> f64 {
@@ -129,6 +129,12 @@ fn create_document(width: f64, height: f64, scale: f64, look: Option<serde_json:
     Ok(crate::host::binding::Value::Undefined)
 }
 
+fn read_page() -> crate::host::binding::Value {
+    let page = super::with_start(|start| start.entitled.page.clone()).flatten();
+    page.and_then(|page| std::fs::read(&page).inspect_err(|e| log::warn!("j8: the desktop page {}: {e}", page.display())).ok())
+        .map_or(crate::host::binding::Value::Null, |bytes| String::from_utf8_lossy(&bytes).into_owned().into())
+}
+
 crate::host::binding::natives! { pub(super) ASSETS:
     "readAsset" => fn read_asset_native(args) { Ok(read_asset(args.string(0))) }
 }
@@ -141,6 +147,7 @@ crate::host::binding::natives! { pub(super) DOCUMENT:
     "readSourceMap" => fn read_source_map_native(args) {
         Ok(crate::host::dom::read_source_map(&args.string(0)).map_or(crate::host::binding::Value::Null, Into::into))
     }
+    "readPage" => fn read_page_native(args) { Ok(read_page()) }
 }
 
 fn install_on_host(a: &mut Scope<'_, '_>, tables: &[&'static crate::host::binding::Table], what: &str) {
@@ -204,7 +211,7 @@ mod tests {
                 super::super::seal(a)
             })
             .expect("the host natives were installed");
-            let text = "export default function (n) { globalThis.seen = ['createDocument', 'readAsset', 'readSourceMap'].filter((name) => typeof n.host[name] === 'function').join() }";
+            let text = "export default function (n) { globalThis.seen = ['createDocument', 'readAsset', 'readSourceMap', 'readPage'].filter((name) => typeof n.host[name] === 'function').join() }";
             js.eval(&Source { text, file: "http://acde.local/entry.mjs" }, ScriptKind::Entry).expect("the entry ran");
             let seen = js.eval(&Source { text: "seen", file: "seen.js" }, ScriptKind::Classic).expect("the entry left its answer");
             js.enter(|a| {
@@ -218,6 +225,6 @@ mod tests {
     fn the_backend_reads_no_asset_a_worker_reads_its_pages_and_only_a_page_shows_a_document() {
         assert_eq!(host_keys(|_| {}), "", "the app backend and the launcher");
         assert_eq!(host_keys(super::install_assets), "readAsset", "a worker");
-        assert_eq!(host_keys(super::install_document), "createDocument,readAsset,readSourceMap", "a page or frame");
+        assert_eq!(host_keys(super::install_document), "createDocument,readAsset,readSourceMap,readPage", "a page or frame");
     }
 }

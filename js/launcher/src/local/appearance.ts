@@ -1,6 +1,6 @@
 import type { WallTone } from '@acde/api'
 import type { AppearanceChange, AppearancePortal } from '../app/appearance'
-import { stat } from '../../../page/src/sys/fs'
+import { stat } from '../sys/fs'
 import { isAbsolute } from '../../../page/src/sys/path'
 import { badRequest } from './link'
 

@@ -19,9 +19,19 @@ export interface WebThreadHandle {
   cpuMs(): number
 }
 
+export interface MimeSource {
+  readonly globs2: string | null
+  readonly subclasses: string | null
+}
+
 export interface PageSysNative {
-  readonly argv: readonly string[]
   readonly platform: string
+  mimeDatabase(): MimeSource[]
+  contentType?(extension: string): string | null
+}
+
+export interface SysNative extends PageSysNative {
+  readonly argv: readonly string[]
   readonly pid: number
   env(): Record<string, string>
   cwd(): string
@@ -34,10 +44,6 @@ export interface PageSysNative {
   readDir(path: string): string[]
   stdout(text: string): void
   stderr(text: string): void
-  contentType?(extension: string): string | null
-}
-
-export interface SysNative extends PageSysNative {
   proxyEnv(): Record<string, string>
   exit(code: number): never
   languages(): string[]
@@ -167,7 +173,7 @@ export function natives(): Natives {
 
 export function sys(): PageSysNative {
   const given = natives().sys
-  if (!given) throw new Error('acde-host: this page has no system natives (files, processes)')
+  if (!given) throw new Error('acde-host: this thread is no top-level page')
   return given
 }
 

@@ -1,21 +1,25 @@
-import { process as shared, type Env } from '../../../page/src/sys/process'
+import type { Env } from '../../../page/src/language'
 import { sys } from './natives'
+
+export type { Env }
+
+let env: Env | null = null
 
 export const process = {
   get env(): Env {
-    return shared.env
+    return (env ??= sys().env())
   },
   get argv(): readonly string[] {
-    return shared.argv
+    return sys().argv
   },
   get platform(): string {
-    return shared.platform
+    return sys().platform
   },
   get pid(): number {
-    return shared.pid
+    return sys().pid
   },
   getuid(): number {
-    return shared.getuid()
+    return sys().getuid()
   },
   exit(code = 0): never {
     return sys().exit(code)
@@ -24,8 +28,8 @@ export const process = {
     if (!sys().kill(pid, signal)) throw Object.assign(new Error(`kill ${pid}: no such process`), { code: 'ESRCH' })
     return true
   },
-  stdout: shared.stdout,
-  stderr: shared.stderr,
+  stdout: { write: (text: string): boolean => (sys().stdout(text), true) },
+  stderr: { write: (text: string): boolean => (sys().stderr(text), true) },
 }
 
 const GROUP_POLL_MS = 50

@@ -37,7 +37,6 @@ import type { Approval } from './broker/access/approval/permissions'
 import type { CapabilityStatus } from '@acde/api/manifest'
 import type { PinOptions } from '@acde/api'
 import { Rpc } from './rpc'
-import { readFileSync, readTextOr } from './sys/fs'
 import { bindNatives, type Natives } from './sys/natives'
 import { StartupTimeline } from './timeline'
 import type { WorldControl, WorldOptions } from './world/index'
@@ -53,6 +52,7 @@ export interface WebNatives extends Natives, ModuleNatives {
     setReporter(fn: Reporter): void
     requestFrame(): void
     readSourceMap?(url: string): Uint8Array | null
+    readPage?(): string | null
   }
   readonly port: { post(message: unknown): void; onMessage(fn: (message: unknown) => void): void }
   readonly init: WebInit
@@ -94,7 +94,7 @@ async function boot(natives: WebNatives): Promise<void> {
   if (init.glass) dom.setGlass?.(init.glass.level, init.glass.reducedTransparency)
   if (init.accent) dom.setAccent?.(init.accent)
   if (init.reducedMotion) dom.setReducedMotion?.(true)
-  const files = natives.sys !== undefined
+  const topLevel = natives.sys !== undefined
   const framed = init.kind === 'window'
   const titlebar = init.titlebar ?? Frame.HEIGHT
   const choice = init.frame ?? WindowFrames.of(init.app ? init.app.frame : false)
@@ -114,8 +114,9 @@ async function boot(natives: WebNatives): Promise<void> {
   let ownIsEntry = true
   let own = (init.url ?? `${PageSource.ORIGIN}/`).split(/[?#]/)[0]
   let isAsset: (url: string) => boolean = () => false
+  const read = host.readAsset.bind(host)
+  const files = PageSource.files(read, (bytes) => host.decode(bytes, 'utf-8', false, false))
   if (htmlEntry) {
-    const read = host.readAsset.bind(host)
     const fallback = `${PageSource.ORIGIN}${PageSource.fallback(init.app!)}`
     isAsset = (url) => read(url) !== null
     host.readAsset = (url) => read(url) ?? (ownIsEntry && url.split(/[?#]/)[0] === own ? read(fallback) : null)
@@ -379,9 +380,8 @@ async function boot(natives: WebNatives): Promise<void> {
   const app = self ? new WebAppPage(page, rpc, init.name, natives.dialog ?? null, init.opens ?? 'not-here') : null
   if (init.kind === 'desktop') WebAppPage.reloadable(page, rpc, init.name)
   StartupTimeline.mark('page load started')
-  const located = htmlEntry && files && !PageSource.isServer(init.app!.entry) ? PageSource.located(init.url, init.resources ?? []) : null
-  const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!, init.url, init.resources ?? []) : null
-  const asset = htmlEntry && !files ? host.readAsset(`${PageSource.ORIGIN}${init.app!.entry}`) : null
+  const located = htmlEntry && !PageSource.isServer(init.app!.entry) ? PageSource.located(init.url, files) : null
+  const htmlPage = htmlEntry ? PageSource.htmlFor(init.app!, init.url, files) : null
   const schemeDocument = htmlEntry && !!init.app?.backend && !!init.url && appSchemes.documentUrl(init.url)
   // a form's POST: the document is the answer to it, whatever the path, and never the entry file
   const post = htmlEntry ? page.documentResource() : null
@@ -403,19 +403,22 @@ async function boot(natives: WebNatives): Promise<void> {
     own = located.url.split(/[?#]/)[0]
   }
   // a redirect that landed on one of the app's HTML files: the document is that file (acdev dev rereads it to swap in place)
-  const landedPage = fetched && fetched.url !== asked ? PageSource.htmlFile(fetched.url, init.resources ?? []) : null
+  const landedPage = fetched && fetched.url !== asked ? PageSource.htmlFile(fetched.url, files) : null
+  const desktopPage = (): string => {
+    const text = host.readPage?.() ?? null
+    if (text === null) throw new Error(`${init.name}: the desktop page could not be read`)
+    return text
+  }
   const html =
     init.kind === 'desktop'
       ? init.standalone
         ? standalone(init.standalone)
-        : readFileSync(init.page!, 'utf8')
+        : desktopPage()
       : fetched
         ? fetched.text
         : htmlPage
-          ? PageSource.html(htmlPage, init.resources)
-          : asset
-            ? host.decode(asset, 'utf-8', false, false)
-            : PageSource.window(init.app!, init.theme ?? '')
+          ? PageSource.html(htmlPage, files)
+          : PageSource.window(init.app!, init.theme ?? '')
   if (natives.env['ACDE_DEV']) {
     for (const code of init.devInit ?? []) {
       try {
@@ -460,24 +463,23 @@ async function boot(natives: WebNatives): Promise<void> {
       Log.write(Level.Info, 'acde_host', `[${init.name}] acde dev: state restored (${restored} kept${missed ? `, ${missed} not found` : ''})`),
     )
   }
-  const reread = !natives.env['ACDE_DEV'] || !files
+  const reread = !natives.env['ACDE_DEV']
     ? null
     : init.kind === 'desktop'
       ? init.standalone
         ? null
-        : () => readFileSync(init.page!, 'utf8')
+        : desktopPage
       : landedPage
-        ? () => PageSource.html(landedPage, init.resources)
+        ? () => PageSource.html(landedPage, files)
         : !served && htmlPage
-          ? () => PageSource.html(htmlPage, init.resources)
+          ? () => PageSource.html(htmlPage, files)
           : null
   const parser = (page.window as never as { DOMParser: ConstructorParameters<typeof DevHot>[1] }).DOMParser
   const hot = reread
     ? new DevHot(page.window.document as never, parser, page.window.location.href, {
         read: (src) => {
           const path = new globalThis.URL(src, page.window.location.href).pathname
-          const file = PageSource.file(path, init.resources ?? [])
-          return file ? readTextOr(file, null) : null
+          return files.text(path)
         },
         liveEdit: (url, source) => (host.liveEdit ? host.liveEdit(url, source) : 'no live edit here'),
       }, html)
@@ -499,7 +501,7 @@ async function boot(natives: WebNatives): Promise<void> {
   StartupTimeline.mark(init.kind === 'desktop' ? 'desktop loaded' : 'loaded')
   await web.run(surface)
   web.close()
-  if (files) natives.end()
+  if (topLevel) natives.end()
 }
 
 function standalone(app: string): string {
