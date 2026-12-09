@@ -17,7 +17,8 @@
   历史应用的数据由用户选择导出后导入。 `call` 支持启动器原有的同应用操作，文件选择仍检查 `fs.paths`。
 - `spawnWorker(new URL('./workers/…', import.meta.url), args, events)` 只执行已打包在后端 `workers/` 的本机程序。
   stdout、stderr 是独立二进制流，按序等待 `write` 后可用 `closeStdin` 发 EOF；`exited` 在输出派发后给退出码和信号。
-  `terminate` 和后端回收负责清理这一进程组或 Windows 作业对象。原生代码以宿主用户权限运行。
+  `terminate` 和后端回收负责清理这一进程组或 Windows 作业对象 (worker 退出、后端退出或重起时整组 SIGKILL); worker 起的进程自己
+  `setsid` / `setpgid` 换了组的不在内 (Windows 作业对象里的都在)。原生代码以宿主用户权限运行。
 - 后端宿主烟测 `cargo test --locked -p libacde --lib native_application_backend` 检查同源二进制 RPC、包图、持久路径和真实原生 worker。
 
 - **路由**: 页面的 `fetch` / `XMLHttpRequest` / `WebSocket` / `EventSource` 都由这个 web 自己的线程发 (src/host `backend.rs` 的 `natives.backend`,

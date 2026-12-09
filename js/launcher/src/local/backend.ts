@@ -20,7 +20,7 @@ import { rmSync, stat } from '../../../page/src/sys/fs'
 import { sys } from '../../../page/src/sys/natives'
 import { ownRuntimeDir } from '../../../page/src/sys/os'
 import { dirname, join } from '../../../page/src/sys/path'
-import { process, stopGroup } from '../../../page/src/sys/process'
+import { endGroup, process } from '../../../page/src/sys/process'
 import { BackendPlace } from '../backend/backend'
 import { refusal, unsupported } from './link'
 
@@ -33,8 +33,8 @@ export type BackendPeer =
 export interface BackendProcesses {
   spawn(argv: readonly string[], env: Record<string, string>, cwd: string, onExit: (code: number | null, signal: number | null) => void, onLine: (line: string) => void): number
   write(pid: number, line: string): boolean
-  /** closes its stdin, then ends its process group after `ms` */
-  stop(pid: number, ms: number, alive: () => boolean): void
+  close(pid: number): void
+  end(pid: number, ms: number): Promise<boolean>
 }
 
 export const systemProcesses: BackendProcesses = {
@@ -44,13 +44,8 @@ export const systemProcesses: BackendProcesses = {
     return spawn(argv, { cwd, env, prefix: '[desktop backend] ', stdin: true }, onExit, onLine)
   },
   write: (pid, line) => sys().write?.(pid, line) ?? false,
-  stop(pid, ms, alive) {
-    sys().endInput?.(pid)
-    const timer = setTimeout(() => {
-      if (alive()) stopGroup(pid, alive, ms)
-    }, ms)
-    ;(timer as { unref?: () => void }).unref?.()
-  },
+  close: (pid) => sys().endInput?.(pid),
+  end: (pid, ms) => endGroup(pid, ms),
 }
 
 export interface DesktopBackendTarget {
@@ -188,6 +183,7 @@ export class DesktopBackend {
   #ownRuntime: string | null = null
   #ended: Promise<void> = Promise.resolve()
   #end: () => void = () => {}
+  #leftovers: Promise<void> = Promise.resolve()
 
   constructor(options: DesktopBackendOptions) {
     this.#options = options
@@ -210,15 +206,23 @@ export class DesktopBackend {
     this.#spawn()
   }
 
-  /** stops it (closing its stdin first, so it can end on its own) and waits for it to exit */
+  /** stops it (closing its stdin first, so it can end on its own) and waits until it and its process group have ended */
   async stop(): Promise<void> {
     this.#wanted = false
     if (this.#retry) clearTimeout(this.#retry)
     this.#retry = null
     const pid = this.#pid
-    if (pid === null) return
-    this.#processes.stop(pid, STOP_MS, () => this.#pid === pid)
-    await this.#ended
+    if (pid === null) return this.#leftovers
+    this.#processes.close(pid)
+    let grace: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([this.#ended, new Promise((later) => (grace = setTimeout(later, STOP_MS)))])
+    clearTimeout(grace)
+    const [ended] = await Promise.all([this.#processes.end(pid, STOP_MS), this.#ended])
+    this.#outlived(pid, ended)
+  }
+
+  #outlived(pid: number, ended: boolean): void {
+    if (!ended) this.#options.log(`desktop backend: processes of its group (${pid}) outlived SIGKILL`)
   }
 
   /** a development reload: starts it again when its program changed on disk, or when it is not running */
@@ -357,6 +361,7 @@ export class DesktopBackend {
 
   #exited(generation: number, code: number | null, signal: number | null): void {
     if (generation !== this.#generation) return
+    const pid = this.#pid
     this.#pid = null
     this.#dropRuntime()
     this.#served = false
@@ -365,6 +370,7 @@ export class DesktopBackend {
     this.#end()
     const why = signal === null ? `exit ${code}` : `signal ${signal}`
     if (!this.#wanted) return this.#options.log(`desktop backend stopped (${why})`)
+    this.#leftovers = pid === null ? Promise.resolve() : this.#processes.end(pid, STOP_MS).then((ended) => this.#outlived(pid, ended))
     if (Date.now() - this.#startedAt >= STEADY_MS) this.#failures = 0
     const wait = Math.min(START_MS * 2 ** this.#failures, MOST_MS)
     this.#failures++
@@ -372,7 +378,9 @@ export class DesktopBackend {
     this.#options.log(`desktop backend ended (${why}${loud}); starting it again in ${wait} ms`)
     this.#retry = setTimeout(() => {
       this.#retry = null
-      if (this.#wanted && this.#pid === null) this.#spawn()
+      void this.#leftovers.then(() => {
+        if (this.#wanted && this.#pid === null) this.#spawn()
+      })
     }, wait)
   }
 

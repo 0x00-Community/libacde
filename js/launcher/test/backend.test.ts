@@ -27,8 +27,15 @@ test('ending a backend group: SIGTERM, then SIGKILL for whatever in it outlives 
   assert.deepEqual(stubborn.signals, ['SIGTERM', 'SIGKILL'], 'a child that ignores SIGTERM is killed even after the backend is gone')
 
   const polite = group(false)
-  await endGroup(42, 100)
+  assert.equal(await endGroup(42, 100), true)
   assert.deepEqual(polite.signals, ['SIGTERM'])
+})
+
+test('ending a backend group says when something in it outlives SIGKILL', async () => {
+  const signals: string[] = []
+  bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, env: () => ({}), stderr: () => undefined, kill: (_pid: number, signal: string) => signal === '0' || signals.push(signal) > 0 } } as never)
+  assert.equal(await endGroup(42, 50), false)
+  assert.deepEqual([...new Set(signals)], ['SIGTERM', 'SIGKILL'])
 })
 
 describe('the lifetime of an app backend', () => {
