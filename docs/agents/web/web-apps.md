@@ -144,8 +144,9 @@
     没有会话历史, 表单导航和链接一样只能回到入口.
 - **样式表和别的子资源** (`<link rel=stylesheet>`、`<img>`、`@font-face`、CSS 背景图): 应用包里的文件 render 直接读盘; 读不到的 http / https /
   `blob:` 地址 render 的 `Loader` 发到页面线程, 经页面的网络栈取 (acde-dom `core/resources.ts` `loadResource`: 和 `fetch` 同一套路由、代理、
-  证书、重定向, `acdev network` 里是 `image` / `stylesheet` / `font`). 规则按 destination 照浏览器: 图片和样式表 no-cors (不带 `Origin`, body 照用),
-  字体 cors; 样式表要 2xx 的 `text/css`, 图片不看状态码; 失败在 console 报 `Failed to load resource: <url>: <原因>`. `<link crossorigin>` 是 CORS
+  证书、重定向, `acdev network` 里是 `image` / `stylesheet` / `font`). 规则按 destination 照浏览器: 图片和样式表 no-cors (不带 `Origin`;
+  别的源的 body 不经 JS: `loadResource` 带上 `destination`, Rust 过 ORB 后把它封存, 页面拿到句柄, `loaded(id, handle)` 在 Rust 里按句柄取出 body
+  并按不透明结束这次加载, canvas 的 taint 也就在 Rust 里定), 字体 cors (no-cors 的字体拿不到 body); 样式表要 2xx 的 `text/css`, 图片不看状态码; 失败在 console 报 `Failed to load resource: <url>: <原因>` (别的源的 no-cors 响应页面看不到状态码, 不报). `<link crossorigin>` 是 CORS
   请求 (空值和别的值不带凭据, `use-credentials` 带), 没过 CORS 检查算失败; 改 `crossorigin` 和改 `href` / `rel` 一样重取.
   `document.fonts` 列的是各表的 `@font-face` (acde-dom `fontFaceTexts`, 内部读 render 的规则, 跨源 (opaque) 的表也算, 像浏览器), 页面读这种表的 `cssRules` 仍是 `SecurityError`.
   `document.fonts` 里页面自己 `add` 的 `FontFace` (CSS Font Loading): 构造时给字节的当场解析 (render `fontFaceValid`, 不是字体是 `error`, `loaded` 以 `SyntaxError` 拒绝), 给 `url()` 的在 `load()` 时按顺序取到第一个是字体的; 在集合里且已加载的面交给 render (`fontFaceAdd`, 按 `family` 和 weight / style / stretch 描述符注册进文档的字体, 文字和 canvas 文字都用), `delete` / `clear` 时注销 (`fontFaceRemove`). `document.fonts.check(font, text)` / `load(font, text)` 照规范找匹配的面: `font` 按 `font` 简写解析 (render 的 `styleSet` / `styleGet`, 不是字体时抛 / 拒绝 `SyntaxError`), 族名 (不分大小写) 相同且 `unicodeRange` 盖住 `text` 里某个字 (默认一个空格) 的面; `check` 在这些面都已加载 (一个没有也算) 时为真, `load` 加载它们. 不按 weight / style 挑面; `display` 不起作用. SVG `<text>` 的字体库也有这些面 (按字体文件自己的族名, 同 `@font-face` 的面).
@@ -158,7 +159,7 @@
   - `link.sheet` / `document.styleSheets`: 取完才有 `CSSStyleSheet` (`ownerNode`、`href`、`media.mediaText`), 每次取完是新对象; 在取和失败时
     `sheet` 是 null. 响应对页面不透明的表, `cssRules` / `rules` / `insertRule` / `deleteRule` 抛 `SecurityError`. 透不透明由取这张表的那次
     请求定, 不看 link 现在的属性 (改了 `crossorigin` / `href`, 新表到之前手上还是旧表, 旧表的结论不变): `loadResource` 在响应头到的时候判,
-    不是 CORS 请求而且请求地址或重定向后的最终地址有一个不同源就是不透明 (中间跳过别的源、首尾都同源的不算), 随 `loaded(id, bytes, opaque)`
+    不是 CORS 请求而且路上到过别的源就是不透明 (Rust 的 tainting 不回 basic), 封存的 body 随 `loaded(id, handle)`、别的随 `loaded(id, bytes, opaque)`
     交给 render (`Load::finish_opaque` → `NetHandler::opaque`), blitz fork 记在这张表上 (`sheet_sources`, 连同取它的地址即 `sheet.href`, 和带来
     它的那次请求的 id). `CSSStyleSheet` 对象建的时候按这个 id (`sheetSerial`) 绑定到这一张表: `link.sheet` 在 id 变了时给新对象; 旧对象和从它
     拿走的 `cssRules` 每次读都核对 id, link 换了表之后读到的是空 (不会读到后来那张表的规则), 往里 `insertRule` 只改它自己. 包里的文件、`data:`、`blob:`、同源后端和过了 CORS 检查的可读写. `replaceSync` / `replace` 只给
@@ -174,6 +175,11 @@
     合法而且能重定义的名字, 设 `system` 不能换算法, `alphabetic` / `numeric` 的 `symbols` 至少两个, acss 丢掉的值不改规则.
   - 没做: `window` 的 `load` 不等样式表和图片; 备用样式表 (`title`)、`CSSImportRule.styleSheet`、`MediaList` 的成员 (只有
     `mediaText` / `length`); `<img crossorigin>` 仍按 no-cors 取.
+- **别的源的经典脚本** (`<script src>` 不带 `crossorigin`、worker 的 `importScripts`): no-cors 取 (`SCRIPT_REQUEST`, destination `script`),
+  Rust 过 ORB 和脚本的 MIME 检查后封存, 页面只拿到句柄, `host.runSealed(handle, url)` 在 Rust 里按响应的字符集 (BOM 优先) 解码、当经典脚本跑,
+  不回任何值. 没做: 它抛的错不静音 (浏览器会静音); 页面能用 `Function.prototype.toString` 读到脚本里函数的源码、能读它设的全局 (浏览器也一样).
+- **音视频**: `<video>` / `<audio>` 仍按 CORS 用 `fetch()` 取 (`openVideo` 只读包里的文件), 没有 no-cors 的媒体请求, 因此不透明的字节不进 JS;
+  别的源不给 CORS 的媒体放不了. 要改成 no-cors 得先有视频帧的 taint (否则 canvas `drawImage` 能读像素).
 - **本地资源的类型** (acde-dom `core/net/index.ts` `TYPES`): 应用包里的文件经 `fetch` / XHR 读到时按扩展名给 `Content-Type`, 只列页面加载要的类型
   (HTML、脚本、样式、JSON、wasm、字体、图片、音视频), 固定、和系统无关; 别的 (文稿、表格、压缩包、`.md` …) 是 `application/octet-stream`.
   用户文件的类型不走这张表, 走宿主系统 (`env.fileType`).

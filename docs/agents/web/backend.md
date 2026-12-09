@@ -74,6 +74,16 @@
     这个源、方法和头 (`*` 只在不带凭据时算, `Authorization` 不归 `*`); 每个响应 (含重定向) 都查 `Access-Control-Allow-Origin`, 带凭据时还要
     `Access-Control-Allow-Credentials: true`; 不过就是网络错误, 页面只拿到 `BLOCKED` 这一句. 页面只看得到安全名单里的响应头和
     `Access-Control-Expose-Headers` 列的. `no-cors` 只许 GET / HEAD / POST 和安全名单里的头, 回不透明响应; `same-origin` 不许跨源.
+  - 不透明响应 (runtime `fetch/web.rs` `opaque`, `fetch/orb.rs`): tainting 一旦离开 basic 就不回来 (no-cors 请求跳到别的源再跳回本源仍不透明).
+    页面只拿到一个空的头 (`tainting: 'opaque'`, status 0, 没有头、地址、statusText, `redirected` 为假), 从不拿到 body 的任何字节. 每个这样的响应
+    先过 ORB (Fetch PR #1442 的 opaque-response-safelist check: 安全名单的 MIME、永不嗅探的 MIME、206、`nosniff`、前 1024 字节按 mimesniff
+    嗅图片和音视频 (另认 AVIF), 最后整段解析: 是 JSON 或不是经典脚本就挡); 挡下的是网络错误 (`BLOCKED`). 选项 `destination` (`image` /
+    `style` / `script`, 别的都算空) 说这次是给谁取的: 过了 ORB 而且合这个 destination (样式表要 2xx 的 `text/css`; 脚本要 2xx, 不能是
+    音视频、图片、`text/csv`, `nosniff` 时要 JS 的 MIME, 没有 JS 的 MIME 时整段要是经典脚本) 的 body 由 Rust 收进封存表
+    (`src/host/sealed.rs`, 每个 realm 一张, 最多 4096 个、512 MiB, 单个 256 MiB), 页面只拿到事件 `{type: 'sealed', handle}`.
+    句柄只能用一次, 只在同一 destination 的 Rust 消费者那里兑现: 图片和样式表是 `domNative.loaded(id, handle)` (按这次加载的 destination 取,
+    不合的句柄作废、加载失败), 脚本是 `host.runSealed(handle, url)`. `destination` 由页面给, 但只决定 body 封给谁, 页面给假的也拿不到字节
+    (`fetch()` 的 destination 是空, 只有头). realm 关闭时 (`clear`) 整张表清掉.
     重定向最多 20 次, 301 / 302 的 POST 和 303 改 GET, 换到第三个源后 `Origin: null`. 跨源请求不带也不存 cookie; 同源 (后端) 的 cookie 照旧.
     应用自己的源 (`http://acde.local`) 由运行时供, 从不经网络 (WebSocket 的 `ws://acde.local` 也一样). JS 的 CORS (acde-dom `core/cors.ts`)
     只剩应用各源之间的请求 (`crossApp`) 用.
