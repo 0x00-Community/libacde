@@ -181,7 +181,7 @@
 - **原生应用** (`launcher.ts`, 只有桌面和声明了 `packages` 的系统应用能调): `acde.packages.natives()` 列可见的 `.desktop` (`{id, name, comment, icon (绝对路径, 按 hicolor /
   breeze / Adwaita 找; `Icon=` 写的绝对路径不在图标目录里时是管家读出来的 `data:` 地址, 因为 `/acde-icons` 只放行图标目录), keywords, wmClass}`, 缓存到 applications 目录的 mtime 变了), `runNative(id)` 用 `gio launch` 起.
 - **应用清单** (`acde.apps`, 解析 acde-host `apps.ts`, 校验 acde-api `validate.ts`): `id`、`label`、`icon`、`entry` (默认导出 `WindowApp` 的
-  模块, 或 HTML)、`capabilities` (只放系统能力: `SYSTEM_CAPABILITIES` 加外壳模块; 不认识的名字和服务名都是错误)、
+  模块, 或 HTML)、`fallback` (HTML 入口的应用在包里没有文件的地址上显示的 HTML 文件, 写法同 `entry`, 缺省是入口, 见 `docs/agents/web/web-apps.md`「入口」)、`capabilities` (只放系统能力: `SYSTEM_CAPABILITIES` 加外壳模块; 不认识的名字和服务名都是错误)、
   `optional` (capabilities 里可以缺的几项, 每项也要在 capabilities 里)、`services` (用到的桌面服务名, 不能是 `RESERVED_NAMES`)、
   `mimeTypes`、`schemes` (打开哪些 URL scheme 的链接, 小写不带冒号, 不能是 `file`)、`requests` (接受哪些私有请求, 小写词, 不能是 `open-file` / `open-link`)、`window` (`{material, preload, hidden}`: `hidden: true` 是应用的窗口一开就藏着, 等页面 `acde.window.show()`; 默认的窗口背景材质, 名字或 `{name, role, group, spacing, overrides, region}`, 清单规则 `Manifest.material` 查形状, 解析后是 `window.material` 或 null; `preload` 是每个文档先跑的模块, 见 `docs/agents/web/web-apps.md`「预加载模块」)、`heapMb` (默认 256, 最小 32)、`size` (页面尺寸, 默认 800x600, 窗框另算; 单应用模式的主窗口铺满宿主窗口, 设了 `size` 时它是宿主窗口内容区的初始尺寸)、`multiple`、`frame` (默认 true)、`backend`、`lifecycle` (`{suspendable?, endsAnytime?}`, 缺省都为 false, 见「挂起与恢复」)、
   `actions` (声明式操作, 见下).

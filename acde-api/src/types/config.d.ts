@@ -15,6 +15,9 @@ export interface WindowAppConfig {
   readonly label?: string
   readonly icon?: IconName
   readonly entry?: string
+  /** the HTML file, in the project like `entry`, a window shows at an address of the app that is no file of the app (a single-page
+   * app's routes, or a static site's 404 page); the entry when not given */
+  readonly fallback?: string
   readonly capabilities?: Capabilities
   readonly optional?: readonly string[]
   readonly services?: readonly string[]

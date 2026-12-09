@@ -58,7 +58,8 @@ export interface ConfiguredService extends DesktopServiceGrant {
   readonly module: string
 }
 
-export type AppManifest = Required<Omit<AppEntry, 'backend' | 'size' | 'sensitive' | 'window' | 'lifecycle'>> & {
+export type AppManifest = Required<Omit<AppEntry, 'backend' | 'size' | 'sensitive' | 'window' | 'lifecycle' | 'fallback'>> & {
+  readonly fallback: string | null
   readonly lifecycle: Required<AppLifecycle>
   readonly backend: Required<AppBackend> | null
   readonly size: readonly [number, number] | null
@@ -269,6 +270,9 @@ export class Manifest {
     if (typeof backend === 'string') return `app ${id}: ${backend}`
     if (entry.endsWith('/') && !backend)
       return `app ${id}: an entry ending in / is a page the backend renders: it needs a backend`
+    const fallback = Manifest.fallback(field('fallback'))
+    if (fallback === undefined) return `app ${id}: fallback is the path of an HTML file in the assets, such as /app/${id}/index.html`
+    if (fallback && entry.endsWith('/')) return `app ${id}: fallback is for an HTML entry; the backend renders every page of this app`
     const capabilities =
       typeof field('capabilities') === 'object' && field('capabilities') !== null
         ? (field('capabilities') as Capabilities)
@@ -310,6 +314,7 @@ export class Manifest {
       label,
       icon,
       entry,
+      fallback,
       capabilities,
       heapMb: Manifest.heapMb(field('heapMb'), Manifest.HEAP_MB),
       multiple: field('multiple') === true,
@@ -438,6 +443,8 @@ export class Manifest {
       seen.add(app.id)
       if (!app.entry.endsWith('/') && !resolve(app.entry))
         errors.push(`${at}: entry ${JSON.stringify(app.entry)} is in no assets directory`)
+      if (app.fallback && !resolve(app.fallback))
+        errors.push(`${at}: fallback ${JSON.stringify(app.fallback)} is in no assets directory`)
       if (app.window?.preload && !resolve(app.window.preload))
         errors.push(`${at}: window.preload ${JSON.stringify(app.window.preload)} is in no assets directory`)
       if (app.backend && !resolve(app.backend.entry))
@@ -533,6 +540,12 @@ export class Manifest {
     if (overrides !== undefined && !texts) return 'overrides maps parameter names to CSS strings'
     if (region !== undefined && region !== 'window' && region !== 'titlebar') return 'region is window or titlebar'
     return given as WindowMaterial
+  }
+
+  static fallback(raw: unknown): string | null | undefined {
+    if (raw === undefined || raw === null) return null
+    if (typeof raw !== 'string' || !raw.startsWith('/') || !/\.html?$/i.test(raw) || /[?#\\\0]/.test(raw)) return undefined
+    return raw.split('/').every((part) => part !== '..' && part !== '.') ? raw : undefined
   }
 
   static preload(raw: unknown): string | null | undefined {

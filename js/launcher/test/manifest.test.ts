@@ -253,6 +253,30 @@ describe('the preload module of an app\'s windows', () => {
   })
 })
 
+describe('the fallback document of an app\'s windows', () => {
+  const base = { id: 'notes', label: 'Notes', icon: 'text-editor', entry: '/app/notes/index.html' }
+  const read = (given: unknown, entry = base.entry) => {
+    const parsed = Manifest.app({ ...base, entry, ...(given !== undefined && { fallback: given }), ...(entry.endsWith('/') && { backend: { entry: '/app/notes/backend/server.js' } }) })
+    return typeof parsed === 'string' ? parsed : parsed.fallback
+  }
+
+  test('is the path of an HTML file the package carries, or left out for the entry', () => {
+    assert.equal(read(undefined), null)
+    assert.equal(read('/app/notes/index.html'), '/app/notes/index.html')
+    assert.equal(read('/app/notes/404.htm'), '/app/notes/404.htm')
+    for (const bad of ['404.html', '/app/notes/', '/app/notes/app.js', '/app/../404.html', '/app/notes/404.html?x', 3]) {
+      assert.match(String(read(bad)), /^app notes: fallback is the path of an HTML file in the assets/, String(bad))
+    }
+    assert.match(String(read('/app/notes/404.html', '/')), /fallback is for an HTML entry/)
+  })
+
+  test('must be in an assets directory', () => {
+    const manifest = { apiLevel: API_LEVEL, apps: [{ ...base, fallback: '/app/notes/gone.html' }] } as unknown as PackageManifest
+    const found = (url: string) => url !== '/app/notes/gone.html'
+    assert.deepEqual(Manifest.check(manifest, () => true, found).errors, ['app "notes": fallback "/app/notes/gone.html" is in no assets directory'])
+  })
+})
+
 describe('host paths for an app (fs.paths)', () => {
   const base = { id: 'editor', label: 'Editor', icon: 'text-editor', entry: '/app/editor/index.html' }
   const errors = (app: Record<string, unknown>) =>

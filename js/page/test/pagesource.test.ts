@@ -122,7 +122,7 @@ test('a form POST asks for the document with its body; 303, 301 and 302 turn it 
   assert.deepEqual([failed.text.includes('no backend'), failed.posted], [true, true], 'a POST that could not be sent shows why, and a reload tries it again')
 })
 
-test('a window\'s document is the file at its address, a folder\'s index (moving to the slash), or the entry', () => {
+test('a window\'s document is the file at its address, a folder\'s index (moving to the slash), or the app\'s fallback', () => {
   const files = new Set(['/pkg/web/index.html', '/pkg/web/404.html', '/pkg/web/docs/index.html', '/pkg/web/old/index.htm', '/pkg/web/docs/page.html'])
   bindNatives({
     host: { logEnabled: () => false },
@@ -137,7 +137,9 @@ test('a window\'s document is the file at its address, a folder\'s index (moving
   assert.equal(PageSource.located('http://acde.local/notes/42', resources), null)
   assert.equal(PageSource.located('http://acde.local/docs/gone.html', resources), null)
   assert.equal(PageSource.located('https://example.com/docs/', resources), null)
-  assert.equal(PageSource.htmlFor('/app/x/index.html', 'http://acde.local/docs', resources), '/docs/index.html')
-  assert.equal(PageSource.htmlFor('/app/x/index.html', 'http://acde.local/notes/42', resources), '/app/x/index.html', 'a single-page app\'s route')
-  assert.equal(PageSource.htmlFor('/app/x/index.html', null, resources), '/app/x/index.html')
+  const app = { entry: '/app/x/index.html' }
+  assert.equal(PageSource.htmlFor(app, 'http://acde.local/docs', resources), '/docs/index.html')
+  assert.equal(PageSource.htmlFor(app, 'http://acde.local/notes/42', resources), '/app/x/index.html', 'no fallback declared: the entry')
+  assert.equal(PageSource.htmlFor({ ...app, fallback: '/app/x/404.html' }, 'http://acde.local/notes/42', resources), '/app/x/404.html')
+  assert.equal(PageSource.htmlFor({ ...app, fallback: null }, null, resources), '/app/x/index.html')
 })

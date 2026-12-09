@@ -203,8 +203,15 @@ body { font-family: var(--f-sans, sans-serif); color: var(--ink, #1d1d1f); backg
     return null
   }
 
-  static htmlFor(entry: string, url: string | null | undefined, resources: readonly { prefix: string; dirs: readonly string[] }[]): string {
-    return PageSource.located(url, resources)?.path ?? entry
+  static htmlFor(
+    app: { readonly entry: string; readonly fallback?: string | null }, url: string | null | undefined,
+    resources: readonly { prefix: string; dirs: readonly string[] }[],
+  ): string {
+    return PageSource.located(url, resources)?.path ?? PageSource.fallback(app)
+  }
+
+  static fallback(app: { readonly entry: string; readonly fallback?: string | null }): string {
+    return app.fallback ?? app.entry
   }
 
   /** the path of the app's HTML file at `url` of its origin, or null when it is no such file */

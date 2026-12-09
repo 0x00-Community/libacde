@@ -53,6 +53,9 @@ export interface AppManifest {
   readonly label: string
   readonly icon: IconName
   readonly entry: string
+  /** the HTML file (a path like `entry`) a window shows at an address of the app that is no file of the app and that its backend,
+   * if it has one, answers with no HTML page: a single-page app's routes, or a static site's 404 page; the entry when not given */
+  readonly fallback?: string
   readonly capabilities?: Capabilities
   readonly heapMb?: number
   readonly size?: readonly [number, number]

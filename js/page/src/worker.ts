@@ -121,9 +121,9 @@ async function boot(natives: WebNatives): Promise<void> {
   let isAsset: (url: string) => boolean = () => false
   if (htmlEntry) {
     const read = host.readAsset.bind(host)
-    const entry = `${PageSource.ORIGIN}${init.app!.entry}`
+    const fallback = `${PageSource.ORIGIN}${PageSource.fallback(init.app!)}`
     isAsset = (url) => read(url) !== null
-    host.readAsset = (url) => read(url) ?? (ownIsEntry && url.split(/[?#]/)[0] === own ? read(entry) : null)
+    host.readAsset = (url) => read(url) ?? (ownIsEntry && url.split(/[?#]/)[0] === own ? read(fallback) : null)
   }
   const maps = new SourceMaps(
     (url) => host.readAsset(url),
@@ -384,7 +384,7 @@ async function boot(natives: WebNatives): Promise<void> {
   if (init.kind === 'desktop') WebAppPage.reloadable(page, rpc, init.name)
   StartupTimeline.mark('page load started')
   const located = htmlEntry && files && !PageSource.isServer(init.app!.entry) ? PageSource.located(init.url, init.resources ?? []) : null
-  const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!.entry, init.url, init.resources ?? []) : null
+  const htmlPage = htmlEntry && files ? PageSource.htmlFor(init.app!, init.url, init.resources ?? []) : null
   const asset = htmlEntry && !files ? host.readAsset(`${PageSource.ORIGIN}${init.app!.entry}`) : null
   const schemeDocument = htmlEntry && !!init.app?.backend && !!init.url && appSchemes.documentUrl(init.url)
   // a form's POST: the document is the answer to it, whatever the path, and never the entry file

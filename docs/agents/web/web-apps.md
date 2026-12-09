@@ -13,9 +13,12 @@
   HTML 入口的窗口按地址找文档 (`PageSource.located`, 和静态服务器一样): 地址是包里的 HTML 文件就是它; 以 `/` 结尾的目录地址是那个目录的
   `index.html` (没有再找 `index.htm`, 地址不变, 相对地址按目录解析); 不带 `/` 的目录地址 (`/docs`, 目录里有首页) 在预加载和页面脚本之前
   `history.replaceState` 到 `/docs/` 再载首页 (静态服务器回 301 到带斜杠的地址), 查询串和片段留着. 这一步先于下面问后端: 包里有的页面不再交给后端
-  (jellyfin-web 整页重载时的 `/web/` 以前被当成非资源地址, 后端回了它自带的页面). 都不是时用入口 (`PageSource.htmlFor`, 单页应用的路由).
+  (jellyfin-web 整页重载时的 `/web/` 以前被当成非资源地址, 后端回了它自带的页面). 都不是时用清单的 `fallback` (包里的一个 HTML 文件, 写法同 `entry`;
+  单页应用的路由写入口, 静态站点写 `404.html`), 没写就是入口 (`PageSource.htmlFor` / `fallback`). 文档是 fallback 时页面地址不变, 自己的地址读成 fallback 文件
+  (`worker.ts` 的 `readAsset` 回退). `fallback` 只给 HTML 入口, 后端渲染的应用写了清单就不收. 没写 `fallback` 时仍回入口 (旧包和 acdev 生成的
+  应用都靠它刷新单页应用的路由); 要不要改成不写就没有回退 (像静态服务器回 404) 还没定.
   HTML 入口的窗口导航到同源、不是资源文件也不是包里目录的地址 (根 `/` 除外) 时, 有后端就先问后端 (`PageSource.fromBackend` / `backendPage`): 回 2xx 且是 HTML
-  (`text/html`、`application/xhtml+xml`) 就用它当文档, 否则 (404、别的类型、连不上) 照旧用入口 (单页应用的路由刷新). 文档是后端给的时, 页面自己的地址不再当入口读 (`readAsset` 的那条回退只在文档是入口时有, 否则 `fetch(location.href)` 会拿到入口). Electron 应用自己的 scheme
+  (`text/html`、`application/xhtml+xml`) 就用它当文档, 否则 (404、别的类型、连不上) 照旧用 fallback (单页应用的路由刷新). 文档是后端给的时, 页面自己的地址不再当入口读 (`readAsset` 的那条回退只在文档是入口时有, 否则 `fetch(location.href)` 会拿到入口). Electron 应用自己的 scheme
   (`vscode-file:` 的 workbench.html) 就靠这个由主进程供页面; 以前一律回入口 (启动页).
   后端对这个请求 (这里的, 和后端渲染的入口取 HTML 的那个) 回重定向时 (取的是 `fetch`, 照常跟), 文档的地址是落到的那个 (浏览器里文档的地址就是响应的地址):
   落在应用的源上就在预加载和页面脚本之前 `history.replaceState` 到它 (`location`、基准地址、重载都按它), 落到别的源仍用请求的地址 (`PageSource.backendPage` /
