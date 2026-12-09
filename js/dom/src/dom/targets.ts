@@ -14,6 +14,9 @@ export function chooseNavigable(target: string, url: string): Navigable | null {
   if (!where || where === '_self') return { kind: 'self' }
   if (where === '_parent' || where === '_top') {
     if (env.parent === null) return { kind: 'self' }
+    if (where === '_parent' && env.parent === 'frame' && env.sandbox !== null) {
+      return blocked(`navigating the parent frame to ${url.slice(0, 120)}: a sandboxed frame may navigate only itself, its own frames and the top window`)
+    }
     if ((where === '_top' || env.parent === 'top') && !topNavigationAllowed()) {
       return blocked(`navigating the top window to ${url.slice(0, 120)}: the frame is sandboxed without 'allow-top-navigation' (or 'allow-top-navigation-by-user-activation' and a user activation)`)
     }

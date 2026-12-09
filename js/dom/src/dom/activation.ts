@@ -11,7 +11,11 @@ export function activate(): void {
 }
 
 export function transientActivation(): boolean {
-  return host.now() - last <= TRANSIENT_MS
+  return transientSince(last)
+}
+
+export function transientSince(time: number): boolean {
+  return host.now() - time <= TRANSIENT_MS
 }
 
 export function activatedSince(time: number): boolean {

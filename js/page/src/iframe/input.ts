@@ -1,6 +1,15 @@
-import { frameOf, type IframesNative, type WebInternals } from '@acde/dom'
+import { frameActivated, frameOf, type IframesNative, type WebInternals } from '@acde/dom'
+import { keycodeOf } from '../keys'
 import type { RawShellEvent } from '../native'
 import { PageZoom } from '../zoom'
+
+export interface FrameLookup {
+  of(element: unknown): number | null
+  activated(frame: number): void
+}
+
+const FRAMES: FrameLookup = { of: frameOf, activated: frameActivated }
+const ESCAPE = keycodeOf('Escape')
 
 export class FrameInput {
   readonly #page: WebInternals
@@ -8,11 +17,13 @@ export class FrameInput {
   #over: number | null = null
   #captured: number | null = null
   readonly #zoom: PageZoom
+  readonly #frames: FrameLookup
 
-  constructor(page: WebInternals, native: IframesNative, zoom = new PageZoom()) {
+  constructor(page: WebInternals, native: IframesNative, zoom = new PageZoom(), frames = FRAMES) {
     this.#page = page
     this.#native = native
     this.#zoom = zoom
+    this.#frames = frames
   }
 
   static of(page: WebInternals, native: IframesNative | undefined, zoom?: PageZoom): FrameInput | null {
@@ -39,11 +50,12 @@ export class FrameInput {
 
   #pointer(raw: RawShellEvent): boolean {
     const element = this.#page.input.elementAt(undefined, raw.x ?? 0, raw.y ?? 0, true)
-    const frame = this.#captured ?? frameOf(element)
+    const frame = this.#captured ?? this.#frames.of(element)
     this.#enter(frame)
     if (frame === null) return false
     if (raw.type === 'pointerdown') {
       this.#captured = frame
+      this.#frames.activated(frame)
       ;(element as unknown as { focus(): void }).focus()
     }
     if (raw.type === 'pointerup') this.#captured = null
@@ -66,8 +78,9 @@ export class FrameInput {
   }
 
   #key(raw: RawShellEvent): boolean {
-    const frame = frameOf(this.#page.document.activeElement)
+    const frame = this.#frames.of(this.#page.document.activeElement)
     if (frame === null) return false
+    if (raw.type === 'keydown' && raw.code !== ESCAPE) this.#frames.activated(frame)
     this.#native.input(frame, raw)
     return true
   }

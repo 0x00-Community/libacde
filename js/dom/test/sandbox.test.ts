@@ -81,7 +81,7 @@ test('_top from a sandboxed frame needs allow-top-navigation, or allow-top-navig
   }
 })
 
-test('_parent needs allow-top-navigation only when the parent is the top window', async () => {
+test('_parent from a sandboxed frame: the top-navigation rule when the parent is the top window, refused when the parent is a frame', async () => {
   {
     using web = await framed(['allow-scripts', 'allow-forms'])
     const left = leaves(web)
@@ -90,7 +90,22 @@ test('_parent needs allow-top-navigation only when the parent is the top window'
     assert.deepEqual(left, [])
   }
   {
-    using web = await framed(['allow-scripts', 'allow-forms'], true)
+    using web = await framed(['allow-scripts', 'allow-forms', 'allow-top-navigation'])
+    const left = leaves(web)
+    web.run(`document.getElementById('parent').submit()`)
+    await web.wait(5)
+    assert.deepEqual(left, [['http://acde.local/parent', '_parent']])
+  }
+  {
+    using web = await framed(['allow-scripts', 'allow-forms', 'allow-top-navigation'], true)
+    const left = leaves(web)
+    web.run(`document.getElementById('parent').submit()`)
+    await web.wait(5)
+    assert.deepEqual(left, [])
+    assert.ok(logged(web, 'may navigate only itself, its own frames and the top window'))
+  }
+  {
+    using web = await framed(null, true)
     const left = leaves(web)
     web.run(`document.getElementById('parent').submit()`)
     await web.wait(5)
@@ -156,6 +171,54 @@ test('the parent checks the frame element\'s sandbox again before a frame naviga
   send(2, 'top', 'http://acde.local/three')
   await web.wait(5)
   assert.deepEqual(left, [['http://acde.local/three', '_self']])
+})
+
+const NESTED = `<!doctype html><html><body>
+  <iframe sandbox="allow-scripts allow-top-navigation"></iframe>
+  <iframe></iframe>
+  <iframe sandbox="allow-scripts allow-top-navigation-by-user-activation"></iframe>
+</body></html>`
+
+test('a parent that is itself a frame refuses a sandboxed child that asks to navigate it or to open a window, whatever the child checked', async () => {
+  const { native, send } = parentFrames()
+  using web = await page(NESTED, { iframes: native, parentOrigin: 'http://acde.local', parentIsFrame: true })
+  const left = leaves(web)
+  send(1, 'parent', 'http://acde.local/sandboxed')
+  await web.wait(5)
+  assert.deepEqual(left, [])
+  assert.ok(logged(web, 'the parent is not the top window'))
+  send(1, 'open', 'http://acde.local/popup')
+  await web.wait(5)
+  assert.deepEqual(left, [])
+  send(2, 'parent', 'http://acde.local/plain')
+  send(1, 'top', 'http://acde.local/top')
+  send(2, 'open', 'http://acde.local/window')
+  await web.wait(5)
+  assert.deepEqual(left, [['http://acde.local/plain', '_self'], ['http://acde.local/top', '_top'], ['http://acde.local/window', '_blank']])
+})
+
+test('allow-top-navigation-by-user-activation counts only input the parent passed to that frame in the last five seconds', async () => {
+  const { native, send } = parentFrames()
+  using web = await page(NESTED, { iframes: native })
+  const left = leaves(web)
+  send(3, 'top', 'http://acde.local/no-input')
+  web.internals.input.key('keydown', 'a', 'KeyA')
+  send(3, 'top', 'http://acde.local/parent-input')
+  web.run(`__acdeDom.frameActivated(1)`)
+  send(3, 'top', 'http://acde.local/other-frame-input')
+  await web.wait(5)
+  assert.deepEqual(left, [])
+  assert.ok(logged(web, 'with a user activation in the frame'))
+  assert.equal(web.run(`__acdeDom.frameOf(document.querySelectorAll('iframe')[2])`), 3)
+  web.run(`__acdeDom.frameActivated(3)`)
+  send(3, 'top', 'http://acde.local/activated')
+  await web.wait(5)
+  assert.deepEqual(left, [['http://acde.local/activated', '_self']])
+  const now = web.host.now.bind(web.host)
+  web.host.now = () => now() + 5001
+  send(3, 'top', 'http://acde.local/stale')
+  await web.wait(5)
+  assert.deepEqual(left, [['http://acde.local/activated', '_self']])
 })
 
 test('a frame inside a sandboxed frame keeps its parent\'s restrictions: its tokens are the ones both allow', async () => {

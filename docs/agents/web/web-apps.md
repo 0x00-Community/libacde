@@ -645,11 +645,14 @@
     父页面只有 `targetOrigin` 为 `*` 的消息送得到; `location.origin` 照规范仍是地址的源). 标志在子文档的 `env.sandbox` 里, 链接和表单照
     HTML「allowed by sandboxing to navigate」选目标 (`chooseNavigable`, 不许就打一行日志、什么也不做, 同 Chrome): 没有 `allow-forms` 不提交表单
     (在派 `submit` 之前就停, `submit()` / `requestSubmit()` / 按钮 / 回车都一样); 导航顶层窗口 (`_top`, 父页面是顶层时的 `_parent`) 要
-    `allow-top-navigation`, 或者 `allow-top-navigation-by-user-activation` 加上暂时激活; 开新窗口 (`_blank`、没有这个名字的 `<iframe>`) 要
-    `allow-popups`. 在框架里的页面再开 `<iframe>` 时, 子文档的标志是父页面的限制加上自己的属性 (允许的标志取两边都有的; 自己没有 `sandbox` 属性就照搬父页面的),
-    所以限制一路传给更深的子文档. 父页面收到 `parent` / `top` 时照 `<iframe>` 的 `sandbox` 再查一次 (`allow-top-navigation` 或 `…-by-user-activation`, 激活只有子页面知道).
+    `allow-top-navigation`, 或者 `allow-top-navigation-by-user-activation` 加上暂时激活; 父页面也在框架里时的 `_parent` 不许 (有 `sandbox` 的框架只能导航
+    它自己、它的子框架和顶层窗口); 开新窗口 (`_blank`、没有这个名字的 `<iframe>`) 要 `allow-popups`. 在框架里的页面再开 `<iframe>` 时, 子文档的标志是父页面的限制加上自己的属性 (允许的标志取两边都有的; 自己没有 `sandbox` 属性就照搬父页面的),
+    所以限制一路传给更深的子文档. 子页面自己的检查可以被它的脚本绕过,
+    所以父页面收到 `parent` / `top` / `open` 时照它给这个 `<iframe>` 定的标志再查一遍, 不信子页面: 有 `sandbox` 的框架要导航不是顶层的父页面一律不许;
+    到顶层要 `allow-top-navigation`, 或者 `…-by-user-activation` 加上父页面 5 秒内转给这个框架的输入 (按下指针、Escape 以外的按键;
+    acde-page `iframe/input.ts` 调 `frameActivated`, 框架换文档时清掉); `open` 要 `allow-popups`.
   - 还没有: 输入法的提交和预编辑、拖放、指针锁定转给子页面; `postMessage` 的转移列表 (照常克隆, 不分离)、`MessagePort`;
-    嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; `contentWindow.location`; 子文档的历史 (`history` 只记它自己的, 父页面的后退不经过它)、`beforeunload`; `sandbox` 的其余标志 (模态框、指针锁定、下载)、不透明源对存储和 `fetch` 的限制; 子文档的图层 (毛玻璃等) 压平成一张图;
+    嵌套两层以上时子页面的 `top` / `parent.parent` 是它的父页面; `frameElement` 是 null; `contentWindow.location`; 子文档的历史 (`history` 只记它自己的, 父页面的后退不经过它)、`beforeunload`; `sandbox` 的其余标志 (模态框、指针锁定、下载)、有 `sandbox` 的框架开的新窗口不带它的限制 (规范要继承, 除非 `allow-popups-to-escape-sandbox`)、不透明源对存储和 `fetch` 的限制; 子文档的图层 (毛玻璃等) 压平成一张图;
     `contentDocument` 一直是 null (同源同步访问不做, 子文档在另一个 isolate); `srcdoc` 和空文档的 `location` 是父页面的地址 (规范是
     `about:srcdoc` / `about:blank`, 基准地址和源继承父页面).
 - **MessageChannel / MessagePort** (acde-dom `core/message.ts`): 同一个页面里两端互发, `postMessage` 当场结构化克隆; 没有 `start()` 也没设
