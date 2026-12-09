@@ -91,7 +91,7 @@ impl Surface {
     pub fn pump(&self) -> Vec<Event> {
         let mut events = self.window.pump();
         for event in &mut events {
-            if event.kind == "dragend" {
+            if matches!(&*event.kind, "dragend" | "pointerup" | "pointercancel") {
                 self.held_drag().take();
             }
             crate::host::drags::settle(event);
@@ -115,7 +115,7 @@ impl Surface {
         if !data.is_empty() {
             crate::host::drags::tag(&mut data);
         }
-        if !data.is_empty() || !files.is_empty() {
+        if self.window.starts_drags() && (!data.is_empty() || !files.is_empty()) {
             *self.held_drag() = Some(crate::host::drags::Held::start());
         }
         self.window.start_drag_with_files(data, icon, files)
@@ -152,5 +152,80 @@ impl Surface {
         center() => C::Center;
         set_visible(visible: bool) => C::Visible(visible);
         set_frame(frame: crate::render::WindowFrame, controls: crate::render::WindowControls) => C::Frame(frame, controls);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Queue {
+        events: Mutex<Vec<Event>>,
+        nested: bool,
+    }
+
+    struct Queued(Arc<Queue>);
+
+    impl crate::host::platform::Window for Queued {
+        fn window(&self) -> u32 {
+            1
+        }
+
+        fn content_offset(&self) -> (f64, f64) {
+            (0.0, 0.0)
+        }
+
+        fn pump(&self) -> Vec<Event> {
+            std::mem::take(&mut *self.0.events.lock().unwrap())
+        }
+
+        fn has_events(&self) -> bool {
+            !self.0.events.lock().unwrap().is_empty()
+        }
+
+        fn set_waker(&self, _: Option<Waker>) {}
+
+        fn send(&self, _: C) {}
+
+        fn starts_drags(&self) -> bool {
+            !self.0.nested
+        }
+    }
+
+    fn surface(nested: bool) -> (Arc<Queue>, Surface) {
+        let queue = Arc::new(Queue { nested, ..Queue::default() });
+        (queue.clone(), Surface::of(Box::new(Queued(queue))))
+    }
+
+    fn data() -> HashMap<String, String> {
+        HashMap::from([("text/plain".to_owned(), "x".to_owned())])
+    }
+
+    #[test]
+    fn a_drag_is_held_until_its_window_reports_the_end_or_the_release() {
+        for end in ["dragend", "pointerup", "pointercancel"] {
+            let (queue, surface) = surface(false);
+            surface.start_drag(data(), None, Vec::new());
+            assert!(surface.held_drag().is_some());
+            queue.events.lock().unwrap().push(Event::named("pointermove"));
+            surface.pump();
+            assert!(surface.held_drag().is_some(), "a move does not end the drag");
+            queue.events.lock().unwrap().push(Event::named(end));
+            surface.pump();
+            assert!(surface.held_drag().is_none(), "{end} ends it");
+        }
+    }
+
+    #[test]
+    fn only_a_window_that_can_start_a_drag_holds_one() {
+        let (_, frame) = surface(true);
+        frame.start_drag(data(), None, Vec::new());
+        assert!(frame.held_drag().is_none(), "a frame's drag never reaches the platform");
+        let (_, window) = surface(false);
+        window.start_drag(HashMap::new(), None, Vec::new());
+        assert!(window.held_drag().is_none(), "nothing to drag");
     }
 }

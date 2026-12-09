@@ -44,6 +44,10 @@ pub trait Window {
         false
     }
 
+    fn starts_drags(&self) -> bool {
+        true
+    }
+
     fn start_drag_with_files(&self, data: std::collections::HashMap<String, String>, icon: Option<DragImage>, files: Vec<Outgoing>) {
         drop(files);
         if !data.is_empty() {

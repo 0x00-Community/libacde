@@ -78,7 +78,7 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
     里记下的这个页面最近一次 `dnddrop` 的 `files` (5 秒内, 取一次就清), 页面报的路径一概不收; 当场只读打开 (`PickedFolders::lend_dropped`, 和 dev 通道 `open {path}` 共用 `picked.rs` `lend_path`) 并登记给本应用.
   - 两种都回 `{name, label, kind, writable: false}`, 页面按名字造句柄 (`PageCalls.lent`), `text/uri-list` 和 `text/plain` 不进页面的 `DataTransfer`.
   - 只认进程外来的放下 (src/host `drags.rs`, 在 `Surface::pump` 里判定, 两条路共用): 本进程任何窗口、任何页面发起的拖动 (`Surface::start_drag`) 的数据里
-    Rust 加一项 `application/x-acde-runtime-drag` (页面给的同名项先删掉; 只在数据非空时加), 并在全进程登记这次拖动直到源窗口收到 `dragend` (最多 60 秒) 再加 2 秒.
+    Rust 加一项 `application/x-acde-runtime-drag` (页面给的同名项先删掉; 只在数据非空时加), 并在全进程登记这次拖动直到源窗口收到 `dragend`、`pointerup` 或 `pointercancel` (最多 60 秒) 再加 2 秒; 发不出拖动的窗口 (框架, `Window::starts_drags` 为 false) 不登记.
     `dnddrop` 带这一项的一律不是宿主放下; 不带的看宿主给的 `Event.external` (`Some(true)`: 宿主确知拖动源在进程外, `Some(false)`: 在进程内),
     宿主没说 (`None`) 时, 有本进程的拖动在登记里就不认 (宿主丢了这一项时的兜底). 不认的放下: 去掉 `files`, 不记给 `takeDrop` 和 `picker.dropped`,
     页面照常拿到 data (当作页面内的拖放). 这一项也从 `dndenter` / `dndmove` 的类型和放下的 data 里去掉, 页面看不到. 判定结果写回 `Event.external`.

@@ -59,4 +59,8 @@ impl Window for FrameWindow {
     fn size(&self) -> Option<(u32, u32, f64)> {
         Some(self.size)
     }
+
+    fn starts_drags(&self) -> bool {
+        false
+    }
 }
