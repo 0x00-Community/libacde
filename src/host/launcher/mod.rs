@@ -171,4 +171,9 @@ mod tests {
             assert_eq!(script_args("exit-status.mjs", &[mode.into()]), 42, "{mode}");
         }
     }
+
+    #[test]
+    fn the_launcher_has_no_native_that_opens_a_paste_in_a_page() {
+        assert_eq!(script("no-paste.mjs"), 0);
+    }
 }
