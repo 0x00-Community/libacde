@@ -444,7 +444,7 @@ mod tests {
         let dir = scratch.0.join("share/icons");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("x.png"), b"png").unwrap();
-        let mut net = scratch.net();
+        let net = scratch.net();
         *net.system.lock().unwrap() = Some(SystemFiles { icons: vec![dir.clone()], sounds: Vec::new() });
         let icon = url(&format!("http://acde.local/acde-icons{}", dir.join("x.png").display()));
         assert!(net.path(&icon).is_some(), "the app's own document");
