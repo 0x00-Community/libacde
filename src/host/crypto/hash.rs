@@ -10,21 +10,24 @@ pub enum Hash {
 
 macro_rules! with_hash {
     ($hash:expr, $d:ident => $body:expr) => {
+        with_hash!($hash, sha1, sha2, $d => $body)
+    };
+    ($hash:expr, $sha1:ident, $sha2:ident, $d:ident => $body:expr) => {
         match $hash {
             Hash::Sha1 => {
-                type $d = sha1::Sha1;
+                type $d = $sha1::Sha1;
                 $body
             }
             Hash::Sha256 => {
-                type $d = sha2::Sha256;
+                type $d = $sha2::Sha256;
                 $body
             }
             Hash::Sha384 => {
-                type $d = sha2::Sha384;
+                type $d = $sha2::Sha384;
                 $body
             }
             Hash::Sha512 => {
-                type $d = sha2::Sha512;
+                type $d = $sha2::Sha512;
                 $body
             }
         }

@@ -17,15 +17,14 @@ macro_rules! curve {
         mod $module {
             use $krate::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
             use $krate::ecdsa::{Signature, SigningKey, VerifyingKey};
-            use $krate::elliptic_curve::Generate;
-            use $krate::elliptic_curve::sec1::ToSec1Point;
+            use $krate::elliptic_curve::sec1::ToEncodedPoint;
             use $krate::{PublicKey, SecretKey};
 
             use crate::host::crypto::{Failure, data, operation};
 
             pub fn point(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
                 let key = PublicKey::from_sec1_bytes(bytes).map_err(|_| data("The public key is not a point on the curve"))?;
-                Ok(key.as_affine().to_sec1_point(false).as_bytes().to_vec())
+                Ok(key.as_affine().to_encoded_point(false).as_bytes().to_vec())
             }
 
             pub fn secret(scalar: &[u8]) -> Result<SecretKey, Failure> {
@@ -33,29 +32,35 @@ macro_rules! curve {
             }
 
             pub fn public_of(scalar: &[u8]) -> Result<Vec<u8>, Failure> {
-                Ok(secret(scalar)?.public_key().as_affine().to_sec1_point(false).as_bytes().to_vec())
+                Ok(secret(scalar)?.public_key().as_affine().to_encoded_point(false).as_bytes().to_vec())
             }
 
             pub fn generate() -> (Vec<u8>, Vec<u8>) {
-                let key = SecretKey::generate_from_rng(&mut rand::rng());
-                (key.to_bytes().to_vec(), key.public_key().as_affine().to_sec1_point(false).as_bytes().to_vec())
+                let key = SecretKey::random(&mut rand_core_prev::OsRng);
+                (key.to_bytes().to_vec(), key.public_key().as_affine().to_encoded_point(false).as_bytes().to_vec())
+            }
+
+            fn widened(prehash: &[u8]) -> Vec<u8> {
+                let mut field = vec![0u8; $krate::FieldBytes::default().len().saturating_sub(prehash.len())];
+                field.extend_from_slice(prehash);
+                field
             }
 
             pub fn sign(scalar: &[u8], prehash: &[u8]) -> Result<Vec<u8>, Failure> {
-                let key = SigningKey::from(secret(scalar)?);
-                let signature: Signature = key.sign_prehash(prehash).map_err(|_| operation("ECDSA signing failed"))?;
+                let key = SigningKey::from_slice(scalar).map_err(|_| data("The private key is not a valid scalar for the curve"))?;
+                let signature: Signature = key.sign_prehash(&widened(prehash)).map_err(|_| operation("ECDSA signing failed"))?;
                 Ok(signature.to_bytes().to_vec())
             }
 
             pub fn verify(point: &[u8], prehash: &[u8], signature: &[u8]) -> Result<bool, Failure> {
-                let key = PublicKey::from_sec1_bytes(point).map_err(|_| data("The public key is not a point on the curve"))?;
+                let key = VerifyingKey::from_sec1_bytes(point).map_err(|_| data("The public key is not a point on the curve"))?;
                 let Ok(signature) = Signature::from_slice(signature) else { return Ok(false) };
-                Ok(VerifyingKey::from(&key).verify_prehash(prehash, &signature).is_ok())
+                Ok(key.verify_prehash(&widened(prehash), &signature).is_ok())
             }
 
             pub fn agree(scalar: &[u8], point: &[u8]) -> Result<Vec<u8>, Failure> {
                 let key = PublicKey::from_sec1_bytes(point).map_err(|_| data("The public key is not a point on the curve"))?;
-                Ok(secret(scalar)?.diffie_hellman(&key).raw_secret_bytes().to_vec())
+                Ok($krate::ecdh::diffie_hellman(secret(scalar)?.to_nonzero_scalar(), key.as_affine()).raw_secret_bytes().to_vec())
             }
         }
     };

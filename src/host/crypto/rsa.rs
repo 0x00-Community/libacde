@@ -1,8 +1,9 @@
-use der::Decode;
-use rsa::pkcs1::{RsaPrivateKeyRef, RsaPublicKeyRef, Version};
+use rand_core_prev::OsRng;
+use rsa::pkcs1::der::Decode;
+use rsa::pkcs1::{RsaPrivateKey as RsaPrivateKeyDer, RsaPublicKey as RsaPublicKeyDer, Version};
 use rsa::pkcs8::{EncodePrivateKey, EncodePublicKey};
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
-use rsa::{BoxedUint, Oaep, Pkcs1v15Sign, PrivateKey, Pss, PublicKey};
+use rsa::{BigUint, Oaep, Pkcs1v15Sign, Pss, RsaPrivateKey as PrivateKey, RsaPublicKey as PublicKey};
 
 use super::asn1::{self, RSA_ENCRYPTION};
 use super::hash::{Hash, with_hash};
@@ -28,44 +29,35 @@ fn trimmed(bytes: &[u8]) -> &[u8] {
     &bytes[start..]
 }
 
-fn uint(bytes: &[u8], bits: u32) -> Result<BoxedUint, Failure> {
+fn uint(bytes: &[u8]) -> Result<BigUint, Failure> {
     let bytes = trimmed(bytes);
     if bytes.is_empty() {
         return Err(data("An RSA key component is zero"));
     }
-    BoxedUint::from_be_slice(bytes, bits).map_err(|_| data("An RSA key component is larger than the modulus"))
+    Ok(BigUint::from_bytes_be(bytes))
 }
 
-fn width(n: &[u8]) -> Result<u32, Failure> {
-    let n = trimmed(n);
-    if n.is_empty() {
-        return Err(data("The RSA modulus is zero"));
+fn modulus(n: &[u8]) -> Result<BigUint, Failure> {
+    let modulus = uint(n)?;
+    if !(SMALLEST..=LARGEST).contains(&(modulus.bits() as usize)) {
+        return Err(data("The RSA modulus has an unsupported size"));
     }
-    u32::try_from(n.len() * 8).map_err(|_| data("The RSA modulus is too large"))
+    Ok(modulus)
 }
 
 fn public_key(n: &[u8], e: &[u8]) -> Result<PublicKey, Failure> {
-    let bits = width(n)?;
-    let n = uint(n, bits)?;
-    let e = uint(e, width(e)?)?;
-    PublicKey::new_with_size_limits(n, e, SMALLEST..=LARGEST).map_err(|_| data("The RSA public key is not valid"))
+    PublicKey::new_with_max_size(modulus(n)?, uint(e)?, LARGEST).map_err(|_| data("The RSA public key is not valid"))
 }
 
 fn private_key(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8]) -> Result<PrivateKey, Failure> {
-    let bits = width(n)?;
-    let modulus = uint(n, bits)?;
-    if (modulus.bit_width_vartime() as usize) < SMALLEST || (modulus.bit_width_vartime() as usize) > LARGEST {
-        return Err(data("The RSA modulus has an unsupported size"));
-    }
-    let exponent = uint(e, width(e)?)?;
-    let primes = vec![uint(p, bits)?, uint(q, bits)?];
-    PrivateKey::from_components(modulus, exponent, uint(d, bits)?, primes).map_err(|_| data("The RSA private key is not valid"))
+    PrivateKey::from_components(modulus(n)?, uint(e)?, uint(d)?, vec![uint(p)?, uint(q)?]).map_err(|_| data("The RSA private key is not valid"))
 }
 
 fn crt_matches(key: &PrivateKey, dp: &[u8], dq: &[u8], qi: &[u8]) -> bool {
-    let expected = |value: Option<&BoxedUint>| value.map(|v| v.to_be_bytes_trimmed_vartime());
-    let coefficient = key.crt_coefficient().map(|v| v.to_be_bytes_trimmed_vartime());
-    expected(key.dp()).as_deref() == Some(trimmed(dp)) && expected(key.dq()).as_deref() == Some(trimmed(dq)) && coefficient.as_deref() == Some(trimmed(qi))
+    let bytes = |value: Option<&BigUint>| value.map(BigUint::to_bytes_be);
+    bytes(key.dp()).as_deref() == Some(trimmed(dp))
+        && bytes(key.dq()).as_deref() == Some(trimmed(dq))
+        && bytes(key.crt_coefficient().as_ref()).as_deref() == Some(trimmed(qi))
 }
 
 pub fn generate(bits: u32, exponent: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Failure> {
@@ -77,15 +69,13 @@ pub fn generate(bits: u32, exponent: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Failur
     if !(1024..=LARGEST).contains(&bits) || bits % 8 != 0 {
         return Err(operation("The RSA modulus length is not supported"));
     }
-    let mut value = [0u8; 8];
-    value[8 - exponent.len()..].copy_from_slice(exponent);
-    let exponent = BoxedUint::from(u64::from_be_bytes(value));
-    let key = PrivateKey::new_with_exp(&mut rand::rng(), bits, exponent).map_err(|_| operation("The RSA key could not be generated"))?;
-    Ok((spki(key.as_public_key())?, pkcs8(&key)?))
+    let exponent = BigUint::from_bytes_be(exponent);
+    let key = PrivateKey::new_with_exp(&mut OsRng, bits, &exponent).map_err(|_| operation("The RSA key could not be generated"))?;
+    Ok((spki(&key.to_public_key())?, pkcs8(&key)?))
 }
 
 pub fn spki(key: &PublicKey) -> Result<Vec<u8>, Failure> {
-    key.to_public_key_der().map(|der| der.into_vec()).map_err(|_| operation("The RSA public key could not be encoded"))
+    key.to_public_key_der().map(|der| der.as_bytes().to_vec()).map_err(|_| operation("The RSA public key could not be encoded"))
 }
 
 pub fn pkcs8(key: &PrivateKey) -> Result<Vec<u8>, Failure> {
@@ -97,7 +87,7 @@ pub fn from_spki(der: &[u8]) -> Result<PublicKey, Failure> {
     if spki.oid != RSA_ENCRYPTION {
         return Err(data("The key is not an rsaEncryption key"));
     }
-    let key = RsaPublicKeyRef::from_der(spki.key).map_err(|_| data("The key is not a DER RSAPublicKey"))?;
+    let key = RsaPublicKeyDer::from_der(spki.key).map_err(|_| data("The key is not a DER RSAPublicKey"))?;
     public_key(key.modulus.as_bytes(), key.public_exponent.as_bytes())
 }
 
@@ -106,7 +96,7 @@ pub fn from_pkcs8(der: &[u8]) -> Result<PrivateKey, Failure> {
     if info.oid != RSA_ENCRYPTION {
         return Err(data("The key is not an rsaEncryption key"));
     }
-    let key = RsaPrivateKeyRef::from_der(info.key).map_err(|_| data("The key is not a DER RSAPrivateKey"))?;
+    let key = RsaPrivateKeyDer::from_der(info.key).map_err(|_| data("The key is not a DER RSAPrivateKey"))?;
     if key.version() != Version::TwoPrime {
         return Err(data("Multi-prime RSA keys are not supported"));
     }
@@ -132,7 +122,7 @@ pub fn from_private_components(n: &[u8], e: &[u8], private: [&[u8]; 6]) -> Resul
 }
 
 pub fn public_components(key: &PublicKey) -> Components {
-    Components { n: key.n_bytes().into_vec(), e: key.e_bytes().into_vec(), private: None }
+    Components { n: key.n().to_bytes_be(), e: key.e().to_bytes_be(), private: None }
 }
 
 pub fn private_components(key: &PrivateKey) -> Result<Components, Failure> {
@@ -140,47 +130,54 @@ pub fn private_components(key: &PrivateKey) -> Result<Components, Failure> {
     let [p, q] = key.primes() else {
         return Err(operation("Multi-prime RSA keys are not supported"));
     };
-    let bytes = |v: &BoxedUint| v.to_be_bytes_trimmed_vartime().into_vec();
     let private = [
-        bytes(key.d()),
-        bytes(p.as_ref()),
-        bytes(q.as_ref()),
-        bytes(key.dp().ok_or_else(missing)?),
-        bytes(key.dq().ok_or_else(missing)?),
-        bytes(&key.crt_coefficient().ok_or_else(missing)?),
+        key.d().to_bytes_be(),
+        p.to_bytes_be(),
+        q.to_bytes_be(),
+        key.dp().ok_or_else(missing)?.to_bytes_be(),
+        key.dq().ok_or_else(missing)?.to_bytes_be(),
+        key.crt_coefficient().ok_or_else(missing)?.to_bytes_be(),
     ];
-    Ok(Components { n: key.n_bytes().into_vec(), e: key.e_bytes().into_vec(), private: Some(private) })
+    Ok(Components { n: key.n().to_bytes_be(), e: key.e().to_bytes_be(), private: Some(private) })
 }
 
 pub fn modulus_length(key: &PublicKey) -> u32 {
-    key.n().as_ref().bit_width_vartime()
+    key.n().bits() as u32
+}
+
+fn prehashed(hash: Hash, message: &[u8]) -> Vec<u8> {
+    use sha2_prev::Digest as _;
+    with_hash!(hash, sha1_prev, sha2_prev, D => D::digest(message).to_vec())
 }
 
 pub fn sign(key: &PrivateKey, scheme: Scheme, hash: Hash, message: &[u8]) -> Result<Vec<u8>, Failure> {
-    let hashed = hash.digest(message);
+    let hashed = prehashed(hash, message);
     let failed = |_| operation("The RSA signature could not be computed");
-    with_hash!(hash, D => match scheme {
-        Scheme::Pkcs1 => key.sign_with_rng(&mut rand::rng(), Pkcs1v15Sign::new::<D>(), &hashed).map_err(failed),
-        Scheme::Pss(salt) => key.sign_with_rng(&mut rand::rng(), Pss::<D>::new_with_salt(salt), &hashed).map_err(failed),
+    with_hash!(hash, sha1_prev, sha2_prev, D => match scheme {
+        Scheme::Pkcs1 => key.sign_with_rng(&mut OsRng, Pkcs1v15Sign::new::<D>(), &hashed).map_err(failed),
+        Scheme::Pss(salt) => key.sign_with_rng(&mut OsRng, Pss::new_with_salt::<D>(salt), &hashed).map_err(failed),
     })
 }
 
 pub fn verify(key: &PublicKey, scheme: Scheme, hash: Hash, message: &[u8], signature: &[u8]) -> bool {
-    let hashed = hash.digest(message);
-    with_hash!(hash, D => match scheme {
+    let hashed = prehashed(hash, message);
+    with_hash!(hash, sha1_prev, sha2_prev, D => match scheme {
         Scheme::Pkcs1 => key.verify(Pkcs1v15Sign::new::<D>(), &hashed, signature).is_ok(),
-        Scheme::Pss(salt) => key.verify(Pss::<D>::new_with_salt(salt), &hashed, signature).is_ok(),
+        Scheme::Pss(salt) => key.verify(Pss::new_with_salt::<D>(salt), &hashed, signature).is_ok(),
     })
 }
 
+fn oaep(hash: Hash, label: &[u8]) -> Result<Oaep, Failure> {
+    let label = std::str::from_utf8(label).map_err(|_| operation("RSA-OAEP labels that are not UTF-8 text are not supported"))?;
+    Ok(with_hash!(hash, sha1_prev, sha2_prev, D => Oaep::new_with_label::<D, _>(label)))
+}
+
 pub fn encrypt(key: &PublicKey, hash: Hash, label: &[u8], message: &[u8]) -> Result<Vec<u8>, Failure> {
-    with_hash!(hash, D => key.encrypt(&mut rand::rng(), Oaep::<D>::new_with_label(label.to_vec()), message))
-        .map_err(|_| operation("The data is too long for RSA-OAEP with this key"))
+    key.encrypt(&mut OsRng, oaep(hash, label)?, message).map_err(|_| operation("The data is too long for RSA-OAEP with this key"))
 }
 
 pub fn decrypt(key: &PrivateKey, hash: Hash, label: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, Failure> {
-    with_hash!(hash, D => key.decrypt_blinded(&mut rand::rng(), Oaep::<D>::new_with_label(label.to_vec()), ciphertext))
-        .map_err(|_| operation("The RSA-OAEP ciphertext could not be decrypted"))
+    key.decrypt_blinded(&mut OsRng, oaep(hash, label)?, ciphertext).map_err(|_| operation("The RSA-OAEP ciphertext could not be decrypted"))
 }
 
 #[cfg(test)]
@@ -222,6 +219,7 @@ mod tests {
         let ciphertext = encrypt(&public, Hash::Sha1, b"label", b"secret").unwrap();
         assert_eq!(decrypt(&private, Hash::Sha1, b"label", &ciphertext).unwrap(), b"secret");
         assert!(decrypt(&private, Hash::Sha1, b"other", &ciphertext).is_err());
+        assert!(encrypt(&public, Hash::Sha1, &[0xff], b"secret").is_err());
         assert!(encrypt(&public, Hash::Sha512, b"", &[0; 128]).is_err());
     }
 

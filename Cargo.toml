@@ -120,12 +120,17 @@ ghash = "=0.6.0"
 aes-kw = "=0.3.1"
 pbkdf2 = "=0.13.0"
 hkdf = "=0.13.0"
-p256 = { version = "=0.14.0", features = ["ecdsa", "ecdh", "pkcs8"] }
-p384 = { version = "=0.14.0", features = ["ecdsa", "ecdh", "pkcs8"] }
-p521 = { version = "=0.14.0", features = ["ecdsa", "ecdh", "pkcs8"] }
-rsa = { version = "=0.10.0", features = ["encoding", "getrandom", "pkcs1v15"] }
-ed25519-dalek = "=3.0.0"
-x25519-dalek = { version = "=3.0.0", features = ["static_secrets"] }
+# Signatures and key agreement stay on the previous RustCrypto generation (digest 0.10,
+# rand_core 0.6) until picky and IronRDP release on the current one; see libacde#51.
+p256 = { version = "=0.13.2", features = ["ecdsa", "ecdh"] }
+p384 = { version = "=0.13.1", features = ["ecdsa", "ecdh"] }
+p521 = { version = "=0.13.3", features = ["ecdsa", "ecdh"] }
+rsa = "=0.9.10"
+ed25519-dalek = "=2.2.0"
+x25519-dalek = { version = "=2.0.1", features = ["static_secrets"] }
+sha1_prev = { package = "sha1", version = "=0.10.6", features = ["oid"] }
+sha2_prev = { package = "sha2", version = "=0.10.9", features = ["oid"] }
+rand_core_prev = { package = "rand_core", version = "=0.6.4", features = ["getrandom"] }
 pkcs8 = { version = "=0.11.0", features = ["alloc"] }
 spki = { version = "=0.8.1", features = ["alloc"] }
 sec1 = { version = "=0.8.1", features = ["der", "alloc"] }
