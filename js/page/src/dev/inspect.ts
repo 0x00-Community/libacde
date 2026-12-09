@@ -44,6 +44,8 @@ type Field = HTMLInputElement | HTMLTextAreaElement
 
 export class PageInspect {
   static readonly LIMIT = 600
+  static readonly SET_VALUE: ReadonlySet<string> = new Set(['color', 'date', 'time', 'datetime-local', 'month', 'range', 'week'])
+  static readonly TYPE_INTO: ReadonlySet<string> = new Set(['', 'email', 'number', 'password', 'search', 'tel', 'text', 'url'])
 
   constructor(
     readonly page: WebInternals,
@@ -234,6 +236,15 @@ export class PageInspect {
       if (this.page.editing.disabledControl(target as never)) throw new Error('this field is disabled')
       if (this.page.editing.readOnlyControl(target as never)) throw new Error('this field is read-only')
     }
+    if (target instanceof window.HTMLInputElement) {
+      const kind = target.type.toLowerCase()
+      if (PageInspect.SET_VALUE.has(kind)) {
+        if (!replace) throw new Error(`an input of type "${kind}" takes no typed text; settext sets its value`)
+        return { value: this.#setValue(target, text.trim()) }
+      }
+      if (!PageInspect.TYPE_INTO.has(kind)) throw new Error(`an input of type "${kind}" cannot be typed into`)
+      if (kind === 'number' && replace && Number.isNaN(Number(text.trim()))) throw new Error('an input of type "number" takes a number')
+    }
     const document = this.page.document as unknown as Document
     if (document.activeElement !== target) target.focus()
     if (replace) {
@@ -247,6 +258,16 @@ export class PageInspect {
     if (text) this.host.insertText(text)
     const value = 'value' in target ? String((target as Field).value) : (target.textContent ?? '')
     return { value: (target as Field).type === 'password' ? '•••' : value.slice(0, 200) }
+  }
+
+  #setValue(input: HTMLInputElement, value: string): string {
+    const window = this.page.window as unknown as typeof globalThis
+    const document = this.page.document as unknown as Document
+    if (document.activeElement !== input) input.focus()
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new window.Event('input', { bubbles: true, composed: true }))
+    input.dispatchEvent(new window.Event('change', { bubbles: true }))
+    return input.value
   }
 
   select(id: number, values: readonly string[]): { selected: string[] } {
@@ -344,7 +365,9 @@ export class PageInspect {
       if (e instanceof (this.page.window as unknown as typeof globalThis).HTMLInputElement) return e
       if (e.isContentEditable) return e
     }
-    const inner = element.querySelector<HTMLElement>('input, textarea, [contenteditable]:not([contenteditable="false"])')
-    return inner
+    const window = this.page.window as unknown as typeof globalThis
+    const typable = (field: HTMLElement) =>
+      !(field instanceof window.HTMLInputElement) || PageInspect.TYPE_INTO.has(field.type) || PageInspect.SET_VALUE.has(field.type)
+    return [...element.querySelectorAll<HTMLElement>('input, textarea, [contenteditable]:not([contenteditable="false"])')].find(typable) ?? null
   }
 }

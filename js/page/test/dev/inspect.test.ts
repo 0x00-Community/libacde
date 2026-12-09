@@ -39,6 +39,66 @@ function page(html: string) {
   return { window, inspect, id, typed, events }
 }
 
+test('settext sets the value of a range and fires input then change, as Playwright fill does', () => {
+  const { window, inspect, id, typed, events } = page('<input id="quality" type="range" min="0" max="100" value="80">')
+  assert.deepEqual(inspect.type(id('#quality'), ' 35 ', true), { value: '35' })
+  assert.equal((window.document.querySelector('#quality') as unknown as HTMLInputElement).value, '35')
+  assert.deepEqual(events, ['input quality true', 'change quality true'])
+  assert.deepEqual(typed, [])
+  assert.equal(window.document.activeElement?.id, 'quality')
+})
+
+test('every type Playwright sets instead of typing into takes settext', () => {
+  const values: Record<string, string> = {
+    color: '#336699', date: '2026-12-09', time: '13:45', 'datetime-local': '2026-12-09T13:45', month: '2026-12', range: '7', week: '2026-W50',
+  }
+  for (const [kind, value] of Object.entries(values)) {
+    const { inspect, id, events } = page(`<input id="field" type="${kind}">`)
+    assert.deepEqual(inspect.type(id('#field'), value, true), { value }, kind)
+    assert.deepEqual(events, ['input field true', 'change field true'], kind)
+  }
+})
+
+test('the value goes through the prototype setter, so a framework tracking the element\'s own value property sees a change', () => {
+  const { window, inspect, id } = page('<input id="quality" type="range" value="80">')
+  const input = window.document.querySelector('#quality') as unknown as HTMLInputElement
+  const tracked: string[] = []
+  const own = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!
+  Object.defineProperty(input, 'value', {
+    configurable: true,
+    get: () => own.get!.call(input),
+    set: (value: string) => {
+      tracked.push(value)
+      own.set!.call(input, value)
+    },
+  })
+  inspect.type(id('#quality'), '20', true)
+  assert.deepEqual(tracked, [])
+  assert.equal(input.value, '20')
+})
+
+test('type, which adds text, refuses a range instead of reporting a value it did not change', () => {
+  const { inspect, id, events } = page('<input id="quality" type="range" value="80">')
+  assert.throws(() => inspect.type(id('#quality'), '5', false), /an input of type "range" takes no typed text; settext sets its value/)
+  assert.deepEqual(events, [])
+})
+
+test('inputs that hold no text say so', () => {
+  for (const kind of ['checkbox', 'radio', 'file', 'submit', 'button', 'reset', 'image', 'hidden']) {
+    const { inspect, id, typed } = page(`<input id="field" type="${kind}">`)
+    assert.throws(() => inspect.type(id('#field'), 'x', true), new RegExp(`an input of type "${kind}" cannot be typed into`), kind)
+    assert.deepEqual(typed, [], kind)
+  }
+})
+
+test('settext on a number field takes a number only', () => {
+  const { inspect, id, typed } = page('<input id="count" type="number">')
+  assert.throws(() => inspect.type(id('#count'), 'many', true), /an input of type "number" takes a number/)
+  assert.deepEqual(typed, [])
+  inspect.type(id('#count'), '12', true)
+  assert.deepEqual(typed, ['12'])
+})
+
 test('a disabled or read-only field is refused, so the text does not land in whatever had focus', () => {
   const fields = '<input id="on"><input id="off" disabled><input id="fixed" readonly><input id="level" type="range" disabled>'
   const { inspect, id, typed } = page(`${fields}<fieldset disabled><input id="inside"></fieldset>`)
@@ -54,4 +114,11 @@ test('text fields still take the text through the input method', () => {
   inspect.type(id('#name'), 'Ada', true)
   inspect.type(id('#note'), 'hi', false)
   assert.deepEqual(typed, ['Ada', 'hi'])
+})
+
+test('given a wrapper, the text goes to the first field inside that takes it, not to a hidden input before it', () => {
+  const { window, inspect, id, typed } = page('<label id="wrap"><input type="hidden" value="token"><input type="checkbox"><input id="name"></label>')
+  inspect.type(id('#wrap'), 'Ada', true)
+  assert.deepEqual(typed, ['Ada'])
+  assert.equal(window.document.activeElement?.id, 'name')
 })
