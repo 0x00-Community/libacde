@@ -17,7 +17,7 @@ impl Scratch {
     }
 
     fn assets(&self) -> Assets {
-        Assets(vec![Resource { prefix: "/media/".into(), dirs: vec![self.0.join("lent").to_string_lossy().into_owned()] }])
+        Assets::new(vec![Resource { prefix: "/media/".into(), dirs: vec![self.0.join("lent").to_string_lossy().into_owned()] }])
     }
 }
 

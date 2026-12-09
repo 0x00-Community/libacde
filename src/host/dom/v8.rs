@@ -57,7 +57,7 @@ fn create_document_here<'s>(scope: &mut v8::PinScope<'s, '_>, args: v8::Function
         }
         dark = bind::get(scope, options, "dark").is_some_and(|v| v.is_true());
     }
-    ASSETS.with(|a| *a.borrow_mut() = Assets(resources.clone()));
+    ASSETS.with(|a| *a.borrow_mut() = Assets::new(resources.clone()));
     let name = Some(crate::host::rt::web_name());
     let loader = loader();
     let options =

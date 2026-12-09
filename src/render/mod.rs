@@ -43,7 +43,7 @@ pub use hud::{Hud, HudStats};
 pub use layers::{Backdrop, Drawing, Layer, LayerFilter};
 pub use nested::Nesting;
 pub use net::{Load, Loader};
-pub(crate) use net::{resource_file, system_file, within};
+pub(crate) use net::{SystemFiles, resource_file, within};
 pub use surface::{
     ClipboardEntry, ClipboardReadReply, ClipboardTypesReply, DragImage, SurfaceCommand, TextInput, WindowFrame, WindowLook, WindowMaterial,
     WindowShadow,

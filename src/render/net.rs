@@ -69,6 +69,7 @@ pub(crate) struct LocalNet {
     pub(crate) resources: Vec<Resource>,
     pub(crate) arrived: Arc<AtomicBool>,
     pub(crate) images: Images,
+    pub(crate) system: SystemFiles,
     loader: Option<Loader>,
     wake: Weak<Sender<()>>,
 }
@@ -77,7 +78,7 @@ impl LocalNet {
     pub(crate) fn new(base: Url, resources: &[Resource], arrived: Arc<AtomicBool>, loader: Option<Loader>, wake: Weak<Sender<()>>) -> Self {
         let mut resources = resources.to_vec();
         resources.sort_by_key(|r| std::cmp::Reverse(r.prefix.len()));
-        Self { base, foreign: Arc::default(), resources, arrived, images: Images::default(), loader, wake }
+        Self { base, foreign: Arc::default(), resources, arrived, images: Images::default(), system: SystemFiles::of_host(), loader, wake }
     }
 
     fn path(&self, url: &Url) -> Option<PathBuf> {
@@ -88,7 +89,7 @@ impl LocalNet {
             return None;
         }
         let path = url.path();
-        if let Some(file) = system_file(path) {
+        if let Some(file) = self.system.file(path) {
             return Some(file);
         }
         let (resource, rest) = self.resources.iter().find_map(|r| Some((r, path.strip_prefix(r.prefix.as_str())?)))?;
@@ -158,13 +159,25 @@ impl LocalNet {
     }
 }
 
-pub(crate) fn system_file(path: &str) -> Option<PathBuf> {
-    let (rest, dirs) = match (path.strip_prefix(ICONS), path.strip_prefix(SOUNDS)) {
-        (Some(rest), _) => (rest, icon_dirs()),
-        (_, Some(rest)) => (rest, sound_dirs()),
-        _ => return None,
-    };
-    system_file_among(&dirs, rest)
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SystemFiles {
+    pub(crate) icons: Vec<PathBuf>,
+    pub(crate) sounds: Vec<PathBuf>,
+}
+
+impl SystemFiles {
+    pub(crate) fn of_host() -> Self {
+        Self { icons: icon_dirs(), sounds: sound_dirs() }
+    }
+
+    pub(crate) fn file(&self, path: &str) -> Option<PathBuf> {
+        let (rest, dirs) = match (path.strip_prefix(ICONS), path.strip_prefix(SOUNDS)) {
+            (Some(rest), _) => (rest, &self.icons),
+            (_, Some(rest)) => (rest, &self.sounds),
+            _ => return None,
+        };
+        system_file_among(dirs, rest)
+    }
 }
 
 fn system_file_among(dirs: &[PathBuf], rest: &str) -> Option<PathBuf> {

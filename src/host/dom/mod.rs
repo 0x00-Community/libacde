@@ -29,19 +29,26 @@ pub fn render_handle() -> Option<crate::render::RenderHandle> {
 }
 
 #[derive(Default)]
-struct Assets(Vec<crate::render::Resource>);
+struct Assets {
+    roots: Vec<crate::render::Resource>,
+    system: crate::render::SystemFiles,
+}
 
 impl Assets {
+    fn new(roots: Vec<crate::render::Resource>) -> Self {
+        Self { roots, system: crate::render::SystemFiles::of_host() }
+    }
+
     fn file(&self, url: &str, map: bool) -> Option<PathBuf> {
         let parsed = url::Url::parse(url).ok()?;
         if parsed.origin().ascii_serialization() != ORIGIN {
             return None;
         }
         let path = parsed.path();
-        if !map && let Some(file) = crate::render::system_file(path) {
+        if !map && let Some(file) = self.system.file(path) {
             return Some(file);
         }
-        let (name, dirs) = self.0.iter().filter_map(|r| Some((path.strip_prefix(r.prefix.as_str())?, &r.dirs))).min_by_key(|(name, _)| name.len())?;
+        let (name, dirs) = self.roots.iter().filter_map(|r| Some((path.strip_prefix(r.prefix.as_str())?, &r.dirs))).min_by_key(|(name, _)| name.len())?;
         let file = crate::render::resource_file(dirs, name)?;
         let source_map = file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("map"));
         (source_map == map).then_some(file)
@@ -53,11 +60,11 @@ realm_local! {
 }
 
 pub fn resources() -> Vec<crate::render::Resource> {
-    ASSETS.with(|a| a.borrow().0.clone())
+    ASSETS.with(|a| a.borrow().roots.clone())
 }
 
 pub fn adopt_resources(resources: Vec<crate::render::Resource>) {
-    ASSETS.with(|a| *a.borrow_mut() = Assets(resources));
+    ASSETS.with(|a| *a.borrow_mut() = Assets::new(resources));
 }
 
 fn asset_file(url: &str) -> Option<PathBuf> {
@@ -65,7 +72,7 @@ fn asset_file(url: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn read_asset_in(resources: &[crate::render::Resource], url: &str) -> Option<Vec<u8>> {
-    std::fs::read(Assets(resources.to_vec()).file(url, false)?).ok()
+    std::fs::read(Assets::new(resources.to_vec()).file(url, false)?).ok()
 }
 
 pub fn read_asset(url: &str) -> Option<Vec<u8>> {

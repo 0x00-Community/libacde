@@ -58,7 +58,7 @@ pub(crate) fn type_of(path: &str) -> &'static str {
 }
 
 pub(crate) fn found(roots: &[Resource], url: &Url) -> Found {
-    let assets = super::Assets(roots.to_vec());
+    let assets = super::Assets::new(roots.to_vec());
     let read = |url: &Url| assets.file(url.as_str(), false).and_then(|file| std::fs::read(file).ok());
     let mut url = url.clone();
     url.set_fragment(None);
@@ -134,7 +134,7 @@ mod tests {
         for path in ["/a.js.map", "/a.js%2emap", "/a.js%2Emap", "/a%2ejs%2emap", "/a.js.%6dap"] {
             assert!(matches!(at(path), Found::Missing), "{path}");
         }
-        let assets = super::super::Assets(roots.clone());
+        let assets = super::super::Assets::new(roots.clone());
         assert!(assets.file("http://acde.local/a.js%2emap", true).is_some(), "a source map is read as one");
         assert!(assets.file("http://acde.local/a.js", true).is_none(), "a script is not a source map");
         _ = std::fs::remove_dir_all(&root);
