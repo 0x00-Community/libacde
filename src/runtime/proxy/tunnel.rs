@@ -109,21 +109,23 @@ async fn read(io: &Io, into: &mut [u8]) -> Result<(), String> {
 async fn http_connect(io: &Io, target: &Target) -> Result<(), String> {
     let endpoint = target.endpoint();
     write(io, format!("CONNECT {endpoint} HTTP/1.1\r\nHost: {endpoint}\r\n\r\n").as_bytes()).await?;
-    let head = loop {
-        let head = io.with_read_dst(|buf| {
+    let answered = || {
+        io.with_read_dst(|buf| {
             let end = buf.windows(4).position(|w| w == b"\r\n\r\n")? + 4;
             let head = buf[..end].to_vec();
             buf.advance_to(end);
             Some(head)
-        });
-        if let Some(head) = head {
+        })
+    };
+    let head = loop {
+        if let Some(head) = answered() {
             break head;
         }
         if io.with_read_dst(|buf| buf.len()) > HEAD {
             return Err("the answer to CONNECT is too long".into());
         }
         if io.read_more().await.map_err(|error| error.to_string())?.is_none() {
-            return Err("it closed the connection before answering CONNECT".into());
+            break answered().ok_or("it closed the connection before answering CONNECT")?;
         }
     };
     let head = String::from_utf8_lossy(&head);
