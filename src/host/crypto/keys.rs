@@ -223,6 +223,8 @@ fn import_aes(wanted: &Wanted, suffix: &str, key_data: &[u8]) -> Result<Created,
     Ok(Created::new(KeyType::Secret, bytes).with("length", Value::from(bits)))
 }
 
+const HMAC_BYTES: usize = 65536;
+
 fn import_hmac(r: &Request, wanted: &Wanted, key_data: &[u8]) -> Result<Created, Failure> {
     let length = r.length()?;
     if length == Some(0) {
@@ -245,6 +247,9 @@ fn import_hmac(r: &Request, wanted: &Wanted, key_data: &[u8]) -> Result<Created,
         }
         _ => return Err(wanted.unsupported()),
     };
+    if bytes.len() > HMAC_BYTES {
+        return Err(data(format!("HMAC key data is longer than {HMAC_BYTES} bytes")));
+    }
     let available = u32::try_from(bytes.len() * 8).map_err(|_| data("HMAC key data is too long"))?;
     if available == 0 {
         return Err(data("HMAC key data must not be empty"));
@@ -449,6 +454,9 @@ pub fn generate(r: &Request) -> Result<Value, Failure> {
             let length = r.length()?.unwrap_or_else(|| block_bits(hash));
             if length == 0 {
                 return Err(operation("HMAC key length must not be zero"));
+            }
+            if length as usize > HMAC_BYTES * 8 {
+                return Err(operation(format!("HMAC keys are at most {} bits", HMAC_BYTES * 8)));
             }
             secret_key(alg, extractable, usages, random_bits(length), length)
         }

@@ -500,6 +500,42 @@ mod tests {
     }
 
     #[test]
+    fn hmac_keys_stop_at_64_kib() {
+        let generate = |bits: f64| {
+            call(
+                "generate",
+                vec![
+                    ("alg", text("HMAC")),
+                    ("hash", text("SHA-256")),
+                    ("length", Input::Number(bits)),
+                    ("extractable", Input::Bool(true)),
+                    ("usages", usages(&["sign"])),
+                ],
+            )
+        };
+        assert!(matches!(field(&generate(524_288.0).unwrap(), "length"), Value::Number(n) if *n == 524_288.0));
+        assert_eq!(code(generate(524_289.0)).as_deref(), Some("OperationError"));
+        assert_eq!(code(generate(f64::from(u32::MAX))).as_deref(), Some("OperationError"));
+        let import = |format: &str, key_data: Vec<u8>| {
+            call(
+                "import",
+                vec![
+                    ("alg", text("HMAC")),
+                    ("format", text(format)),
+                    ("keyData", Input::Bytes(key_data)),
+                    ("hash", text("SHA-256")),
+                    ("extractable", Input::Bool(true)),
+                    ("usages", usages(&["sign"])),
+                ],
+            )
+        };
+        assert!(import("raw", vec![7; 65536]).is_ok());
+        assert_eq!(code(import("raw", vec![7; 65537])).as_deref(), Some("DataError"));
+        let jwk = format!(r#"{{"kty":"oct","k":"{}"}}"#, jwk::encode(&[7; 65537]).as_str().unwrap());
+        assert_eq!(code(import("jwk", jwk.into_bytes())).as_deref(), Some("DataError"));
+    }
+
+    #[test]
     fn hmac_signs_and_verifies() {
         let key = import_raw("HMAC", b"key", false, &["sign", "verify"]);
         let base = || vec![("alg", text("HMAC")), ("hash", text("SHA-256")), ("key", copy(&key)), ("data", bytes(b"data"))];
