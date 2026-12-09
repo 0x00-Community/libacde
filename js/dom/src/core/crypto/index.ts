@@ -1,4 +1,4 @@
-import { DOMException, QuotaExceededError } from '../exception'
+import { DOMException, guard, QuotaExceededError } from '../exception'
 import { host, illegal, KEY, tag } from '../host'
 import { type Algorithm, algorithm as algorithmOf, type CryptoKeyPair, type Fields, generate, importRequest, type Made, native } from './algorithms'
 import { arrayBufferView, type Bytes, bufferSource, copy, dom, Failure, identifier, isBufferSource, type KeyFormat, keyFormat, type KeyUsage, keyUsages, enforceRange, typedArrayName } from './idl'
@@ -303,7 +303,7 @@ export class Crypto {
     if (array.byteLength > 65536) {
       throw new QuotaExceededError(`Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length (${array.byteLength}) exceeds the number of bytes of entropy available via this API (65536).`)
     }
-    host.randomBytes(new Uint8Array(array.buffer, array.byteOffset, array.byteLength))
+    guard(() => host.randomBytes(new Uint8Array(array.buffer, array.byteOffset, array.byteLength)))
     return array
   }
 

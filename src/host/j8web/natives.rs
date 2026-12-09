@@ -11,6 +11,8 @@ thread_local! {
 
 const PAGE_LOG_TARGET: &str = "js";
 
+const ENTROPY_QUOTA: usize = 65536;
+
 const GLUE_LOG_TARGETS: [&str; 3] = ["acde_host", "perf::rpc", "worker"];
 
 pub(crate) fn trust_log_targets() {
@@ -94,10 +96,16 @@ impl HostNatives {
         Bytes(text.into_bytes())
     }
 
-    fn random(len: f64) -> Bytes {
+    fn random(a: &mut Scope<'_, '_>, len: f64) -> Result<Bytes, Error> {
+        if len > ENTROPY_QUOTA as f64 {
+            let told = format!(
+                "QuotaExceededError: The ArrayBufferView's byte length ({len}) exceeds the number of bytes of entropy available via this API ({ENTROPY_QUOTA})."
+            );
+            return Err(a.throw(ErrorKind::Error, &told));
+        }
         let mut bytes = vec![0u8; if len.is_finite() && len > 0.0 { len as usize } else { 0 }];
         _ = getrandom::fill(&mut bytes);
-        Bytes(bytes)
+        Ok(Bytes(bytes))
     }
 
     fn run_script<'scope>(a: &mut Scope<'scope, '_>, source: String, url: String) -> Result<Value<'scope>, Error> {

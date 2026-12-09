@@ -202,6 +202,30 @@ test('crypto.getRandomValues and randomUUID: WebIDL conversion, integer arrays o
   })
 })
 
+test('crypto.getRandomValues: a quota refusal from the native reaches the page as QuotaExceededError even with a patched length', async () => {
+  using web = await page()
+  const asked: number[] = []
+  web.host.randomBytes = (buffer: Uint8Array) => {
+    asked.push(buffer.length)
+    throw new Error('QuotaExceededError: The ArrayBufferView\'s byte length (4503599627370496) exceeds the number of bytes of entropy available via this API (65536).')
+  }
+  const result = web.json<unknown[]>(`(() => {
+    const proto = Object.getPrototypeOf(Uint8Array.prototype)
+    const length = Object.getOwnPropertyDescriptor(proto, 'length')
+    Object.defineProperty(proto, 'length', { get: () => 2 ** 52, configurable: true })
+    try {
+      crypto.getRandomValues(new Uint8Array(4))
+      return ['returned']
+    } catch (e) {
+      return [e instanceof DOMException, e instanceof QuotaExceededError, e.name, e.code]
+    } finally {
+      Object.defineProperty(proto, 'length', length)
+    }
+  })()`)
+  assert.deepEqual(result, [true, true, 'QuotaExceededError', 22])
+  assert.equal(asked.length, 1)
+})
+
 test('crypto.subtle keys: CryptoKey slots, usage order, JWK and raw round trips, errors in WebCrypto order', async () => {
   using web = await page()
   const result = await web.run<Promise<string>>(`(async () => {

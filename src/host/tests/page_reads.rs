@@ -322,6 +322,19 @@ export default async function (n) {
 }
 "#;
 
+const RANDOM: &str = r#"
+const outcome = (f) => { try { return f().length } catch (error) { return String(error?.message ?? error) } }
+export default function (n) {
+  const most = outcome(() => n.host.random(65536))
+  const over = outcome(() => n.host.random(65537))
+  const length = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'length')
+  Object.defineProperty(Object.getPrototypeOf(Uint8Array.prototype), 'length', { get: () => 2 ** 52, configurable: true })
+  const patched = outcome(() => n.host.random(new Uint8Array(4).length))
+  Object.defineProperty(Object.getPrototypeOf(Uint8Array.prototype), 'length', length)
+  globalThis.seen = JSON.stringify({ most, over, patched })
+}
+"#;
+
 #[test]
 fn a_frame_sandboxed_without_allow_scripts_runs_no_page_script_and_shows_no_dialog() {
     use crate::host::origin::{Origin, Realm, Sandbox};
@@ -352,4 +365,15 @@ fn a_frame_sandboxed_without_allow_scripts_runs_no_page_script_and_shows_no_dial
     assert_eq!(seen["modal"], "ran", "{seen}");
     let seen = seen_by(start(&probe.init(), true, super::entitled::Entitled::launched(&probe.init())), SCRIPTED);
     assert_eq!((&seen["script"], &seen["module"], &seen["modal"]), (&"ran".into(), &"ran".into(), &"ran".into()), "an unsandboxed window: {seen}");
+}
+
+#[test]
+fn host_random_refuses_more_than_the_entropy_quota_whatever_length_the_page_patches_in() {
+    let probe = Probe::new("random");
+    let init = probe.init();
+    let seen = seen_by(start(&init, false, super::entitled::Entitled::launched(&init)), RANDOM);
+    assert_eq!(seen["most"], 65536, "{seen}");
+    for refused in [&seen["over"], &seen["patched"]] {
+        assert!(refused.as_str().is_some_and(|said| said.starts_with("QuotaExceededError: ")), "{seen}");
+    }
 }
