@@ -611,12 +611,18 @@ impl Dom {
     }
 
     pub fn sheet_rule_count(&self, id: u32) -> Result<Option<u32>> {
-        self.on(id, |e, node| e.connected(node).then(|| e.doc.stylesheet_rule_count(node, &[])).flatten().map(|n| n as u32))
+        self.read(|e| {
+            let node = readable_sheet(e, id)?;
+            Ok(e.connected(node).then(|| e.doc.stylesheet_rule_count(node, &[])).flatten().map(|n| n as u32))
+        })
     }
 
     pub fn sheet_rule(&self, id: u32, index: u32) -> Result<String> {
         self.read(|e| {
-            e.doc.stylesheet_rule_info(e.n(id)?, &[index as usize]).map(|info| info.css_text).ok_or_else(|| fail("IndexSizeError", format!("no rule {index}")))
+            e.doc
+                .stylesheet_rule_info(readable_sheet(e, id)?, &[index as usize])
+                .map(|info| info.css_text)
+                .ok_or_else(|| fail("IndexSizeError", format!("no rule {index}")))
         })
     }
 
@@ -633,7 +639,7 @@ impl Dom {
     pub fn sheet_insert_rule(&self, id: u32, rule: &str, index: u32) -> Result<u32> {
         self.write(|e| {
             e.doc
-                .stylesheet_insert_rule(e.n(id)?, &[], rule, index as usize)
+                .stylesheet_insert_rule(readable_sheet(e, id)?, &[], rule, index as usize)
                 .map(|at| at as u32)
                 .map_err(|err| fail(err.dom_exception_name(), format!("cannot insert '{rule}' at {index}")))
         })
@@ -653,8 +659,18 @@ impl Dom {
 
     pub fn sheet_delete_rule(&self, id: u32, index: u32) -> Result<()> {
         self.write(|e| {
-            e.doc.stylesheet_delete_rule(e.n(id)?, &[], index as usize).map_err(|err| fail(err.dom_exception_name(), format!("cannot delete rule {index}")))
+            e.doc
+                .stylesheet_delete_rule(readable_sheet(e, id)?, &[], index as usize)
+                .map_err(|err| fail(err.dom_exception_name(), format!("cannot delete rule {index}")))
         })
+    }
+}
+
+fn readable_sheet(e: &Engine, id: u32) -> Result<NodeId> {
+    let node = e.n(id)?;
+    match e.doc.stylesheet_source(node) {
+        Some((_, true, _)) => Err(fail("SecurityError", "the rules of a style sheet of another origin cannot be read or changed")),
+        _ => Ok(node),
     }
 }
 
@@ -673,6 +689,40 @@ fn font_faces_at(doc: &BaseDocument, node: NodeId, path: &mut Vec<usize>, faces:
 #[cfg(test)]
 mod tests {
     use crate::render::{Document, Options};
+
+    #[test]
+    fn the_rules_of_a_style_sheet_of_another_origin_never_leave_rust() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        let loader = crate::render::Loader::new(move |load| tx.lock().unwrap().send(load).unwrap());
+        let doc = Document::new(400, 300, 1.0, &Options { loader: Some(loader), ..Options::default() }).unwrap();
+        let dom = doc.dom();
+        dom.parse_document(
+            "<!doctype html><link id=far rel=stylesheet href='https://cdn.example/far.css'><link id=near rel=stylesheet href='https://cdn.example/near.css'>",
+        )
+        .unwrap();
+        let mut loads: Vec<_> = (0..2).map(|_| rx.recv_timeout(std::time::Duration::from_secs(10)).expect("both sheets were asked for")).collect();
+        loads.sort_by(|a, b| a.url.cmp(&b.url));
+        let near = loads.pop().unwrap();
+        let far = loads.pop().unwrap();
+        far.finish_opaque(b"body { color: red } .J8PROBE { color: blue }".to_vec());
+        near.finish(Some(b"body { color: green }".to_vec()));
+        let (far, near) = (dom.get_element_by_id("far"), dom.get_element_by_id("near"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while [far, near].iter().any(|id| dom.sheet_state(*id).ok() != Some(super::LOADED)) {
+            assert!(std::time::Instant::now() < deadline, "the sheets never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!((dom.sheet_opaque(far).ok(), dom.sheet_opaque(near).ok()), (Some(true), Some(false)));
+        let refused = |result: Result<String, String>| result.is_err_and(|message| message.starts_with("SecurityError") && !message.contains("J8PROBE"));
+        let text = |e: crate::render::Error| e.to_string();
+        assert!(refused(dom.sheet_rule_count(far).map(|n| format!("{n:?}")).map_err(text)));
+        assert!(refused(dom.sheet_rule(far, 1).map_err(text)));
+        assert!(refused(dom.sheet_insert_rule(far, ".x { color: red }", 0).map(|n| n.to_string()).map_err(text)));
+        assert!(refused(dom.sheet_delete_rule(far, 0).map(|()| String::new()).map_err(text)));
+        assert_eq!(dom.sheet_rule_count(near).ok().flatten(), Some(1), "a sheet of the page's own reach stays readable");
+        assert!(dom.sheet_rule(near, 0).is_ok_and(|rule| rule.contains("green")));
+    }
 
     #[test]
     fn hit_testing_passes_through_an_inert_subtree_to_what_lies_under_it() {
