@@ -268,10 +268,11 @@ impl Canvas {
                 47 => self.restart(None),
                 op => return Err(Error::new(format!("canvas: unknown command {op}"))),
             }
+            if self.overfull() {
+                self.flatten();
+            }
         }
-        if self.scene.commands.len() > Self::max_commands() {
-            self.flatten();
-        }
+        self.settle();
         Ok(())
     }
 

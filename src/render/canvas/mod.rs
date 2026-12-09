@@ -15,6 +15,9 @@ mod path;
 pub use offscreen::{CanvasFrame, OffscreenCanvases};
 
 const MAX_COMMANDS: usize = 20_000;
+const COMMAND_PX: f64 = 1024.0;
+const FLATTEN_PX: f64 = 65_536.0;
+const TILE_PX: f64 = 4.0;
 pub(crate) const MAX_AREA: u64 = 1 << 28;
 const MAX_SIDE: u32 = 32_767;
 const MAX_EFFECT_AREA: f64 = 4096.0 * 4096.0;
@@ -206,6 +209,10 @@ pub(crate) struct Canvas {
     stack: Vec<State>,
     path: BezPath,
     bitmap: std::cell::OnceCell<Option<Arc<GpuImage>>>,
+    work: f64,
+    counted: usize,
+    carried: f64,
+    floor: usize,
 }
 
 #[derive(Clone)]
@@ -271,28 +278,106 @@ pub(crate) fn image_picture(image: peniko::ImageData, (width, height): (f64, f64
     picture
 }
 
+fn covered(transform: Affine, shape: &BezPath, grow: f64, canvas: Rect) -> f64 {
+    let bounds = transform.transform_rect_bbox(shape.bounding_box()).inflate(grow, grow);
+    if !bounds.is_finite() {
+        return canvas.area();
+    }
+    bounds.intersect(canvas).area()
+}
+
+fn work(command: &crate::gpu::RenderCommand, canvas: Rect) -> f64 {
+    use crate::gpu::RenderCommand;
+    let pixels = match command {
+        RenderCommand::PopLayer => 0.0,
+        RenderCommand::Fill(fill) => covered(fill.transform, &fill.shape, 0.0, canvas),
+        RenderCommand::Stroke(stroke) => {
+            let scale = stroke.transform.determinant().abs().sqrt();
+            let reach = stroke.style.width * scale / 2.0 + 1.0;
+            let along = stroke.shape.perimeter(1.0) * scale * 2.0 * (reach + TILE_PX);
+            covered(stroke.transform, &stroke.shape, reach, canvas).min(if along.is_finite() { along } else { canvas.area() })
+        }
+        RenderCommand::PushLayer(layer) => covered(layer.transform, &layer.clip, 0.0, canvas),
+        RenderCommand::PushClipLayer(clip) => covered(clip.transform, &clip.clip, 0.0, canvas),
+        RenderCommand::GlyphRun(run) => {
+            let em = f64::from(run.font_size) * run.transform.determinant().abs().sqrt();
+            (run.glyphs.len() as f64 * em * em).min(canvas.area())
+        }
+        RenderCommand::BoxShadow(shadow) => {
+            let bounds = shadow.transform.transform_rect_bbox(shadow.rect).inflate(3.0 * shadow.std_dev, 3.0 * shadow.std_dev);
+            if bounds.is_finite() { bounds.intersect(canvas).area() } else { canvas.area() }
+        }
+    };
+    COMMAND_PX + if pixels.is_finite() { pixels } else { canvas.area() }
+}
+
 impl Canvas {
     pub(crate) fn new(size: (f64, f64)) -> Self {
-        Self { size, scene: Arc::new(Scene::new()), closed: 0, state: State::default(), stack: Vec::new(), path: BezPath::new(), bitmap: Default::default() }
+        Self {
+            size,
+            scene: Arc::new(Scene::new()),
+            closed: 0,
+            state: State::default(),
+            stack: Vec::new(),
+            path: BezPath::new(),
+            bitmap: Default::default(),
+            work: 0.0,
+            counted: 0,
+            carried: 0.0,
+            floor: 0,
+        }
     }
 
     pub(crate) fn image(image: Arc<GpuImage>) -> Self {
         let size = (image.texture.width().into(), image.texture.height().into());
         let scene = Arc::new(image_picture(image.image(), size));
-        Self { scene, bitmap: Some(image).into(), ..Self::new(size) }
+        let counted = scene.commands.len();
+        Self { scene, bitmap: Some(image).into(), counted, floor: counted, ..Self::new(size) }
     }
 
     pub(crate) fn size(&self) -> (f64, f64) {
         self.size
     }
 
-    fn max_commands() -> usize {
-        static MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    fn max_commands() -> Option<usize> {
+        static MAX: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
         *MAX.get_or_init(|| match std::env::var("ACDE_CANVAS_MAX_COMMANDS").ok().and_then(|v| v.parse::<usize>().ok()) {
-            Some(0) => usize::MAX,
-            Some(n) => n,
-            None => MAX_COMMANDS,
+            Some(0) => None,
+            Some(n) => Some(n),
+            None => Some(MAX_COMMANDS),
         })
+    }
+
+    fn flatten_at(&self) -> f64 {
+        self.size.0 * self.size.1 + FLATTEN_PX
+    }
+
+    fn overfull(&self) -> bool {
+        Self::max_commands().is_some_and(|max| self.scene.commands.len() > self.floor.saturating_add(max))
+    }
+
+    fn settle(&mut self) {
+        if Self::max_commands().is_none() {
+            return;
+        }
+        let canvas = Rect::new(0.0, 0.0, self.size.0, self.size.1);
+        self.counted = self.counted.min(self.scene.commands.len());
+        self.work += self.scene.commands[self.counted..].iter().map(|command| work(command, canvas)).sum::<f64>();
+        self.counted = self.scene.commands.len();
+        if self.carried > self.flatten_at() || self.overfull() {
+            self.flatten();
+        }
+    }
+
+    pub(crate) fn carry(&mut self) {
+        self.carried = self.work;
+    }
+
+    fn forget_work(&mut self) {
+        self.work = 0.0;
+        self.carried = 0.0;
+        self.counted = self.scene.commands.len();
+        self.floor = self.counted;
     }
 
     fn scene(&mut self) -> &mut Scene {
@@ -546,6 +631,7 @@ impl Canvas {
     fn drop_commands(&mut self) {
         self.scene = Arc::new(Scene { tolerance: self.scene.tolerance, commands: Vec::new() });
         self.bitmap.take();
+        self.forget_work();
     }
 
     fn opaque_fill(&self) -> bool {
@@ -637,8 +723,18 @@ impl Canvas {
 
     fn flatten(&mut self) {
         if let Some(image) = self.render() {
-            self.restart(Some(image));
+            return self.restart(Some(image));
         }
+        let drawn = self
+            .pixel_size()
+            .filter(|_| gpu::cpu_raster_registered())
+            .and_then(|size| Some((size, gpu::cpu_raster(Arc::unwrap_or_clone(self.picture()), size)?)));
+        let Some((size, rgba)) = drawn else {
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| log::warn!("canvas: neither a GPU nor a CPU rasteriser drew the canvas: its commands are kept, not flattened"));
+            return self.forget_work();
+        };
+        self.restart_cpu(size, rgba);
     }
 
     fn restart(&mut self, image: Option<Arc<GpuImage>>) {
@@ -654,6 +750,7 @@ impl Canvas {
             Some(image) if self.state.clips.is_empty() => std::cell::OnceCell::from(Some(image)),
             _ => Default::default(),
         };
+        self.forget_work();
     }
 
     fn restart_cpu(&mut self, (width, height): (u32, u32), rgba: Vec<u8>) {
@@ -671,6 +768,7 @@ impl Canvas {
         }
         self.scene = Arc::new(scene);
         self.bitmap = Default::default();
+        self.forget_work();
     }
 
     fn extents(line: &blitz_dom::parley::Line<blitz_dom::node::TextBrush>) -> (f64, f64) {
