@@ -32,17 +32,21 @@ export class MockStorage implements StorageNative {
     keys: () => [...this.items.keys()],
   }
 
-  readonly jar: { name: string; value: string; path: string; expires: number | null; httpOnly: boolean }[] = []
+  readonly jar = new Map<string, string>()
 
   readonly cookies: CookieNative = {
-    set: (name, value, path, expires, httpOnly, fromScript) => {
-      const at = this.jar.findIndex((c) => c.name === name && c.path === path)
-      if (fromScript && (httpOnly || (at >= 0 && this.jar[at]!.httpOnly))) return
-      if (at >= 0) this.jar.splice(at, 1)
-      if (expires !== null && expires <= Date.now()) return
-      this.jar.push({ name, value, path, expires, httpOnly })
+    set: (line) => {
+      const [pair = '', ...attributes] = line.split(';')
+      const eq = pair.indexOf('=')
+      const name = pair.slice(0, eq).trim()
+      const expired = (attribute: string): boolean => {
+        const [key = '', value = ''] = attribute.split('=').map((part) => part.trim())
+        return (/^max-age$/i.test(key) && Number(value) <= 0) || (/^expires$/i.test(key) && Date.parse(value) <= Date.now())
+      }
+      if (attributes.some(expired)) this.jar.delete(name)
+      else this.jar.set(name, pair.slice(eq + 1).trim())
     },
-    matching: (path, script) => this.jar.filter((c) => !(script && c.httpOnly) && path.startsWith(c.path)).map((c): [string, string] => [c.name, c.value]),
+    get: () => [...this.jar].map(([name, value]) => `${name}=${value}`).join('; '),
   }
 
   onChange(callback: Listener): void {

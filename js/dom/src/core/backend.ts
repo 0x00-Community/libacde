@@ -16,14 +16,14 @@ export type WsEvent =
 
 export interface BackendTransport {
   readonly port: number | null
-  request(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | number | null, onEvent: (event: HttpEvent) => void): number
+  request(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | number | null, onEvent: (event: HttpEvent) => void, cookies: boolean): number
   write(id: number, piece: Uint8Array): Promise<boolean>
   finish(id: number, error?: string): void
   /** the same request, waited for: its events up to `end` or `error`. Blocks the thread: a worker may make it to anywhere, a page
    * only to its app's own backend (to the network it throws); a worker or page that is stopping gets an `error` at once */
-  requestSync?(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | null): HttpEvent[]
+  requestSync?(to: number | string, method: string, path: string, headers: Header[], body: Uint8Array | null, cookies: boolean): HttpEvent[]
   abort(id: number): unknown
-  websocket(to: number | string, path: string, headers: Header[], protocols: string[], onEvent: (event: WsEvent) => void): number
+  websocket(to: number | string, path: string, headers: Header[], protocols: string[], onEvent: (event: WsEvent) => void, cookies: boolean): number
   send(id: number, data: string | Uint8Array): unknown
   close(id: number, code?: number, reason?: string): unknown
 }
@@ -119,12 +119,14 @@ export function originHeader(target: BackendTarget, own: string): string {
   return own
 }
 
-export function requestHeaders(page: Iterable<readonly [string, string]>, target: BackendTarget, options: { origin: string | null; cookies: boolean }): Header[] {
+export function requestHeaders(page: Iterable<readonly [string, string]>, target: BackendTarget, origin: string | null): Header[] {
   const out: Header[] = [['host', target.host], ...allowedHeaders(page)]
-  if (options.origin !== null) out.push(['origin', options.origin])
-  const cookie = options.cookies && !target.scheme ? cookies.header(target.path) : ''
-  if (cookie) out.push(['cookie', cookie])
+  if (origin !== null) out.push(['origin', origin])
   return out
+}
+
+export function carriesCookies(target: Target, own: string, credentials: boolean): boolean {
+  return credentials && !isRemote(target) && !target.scheme && !crossApp(target, own)
 }
 
 interface Cookie {
@@ -132,7 +134,6 @@ interface Cookie {
   readonly value: string
   readonly path: string
   readonly expires: number | null
-  readonly httpOnly: boolean
   readonly created: number
 }
 
@@ -164,7 +165,8 @@ export function useCookieJar(jar: CookieNative | undefined): void {
 export const cookies = {
   jar: new Map<string, Cookie>(),
 
-  store(line: string, target: string, script = false): void {
+  store(line: string, target: string): void {
+    if (shared) return shared.set(String(line), target)
     const [pair = '', ...attributes] = String(line).split(';')
     const eq = pair.indexOf('=')
     const name = eq < 0 ? '' : pair.slice(0, eq).trim()
@@ -173,34 +175,31 @@ export const cookies = {
     let path: string | null = null
     let expires: number | null = null
     let maxAge: number | null = null
-    let httpOnly = false
     for (const attribute of attributes) {
       const at = attribute.indexOf('=')
       const key = (at < 0 ? attribute : attribute.slice(0, at)).trim().toLowerCase()
       const val = at < 0 ? '' : attribute.slice(at + 1).trim()
+      if (key === 'httponly') return
       if (key === 'path' && val.startsWith('/')) path = val
       else if (key === 'expires') {
         const time = Date.parse(val)
         if (!Number.isNaN(time)) expires = time
       } else if (key === 'max-age' && /^-?\d+$/.test(val)) maxAge = Number(val)
-      else if (key === 'httponly') httpOnly = true
     }
     if (maxAge !== null) expires = maxAge <= 0 ? 0 : Date.now() + maxAge * 1000
     path ??= defaultPath(target)
-    if (shared) return shared.set(name, value, path, expires, httpOnly, script)
     const key = `${name}\n${path}`
     const old = cookies.jar.get(key)
-    if (script && (httpOnly || old?.httpOnly)) return
     if (expires !== null && expires <= Date.now()) {
       cookies.jar.delete(key)
       return
     }
-    cookies.jar.set(key, { name, value, path, expires, httpOnly, created: old?.created ?? created++ })
+    cookies.jar.set(key, { name, value, path, expires, created: old?.created ?? created++ })
   },
 
-  header(target: string, script = false): string {
+  header(target: string): string {
+    if (shared) return shared.get(target)
     const path = pathOf(target) || '/'
-    if (shared) return shared.matching(path, script).map(([name, value]) => (name ? `${name}=${value}` : value)).join('; ')
     const now = Date.now()
     const out: Cookie[] = []
     for (const [key, cookie] of cookies.jar) {
@@ -208,8 +207,7 @@ export const cookies = {
         cookies.jar.delete(key)
         continue
       }
-      if ((script && cookie.httpOnly) || !pathMatches(path, cookie.path)) continue
-      out.push(cookie)
+      if (pathMatches(path, cookie.path)) out.push(cookie)
     }
     out.sort((a, b) => b.path.length - a.path.length || a.created - b.created)
     return out.map((c) => (c.name ? `${c.name}=${c.value}` : c.value)).join('; ')

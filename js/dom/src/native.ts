@@ -447,7 +447,6 @@ export interface StorageAreaNative {
 export interface StorageNative {
   readonly local: StorageAreaNative
   readonly idb?: IdbNative
-  readonly cookies?: CookieNative
   readonly caches?: CacheNative
   estimate?(): Promise<{ usage: number; quota: number }>
   privateDirectory?(): string
@@ -482,8 +481,8 @@ export interface CacheNative {
 }
 
 export interface CookieNative {
-  set(name: string, value: string, path: string, expires: number | null, httpOnly: boolean, fromScript: boolean): void
-  matching(path: string, script: boolean): [string, string][]
+  set(line: string, target: string): void
+  get(target: string): string
 }
 
 export interface IdbIndexInfo {

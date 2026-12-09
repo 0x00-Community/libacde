@@ -5,7 +5,7 @@ pub mod idb;
 mod local;
 pub mod quota;
 
-pub use cookies::{Cookie, CookieJar, NewCookie};
+pub use cookies::{Access, Cookie, CookieJar, NewCookie};
 pub use local::{Change, LocalArea, QUOTA, QuotaExceeded, Subscription, Text};
 
 use std::collections::HashMap;

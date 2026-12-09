@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createWeb, page, type Web } from './harness.ts'
+import { RuntimeJar } from './mock/cookies.ts'
 
 const FAKE = `(() => {
   const backend = globalThis.backend = { calls: [], aborted: [], sent: [], closed: [], connections: 0 }
@@ -15,10 +16,22 @@ const FAKE = `(() => {
     }
     later(1, step)
   }
+  const asTheRuntime = (port, path, headers, on, withJar) => {
+    const jar = withJar && typeof port !== 'string' && path.startsWith('/')
+    const kept = headers.filter(([n]) => !/^cookie2?$/i.test(n))
+    const cookie = jar ? runtimeJar.header() : ''
+    const delivered = (event) => {
+      if (event.type !== 'head') return on(event)
+      for (const [n, v] of event.headers) if (jar && n.toLowerCase() === 'set-cookie') runtimeJar.store(v)
+      on({ ...event, headers: event.headers.filter(([n]) => !/^set-cookie2?$/i.test(n)) })
+    }
+    return [cookie ? [...kept, ['cookie', cookie]] : kept, delivered]
+  }
   __acdeDom.installBackendTransport({
     port: 3000,
-    request(port, method, path, headers, body, on) {
+    request(port, method, path, given, body, givenOn, withJar) {
       const id = next++
+      const [headers, on] = asTheRuntime(port, path, given, givenOn, withJar)
       if (typeof port === 'string') {
         const call = { id, url: port, method, headers: Object.fromEntries(headers), body: body ? dec.decode(body) : null }
         backend.calls.push(call)
@@ -53,8 +66,9 @@ const FAKE = `(() => {
       return id
     },
     abort(id) { backend.aborted.push(id) },
-    websocket(port, path, headers, protocols, on) {
+    websocket(port, path, given, protocols, on, withJar) {
       const id = next++
+      const [headers] = asTheRuntime(port, path, given, on, withJar)
       backend.calls.push({ id, port, ws: true, path, headers: Object.fromEntries(headers), protocols })
       backend.sockets ??= {}
       backend.sockets[id] = on
@@ -74,7 +88,9 @@ const FAKE = `(() => {
 })()`
 
 async function webWithBackend(): Promise<Web> {
-  const web = createWeb()
+  const jar = new RuntimeJar()
+  const web = createWeb({ cookies: jar.cookies })
+  web.context['runtimeJar'] = jar.runtime
   web.host.assets.set('/app/demo/index.js', 'export {}')
   await web.internals.loadPage('<!doctype html><html><body></body></html>')
   web.run(FAKE)

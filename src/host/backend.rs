@@ -96,6 +96,53 @@ fn stamped(to: &Dial, mut headers: Vec<Vec<String>>) -> Vec<Vec<String>> {
     headers
 }
 
+struct Credentials {
+    jar: Arc<crate::storage::CookieJar>,
+    target: String,
+}
+
+fn credentials(to: &Dial, path: &str, wanted: bool) -> Option<Credentials> {
+    let own_backend = !matches!(to, Dial::Url(_)) && (path.is_empty() || path.starts_with('/'));
+    if !wanted || !own_backend {
+        return None;
+    }
+    Some(Credentials { jar: crate::host::storage::jar(), target: path.to_owned() })
+}
+
+fn is_cookie_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("cookie") || name.eq_ignore_ascii_case("cookie2")
+}
+
+fn is_set_cookie_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("set-cookie") || name.eq_ignore_ascii_case("set-cookie2")
+}
+
+fn with_cookies(mut headers: Vec<Vec<String>>, credentials: Option<&Credentials>) -> Vec<Vec<String>> {
+    headers.retain(|pair| !pair.first().is_some_and(|name| is_cookie_header(name)));
+    if let Some(Credentials { jar, target }) = credentials {
+        let cookie = jar.header(target, crate::storage::Access::Http, crate::storage::now_ms());
+        if !cookie.is_empty() {
+            headers.push(vec!["cookie".to_owned(), cookie]);
+        }
+    }
+    headers
+}
+
+fn received(event: Event, credentials: Option<&Credentials>) -> Event {
+    let Event::Head { status, status_text, headers } = event else { return event };
+    let mut kept = Vec::with_capacity(headers.len());
+    for (name, value) in headers {
+        if !is_set_cookie_header(&name) {
+            kept.push((name, value));
+        } else if let Some(Credentials { jar, target }) = credentials
+            && name.eq_ignore_ascii_case("set-cookie")
+        {
+            jar.store(&value, target, crate::storage::Access::Http, crate::storage::now_ms());
+        }
+    }
+    Event::Head { status, status_text, headers: kept }
+}
+
 fn scheme_request(to: &Dial, path: String, headers: Vec<Vec<String>>) -> Result<(String, Vec<Vec<String>>), Error> {
     if matches!(to, Dial::Url(_)) {
         return Ok((path, headers));
@@ -180,13 +227,17 @@ fn open(
     on_event: Option<Callback>,
     websocket: bool,
     upload: Option<async_channel::Sender<Sent>>,
+    credentials: Option<Credentials>,
     start: impl FnOnce(&FetchClient, Deliver) -> Result<u32, String>,
 ) -> Result<Value, Error> {
     let Some(on_event) = on_event else {
         return Err(Error::new(ErrorKind::Type, format!("{NAME}: onEvent is not a function")));
     };
     let id = STATE.with(|s| s.borrow_mut().open.next_id());
-    let deliver: Deliver = Arc::new(move |event, taken| on_event.call_with(move || arrived(id, event), move || _ = taken.send(())));
+    let deliver: Deliver = Arc::new(move |event, taken| {
+        let event = received(event, credentials.as_ref());
+        on_event.call_with(move || arrived(id, event), move || _ = taken.send(()))
+    });
     let started = STATE.with(|s| {
         let mut s = s.borrow_mut();
         let client = s.client.get_or_insert_with(FetchClient::default);
@@ -237,8 +288,17 @@ const BLOCKING_MAX_BYTES: usize = 256 << 20;
 /// has taken it (the exchange reads no further until then), and more than [`BLOCKING_MAX_BYTES`] aborts it. The wait gives up
 /// (aborting the exchange, ending with an `Error`) as soon as the worker is stopping, since terminating the worker's script does
 /// not interrupt it
-fn blocking(to: Dial, method: String, path: String, headers: Vec<Vec<String>>, body: Option<ntex::util::Bytes>, stopping: &AtomicBool) -> Vec<Event> {
-    blocking_capped(to, method, path, headers, body, stopping, BLOCKING_MAX_BYTES)
+fn blocking(
+    to: Dial,
+    method: String,
+    path: String,
+    headers: Vec<Vec<String>>,
+    body: Option<ntex::util::Bytes>,
+    stopping: &AtomicBool,
+    credentials: Option<&Credentials>,
+) -> Vec<Event> {
+    let events = blocking_capped(to, method, path, headers, body, stopping, BLOCKING_MAX_BYTES);
+    events.into_iter().map(|event| received(event, credentials)).collect()
 }
 
 fn blocking_capped(
@@ -328,10 +388,12 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         } else {
             return Err(Error::new(ErrorKind::Type, format!("{NAME}: the body is a Uint8Array, the size of a streamed body (-1 when unknown) or null")));
         };
+        let credentials = credentials(&to, &path, args.bool(6));
+        let headers = with_cookies(headers, credentials.as_ref());
         let (path, headers) = scheme_request(&to, path, headers)?;
         let headers = stamped(&to, headers);
         let on_event = args.callback(5);
-        open(on_event, false, upload, |client, deliver| client.request(to, method, path, headers, body, deliver))
+        open(on_event, false, upload, credentials, |client, deliver| client.request(to, method, path, headers, body, deliver))
     }
     "write" => fn write(args) {
         let id = args.f64(0) as u32;
@@ -385,11 +447,13 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         } else {
             None
         };
+        let credentials = credentials(&to, &path, args.bool(5));
+        let headers = with_cookies(headers, credentials.as_ref());
         let (path, headers) = scheme_request(&to, path, headers)?;
         let headers = stamped(&to, headers);
         let started = std::time::Instant::now();
         let shown = log::log_enabled!(target: "perf::sync", log::Level::Debug).then(|| path.clone());
-        let events = idle_while(page, || blocking(to, method, path, headers, body, &stopping));
+        let events = idle_while(page, || blocking(to, method, path, headers, body, &stopping, credentials.as_ref()));
         let (events, chunks, bytes) = one_body(events);
         if let Some(path) = shown {
             let ms = crate::log::since_ms(started);
@@ -404,10 +468,12 @@ crate::host::binding::natives! { pub(crate) BACKEND:
         let Some(protocols) = args.strings(3) else {
             return Err(Error::new(ErrorKind::Type, format!("{NAME}: protocols are strings")));
         };
+        let credentials = credentials(&to, &path, args.bool(5));
+        let headers = with_cookies(headers, credentials.as_ref());
         let (path, headers) = scheme_request(&to, path, headers)?;
         let headers = stamped(&to, headers);
         let on_event = args.callback(4);
-        open(on_event, true, None, |client, deliver| client.websocket(to, path, headers, protocols, deliver))
+        open(on_event, true, None, credentials, |client, deliver| client.websocket(to, path, headers, protocols, deliver))
     }
     "abort" => fn abort(args) {
         let id = args.f64(0) as u32;
@@ -470,7 +536,7 @@ mod tests {
 
     fn get(socket: &str, stopping: &AtomicBool) -> Vec<Event> {
         let headers = vec![vec!["host".to_owned(), "localhost".to_owned()]];
-        blocking(Dial::Socket(socket.to_owned()), "GET".into(), "/lib.js".into(), headers, None, stopping)
+        blocking(Dial::Socket(socket.to_owned()), "GET".into(), "/lib.js".into(), headers, None, stopping, None)
     }
 
     #[test]
@@ -554,6 +620,48 @@ mod tests {
         assert!(matches!(events.last(), Some(Event::Error(message)) if message.contains("larger")), "{:?}", events.last());
         server.join().expect("the server stops once the client is gone");
         _ = std::fs::remove_dir_all(std::path::Path::new(&socket).parent().expect("its directory"));
+    }
+
+    #[test]
+    fn backend_cookies_stay_in_the_runtime_and_set_cookie_never_reaches_the_page() {
+        let (socket, listener) = listen();
+        let server = std::thread::spawn(move || {
+            let replies: [&[u8]; 2] = [
+                b"HTTP/1.1 200 OK\r\nset-cookie: sid=1; Path=/; HttpOnly\r\nSet-Cookie: theme=dark\r\nx-kept: 1\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
+                b"HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
+            ];
+            let mut seen = Vec::new();
+            for reply in replies {
+                let (stream, _) = listener.accept().expect("accept");
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                let (mut head, mut line) = (String::new(), String::new());
+                while reader.read_line(&mut line).expect("read") > 2 {
+                    head.push_str(&line.to_ascii_lowercase());
+                    line.clear();
+                }
+                let mut stream = stream;
+                stream.write_all(reply).expect("write");
+                seen.push(head);
+            }
+            seen
+        });
+        let credentials = Credentials { jar: crate::storage::CookieJar::open(None, 0.0), target: "/login".into() };
+        let send = |headers: Vec<Vec<String>>| {
+            let headers = with_cookies(headers, Some(&credentials));
+            blocking(Dial::Socket(socket.clone()), "GET".into(), "/login".into(), headers, None, &AtomicBool::new(false), Some(&credentials))
+        };
+        let host = || vec!["host".to_owned(), "localhost".to_owned()];
+        let first = send(vec![host(), vec!["Cookie".to_owned(), "forged=1".to_owned()]]);
+        let second = send(vec![host()]);
+        let seen = server.join().expect("server");
+        _ = std::fs::remove_dir_all(std::path::Path::new(&socket).parent().expect("its directory"));
+        let Some(Event::Head { headers, .. }) = first.first() else { panic!("a head first: {first:?}") };
+        assert!(headers.iter().all(|(name, _)| !is_set_cookie_header(name)), "{headers:?}");
+        assert!(headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("x-kept")), "{headers:?}");
+        assert!(matches!(second.first(), Some(Event::Head { status: 200, .. })), "{second:?}");
+        assert!(!seen[0].contains("cookie:"), "a page's own Cookie header is dropped: {}", seen[0]);
+        assert!(seen[1].contains("cookie: sid=1; theme=dark\r\n"), "{}", seen[1]);
+        assert_eq!(credentials.jar.header("/", crate::storage::Access::Script, crate::storage::now_ms()), "theme=dark");
     }
 
     #[test]

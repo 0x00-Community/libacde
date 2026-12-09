@@ -100,13 +100,13 @@ test('without a native area localStorage still works, in memory', async () => {
 
 test('document.cookie goes through the shared jar, so windows of one app see each other\'s cookies', async () => {
   const storage = new MockStorage()
-  using a = await page(undefined, { storage })
-  using b = await page(undefined, { storage })
+  using a = await page(undefined, { storage, cookies: storage.cookies })
+  using b = await page(undefined, { storage, cookies: storage.cookies })
   a.run(`document.cookie = 'theme=dark; max-age=3600'; document.cookie = 'gone=1; max-age=0'`)
   assert.equal(b.run('document.cookie'), 'theme=dark')
   b.run(`document.cookie = 'theme=; expires=Thu, 01 Jan 1970 00:00:00 GMT'`)
   assert.equal(a.run('document.cookie'), '')
-  assert.ok(storage.jar.every((c) => c.name !== 'theme'))
+  assert.ok(!storage.jar.has('theme'))
 })
 
 test('IndexedDB interfaces expose exactly their IDL members', async () => {

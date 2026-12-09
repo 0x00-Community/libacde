@@ -1,5 +1,5 @@
 import { Blob, blobInMemory, blobRead } from '../blob'
-import { cookies, crossApp, dialOf, isRemote, originHeader, requestHeaders, transport, type BackendTarget, type Header, type Target, type WsEvent } from '../backend'
+import { carriesCookies, crossApp, dialOf, isRemote, originHeader, requestHeaders, transport, type BackendTarget, type Header, type Target, type WsEvent } from '../backend'
 import { Tracked } from '../observe'
 import { bytesOf } from '../encoding'
 import { CloseEvent, defineHandlers, Event, EventTarget, fire, MessageEvent } from '../event'
@@ -59,13 +59,9 @@ export class WebSocket extends EventTarget {
   }
 
   #connect(target: Target, protocols: string[]): void {
-    const wsHeaders = (to: BackendTarget, own: string): Header[] => {
-      const cross = crossApp(to, own)
-      return requestHeaders([], to, { origin: cross ? own : originHeader(to, own), cookies: !cross })
-    }
-    const headers = isRemote(target)
-      ? browserHeaders([['origin', new URL(net.base()).origin]], false)
-      : wsHeaders(target, new URL(net.base()).origin)
+    const own = new URL(net.base()).origin
+    const wsHeaders = (to: BackendTarget): Header[] => requestHeaders([], to, crossApp(to, own) ? own : originHeader(to, own))
+    const headers = isRemote(target) ? browserHeaders([['origin', own]], false) : wsHeaders(target)
     const onEvent = (event: WsEvent): void => {
       if (this.#finished) return
       switch (event.type) {
@@ -100,7 +96,7 @@ export class WebSocket extends EventTarget {
     }
     try {
       const [to, path] = dialOf(target)
-      this.#id = transport!.websocket(to, path, headers, protocols, onEvent)
+      this.#id = transport!.websocket(to, path, headers, protocols, onEvent, carriesCookies(target, own, true))
     } catch (error) {
       backendFailed('WS', this.url, String((error as Error)?.message ?? error))
       this.#tracked?.error(String((error as Error)?.message ?? error))

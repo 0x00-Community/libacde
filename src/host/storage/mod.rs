@@ -18,6 +18,7 @@ struct State {
 
 crate::host::realm::realm_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    static UNSTORED_COOKIES: RefCell<Option<Arc<crate::storage::CookieJar>>> = const { RefCell::new(None) };
 }
 
 pub fn place(wanted: &serde_json::Value) -> Option<Place> {
@@ -67,9 +68,15 @@ fn utf16(args: &mut dyn Args, i: usize) -> Text {
     args.utf16(i).into()
 }
 
-fn with_jar<R>(f: impl FnOnce(&crate::storage::CookieJar) -> R) -> Result<R, Error> {
-    let jar = STATE.with(|s| s.borrow().as_ref().map(|s| s.lease.cookies().clone())).ok_or_else(released)?;
-    Ok(f(&jar))
+fn with_jar<R>(f: impl FnOnce(&crate::storage::CookieJar) -> R) -> R {
+    f(&jar())
+}
+
+pub(crate) fn jar() -> Arc<crate::storage::CookieJar> {
+    if let Some(stored) = STATE.with(|s| s.borrow().as_ref().map(|s| s.lease.cookies().clone())) {
+        return stored;
+    }
+    UNSTORED_COOKIES.with(|jar| jar.borrow_mut().get_or_insert_with(|| crate::storage::CookieJar::open(None, crate::storage::now_ms())).clone())
 }
 
 fn lease() -> Result<Lease, Error> {
@@ -137,20 +144,14 @@ crate::host::binding::natives! { pub(crate) HOLD:
 
 crate::host::binding::natives! { pub(crate) COOKIES:
     "set" => fn set_cookie(args) {
-        let name = args.string(0);
-        let value = args.string(1);
-        let path = args.string(2);
-        let expires = args.given(3).then(|| args.f64(3));
-        let http_only = args.bool(4);
-        let from_script = args.bool(5);
-        let cookie = crate::storage::NewCookie { name: &name, value: &value, path: &path, expires, http_only, from_script };
-        with_jar(|jar| jar.set(cookie, crate::storage::now_ms())).map(|_| Value::Undefined)
+        let line = args.string(0);
+        let target = args.string(1);
+        with_jar(|jar| jar.store(&line, &target, crate::storage::Access::Script, crate::storage::now_ms()));
+        Ok(Value::Undefined)
     }
-    "matching" => fn matching_cookies(args) {
-        let path = args.string(0);
-        let script = args.bool(1);
-        let found = with_jar(|jar| jar.matching(&path, script, crate::storage::now_ms()))?;
-        Ok(Value::Array(found.into_iter().map(|(name, value)| Value::Array(vec![name.into(), value.into()])).collect()))
+    "get" => fn cookie_header(args) {
+        let target = args.string(0);
+        Ok(with_jar(|jar| jar.header(&target, crate::storage::Access::Script, crate::storage::now_ms())).into())
     }
 }
 

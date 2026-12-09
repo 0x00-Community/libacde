@@ -55,6 +55,7 @@ export async function bootFrame(natives: FrameNatives): Promise<void> {
     url: init.url,
     ...init.languages,
     ...init.navigator,
+    ...(natives.cookies && { cookies: natives.cookies }),
     gpu: natives.gpu,
     webgl: natives.webgl,
     audio: natives.audio,

@@ -26,7 +26,8 @@ import {
   WritableStreamDefaultWriter,
 } from './core/streams'
 import { objectUrlOrigin, URL } from './core/url'
-import type { AudioNative, CaptureNative, CodecsNative, DomNative, ErrorPlace, GpuNative, HostNative, StorageNative } from './native'
+import { useCookieJar } from './core/backend'
+import type { AudioNative, CaptureNative, CodecsNative, CookieNative, DomNative, ErrorPlace, GpuNative, HostNative, StorageNative } from './native'
 import { installDevice, type DeviceNative } from './device'
 import { installStorage, Storage } from './storage/webstorage'
 import { idbTaskEnded, installIndexedDB } from './storage/idb/idb'
@@ -138,7 +139,7 @@ export { hostTime, type ClockRequest, type ClockState } from './core/clock'
 export type { Pace } from './core/timers'
 export type { DeviceNative } from './device'
 export type {
-  AudioNative, CaptureNative, CodecsNative, CompressionNative, CryptoNative, DomNative, ErrorPlace, GpuNative, HostNative, Reporter, StorageAreaNative, StorageNative,
+  AudioNative, CaptureNative, CodecsNative, CompressionNative, CookieNative, CryptoNative, DomNative, ErrorPlace, GpuNative, HostNative, Reporter, StorageAreaNative, StorageNative,
 } from './native'
 export type { WebglNative } from './webgl/index'
 export type { WorkersNative } from './core/worker'
@@ -169,6 +170,7 @@ export {
 export interface InstallOptions extends CoreOptions, NavigatorOptions {
   readonly url: string
   readonly storage?: StorageNative
+  readonly cookies?: CookieNative
   readonly logNetwork?: boolean
   readonly gpu?: GpuNative
   readonly webgl?: WebglNative
@@ -286,6 +288,7 @@ export function install(global: typeof globalThis, domNative: DomNative, hostNat
 
   const document = wrap<Document>(documentId)!
   const input = new Input()
+  useCookieJar(options.cookies)
   const { local, session } = installStorage(global as unknown as EventTarget, options.storage)
   const registry = new CustomElementRegistry()
 

@@ -39,6 +39,165 @@ fn path_matches(path: &str, cookie_path: &str) -> bool {
     path == cookie_path || (path.starts_with(cookie_path) && (cookie_path.ends_with('/') || path.as_bytes().get(cookie_path.len()) == Some(&b'/')))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Script,
+    Http,
+}
+
+const MAX_NAME_AND_VALUE: usize = 4096;
+const MAX_ATTRIBUTE_VALUE: usize = 1024;
+
+#[derive(Debug, PartialEq)]
+pub struct SetCookie {
+    pub name: String,
+    pub value: String,
+    pub path: String,
+    pub expires: Option<f64>,
+    pub http_only: bool,
+}
+
+fn request_path(target: &str) -> &str {
+    let end = target.find(['?', '#']).unwrap_or(target.len());
+    &target[..end]
+}
+
+fn default_path(target: &str) -> String {
+    let path = request_path(target);
+    if !path.starts_with('/') {
+        return "/".into();
+    }
+    match path.rfind('/') {
+        Some(0) | None => "/".into(),
+        Some(slash) => path[..slash].into(),
+    }
+}
+
+fn is_whitespace(c: char) -> bool {
+    c == ' ' || c == '\t'
+}
+
+fn has_control(text: &str) -> bool {
+    text.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+}
+
+fn leading_digits(token: &str, min: usize, max: usize) -> Option<(u32, &str)> {
+    let run = token.bytes().take_while(u8::is_ascii_digit).count();
+    if run < min || run > max {
+        return None;
+    }
+    Some((token[..run].parse().ok()?, &token[run..]))
+}
+
+fn clock(token: &str) -> Option<(u32, u32, u32)> {
+    let (hour, rest) = leading_digits(token, 1, 2)?;
+    let (minute, rest) = leading_digits(rest.strip_prefix(':')?, 1, 2)?;
+    let (second, _) = leading_digits(rest.strip_prefix(':')?, 1, 2)?;
+    Some((hour, minute, second))
+}
+
+fn month_of(token: &str) -> Option<u32> {
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let head = token.get(..3)?;
+    MONTHS.iter().position(|m| head.eq_ignore_ascii_case(m)).map(|i| i as u32 + 1)
+}
+
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let shifted_month = (i64::from(month) + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+pub fn cookie_date(text: &str) -> Option<f64> {
+    let delimiter = |c: char| matches!(c, '\t' | ' '..='/' | ';'..='@' | '['..='`' | '{'..='~');
+    let (mut time, mut day, mut month, mut year) = (None, None, None, None);
+    for token in text.split(delimiter).filter(|token| !token.is_empty()) {
+        if time.is_none()
+            && let Some(found) = clock(token)
+        {
+            time = Some(found);
+        } else if day.is_none()
+            && let Some((found, _)) = leading_digits(token, 1, 2)
+        {
+            day = Some(found);
+        } else if month.is_none()
+            && let Some(found) = month_of(token)
+        {
+            month = Some(found);
+        } else if year.is_none()
+            && let Some((found, _)) = leading_digits(token, 2, 4)
+        {
+            year = Some(found);
+        }
+    }
+    let ((hour, minute, second), day, month, year) = (time?, day?, month?, year?);
+    let year = i64::from(match year {
+        70..=99 => year + 1900,
+        0..=69 => year + 2000,
+        _ => year,
+    });
+    if year < 1601 || hour > 23 || minute > 59 || second > 59 || day == 0 || day > days_in_month(year, month) {
+        return None;
+    }
+    let seconds = days_from_civil(year, month, day) * 86_400 + i64::from(hour * 3600 + minute * 60 + second);
+    Some(seconds as f64 * 1000.0)
+}
+
+pub fn parse_set_cookie(line: &str, target: &str, now: f64) -> Option<SetCookie> {
+    if has_control(line) {
+        return None;
+    }
+    let mut parts = line.split(';');
+    let pair = parts.next().unwrap_or_default();
+    let (name, value) = match pair.find('=') {
+        Some(eq) => (pair[..eq].trim_matches(is_whitespace), pair[eq + 1..].trim_matches(is_whitespace)),
+        None => ("", pair.trim_matches(is_whitespace)),
+    };
+    if (name.is_empty() && value.is_empty()) || name.len() + value.len() > MAX_NAME_AND_VALUE {
+        return None;
+    }
+    let (mut path, mut expires, mut max_age, mut http_only) = (None, None, None, false);
+    for attribute in parts {
+        let (key, value) = match attribute.find('=') {
+            Some(eq) => (attribute[..eq].trim_matches(is_whitespace), attribute[eq + 1..].trim_matches(is_whitespace)),
+            None => (attribute.trim_matches(is_whitespace), ""),
+        };
+        if value.len() > MAX_ATTRIBUTE_VALUE {
+            continue;
+        }
+        if key.eq_ignore_ascii_case("path") {
+            path = value.starts_with('/').then(|| value.to_owned());
+        } else if key.eq_ignore_ascii_case("expires") {
+            if let Some(date) = cookie_date(value) {
+                expires = Some(date);
+            }
+        } else if key.eq_ignore_ascii_case("max-age") {
+            let digits = value.strip_prefix('-').unwrap_or(value);
+            if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+                let negative = value.starts_with('-');
+                let seconds = digits.parse::<f64>().unwrap_or(f64::MAX);
+                max_age = Some(if negative || seconds == 0.0 { 0.0 } else { now + seconds * 1000.0 });
+            }
+        } else if key.eq_ignore_ascii_case("httponly") {
+            http_only = true;
+        }
+    }
+    Some(SetCookie { name: name.into(), value: value.into(), path: path.unwrap_or_else(|| default_path(target)), expires: max_age.or(expires), http_only })
+}
+
 pub struct NewCookie<'a> {
     pub name: &'a str,
     pub value: &'a str,
@@ -128,6 +287,28 @@ impl CookieJar {
         out.into_iter().map(|c| (c.name.clone(), c.value.clone())).collect()
     }
 
+    pub fn store(&self, line: &str, target: &str, access: Access, now: f64) {
+        let Some(cookie) = parse_set_cookie(line, target, now) else { return };
+        let new = NewCookie {
+            name: &cookie.name,
+            value: &cookie.value,
+            path: &cookie.path,
+            expires: cookie.expires,
+            http_only: cookie.http_only,
+            from_script: access == Access::Script,
+        };
+        self.set(new, now);
+    }
+
+    pub fn header(&self, target: &str, access: Access, now: f64) -> String {
+        let path = match request_path(target) {
+            "" => "/",
+            path => path,
+        };
+        let pairs = self.matching(path, access == Access::Script, now);
+        pairs.into_iter().map(|(name, value)| if name.is_empty() { value } else { format!("{name}={value}") }).collect::<Vec<_>>().join("; ")
+    }
+
     fn write(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<usize>) {
         if let Some(db) = &self.db
             && let Err(e) = f(&lock(db))
@@ -168,5 +349,54 @@ mod tests {
         assert_eq!(jar.matching("/", false, 6000.0), vec![]);
         drop(jar);
         assert!(CookieJar::open(Some(&dir.0), 2000.0).matching("/", false, 2000.0).iter().all(|(name, _)| name != "kept"));
+    }
+
+    #[test]
+    fn cookie_dates_follow_the_cookie_date_algorithm() {
+        let at = |text: &str| cookie_date(text);
+        assert_eq!(at("Wed, 21 Oct 2015 07:28:00 GMT"), Some(1_445_412_480_000.0));
+        assert_eq!(at("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0.0));
+        assert_eq!(at("Sunday, 06-Nov-94 08:49:37 GMT"), Some(784_111_777_000.0));
+        assert_eq!(at("Sun Nov  6 08:49:37 1994"), Some(784_111_777_000.0));
+        assert_eq!(at("29 Feb 2024 12:00:00"), Some(1_709_208_000_000.0));
+        assert_eq!(at("29 Feb 2023 12:00:00"), None, "no such day");
+        assert_eq!(at("21 Oct 2015 24:00:00"), None);
+        assert_eq!(at("21 Oct 1600 00:00:00"), None);
+        assert_eq!(at("21 Oct 2015"), None, "no time");
+        assert_eq!(at("not a date"), None);
+    }
+
+    #[test]
+    fn set_cookie_lines_parse_as_rfc_6265_says() {
+        let now = 1_000_000.0;
+        let parsed = parse_set_cookie(" sid = abc ; Path=/app; HttpOnly; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:00 GMT", "/x?y", now);
+        assert_eq!(
+            parsed,
+            Some(SetCookie { name: "sid".into(), value: "abc".into(), path: "/app".into(), expires: Some(now + 60_000.0), http_only: true }),
+            "Max-Age wins over Expires"
+        );
+        let defaulted = parse_set_cookie("a=1; Path=relative", "/docs/page.html?q=1", now).expect("parsed");
+        assert_eq!((defaulted.path.as_str(), defaulted.expires, defaulted.http_only), ("/docs", None, false));
+        assert_eq!(parse_set_cookie("a=1", "/", now).map(|c| c.path), Some("/".into()));
+        assert_eq!(parse_set_cookie("a=1; Max-Age=-5", "/", now).map(|c| c.expires), Some(Some(0.0)));
+        assert_eq!(parse_set_cookie("a=1; Max-Age=1x", "/", now).map(|c| c.expires), Some(None), "an invalid Max-Age is ignored");
+        assert_eq!(parse_set_cookie("bare", "/", now).map(|c| (c.name, c.value)), Some((String::new(), "bare".into())));
+        assert_eq!(parse_set_cookie("=", "/", now), None);
+        assert_eq!(parse_set_cookie("a=1\nb", "/", now), None, "control characters void the line");
+        assert_eq!(parse_set_cookie(&format!("a={}", "x".repeat(4096)), "/", now), None);
+    }
+
+    #[test]
+    fn scripts_neither_see_nor_set_http_only_cookies() {
+        let jar = CookieJar::open(None, 0.0);
+        jar.store("sid=secret; Path=/; HttpOnly", "/login", Access::Http, 0.0);
+        jar.store("theme=dark; Path=/", "/login", Access::Http, 0.0);
+        jar.store("sid=stolen", "/", Access::Script, 0.0);
+        jar.store("forged=1; HttpOnly", "/", Access::Script, 0.0);
+        jar.store("lang=zh", "/", Access::Script, 0.0);
+        assert_eq!(jar.header("/page?x#y", Access::Script, 0.0), "theme=dark; lang=zh");
+        assert_eq!(jar.header("/page", Access::Http, 0.0), "sid=secret; theme=dark; lang=zh");
+        jar.store("theme=; Max-Age=0", "/", Access::Script, 0.0);
+        assert_eq!(jar.header("", Access::Http, 0.0), "sid=secret; lang=zh");
     }
 }

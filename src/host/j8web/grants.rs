@@ -53,8 +53,8 @@ pub(super) fn install<'s>(a: &mut Scope<'s, '_>, grants: Grants) {
         _ = add(a, storage, "idb", crate::host::storage::idb::IDB);
         crate::host::storage::caches::adopt(lease);
         _ = add(a, storage, "caches", crate::host::storage::caches::CACHES);
-        _ = add(a, storage, "cookies", crate::host::storage::COOKIES);
     }
+    add(a, natives, "cookies", crate::host::storage::COOKIES);
     if let Some(workspace) = grants.fs {
         crate::host::capabilities::fs::adopt(workspace);
         _ = add(a, natives, "fs", crate::host::capabilities::fs::FS);

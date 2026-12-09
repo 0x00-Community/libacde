@@ -2,7 +2,7 @@ import { Blob, blobInMemory } from '../blob'
 import {
   allowedHeaders,
   backendTarget,
-  cookies,
+  carriesCookies,
   crossApp,
   originHeader,
   dialOf,
@@ -675,16 +675,17 @@ export function exchange(
   const blocked = (problem: string): void => fail(`CORS: ${problem}`)
   const ask = (target: Target, method: string, headers: Header[], body: Upload | null, onEvent: (event: HttpEvent) => void): number | null => {
     const [to, path] = dialOf(target)
+    const withJar = carriesCookies(target, own, withCookies)
     try {
       if (!body || 'bytes' in body) {
-        const id = backend.request(to, method, path, headers, body?.bytes ?? null, onEvent)
+        const id = backend.request(to, method, path, headers, body?.bytes ?? null, onEvent, withJar)
         if (body) host.queueMicrotask(() => on.sent?.(body.bytes.length, true))
         return id
       }
       if (!backend.write || !backend.finish) throw new Error('this request cannot send a body read on demand')
       const stream = body.open()
       if (!stream) throw new Error('the request body is a stream, which cannot be sent again')
-      const id = backend.request(to, method, path, headers, body.size ?? -1, onEvent)
+      const id = backend.request(to, method, path, headers, body.size ?? -1, onEvent, withJar)
       pump(backend, id, stream, (bytes, done) => on.sent?.(bytes, done))
       return id
     } catch (error) {
@@ -700,7 +701,6 @@ export function exchange(
     switch (event.type) {
       case 'head': {
         const all = event.headers ?? []
-        if (!isRemote(target) && !target.scheme && !crossApp(target, own) && withCookies) for (const [name, value] of all) if (name.toLowerCase() === 'set-cookie') cookies.store(value, target.path)
         const location = headerOf(all, 'location')
         const redirecting = REDIRECTS.has(event.status) && location !== null && request.redirect !== 'manual'
         if (tainting === 'cors') {
@@ -806,7 +806,7 @@ export function exchange(
   }
   const send = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null): void => {
     if (isRemote(target) || crossApp(target, own)) return remote(target, url, method, pageHeaders, body)
-    const headers = requestHeaders(pageHeaders, target, { origin: method !== 'GET' && method !== 'HEAD' ? originHeader(target, own) : null, cookies: withCookies })
+    const headers = requestHeaders(pageHeaders, target, method !== 'GET' && method !== 'HEAD' ? originHeader(target, own) : null)
     if (!headers.some(([n]) => n.toLowerCase() === 'accept')) headers.push(['accept', '*/*'])
     let mine: number | null = null
     current = mine = ask(target, method, headers, body, listen(target, url, method, pageHeaders, body, () => mine, 'basic'))
@@ -829,11 +829,11 @@ export function exchangeSync(first: Target, request: ExchangeRequest, kind: Requ
   const owed: Array<() => void> = []
   let ids = 0
   const blocking: ExchangeTransport = {
-    request(to, method, path, headers, body, onEvent) {
+    request(to, method, path, headers, body, onEvent, withJar) {
       let events: HttpEvent[]
       try {
         if (typeof body === 'number') throw new Error('a synchronous request cannot send a stream')
-        events = native.requestSync!(to, method, path, headers, body)
+        events = native.requestSync!(to, method, path, headers, body, withJar)
       } catch (error) {
         events = [{ type: 'error', message: String((error as Error)?.message ?? error) }]
       }

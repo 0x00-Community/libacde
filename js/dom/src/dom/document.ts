@@ -219,11 +219,11 @@ export class Document extends Node {
   }
   get cookie(): string {
     const url = new URL(env.url)
-    return appSchemes.has(url.protocol) ? '' : cookies.header(url.pathname, true)
+    return appSchemes.has(url.protocol) ? '' : cookies.header(url.pathname)
   }
   set cookie(value: string) {
     if (appSchemes.has(new URL(env.url).protocol)) return
-    cookies.store(String(value), '/', true)
+    cookies.store(String(value), '/')
   }
   get timeline(): unknown {
     return documentTimeline
