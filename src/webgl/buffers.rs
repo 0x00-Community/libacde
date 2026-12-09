@@ -148,25 +148,36 @@ impl Context {
         if size > (1u64 << 31) {
             return self.error(OUT_OF_MEMORY);
         }
+        let shadow = match self.buffer(id).is_some_and(|b| b.shadow.is_some()) {
+            false => None,
+            true => {
+                let mut copy = Vec::new();
+                if copy.try_reserve_exact(size as usize).is_err() {
+                    return self.error(OUT_OF_MEMORY);
+                }
+                match data {
+                    Some(d) => copy.extend_from_slice(d),
+                    None => copy.resize(size as usize, 0),
+                }
+                Some(copy)
+            }
+        };
         let device = self.gpu.device.clone();
         let raw = (size > 0).then(|| {
             let alloc = size.next_multiple_of(4) + TAIL;
-            match data {
-                Some(d) => {
-                    let mut padded;
-                    let contents = if d.len() as u64 == alloc {
-                        d
-                    } else {
-                        padded = d.to_vec();
-                        padded.resize(alloc as usize, 0);
-                        &padded[..]
-                    };
-                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("acde webgl buffer"), contents, usage: USAGE })
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("acde webgl buffer"),
+                size: alloc,
+                usage: USAGE,
+                mapped_at_creation: data.is_some(),
+            });
+            if let Some(d) = data {
+                if let Ok(mut view) = buffer.slice(..).get_mapped_range_mut() {
+                    view.slice(..d.len()).copy_from_slice(d);
                 }
-                None => {
-                    device.create_buffer(&wgpu::BufferDescriptor { label: Some("acde webgl buffer"), size: alloc, usage: USAGE, mapped_at_creation: false })
-                }
+                buffer.unmap();
             }
+            buffer
         });
         let Some(b) = self.buffer_mut(id) else { return };
         b.raw = raw;
@@ -175,12 +186,8 @@ impl Context {
         b.version += 1;
         b.used = 0;
         b.ranges.clear();
-        if let Some(shadow) = b.shadow.as_mut() {
-            shadow.clear();
-            match data {
-                Some(d) => shadow.extend_from_slice(d),
-                None => shadow.resize(size as usize, 0),
-            }
+        if shadow.is_some() {
+            b.shadow = shadow;
         }
     }
 
@@ -341,5 +348,37 @@ impl Context {
 
     pub(crate) fn element_bytes(&self, id: Id) -> Option<&[u8]> {
         self.buffer(id)?.shadow.as_deref()
+    }
+}
+
+#[cfg(test)]
+mod buffer_data_tests {
+    use crate::webgl::consts::*;
+    use crate::webgl::context::{Attributes, Context};
+
+    fn context() -> Option<Context> {
+        let Some(gpu) = crate::gpu::Gpu::shared() else {
+            eprintln!("no GPU adapter here: bufferData copies are unverified");
+            return None;
+        };
+        Some(Context::new(gpu, true, Attributes::default(), 1, 1))
+    }
+
+    #[test]
+    fn buffer_data_writes_the_page_bytes_without_a_host_copy() {
+        let Some(mut gl) = context() else { return };
+        let data: Vec<u8> = (0..(16usize << 20) + 3).map(|i| (i % 251) as u8).collect();
+        let b = gl.create_buffer();
+        gl.bind_buffer(ARRAY_BUFFER, Some(b));
+        let ((), largest) = crate::alloc_probe::largest_allocation(|| gl.buffer_data(ARRAY_BUFFER, Some(&data), 0, STATIC_DRAW));
+        assert_eq!(gl.get_error(), NO_ERROR);
+        assert!(largest < 1 << 20, "16 MiB of page bytes took a {largest}-byte block");
+        let mut back = vec![0; 4099];
+        gl.get_buffer_sub_data(ARRAY_BUFFER, data.len() as u64 - 4099, &mut back);
+        assert_eq!(gl.get_error(), NO_ERROR);
+        assert!(back[..] == data[data.len() - 4099..]);
+        let mut head = vec![0; 64];
+        gl.get_buffer_sub_data(ARRAY_BUFFER, 0, &mut head);
+        assert!(head[..] == data[..64]);
     }
 }
