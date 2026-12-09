@@ -231,6 +231,19 @@ pub(crate) fn note(events: &[Event]) {
     with_user(|user| events.iter().for_each(|event| user.note(event, now)));
 }
 
+pub(crate) fn relayed(events: &[Event]) {
+    let now = Instant::now();
+    with_user(|user| {
+        if user.realm != Realm::Frame && events.iter().any(activates) {
+            user.state().last = Some(now);
+        }
+    });
+}
+
+pub(crate) fn let_go() {
+    with_user(|user| user.state().held.clear());
+}
+
 pub(crate) fn transient() -> bool {
     with_user(|user| user.state().transient(Instant::now()))
 }
@@ -425,6 +438,20 @@ mod tests {
                 assert!(paste("readClipboard", Flavour::Types).is_ok(), "Shift+Insert pastes");
             });
         }
+    }
+
+    #[test]
+    fn keys_routed_to_a_frame_activate_the_parent_but_never_paste_in_it() {
+        page(Realm::Window, |_| {
+            relayed(&paste_keys());
+            assert!(transient(), "an ancestor of the frame the user typed into is activated");
+            assert!(paste("readClipboard", Flavour::Types).is_err(), "but the paste was the frame's");
+            let [modifier, v] = paste_keys();
+            note(&[modifier]);
+            let_go();
+            note(&[v]);
+            assert!(paste("readClipboard", Flavour::Types).is_err(), "a modifier held when the focus moved is let go");
+        });
     }
 
     #[test]

@@ -1,5 +1,4 @@
 import { frameActivated, frameOf, type IframesNative, type WebInternals } from '@acde/dom'
-import { keycodeOf } from '../keys'
 import type { RawShellEvent } from '../native'
 import { PageZoom } from '../zoom'
 
@@ -9,7 +8,6 @@ export interface FrameLookup {
 }
 
 const FRAMES: FrameLookup = { of: frameOf, activated: frameActivated }
-const ESCAPE = keycodeOf('Escape')
 
 export class FrameInput {
   readonly #page: WebInternals
@@ -40,9 +38,6 @@ export class FrameInput {
       case 'pointerleave':
         this.#enter(null)
         return false
-      case 'keydown':
-      case 'keyup':
-        return this.#key(raw)
       default:
         return false
     }
@@ -75,13 +70,5 @@ export class FrameInput {
     if (this.#over === null) this.#page.input.leave()
     else this.#native.input(this.#over, { type: 'pointerleave' })
     this.#over = frame
-  }
-
-  #key(raw: RawShellEvent): boolean {
-    const frame = this.#frames.of(this.#page.document.activeElement)
-    if (frame === null) return false
-    if (raw.type === 'keydown' && raw.code !== ESCAPE) this.#frames.activated(frame)
-    this.#native.input(frame, raw)
-    return true
   }
 }

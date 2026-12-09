@@ -17,7 +17,8 @@ mod tests;
 mod window;
 
 const MAX_DEPTH: u32 = 8;
-const FORWARDED: [&str; 6] = ["pointermove", "pointerdown", "pointerup", "wheel", "keydown", "keyup"];
+const FORWARDED: [&str; 4] = ["pointermove", "pointerdown", "pointerup", "wheel"];
+const KEYS: [&str; 5] = ["keydown", "keyup", "imecommit", "imepreedit", "imedelete"];
 const PASSED: [&str; 3] = ["pointerleave", "activate", "deactivate"];
 const LEDGER: usize = 256;
 
@@ -39,10 +40,28 @@ struct Ledger {
     events: VecDeque<Pumped>,
 }
 
+struct Focused {
+    frame: u32,
+    page: Arc<Inbox>,
+}
+
+struct Focus {
+    frame: Option<Focused>,
+    reopened: Option<u32>,
+    window_active: bool,
+}
+
+impl Default for Focus {
+    fn default() -> Self {
+        Self { frame: None, reopened: None, window_active: true }
+    }
+}
+
 realm_local! {
     static FRAMES: RefCell<Slab<Frame>> = RefCell::default();
     static PUMPED: RefCell<Ledger> = RefCell::default();
     static REQUESTED: RefCell<std::collections::HashMap<u32, Authority>> = RefCell::default();
+    static FOCUS: RefCell<Focus> = RefCell::default();
 }
 
 fn failed(message: impl std::fmt::Display) -> Error {
@@ -146,6 +165,9 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     match engine::start(name.clone(), init, entitled, grants, platform, origin) {
         Ok(running) => {
             FRAMES.with(|f| f.borrow_mut().insert(id, Frame { _running: running, element, page, link }));
+            if FOCUS.with(|f| f.borrow().reopened == Some(element)) {
+                focus(Some(id));
+            }
             Ok(id.into())
         }
         Err(error) => {
@@ -169,6 +191,70 @@ fn event_of(given: &serde_json::Value) -> Event {
         code: number("code").map(|code| code as u32),
         key: text("key"),
         ..Default::default()
+    }
+}
+
+fn focus(frame: Option<u32>) {
+    let focused = frame.and_then(|frame| FRAMES.with(|f| f.borrow().get(&frame).map(|f| Focused { frame, page: f.page.clone() })));
+    set_focus(focused);
+}
+
+fn set_focus(focused: Option<Focused>) {
+    let moved = FOCUS.with(|f| {
+        let mut focus = f.borrow_mut();
+        let moved = focus.frame.as_ref().map(|f| f.frame) != focused.as_ref().map(|f| f.frame);
+        focus.frame = focused;
+        focus.reopened = None;
+        moved
+    });
+    if moved {
+        crate::host::activation::let_go();
+    }
+}
+
+fn focused() -> Option<(u32, Arc<Inbox>)> {
+    FOCUS.with(|f| f.borrow().frame.as_ref().map(|f| (f.frame, f.page.clone())))
+}
+
+fn hit(event: &Event) -> Option<u32> {
+    let (x, y) = (event.x?, event.y?);
+    let element = crate::host::dom::with_dom(|dom| {
+        let zoom = dom.zoom();
+        dom.hit_test(x / zoom, y / zoom)
+    })??;
+    FRAMES.with(|f| f.borrow().iter().find(|(_, frame)| frame.element == element).map(|(id, _)| *id))
+}
+
+fn keyed(event: &Event) -> Event {
+    Event { kind: event.kind.clone(), x: event.x, y: event.y, code: event.code, key: event.key.clone(), stamp: event.stamp, ..Default::default() }
+}
+
+pub(crate) fn route(events: Vec<Event>) -> (Vec<Event>, Vec<Event>) {
+    let (mut kept, mut routed) = (Vec::with_capacity(events.len()), Vec::new());
+    for event in events {
+        match &*event.kind {
+            "activate" => FOCUS.with(|f| f.borrow_mut().window_active = true),
+            "deactivate" => FOCUS.with(|f| f.borrow_mut().window_active = false),
+            "pointerdown" => focus(hit(&event)),
+            kind if KEYS.contains(&kind) => {
+                if let Some((_, page)) = focused() {
+                    page.push(keyed(&event));
+                    routed.push(event);
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        kept.push(event);
+    }
+    (kept, routed)
+}
+
+fn relayed_focus(frame: u32, kind: &str) {
+    match kind {
+        "activate" => focus(Some(frame)),
+        "deactivate" if FOCUS.with(|f| f.borrow().window_active) && focused().is_some_and(|(focused, _)| focused == frame) => set_focus(None),
+        _ => {}
     }
 }
 
@@ -231,6 +317,7 @@ fn input(frame: u32, given: &serde_json::Value) {
     let Some((element, page)) = FRAMES.with(|f| f.borrow().get(&frame).map(|f| (f.element, f.page.clone()))) else { return };
     let given = event_of(given);
     let event = if PASSED.contains(&&*given.kind) {
+        relayed_focus(frame, &given.kind);
         Some(Event { kind: given.kind, ..Default::default() })
     } else {
         genuine(&given).and_then(|pumped| placed(element, pumped))
@@ -264,6 +351,10 @@ crate::host::binding::natives! { pub(crate) IFRAMES:
         let closed = FRAMES.with(|f| f.borrow_mut().remove(&id));
         if let Some(frame) = &closed {
             remember(frame.element, &frame.link);
+        }
+        if focused().is_some_and(|(focused, _)| focused == id) {
+            set_focus(None);
+            FOCUS.with(|f| f.borrow_mut().reopened = closed.as_ref().map(|frame| frame.element));
         }
         drop(closed);
         Ok(Value::Undefined)
@@ -308,5 +399,6 @@ pub(crate) fn clear() {
     drop(frames);
     PUMPED.with(|p| std::mem::take(&mut *p.borrow_mut()));
     REQUESTED.with(|r| r.borrow_mut().clear());
+    FOCUS.with(|f| std::mem::take(&mut *f.borrow_mut()));
     link::clear();
 }

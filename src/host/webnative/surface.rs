@@ -285,8 +285,9 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         Ok(shape)
     }
     "pump" => fn surface_pump(a) {
-        let events = surface(Surface::pump)?;
+        let (events, routed) = crate::host::iframe::route(surface(Surface::pump)?);
         activation::note(&events);
+        activation::relayed(&routed);
         for event in events.iter().filter(|event| event.kind == "dnddrop") {
             crate::host::picker::note_drop(event.files.as_deref().unwrap_or_default());
         }

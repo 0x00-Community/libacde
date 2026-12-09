@@ -685,8 +685,13 @@
     抬起、滚轮) 交给 `iframes.input`, 投进子页面的 `Inbox`, 父页面不再派发. Rust 只转这个窗口真收到的输入: 每次 `pump` 把收到的指针和按键
     事件记下 (`iframe/mod.rs` `pumped`), 转来的要和其中一个的类型、按钮、键对上, 每个只转一次, 下一次 `pump` 后作废; 坐标用 Rust 记下的
     (除以页面缩放, 按父文档的排版换成内容盒里的, 含 CSS 变换), 按下和滚轮落在内容盒外的不转. `pointerleave`、`activate`、`deactivate` 照转; 在子文档里按下后
-    抬起之前的事件都给它 (隐式捕获). 指针移进 `<iframe>` 时父页面收到一次离开, 移出时子页面收到 `pointerleave`. 按下时父页面把焦点给 `<iframe>` 元素,
-    焦点在 `<iframe>` 上时键盘事件给子页面 (父页面照样记修饰键). 子页面起来时不活动; `<iframe>` 是活动窗口里的焦点时子页面收到 `activate`, 否则
+    抬起之前的事件都给它 (隐式捕获). 指针移进 `<iframe>` 时父页面收到一次离开, 移出时子页面收到 `pointerleave`. 按下时父页面把焦点给 `<iframe>` 元素.
+    键盘不经父页面: 焦点在哪个子框架由 Rust 记 (`iframe/mod.rs` `route`, 在 `pump` 里、`activation::note` 之前): 窗口收到的按下由 Rust 按父文档的排版
+    命中测试 (除以页面缩放), 落在哪个 `<iframe>` 上焦点就给它的子框架, 落在别处就回到父页面; 子框架有焦点时 `keydown` / `keyup` 和输入法的
+    `imecommit` / `imepreedit` / `imedelete` 由 Rust 直接投进它的 `Inbox`, 父页面的胶水看不到也改不了去向 (父页面只因此得到普通的用户激活, 不得粘贴);
+    嵌套的子框架在自己的 `pump` 里再分一次. `iframes.input` 不再收按键. 父页面转来的 `activate` / `deactivate` (DOM 焦点移到或移出 `<iframe>`,
+    如 `iframe.focus()`、`input.focus()`) 照浏览器的规矩移焦点: 父页面可以把焦点拿回来, 但焦点在子框架里时读不到按键; 窗口退到后台时的
+    `deactivate` 不移焦点. 子框架关掉焦点回父页面, 同一个 `<iframe>` 换了文档时给新文档. 焦点换了时 Rust 和胶水都放掉记着的修饰键. 子页面起来时不活动; `<iframe>` 是活动窗口里的焦点时子页面收到 `activate`, 否则
     `deactivate` (acde-dom `dom/focus.ts` 的 `activeHooks`), 所以子页面的 `focus` / `blur` 事件和 `document.hasFocus()` 跟着走. 悬停、光标和滚动在渲染一层
     转给子文档, 见 `docs/agents/graphics/render.md`「嵌套文档」.
   - 父子之间 (src/host `iframe/link.rs`, acde-dom `dom/iframe/remote.ts`): `iframe.contentWindow` 和子页面的 `window.parent` / `top` 是

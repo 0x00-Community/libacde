@@ -454,6 +454,15 @@ fn a_same_origin_document_may_ask_to_be_framed_only_by_its_own_origin() {
 }
 
 #[test]
+fn keys_reach_a_frame_only_through_the_focus_rust_keeps_not_the_parents_relay() {
+    super::pumped(&[]);
+    let key = |kind: &'static str| Event { kind: kind.into(), code: Some(47), key: Some("v".into()), ..Default::default() };
+    super::pumped(&[key("keydown"), key("keyup")]);
+    assert!(super::genuine(&key("keydown")).is_none(), "a parent cannot relay a key it received to a frame of its choice");
+    assert!(super::genuine(&key("keyup")).is_none());
+}
+
+#[test]
 fn framing_opt_outs_are_checked_against_every_ancestor() {
     let embeddable = |headers: &[(&str, &str)], landed: &str, ancestors: &[Origin]| {
         let headers: Vec<(String, String)> = headers.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
@@ -507,4 +516,32 @@ fn a_frame_knows_every_ancestor_from_the_realm_records() {
     assert_eq!(chain, [Origin::Tuple("https://middle.example".into()), Origin::home()]);
     link::clear();
     origin::clear();
+}
+
+#[test]
+fn keys_and_typed_text_go_to_the_focused_frame_and_the_parent_never_sees_them() {
+    use std::sync::Arc;
+    let named = |kind: &'static str| Event { kind: kind.into(), code: Some(30), key: Some("a".into()), ..Default::default() };
+    let kinds = |events: &[Event]| events.iter().map(|event| event.kind.to_string()).collect::<Vec<_>>();
+    let focused = || super::focused().map(|(frame, _)| frame);
+    let page = Arc::new(crate::model::Inbox::default());
+    super::set_focus(Some(super::Focused { frame: 3, page: page.clone() }));
+    let (kept, routed) = super::route(vec![named("keydown"), pointer("pointermove", 1.0), named("imecommit"), named("keyup")]);
+    assert_eq!(kinds(&kept), ["pointermove"], "the parent gets the pointer, not the keys");
+    assert_eq!(kinds(&routed), ["keydown", "imecommit", "keyup"]);
+    let delivered = page.drain();
+    assert_eq!(kinds(&delivered), ["keydown", "imecommit", "keyup"]);
+    assert_eq!(delivered[0].key.as_deref(), Some("a"));
+    super::route(vec![Event::named("deactivate")]);
+    super::relayed_focus(3, "deactivate");
+    assert_eq!(focused(), Some(3), "the window going to the background keeps the frame focused");
+    super::route(vec![Event::named("activate")]);
+    super::relayed_focus(3, "deactivate");
+    assert_eq!(focused(), None, "the parent moving its focus elsewhere takes it back, as browsers allow");
+    let (kept, routed) = super::route(vec![named("keydown")]);
+    assert_eq!((kinds(&kept), routed.len()), (vec!["keydown".to_owned()], 0));
+    super::set_focus(Some(super::Focused { frame: 3, page: page.clone() }));
+    super::route(vec![pointer("pointerdown", 5.0)]);
+    assert_eq!(focused(), None, "a press that lands in no frame focuses the parent");
+    super::clear();
 }

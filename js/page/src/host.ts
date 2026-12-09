@@ -316,7 +316,7 @@ export class Host {
       const events: ShellEvent[] = []
       for (const raw of surface.pump()) {
         if (this.#frames?.take(raw)) {
-          this.#shellInput.track(raw)
+          if (raw.type === 'pointerdown') this.#shellInput.release()
           continue
         }
         if (this.#activation(raw)) continue

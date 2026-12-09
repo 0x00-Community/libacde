@@ -76,7 +76,7 @@ test('pointer events for an iframe are hit-tested in the parent page\'s CSS pixe
   assert.deepEqual(seen, [[20, 10], [40, 20]])
 })
 
-test('input the parent passes to an iframe counts as a user activation in that frame: a pointer press or a key other than Escape', async () => {
+test('the parent passes pointer input to an iframe but never its keys, which the runtime routes to a focused frame itself', async () => {
   const { FrameInput } = await import('../src/iframe/input.ts')
   const { keycodeOf } = await import('../src/keys.ts')
   const frame = { focus: () => {} }
@@ -91,10 +91,7 @@ test('input the parent passes to an iframe counts as a user activation in that f
   input.take({ type: 'pointerdown', x: 1, y: 1 })
   input.take({ type: 'pointerup', x: 1, y: 1 })
   assert.deepEqual(activated, [7])
-  input.take({ type: 'keydown', code: keycodeOf('Escape')! })
-  input.take({ type: 'keyup', key: 'a', code: keycodeOf('KeyA')! })
-  assert.deepEqual(activated, [7])
-  input.take({ type: 'keydown', key: 'a', code: keycodeOf('KeyA')! })
-  assert.deepEqual(activated, [7, 7])
-  assert.deepEqual(passed, ['pointermove', 'pointerdown', 'pointerup', 'keydown', 'keyup', 'keydown'])
+  assert.equal(input.take({ type: 'keydown', key: 'a', code: keycodeOf('KeyA')! }), false)
+  assert.equal(input.take({ type: 'keyup', key: 'a', code: keycodeOf('KeyA')! }), false)
+  assert.deepEqual(passed, ['pointermove', 'pointerdown', 'pointerup'])
 })
