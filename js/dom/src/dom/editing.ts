@@ -4,18 +4,31 @@ import { LOCAL, noteMarkup, type Element } from './element'
 import { InputEvent } from './events'
 import { deleteSpan, deletion, deletionLength, editingHostOf, holds, insertAt, insertLineBreak as breakLine, insertNewline, insertParagraph as splitParagraph, plaintextOnly, type Point, type Span } from './editinghost'
 import { EDITING_HOST } from './focus'
-import { fieldSelection, replaceFieldText, setFieldSelection, submitImplicitly, type TextField } from './forms'
+import { disabledControl, fieldSelection, replaceFieldText, setFieldSelection, submitImplicitly, type TextField } from './forms'
 import * as history from './history'
 import type { HTMLElement } from './html'
 import { getSelection, Range, StaticRange } from './range'
 import { dom, ID, wrap, inner } from './realm'
 
+export { disabledControl } from './forms'
+
 const TEXT_TYPES = new Set(['text', 'search', 'url', 'email', 'password', 'tel', 'number'])
+const READ_ONLY_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number'])
 
 export function textField(target: Element): TextField | null {
   if (target[LOCAL] === 'textarea') return target as unknown as TextField
   if (target[LOCAL] !== 'input') return null
   return TEXT_TYPES.has((target as unknown as { type: string }).type) ? (target as unknown as TextField) : null
+}
+
+export function readOnlyControl(element: Element): boolean {
+  if (!dom.hasAttribute(element[ID], 'readonly')) return false
+  if (element[LOCAL] === 'textarea') return true
+  return element[LOCAL] === 'input' && READ_ONLY_TYPES.has((element as unknown as { type: string }).type)
+}
+
+function mutableControl(element: Element): boolean {
+  return !disabledControl(element) && !readOnlyControl(element)
 }
 
 export function editable(target: Element): boolean {
@@ -93,6 +106,10 @@ function cleared(at: Editing): Point {
 export function insertText(target: Element, text: string, inputType = 'insertText', before = true): boolean {
   const field = textField(target)
   if (field) {
+    if (!mutableControl(field)) {
+      if (before && inputType === 'insertText' && !disabledControl(field)) beforeInput(field, inputType, dataOf(inputType, text))
+      return false
+    }
     if (field[LOCAL] === 'input' && (inputType === 'insertLineBreak' || inputType === 'insertParagraph')) return false
     const { start, end } = fieldSelection(field)
     replaceField(field, text, start, end, inputType, before)
@@ -145,6 +162,7 @@ export function deleteText(target: Element, forward: boolean, before = true): bo
   const inputType = forward ? 'deleteContentForward' : 'deleteContentBackward'
   const field = textField(target)
   if (field) {
+    if (!mutableControl(field)) return false
     const { start, end } = fieldSelection(field)
     const value = field.value
     if (start !== end) replaceField(field, '', start, end, inputType, before)
@@ -163,7 +181,7 @@ export function deleteText(target: Element, forward: boolean, before = true): bo
 
 export function deleteSurrounding(target: Element, offset: number, length: number): void {
   const field = textField(target)
-  if (!field) return
+  if (!field || !mutableControl(field)) return
   const cursor = fieldSelection(field).end
   const from = Math.max(0, cursor + offset)
   replaceField(field, '', from, Math.min(field.value.length, from + length), 'deleteContent', true)
@@ -182,22 +200,22 @@ export function selectAll(target: Element): boolean {
 
 export function undo(target: Element, before = true): boolean {
   const field = textField(target)
-  return !!field && history.undo(field, before)
+  return !!field && mutableControl(field) && history.undo(field, before)
 }
 
 export function redo(target: Element, before = true): boolean {
   const field = textField(target)
-  return !!field && history.redo(field, before)
+  return !!field && mutableControl(field) && history.redo(field, before)
 }
 
 export function canUndo(target: Element): boolean {
   const field = textField(target)
-  return !!field && history.canUndo(field)
+  return !!field && mutableControl(field) && history.canUndo(field)
 }
 
 export function canRedo(target: Element): boolean {
   const field = textField(target)
-  return !!field && history.canRedo(field)
+  return !!field && mutableControl(field) && history.canRedo(field)
 }
 
 export function editKey(target: Element, key: string, ctrl: boolean, shift = false): boolean {

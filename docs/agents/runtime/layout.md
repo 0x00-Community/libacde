@@ -339,7 +339,7 @@
 以下按原包名说明 (acde-dom 即 `js/dom`, acde-host 的页面一侧即 `js/page`).
 
 - **acde-dom**: 经 `DomNative` / `GpuNative` / `AudioNative` / `HostNative` (`src/native.ts`) 调 src/host, 打进页面包.
-  编辑只有 `dom/editing.ts` 一份. 文本框 (`<input>` 文本类型和 `<textarea>`) 各有一份编辑历史 (`dom/history.ts`): 键盘、粘贴、剪切、输入法提交和 execCommand 的改动
+  编辑只有 `dom/editing.ts` 一份. 禁用 (`dom/focus.ts` `disabledNode`, 表单的 `disabledControl` 和焦点共用: 自己有 `disabled`, 或在 `disabled` 的 fieldset 里且不在它第一个 `legend` 子元素里; 禁用的拿不到焦点) 或只读 (`dom/editing.ts` `readOnlyControl`: `readonly` 只对文本、日期时间和 number 类的 input 和 textarea 起作用, range 等其余类型忽略它) 的文本框不是可变的控件 (`mutableControl`), 打字、删除、粘贴、剪切、输入法提交、撤销重做和 execCommand 都不改它的值, 不发 `input`, execCommand 回 false; 光标移动、全选和复制照常 (HTML 标准: 用户不能编辑只读控件的值). 同 Chrome 158: 往只读框里打字或输入法提交仍发 `beforeinput` (insertText), 回车、删除、撤销和 execCommand 什么都不发; 粘贴和剪切也不发 (没和 Chrome 比过). 文本框 (`<input>` 文本类型和 `<textarea>`) 各有一份编辑历史 (`dom/history.ts`): 键盘、粘贴、剪切、输入法提交和 execCommand 的改动
   记成一步, 连续打字 (含换行) 和连续的同向删除合成一步, 选区或值在中间变过就另起一步; 快捷键 Ctrl / Cmd+Z 撤销, Ctrl / Cmd+Shift+Z 和 Ctrl / Cmd+Y
   重做, 先发可取消的 `beforeinput`, 再发 `input` (inputType `historyUndo` / `historyRedo`, data 为 null), 恢复值和那一步的选区; execCommand('undo' / 'redo')
   不发 beforeinput, queryCommandEnabled 看有没有可撤销 / 重做的一步. 脚本把值改成别的 (value、defaultValue、setRangeText、表单 reset) 丢掉这份历史,
