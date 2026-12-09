@@ -147,6 +147,7 @@ describe('where the single-app launcher sends a page call', () => {
   test('without a manager: ready, the title and shown are acknowledged; closing itself closes; lock calls go to the preview; the rest is unsupported', () => {
     assert.equal(route('window', 'ready', [], alone), 'acknowledge')
     assert.equal(route('window', 'close', [], alone), 'close')
+    assert.equal(route('window', 'requestTaken', [], alone), 'requestTaken')
     assert.equal(route('windows', 'close', [1], alone), 'close')
     assert.equal(route('windows', 'close', [2], alone), 'unsupported')
     assert.equal(route('apps', 'list', [], alone), 'unsupported')
@@ -170,6 +171,7 @@ describe('where the single-app launcher sends a page call', () => {
   test('with a manager: window state, reload and capabilities stay here, everything else goes to the manager', () => {
     assert.equal(route('window', 'minimize', [], managed), 'minimize')
     assert.equal(route('window', 'reload', [], managed), 'reload')
+    assert.equal(route('window', 'requestTaken', [], managed), 'requestTaken', 'the opening request is this launcher\'s to forget')
     assert.equal(route('capabilities', 'get', ['network'], managed), 'capabilities')
     assert.equal(route('window', 'ready', [], managed), 'manager')
     assert.equal(route('page', 'shown', [], managed), 'manager')

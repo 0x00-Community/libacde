@@ -463,6 +463,9 @@ class Launcher {
         return undefined
       case 'reload':
         return this.#reload(args[0], args[1], BackendReload.ofPage(args[2]))
+      case 'requestTaken':
+        this.#init = { ...this.#init!, request: null }
+        return undefined
       case 'serveScheme':
         return this.#serveScheme(args[0], args[1])
       case 'devreload':

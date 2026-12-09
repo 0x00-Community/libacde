@@ -217,6 +217,7 @@ export class WindowSelf {
   readonly #handlers = new Map<OwnEvent, Set<(value?: unknown) => unknown>>()
   #unmount: (() => void) | null = null
   readonly #opening: Record<string, unknown>[]
+  #handing: boolean
   #state: WindowState = 'normal'
   #bounds: WindowBounds = Object.freeze({ x: 0, y: 0, width: 0, height: 0 })
   #visible = true
@@ -258,6 +259,7 @@ export class WindowSelf {
     this.#surface = surface
     this.#page = page
     this.#opening = opening ? [opening] : []
+    this.#handing = opening !== null
     this.#output = output
     this.#addAlias = addAlias
   }
@@ -479,6 +481,10 @@ export class WindowSelf {
       set.add(handler)
       this.#handlers.set(name, set)
       const waiting = name === 'request' ? this.#opening.splice(0) : []
+      if (name === 'request' && this.#handing) {
+        this.#handing = false
+        void this.#rpc.call('window', 'requestTaken').catch(() => undefined)
+      }
       if (waiting.length) globalThis.queueMicrotask(() => waiting.forEach((request) => handler(this.#received(request))))
       return () => set.delete(handler)
     },
