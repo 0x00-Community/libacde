@@ -674,11 +674,63 @@ fn readable_sheet(e: &Engine, id: u32) -> Result<NodeId> {
     }
 }
 
+const FACE_DESCRIPTORS: [&str; 12] = [
+    "font-family",
+    "font-style",
+    "font-weight",
+    "font-stretch",
+    "font-display",
+    "unicode-range",
+    "font-feature-settings",
+    "font-variation-settings",
+    "ascent-override",
+    "descent-override",
+    "line-gap-override",
+    "size-adjust",
+];
+
+fn described_face(rule: &str) -> String {
+    let body = rule.find('{').zip(rule.rfind('}')).filter(|(open, close)| open < close).map_or("", |(open, close)| &rule[open + 1..close]);
+    let kept: String = declarations(body)
+        .into_iter()
+        .map(str::trim)
+        .filter(|declaration| declaration.split_once(':').is_some_and(|(name, _)| FACE_DESCRIPTORS.contains(&name.trim().to_ascii_lowercase().as_str())))
+        .map(|declaration| format!("{declaration}; "))
+        .collect();
+    format!("@font-face {{ {kept}}}")
+}
+
+fn declarations(body: &str) -> Vec<&str> {
+    let (mut pieces, mut start, mut depth, mut quote, mut escaped) = (Vec::new(), 0, 0i32, None, false);
+    for (at, c) in body.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, c) {
+            (_, '\\') => escaped = true,
+            (Some(open), c) if c == open => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(' | '[' | '{') => depth += 1,
+            (None, ')' | ']' | '}') => depth -= 1,
+            (None, ';') if depth <= 0 => {
+                pieces.push(&body[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    pieces.push(&body[start..]);
+    pieces.retain(|piece| !piece.trim().is_empty());
+    pieces
+}
+
 fn font_faces_at(doc: &BaseDocument, node: NodeId, path: &mut Vec<usize>, faces: &mut Vec<String>) {
     for index in 0..doc.stylesheet_rule_count(node, path).unwrap_or(0) {
         path.push(index);
         match doc.stylesheet_rule_info(node, path) {
-            Some(info) if info.interface == "CSSFontFaceRule" => faces.push(info.css_text),
+            Some(info) if info.interface == "CSSFontFaceRule" => faces.push(described_face(&info.css_text)),
             Some(info) if info.has_style_sheet => font_faces_at(doc, node, path, faces),
             _ => {}
         }
@@ -705,7 +757,7 @@ mod tests {
         loads.sort_by(|a, b| a.url.cmp(&b.url));
         let near = loads.pop().unwrap();
         let far = loads.pop().unwrap();
-        far.finish_opaque(b"body { color: red } .J8PROBE { color: blue }".to_vec());
+        far.finish_opaque(b"body { color: red } .J8PROBE { color: blue } @font-face { font-family: Probe; src: url('https://secret.example/J8PROBE;x.woff') format('woff'); font-weight: 700 }".to_vec());
         near.finish(Some(b"body { color: green }".to_vec()));
         let (far, near) = (dom.get_element_by_id("far"), dom.get_element_by_id("near"));
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -720,8 +772,22 @@ mod tests {
         assert!(refused(dom.sheet_rule(far, 1).map_err(text)));
         assert!(refused(dom.sheet_insert_rule(far, ".x { color: red }", 0).map(|n| n.to_string()).map_err(text)));
         assert!(refused(dom.sheet_delete_rule(far, 0).map(|()| String::new()).map_err(text)));
+        let faces = dom.sheet_font_faces(far).unwrap_or_default();
+        assert_eq!(faces.len(), 1, "{faces:?}");
+        assert!(faces[0].contains("Probe") && faces[0].contains("700") && !faces[0].contains("J8PROBE") && !faces[0].contains("src"), "{faces:?}");
         assert_eq!(dom.sheet_rule_count(near).ok().flatten(), Some(1), "a sheet of the page's own reach stays readable");
         assert!(dom.sheet_rule(near, 0).is_ok_and(|rule| rule.contains("green")));
+    }
+
+    #[test]
+    fn a_font_face_is_told_by_its_descriptors_alone() {
+        assert_eq!(
+            super::described_face(
+                r#"@font-face { font-family: "a;b"; src: url(x;y.woff), url("z}.woff") format("woff"); FONT-WEIGHT: 100 900; unicode-range: U+0-7F; }"#
+            ),
+            r#"@font-face { font-family: "a;b"; FONT-WEIGHT: 100 900; unicode-range: U+0-7F; }"#
+        );
+        assert_eq!(super::described_face("@font-face { src: local(x) }"), "@font-face { }");
     }
 
     #[test]
