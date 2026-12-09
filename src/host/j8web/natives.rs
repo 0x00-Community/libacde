@@ -111,19 +111,22 @@ impl HostNatives {
         let Some(sealed) = sealed else { return Err(a.throw(ErrorKind::Type, "runSealed: no script of another origin is held under that handle")) };
         let source = sealed.encoding.decode(&sealed.body).0;
         let named = if url.is_empty() || source.contains("//# sourceURL=") { source.into_owned() } else { format!("{source}\n//# sourceURL={url}") };
-        match a.eval_code(&named, CodeKind::Script) {
-            Ok(_) => Ok(()),
-            Err(Error::Syntax(message)) => {
-                log::error!(target: "js", "{url}: {message}");
-                Err(a.throw(ErrorKind::Error, "Script error."))
-            }
+        let told = match a.eval_code(&named, CodeKind::Script) {
+            Ok(_) => return Ok(()),
+            Err(Error::Terminated) => return Err(Error::Terminated),
+            Err(Error::Syntax(message) | Error::Unsupported(message)) => message,
             Err(Error::Exception) => {
                 let thrown = a.take_exception();
-                log::error!(target: "js", "{url}: {}", told_quietly(a, thrown));
-                Err(a.throw(ErrorKind::Error, "Script error."))
+                told_quietly(a, thrown)
             }
-            Err(other) => Err(other),
-        }
+            Err(Error::Parked(ticket)) => {
+                let _raised = a.unpark(ticket);
+                let thrown = a.take_exception();
+                told_quietly(a, thrown)
+            }
+        };
+        log::error!(target: "js", "{url}: {told}");
+        Err(a.throw(ErrorKind::Error, "Script error."))
     }
 
     fn module_source(url: String, source: String) {
@@ -402,6 +405,23 @@ mod tests {
         assert!(!seen.contains("J8PROBE"), "{seen}");
         assert!(seen.contains("\"caught\":[]") && seen.contains("\"fired\":0"), "{seen}");
         assert_eq!(seen.matches("Script error.").count(), 4, "{seen}");
+    }
+
+    #[test]
+    fn every_way_a_sealed_script_fails_reaches_the_page_as_script_error() {
+        let bodies: [&[u8]; 8] = [
+            b"J8PROBE`\\unicode`",
+            b"J8PROBE secret words",
+            b"throw 1",
+            b"class J8PROBE { #x; m(o) { return #x in o } }",
+            b"class J8PROBE extends Object { constructor() { (() => super())() } }",
+            b"var J8PROBE = { m() { return super.x } }; for (J8PROBE.y of []) {}",
+            b"label: { function* J8PROBE() { yield* [] } break label }",
+            b"var J8PROBE = class { static { this.x = 1 } accessor y = 1 }",
+        ];
+        let seen = sealed_runs(&bodies, "");
+        assert!(!seen.contains("J8PROBE") && !seen.contains("lib.js"), "{seen}");
+        assert_eq!(seen.matches("Script error.").count() + seen.matches("\"ran\"").count(), bodies.len(), "{seen}");
     }
 
     #[test]
