@@ -377,3 +377,40 @@ fn host_random_refuses_more_than_the_entropy_quota_whatever_length_the_page_patc
         assert!(refused.as_str().is_some_and(|said| said.starts_with("QuotaExceededError: ")), "{seen}");
     }
 }
+
+fn start_in(init: &serde_json::Value, partition: &str) -> super::Start {
+    let mut start = start(init, false, super::entitled::Entitled::launched(init));
+    let wanted = serde_json::json!({ "storage": { "key": partition } });
+    start.grants = Some(crate::host::web::grants_of(&serde_json::json!({}), &wanted));
+    start
+}
+
+const MADE: &str = r#"
+export default async function (n) {
+  const key = await n.host.crypto.run('generate', { alg: 'AES-GCM', length: 128, extractable: false, usages: ['encrypt', 'decrypt'] })
+  globalThis.seen = JSON.stringify([...new Uint8Array(key.sealed)])
+}
+"#;
+
+fn used(sealed: &serde_json::Value) -> String {
+    format!(
+        r#"
+export default async function (n) {{
+  const key = {{ type: 'secret', extractable: false, alg: 'AES-GCM', usages: ['encrypt', 'decrypt'], sealed: new Uint8Array({sealed}) }}
+  const request = {{ alg: 'AES-GCM', key, iv: new Uint8Array(12), tagLength: 128, data: new Uint8Array([1, 2, 3]) }}
+  const outcome = await n.host.crypto.run('encrypt', request).then(() => 'used', (error) => error?.code ?? String(error))
+  globalThis.seen = JSON.stringify(outcome)
+}}
+"#
+    )
+}
+
+#[test]
+fn a_crypto_key_made_by_one_app_is_refused_by_another() {
+    let probe = Probe::new("seal");
+    let init = probe.init();
+    let sealed = seen_by(start_in(&init, "app-a"), MADE);
+    assert!(sealed.as_array().is_some_and(|bytes| bytes.len() > 16), "{sealed}");
+    assert_eq!(seen_by(start_in(&init, "app-a"), &used(&sealed)), "used", "the app that made it uses it");
+    assert_eq!(seen_by(start_in(&init, "app-b"), &used(&sealed)), "DataError", "another app cannot");
+}

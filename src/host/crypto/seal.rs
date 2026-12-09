@@ -5,11 +5,14 @@ use std::sync::OnceLock;
 use super::{Failure, aes, data, invalid_access, malformed};
 use crate::host::binding::{Input, Value};
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+const UNSCOPED: u8 = 1;
 const NONCE_SIZE: usize = 12;
 const TAG_BITS: u32 = 128;
 const SEAL_KEY_SIZE: usize = 32;
-const AAD_LABEL: &[u8] = b"acde webcrypto sealed key v1";
+const AAD_LABEL: &[u8] = b"acde webcrypto sealed key v2";
+const UNSCOPED_AAD_LABEL: &[u8] = b"acde webcrypto sealed key v1";
+const SCOPE_LABEL: &[u8] = b"acde webcrypto seal scope v2";
 const SEAL_KEY_FILE: &str = "webcrypto-seal.key";
 
 type SealKey = [u8; SEAL_KEY_SIZE];
@@ -19,9 +22,23 @@ pub struct Sealer {
 }
 
 impl Sealer {
-    pub fn of(_scope: Option<&str>) -> Sealer {
-        Sealer { key: *seal_key() }
+    pub fn of(scope: Option<&str>) -> Sealer {
+        Sealer { key: scoped(seal_key(), scope) }
     }
+}
+
+fn scoped(master: &SealKey, scope: Option<&str>) -> SealKey {
+    let mut info = SCOPE_LABEL.to_vec();
+    match scope {
+        None => info.push(0),
+        Some(scope) => {
+            info.push(1);
+            info.extend_from_slice(scope.as_bytes());
+        }
+    }
+    let mut key = [0u8; SEAL_KEY_SIZE];
+    hkdf::Hkdf::<sha2::Sha256>::new(None, master).expand(&info, &mut key).expect("HKDF-SHA256 expands to 32 bytes");
+    key
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,9 +172,9 @@ pub struct Meta {
 }
 
 impl Meta {
-    fn aad(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(AAD_LABEL.len() + 8 + self.alg.len());
-        out.extend_from_slice(AAD_LABEL);
+    fn aad(&self, label: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(label.len() + 8 + self.alg.len());
+        out.extend_from_slice(label);
         out.push(self.kind.tag());
         out.push(u8::from(self.extractable));
         out.extend_from_slice(&(self.alg.len() as u32).to_be_bytes());
@@ -225,7 +242,7 @@ impl Key {
 pub fn seal(sealer: &Sealer, meta: &Meta, material: &[u8]) -> Result<Vec<u8>, Failure> {
     let mut nonce = [0u8; NONCE_SIZE];
     rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce);
-    let body = aes::gcm_encrypt(&sealer.key, &nonce, &meta.aad(), TAG_BITS, material)?;
+    let body = aes::gcm_encrypt(&sealer.key, &nonce, &meta.aad(AAD_LABEL), TAG_BITS, material)?;
     let mut out = Vec::with_capacity(1 + NONCE_SIZE + body.len());
     out.push(VERSION);
     out.extend_from_slice(&nonce);
@@ -235,13 +252,17 @@ pub fn seal(sealer: &Sealer, meta: &Meta, material: &[u8]) -> Result<Vec<u8>, Fa
 
 fn unseal(sealer: &Sealer, meta: &Meta, sealed: &[u8]) -> Result<Vec<u8>, Failure> {
     let not_sealed_here = || data("The key was not sealed by this runtime or its metadata was changed");
-    match sealed.split_first() {
-        Some((&VERSION, rest)) if rest.len() >= NONCE_SIZE + TAG_BITS as usize / 8 => {
-            let (nonce, body) = rest.split_at(NONCE_SIZE);
-            aes::gcm_decrypt(&sealer.key, nonce, &meta.aad(), TAG_BITS, body).map_err(|_| not_sealed_here())
-        }
-        _ => Err(not_sealed_here()),
+    let (key, label) = match sealed.first() {
+        Some(&VERSION) => (&sealer.key, AAD_LABEL),
+        Some(&UNSCOPED) => (seal_key(), UNSCOPED_AAD_LABEL),
+        _ => return Err(not_sealed_here()),
+    };
+    let rest = &sealed[1..];
+    if rest.len() < NONCE_SIZE + TAG_BITS as usize / 8 {
+        return Err(not_sealed_here());
     }
+    let (nonce, body) = rest.split_at(NONCE_SIZE);
+    aes::gcm_decrypt(key, nonce, &meta.aad(label), TAG_BITS, body).map_err(|_| not_sealed_here())
 }
 
 fn seal_key() -> &'static SealKey {
@@ -350,6 +371,34 @@ mod tests {
         assert!(unseal(&sealer, &meta(), &flipped).is_err());
         assert!(unseal(&sealer, &meta(), &material).is_err());
         assert!(unseal(&sealer, &meta(), &[]).is_err());
+    }
+
+    #[test]
+    fn a_key_sealed_for_one_app_opens_in_no_other() {
+        let material = [7u8; 16];
+        let sealed = seal(&Sealer::of(Some("app-a")), &meta(), &material).unwrap();
+        assert_eq!(unseal(&Sealer::of(Some("app-a")), &meta(), &sealed).unwrap(), material);
+        for other in [Some("app-b"), Some("app-a "), Some(""), None] {
+            assert!(unseal(&Sealer::of(other), &meta(), &sealed).is_err(), "{other:?} opened app-a's key");
+        }
+    }
+
+    #[test]
+    fn a_key_sealed_before_scopes_still_opens_and_a_scoped_one_cannot_pass_for_it() {
+        let material = [7u8; 16];
+        let mut nonce = [0u8; NONCE_SIZE];
+        rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce);
+        let body = aes::gcm_encrypt(seal_key(), &nonce, &meta().aad(UNSCOPED_AAD_LABEL), TAG_BITS, &material).unwrap();
+        let old = [&[UNSCOPED][..], &nonce, &body].concat();
+        for scope in [Some("app-a"), Some("app-b"), None] {
+            assert_eq!(unseal(&Sealer::of(scope), &meta(), &old).unwrap(), material, "{scope:?}");
+        }
+        let mut scoped = seal(&Sealer::of(Some("app-a")), &meta(), &material).unwrap();
+        assert_eq!(scoped[0], VERSION);
+        scoped[0] = UNSCOPED;
+        for scope in [Some("app-a"), Some("app-b"), None] {
+            assert!(unseal(&Sealer::of(scope), &meta(), &scoped).is_err(), "{scope:?}");
+        }
     }
 
     #[test]

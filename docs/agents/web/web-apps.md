@@ -791,6 +791,10 @@
     密钥材料不在 JS 里: `CryptoKey` 的槽存的是 Rust 封好的密文 (`src/host/crypto/seal.rs`: 版本字节、12 字节随机数、AES-256-GCM,
     附加数据是密钥的 type、extractable、算法名和用途集合; 封装密钥每个用户一份, `$XDG_DATA_HOME/acde/webcrypto-seal.key`, 0600, 不覆盖地建一次,
     建不了时这次进程用内存里的一把并记警告). 克隆、`postMessage`、IndexedDB 带的也是这份密文. 改了元数据的密文打不开 (`DataError`).
+    封的时候不直接用这把主密钥, 而是按应用派生 (版本 2): HKDF-SHA256, info 是标签加 realm 的封装范围, 范围是启动器给的存储分区名
+    (`app-<id>`、`desktop-<id>`、`backend-<id>`、`lock`, 经 grants 的 `seal` 进 realm; frame 随父 realm, worker 随页面, 所以同一个 web 里互传的密钥都打得开,
+    没有范围的 realm 另有一把), 别的应用拿到这份密文也打不开 (`DataError`). 这次改动之前封的 (版本 1, 直接用主密钥) 照样能读, 任何 realm 都打得开;
+    新封的一律是版本 2. 回到老版本的运行时读不了版本 2 的密钥.
     这次改动之前存进 IndexedDB 的密钥是明文, 现在打不开 (`DataError`), 不在读时重新封 (那样页面就能让 Rust 封任意字节).
   - 原生一侧 (`src/host/crypto/`): `digest(name, data)` 和 `run(op, request)` 两个方法, 都返回 `Later`, 在 `acde-crypto` 线程上算: 每个调用它的 JS 线程 (页面、iframe、worker 各一个) 有自己的一条通道 (`offload::Lanes`, 按调用线程分), 每条至多 2 个线程, 空闲 2 秒就退出; 一个领域的长任务只占它自己那条, 别的领域的 crypto 照常算. 原生一侧还给每个任务的输入设了上限 (RSA 生成的指数和模长、PSS 盐长、PBKDF2、HMAC 密钥), 单个任务的时长有界.
     `op` 是 `generate` / `import` / `export` / `encrypt` / `decrypt` / `sign` / `verify` / `deriveBits` / `deriveKey` / `wrap` / `unwrap`, `request` 是一个对象 (`alg`、`hash`、`curve`、
