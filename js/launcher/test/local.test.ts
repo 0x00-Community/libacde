@@ -455,7 +455,7 @@ describe('the local session of acdev dev: a desktop and its apps in one host win
     assert.deepEqual(told.map((e) => e.type), ['windowtitle', 'windowmenus'])
     assert.equal(told[0]!['title'], 'Draft')
     await desktop.link.call('windows', 'invokeMenu', [{ window: appa.window }, 'file', 'open'])
-    assert.deepEqual(appa.link.pump().filter((e) => e.type === 'menuinvoke').map((e) => [e['menu'], e['item']]), [['file', 'open']])
+    assert.deepEqual(appa.link.pump().filter((e) => e.type === 'menuinvoke').map((e) => [e['menu'], e['item'], e['user']]), [['file', 'open', true]])
     local.end(0)
   })
 })

@@ -724,14 +724,14 @@ class Launcher {
     for (const event of [...replayed, ...this.#held.splice(0)]) thread.post(event)
   }
 
-  #invokeMenu(menu: unknown, item: unknown): void {
-    this.#thread?.activate()
+  #invokeMenu(menu: unknown, item: unknown, user: boolean): void {
+    if (user) this.#thread?.activate()
     void this.#rpc?.call('window', 'menu', [menu, item]).catch(() => undefined)
   }
 
   #appKey(event: ShellEvent): void {
     const title = event['title']
-    if (event.type === 'menuselect') return this.#invokeMenu(event['key'], title)
+    if (event.type === 'menuselect') return this.#invokeMenu(event['key'], title, true)
     if (title !== 'app') return
     this.#thread?.activate()
     this.#thread?.post(event)
@@ -749,7 +749,7 @@ class Launcher {
       else if (event.type === 'lend' && !this.#desktop) this.#lending.lend([event as unknown as Lent], event['fds'])
       else if (event.type === 'unlend' && !this.#desktop) this.#lending.unlend(String(event['name'] ?? ''))
       else if (event.type === 'visibility' && !this.#desktop) void this.#rpc?.call('window', 'visible', [event['visible'] === true]).catch(() => undefined)
-      else if (event.type === 'menuinvoke' && !this.#desktop) this.#invokeMenu(event['menu'], event['item'])
+      else if (event.type === 'menuinvoke' && !this.#desktop) this.#invokeMenu(event['menu'], event['item'], event['user'] === true)
       else if (APP_PAGE_EVENTS.has(event.type) && !this.#desktop) this.#thread?.post(event)
       else if (this.#desktop) this.#toDesktop(this.#snapshots.toDesktop(event as ShellEvent))
     }

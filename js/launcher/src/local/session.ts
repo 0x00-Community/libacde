@@ -661,7 +661,7 @@ export class LocalSession implements PeerSide {
       case 'windows.screenshot':
         return this.#screenshot(args[0])
       case 'windows.invokeMenu':
-        return this.#invokeMenu(args)
+        return this.#invokeMenu(args, desktop)
       case 'desktops.list':
         return { desktops: [{ id: this.#registry.desktop.desktop.id, name: this.#registry.desktop.desktop.name }], current: this.#registry.desktop.desktop.id }
       case 'session.others':
@@ -682,12 +682,12 @@ export class LocalSession implements PeerSide {
     return { path, width, height }
   }
 
-  #invokeMenu(args: readonly unknown[]): null {
+  #invokeMenu(args: readonly unknown[], byDesktop: boolean): null {
     const target = (args[0] ?? {}) as { window?: unknown; pid?: unknown }
     const window = typeof target === 'number' ? target : target.window
     const owner = this.#apps().find((r) => r.window === window || r.view.windows.has(Number(window)))
     if (!owner) throw notFound('windows.invokeMenu: no app owns that window')
-    owner.link.push({ type: 'menuinvoke', menu: args[1] ?? null, item: args[2] ?? null })
+    owner.link.push({ type: 'menuinvoke', menu: args[1] ?? null, item: args[2] ?? null, user: byDesktop })
     return null
   }
 
