@@ -274,8 +274,9 @@ impl Exchange {
             }
             use crate::host::app_backend::Event as BackendEvent;
             let reply = crate::host::app_backend::request(app, *port, self.method, self.path, headers, self.body.map(|body| body.to_vec()))
-                .await.map_err(Stop::Failed)?;
-            let BackendEvent::Head { status, headers } = reply.next().await.map_err(Stop::Failed)? else {
+                .await
+                .map_err(Stop::Failed)?;
+            let BackendEvent::Head { status, headers } = reply.next().await.map_err(|why| Stop::Failed(format!("{why} before it answered")))? else {
                 return Err(Stop::Failed("the application backend sent no response headers".into()));
             };
             let status_text = ntex::http::StatusCode::from_u16(status).ok().and_then(|status| status.canonical_reason()).unwrap_or_default();
@@ -283,12 +284,14 @@ impl Exchange {
                 return Err(Stop::Gone);
             }
             loop {
-                let event = match reply.next().await.map_err(Stop::Failed)? {
+                let event = match reply.next().await.map_err(|why| Stop::Failed(format!("{why} in the middle of its response")))? {
                     BackendEvent::Chunk(bytes) => Event::Chunk(bytes),
                     BackendEvent::End => return if events.emit(Event::End).await { Ok(()) } else { Err(Stop::Gone) },
                     BackendEvent::Head { .. } => return Err(Stop::Failed("the application backend sent a second response header".into())),
                 };
-                if !events.emit(event).await { return Err(Stop::Gone); }
+                if !events.emit(event).await {
+                    return Err(Stop::Gone);
+                }
             }
         }
         static NEXT: AtomicU32 = AtomicU32::new(0);

@@ -20,6 +20,9 @@
   (一分钟第 4 次停、`self` 后端自己退出、窗口关闭、起不来) 经 `endAppBackend` 告诉运行时, 等着的请求马上失败, 原因带上一次怎么停的
   (`exited with code 4`、`was stopped`); 从没起过的路由直接失败. 停一个正在等计时器或 I/O 的后端要等到它下一次跑 JS (j8 的终止只在执行时生效),
   所以冷启动途中重载的窗口要等旧后端的那个计时器到点.
+- 请求还没答完后端就停了: 页面照标准得 `TypeError: Failed to fetch` (已给了响应头的是响应体流出错), 控制台警告写清是哪个请求、后端怎么停的和停在哪一步
+  (`GET /api/x: the app's backend: the application backend exited with code 3 before it answered`, 已开始回时是 `in the middle of its response`;
+  后端自己的 `fetch` 在回到一半时出错是 `failed (its log has the error)`). 原因取自 `Endpoint` 的 `ended`, 在清 `pending` 以前记下.
 - `acde:backend` 只在后端可导入。 `info` 提供应用 ID、入口、运行时 PID、平台、架构、包根、数据目录和清单声明的环境。
   环境值中的 `${ACDE_APP_DATA}` 展开到应用持久目录。 `data` 的读、写、列目录和建目录相对自己的持久目录，链接不能跳到别的目录；
   历史应用的数据由用户选择导出后导入。 `call` 支持启动器原有的同应用操作，文件选择仍检查 `fs.paths`。

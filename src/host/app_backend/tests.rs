@@ -287,3 +287,70 @@ fn a_backend_that_never_becomes_ready_fails_its_requests_at_the_limit() {
     forget(route);
     fs::remove_dir_all(scratch).unwrap();
 }
+
+fn fetched(route: &str, path: &str) -> (Option<u16>, String, Option<String>) {
+    let (send, receive) = std::sync::mpsc::channel();
+    let client = FetchClient::default();
+    client
+        .request(
+            Dial::App { app: route.into(), port: PORT },
+            "GET".into(),
+            path.into(),
+            vec![],
+            None,
+            Arc::new(move |event, done| {
+                let sent = send.send(event).is_ok();
+                _ = done.send(());
+                sent
+            }),
+        )
+        .unwrap();
+    let (mut status, mut body) = (None, Vec::new());
+    loop {
+        match receive.recv_timeout(Duration::from_secs(15)).unwrap() {
+            FetchEvent::Head { status: got, .. } => status = Some(got),
+            FetchEvent::Chunk(chunk) => body.extend_from_slice(&chunk),
+            FetchEvent::End => return (status, String::from_utf8_lossy(&body).into_owned(), None),
+            FetchEvent::Error(message) => return (status, String::from_utf8_lossy(&body).into_owned(), Some(message)),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_backend_that_ends_before_or_while_it_answers_is_named_with_how_it_ended() {
+    let route = "app-backend:995";
+    let server = r#"import { exit } from 'acde:backend'
+export default {
+  fetch(request) {
+    const path = new URL(request.url).pathname
+    if (path === '/before') {
+      setTimeout(() => exit(3), 100)
+      return new Promise(() => {})
+    }
+    if (path === '/during') {
+      return new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(new TextEncoder().encode('part'))
+        setTimeout(() => exit(5), 100)
+      } }))
+    }
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode('part'))
+      setTimeout(() => controller.error(new Error('broken on purpose')), 100)
+    } }))
+  },
+}
+"#;
+    let scratch = launched(route, "ends", server);
+    assert_eq!(
+        fetched(route, "/broken"),
+        (Some(200), "part".into(), Some("the application backend failed (its log has the error) in the middle of its response".into()))
+    );
+    assert_eq!(fetched(route, "/before"), (None, String::new(), Some("the application backend exited with code 3 before it answered".into())));
+    stopped(route);
+    launch(route, "ends", &scratch);
+    assert_eq!(fetched(route, "/during"), (Some(200), "part".into(), Some("the application backend exited with code 5 in the middle of its response".into())));
+    stopped(route);
+    forget(route);
+    fs::remove_dir_all(scratch).unwrap();
+}

@@ -150,19 +150,22 @@ pub(crate) enum Event {
 
 pub(crate) struct Incoming {
     events: async_channel::Receiver<Event>,
-    _request: Option<RequestGuard>,
+    request: Option<RequestGuard>,
 }
 
 impl Incoming {
     pub async fn next(&self) -> Result<Event, String> {
-        self.events.recv().await.map_err(|_| "the application backend closed the response".to_owned())
+        self.events.recv().await.map_err(|_| match self.request.as_ref().and_then(|RequestGuard(endpoint, _)| endpoint.ended.get()) {
+            Some(reason) => format!("the application backend {reason}"),
+            None => "the application backend failed (its log has the error)".to_owned(),
+        })
     }
 
     fn refused(status: u16) -> Self {
         let (send, events) = async_channel::bounded(2);
         _ = send.try_send(Event::Head { status, headers: Vec::new() });
         _ = send.try_send(Event::End);
-        Self { events, _request: None }
+        Self { events, request: None }
     }
 }
 
@@ -398,7 +401,7 @@ async fn respond(
     if !handler.call(vec![id.into(), method.into(), path.into(), Value::Array(headers), bytes.map(Value::from).unwrap_or(Value::Null)]) {
         return Err("the application backend stopped before it took the request".into());
     }
-    Ok(Incoming { events, _request: Some(guard) })
+    Ok(Incoming { events, request: Some(guard) })
 }
 
 j8::runtime! {
