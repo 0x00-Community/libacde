@@ -19,6 +19,7 @@ import { PageCalls } from './app/page'
 import { Lending } from './app/lending'
 import type { WireMenu } from '../../page/src/contract'
 import { LaunchArgs } from './args'
+import { pastesFromMenu } from './app/paste'
 import { askDialog, asked, refused, route, shotData, unsupported, wallpaperOf, wantsData, type ShotSize } from './app/calls'
 import {
   APP_PAGE_EVENTS, rejectingCalls, sessionOf, windowGrant, type ManagerEvent, type ManagerLink, type ServiceShape, type Session,
@@ -74,6 +75,7 @@ class Launcher {
   readonly #trace = DevTrace.of(process.env, (line) => process.stderr.write(line))
   #rpc: Rpc | null = null
   #thread: WebThreadHandle | null = null
+  #menus: readonly WireMenu[] = []
   #init: WebInit | null = null
   #window = 0
   #closing = false
@@ -439,7 +441,8 @@ class Launcher {
         this.#title = String(args[0] ?? '') || this.#title
         return undefined
       case 'menus':
-        return this.#shell.setMenus?.(this.#window, JSON.stringify((Array.isArray(args[0]) ? args[0] : []) as WireMenu[]))
+        this.#menus = (Array.isArray(args[0]) ? args[0] : []) as WireMenu[]
+        return this.#shell.setMenus?.(this.#window, JSON.stringify(this.#menus))
       case 'page':
         return this.#pages.call(method, args)
       case 'actions':
@@ -725,7 +728,8 @@ class Launcher {
   }
 
   #invokeMenu(menu: unknown, item: unknown, user: boolean): void {
-    if (user) this.#thread?.activate()
+    if (user && pastesFromMenu(this.#menus, menu, item, sys().platform === 'darwin')) this.#thread?.paste()
+    else if (user) this.#thread?.activate()
     void this.#rpc?.call('window', 'menu', [menu, item]).catch(() => undefined)
   }
 

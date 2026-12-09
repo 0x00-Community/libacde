@@ -147,7 +147,7 @@ crate::host::binding::natives! { pub(crate) PICKER_NATIVES:
     }
     "pasted" => fn pasted(args) {
         let picker = PICKER.with(|p| p.borrow().clone()).ok_or_else(|| Error::new(ErrorKind::Error, "picker: not given to this web"))?;
-        if !crate::host::activation::transient() {
+        if crate::host::activation::paste("pasted", crate::host::activation::Flavour::Files).is_err() {
             return Ok(Value::Array(Vec::new()));
         }
         let (later, settle) = Later::deferred();

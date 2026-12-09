@@ -7,6 +7,14 @@ use crate::model::Event;
 
 const TRANSIENT: Duration = Duration::from_secs(5);
 
+const KEY_V: u32 = 47;
+const KEY_INSERT: u32 = 110;
+const CTRL: u8 = 1;
+const SHIFT: u8 = 2;
+const ALT: u8 = 4;
+const META: u8 = 8;
+const MODIFIERS: [(u32, u8); 8] = [(29, CTRL), (97, CTRL), (42, SHIFT), (54, SHIFT), (56, ALT), (100, ALT), (125, META), (126, META)];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Realm {
     Desktop,
@@ -25,6 +33,42 @@ impl Realm {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Flavour<'a> {
+    Types,
+    Mime(&'a str),
+    Files,
+}
+
+struct Paste {
+    at: Instant,
+    types: bool,
+    files: bool,
+    read: Vec<String>,
+}
+
+impl Paste {
+    fn new(at: Instant) -> Self {
+        Self { at, types: false, files: false, read: Vec::new() }
+    }
+
+    fn take(&mut self, flavour: Flavour<'_>) -> bool {
+        let taken = match flavour {
+            Flavour::Types => &mut self.types,
+            Flavour::Files => &mut self.files,
+            Flavour::Mime(mime) => {
+                let mime = mime.trim().to_ascii_lowercase();
+                if self.read.contains(&mime) {
+                    return false;
+                }
+                self.read.push(mime);
+                return true;
+            }
+        };
+        !std::mem::replace(taken, true)
+    }
+}
+
 #[derive(Default)]
 struct State {
     last: Option<Instant>,
@@ -32,11 +76,53 @@ struct State {
     focused: Option<bool>,
     locked: bool,
     relock: bool,
+    held: Vec<u32>,
+    paste: Option<Paste>,
 }
 
 impl State {
     fn transient(&self, now: Instant) -> bool {
         self.last.is_some_and(|last| now.saturating_duration_since(last) < TRANSIENT)
+    }
+
+    fn holds(&self, modifier: u8) -> bool {
+        self.held.iter().any(|code| MODIFIERS.iter().any(|&(held, bit)| held == *code && bit == modifier))
+    }
+
+    fn track(&mut self, event: &Event) {
+        let Some(code) = event.code.filter(|code| MODIFIERS.iter().any(|(held, _)| held == code)) else { return };
+        match &*event.kind {
+            "keydown" if !self.held.contains(&code) => self.held.push(code),
+            "keyup" => self.held.retain(|held| *held != code),
+            _ => {}
+        }
+    }
+
+    fn pastes(&self, event: &Event) -> bool {
+        if event.kind != "keydown" {
+            return false;
+        }
+        let (ctrl, shift, alt, meta) = (self.holds(CTRL), self.holds(SHIFT), self.holds(ALT), self.holds(META));
+        if cfg!(target_os = "macos") {
+            return meta && !ctrl && is_v(event);
+        }
+        (ctrl && !meta && is_v(event)) || (shift && !ctrl && !alt && !meta && event.code == Some(KEY_INSERT))
+    }
+
+    fn open_paste(&mut self, now: Instant) {
+        self.paste = Some(Paste::new(now));
+    }
+
+    fn pasting(&mut self, now: Instant) -> Option<&mut Paste> {
+        self.paste.as_mut().filter(|paste| now.saturating_duration_since(paste.at) < TRANSIENT)
+    }
+}
+
+fn is_v(event: &Event) -> bool {
+    let typed = event.key.as_deref().filter(|key| key.chars().next().is_some_and(|c| c >= ' ' && c != '\x7f'));
+    match typed {
+        Some(key) => key.eq_ignore_ascii_case("v"),
+        None => event.code == Some(KEY_V),
     }
 }
 
@@ -67,8 +153,22 @@ impl User {
         }
     }
 
+    pub(crate) fn paste(&self) {
+        if self.realm != Realm::Frame {
+            let now = Instant::now();
+            let mut state = self.state();
+            state.last = Some(now);
+            state.focused = None;
+            state.open_paste(now);
+        }
+    }
+
     fn note(&self, event: &Event, now: Instant) {
         let mut state = self.state();
+        state.track(event);
+        if self.realm != Realm::Frame && state.pastes(event) {
+            state.open_paste(now);
+        }
         match &*event.kind {
             "pointerdown" => state.pressed = true,
             "pointerup" | "pointercancel" => state.pressed = false,
@@ -76,6 +176,8 @@ impl User {
             "deactivate" => {
                 state.focused = Some(false);
                 state.pressed = false;
+                state.held.clear();
+                state.paste = None;
             }
             "pointerlock" => {
                 let lost = event.title.as_deref() == Some("lost");
@@ -150,11 +252,15 @@ pub(crate) fn require(what: &str) -> Result<(), Error> {
     decide(what, |state, now| if state.transient(now) { Ok(()) } else { Err(NO_GESTURE) })
 }
 
-pub(crate) fn require_focused(what: &str) -> Result<(), Error> {
-    decide(what, |state, now| match (state.focused, state.transient(now)) {
-        (Some(false), _) => Err("the window is not focused"),
-        (_, true) => Ok(()),
-        (_, false) => Err(NO_GESTURE),
+pub(crate) fn paste(what: &str, flavour: Flavour<'_>) -> Result<(), Error> {
+    decide(what, |state, now| {
+        if state.focused == Some(false) {
+            return Err("the window is not focused");
+        }
+        let Some(paste) = state.pasting(now) else {
+            return Err("the user did not paste (the platform's paste keys or a Paste menu item in the last 5 s)");
+        };
+        if paste.take(flavour) { Ok(()) } else { Err("this paste already read that from the clipboard") }
     })
 }
 
@@ -257,7 +363,8 @@ mod tests {
             assert!(!transient(), "the desktop's paste window still follows its real input");
             assert!(consume("requestState(fullscreen)").is_ok());
             assert!(drag("startDrag").is_ok());
-            assert!(require_focused("readClipboard").is_ok());
+            assert!(paste("readClipboard", Flavour::Types).is_ok());
+            assert!(paste("readClipboard", Flavour::Types).is_ok(), "the desktop reads as it needs");
         });
     }
 
@@ -273,17 +380,80 @@ mod tests {
         });
     }
 
+    fn key(kind: &str, code: u32, key: &str) -> Event {
+        Event { kind: kind.to_owned().into(), code: Some(code), key: Some(key.to_owned()), ..Default::default() }
+    }
+
+    fn paste_keys() -> [Event; 2] {
+        if cfg!(target_os = "macos") {
+            [key("keydown", 125, "Meta"), key("keydown", KEY_V, "v")]
+        } else {
+            [key("keydown", 29, "Control"), key("keydown", KEY_V, "v")]
+        }
+    }
+
     #[test]
-    fn an_unfocused_window_does_not_read_the_clipboard() {
+    fn only_the_platforms_paste_keys_open_a_paste() {
+        page(Realm::Window, |_| {
+            let wrong = if cfg!(target_os = "macos") { 29 } else { 125 };
+            for keys in [
+                vec![key("keydown", KEY_V, "v")],
+                vec![key("keydown", 42, "Shift"), key("keydown", KEY_V, "V")],
+                vec![key("keydown", wrong, "x"), key("keydown", KEY_V, "v")],
+                vec![key("keydown", 46, "c")],
+            ] {
+                note(&keys);
+                assert!(paste("readClipboard", Flavour::Types).is_err(), "{keys:?}");
+                note(&[event("deactivate", None), event("activate", None)]);
+            }
+            note(&paste_keys());
+            assert!(paste("readClipboard", Flavour::Types).is_ok());
+            let [modifier, _] = paste_keys();
+            let away = [event("deactivate", None), event("activate", None)];
+            note(&away);
+            note(&[modifier.clone(), key("keyup", KEY_V, "v"), key("keyup", modifier.code.unwrap(), "x"), key("keydown", KEY_V, "v")]);
+            assert!(paste("readClipboard", Flavour::Mime("text/plain")).is_err(), "the modifier was let go");
+            note(&[modifier.clone(), key("keydown", 47, "\u{16}")]);
+            assert!(paste("readClipboard", Flavour::Mime("text/plain")).is_ok(), "a control character falls back to the key's position");
+            note(&away);
+            note(&[modifier, key("keydown", 47, "k")]);
+            assert!(paste("readClipboard", Flavour::Mime("text/plain")).is_err(), "a layout that types k there does not paste");
+        });
+        if !cfg!(target_os = "macos") {
+            page(Realm::Window, |_| {
+                note(&[key("keydown", 42, "Shift"), key("keydown", KEY_INSERT, "Insert")]);
+                assert!(paste("readClipboard", Flavour::Types).is_ok(), "Shift+Insert pastes");
+            });
+        }
+    }
+
+    #[test]
+    fn a_paste_reads_each_flavour_once_while_it_lasts() {
         page(Realm::Window, |user| {
-            note(&[event("keydown", Some("v")), event("deactivate", None)]);
-            assert!(require("setClipboard").is_ok());
-            assert!(require_focused("readClipboard").is_err());
-            note(&[event("activate", None)]);
-            assert!(require_focused("readClipboard").is_ok());
+            note(&paste_keys());
+            assert!(paste("clipboardTypes", Flavour::Types).is_ok());
+            assert!(paste("clipboardTypes", Flavour::Types).is_err());
+            assert!(paste("readClipboard", Flavour::Mime("text/plain")).is_ok());
+            assert!(paste("readClipboard", Flavour::Mime("Text/Plain ")).is_err(), "the same flavour however it is spelt");
+            assert!(paste("readClipboard", Flavour::Mime("image/png")).is_ok());
+            assert!(paste("pasted", Flavour::Files).is_ok());
+            assert!(paste("pasted", Flavour::Files).is_err());
+            note(&[key("keydown", KEY_V, "v")]);
+            assert!(paste("readClipboard", Flavour::Mime("text/plain")).is_ok(), "a new paste, a new read");
+            user.state().paste.as_mut().unwrap().at = Instant::now() - TRANSIENT;
+            assert!(paste("readClipboard", Flavour::Mime("text/html")).is_err(), "a paste lasts {TRANSIENT:?}");
+            note(&paste_keys());
             note(&[event("deactivate", None)]);
+            assert!(paste("readClipboard", Flavour::Mime("text/html")).is_err(), "leaving the window ends the paste");
             user.grant();
-            assert!(require_focused("readClipboard").is_ok(), "Edit > Paste from the desktop's menu bar, which took the focus");
+            assert!(paste("readClipboard", Flavour::Mime("text/html")).is_err(), "a menu click is no paste");
+            user.paste();
+            assert!(paste("readClipboard", Flavour::Mime("text/html")).is_ok(), "Edit > Paste from a menu the desktop drew, which took the focus");
+            assert!(transient(), "and activates the page");
+        });
+        page(Realm::Frame, |user| {
+            user.paste();
+            assert!(paste("readClipboard", Flavour::Types).is_err(), "the launcher pastes into windows, not frames");
         });
     }
 

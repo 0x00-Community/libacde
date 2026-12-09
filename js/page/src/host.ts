@@ -100,7 +100,7 @@ export class Host {
     const editing = this.#page.editing
     const ctrl = !!(modifiers.ctrl || modifiers.meta)
     const lower = key.toLowerCase()
-    const clip = ctrl && (lower === 'c' || lower === 'x' || lower === 'v') ? lower : null
+    const clip = ctrl && (lower === 'c' || lower === 'x') ? lower : Host.pastes(key, modifiers, this.mac) ? 'v' : null
     const typesNothing = !this.mac && !!modifiers.alt && !ctrl
     const copy = () => void this.#text.clipboard(target, clip!).catch((error) => Host.report(error))
     const field = !!editing.textField(target as never) || editing.editable(target as never)
@@ -110,6 +110,12 @@ export class Host {
     if (keycode !== null && this.onMenuKey(keycode, modifiers)) return
     if (clip) return copy()
     if (typesNothing) editing.editKey(target as never, key, ctrl, !!modifiers.shift)
+  }
+
+  static pastes(key: string, modifiers: Modifiers, mac: boolean): boolean {
+    if (mac) return !!modifiers.meta && !modifiers.ctrl && key.toLowerCase() === 'v'
+    if (modifiers.ctrl && !modifiers.meta && key.toLowerCase() === 'v') return true
+    return key === 'Insert' && !!modifiers.shift && !modifiers.ctrl && !modifiers.alt && !modifiers.meta
   }
 
   static onMac(): boolean {

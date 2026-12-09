@@ -98,8 +98,7 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
   前端经 `platform::Window` 的 `start_drag_with_files` / `set_clipboard_with_files` 收它们; 这两个和 `clipboard_files` 有默认实现 (丢掉文件、照旧发
   `SurfaceCommand::StartDrag` / `SetClipboard`, 只有文件、没有数据或条目时什么都不发, 和以前一样; `clipboard_files` 没有文件), 所以 `SurfaceCommand` 的形状不变, acdes 和 C 接口不用跟着改.
 - 系统剪贴板上的文件 (粘贴): 页面胶水在 paste 事件派发前调 `natives.picker.pasted()`, 和拖放一样借出并放进 `clipboardData` (`File` 和只读句柄,
-  见上). 路径由 Rust 自己向前端要 (`Window::clipboard_files`), 页面给不了; 而且只在这个 web 5 秒内收到过 `keydown` / `pointerdown` 时才借 (`picker.rs`
-  `note_input`, 和拖放的 `note_drop` 同在 `pump` 里记), 否则回空. 前端不给 (会话、Windows) 时没有文件, 只有文字和图片照旧.
+  见上). 路径由 Rust 自己向前端要 (`Window::clipboard_files`), 页面给不了; 而且只在这次粘贴还没借过文件时才借 (`activation.rs` 的粘贴会话, 见 `docs/agents/web/web-apps.md`「剪贴板」), 否则回空. 前端不给 (会话、Windows) 时没有文件, 只有文字和图片照旧.
 - `File.type`: 拖放的 `File`、句柄的 `getFile()`、`<input type=file>` 和 `showOpenFilePicker` 的文件都按名字取类型, 照 Chrome 给用户选的文件的查法
   (`mimedb.ts` `FileTypes.fileType`, Chromium `net/base/mime_util.cc` 的 `GetMimeTypeFromExtension`): 只看最后一个 `.` 后的扩展名 (不分大小写, 没有点是 `''`),
   先查 Chrome 的 primary 表 (png、jpg、webp、svg、mp4、csv … 盖过系统), 再问系统 (Windows 是扩展名登记的 `Content Type`, 别处是 shared-mime-info 按

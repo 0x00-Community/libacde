@@ -95,6 +95,10 @@ crate::host::binding::natives! { pub(super) WEBS:
         page(args, |p| p.user.grant());
         Ok(Value::Undefined)
     }
+    "pasteWeb" => fn paste_web(args) {
+        page(args, |p| p.user.paste());
+        Ok(Value::Undefined)
+    }
     "terminateWeb" => fn terminate_web(args) {
         page(args, |p| p.stop.kill(&p.mailbox));
         Ok(Value::Undefined)

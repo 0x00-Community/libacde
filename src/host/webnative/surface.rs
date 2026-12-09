@@ -511,15 +511,15 @@ crate::host::binding::natives! { pub(crate) SURFACE:
         Ok(Value::Undefined)
     }
     "clipboardTypes" => fn surface_clipboard_types(a) {
-        activation::require_focused("clipboardTypes")?;
+        activation::paste("clipboardTypes", activation::Flavour::Types)?;
         let (later, settle) = Later::deferred();
         let reply = answer_within(settle, CLIPBOARD_WAIT, Vec::new(), |types: Vec<String>| types.into());
         surface(|surface| surface.clipboard_types(Box::new(reply)))?;
         Ok(Value::Later(later))
     }
     "readClipboard" => fn surface_read_clipboard(a) {
-        activation::require_focused("readClipboard")?;
         let mime = a.string(0);
+        activation::paste("readClipboard", activation::Flavour::Mime(&mime))?;
         let (later, settle) = Later::deferred();
         let reply = answer_within(settle, CLIPBOARD_WAIT, None, |data: Option<Vec<u8>>| data.map_or(Value::Null, Value::from));
         surface(|surface| surface.read_clipboard(mime, Box::new(reply)))?;
@@ -588,6 +588,17 @@ mod tests {
         fn push(&self, event: Event) {
             self.events.lock().unwrap().push(event);
         }
+
+        fn key(&self, kind: &str, code: u32, key: &str) {
+            self.push(Event { kind: kind.to_owned().into(), code: Some(code), key: Some(key.to_owned()), ..Default::default() });
+        }
+
+        fn paste(&self) {
+            let (modifier, name) = if cfg!(target_os = "macos") { (125, "Meta") } else { (29, "Control") };
+            self.key("keydown", modifier, name);
+            self.key("keydown", 47, "v");
+            self.key("keyup", 47, "v");
+        }
     }
 
     struct Recording(Arc<Heard>);
@@ -653,19 +664,39 @@ mod tests {
     const TRY: &str = "(call) => { try { call(); return 'sent' } catch (error) { return error.code ?? error.message } }";
 
     #[test]
-    fn a_page_reads_the_clipboard_only_after_real_input() {
-        with_window(Realm::Window, |heard, eval, _| {
-            assert_eq!(eval("attempt(() => surface.readClipboard('text/plain'))"), "NotAllowedError");
-            assert_eq!(eval("attempt(() => surface.clipboardTypes())"), "NotAllowedError");
-            assert!(heard.commands().is_empty(), "nothing reached the clipboard: {:?}", heard.commands());
-            heard.input("keydown", Some("v"));
+    fn a_page_reads_the_clipboard_only_for_a_paste_gesture_and_each_flavour_once() {
+        with_window(Realm::Window, |heard, eval, user| {
+            let read = |mime: &str| eval(&format!("attempt(() => surface.readClipboard('{mime}'))"));
+            let types = || eval("attempt(() => surface.clipboardTypes())");
+            assert_eq!(read("text/plain"), "NotAllowedError");
+            assert_eq!(types(), "NotAllowedError");
+            heard.key("keydown", 47, "v");
+            heard.key("keydown", 30, "a");
+            heard.input("pointerdown", None);
             eval("surface.pump()");
-            assert_eq!(eval("attempt(() => surface.clipboardTypes())"), "sent");
-            assert_eq!(eval("attempt(() => surface.readClipboard('text/plain'))"), "sent");
-            assert_eq!(heard.commands(), ["clipboardTypes", "readClipboard"], "one paste reads more than once");
+            assert_eq!(types(), "NotAllowedError", "plain keys and clicks are no paste");
+            assert_eq!(read("text/plain"), "NotAllowedError", "plain keys and clicks are no paste");
+            user.grant();
+            assert_eq!(read("text/plain"), "NotAllowedError", "a menu click the launcher hands over is no paste");
+            assert!(heard.commands().is_empty(), "nothing reached the clipboard: {:?}", heard.commands());
+            heard.paste();
+            eval("surface.pump()");
+            assert_eq!(types(), "sent");
+            assert_eq!(types(), "NotAllowedError", "one paste lists the flavours once");
+            assert_eq!(read("text/plain"), "sent");
+            assert_eq!(read("image/png"), "sent");
+            assert_eq!(read("text/plain"), "NotAllowedError", "one paste reads each flavour once");
+            heard.key("keydown", 47, "v");
+            eval("surface.pump()");
+            assert_eq!(read("text/plain"), "sent", "the next paste, modifier still held, reads again");
             heard.input("deactivate", None);
             eval("surface.pump()");
-            assert_eq!(eval("attempt(() => surface.readClipboard('text/plain'))"), "NotAllowedError", "a window in the background reads nothing");
+            assert_eq!(read("image/png"), "NotAllowedError", "a window in the background reads nothing");
+            heard.input("activate", None);
+            heard.key("keydown", 47, "v");
+            eval("surface.pump()");
+            assert_eq!(read("text/plain"), "NotAllowedError", "the modifiers held before the window left are let go");
+            assert_eq!(heard.commands(), ["clipboardTypes", "readClipboard", "readClipboard", "readClipboard"]);
         });
     }
 

@@ -14,6 +14,7 @@ export interface WebThreadHandle {
   post(message: unknown): void
   answerDialog(token: number, answer: string): void
   activate(): void
+  paste(): void
   terminate(): void
   busyMs(): number
   cpuMs(): number

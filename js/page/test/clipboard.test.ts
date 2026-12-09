@@ -5,6 +5,7 @@ import type { OutgoingFile } from '@acde/dom'
 import type { ClipboardBytes, Shell } from '../src/native.ts'
 import type { Dropped, HandOver } from '../src/pagecalls.ts'
 import { TextEntry } from '../src/text.ts'
+import { Host } from '../src/host.ts'
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
@@ -158,4 +159,16 @@ test('copy with no handler writes no files; a paste gets the files the host lent
   })
   await entry.clipboard(web.run('document.getElementById("editor")'), 'c')
   assert.equal(host.files.length, 0)
+})
+
+test('the glue pastes on the keys the runtime opens a paste for', () => {
+  const held = (given: Partial<Record<'shift' | 'ctrl' | 'alt' | 'meta', boolean>>) => ({ shift: false, ctrl: false, alt: false, meta: false, ...given })
+  assert.equal(Host.pastes('v', held({ meta: true }), true), true)
+  assert.equal(Host.pastes('V', held({ meta: true, shift: true }), true), true)
+  assert.equal(Host.pastes('v', held({ ctrl: true }), true), false, 'Ctrl+V is no paste on macOS')
+  assert.equal(Host.pastes('v', held({ ctrl: true }), false), true)
+  assert.equal(Host.pastes('v', held({ meta: true }), false), false, 'Super+V is no paste elsewhere')
+  assert.equal(Host.pastes('Insert', held({ shift: true }), false), true)
+  assert.equal(Host.pastes('Insert', held({ shift: true }), true), false)
+  assert.equal(Host.pastes('v', held({}), false), false)
 })
