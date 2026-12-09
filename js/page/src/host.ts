@@ -6,7 +6,6 @@ import type { FrameInput } from './iframe/input'
 import { ShellInput, keycodeOf } from './keys'
 import { WINDOW_EVENTS, type Modifiers, type Native, type NativeSurface, type PanelEnd, type RawShellEvent, type ShellEvent, type WindowEvent } from './native'
 import type { WindowList } from './remote'
-import { screenshotFile } from './sys/os'
 import { hasSys, sys } from './sys/natives'
 import { TextEntry } from './text'
 import { StartupTimeline } from './timeline'
@@ -251,14 +250,12 @@ export class Host {
   }
 
   async #screenshot(): Promise<void> {
-    let path = ''
     let detail: ScreenshotEvent
     try {
-      path = screenshotFile()
-      const { width, height } = await this.#windows.screenshot(path)
+      const { path, width, height } = await this.#windows.screenshot()
       detail = { type: 'screenshot', path, width, height }
     } catch (error) {
-      detail = { type: 'screenshot', path, error: (error as Error).message }
+      detail = { type: 'screenshot', path: '', error: (error as Error).message }
     }
     this.#windows.notices.emit('desktop:screenshot', detail)
   }

@@ -127,8 +127,8 @@ export class WindowList {
     return numbers ? { x: rect.x as number, y: rect.y as number, width: rect.width as number, height: rect.height as number } : undefined
   }
 
-  screenshot(path: string): Promise<{ width: number; height: number }> {
-    return this.#call('screenshot', path) as Promise<{ width: number; height: number }>
+  screenshot(): Promise<{ path: string; width: number; height: number }> {
+    return this.#call('screenshot', {}) as Promise<{ path: string; width: number; height: number }>
   }
 
   #call(method: 'launch' | 'close' | 'screenshot', ...args: unknown[]): Promise<unknown> {

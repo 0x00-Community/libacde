@@ -602,7 +602,6 @@ class Launcher {
         if (!shell.setState) throw unsupported('windows', method)
         return shell.setState(id, String(args[1]) as WindowState)
       case 'screenshot':
-        if (typeof args[0] === 'string') return shell.screenshot(args[0])
         if (wantsData(args[0])) return shotData(args[0], (options) => this.#screenshotTo(options) as Promise<ShotSize>)
         return this.#screenshotTo(args[0])
       case 'animate':
