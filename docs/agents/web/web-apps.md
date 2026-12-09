@@ -21,8 +21,8 @@
   (`text/html`、`application/xhtml+xml`) 就用它当文档, 否则 (404、别的类型、连不上) 照旧用 fallback (单页应用的路由刷新). 文档是后端给的时, 页面自己的地址不再当入口读 (`readAsset` 的那条回退只在文档是入口时有, 否则 `fetch(location.href)` 会拿到入口). Electron 应用自己的 scheme
   (`vscode-file:` 的 workbench.html) 就靠这个由主进程供页面; 以前一律回入口 (启动页).
   后端对这个请求 (这里的, 和后端渲染的入口取 HTML 的那个) 回重定向时 (取的是 `fetch`, 照常跟), 文档的地址是落到的那个 (浏览器里文档的地址就是响应的地址):
-  落在应用的源上就在预加载和页面脚本之前 `history.replaceState` 到它 (`location`、基准地址、重载都按它), 落到别的源仍用请求的地址 (`PageSource.backendPage` /
-  `served` 回的 `url`). 这两个请求带 `acde-document: 1` (`PageSource.DOCUMENT_HEADER`), 后端据此知道运行时会照落到的地址建文档, 不带的 (更早的运行时)
+  落在应用的源上就在预加载和页面脚本之前 `history.replaceState` 到它 (`location`、基准地址、重载都按它); 落到别的源时不载这个文档
+  (`served` 换成说明原因的错误页, `backendPage` 回 null 照常用 fallback), 别的源的 HTML 不会顶着应用的地址、拿到应用的存储和资源. 这两个请求带 `acde-document: 1` (`PageSource.DOCUMENT_HEADER`), 后端据此知道运行时会照落到的地址建文档, 不带的 (更早的运行时)
   不该被重定向. Electron 应用的窗口靠这个直接开在主进程给的第一个地址上: 入口是后端渲染的 `/`, hub 等到 `BrowserWindow` 有了地址再重定向过去, 不再先载启动页再跳.
 - **脚本**: classic `<script>` (含 `src`, 先读本地资源, 没有再经后端取; 非 async 的按文档顺序在 DOMContentLoaded 前执行)、`type="module"`、
   `type="importmap"` (`modules.rs` 解析说明符时用: `imports` / `scopes`, 精确或 `/` 结尾前缀匹配, 多个合并先到先得).
@@ -644,27 +644,37 @@
     父页面结束时全部停. 最多嵌套 8 层, 再深的不加载 (日志里记一条).
   - 子文档和父页面用同一个页面胶水 (`worker.ts` 的入口按 `init.kind` 分到 `bootFrame`), 它的 `Platform` 是 `iframe/window.rs` 的 `Embedding`:
     认领到的窗口不是宿主窗口, 尺寸是 `<iframe>` 内容盒的大小 (CSS 像素取整, 缩放同父页面), 事件从一个 `Inbox` 来.
-  - 来源: 有 `srcdoc` 用它; 否则 `src` 按父页面地址解析, 应用自己的文件直接读, 别的地址 `fetch`; 都没有是空文档.
-    子文档没有 `sys`, 也不注入 `acde:` 模块和后端; 主题、语言、`navigator` 取父页面启动时的值.
+  - 源和来源都在 Rust 定 (`iframe/document.rs`, 子文档的源在 `src/host/origin.rs` 的 realm 里): 父页面只给 `url`、`srcdoc`、自己要的
+    `sandbox` 和外观; `sandbox` 和父页面的取交集. 子页面在建文档之前 `iframes.document()` 问 Rust 要文档: `srcdoc` 和 `about:blank` 继承
+    发起者的源, `data:` 是不透明源, 同源的 `blob:` 照它的源, 应用自己的页面 (`http://acde.local`、应用的标准 scheme) 只有应用自己的文档能嵌
+    (子页面再照常读文件或问后端), `http(s)` 由 Rust 以导航方式 `fetch` (发起者的源、跟重定向), 源是最后落到的地址的源; 没有
+    `allow-same-origin` 一律不透明. 只有应用自己的源的子文档拿到应用的资源目录. 取不到时子文档是一页说明原因的错误页, 源不透明.
+    子文档没有 `sys`, 也不注入 `acde:` 模块和后端; 主题、语言、`navigator` 取父页面启动时的值. 发起者是父页面, 子页面自己导航时是它
+    (见下面「导航」).
   - 画面: 子文档出的帧由父文档的 render 取走, 画在 `<iframe>` 的内容盒里; `requestAnimationFrame` 和 CSS 动画跟父页面的帧走, `<iframe>`
     内容盒变了时子页面收到 `resize` (见 `docs/agents/graphics/render.md`「嵌套文档」).
   - 输入: 父页面的页面胶水 (`page/src/iframe/input.ts` 的 `FrameInput`, `Host` 每批事件先过它) 把落在 `<iframe>` 上的指针事件 (移动、按下、
-    抬起、滚轮) 换成子文档内容盒里的坐标 (`iframes.input`, Rust 按父文档的排版换算, 含 CSS 变换), 投进子页面的 `Inbox`, 父页面不再派发; 在子文档里按下后
+    抬起、滚轮) 交给 `iframes.input`, 投进子页面的 `Inbox`, 父页面不再派发. Rust 只转这个窗口真收到的输入: 每次 `pump` 把收到的指针和按键
+    事件记下 (`iframe/mod.rs` `pumped`), 转来的要和其中一个的类型、按钮、键对上, 每个只转一次, 下一次 `pump` 后作废; 坐标用 Rust 记下的
+    (除以页面缩放, 按父文档的排版换成内容盒里的, 含 CSS 变换), 按下和滚轮落在内容盒外的不转. `pointerleave`、`activate`、`deactivate` 照转; 在子文档里按下后
     抬起之前的事件都给它 (隐式捕获). 指针移进 `<iframe>` 时父页面收到一次离开, 移出时子页面收到 `pointerleave`. 按下时父页面把焦点给 `<iframe>` 元素,
     焦点在 `<iframe>` 上时键盘事件给子页面 (父页面照样记修饰键). 子页面起来时不活动; `<iframe>` 是活动窗口里的焦点时子页面收到 `activate`, 否则
     `deactivate` (acde-dom `dom/focus.ts` 的 `activeHooks`), 所以子页面的 `focus` / `blur` 事件和 `document.hasFocus()` 跟着走. 悬停、光标和滚动在渲染一层
     转给子文档, 见 `docs/agents/graphics/render.md`「嵌套文档」.
   - 父子之间 (src/host `iframe/link.rs`, acde-dom `dom/iframe/remote.ts`): `iframe.contentWindow` 和子页面的 `window.parent` / `top` 是
     `RemoteWindow` (只有跨源 `WindowProxy` 那几样: `postMessage`、`focus`、`blur`、`closed`、`window` / `self` / `frames`、`parent` / `top`、`length`).
-    `postMessage(消息, targetOrigin 或 {targetOrigin})` 当场用宿主的结构化克隆 (`host.serialize`) 写成字节, 目标的源和 `targetOrigin` 不符
-    (`/` 是自己的源, `*` 不限) 就丢掉, 再经 Rust 投到对方线程 (父到子经 `iframes.post`, 子到父经 `iframes.postParent`; 子页面 `onParent`
-    之前到的先排着), 对方在全局上发 `message` (`origin` 是发送方的源, `source` 是对方的 `RemoteWindow`), 读不回来发 `messageerror`.
-    子文档的 `load` 事件之后父页面的 `<iframe>` 上发 `load`. 子文档的源: `src` 的源, `srcdoc` 和空文档继承父页面的源.
+    `postMessage(消息, targetOrigin 或 {targetOrigin})` 当场用宿主的结构化克隆 (`host.serialize`) 写成字节, 连同 `targetOrigin` 交给 Rust
+    (父到子经 `iframes.post`, 子到父经 `iframes.postParent`): Rust 写上发送方 realm 的源, 目标的源和 `targetOrigin` 不符 (`/` 是发送方自己的源,
+    `*` 不限) 就丢掉 (`iframe/link.rs`); 子页面 `onParent` 之前到的先排着, 开始收时按它那时的源再查. 对方在全局上发 `message` (`origin` 是
+    Rust 写的发送方的源, `source` 是对方的 `RemoteWindow`), 读不回来发 `messageerror`. 子文档的 `load` 事件之后父页面的 `<iframe>` 上发 `load`.
   - 导航: 连着的 `<iframe>` 改了 `src` / `srcdoc` 就换子文档 (旧线程停掉, 同一个 `<iframe>` 起新的, `contentWindow` 还是那个对象). 子页面自己导航
     (`location` 赋值、`reload()`、链接) 交给父页面 (`postParent('navigate')`), 父页面照新地址给这个 `<iframe>` 换子文档 (`src` 属性不变),
     新文档加载完同样发 `load`; 链接和 `window.open` 要开新窗口 (`target` 是 `_blank` 这类) 交给父页面 (`postParent('open')`), 父页面照「新窗口」以 noopener 开.
     链接和表单的 `target` 是 `_parent` / `_top` 时 (acde-dom `dom/targets.ts` `chooseNavigable`) 交给父页面 (`postParent('parent' / 'top')`), 父页面导航它自己,
-    `top` 而父页面也在框架里时再往上交; 子页面知道父页面是不是也在框架里 (`FrameSource.inFrame` → `FrameInit.inFrame` → `env.parent`). 嵌套文档在父文档的 render 里按挂上的先后编号,
+    `top` 而父页面也在框架里时再往上交; 子页面知道父页面是不是也在框架里 (Rust 定的 `FrameInit.inFrame` → `env.parent`).
+    `navigate` / `parent` / `top` / `open` 发出时 Rust 先查权限 (`origin.rs` `Authority`): 发送方 realm 的, 再和它的子框架之前交来、还没用掉的
+    `parent` / `top` 请求的取最小 (经手的每一层都算); 去应用自己的页面要应用自己的源, 去 IP 字面量或 `localhost` 要够得着那个地址空间 (见
+    `backend.md`「地址空间」), 不够就不交给父页面. 子页面自己导航时这份权限记下, 父页面给这个 `<iframe>` 换子文档时按它取文档. 嵌套文档在父文档的 render 里按挂上的先后编号,
     旧子文档摘下时不会摘掉同一个 `<iframe>` 上的新子文档 (`Cmd::Unnest` 带编号).
   - `sandbox` (最小支持, 照开子文档时的属性值, 之后改了下次导航才算): 没有 `allow-scripts` 时子文档不跑脚本 (`<script>` 不执行, `on…` 属性不编译;
     acde-dom 的 `env.scripting`); 没有 `allow-same-origin` 时子文档的源是不透明的 `null` (`window.origin`、它发出的 `message` 的 `origin`;
