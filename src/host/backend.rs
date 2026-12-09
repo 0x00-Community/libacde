@@ -356,7 +356,10 @@ fn event_value(event: Event) -> Value {
         }
         Event::Sealed { body, destination, encoding, held } => match sealed::hold(Sealed { body, destination, encoding, _held: held }) {
             Ok(handle) => vec![("type", "sealed".into()), ("handle", handle.into())],
-            Err(message) => vec![("type", "error".into()), ("message", message.into())],
+            Err(message) => {
+                log::warn!("{}: a response was not kept: {message}", crate::host::rt::web_name());
+                vec![("type", "error".into()), ("message", crate::runtime::NETWORK_ERROR.into())]
+            }
         },
         Event::Response { status, status_text, headers, url, redirected, tainting } => {
             let headers = headers.into_iter().map(|(name, value)| Value::from(vec![name, value])).collect();
@@ -693,6 +696,9 @@ crate::host::binding::natives! { pub(crate) BACKEND:
 
 #[cfg(test)]
 mod dial_tests;
+
+#[cfg(test)]
+mod hold_error_tests;
 
 #[cfg(all(test, unix))]
 mod share_tests;
