@@ -57,12 +57,7 @@ export interface WebNatives extends Natives, ModuleNatives {
   readonly port: { post(message: unknown): void; onMessage(fn: (message: unknown) => void): void }
   readonly init: WebInit
   readonly env: Record<string, string>
-  createDocument(
-    width: number,
-    height: number,
-    scale: number,
-    options: { resources: { prefix: string; dirs: string[] }[]; dark: boolean },
-  ): DomNative
+  createDocument(width: number, height: number, scale: number, options: { dark: boolean }): DomNative
   readonly surface: SurfaceNatives
   readonly dialog?: DialogNatives
   readonly gpu?: GpuNative
@@ -95,8 +90,7 @@ async function boot(natives: WebNatives): Promise<void> {
   Host.label = init.name
 
   let language = init.languages?.language
-  const look = { resources: init.resources, dark: init.dark === true }
-  const dom = natives.createDocument(init.width, init.height, init.scale, look)
+  const dom = natives.createDocument(init.width, init.height, init.scale, { dark: init.dark === true })
   if (init.glass) dom.setGlass?.(init.glass.level, init.glass.reducedTransparency)
   if (init.accent) dom.setAccent?.(init.accent)
   if (init.reducedMotion) dom.setReducedMotion?.(true)

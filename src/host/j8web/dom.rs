@@ -4,12 +4,21 @@ use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, JsObject, Scope, Val
 
 use crate::host::binding::{Args, Buffer, Callback, DEPTH, Done, Error, ErrorKind, Input, Later, Native, Runner, Store, Table, Value, View};
 
-pub(super) fn create(width: u32, height: u32, scale: f32, resources: Vec<crate::render::Resource>, dark: bool) -> Result<(), String> {
-    crate::host::dom::adopt_resources(resources.clone());
-    super::modules::set_resources(resources.clone());
-    let name = super::with_start(|start| start.name.clone());
+pub(super) fn create(width: u32, height: u32, scale: f32, dark: bool) -> Result<(), String> {
+    if crate::host::dom::render_handle().is_some() {
+        return Err("createDocument: this page has its document already".into());
+    }
+    let (name, resources) =
+        super::with_start(|start| (start.name.clone(), start.entitled.resources.clone())).ok_or("createDocument: this realm shows no document")?;
     let loader = Some(crate::host::dom::loader());
-    let options = crate::render::Options { base_url: Some("http://acde.local/".into()), resources: Some(resources), dark, name, loader, ..Default::default() };
+    let options = crate::render::Options {
+        base_url: Some(format!("{}/", crate::host::dom::ORIGIN)),
+        resources: Some(resources),
+        dark,
+        name: Some(name),
+        loader,
+        ..Default::default()
+    };
     crate::host::dom::open_document(width, height, scale, &options, super::tasks::frame_waker())
 }
 

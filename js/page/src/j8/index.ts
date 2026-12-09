@@ -47,7 +47,7 @@ function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
     onTaskEnd: (fn: () => void) => {
       tasks.ended = fn
     },
-    readSourceMap: (url: string) => n.host.readSourceMap(url) ?? null,
+    readSourceMap: (url: string) => n.host.readSourceMap?.(url) ?? null,
   }
   return {
     ...n,
@@ -57,7 +57,8 @@ function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
     init: n.host.init(),
     env: n.host.env?.() ?? {},
     createDocument: (width, height, scale, look) => {
-      n.host.createDocument(width, height, scale, look)
+      if (!n.host.createDocument) throw new TypeError('this realm shows no document')
+      n.host.createDocument(width, height, scale, { dark: look.dark })
       return { ...dom }
     },
     beforeWait: () => n.tasks.ran(),

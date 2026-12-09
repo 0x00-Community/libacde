@@ -1,4 +1,5 @@
 pub(crate) mod dom;
+pub(crate) mod entitled;
 mod grants;
 pub(crate) mod modules;
 pub(crate) mod natives;
@@ -23,6 +24,7 @@ pub(crate) struct Start {
     pub stop: std::sync::Arc<spawn::Stop>,
     pub heap_mb: Option<usize>,
     pub sys: bool,
+    pub entitled: entitled::Entitled,
 }
 
 thread_local! {
@@ -87,8 +89,32 @@ fn limit_heap(js: &j8::EventLoop<'_>, start: &Start) {
     js.set_heap_limit(NonZeroUsize::new(mb.saturating_mul(1 << 20)), Some(Box::new(over)));
 }
 
+fn adopt(a: &mut j8::frame::Scope<'_, '_>, mut start: Start, sources: std::sync::Arc<std::sync::Mutex<modules::Sources>>) {
+    start.stats.adopt();
+    let grants = start.grants.take();
+    modules::adopt(sources);
+    crate::host::dom::adopt_resources(start.entitled.resources.clone());
+    spawn::adopt(start.mailbox.clone(), start.upstream.take());
+    spawn::install(a);
+    worker::install(a, start.heap_mb);
+    natives::install_tables(a);
+    natives::install_document(a);
+    if !start.sys {
+        crate::host::sys::adopt(start.platform.clone());
+    } else if install_sys(a, start.platform.clone(), &crate::host::sys::page_tables(), &[]).is_err() {
+        _ = a.take_exception();
+        log::error!("j8: the sys natives could not be installed");
+    }
+    crate::host::rt::name_page(Some(start.name.clone()));
+    crate::host::webnative::watch_stopping(start.stop.stopping());
+    START.with(|s| *s.borrow_mut() = Some(start));
+    if let Some(grants) = grants {
+        grants::install(a, grants);
+    }
+}
+
 pub(crate) fn run(start: Start) -> Result<(), String> {
-    let sources = modules::Sources::of(Vec::new());
+    let sources = modules::Sources::of(start.entitled.resources.clone());
     let platform = J8Web::platform(modules::WebPlatform::new(sources.clone()));
     let hook = j8side::Hook;
     let bell = crate::runtime::dev_mode().then(j8side::Bell::new);
@@ -109,30 +135,11 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
             let inspector_isolate = js.handle();
             let sealed = js.enter(|a| {
                 <J8Web as j8::Host>::install(a);
-                let mut start = start;
-                start.stats.adopt();
                 if let Some(bell) = &bell {
                     j8side::start(a, &start.name, std::sync::Arc::clone(bell), inspector_isolate);
                     j8side::script(crate::host::bundle::J8_URL, &source);
                 }
-                let grants = start.grants.take();
-                modules::adopt(sources);
-                spawn::adopt(start.mailbox.clone(), start.upstream.take());
-                spawn::install(a);
-                worker::install(a, start.heap_mb);
-                natives::install_tables(a);
-                if !start.sys {
-                    crate::host::sys::adopt(start.platform.clone());
-                } else if install_sys(a, start.platform.clone(), &crate::host::sys::page_tables(), &[]).is_err() {
-                    _ = a.take_exception();
-                    log::error!("j8: the sys natives could not be installed");
-                }
-                crate::host::rt::name_page(Some(start.name.clone()));
-                crate::host::webnative::watch_stopping(start.stop.stopping());
-                START.with(|s| *s.borrow_mut() = Some(start));
-                if let Some(grants) = grants {
-                    grants::install(a, grants);
-                }
+                adopt(a, start, sources);
                 seal(a)
             });
             let page = j8::frame::Source { text: &source, file: crate::host::bundle::J8_URL };

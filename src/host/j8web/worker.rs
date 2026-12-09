@@ -359,6 +359,7 @@ impl Start {
             let sealed = js.enter(move |a| {
                 <J8Worker as j8::Host>::install(a);
                 super::natives::install_tables(a);
+                super::natives::install_assets(a);
                 crate::host::rt::name_page(Some(name));
                 super::modules::adopt(sources);
                 crate::host::dom::adopt_resources(resources);

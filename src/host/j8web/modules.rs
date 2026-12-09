@@ -115,10 +115,6 @@ pub(super) fn adopt(sources: Arc<Mutex<Sources>>) {
     CURRENT.with(|c| *c.borrow_mut() = Some(sources));
 }
 
-pub(super) fn set_resources(resources: Vec<crate::render::Resource>) {
-    _ = with_current(|s| s.resources = resources);
-}
-
 pub(super) fn define(url: String, source: String) {
     _ = with_current(|s| s.inline.insert(url, source));
 }

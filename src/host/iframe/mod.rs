@@ -27,8 +27,18 @@ fn failed(message: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::Error, format!("iframes.open: {message}"))
 }
 
-fn described(mut init: serde_json::Map<String, serde_json::Value>, name: &str, (width, height, scale): (u32, u32, f64)) -> String {
-    let resources: Vec<_> = crate::host::dom::resources().into_iter().map(|r| serde_json::json!({ "prefix": r.prefix, "dirs": r.dirs })).collect();
+fn entitled(init: &serde_json::Map<String, serde_json::Value>) -> crate::host::j8web::entitled::Entitled {
+    let url = init.get("url").and_then(serde_json::Value::as_str);
+    crate::host::j8web::entitled::Entitled::frame(url, crate::host::dom::resources())
+}
+
+fn described(
+    mut init: serde_json::Map<String, serde_json::Value>,
+    name: &str,
+    (width, height, scale): (u32, u32, f64),
+    entitled: &crate::host::j8web::entitled::Entitled,
+) -> String {
+    let resources: Vec<_> = entitled.resources.iter().map(|r| serde_json::json!({ "prefix": r.prefix, "dirs": r.dirs })).collect();
     init.extend([
         ("kind".to_owned(), "frame".into()),
         ("name".to_owned(), name.into()),
@@ -59,7 +69,9 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let page = Arc::<Inbox>::default();
     let link = link::Link::new(id, depth);
     let platform = Arc::new(window::Embedding { parent, element, page: page.clone(), size, link: link.clone() });
-    match engine::start(name.clone(), described(init, &name, size), grants, platform) {
+    let entitled = entitled(&init);
+    let init = described(init, &name, size, &entitled);
+    match engine::start(name.clone(), init, entitled, grants, platform) {
         Ok(running) => {
             FRAMES.with(|f| f.borrow_mut().insert(id, Frame { _running: running, element, page, link }));
             Ok(id.into())

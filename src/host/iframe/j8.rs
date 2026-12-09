@@ -14,7 +14,13 @@ impl Drop for Running {
     }
 }
 
-pub(super) fn start(name: String, init: String, grants: Grants, platform: crate::host::platform::Shared) -> Result<Running, String> {
+pub(super) fn start(
+    name: String,
+    init: String,
+    entitled: crate::host::j8web::entitled::Entitled,
+    grants: Grants,
+    platform: crate::host::platform::Shared,
+) -> Result<Running, String> {
     let (mailbox, stop) = (Mailbox::default(), Arc::new(Stop::default()));
     let start = crate::host::j8web::Start {
         name,
@@ -28,6 +34,7 @@ pub(super) fn start(name: String, init: String, grants: Grants, platform: crate:
         stop: stop.clone(),
         heap_mb: crate::host::j8web::heap_mb(),
         sys: false,
+        entitled,
     };
     crate::host::j8web::spawn::start(start, |_, _| {}).map_err(|e| e.to_string())?;
     Ok(Running { stop, mailbox })

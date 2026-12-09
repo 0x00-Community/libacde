@@ -5,15 +5,15 @@ import { StructuredClone } from './clone'
 export interface J8Host extends Pick<HostNative, 'decode' | 'encodingName' | 'openDecoder' | 'decodeChunk' | 'closeDecoder' | 'devtoolsHandler' | 'devtoolsSend' | 'inspected' | 'addUrlAlias' | 'urlAlias' | 'urlAliases'> {
   init(): WebInit | FrameInit
   env?(): Record<string, string>
-  createDocument(width: number, height: number, scale: number, look: { resources: WebInit['resources']; dark: boolean }): void
+  createDocument?(width: number, height: number, scale: number, look: { dark: boolean }): void
   now(): number
   timeOrigin(): number
   clock(): number
   print(level: number, text: string): void
   log(level: number, target: string, text: string): void
   logEnabled(level: number, target: string): boolean
-  readAsset(url: string): Uint8Array | undefined
-  readSourceMap(url: string): Uint8Array | undefined
+  readAsset?(url: string): Uint8Array | null
+  readSourceMap?(url: string): Uint8Array | null
   parseUrl(input: string, base: string | null): ReturnType<HostNative['parseUrl']>
   encodeUtf8(text: string): Uint8Array
   random(length: number): Uint8Array
@@ -177,7 +177,7 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: ModuleRegistry, label =
       return import(url)
     },
     runScript: (source, url) => n.runScript(source, url),
-    readAsset: (url) => n.readAsset(url) ?? null,
+    readAsset: (url) => n.readAsset?.(url) ?? null,
     encodeUtf8: (text) => n.encodeUtf8(text),
     decode: (bytes, label, fatal, ignoreBom) => n.decode(bytes, label, fatal, ignoreBom),
     encodingName: (label) => n.encodingName(label),

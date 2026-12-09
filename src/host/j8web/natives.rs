@@ -3,21 +3,6 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use j8::frame::{CodeKind, Error, ErrorKind, Scope, Value};
 use j8::{Bytes, Json};
 
-#[derive(serde::Deserialize)]
-struct Resource {
-    prefix: String,
-    #[serde(default)]
-    dirs: Vec<String>,
-}
-
-#[derive(serde::Deserialize)]
-struct Look {
-    #[serde(default)]
-    resources: Vec<Resource>,
-    #[serde(default)]
-    dark: bool,
-}
-
 thread_local! {
     static STARTED: (Instant, f64) = (Instant::now(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0));
 }
@@ -34,11 +19,6 @@ impl HostNatives {
     fn env() -> Json<serde_json::Map<String, serde_json::Value>> {
         let env = super::with_start(|start| start.env.iter().map(|(key, value)| (key.clone(), value.clone().into())).collect()).unwrap_or_default();
         Json(env)
-    }
-
-    fn create_document<'scope>(a: &mut Scope<'scope, '_>, width: f64, height: f64, scale: f64, look: Json<Look>) -> Result<(), Error> {
-        let resources = look.0.resources.into_iter().map(|r| crate::render::Resource { prefix: r.prefix, dirs: r.dirs }).collect();
-        super::dom::create(width.max(1.0) as u32, height.max(1.0) as u32, scale as f32, resources, look.0.dark).map_err(|e| a.throw(ErrorKind::Error, &e))
     }
 
     fn now() -> f64 {
@@ -83,15 +63,6 @@ impl HostNatives {
         Json(super::modules::url_aliases())
     }
 
-    fn read_asset(url: String) -> Option<Bytes> {
-        let url = super::modules::url_alias(&url).unwrap_or(url);
-        crate::host::dom::read_asset(&url).map(Bytes)
-    }
-
-    fn read_source_map(url: String) -> Option<Bytes> {
-        crate::host::dom::read_source_map(&url).map(Bytes)
-    }
-
     fn parse_url(input: String, base: Option<String>) -> Json<serde_json::Value> {
         let fields = crate::host::host::url_fields(&input, base.as_deref());
         Json(
@@ -133,6 +104,63 @@ impl HostNatives {
     }
 }
 
+fn read_asset(url: String) -> crate::host::binding::Value {
+    let url = super::modules::url_alias(&url).unwrap_or(url);
+    crate::host::dom::read_asset(&url).map_or(crate::host::binding::Value::Null, Into::into)
+}
+
+#[derive(serde::Deserialize)]
+struct Look {
+    #[serde(default)]
+    dark: bool,
+}
+
+fn create_document(width: f64, height: f64, scale: f64, look: Option<serde_json::Value>) -> Result<crate::host::binding::Value, crate::host::binding::Error> {
+    let refused = |message: String| crate::host::binding::Error::new(crate::host::binding::ErrorKind::Error, message);
+    let look: Look = look
+        .filter(serde_json::Value::is_object)
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| refused(format!("createDocument: {e}")))?
+        .unwrap_or(Look { dark: false });
+    let size = |n: f64| if n.is_finite() { n.max(1.0) as u32 } else { 1 };
+    let scale = if scale.is_finite() && scale > 0.0 { scale as f32 } else { 1.0 };
+    super::dom::create(size(width), size(height), scale, look.dark).map_err(refused)?;
+    Ok(crate::host::binding::Value::Undefined)
+}
+
+crate::host::binding::natives! { pub(super) ASSETS:
+    "readAsset" => fn read_asset_native(args) { Ok(read_asset(args.string(0))) }
+}
+
+crate::host::binding::natives! { pub(super) DOCUMENT:
+    "createDocument" => fn create_document_native(args) {
+        let (width, height, scale) = (args.f64(0), args.f64(1), args.f64(2));
+        create_document(width, height, scale, args.json(3))
+    }
+    "readSourceMap" => fn read_source_map_native(args) {
+        Ok(crate::host::dom::read_source_map(&args.string(0)).map_or(crate::host::binding::Value::Null, Into::into))
+    }
+}
+
+fn install_on_host(a: &mut Scope<'_, '_>, tables: &[&'static crate::host::binding::Table], what: &str) {
+    let natives = j8::Glue::natives(a);
+    let host = a.get_named(natives.into(), "host").ok().and_then(Value::as_object);
+    let installed = host.ok_or(()).and_then(|host| tables.iter().try_for_each(|table| super::dom::install(a, host, table)).map_err(drop));
+    if installed.is_err() {
+        _ = a.take_exception();
+        log::error!("j8: the host's {what} natives could not be installed");
+    }
+}
+
+pub(super) fn install_document(a: &mut Scope<'_, '_>) {
+    install_on_host(a, &[ASSETS, DOCUMENT], "document");
+}
+
+pub(super) fn install_assets(a: &mut Scope<'_, '_>) {
+    install_on_host(a, &[ASSETS], "asset");
+}
+
 pub(crate) fn install_tables(a: &mut Scope<'_, '_>) {
     let natives = j8::Glue::natives(a);
     let host = a.get_named(natives.into(), "host").ok().and_then(Value::as_object);
@@ -151,5 +179,45 @@ pub(crate) fn install_tables(a: &mut Scope<'_, '_>) {
     if installed.is_err() {
         _ = a.take_exception();
         log::error!("j8: the host's encoding, crypto, app scheme and compression natives could not be installed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use j8::frame::{ScriptKind, Source};
+    use std::num::NonZeroUsize;
+
+    j8::runtime! {
+        HostOnly {
+            natives: [super::HostNatives],
+        }
+    }
+
+    fn host_keys(install: fn(&mut j8::frame::Scope<'_, '_>)) -> String {
+        let platform = j8::platform::DefaultPlatform::default();
+        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            js.enter(|a| {
+                <HostOnly as j8::Host>::install(a);
+                super::install_tables(a);
+                install(a);
+                super::super::seal(a)
+            })
+            .expect("the host natives were installed");
+            let text = "export default function (n) { globalThis.seen = ['createDocument', 'readAsset', 'readSourceMap'].filter((name) => typeof n.host[name] === 'function').join() }";
+            js.eval(&Source { text, file: "http://acde.local/entry.mjs" }, ScriptKind::Entry).expect("the entry ran");
+            let seen = js.eval(&Source { text: "seen", file: "seen.js" }, ScriptKind::Classic).expect("the entry left its answer");
+            js.enter(|a| {
+                let seen = a.local(&seen);
+                a.text_of(seen).map(|text| text.to_string()).unwrap_or_default()
+            })
+        })
+    }
+
+    #[test]
+    fn the_backend_reads_no_asset_a_worker_reads_its_pages_and_only_a_page_shows_a_document() {
+        assert_eq!(host_keys(|_| {}), "", "the app backend and the launcher");
+        assert_eq!(host_keys(super::install_assets), "readAsset", "a worker");
+        assert_eq!(host_keys(super::install_document), "createDocument,readAsset,readSourceMap", "a page or frame");
     }
 }
