@@ -1,7 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use acdom::traits::net::{Bytes, NetHandler, NetProvider, Request, Url};
 
@@ -69,7 +69,7 @@ pub(crate) struct LocalNet {
     pub(crate) resources: Vec<Resource>,
     pub(crate) arrived: Arc<AtomicBool>,
     pub(crate) images: Images,
-    pub(crate) system: SystemFiles,
+    pub(crate) system: Arc<Mutex<Option<SystemFiles>>>,
     loader: Option<Loader>,
     wake: Weak<Sender<()>>,
 }
@@ -78,7 +78,16 @@ impl LocalNet {
     pub(crate) fn new(base: Url, resources: &[Resource], arrived: Arc<AtomicBool>, loader: Option<Loader>, wake: Weak<Sender<()>>) -> Self {
         let mut resources = resources.to_vec();
         resources.sort_by_key(|r| std::cmp::Reverse(r.prefix.len()));
-        Self { base, foreign: Arc::default(), resources, arrived, images: Images::default(), system: SystemFiles::of_host(), loader, wake }
+        Self {
+            base,
+            foreign: Arc::default(),
+            resources,
+            arrived,
+            images: Images::default(),
+            system: Arc::new(Mutex::new(Some(SystemFiles::of_host()))),
+            loader,
+            wake,
+        }
     }
 
     fn path(&self, url: &Url) -> Option<PathBuf> {
@@ -90,7 +99,7 @@ impl LocalNet {
         }
         let path = url.path();
         if !self.foreign.load(Ordering::Acquire)
-            && let Some(file) = self.system.file(path)
+            && let Some(file) = self.system.lock().unwrap_or_else(PoisonError::into_inner).as_ref().and_then(|system| system.file(path))
         {
             return Some(file);
         }
@@ -418,7 +427,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("x.png"), b"png").unwrap();
         let mut net = scratch.net();
-        net.system = SystemFiles { icons: vec![dir.clone()], sounds: Vec::new() };
+        *net.system.lock().unwrap() = Some(SystemFiles { icons: vec![dir.clone()], sounds: Vec::new() });
         let icon = url(&format!("http://acde.local/acde-icons{}", dir.join("x.png").display()));
         assert!(net.path(&icon).is_some(), "the app's own document");
         net.foreign.store(true, Ordering::Release);

@@ -451,6 +451,13 @@ impl Document {
         Dom { shared: self.shared.clone(), wake: self.wake.clone() }
     }
 
+    pub(crate) fn serve_system_files(&self, files: Option<SystemFiles>) {
+        _ = self.shared.call(&self.wake, |engine| {
+            engine.serve_system_files(files);
+            Ok(())
+        });
+    }
+
     pub fn handle(&self) -> RenderHandle {
         RenderHandle { shared: self.shared.clone(), wake: self.wake.clone() }
     }

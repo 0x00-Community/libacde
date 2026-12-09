@@ -94,6 +94,7 @@ pub fn read_source_map(url: &str) -> Option<Vec<u8>> {
 
 pub(crate) fn open_document(width: u32, height: u32, scale: f32, options: &crate::render::Options, wake: Box<dyn Fn() + Send>) -> Result<(), String> {
     let document = crate::render::Document::new(width, height, scale, options).map_err(|e| format!("createDocument: {e}"))?;
+    document.serve_system_files(Some(ASSETS.with(|a| a.borrow().system.clone())));
     let dom = document.dom();
     dom.wake_page_with(wake).map_err(|e| format!("createDocument: {e}"))?;
     DOC.with(|d| *d.borrow_mut() = Some((document, dom)));

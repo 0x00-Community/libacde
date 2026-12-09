@@ -45,6 +45,7 @@ pub(crate) struct Engine {
     task_time: Option<(u64, f64)>,
     arrived: Arc<AtomicBool>,
     foreign: Arc<AtomicBool>,
+    system: Arc<std::sync::Mutex<Option<crate::render::SystemFiles>>>,
     home: Url,
     pub(crate) stale: bool,
     pub(crate) dirty: bool,
@@ -103,6 +104,10 @@ impl Engine {
         self.foreign.store(url.origin() != self.home.origin(), Ordering::Release);
     }
 
+    pub(crate) fn serve_system_files(&mut self, files: Option<crate::render::SystemFiles>) {
+        *self.system.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = files;
+    }
+
     pub(crate) fn new(width: u32, height: u32, scale: f32, options: &Options, wake: Weak<Sender<()>>) -> Result<Self> {
         let base = options.base_url.as_deref().unwrap_or("http://acde.local/");
         let base = Url::parse(base).map_err(|e| Error::new(format!("base_url {base}: {e}")))?;
@@ -110,6 +115,7 @@ impl Engine {
         let arrived = Arc::new(AtomicBool::new(false));
         let net = LocalNet::new(base.clone(), resources, arrived.clone(), options.loader.clone(), wake);
         let foreign = net.foreign.clone();
+        let system = net.system.clone();
         let taint = Taint::new(net.images.clone(), net.starter());
         let home = base.clone();
         let mut this = Self {
@@ -131,6 +137,7 @@ impl Engine {
             task_time: None,
             arrived,
             foreign,
+            system,
             home,
             stale: true,
             dirty: true,
