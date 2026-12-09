@@ -156,7 +156,16 @@ pub fn modulus_length(key: &PublicKey) -> u32 {
     key.n().as_ref().bit_width_vartime()
 }
 
+fn salt_fits(scheme: Scheme, hash: Hash, modulus_bits: u32) -> bool {
+    let Scheme::Pss(salt) = scheme else { return true };
+    let room = (modulus_bits as usize).saturating_sub(1).div_ceil(8);
+    salt.checked_add(hash.size() + 2).is_some_and(|needed| needed <= room)
+}
+
 pub fn sign(key: &PrivateKey, scheme: Scheme, hash: Hash, message: &[u8]) -> Result<Vec<u8>, Failure> {
+    if !salt_fits(scheme, hash, key.n().as_ref().bit_width_vartime()) {
+        return Err(operation("The RSA-PSS salt length is too long for this key and hash"));
+    }
     let hashed = hash.digest(message);
     let failed = |_| operation("The RSA signature could not be computed");
     with_hash!(hash, D => match scheme {
@@ -166,6 +175,9 @@ pub fn sign(key: &PrivateKey, scheme: Scheme, hash: Hash, message: &[u8]) -> Res
 }
 
 pub fn verify(key: &PublicKey, scheme: Scheme, hash: Hash, message: &[u8], signature: &[u8]) -> bool {
+    if !salt_fits(scheme, hash, modulus_length(key)) {
+        return false;
+    }
     let hashed = hash.digest(message);
     with_hash!(hash, D => match scheme {
         Scheme::Pkcs1 => key.verify(Pkcs1v15Sign::new::<D>(), &hashed, signature).is_ok(),
@@ -238,6 +250,27 @@ mod tests {
         for exponent in [&[5][..], &[17], &[1, 0, 0, 0, 1], &[1], &[2], &[1, 0, 0]] {
             let given = exponent.to_vec();
             assert_eq!(within(10, move || generate(1024, &given)), Some(Some("OperationError".to_owned())), "{exponent:?}");
+        }
+    }
+
+    #[test]
+    fn pss_salts_stop_at_the_encoded_message_room() {
+        let private = key();
+        let public = private.to_public_key();
+        let most = 128 - 32 - 2;
+        let signature = sign(&private, Scheme::Pss(most), Hash::Sha256, b"m").unwrap();
+        assert!(verify(&public, Scheme::Pss(most), Hash::Sha256, b"m", &signature));
+        assert!(!verify(&public, Scheme::Pss(most + 1), Hash::Sha256, b"m", &signature));
+        assert!(!verify(&public, Scheme::Pss(u32::MAX as usize), Hash::Sha256, b"m", &signature));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for salt in [most + 1, u32::MAX as usize] {
+                _ = tx.send(sign(&private, Scheme::Pss(salt), Hash::Sha256, b"m").err().and_then(|e| e.code));
+            }
+        });
+        for salt in [most + 1, u32::MAX as usize] {
+            let refused = rx.recv_timeout(std::time::Duration::from_millis(250));
+            assert_eq!(refused, Ok(Some("OperationError".to_owned())), "salt {salt}");
         }
     }
 
