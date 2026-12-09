@@ -12,6 +12,7 @@ export interface LendingHost {
   readonly local?: boolean
   app(): string | undefined
   post(message: object): void
+  drop(): string | null
 }
 
 export class Lending {
@@ -95,7 +96,8 @@ export class Lending {
     return lent ? (this.#files([lent], lent.fds)[0] ?? null) : null
   }
 
-  async dropped(uris: string): Promise<readonly LentEntry[] | null> {
+  async dropped(): Promise<readonly LentEntry[] | null> {
+    const uris = this.#host.drop()
     const manager = this.#host.manager
     if (!manager || !uris) return null
     const given = (await manager.call('fs', 'dropped', [{ uris }])) as ({ files?: unknown } & Answer) | null

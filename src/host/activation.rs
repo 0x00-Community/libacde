@@ -6,6 +6,8 @@ use crate::host::binding::Error;
 use crate::model::Event;
 
 const TRANSIENT: Duration = Duration::from_secs(5);
+const DROPPED_URIS_MOST: usize = 256 * 1024;
+const URI_LIST: &str = "text/uri-list";
 
 const KEY_V: u32 = 47;
 const KEY_INSERT: u32 = 110;
@@ -78,6 +80,7 @@ struct State {
     relock: bool,
     held: Vec<u32>,
     paste: Option<Paste>,
+    dropped: Option<(String, Instant)>,
 }
 
 impl State {
@@ -163,6 +166,15 @@ impl User {
         }
     }
 
+    pub(crate) fn take_drop(&self) -> Option<String> {
+        self.take_drop_at(Instant::now())
+    }
+
+    fn take_drop_at(&self, now: Instant) -> Option<String> {
+        let (uris, at) = self.state().dropped.take()?;
+        (now.saturating_duration_since(at) < TRANSIENT).then_some(uris)
+    }
+
     fn activates(&self, event: &Event) -> bool {
         match &*event.kind {
             "keydown" => event.key.as_deref() != Some("Escape"),
@@ -187,6 +199,10 @@ impl User {
                 state.pressed = false;
                 state.held.clear();
                 state.paste = None;
+            }
+            "dnddrop" => {
+                let uris = event.data.as_ref().and_then(|data| data.get(URI_LIST)).filter(|uris| !uris.is_empty() && uris.len() <= DROPPED_URIS_MOST);
+                state.dropped = uris.map(|uris| (uris.clone(), now));
             }
             "pointerlock" => {
                 let lost = event.title.as_deref() == Some("lost");
@@ -507,5 +523,42 @@ mod tests {
             unlock_pointer();
             assert!(lock_pointer("lockPointer").is_err(), "the user pressed Escape: a new gesture is needed");
         });
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    fn drop_of(uris: Option<&str>) -> Event {
+        let data = uris.map(|uris| [(URI_LIST.to_owned(), uris.to_owned()), ("text/plain".to_owned(), "x".to_owned())].into_iter().collect());
+        Event { kind: "dnddrop".into(), data, ..Default::default() }
+    }
+
+    #[test]
+    fn the_launcher_takes_a_delivered_drop_once_while_it_is_fresh() {
+        let user = User::new(Realm::Window);
+        assert_eq!(user.take_drop(), None, "nothing was dropped");
+        let now = Instant::now();
+        user.note(&drop_of(Some("file:///tmp/j8probe/a.txt")), now);
+        assert_eq!(user.take_drop_at(now), Some("file:///tmp/j8probe/a.txt".to_owned()));
+        assert_eq!(user.take_drop_at(now), None, "a drop is taken once");
+        user.note(&drop_of(Some("file:///tmp/j8probe/b.txt")), now);
+        assert_eq!(user.take_drop_at(now + TRANSIENT), None, "a stale drop is not handed out");
+        assert_eq!(user.take_drop_at(now), None, "and it is gone");
+    }
+
+    #[test]
+    fn only_the_latest_drop_with_a_uri_list_of_bounded_size_is_held() {
+        let user = User::new(Realm::Window);
+        let now = Instant::now();
+        user.note(&drop_of(Some("file:///tmp/j8probe/a.txt")), now);
+        user.note(&drop_of(None), now);
+        assert_eq!(user.take_drop_at(now), None, "a drop without files replaces the last one");
+        user.note(&drop_of(Some(&"x".repeat(DROPPED_URIS_MOST + 1))), now);
+        assert_eq!(user.take_drop_at(now), None, "an oversized list is not cut, it is refused");
+        user.note(&drop_of(Some("file:///tmp/j8probe/c.txt")), now);
+        user.note(&Event { kind: "keydown".into(), key: Some("a".into()), ..Default::default() }, now);
+        assert_eq!(user.take_drop_at(now), Some("file:///tmp/j8probe/c.txt".to_owned()), "other input keeps the drop");
     }
 }

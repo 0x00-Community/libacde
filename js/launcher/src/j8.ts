@@ -17,6 +17,7 @@ interface J8Webs {
   dialogAnswer(id: number, token: number, answer: string): void
   activateWeb(id: number): void
   pasteWeb(id: number): void
+  takeDrop(id: number): string | null
   terminateWeb(id: number): void
   webBusyMs(id: number): number
   webCpuMs(id: number): number
@@ -49,6 +50,7 @@ function webs(n: J8Webs) {
       answerDialog: (token, answer) => n.dialogAnswer(id, token, answer),
       activate: () => n.activateWeb(id),
       paste: () => n.pasteWeb(id),
+      dropped: () => n.takeDrop(id),
       terminate: () => n.terminateWeb(id),
       busyMs: () => n.webBusyMs(id),
       cpuMs: () => n.webCpuMs(id),

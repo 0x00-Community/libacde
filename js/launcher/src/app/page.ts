@@ -11,7 +11,7 @@ export interface PageCallsHost {
   folder(title: string, writable: boolean): Promise<{ readonly name: string; readonly label: string } | null>
   choose(kind: 'open' | 'save' | 'folder', title: string, multiple: boolean, filters: readonly FileFilter[], name: string): Promise<{ readonly paths: readonly string[] } | null>
   unlend(name: string): Promise<void>
-  dropped(uris: string): Promise<readonly LentEntry[] | null>
+  dropped(): Promise<readonly LentEntry[] | null>
   notify?(title: string, body: string, subtitle: string): void
 }
 
@@ -27,7 +27,7 @@ export class PageCalls {
     const options = (args[0] ?? {}) as Record<string, unknown>
     if (method === 'notify') return this.#notify(options)
     if (method === 'unlend') return this.#host.unlend(PageCalls.#text(args[0], 200))
-    if (method === 'dropped') return this.#host.dropped(PageCalls.#text(options['uris'], 256 * 1024))
+    if (method === 'dropped') return this.#host.dropped()
     if (method === 'folder') return this.#host.folder(PageCalls.#text(options['title'], 300), options['writable'] === true)
     const strings = HostStrings.of(this.#host.language())
     const filters = PageCalls.#filters(options['filters'])

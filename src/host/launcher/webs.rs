@@ -99,6 +99,9 @@ crate::host::binding::natives! { pub(super) WEBS:
         page(args, |p| p.user.paste());
         Ok(Value::Undefined)
     }
+    "takeDrop" => fn take_drop(args) {
+        Ok(page(args, |p| p.user.take_drop()).flatten().map_or(Value::Null, Value::from))
+    }
     "terminateWeb" => fn terminate_web(args) {
         page(args, |p| p.stop.kill(&p.mailbox));
         Ok(Value::Undefined)

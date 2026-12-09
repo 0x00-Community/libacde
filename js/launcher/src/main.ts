@@ -123,6 +123,7 @@ class Launcher {
     this.#lent = new LentCallbacks({ send: (frame) => manager?.send?.(frame), report })
     this.#lending = new Lending({
       manager, local: seat !== null, app: () => this.session.found?.app.id, post: (message) => this.#thread?.post(message),
+      drop: () => this.#thread?.dropped() ?? null,
     })
     this.#pages = new PageCalls({
       label: session.label,
@@ -140,7 +141,7 @@ class Launcher {
       },
       folder: (title: string, writable: boolean) => this.#lending.folder(title, writable),
       unlend: (name: string) => this.#lending.revoke(name),
-      dropped: (uris: string) => this.#lending.dropped(uris),
+      dropped: () => this.#lending.dropped(),
       ...(this.#shell.notify && { notify: (title: string, body: string, subtitle: string) => this.#shell.notify!(title, body, subtitle) }),
     })
     const relay = seat ? null : managerRelay(manager)
