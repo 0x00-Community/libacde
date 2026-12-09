@@ -3,7 +3,7 @@ import type { DesktopManifest, WallTone } from '@acde/api'
 import type { PageHost, WebInit, WebTier } from '../../../page/src/contract'
 import type { Languages } from '../../../page/src/language'
 import { PageSource } from '../../../page/src/page'
-import { sys } from '../../../page/src/sys/natives'
+import { sys } from '../sys/natives'
 import { isAbsolute, join, normalize, resolve } from '../../../page/src/sys/path'
 
 export interface Found {

@@ -50,6 +50,7 @@ export interface J8Tasks {
   next(refed: boolean): Promise<Next>
   runMicrotasks(): void
   close(): void
+  end(): void
 }
 
 interface Timer {

@@ -1,7 +1,7 @@
 import type { AcdeVoice, BackendConnection, ServiceBackend, ServiceFactory, ServiceInstance, ServiceProcess, SpawnOptions, VoiceOptions } from '@acde/api'
-import { sys } from '../../../page/src/sys/natives'
+import { sys } from '../sys/natives'
 import { pathToFileURL } from '../../../page/src/sys/url'
-import { process, stopGroup } from '../../../page/src/sys/process'
+import { process, stopGroup } from '../sys/process'
 import { nativeArgs, withCallbacks, withoutUndefined, type BackendLink, type ManagerEvent, type ManagerLink, type ServiceShape, type Welcome } from './manager'
 
 const STOP_MS = 3000

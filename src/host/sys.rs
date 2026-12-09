@@ -165,16 +165,22 @@ pub(crate) fn launcher_tables() -> Vec<&'static binding::Table> {
     tables
 }
 
-pub(crate) fn tables() -> Vec<&'static binding::Table> {
-    let mut tables = vec![SYS];
-    #[cfg(target_os = "linux")]
-    tables.push(crate::host::web::SESSION);
+pub(crate) fn page_tables() -> Vec<&'static binding::Table> {
+    let mut tables = vec![PAGE_SYS];
     #[cfg(unix)]
     tables.push(UNIX);
-    tables.push(crate::host::child::CHILD);
-    tables.push(crate::host::app_backend::LAUNCHER);
     #[cfg(windows)]
     tables.push(WINDOWS);
+    tables
+}
+
+pub(crate) fn tables() -> Vec<&'static binding::Table> {
+    let mut tables = page_tables();
+    tables.push(SYS);
+    #[cfg(target_os = "linux")]
+    tables.push(crate::host::web::SESSION);
+    tables.push(crate::host::child::CHILD);
+    tables.push(crate::host::app_backend::LAUNCHER);
     tables
 }
 
@@ -460,30 +466,17 @@ fn inks_of(path: &Path, areas: &[(String, crate::host::ink::Area)]) -> Value {
     Value::Object(asked.iter().map(|(name, _)| ((*name).to_owned(), ink(name))).collect())
 }
 
-binding::natives! { SYS:
+binding::natives! { PAGE_SYS:
     "env" => fn env(args) { Ok(env_fields()) }
-    "proxyEnv" => fn proxy_env(args) {
-        Ok(binding::Value::Fields(crate::runtime::backend_proxy_variables().into_iter().map(|(key, value)| (key, value.into())).collect()))
-    }
-    "exit" => fn exit(args) {
-        let code = to_int32(args.f64(0));
-        args.exit(code);
-        Ok(binding::Value::Undefined)
-    }
     "cwd" => fn cwd(args) {
         Ok(std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_else(|_| "/".into()).into())
     }
     "homedir" => fn homedir(args) {
         Ok(std::env::home_dir().map_or_else(|| "/".into(), |h| h.to_string_lossy().into_owned()).into())
     }
-    "languages" => fn languages(args) { Ok(crate::host::languages::preferred().into()) }
     "readFile" => fn read_file(args) { at_path(&args.string(0), |path| std::fs::read(path)) }
     "readText" => fn read_text(args) {
         at_path(&args.string(0), |path| std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
-    }
-    "writeFile" => fn write_file(args) {
-        let path = args.string(0);
-        at_path(&path, |_| write_given(args, &path))
     }
     "exists" => fn exists(args) { Ok(Path::new(&args.string(0)).exists().into()) }
     "stat" => fn stat(args) { Ok(stat_of(&args.string(0))) }
@@ -493,6 +486,35 @@ binding::natives! { SYS:
             names.sort();
             Ok(names)
         })
+    }
+    "stdout" => fn stdout(args) {
+        use std::io::Write;
+        let text = args.string(0);
+        _ = std::io::stdout().write_all(text.as_bytes());
+        _ = std::io::stdout().flush();
+        Ok(binding::Value::Undefined)
+    }
+    "stderr" => fn stderr(args) {
+        use std::io::Write;
+        let text = args.string(0);
+        _ = std::io::stderr().write_all(text.as_bytes());
+        Ok(binding::Value::Undefined)
+    }
+}
+
+binding::natives! { SYS:
+    "proxyEnv" => fn proxy_env(args) {
+        Ok(binding::Value::Fields(crate::runtime::backend_proxy_variables().into_iter().map(|(key, value)| (key, value.into())).collect()))
+    }
+    "exit" => fn exit(args) {
+        let code = to_int32(args.f64(0));
+        args.exit(code);
+        Ok(binding::Value::Undefined)
+    }
+    "languages" => fn languages(args) { Ok(crate::host::languages::preferred().into()) }
+    "writeFile" => fn write_file(args) {
+        let path = args.string(0);
+        at_path(&path, |_| write_given(args, &path))
     }
     "mkdir" => fn mkdir(args) {
         let recursive = args.is_undefined(1) || args.bool(1);
@@ -521,19 +543,6 @@ binding::natives! { SYS:
     }
     "realpath" => fn realpath(args) {
         at_path(&args.string(0), |path| std::fs::canonicalize(path).map(|real| real.display().to_string()))
-    }
-    "stdout" => fn stdout(args) {
-        use std::io::Write;
-        let text = args.string(0);
-        _ = std::io::stdout().write_all(text.as_bytes());
-        _ = std::io::stdout().flush();
-        Ok(binding::Value::Undefined)
-    }
-    "stderr" => fn stderr(args) {
-        use std::io::Write;
-        let text = args.string(0);
-        _ = std::io::stderr().write_all(text.as_bytes());
-        Ok(binding::Value::Undefined)
     }
     "kill" => fn kill(args) {
         let raw = args.f64(0);
@@ -776,5 +785,56 @@ mod kill_tests {
         assert!(kill_process(pid, "0").unwrap(), "still alive");
         assert!(kill_process(pid, "SIGKILL").unwrap());
         assert!(!child.wait().unwrap().success());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(tables: &[&'static binding::Table]) -> Vec<&'static str> {
+        let mut names: Vec<_> = tables.iter().flat_map(|table| table.iter().map(|(name, _)| *name)).collect();
+        names.sort_unstable();
+        names
+    }
+
+    #[test]
+    fn a_page_reads_files_and_writes_only_its_own_output() {
+        let mut expected = vec!["cwd", "env", "exists", "homedir", "readDir", "readFile", "readText", "stat", "stderr", "stdout"];
+        #[cfg(unix)]
+        expected.push("getuid");
+        #[cfg(windows)]
+        expected.push("contentType");
+        expected.sort_unstable();
+        assert_eq!(names(&page_tables()), expected);
+    }
+
+    #[test]
+    fn writes_processes_and_exit_stay_with_the_launcher() {
+        let all = names(&tables());
+        let page = names(&page_tables());
+        let mut launcher_only: Vec<_> = all.iter().copied().filter(|name| !page.contains(name)).collect();
+        launcher_only.dedup();
+        assert_eq!(launcher_only.len(), all.len() - page.len(), "a native is in two tables");
+        for name in ["writeFile", "mkdir", "rename", "remove", "chmod", "privateDir", "kill", "run", "exit", "onSignal", "spawn", "startAppBackend"] {
+            assert!(launcher_only.contains(&name), "{name} is not a launcher native");
+        }
+        let expected = [
+            "chmod",
+            "exit",
+            "imageInks",
+            "kill",
+            "languages",
+            "mkdir",
+            "onSignal",
+            "privateDir",
+            "proxyEnv",
+            "realpath",
+            "remove",
+            "rename",
+            "run",
+            "writeFile",
+        ];
+        assert_eq!(names(&[SYS]), expected);
     }
 }

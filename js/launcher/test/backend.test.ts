@@ -3,7 +3,7 @@ import { describe, test } from 'node:test'
 import { AppBackend, BackendCalls, BackendReload, SharedBackend, type BackendHandle } from '../src/backend/backend.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
 import { NAVIGATION } from '../../page/src/webapp.ts'
-import { endGroup, process } from '../../page/src/sys/process.ts'
+import { endGroup, process } from '../src/sys/process.ts'
 
 bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, env: () => ({}), stderr: () => undefined } } as never)
 

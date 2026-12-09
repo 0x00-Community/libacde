@@ -17,7 +17,7 @@ import { mayOpen } from '../local/grants'
 import { ShellHub, type ShellView } from '../local/hub'
 import { badRequest, forbidden, notFound, refusal } from '../local/link'
 import type { Seat, SeatedLauncher, SessionWindows } from '../local/session'
-import { onceSignal, process } from '../../../page/src/sys/process'
+import { onceSignal, process } from '../sys/process'
 
 export interface SingleHost {
   readonly shell: LauncherShell

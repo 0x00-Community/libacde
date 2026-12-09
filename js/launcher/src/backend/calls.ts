@@ -1,6 +1,6 @@
 import { Manifest, type AppManifest } from '@acde/api/manifest'
 import type { FileFilter } from '../../../page/src/sys/natives'
-import { sys } from '../../../page/src/sys/natives'
+import { sys } from '../sys/natives'
 import type { BackendHost } from './backend'
 
 type Fault = Error & { status?: number; code?: string }

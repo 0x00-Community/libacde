@@ -1,4 +1,4 @@
-import { process } from '../../../../page/src/sys/process'
+import { process } from '../../sys/process'
 
 const WEBS_MS = 1500
 

@@ -16,11 +16,12 @@
 // `up: false` until a new one has called backend.serve.
 import type { DesktopBackendProgram } from '@acde/api'
 import type { BackendLink } from '../manager/manager'
-import { rmSync, stat } from '../../../page/src/sys/fs'
-import { sys } from '../../../page/src/sys/natives'
+import { stat } from '../../../page/src/sys/fs'
+import { rmSync } from '../sys/fs'
+import { sys } from '../sys/natives'
 import { ownRuntimeDir } from '../../../page/src/sys/os'
 import { dirname, join } from '../../../page/src/sys/path'
-import { endGroup, process } from '../../../page/src/sys/process'
+import { endGroup, process } from '../sys/process'
 import { BackendPlace } from '../backend/backend'
 import { refusal, unsupported } from './link'
 

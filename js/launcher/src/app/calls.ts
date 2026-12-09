@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, rmSync } from '../../../page/src/sys/fs'
+import { readFileSync } from '../../../page/src/sys/fs'
+import { mkdirSync, rmSync } from '../sys/fs'
 import { ownRuntimeDir } from '../../../page/src/sys/os'
 import { join } from '../../../page/src/sys/path'
 

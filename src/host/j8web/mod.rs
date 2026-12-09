@@ -51,13 +51,13 @@ pub(crate) fn seal(a: &mut j8::frame::Scope<'_, '_>) -> Result<(), j8::frame::Er
 pub(crate) fn install_sys(
     a: &mut j8::frame::Scope<'_, '_>,
     platform: crate::host::platform::Shared,
-    more: &[&'static crate::host::binding::Table],
+    tables: &[&'static crate::host::binding::Table],
     argv: &[String],
 ) -> Result<(), j8::frame::Error> {
     crate::host::sys::adopt(platform);
     let natives = j8::Glue::natives(a);
     let sys = a.object();
-    for table in crate::host::sys::tables().into_iter().chain(more.iter().copied()) {
+    for &table in tables {
         dom::install(a, sys, table)?;
     }
     dom::set_values(a, sys, crate::host::sys::values(argv))?;
@@ -123,7 +123,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                 natives::install_tables(a);
                 if !start.sys {
                     crate::host::sys::adopt(start.platform.clone());
-                } else if install_sys(a, start.platform.clone(), &[], &[]).is_err() {
+                } else if install_sys(a, start.platform.clone(), &crate::host::sys::page_tables(), &[]).is_err() {
                     _ = a.take_exception();
                     log::error!("j8: the sys natives could not be installed");
                 }
@@ -193,3 +193,39 @@ pub(crate) fn test_page<R>(
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use j8::frame::{ScriptKind, Source};
+    use std::num::NonZeroUsize;
+
+    fn sys_seen_by_the_entry(tables: &[&'static crate::host::binding::Table]) -> String {
+        let platform = super::J8Web::platform(super::modules::WebPlatform::new(super::modules::Sources::of(Vec::new())));
+        j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {
+            let js = set.spawn(j8::executor::Executor::default(), &j8::builtins::Builtins);
+            let sealed = js.enter(|a| {
+                <super::J8Web as j8::Host>::install(a);
+                super::install_sys(a, std::sync::Arc::new(crate::host::platform::Headless), tables, &[])?;
+                super::seal(a)
+            });
+            sealed.expect("the sys natives were installed");
+            let text = "export default function (n) { globalThis.seen = [Object.isFrozen(n.sys), ...Object.keys(n.sys).sort()].join() }";
+            js.eval(&Source { text, file: "http://acde.local/entry.mjs" }, ScriptKind::Entry).expect("the entry ran");
+            let seen = js.eval(&Source { text: "seen", file: "seen.js" }, ScriptKind::Classic).expect("the entry left its answer");
+            js.enter(|a| {
+                let seen = a.local(&seen);
+                a.text_of(seen).map(|text| text.to_string()).unwrap_or_default()
+            })
+        })
+    }
+
+    #[test]
+    fn a_page_entry_gets_a_frozen_sys_with_only_the_page_natives() {
+        let mut expected = vec!["argv", "cwd", "env", "exists", "homedir", "pid", "platform", "readDir", "readFile", "readText", "stat", "stderr", "stdout"];
+        #[cfg(unix)]
+        expected.push("getuid");
+        #[cfg(windows)]
+        expected.push("contentType");
+        expected.sort_unstable();
+        assert_eq!(sys_seen_by_the_entry(&crate::host::sys::page_tables()), format!("true,{}", expected.join(",")));
+    }
+}

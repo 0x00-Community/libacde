@@ -39,7 +39,6 @@ import type { PinOptions } from '@acde/api'
 import { Rpc } from './rpc'
 import { readFileSync, readTextOr } from './sys/fs'
 import { bindNatives, type Natives } from './sys/natives'
-import { process } from './sys/process'
 import { StartupTimeline } from './timeline'
 import type { WorldControl, WorldOptions } from './world/index'
 import { settle, worldFailure } from './world/settle'
@@ -80,6 +79,7 @@ export interface WebNatives extends Natives, ModuleNatives {
   readonly beforeWait?: () => void
   readonly iframes?: IframesNative
   readonly world?: { create(options: WorldOptions): Promise<WorldControl> }
+  end(): void
 }
 
 export type PageNatives = Omit<WebNatives, 'init'> & { readonly init: WebInit | FrameInit }
@@ -505,7 +505,7 @@ async function boot(natives: WebNatives): Promise<void> {
   StartupTimeline.mark(init.kind === 'desktop' ? 'desktop loaded' : 'loaded')
   await web.run(surface)
   web.close()
-  if (files) process.exit(0)
+  if (files) natives.end()
 }
 
 function standalone(app: string): string {

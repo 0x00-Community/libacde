@@ -320,6 +320,11 @@ impl TaskNatives {
         shared().close(None);
     }
 
+    fn end(a: &mut Scope<'_, '_>) {
+        a.stop.request();
+        exit(0);
+    }
+
     fn next<'scope>(a: &mut Scope<'scope, '_>, refed: bool) -> Result<JsValue<'scope>, JsError> {
         delivered();
         let waiting = Waiting::default();

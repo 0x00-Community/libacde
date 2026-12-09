@@ -1,5 +1,5 @@
 import { CALLBACK, type ServiceShape } from '../manager/manager'
-import { process } from '../../../page/src/sys/process'
+import { process } from '../sys/process'
 import type { LocalApp, LocalService } from './registry'
 import { forbidden, refusal, type LocalLink, type Peer } from './link'
 

@@ -61,6 +61,7 @@ function webNatives(n: J8Natives, tasks: Tasks): PageNatives {
       return { ...dom }
     },
     beforeWait: () => n.tasks.ran(),
+    end: () => n.tasks.end(),
   }
 }
 

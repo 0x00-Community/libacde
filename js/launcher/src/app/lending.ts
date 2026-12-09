@@ -1,5 +1,5 @@
 import type { FileFilter, Lent, LentFile } from '../../../page/src/sys/natives'
-import { sys } from '../../../page/src/sys/natives'
+import { sys } from '../sys/natives'
 import type { ManagerLink } from '../manager/manager'
 
 export type LentEntry = Pick<Lent, 'name' | 'label' | 'kind' | 'writable'>

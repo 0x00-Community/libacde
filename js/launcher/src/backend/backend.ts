@@ -1,10 +1,11 @@
 import { Manifest, type AppManifest } from '@acde/api/manifest'
 import { Level, Log } from '../../../page/src/log'
-import { readDirOr, rmSync, stat } from '../../../page/src/sys/fs'
-import { sys } from '../../../page/src/sys/natives'
+import { readDirOr, stat } from '../../../page/src/sys/fs'
+import { rmSync } from '../sys/fs'
+import { sys } from '../sys/natives'
 import { ownRuntimeDir, xdgHome } from '../../../page/src/sys/os'
 import { join, pathList } from '../../../page/src/sys/path'
-import { process } from '../../../page/src/sys/process'
+import { process } from '../sys/process'
 import type { Found } from '../app/app'
 
 export type BackendInit = { readonly backendRoute?: string }

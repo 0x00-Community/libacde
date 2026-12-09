@@ -18,23 +18,29 @@ export interface WebThreadHandle {
   cpuMs(): number
 }
 
-export interface SysNative {
+export interface PageSysNative {
   readonly argv: readonly string[]
   readonly platform: string
   readonly pid: number
   env(): Record<string, string>
-  proxyEnv(): Record<string, string>
-  exit(code: number): never
   cwd(): string
   homedir(): string
-  languages(): string[]
   getuid(): number
   readFile(path: string): Uint8Array
   readText(path: string): string
-  writeFile(path: string, data: string | Uint8Array): void
   exists(path: string): boolean
   stat(path: string): FileStat | null
   readDir(path: string): string[]
+  stdout(text: string): void
+  stderr(text: string): void
+  contentType?(extension: string): string | null
+}
+
+export interface SysNative extends PageSysNative {
+  proxyEnv(): Record<string, string>
+  exit(code: number): never
+  languages(): string[]
+  writeFile(path: string, data: string | Uint8Array): void
   mkdir(path: string, recursive?: boolean): void
   rename(from: string, to: string): void
   remove(path: string, recursive?: boolean): void
@@ -44,8 +50,6 @@ export interface SysNative {
   privateDir?(path: string): void
   imageInks?(path: string, areas: Readonly<Record<string, readonly number[]>>): Promise<Readonly<Record<string, 'dark' | 'light' | null>>>
   realpath(path: string): string
-  stdout(text: string): void
-  stderr(text: string): void
   kill(pid: number, signal?: string): boolean
   run(argv: readonly string[], timeoutMs?: number): { status: number | null; stdout: string; stderr: string }
   onSignal(callback: (name: 'SIGINT' | 'SIGTERM' | 'SIGHUP') => void): void
@@ -101,7 +105,6 @@ export interface SysNative {
   startDevices?(): void
   watchRemovable?(changed: (ids: string[]) => void): string[]
   closeOffice?(): void
-  contentType?(extension: string): string | null
 }
 
 export interface Lent {
@@ -146,7 +149,7 @@ export interface WebGrants {
 
 export interface Natives {
   readonly host: HostNative
-  readonly sys?: SysNative
+  readonly sys?: PageSysNative
   readonly native?: Readonly<Record<string, unknown>>
 }
 
@@ -161,7 +164,7 @@ export function natives(): Natives {
   return current
 }
 
-export function sys(): SysNative {
+export function sys(): PageSysNative {
   const given = natives().sys
   if (!given) throw new Error('acde-host: this page has no system natives (files, processes)')
   return given
