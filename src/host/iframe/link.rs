@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
 
 use crate::host::binding::{Args, Callback, Value};
 use crate::host::origin::{self, Authority, Held, Origin};
@@ -17,63 +16,6 @@ pub(super) struct Link {
     navigation: Mutex<Option<Authority>>,
     ancestor: Mutex<Option<Authority>>,
     child: Mutex<Mailbox>,
-    tree: Arc<Tree>,
-}
-
-#[derive(Default)]
-pub(super) struct Tree(Mutex<Seats>);
-
-#[derive(Default)]
-struct Seats {
-    held: usize,
-    leaving: Vec<JoinHandle<()>>,
-}
-
-impl Tree {
-    pub(super) fn seat(self: &Arc<Self>, most: usize) -> Option<Seat> {
-        self.reap();
-        let mut seats = lock(&self.0);
-        if seats.held >= most {
-            return None;
-        }
-        seats.held += 1;
-        Some(Seat(Some(self.clone())))
-    }
-
-    fn reap(&self) {
-        let gone: Vec<JoinHandle<()>> = {
-            let mut seats = lock(&self.0);
-            let (gone, leaving) = std::mem::take(&mut seats.leaving).into_iter().partition(JoinHandle::is_finished);
-            seats.leaving = leaving;
-            gone
-        };
-        if gone.is_empty() {
-            return;
-        }
-        let joined = gone.len();
-        for thread in gone {
-            _ = thread.join();
-        }
-        lock(&self.0).held -= joined;
-    }
-}
-
-pub(super) struct Seat(Option<Arc<Tree>>);
-
-impl Seat {
-    pub(super) fn leave_with(mut self, thread: JoinHandle<()>) {
-        if let Some(tree) = self.0.take() {
-            lock(&tree.0).leaving.push(thread);
-        }
-    }
-}
-
-impl Drop for Seat {
-    fn drop(&mut self) {
-        if let Some(tree) = self.0.take() {
-            lock(&tree.0).held -= 1;
-        }
-    }
 }
 
 #[derive(Default)]
@@ -93,7 +35,6 @@ pub(super) const NAVIGATING: [&str; 4] = ["navigate", "parent", "top", "open"];
 realm_local! {
     static LISTENER: RefCell<Option<Callback>> = const { RefCell::new(None) };
     static UP: RefCell<Option<Arc<Link>>> = const { RefCell::new(None) };
-    static ROOT: RefCell<Option<Arc<Tree>>> = const { RefCell::new(None) };
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -135,7 +76,6 @@ impl Link {
             navigation: Mutex::default(),
             ancestor: Mutex::default(),
             child: Mutex::default(),
-            tree: tree(),
         })
     }
 
@@ -232,10 +172,6 @@ pub(super) fn ancestors() -> Vec<Held> {
     std::iter::once(own).chain(above).collect()
 }
 
-pub(super) fn tree() -> Arc<Tree> {
-    UP.with(|u| u.borrow().as_ref().map(|link| link.tree.clone())).unwrap_or_else(|| ROOT.with(|r| r.borrow_mut().get_or_insert_with(Arc::default).clone()))
-}
-
 pub(super) fn depth() -> u32 {
     UP.with(|u| u.borrow().as_ref().map_or(0, |link| link.depth))
 }
@@ -263,5 +199,4 @@ pub(super) fn to_parent(letter: Letter, relayed: Option<&Authority>) {
 pub(super) fn clear() {
     LISTENER.with(|l| l.borrow_mut().take());
     UP.with(|u| u.borrow_mut().take());
-    ROOT.with(|r| r.borrow_mut().take());
 }

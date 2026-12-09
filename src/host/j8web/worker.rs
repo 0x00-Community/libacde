@@ -8,7 +8,8 @@ use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, IsolateHandle, Objec
 
 use super::spawn::{Inbox, Mailbox};
 use crate::host::binding::{Callback, Error, ErrorKind, Post, Value};
-use crate::host::worker::{HeapShare, NO_HEAP_LEFT, ran_out_of};
+use crate::host::family::{Branch, Seat};
+use crate::host::worker::{HeapShare, WORKER_HEAP, ran_out_of};
 
 const STACK: usize = 8 << 20;
 
@@ -40,15 +41,26 @@ struct Entry {
     stop: Arc<Stop>,
     waiting: Option<String>,
     origin: crate::host::origin::Held,
+    branch: Option<Arc<Branch>>,
+}
+
+impl Entry {
+    fn end(&self) {
+        match &self.branch {
+            Some(branch) => branch.cut(),
+            None => self.stop.now(&self.mailbox),
+        }
+    }
 }
 
 #[derive(Default)]
 struct Page {
     workers: HashMap<u32, Entry>,
     queue: VecDeque<u32>,
-    live: usize,
+    awaiting_seat: bool,
     events: Option<Callback>,
     heap: Option<Arc<AtomicUsize>>,
+    heap_mb: Option<usize>,
 }
 
 struct Inside {
@@ -76,8 +88,10 @@ struct Start {
     backend: crate::host::backend::Config,
     threads: Option<Arc<crate::host::web::Threads>>,
     heap: Option<Arc<AtomicUsize>>,
+    heap_mb: Option<usize>,
     origin: crate::host::origin::Held,
     seal: Option<Arc<str>>,
+    seat: Option<Seat>,
 }
 
 j8::runtime! {
@@ -137,34 +151,49 @@ fn spawn(id: u32, name: String) {
     PAGE.with(|p| {
         let mut p = p.borrow_mut();
         let origin = crate::host::origin::current().worker().held();
-        p.workers.insert(id, Entry { mailbox: Mailbox::default(), stop, waiting: Some(name), origin });
+        p.workers.insert(id, Entry { mailbox: Mailbox::default(), stop, waiting: Some(name), origin, branch: None });
         p.queue.push_back(id);
     });
     start_waiting();
 }
 
-type Waiting = (u32, String, Mailbox, Arc<Stop>, Callback, crate::host::origin::Held);
+type Waiting = (u32, String, Mailbox, Arc<Stop>, Callback, crate::host::origin::Held, Seat);
+
+fn seat_woken() {
+    PAGE.with(|p| p.borrow_mut().awaiting_seat = false);
+    start_waiting();
+}
 
 fn next_waiting() -> Option<Waiting> {
+    let ready = PAGE.with(|p| {
+        let p = p.borrow();
+        p.events.is_some() && !p.awaiting_seat && p.queue.iter().any(|id| p.workers.get(id).is_some_and(|entry| entry.waiting.is_some()))
+    });
+    if !ready {
+        return None;
+    }
+    let (family, branch) = crate::host::family::current();
+    let post = super::tasks::post();
+    let Some(seat) = family.seat_or_wake(move || _ = post.post(seat_woken)) else {
+        PAGE.with(|p| p.borrow_mut().awaiting_seat = true);
+        return None;
+    };
     PAGE.with(|p| {
         let mut p = p.borrow_mut();
-        if p.live >= crate::host::worker::MAX_LIVE {
-            return None;
-        }
         let events = p.events.clone()?;
         while let Some(id) = p.queue.pop_front() {
             let Some(entry) = p.workers.get_mut(&id) else { continue };
             let Some(name) = entry.waiting.take() else { continue };
-            let parts = (id, name, entry.mailbox.clone(), entry.stop.clone(), events, entry.origin.clone());
-            p.live += 1;
-            return Some(parts);
+            let (stop, mailbox) = (entry.stop.clone(), entry.mailbox.clone());
+            entry.branch = Some(branch.sprout(move || stop.now(&mailbox)));
+            return Some((id, name, entry.mailbox.clone(), entry.stop.clone(), events, entry.origin.clone(), seat));
         }
         None
     })
 }
 
 fn start_waiting() {
-    while let Some((id, name, mailbox, stop, events, origin)) = next_waiting() {
+    while let Some((id, name, mailbox, stop, events, origin, seat)) = next_waiting() {
         let label = if name.is_empty() { String::new() } else { format!(":{name}") };
         let start = Start {
             id,
@@ -179,8 +208,10 @@ fn start_waiting() {
             backend: crate::host::backend::config(),
             threads: super::spawn::threads(),
             heap: PAGE.with(|p| p.borrow().heap.clone()),
+            heap_mb: PAGE.with(|p| p.borrow().heap_mb),
             origin,
             seal: Some(crate::host::crypto::scope()),
+            seat: Some(seat),
         };
         if let Err(e) = std::thread::Builder::new().name("acde-worker".into()).stack_size(STACK).spawn(move || start.run()) {
             log::error!("worker: {e}");
@@ -190,11 +221,7 @@ fn start_waiting() {
 }
 
 fn finished(id: u32) {
-    PAGE.with(|p| {
-        let mut p = p.borrow_mut();
-        p.live = p.live.saturating_sub(1);
-        p.workers.remove(&id);
-    });
+    PAGE.with(|p| p.borrow_mut().workers.remove(&id));
     start_waiting();
 }
 
@@ -219,14 +246,14 @@ fn terminate(id: u32) {
         p.workers.remove(&id)
     });
     if let Some(entry) = entry {
-        entry.stop.now(&entry.mailbox);
+        entry.end();
     }
 }
 
 pub(super) fn clear() {
     let page = PAGE.with(|p| std::mem::take(&mut *p.borrow_mut()));
     for entry in page.workers.values() {
-        entry.stop.now(&entry.mailbox);
+        entry.end();
     }
 }
 
@@ -312,7 +339,12 @@ fn install_table(a: &mut Scope<'_, '_>, name: &str, table: &'static crate::host:
 }
 
 pub(super) fn install(a: &mut Scope<'_, '_>, heap_mb: Option<usize>) {
-    PAGE.with(|p| p.borrow_mut().heap = heap_mb.map(HeapShare::budget));
+    let budget = heap_mb.and_then(|_| crate::host::family::current().0.heap().cloned());
+    PAGE.with(|p| {
+        let mut p = p.borrow_mut();
+        p.heap = budget;
+        p.heap_mb = heap_mb;
+    });
     install_object(a, "workers", PAGE_SIDE, post_in);
 }
 
@@ -329,8 +361,9 @@ fn limit_heap(js: &j8::EventLoop<'_>, share: HeapShare, stop: Arc<Stop>, mailbox
 }
 
 impl Start {
-    fn run(self) {
+    fn run(mut self) {
         let (id, events, done) = (self.id, self.events.clone(), self.done.clone());
+        let seat = self.seat.take();
         let threads = self.threads.clone();
         let tid = threads.as_ref().map(|t| t.enter());
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.work()));
@@ -348,17 +381,15 @@ impl Start {
         }
         done.post(move || finished(id));
         events.call(vec![Value::from(id), Value::from("exit"), Value::Undefined]);
+        drop(seat);
     }
 
     fn work(self) -> Result<(), String> {
-        let Start { id, name, mailbox, stop, events, done: _, resources, schemes, offscreen, backend, threads: _, heap, origin, seal } = self;
+        let Start { id, name, mailbox, stop, events, done: _, resources, schemes, offscreen, backend, threads: _, heap, heap_mb, origin, seal, seat: _ } = self;
         if stop.stopping() {
             return Ok(());
         }
-        let share = match &heap {
-            Some(budget) => Some(HeapShare::reserve(budget).ok_or(NO_HEAP_LEFT)?),
-            None => None,
-        };
+        let share = heap.as_ref().map(|budget| HeapShare::seated(budget, WORKER_HEAP, heap_mb));
         let sources = super::modules::Sources::of(resources.clone());
         let platform = J8Worker::platform(super::modules::WebPlatform::new(sources.clone()));
         j8::EventLoopSet::scope(&platform, NonZeroUsize::MIN, |set| {

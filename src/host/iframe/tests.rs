@@ -569,22 +569,27 @@ fn keys_and_typed_text_go_to_the_focused_frame_and_the_parent_never_sees_them() 
 }
 
 #[test]
-fn a_page_and_all_its_frames_hold_at_most_max_frames_at_once() {
-    link::clear();
-    let mut seats: Vec<link::Seat> = (0..super::MAX_FRAMES).map(|_| link::tree().seat(super::MAX_FRAMES).expect("a seat")).collect();
-    assert!(link::tree().seat(super::MAX_FRAMES).is_none(), "one frame too many");
-    let app = window("http://acde.local/");
-    let child = linked(1, 1, app.frame(None).held(), load(&app, "", Some("<p>x</p>")));
+fn a_page_and_all_its_frames_hold_at_most_their_apps_seats_at_once() {
+    let family = std::sync::Arc::new(crate::host::family::Family::new(crate::host::family::SEATS, Some(16)));
+    let page = crate::host::family::Branch::root(|| {});
+    crate::host::family::adopt(family.clone(), page.clone());
+    let mut seats: Vec<_> = (0..crate::host::family::SEATS).map(|_| super::room().expect("a seat")).collect();
+    assert!(
+        seats.iter().all(|room| room.heap.as_ref().is_some_and(|heap| heap.bytes() == crate::host::worker::FRAME_HEAP)),
+        "every seat starts its frame with a heap of its own, even when the app's shared heap is small"
+    );
+    assert!(super::room().is_none(), "one frame too many");
+    let child = (family.clone(), page.sprout(|| {}));
     let nested = std::thread::spawn(move || {
-        link::enter(child);
-        link::tree().seat(super::MAX_FRAMES).is_some()
+        crate::host::family::adopt(child.0, child.1);
+        super::room().is_some()
     });
     assert!(!nested.join().expect("the frame's thread"), "a frame's own frames count against its page");
     seats.pop();
-    let first = link::tree().seat(super::MAX_FRAMES);
+    let first = super::room();
     assert!(first.is_some(), "a closed frame frees its seat");
     drop((seats, first));
-    link::clear();
+    crate::host::family::clear();
 }
 
 #[test]

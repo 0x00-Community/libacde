@@ -1,18 +1,22 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use super::{MAX_FRAMES, engine, link};
-use crate::host::j8web::spawn::{Mailbox, Stop};
+use super::engine;
+use crate::host::family::{Branch, Family, SEATS, Seat};
 
-fn frame_thread(gate: &Arc<RwLock<()>>) -> std::thread::JoinHandle<()> {
+fn frame_thread(gate: &Arc<RwLock<()>>, seat: Seat) -> std::thread::JoinHandle<()> {
     let gate = gate.clone();
-    std::thread::spawn(move || drop(gate.read()))
+    std::thread::spawn(move || {
+        drop(gate.read());
+        drop(seat);
+    })
 }
 
-fn seat_within(tree: &Arc<link::Tree>, patience: Duration) -> Option<link::Seat> {
+fn seat_within(family: &Arc<Family>, patience: Duration) -> Option<Seat> {
     let deadline = Instant::now() + patience;
     loop {
-        if let Some(seat) = tree.seat(MAX_FRAMES) {
+        if let Some(seat) = family.seat() {
             return Some(seat);
         }
         if Instant::now() >= deadline {
@@ -24,43 +28,62 @@ fn seat_within(tree: &Arc<link::Tree>, patience: Duration) -> Option<link::Seat>
 
 #[test]
 fn a_removed_frame_holds_its_seat_until_its_thread_has_exited() {
-    link::clear();
-    let tree = link::tree();
+    let family = Family::of(Arc::from("test-frames-removed"), None);
+    let page = Branch::root(|| {});
     let gate = Arc::new(RwLock::new(()));
     let closed = gate.write().expect("the gate");
-    for _ in 0..MAX_FRAMES {
-        let seat = tree.seat(MAX_FRAMES).expect("a seat while the frames before it are counted");
-        let running = engine::Running::new(Arc::new(Stop::default()), Mailbox::default(), seat, frame_thread(&gate));
-        drop(running);
-    }
-    assert!(tree.seat(MAX_FRAMES).is_none(), "removing frames whose threads still run frees no seat");
-    std::thread::sleep(Duration::from_millis(50));
-    assert!(tree.seat(MAX_FRAMES).is_none(), "still none while every frame's thread is alive");
-    drop(closed);
-    let again = seat_within(&tree, Duration::from_secs(10));
-    assert!(again.is_some(), "a seat comes back once a removed frame's thread has exited");
-    let all: Vec<link::Seat> = std::iter::once(again.expect("checked"))
-        .chain((1..MAX_FRAMES).map(|_| seat_within(&tree, Duration::from_secs(10)).expect("every exited frame's seat")))
+    let threads: Vec<_> = (0..SEATS)
+        .map(|_| {
+            let thread = frame_thread(&gate, family.seat().expect("a seat while the frames before it are counted"));
+            drop(engine::Running::new(page.sprout(|| {})));
+            thread
+        })
         .collect();
-    assert!(tree.seat(MAX_FRAMES).is_none(), "and never more than the cap");
+    assert!(family.seat().is_none(), "removing frames whose threads still run frees no seat");
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(family.seat().is_none(), "still none while every frame's thread is alive");
+    drop(closed);
+    let all: Vec<Seat> = (0..SEATS).map(|_| seat_within(&family, Duration::from_secs(10)).expect("every exited frame's seat")).collect();
+    assert!(family.seat().is_none(), "and never more than the cap");
     drop(all);
-    link::clear();
+    threads.into_iter().for_each(|thread| thread.join().expect("a frame thread"));
 }
 
 #[test]
-fn a_frame_whose_thread_ends_first_frees_its_seat_once_it_is_removed() {
-    link::clear();
-    let tree = link::tree();
-    let seat = tree.seat(MAX_FRAMES).expect("a seat");
-    let thread = std::thread::spawn(|| {});
-    while !thread.is_finished() {
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    let running = engine::Running::new(Arc::new(Stop::default()), Mailbox::default(), seat, thread);
-    let held: Vec<link::Seat> = (1..MAX_FRAMES).map(|_| tree.seat(MAX_FRAMES).expect("a seat")).collect();
-    assert!(tree.seat(MAX_FRAMES).is_none(), "a live element keeps its seat even when its thread has ended");
+fn a_reloaded_page_still_counts_the_frames_its_last_document_left_running() {
+    let key: Arc<str> = Arc::from("test-frames-reload");
+    let family = Family::of(key.clone(), None);
+    let page = Branch::root(|| {});
+    let gate = Arc::new(RwLock::new(()));
+    let closed = gate.write().expect("the gate");
+    let threads: Vec<_> = (0..SEATS)
+        .map(|_| {
+            let thread = frame_thread(&gate, family.seat().expect("a seat"));
+            drop(engine::Running::new(page.sprout(|| {})));
+            thread
+        })
+        .collect();
+    drop((family, page));
+    assert!(Family::of(key.clone(), None).seat().is_none(), "the reloaded document gets no seat while the old frames' threads still run");
+    drop(closed);
+    threads.into_iter().for_each(|thread| thread.join().expect("a frame thread"));
+    assert!(Family::of(key, None).seat().is_some(), "their seats come back once the threads end");
+}
+
+#[test]
+fn removing_a_frame_stops_its_whole_subtree_without_its_own_thread() {
+    let stopped = Arc::new(AtomicUsize::new(0));
+    let stop = || {
+        let stopped = stopped.clone();
+        move || _ = stopped.fetch_add(1, Ordering::SeqCst)
+    };
+    let page = Branch::root(|| {});
+    let frame = page.sprout(stop());
+    let below: Vec<Arc<Branch>> = (0..3).map(|_| frame.sprout(stop())).collect();
+    let deeper: Vec<Arc<Branch>> = below.iter().map(|child| child.sprout(stop())).collect();
+    let running = engine::Running::new(frame);
+    assert_eq!(stopped.load(Ordering::SeqCst), 0);
     drop(running);
-    assert!(tree.seat(MAX_FRAMES).is_some(), "removing it frees the seat at the next count");
-    drop(held);
-    link::clear();
+    assert_eq!(stopped.load(Ordering::SeqCst), 7, "the frame, its frames and theirs are all told to stop by the parent");
+    drop((below, deeper));
 }

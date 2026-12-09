@@ -10,7 +10,7 @@ struct Page {
     dialogs: Arc<crate::host::webnative::Dialogs>,
     user: Arc<crate::host::activation::User>,
     stats: Arc<Stats>,
-    stop: Arc<Stop>,
+    branch: Arc<crate::host::family::Branch>,
     _hold: Hold,
 }
 
@@ -41,6 +41,11 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
     let platform = crate::host::sys::platform()?;
     let (mailbox, stats, stop) = (Mailbox::default(), Arc::new(Stats::default()), Arc::new(Stop::default()));
     let id = PAGES.with(|p| p.borrow_mut().next_id());
+    let family = crate::host::family::Family::of(grants.seal.clone().unwrap_or_else(|| Arc::from(format!("page:{name}"))), heap_mb);
+    let branch = {
+        let (stop, mailbox) = (stop.clone(), mailbox.clone());
+        crate::host::family::Branch::root(move || stop.kill(&mailbox))
+    };
     let entitled = j8web::entitled::Entitled::launched(&init);
     let origin = crate::host::origin::Realm::window(&init).held();
     let start = j8web::Start {
@@ -57,6 +62,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
         sys: true,
         entitled,
         origin,
+        kin: Some(crate::host::family::Kin { family, branch: branch.clone(), seat: None, heap: None }),
     };
     let ended = move |code: i32, reason: Option<String>| {
         let gone = move || {
@@ -68,7 +74,7 @@ fn spawn(args: &mut dyn Args) -> Result<Value, Error> {
     };
     j8web::spawn::start(start, ended).map_err(|e| Error::new(ErrorKind::Error, format!("spawnWeb: {e}")))?;
     let hold = args.hold();
-    PAGES.with(|p| p.borrow_mut().insert(id, Page { mailbox, dialogs, user, stats, stop, _hold: hold }));
+    PAGES.with(|p| p.borrow_mut().insert(id, Page { mailbox, dialogs, user, stats, branch, _hold: hold }));
     Ok(id.into())
 }
 
@@ -99,7 +105,7 @@ crate::host::binding::natives! { pub(super) WEBS:
         Ok(page(args, |p| p.user.take_drop()).flatten().map_or(Value::Null, Value::from))
     }
     "terminateWeb" => fn terminate_web(args) {
-        page(args, |p| p.stop.kill(&p.mailbox));
+        page(args, |p| p.branch.cut());
         Ok(Value::Undefined)
     }
     "webBusyMs" => fn web_busy_ms(args) { Ok(page(args, |p| p.stats.busy_ms()).unwrap_or(0.0).into()) }

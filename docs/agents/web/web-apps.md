@@ -651,11 +651,15 @@
   - `terminate()` 立刻停 (正在跑的 JS, 包括 wasm 死循环, 用 `terminate_execution` 打断), 之后的消息丢掉; `close()` 让当前任务跑完, 已排队的
     任务和定时器都不再跑 (`rt` 的循环在 `exit` 后不再取任务). 页面没了时它的 worker 都停. `Worker` 对象在 worker 结束前由页面一侧持有, 不会因为
     没人引用被回收.
-  - 限制: 一个页面同时跑的 worker 最多 64 个, 多出来的排队, 前面的结束了才起 (Firefox 也是排队); 页面和它的 worker 之间在路上 (发出还没送达)
-    的消息合计最多 1 GiB, 超了 `postMessage` 抛 `DataCloneError` (和 Chrome 序列化内存不够时一样). 页面有堆上限 (`heapMb`) 时, 它的 worker
-    合起来另有一份同样大的堆预算: 每个 worker 起时先领 16 MB (剩的不到 8 MB 就不起, `Worker` 上发 `error`), 堆快满时 (V8 的 near-heap-limit
-    回调, j8 的堆上限回调; 记账两个引擎是同一份 `HeapShare`) 再从预算里领当前的一半 (至少 8 MB), 领不到就只停这个 worker (报 `memory`), 结束时还回去; 所以一个 web 连同 worker 最多用两份 `heapMb`. worker
-    线程的 CPU (包括已经结束的) 算进这个 web 的 `cpuMs`.
+  - 限制: worker 和 iframe 共用应用的位子 (`src/host/family.rs`, 见下面 iframe 的「限制」): 一个应用所有窗口、所有层的 frame 和 worker
+    同时最多 64 个, 多出来的 worker 排队, 应用里任何一个 frame 或 worker 的线程结束了才起 (Firefox 也是排队; 等位子的 realm 由让出位子的线程
+    叫醒, 不轮询); 页面和它的 worker 之间在路上 (发出还没送达)
+    的消息合计最多 1 GiB, 超了 `postMessage` 抛 `DataCloneError` (和 Chrome 序列化内存不够时一样). 页面有堆上限 (`heapMb`) 时, 堆跟着位子走:
+    每个位子带一份起步的堆 (worker 16 MB, frame 24 MB: 空白 frame 在 j8 上起来就要 17 MB 多, 空 worker 约 5 MB; 不超过 `heapMb`), 不占共用的;
+    堆快满时 (j8 的堆上限回调, `HeapShare::grow`) 再从应用的 frame 和 worker 共用的一份 `2 × heapMb` 里领当前的一半 (至少 8 MB), 单个 realm 不超过
+    `heapMb`, 领不到就只停这一个 (worker 报 `memory`), 结束时还回去. 所以一个应用的 frame 和 worker 的 JS 堆合计最多 `64 × 24 MB + 2 × heapMb`
+    (默认 2 GB; 以前每个 frame 各有 `heapMb`、每个 realm 的 worker 又各有一份 `heapMb`, 没有总数), 每个窗口的页面另有自己的 `heapMb`.
+    这只算 JS 堆, `ArrayBuffer` 不在里面. worker 线程的 CPU (包括已经结束的) 算进这个 web 的 `cpuMs`.
   - 对 Chrome: 同一页测试 (早到的消息、`name` / `location` / `navigator`、worker 里 `fetch` 和 `importScripts`、Float32Array 转移 300 次来回、错误
     事件、`close`、模块 worker、`blob:` worker 里跑 wasm、`terminate` 打断死循环、各种拒绝) 结果一致; 256 KB 转移来回一次 0.016 ms (Chrome 0.017).
   - 还没有: 把 `MessagePort` 转给 worker (抛 `DataCloneError`)、`SharedArrayBuffer`、克隆 `WebAssembly.Module`、worker 里的
@@ -664,9 +668,16 @@
 - **iframe** (src/host `iframe/`, acde-dom `dom/iframe/`, 页面胶水 `page/src/iframe/`):
   - 每个连进文档的 `<iframe>` 一个子文档, 跑在父页面起的自己的线程上 (V8 `acde-frame`, 8 MiB 栈; j8 构建里是 j8 页面线程), 自己的 isolate、
     事件循环和渲染文档; 名字 `<web>/iframe-<n>` 进日志. 元素连进文档 (插入或解析出来) 时 `iframes.open(元素, {url, srcdoc})` 起, 断开时 `close` 停,
-    父页面结束时全部停. 最多嵌套 8 层, 再深的不加载 (日志里记一条); 一个页面连同它所有层的 frame 同时最多 64 个 (每个 frame 一条线程, 带页面那么大的堆预算),
-    多出的 `<iframe>` 也不加载、记一条, 关掉的 frame 要等它的线程结束、被 join 后才空出位子 (`link.rs` 的 `Tree` / `Seat::leave_with`, 整棵树共用一个计数),
-    所以反复建了又删的 frame 同时在跑的线程也不过 64 个 frame 的.
+    父页面结束时全部停. 最多嵌套 8 层, 再深的不加载 (日志里记一条).
+  - 限制 (`src/host/family.rs`): 位子按应用算, 不按文档: `Family` 以页面的存储分区 (和 crypto 的封装分区同一个, 没有时用窗口名) 为键登记在进程里,
+    应用的各个窗口、重新加载后的页面、各层 frame 和它们的 worker 都在同一个 `Family` 里. 同时最多 64 个 frame 加 worker (`SEATS`), 多出的
+    `<iframe>` 不加载、记一条 (frame 的堆见上面 worker 的「限制」). 位子 (`Seat`) 跟着 frame / worker 的线程走: 线程做完所有事 (isolate 和它带的线程都已结束) 最后才放下, 所以
+    移走、重新加载、卡在正则里停不下来的 frame 都一直占着位子, 直到线程真的结束; `location.reload()` 不清零 (旧页面留下的线程还在跑, 新页面
+    就少这么多位子). 一个 frame 或 worker 连同它带的线程约 20 个线程 (macOS 调试构建量的: frame 约 80 MB, worker 约 28 MB RSS),
+    所以一个应用最多约 1300 个线程, 不随 frame 数增长.
+  - 停: 页面、frame、worker 各有一个 `Branch`, 挂在起它的 realm 的 `Branch` 下. 移走 frame (`Running` 的 drop)、页面结束、`terminateWeb`
+    时由父亲这一侧一次把整棵子树都叫停 (每个 realm 的停止标志、isolate 的 terminate、关邮箱), 不靠被停的 frame 自己去停它的孩子
+    (它可能卡在停不下来的地方). 在已经叫停的枝上新起的 realm 一挂上就被叫停.
   - 子文档和父页面用同一个页面胶水 (`worker.ts` 的入口按 `init.kind` 分到 `bootFrame`), 它的 `Platform` 是 `iframe/window.rs` 的 `Embedding`:
     认领到的窗口不是宿主窗口, 尺寸是 `<iframe>` 内容盒的大小 (CSS 像素取整, 缩放同父页面), 事件从一个 `Inbox` 来.
   - 源和来源都在 Rust 定 (`iframe/document.rs`, 子文档的源在 `src/host/origin.rs` 的 realm 里): 父页面只给 `url`、`srcdoc`、自己要的

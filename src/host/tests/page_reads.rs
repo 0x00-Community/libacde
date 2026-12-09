@@ -77,6 +77,7 @@ fn start_as(init: &serde_json::Value, sys: bool, entitled: super::entitled::Enti
         sys,
         entitled,
         origin,
+        kin: None,
     }
 }
 

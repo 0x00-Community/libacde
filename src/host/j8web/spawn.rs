@@ -92,8 +92,9 @@ pub(super) fn threads() -> Option<Arc<crate::host::web::Threads>> {
     THREADS.with(|t| t.borrow().clone())
 }
 
-pub(crate) fn start(start: super::Start, ended: impl FnOnce(i32, Option<String>) + Send + 'static) -> std::io::Result<std::thread::JoinHandle<()>> {
+pub(crate) fn start(mut start: super::Start, ended: impl FnOnce(i32, Option<String>) + Send + 'static) -> std::io::Result<std::thread::JoinHandle<()>> {
     let (name, stop) = (start.name.clone(), start.stop.clone());
+    let seat = start.kin.as_mut().and_then(|kin| kin.seat.take());
     std::thread::Builder::new().name("acde-j8".into()).spawn(move || {
         log::info!("[{name}] the page runs on j8");
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::run(start)));
@@ -109,6 +110,7 @@ pub(crate) fn start(start: super::Start, ended: impl FnOnce(i32, Option<String>)
             (code, reason)
         });
         ended(code, reason);
+        drop(seat);
     })
 }
 

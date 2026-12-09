@@ -26,6 +26,7 @@ pub(crate) struct Start {
     pub sys: bool,
     pub entitled: entitled::Entitled,
     pub origin: crate::host::origin::Held,
+    pub kin: Option<crate::host::family::Kin>,
 }
 
 thread_local! {
@@ -78,20 +79,36 @@ fn uncaught(js: &j8::EventLoop<'_>) -> String {
     })
 }
 
-fn limit_heap(js: &j8::EventLoop<'_>, start: &Start) {
+fn limit_heap(js: &j8::EventLoop<'_>, start: &Start, shared: Option<crate::host::worker::HeapShare>) {
     let Some(mb) = start.heap_mb else { return };
     let (name, stop, mailbox) = (start.name.clone(), start.stop.clone(), start.mailbox.clone());
-    let over = move |current: usize, _initial: usize| {
-        if stop.out_of_memory(&mailbox) {
-            log::error!("[{name}] the page went over its {mb} MB heap and is stopped");
-        }
-        current
+    let Some(shared) = shared else {
+        let over = move |current: usize, _initial: usize| {
+            if stop.out_of_memory(&mailbox) {
+                log::error!("[{name}] the page went over its {mb} MB heap and is stopped");
+            }
+            current
+        };
+        js.set_heap_limit(NonZeroUsize::new(mb.saturating_mul(1 << 20)), Some(Box::new(over)));
+        return;
     };
-    js.set_heap_limit(NonZeroUsize::new(mb.saturating_mul(1 << 20)), Some(Box::new(over)));
+    let first = NonZeroUsize::new(shared.bytes());
+    let over = move |current: usize, _initial: usize| {
+        shared.grow(current).unwrap_or_else(|| {
+            if stop.out_of_memory(&mailbox) {
+                log::error!("[{name}] the frame went over its {mb} MB heap or its app's shared heap for frames and workers and is stopped");
+            }
+            current
+        })
+    };
+    js.set_heap_limit(first, Some(Box::new(over)));
 }
 
 fn adopt(a: &mut j8::frame::Scope<'_, '_>, mut start: Start, sources: std::sync::Arc<std::sync::Mutex<modules::Sources>>) {
     start.stats.adopt();
+    if let Some(kin) = start.kin.take() {
+        crate::host::family::adopt(kin.family, kin.branch);
+    }
     let grants = start.grants.take();
     modules::adopt(sources);
     crate::host::dom::adopt_resources(start.entitled.resources.clone());
@@ -118,7 +135,7 @@ fn adopt(a: &mut j8::frame::Scope<'_, '_>, mut start: Start, sources: std::sync:
     }
 }
 
-pub(crate) fn run(start: Start) -> Result<(), String> {
+pub(crate) fn run(mut start: Start) -> Result<(), String> {
     let sources = modules::Sources::of(start.entitled.resources.clone());
     let platform = J8Web::platform(modules::WebPlatform::new(sources.clone()));
     let hook = j8side::Hook;
@@ -128,7 +145,8 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
         let js = set.spawn(if bell.is_some() { executor.with_debugger(&hook) } else { executor }, &j8::builtins::Builtins);
         let source = crate::host::bundle::source(crate::host::bundle::J8_URL).unwrap_or_default();
         start.stop.adopt(js.handle());
-        limit_heap(&js, &start);
+        let shared = start.kin.as_mut().and_then(|kin| kin.heap.take());
+        limit_heap(&js, &start, shared);
         std::thread::scope(|threads| {
             if let Some(bell) = &bell {
                 let interrupter = js.interrupter();
@@ -164,6 +182,7 @@ pub(crate) fn run(start: Start) -> Result<(), String> {
                 grants::clear();
                 START.with(|s| s.borrow_mut().take());
                 crate::host::origin::clear();
+                crate::host::family::clear();
                 crate::host::rt::name_page(None);
             });
             if let Some(bell) = &bell {

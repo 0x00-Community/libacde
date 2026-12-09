@@ -19,7 +19,6 @@ mod thread_seats;
 mod window;
 
 const MAX_DEPTH: u32 = 8;
-const MAX_FRAMES: usize = 64;
 const FORWARDED: [&str; 4] = ["pointermove", "pointerdown", "pointerup", "wheel"];
 const KEYS: [&str; 5] = ["keydown", "keyup", "imecommit", "imepreedit", "imedelete"];
 const PASSED: [&str; 3] = ["pointerleave", "activate", "deactivate"];
@@ -135,6 +134,20 @@ fn relayed<'a>(links: impl IntoIterator<Item = &'a link::Link>) -> Option<Author
     links.into_iter().filter_map(link::Link::take_ancestor).reduce(|least, other| least.meet(Some(&other)))
 }
 
+fn room() -> Option<engine::Room> {
+    let (family, _) = crate::host::family::current();
+    let Some(seat) = family.seat() else {
+        log::warn!(
+            "{}: an <iframe> past the {} frames and workers its app may run at once is not loaded",
+            crate::host::rt::web_name(),
+            crate::host::family::SEATS
+        );
+        return None;
+    };
+    let heap = family.heap().map(|budget| crate::host::worker::HeapShare::seated(budget, crate::host::worker::FRAME_HEAP, crate::host::j8web::heap_mb()));
+    Some(engine::Room { seat, heap })
+}
+
 fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let element = args.u32(0);
     let Some(serde_json::Value::Object(given)) = args.json(1) else {
@@ -145,10 +158,7 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
         log::warn!("{}: an <iframe> deeper than {MAX_DEPTH} frames is not loaded", crate::host::rt::web_name());
         return Ok(Value::Null);
     }
-    let Some(seat) = link::tree().seat(MAX_FRAMES) else {
-        log::warn!("{}: an <iframe> past the page's {MAX_FRAMES} frames is not loaded", crate::host::rt::web_name());
-        return Ok(Value::Null);
-    };
+    let Some(room) = room() else { return Ok(Value::Null) };
     let parent = crate::host::dom::with_dom(<crate::render::Dom as Clone>::clone).ok_or_else(|| failed("no document"))?;
     let size = parent.frame_size(element).map_err(failed)?;
     let id = FRAMES.with(|f| f.borrow_mut().next_id());
@@ -172,7 +182,7 @@ fn open(args: &mut dyn Args) -> Result<Value, Error> {
     let init = described(&given, &request, &child, &name, size, &entitled);
     let link = link::Link::new(id, depth, origin.clone(), load, step);
     let platform = Arc::new(window::Embedding { parent, element, page: page.clone(), size, link: link.clone() });
-    match engine::start(seat, name.clone(), init, entitled, grants, platform, origin) {
+    match engine::start(room, name.clone(), init, entitled, grants, platform, origin) {
         Ok(running) => {
             FRAMES.with(|f| f.borrow_mut().insert(id, Frame { _running: running, element, page, link }));
             if FOCUS.with(|f| f.borrow().reopened == Some(element)) {
