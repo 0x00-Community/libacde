@@ -53,7 +53,9 @@ WebGL 1 和 2 在每个 OS 上都有 (Windows 没验过), 是 wgpu 上的一台 
 - **还没有**: transform feedback (`beginTransformFeedback` 报 `INVALID_OPERATION`)、`PIXEL_PACK_BUFFER` / `PIXEL_UNPACK_BUFFER` 上传和读回、
   `EXT_disjoint_timer_query`、带数据上传到 depth24 / depth32f (只有 depth16 能写)、copyTexImage 到 LUMINANCE / ALPHA 不换算、模板的 blit 解析、
   索引或实例化的宽点 (一个像素)、uniform 里的 bool 数组和含 bool 的结构、std140 块里的 matCx2、着色器校验比 ANGLE 宽松 (隐式转换照
-  GLSL 4.x), origin-clean (跨源图片能读出来, 和 2D canvas 一样还没有).
+  GLSL 4.x).
+- **origin-clean**: `texImage2D` / `texSubImage2D` 的来源是别的源的 `<img>`、画过它的 canvas / OffscreenCanvas / `ImageBitmap` 时, Rust 的
+  `source_of` 回 `SecurityError` (`texImageSource` 抛, acde-dom 用 `guard` 转成 `DOMException`), 纹理不改. 规则见 web-apps.md 的 canvas taint.
 - **检查**: `cargo test --release -p libacde webgl` (加 `--test 'webgl_*'` 只跑根 `tests/` 里的) (着色器翻译、渲染、uniform、查询、多重采样、宽点); `ACDE_WEBGL_SHADERS=<目录>` 时再把目录里
   `name_NNN.vert` / `name_NNN+1.frag` 一对对链接并生成 MSL / SPIR-V / HLSL (three.js 0.187 的 36 个程序是从 Chrome 里拦 `shaderSource` 得到的).
   three.js (标准 / 物理 / Phong / Lambert / Toon / Matcap / 法线 / 深度材质、三种阴影、实例化、变形、蒙皮、点、线、精灵、

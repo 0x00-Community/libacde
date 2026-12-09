@@ -176,13 +176,24 @@
   - `@counter-style` 规则是 `CSSCounterStyleRule` (`dom/counter-style.ts`): `name` 和十个描述符读规则文字 (acss 已经查过、规范化了); 设 `name` 要是
     合法而且能重定义的名字, 设 `system` 不能换算法, `alphabetic` / `numeric` 的 `symbols` 至少两个, acss 丢掉的值不改规则.
   - 没做: `window` 的 `load` 不等样式表和图片; 备用样式表 (`title`)、`CSSImportRule.styleSheet`、`MediaList` 的成员 (只有
-    `mediaText` / `length`); `<img crossorigin>` 仍按 no-cors 取.
+    `mediaText` / `length`).
+  - `<img>` 的取法: render 把图片请求先排着 (`taint.rs` `Inbox`), 到 `settle` (`take_loaded` / `resolved` 前) 才发, 按文档里 `src` 解析到这个地址的
+    `<img>` 的 `crossorigin` 定 mode: 都没有是 no-cors, 都是 `anonymous` (或别的值) / `use-credentials` 是 CORS, 不一致按 no-cors. 结果也只在
+    `settle` 里交给 acdom, 不透明的和干净的分批交, 每批后扫一遍文档, 按解码的身份 (位图 `Blob::id`、SVG 树的指针, 都留弱引用) 记它是不是别的源.
+  - **canvas taint** (Rust 里定、Rust 里拒): 画过别的源的图 (`drawImage` 不透明的 `<img>`、`createPattern` 用它、画过这种图的 canvas /
+    OffscreenCanvas / `ImageBitmap`) 的 canvas 记在 `Ids.foreign` / `OffscreenCanvases.foreign`, 只在 canvas 释放时清; 从此 `getImageData` /
+    `toDataURL` / `toBlob` / `convertToBlob`、拿它当 WebGL `texImage2D` / `texSubImage2D` 的来源、`createImageBitmap` / `transferToImageBitmap`
+    读像素、`new VideoFrame(canvas)`、WebGPU `copyExternalImageToTexture` 都在 Rust 里回 `SecurityError` (`render::Error::foreign`). 不透明的 `<img>`
+    本身当来源也一样. 包里的文件、`data:`、同源和过了 CORS 的图可读. 限制: acdom 的图片缓存和去重只按地址, 同一个地址先 no-cors 取过、再带
+    `crossorigin` 用的 `<img>` 拿到的是同一份解码, 仍算别的源; `createImageBitmap` 对 tainted 来源直接拒 (规范是给一个不 origin-clean 的位图),
+    结构化克隆 tainted 位图报 `SecurityError` (规范是 `DataCloneError`); `captureStream()` 调用时不报, 它的帧读不出来. `dom.capture` (拖拽图标的
+    画面句柄) 不查: 它只交给宿主当拖拽图标, 页面拿不到像素.
 - **别的源的经典脚本** (`<script src>` 不带 `crossorigin`、worker 的 `importScripts`): no-cors 取 (`SCRIPT_REQUEST`, destination `script`),
   Rust 过 ORB 和脚本的 MIME 检查后封存, 页面只拿到句柄, `host.runSealed(handle, url)` 在 Rust 里按响应的字符集 (BOM 优先) 解码、当经典脚本跑,
   不回任何值. 编译或运行当场抛的错一律换成新的 `Error('Script error.')`, 真错只写进 Rust 的 `js` 日志. 没做: 脚本定义的函数以后被调用时抛的错
   不静音 (浏览器会静音); 页面能用 `Function.prototype.toString` 读到脚本里函数的源码、能读它设的全局 (浏览器也一样).
 - **音视频**: `<video>` / `<audio>` 仍按 CORS 用 `fetch()` 取 (`openVideo` 只读包里的文件), 没有 no-cors 的媒体请求, 因此不透明的字节不进 JS;
-  别的源不给 CORS 的媒体放不了. 要改成 no-cors 得先有视频帧的 taint (否则 canvas `drawImage` 能读像素).
+  别的源不给 CORS 的媒体放不了, 所以 `<video>` 帧当 canvas 来源时总是干净的. 要改成 no-cors 得给视频也记 taint (canvas 那边已经按来源 id 查).
 - **本地资源的类型** (acde-dom `core/net/index.ts` `TYPES`): 应用包里的文件经 `fetch` / XHR 读到时按扩展名给 `Content-Type`, 只列页面加载要的类型
   (HTML、脚本、样式、JSON、wasm、字体、图片、音视频), 固定、和系统无关; 别的 (文稿、表格、压缩包、`.md` …) 是 `application/octet-stream`.
   用户文件的类型不走这张表, 走宿主系统 (`env.fileType`).

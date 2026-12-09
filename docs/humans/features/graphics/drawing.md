@@ -23,14 +23,15 @@ A page asks for a frame (`requestAnimationFrame`, a style change, an animation) 
 - `drawImage` of an SVG `<img>` draws the SVG at its natural size, as `<img>` does.
 - `imageSmoothingEnabled = false` scales images and patterns up as sharp blocks (nearest neighbour); `imageSmoothingQuality = "high"` samples bicubically. SVG images, and canvases drawn without a GPU device, are not affected.
 - `createImageBitmap` accepts `<img>`, `Blob`, `ImageData`, canvases and other bitmaps, with crop rectangles, resizing, `imageOrientation: 'flipY'` and `premultiplyAlpha`; `<video>` is not accepted yet.
-- Known gap: `createPattern` takes its picture at first use rather than at creation; canvases are never marked "tainted" by cross-origin images.
+- A canvas that has drawn a cross-origin image without CORS approval (directly, through a pattern, or through another tainted canvas or bitmap) is tainted: reading it back (`getImageData`, `toDataURL`, `toBlob`, `convertToBlob`, `createImageBitmap`, `new VideoFrame(canvas)`, or using it as a WebGL or WebGPU texture source) throws `SecurityError`. Images from the app package, `data:` URLs, the same origin, and `<img crossorigin>` with a matching `Access-Control-Allow-Origin` stay readable.
+- Known gaps: `createPattern` takes its picture at first use rather than at creation. An `<img crossorigin>` whose address was already loaded without CORS reuses that load and stays tainted. `createImageBitmap` of a tainted source is refused instead of giving a tainted bitmap.
 
 ## WebGL 1 and 2
 
 - Both are available on every operating system (Windows has not been verified), implemented as a GL state machine on top of wgpu on the shared device: no ANGLE and no system OpenGL.
 - Shaders in GLSL ES 1.00 and 3.00 are translated to wgpu's shader form directly. The default framebuffer is RGBA8, with 4x multisampling when `antialias` is set. Occlusion queries and fences work after the task that ended them.
 - Triangle fans, line loops and 8-bit indices, which wgpu lacks, are expanded on the CPU.
-- **Not yet**: transform feedback, pixel pack / unpack buffers, `EXT_disjoint_timer_query`, uploading data into 24-bit or 32-bit float depth textures, a few format conversions and blits, wide points with indexed or instanced drawing, bool arrays in uniforms, stricter shader validation like ANGLE's, origin-clean checks, and restoring a lost context.
+- **Not yet**: transform feedback, pixel pack / unpack buffers, `EXT_disjoint_timer_query`, uploading data into 24-bit or 32-bit float depth textures, a few format conversions and blits, wide points with indexed or instanced drawing, bool arrays in uniforms, stricter shader validation like ANGLE's, and restoring a lost context. A cross-origin image, or a canvas tainted by one, is refused as a texture source with `SecurityError`, so a WebGL canvas never holds unreadable pixels.
 - `RUST_LOG=perf::webgl=debug` logs each new render pipeline and how long it took to build (the first compile on Metal can take tens of milliseconds).
 
 ## WebGPU
