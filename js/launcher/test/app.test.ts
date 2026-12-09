@@ -110,6 +110,10 @@ test('a window keeps the schemes its pages serve; it loads documents of them and
   assert.equal(ServedSchemes.pageUrl(served, 'app:///index.html'), false, 'no host: no origin to live at')
   assert.equal(ServedSchemes.pageUrl(ServedSchemes.added([], 'plain', false)!, 'plain://x/index.html'), false, 'not standard: an opaque origin')
   assert.equal(ServedSchemes.pageUrl(served, 'https://example.com/'), false)
+  for (const reserved of ['http', 'https', 'ws', 'wss', 'ftp', 'file', 'data', 'blob', 'javascript', 'about', 'acde', 'filesystem', 'mailto', 'tel', 'chrome', 'devtools', 'view-source']) {
+    assert.equal(ServedSchemes.added(served, reserved, true), null, `${reserved} is the web's or the runtime's`)
+    assert.equal(ServedSchemes.pageUrl([[reserved, true]], `${reserved}://127.0.0.1:5173/`), false, `${reserved} is never a page of the app's`)
+  }
   const entry = { url: 'app://obsidian.md/', key: 'k', id: 'i', doc: '', classic: null, state: null }
   assert.equal(SessionHistory.kept({ entries: [entry], index: 1, type: 'push', from: null }), null, 'an index past the list')
   assert.equal(SessionHistory.kept({ entries: [{ ...entry, url: 1 }], index: 0, type: 'push', from: null }), null)
