@@ -45,9 +45,11 @@ const VIEWS = [
 const ERRORS = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'] as const
 
 type Revive = (root: unknown, placeholders: readonly [object, unknown][]) => unknown
+type WriteHost = (object: object) => unknown
 
 let brand: symbol | null = null
 let revive: Revive | null = null
+let writeHost: WriteHost | null = null
 
 function failure(message: string): Error {
   const DOMExceptionClass = (globalThis as { DOMException?: new (message: string, name: string) => Error }).DOMException
@@ -267,10 +269,10 @@ function writeObject(out: CloneWriter, object: object, memory: Map<object, numbe
     return
   }
   if (object instanceof Error) return writeError(out, object)
-  const writeHost = brand ? (object as Record<symbol, unknown>)[brand] : undefined
-  if (typeof writeHost === 'function') {
+  if (brand && writeHost && typeof (object as Record<symbol, unknown>)[brand] === 'function') {
+    const payload = writeHost(object)
     out.byte(Tag.Host)
-    return write(out, writeHost.call(object), memory)
+    return write(out, payload, memory)
   }
   if (isUncloneable(object)) throw failure(`${Object.prototype.toString.call(object).slice(8, -1)} object could not be cloned.`)
   if (Array.isArray(object)) {
@@ -448,9 +450,10 @@ function readProperties(input: CloneReader, target: object, memory: unknown[], h
 }
 
 export const StructuredClone = {
-  hooks(symbol: symbol, reviver: Revive): void {
+  hooks(symbol: symbol, reviver: Revive, writer: WriteHost): void {
     brand = symbol
     revive = reviver
+    writeHost = writer
   },
 
   serialize(value: unknown): Uint8Array {

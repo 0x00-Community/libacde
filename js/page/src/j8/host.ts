@@ -174,7 +174,7 @@ export function hostOf(n: J8Host, tasks: Tasks, modules: Record<string, object |
     parseUrl: (input, base) => n.parseUrl(input, base),
     serialize: (value) => StructuredClone.serialize(value),
     deserialize: (bytes) => StructuredClone.deserialize(bytes),
-    cloneHooks: (brand, revive) => StructuredClone.hooks(brand, revive),
+    cloneHooks: (brand, revive, write) => StructuredClone.hooks(brand, revive, write),
     randomBytes: (buffer) => buffer.set(n.random(buffer.length)),
     randomUUID: () => n.randomUuid(),
     devtoolsHandler: n.devtoolsHandler,

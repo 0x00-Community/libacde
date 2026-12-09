@@ -84,13 +84,19 @@ describe('StructuredClone', () => {
     }
   })
 
-  test('platform objects go through the clone hooks', () => {
+  test('platform objects go through the clone hooks; the payload comes from the runtime\'s writer, not from the object', () => {
     const brand = Symbol('clone')
+    const asked: string[] = []
     class Thing {
       constructor(readonly n: number) {}
       [brand](): unknown[] {
-        return ['Thing', this.n]
+        asked.push('the object')
+        return ['Thing', -1]
       }
+    }
+    const writer = (object: object) => {
+      asked.push('the writer')
+      return ['Thing', (object as Thing).n]
     }
     StructuredClone.hooks(brand, (root, pairs) => {
       const made = new Map(pairs.map(([placeholder, payload]) => [placeholder, new Thing((payload as [string, number])[1])]))
@@ -98,9 +104,14 @@ describe('StructuredClone', () => {
       const record = root as Record<string, unknown>
       for (const key of Object.keys(record)) record[key] = fix(record[key])
       return record
-    })
+    }, writer)
     const back = round({ thing: new Thing(5) })
     assert.ok(back.thing instanceof Thing)
     assert.equal(back.thing.n, 5)
+    assert.deepEqual(asked, ['the writer'])
+    StructuredClone.hooks(brand, (root) => root, () => {
+      throw Object.assign(new Error('sealed'), { name: 'DataCloneError' })
+    })
+    assert.throws(() => StructuredClone.serialize({ thing: new Thing(1) }), (error: Error) => error.name === 'DataCloneError')
   })
 })
