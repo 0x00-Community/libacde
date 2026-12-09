@@ -106,7 +106,14 @@ impl Shaper for acdom::CanvasTextShaper {
 }
 
 pub(crate) trait Env: Shaper {
-    fn source(&self, kind: u8, id: u32) -> Option<Source>;
+    fn source(&self, kind: u8, id: u32) -> Option<Drawn>;
+}
+
+pub(crate) const FOREIGN: &str = "SecurityError: the canvas has been drawn with pixels of another origin and cannot be read";
+
+pub(crate) struct Drawn {
+    pub(crate) source: Source,
+    pub(crate) foreign: bool,
 }
 
 pub(crate) enum Source {
@@ -244,6 +251,7 @@ pub(crate) struct Canvas {
     counted: usize,
     carried: f64,
     floor: usize,
+    foreign: bool,
 }
 
 #[derive(Clone)]
@@ -360,6 +368,7 @@ impl Canvas {
             counted: 0,
             carried: 0.0,
             floor: 0,
+            foreign: false,
         }
     }
 
@@ -372,6 +381,10 @@ impl Canvas {
 
     pub(crate) fn size(&self) -> (f64, f64) {
         self.size
+    }
+
+    pub(crate) fn foreign(&self) -> bool {
+        self.foreign
     }
 
     fn max_commands() -> Option<usize> {
@@ -858,7 +871,7 @@ mod tests {
     }
 
     impl super::Env for NoEnv {
-        fn source(&self, _: u8, _: u32) -> Option<super::Source> {
+        fn source(&self, _: u8, _: u32) -> Option<super::Drawn> {
             None
         }
     }

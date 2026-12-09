@@ -12,6 +12,7 @@ use crate::render::canvas::Canvas;
 use crate::render::commands::Commands;
 use crate::render::damage::Damage;
 use crate::render::net::LocalNet;
+use crate::render::taint::Taint;
 use crate::render::tree::{Ids, Tree};
 use crate::render::verify::Mismatch;
 use crate::render::{Error, Frame, Options, Panel, Plane, Rect, Result, Stats};
@@ -37,6 +38,7 @@ static UA_STYLES: LazyLock<UserAgentStyles> =
 pub(crate) struct Engine {
     pub(crate) doc: BaseDocument,
     pub(crate) ids: Ids,
+    pub(crate) taint: Taint,
     clock: Clock,
     resolved_at: f64,
     pub(crate) in_task: Option<u64>,
@@ -108,6 +110,7 @@ impl Engine {
         let arrived = Arc::new(AtomicBool::new(false));
         let net = LocalNet::new(base.clone(), resources, arrived.clone(), options.loader.clone(), wake);
         let foreign = net.foreign.clone();
+        let taint = Taint::new(net.images.clone(), net.starter());
         let home = base.clone();
         let mut this = Self {
             doc: BaseDocument::new(DocumentConfig {
@@ -121,6 +124,7 @@ impl Engine {
                 ..Default::default()
             }),
             ids: Ids::default(),
+            taint,
             clock: Clock::default(),
             resolved_at: 0.0,
             in_task: None,
@@ -184,8 +188,19 @@ impl Engine {
         }
     }
 
-    pub(crate) fn image_pixels(&self, id: u32, node: NodeId) -> Option<crate::render::Pixels> {
-        let element = self.doc.get_node(node)?.element_data()?;
+    pub(crate) fn image_pixels(&self, id: u32, node: NodeId) -> Result<Option<crate::render::Pixels>> {
+        let Some(element) = self.doc.get_node(node).and_then(|n| n.element_data()) else { return Ok(None) };
+        let foreign = match &*element.name.local {
+            "img" => self.taint.foreign_image(element),
+            _ => self.ids.foreign.contains(&id),
+        };
+        if foreign {
+            return Err(Error::foreign());
+        }
+        Ok(self.pixels_of(id, node, element))
+    }
+
+    fn pixels_of(&self, id: u32, node: NodeId, element: &acdom::node::ElementData) -> Option<crate::render::Pixels> {
         match &*element.name.local {
             "img" => {
                 if let Some(acdom::node::ImageData::Svg(svg)) = element.image_data() {
@@ -198,7 +213,7 @@ impl Engine {
                 Some(crate::render::Pixels::Cpu { width: image.width, height: image.height, rgba: image.data.data().to_vec() })
             }
             "canvas" if self.ids.canvases.contains_key(&id) => self.ids.canvases.get(&id)?.bitmap().map(crate::render::Pixels::Gpu),
-            _ => {
+            "canvas" | "video" => {
                 let picture = self.doc.canvas_picture(node)?;
                 picture.commands.iter().find_map(|c| match c {
                     crate::gpu::RenderCommand::Fill(f) => match &f.brush {
@@ -218,14 +233,18 @@ impl Engine {
                     _ => None,
                 })
             }
+            _ => None,
         }
     }
 
-    pub(crate) fn with_canvas<T>(&self, id: u32, node: NodeId, f: impl FnOnce(&Canvas) -> T) -> T {
-        match self.ids.canvases.get(&id) {
+    pub(crate) fn with_canvas<T>(&self, id: u32, node: NodeId, f: impl FnOnce(&Canvas) -> T) -> Result<T> {
+        if self.ids.foreign.contains(&id) {
+            return Err(Error::foreign());
+        }
+        Ok(match self.ids.canvases.get(&id) {
             Some(c) => f(c),
             None => f(&Canvas::new(Canvas::size_of(&self.doc, node))),
-        }
+        })
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32, scale: f32) {
@@ -546,7 +565,11 @@ impl Engine {
 
     pub(crate) fn tree(&mut self) -> Tree<'_> {
         self.touch();
-        Tree { m: self.doc.mutate(), ids: &mut self.ids }
+        Tree { m: self.doc.mutate(), ids: &mut self.ids, taint: &self.taint }
+    }
+
+    pub(crate) fn settle_loads(&mut self) {
+        self.taint.settle(&mut self.doc);
     }
 
     pub(crate) fn touch(&mut self) {
@@ -563,6 +586,7 @@ impl Engine {
     pub(crate) fn take_arrived(&mut self) -> bool {
         let arrived = self.arrived.swap(false, Ordering::AcqRel);
         if arrived {
+            self.settle_loads();
             self.touch();
         }
         arrived
@@ -606,6 +630,7 @@ impl Engine {
             self.dirty |= self.doc.is_animating();
             let start = Instant::now();
             self.resolved_at = now;
+            self.settle_loads();
             self.doc.resolve(self.resolved_at);
             let fresh = self.doc.take_animation_events();
             match (self.animation_events_wanted, self.page_framed) {

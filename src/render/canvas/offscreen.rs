@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use acdom::{CanvasTextShaper, FontContext};
 
-use super::{Canvas, Env, Font, Shaper, Source, Spacing, TextLayout};
+use super::{Canvas, Drawn, Env, Font, Shaper, Spacing, TextLayout};
 use crate::gpu::{GpuImage, Scene};
 use crate::render::error::{Error, Result};
 use crate::render::{Pixels, TextMetrics};
@@ -13,6 +13,7 @@ pub struct OffscreenCanvases {
     canvases: HashMap<u32, Canvas>,
     placeholders: HashMap<u32, u32>,
     changed: HashSet<u32>,
+    foreign: HashSet<u32>,
 }
 
 pub struct CanvasFrame {
@@ -23,7 +24,8 @@ pub struct CanvasFrame {
 
 impl OffscreenCanvases {
     pub fn new(fonts: Arc<Mutex<FontContext>>) -> Self {
-        Self { shaper: CanvasTextShaper::new(fonts), canvases: HashMap::new(), placeholders: HashMap::new(), changed: HashSet::new() }
+        let (canvases, placeholders) = (HashMap::new(), HashMap::new());
+        Self { shaper: CanvasTextShaper::new(fonts), canvases, placeholders, changed: HashSet::new(), foreign: HashSet::new() }
     }
 
     pub fn resize(&mut self, id: u32, width: u32, height: u32) {
@@ -35,6 +37,7 @@ impl OffscreenCanvases {
         self.canvases.remove(&id);
         self.placeholders.remove(&id);
         self.changed.remove(&id);
+        self.foreign.remove(&id);
     }
 
     pub fn attach(&mut self, id: u32, placeholder: u32) {
@@ -49,8 +52,8 @@ impl OffscreenCanvases {
         }
     }
 
-    pub fn pixels(&self, id: u32) -> Option<Pixels> {
-        self.canvases.get(&id)?.bitmap().map(Pixels::Gpu)
+    pub fn pixels(&self, id: u32) -> Result<Option<Pixels>> {
+        self.unread(id).map(|()| self.canvases.get(&id).and_then(Canvas::bitmap).map(Pixels::Gpu))
     }
 
     pub fn frames(&mut self) -> Vec<CanvasFrame> {
@@ -62,7 +65,10 @@ impl OffscreenCanvases {
 
     pub fn run(&mut self, id: u32, ops: &[u8]) -> Result<()> {
         let mut canvas = self.canvases.remove(&id).ok_or_else(|| Self::unknown(id))?;
-        let result = canvas.run(&mut Lookup { shaper: &mut self.shaper, canvases: &self.canvases }, ops);
+        let result = canvas.run(&mut Lookup { shaper: &mut self.shaper, canvases: &self.canvases, foreign: &self.foreign }, ops);
+        if canvas.foreign() {
+            self.foreign.insert(id);
+        }
         self.canvases.insert(id, canvas);
         self.changed.insert(id);
         result
@@ -76,6 +82,17 @@ impl OffscreenCanvases {
         self.canvases.get(&id).ok_or_else(|| Self::unknown(id))
     }
 
+    pub fn readable(&self, id: u32) -> Result<&Canvas> {
+        self.unread(id).and_then(|()| self.canvas(id))
+    }
+
+    fn unread(&self, id: u32) -> Result<()> {
+        match self.foreign.contains(&id) {
+            true => Err(Error::foreign()),
+            false => Ok(()),
+        }
+    }
+
     fn unknown(id: u32) -> Error {
         Error::new(format!("InvalidStateError: no offscreen canvas {id}"))
     }
@@ -84,6 +101,7 @@ impl OffscreenCanvases {
 struct Lookup<'a> {
     shaper: &'a mut CanvasTextShaper,
     canvases: &'a HashMap<u32, Canvas>,
+    foreign: &'a HashSet<u32>,
 }
 
 impl Shaper for Lookup<'_> {
@@ -93,7 +111,8 @@ impl Shaper for Lookup<'_> {
 }
 
 impl Env for Lookup<'_> {
-    fn source(&self, kind: u8, id: u32) -> Option<Source> {
-        (kind == 1).then(|| self.canvases.get(&id).map(Canvas::source)).flatten()
+    fn source(&self, kind: u8, id: u32) -> Option<Drawn> {
+        let canvas = self.canvases.get(&id).filter(|_| kind == 1)?;
+        Some(Drawn { source: canvas.source(), foreign: self.foreign.contains(&id) })
     }
 }

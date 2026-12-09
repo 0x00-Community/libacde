@@ -213,17 +213,17 @@ fn color_of(kind: u32, v: &[u8]) -> ClearColor {
     }
 }
 
-fn source_of(surface: u32, contexts: &mut Slab<Entry>) -> Option<TexSource> {
+fn source_of(surface: u32, contexts: &mut Slab<Entry>) -> crate::render::Result<Option<TexSource>> {
     if let Some(entry) = contexts.values_mut().find(|e| e.surface == surface) {
         if entry.gl.drawing_dirty() {
             present_entry(entry);
         }
-        return entry.gl.front().map(TexSource::Gpu);
+        return Ok(entry.gl.front().map(TexSource::Gpu));
     }
-    match crate::host::dom::surface::pixels(surface)? {
-        crate::render::Pixels::Cpu { width, height, rgba } => Some(TexSource::Cpu { width, height, rgba }),
-        crate::render::Pixels::Gpu(image) => Some(TexSource::Gpu(image)),
-    }
+    Ok(crate::host::dom::surface::pixels(surface)?.map(|pixels| match pixels {
+        crate::render::Pixels::Cpu { width, height, rgba } => TexSource::Cpu { width, height, rgba },
+        crate::render::Pixels::Gpu(image) => TexSource::Gpu(image),
+    }))
 }
 
 fn present_entry(entry: &mut Entry) -> bool {
@@ -363,22 +363,26 @@ crate::host::binding::natives! { pub(crate) WEBGL:
         let bitmap = matches!(kind, 2 | 3).then_some(kind == 3);
         let pixels = (kind == 1).then(|| (uint(a, 7), uint(a, 8), a.bytes(9).unwrap_or_default()));
         let sub = a.given(10).then(|| [int(a, 10), int(a, 11), int(a, 12)]);
-        let _ = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            STATE.with(|s| {
+        let refused = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            STATE.with(|s| -> crate::render::Result<()> {
                 let mut s = s.borrow_mut();
                 let source = match (source, pixels) {
-                    (Some(surface), _) => source_of(surface, &mut s.contexts),
+                    (Some(surface), _) => source_of(surface, &mut s.contexts)?,
                     (_, Some((width, height, rgba))) => Some(TexSource::Cpu { width, height, rgba }),
                     _ => None,
                 };
-                let Some(entry) = s.contexts.get_mut(&context) else { return };
+                let Some(entry) = s.contexts.get_mut(&context) else { return Ok(()) };
                 match source {
                     Some(src) => entry.gl.tex_image_source(target, level, internal, format, ty, src, sub, bitmap),
                     None => entry.gl.error(crate::webgl::consts::INVALID_VALUE),
                 }
+                Ok(())
             })
         }));
-        Ok(Value::Undefined)
+        match refused {
+            Ok(Err(refused)) => Err(Error::new(crate::host::binding::ErrorKind::Error, refused.to_string())),
+            _ => Ok(Value::Undefined),
+        }
     }
     "resize" => fn resize(a) { on(a, "resize", |a, c| { let (w, h) = (uint(a, 1), uint(a, 2)); c.resize(w, h) }) }
     "drawingSize" => fn drawing_size(a) { on(a, "drawingSize", |a, c| { let (w, h) = c.drawing_size(); ids(vec![w, h]) }) }

@@ -7,6 +7,14 @@ impl Error {
     pub(crate) fn new(reason: impl Into<String>) -> Self {
         Self(reason.into())
     }
+
+    pub(crate) fn foreign() -> Self {
+        Self::new(crate::render::canvas::FOREIGN)
+    }
+
+    pub fn is_foreign(&self) -> bool {
+        self.0 == crate::render::canvas::FOREIGN
+    }
 }
 
 impl std::fmt::Display for Error {

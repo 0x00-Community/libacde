@@ -95,12 +95,12 @@ impl Canvas {
                     self.state.transform = Affine::new([a, b, c, d, e, f]);
                 }
                 4 => {
-                    if let Some(style) = Self::style(r.paint()?, env) {
+                    if let Some(style) = self.style(r.paint()?, env) {
                         self.state.fill = style;
                     }
                 }
                 5 => {
-                    if let Some(style) = Self::style(r.paint()?, env) {
+                    if let Some(style) = self.style(r.paint()?, env) {
                         self.state.stroke_paint = style;
                     }
                 }
@@ -255,8 +255,9 @@ impl Canvas {
                 45 => {
                     let (kind, id) = (r.u8()?, r.u32()?);
                     let [sx, sy, sw, sh, dx, dy, dw, dh] = r.fs::<8>()?;
-                    if let Some(src) = env.source(kind, id) {
-                        self.draw_image(&src, Rect::new(sx, sy, sw, sh), Rect::new(dx, dy, dw, dh));
+                    if let Some(drawn) = env.source(kind, id) {
+                        self.foreign |= drawn.foreign;
+                        self.draw_image(&drawn.source, Rect::new(sx, sy, sw, sh), Rect::new(dx, dy, dw, dh));
                     }
                 }
                 46 => {
@@ -352,12 +353,14 @@ impl Canvas {
         Ok((!effects.is_empty()).then(|| Arc::new(effects.into_iter().collect())))
     }
 
-    fn style(painted: Painted, env: &dyn Env) -> Option<Style> {
+    fn style(&mut self, painted: Painted, env: &dyn Env) -> Option<Style> {
         let (kind, id, repeat, matrix) = match painted {
             Painted::Paint(paint) => return Some(Style { paint, pattern: None }),
             Painted::Pattern { kind, id, repeat, matrix } => (kind, id, repeat, matrix),
         };
-        let Source::Raster(mut brush) = env.source(kind, id)? else { return None };
+        let drawn = env.source(kind, id)?;
+        let Source::Raster(mut brush) = drawn.source else { return None };
+        self.foreign |= drawn.foreign;
         let size = (f64::from(brush.image.width), f64::from(brush.image.height));
         let extend = |on: bool| if on { peniko::Extend::Repeat } else { peniko::Extend::Pad };
         brush.sampler.x_extend = extend(matches!(repeat, 0 | 1));

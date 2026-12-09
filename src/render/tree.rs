@@ -10,6 +10,7 @@ pub(crate) struct Ids {
     live: u32,
     pub(crate) canvases: HashMap<u32, crate::render::canvas::Canvas>,
     pub(crate) gpu_canvases: HashSet<u32>,
+    pub(crate) foreign: HashSet<u32>,
     pub(crate) images: HashMap<u32, (String, u8, u32)>,
     pub(crate) templates: HashMap<NodeId, NodeId>,
     pub(crate) doctypes: HashMap<NodeId, Doctype>,
@@ -122,6 +123,7 @@ impl Ids {
         self.nodes[id as usize] = NodeId::default();
         self.canvases.remove(&id);
         self.gpu_canvases.remove(&id);
+        self.foreign.remove(&id);
         self.images.remove(&id);
     }
 
@@ -154,6 +156,7 @@ impl Ids {
 pub(crate) struct Tree<'d> {
     pub(crate) m: DocumentMutator<'d>,
     pub(crate) ids: &'d mut Ids,
+    pub(crate) taint: &'d crate::render::taint::Taint,
 }
 
 impl Tree<'_> {
@@ -263,8 +266,11 @@ impl Tree<'_> {
         let size = Canvas::size_of(self.m.doc, node);
         let mut canvas = self.ids.canvases.remove(&id).filter(|c| c.size() == size).unwrap_or_else(|| Canvas::new(size));
         self.m.doc.set_canvas_picture(node, None);
-        let result = canvas.run(&mut CanvasEnv { doc: self.m.doc, ids: &*self.ids }, ops);
+        let result = canvas.run(&mut CanvasEnv { doc: self.m.doc, ids: &*self.ids, taint: self.taint }, ops);
         let picture = canvas.picture();
+        if canvas.foreign() {
+            self.ids.foreign.insert(id);
+        }
         self.ids.canvases.insert(id, canvas);
         self.m.doc.set_canvas_picture(node, Some(picture));
         result
@@ -274,6 +280,7 @@ impl Tree<'_> {
 struct CanvasEnv<'a> {
     doc: &'a mut acdom::BaseDocument,
     ids: &'a Ids,
+    taint: &'a crate::render::taint::Taint,
 }
 
 impl crate::render::canvas::Shaper for CanvasEnv<'_> {
@@ -283,35 +290,40 @@ impl crate::render::canvas::Shaper for CanvasEnv<'_> {
 }
 
 impl crate::render::canvas::Env for CanvasEnv<'_> {
-    fn source(&self, kind: u8, source: u32) -> Option<crate::render::canvas::Source> {
-        use crate::render::canvas::{Canvas, Source};
+    fn source(&self, kind: u8, source: u32) -> Option<crate::render::canvas::Drawn> {
+        use crate::render::canvas::{Canvas, Drawn, Source};
         let (doc, ids) = (&*self.doc, self.ids);
-        match kind {
-            0 => {
-                let element = doc.get_node(ids.node(source).ok()?)?.element_data()?;
-                if let Some(acdom::node::ImageData::Svg(svg)) = element.image_data() {
-                    let size = svg.tree.size();
-                    let picture = acrender::svg_picture(svg, size.width(), size.height());
-                    return Some(Source::Picture(std::sync::Arc::new(picture), (f64::from(size.width()), f64::from(size.height()))));
-                }
-                let image = element.raster_image_data()?;
-                Some(Source::Raster(peniko::ImageBrush {
-                    image: peniko::ImageData {
-                        data: image.data.clone(),
-                        format: peniko::ImageFormat::Rgba8,
-                        width: image.width,
-                        height: image.height,
-                        alpha_type: peniko::ImageAlphaType::Alpha,
-                    },
-                    sampler: peniko::ImageSampler::default(),
-                }))
+        let element = doc.get_node(ids.node(source).ok()?)?.element_data()?;
+        if kind == 0 {
+            let foreign = self.taint.foreign_image(element);
+            if let Some(acdom::node::ImageData::Svg(svg)) = element.image_data() {
+                let size = svg.tree.size();
+                let picture = acrender::svg_picture(svg, size.width(), size.height());
+                let source = Source::Picture(std::sync::Arc::new(picture), (f64::from(size.width()), f64::from(size.height())));
+                return Some(Drawn { source, foreign });
             }
-            _ => ids.canvases.get(&source).map(Canvas::source).or_else(|| {
-                let node = ids.node(source).ok()?;
-                let picture = doc.canvas_picture(node)?.clone();
-                let (w, h) = Canvas::size_of(doc, node);
-                Some(Source::Picture(picture, (w, h)))
-            }),
+            let image = element.raster_image_data()?;
+            let source = Source::Raster(peniko::ImageBrush {
+                image: peniko::ImageData {
+                    data: image.data.clone(),
+                    format: peniko::ImageFormat::Rgba8,
+                    width: image.width,
+                    height: image.height,
+                    alpha_type: peniko::ImageAlphaType::Alpha,
+                },
+                sampler: peniko::ImageSampler::default(),
+            });
+            return Some(Drawn { source, foreign });
         }
+        if !matches!(&*element.name.local, "canvas" | "video") {
+            return None;
+        }
+        let foreign = ids.foreign.contains(&source);
+        let source = ids.canvases.get(&source).map(Canvas::source).or_else(|| {
+            let node = ids.node(source).ok()?;
+            let picture = doc.canvas_picture(node)?.clone();
+            Some(Source::Picture(picture, Canvas::size_of(doc, node)))
+        })?;
+        Some(Drawn { source, foreign })
     }
 }

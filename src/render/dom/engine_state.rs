@@ -421,7 +421,7 @@ impl Engine {
     }
 
     pub(in crate::render::dom) fn take_loaded(&mut self) -> Vec<u32> {
-        self.doc.handle_messages();
+        self.settle_loads();
         let mut changed = Vec::new();
         let ids: Vec<u32> = self.ids.images.keys().copied().collect();
         for id in ids {

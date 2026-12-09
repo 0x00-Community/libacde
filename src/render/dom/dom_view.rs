@@ -346,7 +346,7 @@ impl Dom {
 
     pub fn image_state(&self, id: u32) -> Result<[f64; 3]> {
         self.on(id, |e, node| {
-            e.doc.handle_messages();
+            e.settle_loads();
             let (width, height, state, _) = Engine::image(&e.doc, node);
             let state = if state == NO_SRC { FAILED } else { state };
             [width, height, f64::from(state)]
@@ -398,7 +398,7 @@ impl Dom {
 
     pub fn sheet_state(&self, id: u32) -> Result<u8> {
         self.on(id, |e, node| {
-            e.doc.handle_messages();
+            e.settle_loads();
             match e.doc.stylesheet_load(node) {
                 Some(acdom::net::SheetLoadState::Loading) => LOADING,
                 Some(acdom::net::SheetLoadState::Loaded) => LOADED,
@@ -456,7 +456,7 @@ impl Dom {
     }
 
     pub fn image_pixels(&self, id: u32) -> Result<Option<crate::render::Pixels>> {
-        self.on(id, |e, node| e.image_pixels(id, node))
+        self.on(id, |e, node| e.image_pixels(id, node)).flatten()
     }
 
     pub fn measure_text(&self, id: u32, font: &str, text: &str) -> Result<TextMetrics> {
@@ -475,11 +475,11 @@ impl Dom {
     }
 
     pub fn to_data_url(&self, id: u32, kind: &str, quality: f64) -> Result<String> {
-        self.on(id, |e, node| e.with_canvas(id, node, |c| c.data_url(kind, quality)))
+        self.on(id, |e, node| e.with_canvas(id, node, |c| c.data_url(kind, quality))).flatten()
     }
 
     pub fn get_image_data(&self, id: u32, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>> {
-        self.on(id, |e, node| e.with_canvas(id, node, |c| c.read(x, y, width, height))).flatten()
+        self.on(id, |e, node| e.with_canvas(id, node, |c| c.read(x, y, width, height)).flatten()).flatten()
     }
 
     pub fn capture(&self, id: u32, scale: f64) -> Result<Option<Capture>> {

@@ -6,6 +6,7 @@ use std::sync::{Arc, Weak};
 use acdom::traits::net::{Bytes, NetHandler, NetProvider, Request, Url};
 
 use crate::render::Resource;
+use crate::render::taint::{Arrival, Images};
 
 type Done = Box<dyn FnOnce(Option<Vec<u8>>, bool) + Send>;
 
@@ -67,6 +68,7 @@ pub(crate) struct LocalNet {
     pub(crate) foreign: Arc<AtomicBool>,
     pub(crate) resources: Vec<Resource>,
     pub(crate) arrived: Arc<AtomicBool>,
+    pub(crate) images: Images,
     loader: Option<Loader>,
     wake: Weak<Sender<()>>,
 }
@@ -75,7 +77,7 @@ impl LocalNet {
     pub(crate) fn new(base: Url, resources: &[Resource], arrived: Arc<AtomicBool>, loader: Option<Loader>, wake: Weak<Sender<()>>) -> Self {
         let mut resources = resources.to_vec();
         resources.sort_by_key(|r| std::cmp::Reverse(r.prefix.len()));
-        Self { base, foreign: Arc::default(), resources, arrived, loader, wake }
+        Self { base, foreign: Arc::default(), resources, arrived, images: Images::default(), loader, wake }
     }
 
     fn path(&self, url: &Url) -> Option<PathBuf> {
@@ -91,6 +93,55 @@ impl LocalNet {
         }
         let (resource, rest) = self.resources.iter().find_map(|r| Some((r, path.strip_prefix(r.prefix.as_str())?)))?;
         resource_file(&resource.dirs, rest)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Starter {
+    loader: Loader,
+    arrived: Arc<AtomicBool>,
+    wake: Weak<Sender<()>>,
+    images: Images,
+}
+
+impl Starter {
+    pub(crate) fn start(&self, url: String, destination: &'static str, cors: &'static str, handler: Box<dyn NetHandler>) {
+        let (arrived, wake, resolved) = (self.arrived.clone(), self.wake.clone(), url.clone());
+        let images = (destination == "image").then(|| self.images.clone());
+        let mut handler = handler;
+        let done: Done = Box::new(move |bytes, opaque| {
+            match images {
+                Some(images) => images.lock().arrive(Arrival::new(handler, resolved, bytes.map(Bytes::from), opaque)),
+                None => {
+                    if opaque {
+                        handler.opaque();
+                    }
+                    match bytes {
+                        Some(bytes) => handler.bytes(resolved, Bytes::from(bytes)),
+                        None => handler.failed(resolved),
+                    }
+                }
+            }
+            arrived.store(true, Ordering::Release);
+            if let Some(wake) = wake.upgrade() {
+                _ = wake.send(());
+            }
+        });
+        (self.loader.0)(Load { url, destination, cors, served: false, cached: false, done: Some(done) });
+    }
+
+    fn arrived(&self) {
+        self.arrived.store(true, Ordering::Release);
+        if let Some(wake) = self.wake.upgrade() {
+            _ = wake.send(());
+        }
+    }
+}
+
+impl LocalNet {
+    pub(crate) fn starter(&self) -> Option<Starter> {
+        let loader = self.loader.clone()?;
+        Some(Starter { loader, arrived: self.arrived.clone(), wake: self.wake.clone(), images: self.images.clone() })
     }
 }
 
@@ -166,6 +217,9 @@ pub(crate) fn within(dir: &Path, path: &Path) -> Option<PathBuf> {
 
 impl NetProvider for LocalNet {
     fn reused(&self, url: &Url, destination: &'static str) {
+        if destination == "image" {
+            self.images.lock().reused(url.as_str());
+        }
         if let Some(loader) = &self.loader
             && matches!(url.scheme(), "http" | "https" | "blob")
         {
@@ -180,40 +234,33 @@ impl NetProvider for LocalNet {
             _ => self.path(&url).and_then(|p| std::fs::read(p).ok()),
         };
         // the page's loader also takes the app's own schemes, which a URL alias (acde:window alias) may serve from the page's origin
-        if let (None, Some(loader)) = (&bytes, &self.loader)
+        if let (None, Some(starter)) = (&bytes, self.starter())
             && !matches!(url.scheme(), "data" | "file" | "acde")
         {
-            let (arrived, wake, resolved) = (self.arrived.clone(), self.wake.clone(), url.to_string());
+            if handler.destination() == "image" {
+                self.images.lock().ask(url.to_string(), handler);
+                return starter.arrived();
+            }
             let (destination, cors) = (handler.destination(), handler.cors());
-            let mut handler = handler;
-            let done: Done = Box::new(move |bytes, opaque| {
-                if opaque {
-                    handler.opaque();
-                }
-                match bytes {
-                    Some(bytes) => handler.bytes(resolved, Bytes::from(bytes)),
-                    None => handler.failed(resolved),
-                }
-                arrived.store(true, Ordering::Release);
-                if let Some(wake) = wake.upgrade() {
-                    _ = wake.send(());
-                }
-            });
-            return (loader.0)(Load { url: url.to_string(), destination, cors, served: false, cached: false, done: Some(done) });
+            return starter.start(url.to_string(), destination, cors, handler);
         }
         if let (Some(_), Some(loader)) = (&bytes, &self.loader)
             && matches!(url.scheme(), "http" | "https")
         {
             (loader.0)(Load { url: url.to_string(), destination: handler.destination(), cors: handler.cors(), served: true, cached: false, done: None });
         }
-        self.arrived.store(true, Ordering::Release);
-        match bytes {
-            Some(bytes) => handler.bytes(url.to_string(), Bytes::from(bytes)),
-            None => {
-                log::warn!("not loaded: {url}");
-                handler.failed(url.to_string());
+        if bytes.is_none() {
+            log::warn!("not loaded: {url}");
+        }
+        if handler.destination() == "image" {
+            self.images.lock().arrive(Arrival::new(handler, url.to_string(), bytes.map(Bytes::from), false));
+        } else {
+            match bytes {
+                Some(bytes) => handler.bytes(url.to_string(), Bytes::from(bytes)),
+                None => handler.failed(url.to_string()),
             }
         }
+        self.arrived.store(true, Ordering::Release);
     }
 }
 

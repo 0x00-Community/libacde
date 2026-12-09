@@ -18,6 +18,7 @@ mod parse;
 mod region;
 mod serialize;
 mod surface;
+mod taint;
 mod tree;
 mod verify;
 mod xml;

@@ -13,6 +13,13 @@ pub fn show(id: u32, image: Arc<GpuImage>) {
     }
 }
 
-pub fn pixels(id: u32) -> Option<Pixels> {
-    with_canvases(|o| o.pixels(id)).unwrap_or_else(|| with_dom(|dom| dom.image_pixels(id)).and_then(Result::ok).flatten())
+pub fn pixels(id: u32) -> crate::render::Result<Option<Pixels>> {
+    match with_canvases(|o| o.pixels(id)) {
+        Some(found) => found,
+        None => match with_dom(|dom| dom.image_pixels(id)) {
+            Some(Err(refused)) if refused.is_foreign() => Err(refused),
+            Some(Ok(found)) => Ok(found),
+            _ => Ok(None),
+        },
+    }
 }

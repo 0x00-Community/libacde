@@ -20,6 +20,8 @@ mod engine_state;
 mod engine_tree;
 mod select;
 mod semantics;
+#[cfg(test)]
+mod taint_tests;
 mod types;
 mod values;
 
