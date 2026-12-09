@@ -128,7 +128,7 @@ pub(crate) fn note(events: &[Event]) {
 }
 
 pub(crate) fn transient() -> bool {
-    with_user(|user| user.realm == Realm::Desktop || user.state().transient(Instant::now()))
+    with_user(|user| user.state().transient(Instant::now()))
 }
 
 fn refused(what: &str, why: &str) -> Error {
@@ -252,6 +252,7 @@ mod tests {
             assert!(require("requestGrab").is_err());
         });
         page(Realm::Desktop, |_| {
+            assert!(!transient(), "the desktop's paste window still follows its real input");
             assert!(consume("requestState(fullscreen)").is_ok());
             assert!(drag("startDrag").is_ok());
             assert!(require_focused("readClipboard").is_ok());
