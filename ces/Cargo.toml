@@ -7,7 +7,7 @@
 [package]
 edition = "2024"
 name = "libacde"
-version = "1.1.1-ces.7"
+version = "1.1.1-ces.8"
 build = "build.rs"
 links = "acde"
 include = [
@@ -41,9 +41,9 @@ repository = "https://github.com/0x00-Community/libacde"
 
 [package.metadata.ces]
 source-commit = ""
-original-blitz = "2315df0eefba73ab073541e29fa856971258024b"
+original-blitz = "5527bdcae5dde1bd00842584cddf2dd1429ad4de"
 original-scene = "ddc9a179ae35f673c81205e3b983d6a4882e4596"
-original-acss = "f260e145846cad07930614b7099dd45d1fe3658e"
+original-acss = "a46f48c91455543e75b971921e4f063d71708723"
 
 [features]
 napi = []
@@ -79,7 +79,7 @@ version = "=0.23.1"
 version = "=2.13.2"
 
 [dependencies.blitz-dom]
-version = "=0.3.0-beta.5.git.2315df0.scene.s69e5dd9"
+version = "=0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
 features = [
     "svg",
     "woff",
@@ -94,13 +94,13 @@ default-features = false
 package = "acde-blitz-dom"
 
 [dependencies.blitz-paint]
-version = "=0.3.0-beta.5.git.2315df0.scene.s69e5dd9"
+version = "=0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
 features = ["scrollbars"]
 default-features = true
 package = "acde-blitz-paint"
 
 [dependencies.blitz-traits]
-version = "=0.3.0-beta.5.git.0707dc1.scene.s69e5dd9"
+version = "=0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
 default-features = true
 package = "acde-blitz-traits"
 

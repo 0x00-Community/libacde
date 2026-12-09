@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "acde-blitz-dom"
-version = "0.3.0-beta.5.git.2315df0.scene.s69e5dd9"
+version = "0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3656fe71be78788f004f133acb01fbda1d49b9928a79449ed0ea109839e9ee9"
+checksum = "2aca76af4a5c991970794387d6dcf2820828fc914b03e4878f04aaa2a18028b8"
 dependencies = [
  "acde-blitz-fonts",
  "acde-blitz-traits",
@@ -63,9 +63,9 @@ dependencies = [
 
 [[package]]
 name = "acde-blitz-paint"
-version = "0.3.0-beta.5.git.2315df0.scene.s69e5dd9"
+version = "0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a30e365b931191373362a5358eb733baa24f077fa59621ea95a45df4b3ccfef"
+checksum = "02076413bcd39fc5feda0443b31de1ce87a4d5c62eb8a6bfe19bfa3d2408e6e6"
 dependencies = [
  "acde-blitz-dom",
  "acde-blitz-traits",
@@ -85,9 +85,9 @@ dependencies = [
 
 [[package]]
 name = "acde-blitz-traits"
-version = "0.3.0-beta.5.git.0707dc1.scene.s69e5dd9"
+version = "0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aabaede096cbd9782bf169cac5a32ebeff29a94bd79f31f69ca6200952b31215"
+checksum = "1bc069f24763344b536f71c3c4bb01c867fa0b29571637ccbd00b25626fead93"
 dependencies = [
  "atomic_refcell",
  "bitflags",
@@ -138,9 +138,9 @@ dependencies = [
 
 [[package]]
 name = "acss"
-version = "0.0.24"
+version = "0.0.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a10f31000dd52c700cc0b1bcc0e8daac1acfc13c2e526cffccf0a3c0ec17839c"
+checksum = "15a2aba0d5491a881f3d049a2381c52d78d9a6470f49f637affd55b7d8e718a3"
 dependencies = [
  "cssparser",
  "log",
@@ -151,9 +151,9 @@ dependencies = [
 
 [[package]]
 name = "acss_taffy"
-version = "0.3.0-beta.5.git.0707dc1.scene.s69e5dd9"
+version = "0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2c31d542d99e0cdb6f8d9a17d8ef1e6eac4e69adf6bc2aa1bf52f9ea6cd2e9d"
+checksum = "733734f5b3724d1a62763e81f9c30473cbb43f95620c0d1be6c23622526aa870"
 dependencies = [
  "acde-taffy",
  "acss",
@@ -2825,7 +2825,7 @@ checksum = "744a4c881f502e98c2241d2e5f50040ac73b30194d64452bb6260393b53f0dc9"
 
 [[package]]
 name = "libacde"
-version = "1.1.1-ces.7"
+version = "1.1.1-ces.8"
 dependencies = [
  "acde-blitz-dom",
  "acde-blitz-paint",
@@ -5158,9 +5158,9 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -5168,18 +5168,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
