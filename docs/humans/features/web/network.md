@@ -10,7 +10,7 @@ The built manifest points to the backend's JavaScript module under `/app/<id>/ba
 
 Backends can store files in their own persistent data directory and run a native worker packaged with the application. The backend API provides binary input, output, and a separate stderr stream. ACDE stops the worker when its backend stops.
 
-By default each window has its own backend. An app can share a backend among its windows or keep it running after the last window closes. HTTP streaming and EventSource are supported. WebSocket connections to the application backend are unavailable.
+By default each window has its own backend. An app can share a backend among its windows or keep it running after the last window closes. `location.reload()` starts a window's own backend again; a same-origin navigation (a link, assigning `location.href`, going back to another document) only loads the new page and the backend keeps running. HTTP streaming and EventSource are supported. WebSocket connections to the application backend are unavailable.
 
 ## Where a request goes
 

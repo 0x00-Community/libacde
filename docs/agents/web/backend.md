@@ -10,7 +10,10 @@
   `port` 是应用内部的逻辑端口，默认 3000。此入口支持 HTTP 和 EventSource，WebSocket 升级暂不支持。
 - 启动器把专用路由交给所属窗口。普通页面及其 Web Worker 只能用 HTTP 路由；后端资源目录及其包图不进入页面资源表。
 - `window` 由每个窗口分别起停；`app` 在同一宿主进程的窗口间共用、关掉最后一个窗口后停；`self` 可在零窗口时保留，
-  退出时通知会话。关闭时后端的 `signal` 先 abort，接着等可选的 `shutdown`，最多 3 秒。窗口和应用后端异常退出后等 500 ms 重起，
+  退出时通知会话。页面的 `location.reload()` (含 `acde:window` 的 `reload()`; 应用窗口不接 F5 / Ctrl+R) 重起 `window` 后端，
+  不动 `app` / `self` 的。同源的跨文档导航 (`location` 赋值、链接、遍历到别的文档的条目) 只换页面，后端留着，没在跑时起它:
+  页面发 `window.reload` 时第三个参数是 `{navigation: true}` (`js/page/src/webapp.ts` `NAVIGATION`)，启动器 `BackendReload.ofPage`
+  认成原因 `navigation`，`BackendReload.apply` 一处决定。否则加载页等后端就绪再跳的应用会一直转，后端内存里的登录会话也丢。关闭时后端的 `signal` 先 abort，接着等可选的 `shutdown`，最多 3 秒。窗口和应用后端异常退出后等 500 ms 重起，
   一分钟内第 4 次停止重起，直到应用重载。
 - `acde:backend` 只在后端可导入。 `info` 提供应用 ID、入口、运行时 PID、平台、架构、包根、数据目录和清单声明的环境。
   环境值中的 `${ACDE_APP_DATA}` 展开到应用持久目录。 `data` 的读、写、列目录和建目录相对自己的持久目录，链接不能跳到别的目录；

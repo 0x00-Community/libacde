@@ -93,6 +93,20 @@ export interface BackendHandle {
   close(): Promise<void>
 }
 
+export type ReloadCause = 'page' | 'navigation'
+
+export const BackendReload = {
+  ofPage(given: unknown): ReloadCause {
+    return typeof given === 'object' && given !== null && (given as { navigation?: unknown }).navigation === true ? 'navigation' : 'page'
+  },
+
+  apply(backend: BackendHandle | null, cause: ReloadCause): void {
+    if (!backend) return
+    if (cause === 'navigation') return backend.start()
+    if (!backend.keepsOnReload) void backend.restart()
+  },
+}
+
 export class AppBackend implements BackendHandle {
   static of(found: Found, host: BackendHost | null = null): BackendHandle {
     const lifetime = found.app.backend?.lifetime

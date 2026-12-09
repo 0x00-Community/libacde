@@ -36,7 +36,7 @@ import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { Frame } from '../../page/src/frame'
 import { WindowFrames } from '../../page/src/windowframe'
-import { AppBackend, SharedBackend, type BackendHandle } from './backend/backend'
+import { AppBackend, BackendReload, SharedBackend, type BackendHandle, type ReloadCause } from './backend/backend'
 import { BackendCallsHost, hostMessageBox, mayChoose } from './backend/calls'
 import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePortal, type Glass, WallToneOf } from './app/appearance'
 import { PagePort } from './manager/pageport'
@@ -446,7 +446,7 @@ class Launcher {
         this.#frame = WindowFrames.kept(args[0])
         return undefined
       case 'reload':
-        return this.#reload(args[0], args[1])
+        return this.#reload(args[0], args[1], BackendReload.ofPage(args[2]))
       case 'requestTaken':
         this.#init = { ...this.#init!, request: null }
         return undefined
@@ -480,14 +480,14 @@ class Launcher {
     return served !== null
   }
 
-  #reload(url: unknown, history: unknown): boolean {
+  #reload(url: unknown, history: unknown, cause: ReloadCause): boolean {
     const given = url === undefined || url === null ? null : String(url)
     if (this.#closing || this.#reloading || (given !== null && !ServedSchemes.pageUrl(this.#init!.schemes ?? [], given))) return false
     if (given !== null) this.#init = { ...this.#init!, url: given }
     this.#init = { ...this.#init!, history: SessionHistory.kept(history) }
     this.#reloading = true
     this.#devtools.reloading(this.#init!.name)
-    if (!this.#backend?.keepsOnReload) void this.#backend?.restart()
+    BackendReload.apply(this.#backend, cause)
     this.#keepShown()
     this.#thread?.terminate()
     return true

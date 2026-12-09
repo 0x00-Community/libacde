@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { AppBackend, BackendCalls, SharedBackend } from '../src/backend/backend.ts'
+import { AppBackend, BackendCalls, BackendReload, SharedBackend, type BackendHandle } from '../src/backend/backend.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
+import { NAVIGATION } from '../../page/src/webapp.ts'
 import { endGroup, process } from '../../page/src/sys/process.ts'
 
 bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, env: () => ({}), stderr: () => undefined } } as never)
@@ -64,6 +65,46 @@ describe('the lifetime of an app backend', () => {
     const again = AppBackend.of(found('editor', 'app'))
     assert.equal(SharedBackend.users('editor'), 1)
     await again.close()
+  })
+})
+
+describe('what a reload or a navigation does to the backend', () => {
+  const handle = (keepsOnReload: boolean, running = true) => {
+    const seen = { starts: 0, restarts: 0 }
+    const backend = {
+      keepsOnReload,
+      get running() {
+        return running
+      },
+      init: () => ({}),
+      start: () => {
+        seen.starts++
+        running = true
+      },
+      restart: async () => void seen.restarts++,
+      close: async () => undefined,
+    } satisfies BackendHandle
+    return { backend, seen }
+  }
+
+  test('the page marks a same-origin navigation (location.href, a link, history traversal to another document); a reload has no mark', () => {
+    assert.equal(BackendReload.ofPage(NAVIGATION), 'navigation')
+    for (const given of [undefined, null, {}, { navigation: 'yes' }, true]) assert.equal(BackendReload.ofPage(given), 'page')
+  })
+
+  test('a navigation keeps the backend whatever its lifetime; a reload starts a window backend again', () => {
+    for (const keeps of [false, true]) {
+      const kept = handle(keeps)
+      BackendReload.apply(kept.backend, 'navigation')
+      assert.deepEqual(kept.seen, { starts: 1, restarts: 0 }, 'start() of a running backend does nothing')
+    }
+    const window = handle(false)
+    BackendReload.apply(window.backend, 'page')
+    assert.deepEqual(window.seen, { starts: 0, restarts: 1 })
+    const shared = handle(true)
+    BackendReload.apply(shared.backend, 'page')
+    assert.deepEqual(shared.seen, { starts: 0, restarts: 0 })
+    assert.doesNotThrow(() => BackendReload.apply(null, 'navigation'))
   })
 })
 
@@ -202,5 +243,23 @@ describe('an app whose backend lives by itself (lifetime: self)', () => {
     spawned[0]!.exit(0, null)
     await stopping
     await SharedBackend.stopAll()
+  })
+
+  test('a window backend that stopped after crashing comes back when its page navigates', async () => {
+    natives()
+    spawned.length = 0
+    const window = new AppBackend(found)
+    window.start()
+    assert.equal(spawned.length, 1)
+    spawned[0]!.exit(1, null)
+    assert.equal(window.running, false)
+    BackendReload.apply(window, 'navigation')
+    assert.equal(spawned.length, 2)
+    assert.equal(window.running, true)
+    BackendReload.apply(window, 'navigation')
+    assert.equal(spawned.length, 2, 'a running backend is not started twice')
+    const stopping = window.close()
+    spawned[1]!.exit(0, null)
+    await stopping
   })
 })
