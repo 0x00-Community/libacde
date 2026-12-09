@@ -743,12 +743,15 @@
     私钥是 PKCS#8 DER, 导入时就规范化: EC 私钥带公钥点、不带参数, 压缩点解开). `algorithm` 和 `usages` 是缓存的对象, 每次同一个.
     `CryptoKey` 能结构化克隆 (postMessage、IndexedDB): `clone.ts` 的 `sealedSerializable` 让序列化走 `cloneHooks` 的第三个参数 (只有运行时的序列化器拿得到的
     `write`), 原型上的标记函数只抛 `DataCloneError`, 页面拿不到密钥字节; 别的对象伪造的 `CryptoKey` 载荷也报 `DataCloneError`.
-    j8 下"页面拿不到密钥字节"还不成立: 页面脚本拿得到 `globalThis.__j8_native` (j8 的原生对象, 不可枚举但可写), 包裹 `host.crypto.run`
-    就看到每次操作带的密钥材料, 包裹 `storage.idb.put` / `workers.post` 就看到克隆的载荷; `extractable: false` 只挡住 `exportKey` / `wrapKey`.
-    要堵上得让页面脚本够不着原生对象 (j8 和 `modules.rs` 生成的模块源码现在都从全局对象上读它).
+    密钥材料不在 JS 里: `CryptoKey` 的槽存的是 Rust 封好的密文 (`src/host/crypto/seal.rs`: 版本字节、12 字节随机数、AES-256-GCM,
+    附加数据是密钥的 type、extractable、算法名和用途集合; 封装密钥每个用户一份, `$XDG_DATA_HOME/acde/webcrypto-seal.key`, 0600, 不覆盖地建一次,
+    建不了时这次进程用内存里的一把并记警告). 克隆、`postMessage`、IndexedDB 带的也是这份密文. 改了元数据的密文打不开 (`DataError`).
+    这次改动之前存进 IndexedDB 的密钥是明文, 现在打不开 (`DataError`), 不在读时重新封 (那样页面就能让 Rust 封任意字节).
   - 原生一侧 (`src/host/crypto/`): `digest(name, data)` 和 `run(op, request)` 两个方法, 都返回 `Later`, 在 `acde-crypto` 线程池 (2 个线程) 上算.
-    `op` 是 `generate` / `import` / `export` / `encrypt` / `decrypt` / `sign` / `verify` / `derive`, `request` 是一个对象 (`alg`、`hash`、`curve`、`key` (密钥材料)、
-    `data` 等). 失败是带 `code` 的错误, `code` 是 DOMException 的名字, JS 换成 `DOMException`. 每次操作从 DER 重新解析密钥 (RSA 私钥每次做一遍校验和预计算).
+    `op` 是 `generate` / `import` / `export` / `encrypt` / `decrypt` / `sign` / `verify` / `deriveBits` / `deriveKey` / `wrap` / `unwrap`, `request` 是一个对象 (`alg`、`hash`、`curve`、
+    `key` (封好的密钥和它的元数据)、`data` 等). 每个带密钥的操作先用重算的附加数据解封, 再在 Rust 里查: 算法名对得上、有这个操作的用途
+    (encrypt 要 `encrypt`, wrap 要 `wrapKey` …)、密钥类型对、导出 (包括 `wrap` 里导出被包的密钥) 要 `extractable`. 生成、导入、`deriveKey`、`unwrap`
+    (JWK 也在 Rust 里解析和检查, `src/host/crypto/jwk.rs`) 以最终的 extractable 和用途封好再交回, 明文不经过 JS; JS 一侧原有的检查留着只为报错的先后次序. 失败是带 `code` 的错误, `code` 是 DOMException 的名字, JS 换成 `DOMException`. 每次操作从 DER 重新解析密钥 (RSA 私钥每次做一遍校验和预计算).
     全部用 RustCrypto 的包 (纯 Rust; `aes` / `cbc` / `hmac` / `sha1` / `sha2` 原来就有): `ctr`、`ghash` (AES-GCM 由 `ghash` + `ctr` 照 SP 800-38D 拼出来,
     因为 `aes-gcm` 包的 nonce 长度是类型参数, WebCrypto 的 IV 长度任意; 单元测试对 NIST 的向量, 包括 96 位以外的 IV)、`aes-kw`、`pbkdf2`、`hkdf`、`p256` / `p384` /
     `p521`、`rsa`、`ed25519-dalek` (`verify_strict`: 小阶点和非规范的 R 都验不过, 同规范)、`x25519-dalek` (全零的共享密钥是 `OperationError`)、
