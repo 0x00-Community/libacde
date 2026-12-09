@@ -742,6 +742,7 @@ impl Drop for FetchClient {
 }
 
 mod address;
+mod orb;
 #[cfg(test)]
 mod tests;
 mod upload;

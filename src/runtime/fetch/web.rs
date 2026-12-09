@@ -1,13 +1,16 @@
+use futures_util::StreamExt;
 use ntex::client::ClientResponse;
 use ntex::http::Method;
 use url::Url;
 
+use super::orb::{Orb, Verdict};
 use super::{Event, Events, Stop, Upload, address};
 use crate::runtime::proxy;
 
 pub const BLOCKED: &str = "the request was blocked by the runtime's network policy";
 
 const MAX_REDIRECTS: u32 = 20;
+pub const OPAQUE_MAX_BYTES: usize = 256 << 20;
 const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
 const BODY_HEADERS: [&str; 5] = ["content-type", "content-encoding", "content-language", "content-location", "content-length"];
 const SAFE_RESPONSE: [&str; 7] = ["cache-control", "content-language", "content-length", "content-type", "expires", "last-modified", "pragma"];
@@ -388,20 +391,68 @@ impl Fetch {
                 url = next;
                 continue;
             }
-            let head = Event::Response {
+            let mut head = Event::Response {
                 status: status.as_u16(),
                 status_text: status.canonical_reason().unwrap_or_default().into(),
-                headers: filtered(all, tainting, policy.credentials),
+                headers: Vec::new(),
                 url: url.to_string(),
                 redirected: redirects > 0,
                 tainting,
             };
+            if tainting == Tainting::Opaque {
+                return opaque(response, head, all, &url, events).await;
+            }
+            if let Event::Response { headers, .. } = &mut head {
+                *headers = filtered(all, tainting, policy.credentials);
+            }
             if !events.emit(head).await {
                 return Err(Stop::Gone);
             }
             return super::relay(response, events).await;
         }
     }
+}
+
+async fn read(response: &mut ClientResponse, body: &mut Vec<u8>, wanted: usize) -> Result<bool, Stop> {
+    while body.len() < wanted {
+        match response.next().await {
+            Some(Ok(chunk)) => body.extend_from_slice(&chunk),
+            Some(Err(error)) => return Err(Stop::caused(error)),
+            None => return Ok(true),
+        }
+        if body.len() > OPAQUE_MAX_BYTES {
+            return Err(Stop::Failed(format!("the response is larger than {} MiB", OPAQUE_MAX_BYTES >> 20)));
+        }
+    }
+    Ok(false)
+}
+
+async fn opaque(mut response: ClientResponse, mut head: Event, all: Vec<(String, String)>, url: &Url, events: &impl Events) -> Result<(), Stop> {
+    let status = if let Event::Response { status, .. } = &head { *status } else { 0 };
+    let orb = Orb::new(status, &all);
+    let mut body = Vec::new();
+    let mut complete = false;
+    loop {
+        match orb.check(&body, complete) {
+            Verdict::Allowed => break,
+            Verdict::Blocked(why) => return Err(blocked(url, why)),
+            Verdict::Wants(size) => complete = read(&mut response, &mut body, size).await?,
+        }
+    }
+    if let Event::Response { headers, .. } = &mut head {
+        *headers = filtered(all, Tainting::Opaque, false);
+    }
+    if !events.emit(head).await || (!body.is_empty() && !events.emit(Event::Chunk(body)).await) {
+        return Err(Stop::Gone);
+    }
+    if !complete {
+        return super::relay(response, events).await;
+    }
+    drop(response);
+    if !events.emit(Event::End).await {
+        return Err(Stop::Gone);
+    }
+    Ok(())
 }
 
 pub(super) async fn connect(url: &Url, policy: &Policy, proxies: &proxy::Shared) -> Result<Option<(Vec<proxy::Hop>, proxy::Target)>, Stop> {

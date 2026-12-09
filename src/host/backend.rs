@@ -814,6 +814,43 @@ mod tests {
         assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())], "a public page reaches neither");
     }
 
+    fn carried(events: &[Event], marker: &[u8]) -> bool {
+        events.iter().any(|event| match event {
+            Event::Chunk(data) => data.windows(marker.len()).any(|w| w == marker),
+            _ => false,
+        })
+    }
+
+    fn cross_origin(reply: &'static [u8], options: serde_json::Value) -> Vec<Event> {
+        let (port, server) = site(reply);
+        let events = in_window("http://acde.local/", || fetched(format!("http://127.0.0.1:{port}/data"), vec![], options));
+        _ = server.join();
+        events
+    }
+
+    fn answer(head: &str, body: &[u8]) -> &'static [u8] {
+        let mut reply = format!("HTTP/1.1 200 OK\r\n{head}connection: close\r\ncontent-length: {}\r\n\r\n", body.len()).into_bytes();
+        reply.extend_from_slice(body);
+        Box::leak(reply.into_boxed_slice())
+    }
+
+    fn no_cors(destination: &str) -> serde_json::Value {
+        serde_json::json!({ "mode": "no-cors", "destination": destination })
+    }
+
+    #[test]
+    fn a_no_cors_response_of_another_origin_hands_no_body_to_the_page() {
+        let json = answer("content-type: application/json\r\n", b"{\"token\":\"J8PROBE-JSON\"}");
+        let html = answer("content-type: text/html\r\n", b"<!doctype html><p>J8PROBE-HTML intranet</p>");
+        for (reply, marker) in [(json, &b"J8PROBE-JSON"[..]), (html, &b"J8PROBE-HTML"[..])] {
+            for destination in ["", "image", "style", "script"] {
+                let events = cross_origin(reply, no_cors(destination));
+                assert!(!carried(&events, marker), "{destination:?}: {events:?}");
+                assert_eq!(events, vec![Event::Error(crate::runtime::BLOCKED.into())], "ORB blocks it as a network error: {destination:?}");
+            }
+        }
+    }
+
     #[test]
     fn only_a_worker_or_page_thread_may_block() {
         assert!(crate::host::worker::stopping().is_none(), "a thread that runs no worker has no worker flag");
