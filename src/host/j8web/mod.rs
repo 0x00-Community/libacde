@@ -110,7 +110,7 @@ fn limit_heap(js: &j8::EventLoop<'_>, start: &Start, shared: Option<crate::host:
     let over = move |current: usize, _initial: usize| {
         shared.grow(current).unwrap_or_else(|| {
             if stop.out_of_memory(&mailbox) {
-                log::error!("[{name}] the page went over its {mb} MB heap or its app's shared heap and is stopped");
+                log::error!("[{name}] the page went over {} and is stopped", shared.short_of(current));
             }
             current
         })

@@ -31,6 +31,8 @@ struct Member {
     ask: Ask,
     asked: bool,
     waiting: bool,
+    stuck: bool,
+    ending: bool,
 }
 
 #[derive(Default)]
@@ -39,11 +41,16 @@ struct Realms {
     members: Vec<Member>,
     round: u64,
     unanswered: usize,
+    ended: u64,
 }
 
 impl Realms {
+    fn member(&mut self, id: u64) -> Option<&mut Member> {
+        self.members.iter_mut().find(|m| m.id == id)
+    }
+
     fn release(&mut self, id: u64) {
-        if let Some(member) = self.members.iter_mut().find(|m| m.id == id)
+        if let Some(member) = self.member(id)
             && std::mem::take(&mut member.asked)
         {
             self.unanswered -= 1;
@@ -54,8 +61,28 @@ impl Realms {
         self.round += 1;
         self.unanswered = 0;
         for member in &mut self.members {
-            member.asked = false;
+            member.stuck |= std::mem::take(&mut member.asked);
         }
+    }
+
+    fn ask_round(&mut self, pool: &Arc<Pool>, mine: Option<u64>) -> Vec<(Ask, Answered)> {
+        self.round += 1;
+        let round = self.round;
+        let mut asks = Vec::new();
+        for member in self.members.iter_mut().filter(|m| Some(m.id) != mine && !m.waiting && !m.stuck && !m.ending) {
+            member.asked = true;
+            asks.push((member.ask.clone(), Answered { pool: Arc::downgrade(pool), id: member.id, round }));
+        }
+        self.unanswered = asks.len();
+        asks
+    }
+
+    fn outstanding(&self, mine: Option<u64>) -> bool {
+        self.unanswered > 0 || self.members.iter().any(|m| m.ending && Some(m.id) != mine)
+    }
+
+    fn newest_waiting(&self) -> Option<u64> {
+        self.members.iter().filter(|m| m.waiting).map(|m| m.id).max()
     }
 }
 
@@ -79,6 +106,9 @@ impl Drop for Answered {
         if realms.round == self.round {
             realms.release(self.id);
         }
+        if let Some(member) = realms.member(self.id) {
+            member.stuck = false;
+        }
         drop(realms);
         pool.back.notify_all();
     }
@@ -89,7 +119,6 @@ impl Pool {
         Arc::new(Pool { total: bytes, left: AtomicUsize::new(bytes), realms: Mutex::default(), back: Condvar::new() })
     }
 
-    #[cfg(test)]
     pub(crate) fn left(&self) -> usize {
         self.left.load(Ordering::Acquire)
     }
@@ -123,63 +152,82 @@ impl Pool {
         let mut realms = lock(&self.realms);
         let id = realms.next;
         realms.next += 1;
-        realms.members.push(Member { id, ask, asked: false, waiting: false });
+        realms.members.push(Member { id, ask, asked: false, waiting: false, stuck: false, ending: false });
         id
     }
 
-    fn leave(&self, id: u64) {
+    fn leave(&self, id: u64, given: usize) {
         let mut realms = lock(&self.realms);
         realms.release(id);
+        if realms.member(id).is_some_and(|m| m.ending) {
+            realms.ended += 1;
+        }
         realms.members.retain(|m| m.id != id);
+        self.left.fetch_add(given, Ordering::AcqRel);
         drop(realms);
         self.back.notify_all();
     }
 
-    fn take_or_reclaim(self: &Arc<Self>, me: Option<&Joined>, want: usize, least: usize) -> Option<usize> {
+    fn take_or_reclaim(self: &Arc<Self>, me: Option<&Joined>, want: usize, least: usize, fatal: bool) -> Option<usize> {
         if let Some(got) = self.take(want, least) {
             return Some(got);
         }
         if least > self.total {
             return None;
         }
-        let mut realms = lock(&self.realms);
-        let mut asks = Vec::new();
-        if realms.unanswered == 0 {
-            realms.round += 1;
-            let round = realms.round;
-            let mine = me.map(|m| m.id);
-            for member in realms.members.iter_mut().filter(|m| Some(m.id) != mine && !m.waiting) {
-                member.asked = true;
-                asks.push((member.ask.clone(), Answered { pool: Arc::downgrade(self), id: member.id, round }));
-            }
-            realms.unanswered = asks.len();
-        }
-        let round = realms.round;
-        if let Some(me) = me {
-            realms.release(me.id);
-            if let Some(member) = realms.members.iter_mut().find(|m| m.id == me.id) {
-                member.waiting = true;
-            }
-        }
-        drop(realms);
-        for (ask, answered) in asks {
-            ask(Box::new(move || drop(answered)));
-        }
-        let deadline = Instant::now() + RECLAIM_WAIT;
+        let mine = me.map(|m| m.id);
         let mut got = None;
         let mut wait = || {
             let mut realms = lock(&self.realms);
+            if let Some(id) = mine {
+                realms.release(id);
+                if let Some(member) = realms.member(id) {
+                    member.waiting = true;
+                }
+                self.back.notify_all();
+            }
+            let mut asked = false;
+            let mut ended = realms.ended;
+            let mut deadline = Instant::now() + RECLAIM_WAIT;
             loop {
                 got = self.take(want, least);
-                if got.is_some() || realms.round != round || realms.unanswered == 0 || me.is_some_and(|me| (me.stopping)()) {
-                    return;
+                if got.is_some() || me.is_some_and(|me| (me.stopping)()) {
+                    break;
+                }
+                if !asked && realms.unanswered == 0 {
+                    asked = true;
+                    let asks = realms.ask_round(self, mine);
+                    if !asks.is_empty() {
+                        drop(realms);
+                        for (ask, answered) in asks {
+                            ask(Box::new(move || drop(answered)));
+                        }
+                        realms = lock(&self.realms);
+                        continue;
+                    }
+                }
+                asked = true;
+                if !realms.outstanding(mine) && (mine.is_none() || realms.newest_waiting() == mine) {
+                    if fatal && let Some(member) = mine.and_then(|id| realms.member(id)) {
+                        member.ending = true;
+                    }
+                    break;
+                }
+                if realms.ended != ended {
+                    ended = realms.ended;
+                    deadline = Instant::now() + RECLAIM_WAIT;
                 }
                 let now = Instant::now();
                 if now >= deadline {
-                    realms.abandon();
-                    return;
+                    if realms.unanswered > 0 {
+                        realms.abandon();
+                    }
+                    break;
                 }
                 realms = self.back.wait_timeout(realms, deadline - now).unwrap_or_else(PoisonError::into_inner).0;
+            }
+            if let Some(member) = mine.and_then(|id| realms.member(id)) {
+                member.waiting = false;
             }
         };
         match me {
@@ -196,12 +244,7 @@ impl Pool {
             }
             None => wait(),
         }
-        let got = got.or_else(|| self.take(want, least));
-        if let Some(me) = me
-            && let Some(member) = lock(&self.realms).members.iter_mut().find(|m| m.id == me.id)
-        {
-            member.waiting = false;
-        }
+        self.back.notify_all();
         got
     }
 }
@@ -233,7 +276,7 @@ impl HeapShare {
     pub(crate) fn join(&self, ask: Ask, stopping: Stopping, wait_for: WaitFor) {
         let id = self.budget.join(ask);
         if let Err(joined) = self.joined.set(Joined { id, stopping, wait_for }) {
-            self.budget.leave(joined.id);
+            self.budget.leave(joined.id, 0);
         }
     }
 
@@ -241,10 +284,17 @@ impl HeapShare {
         self.granted.load(Ordering::Acquire)
     }
 
+    pub(crate) fn short_of(&self, current: usize) -> String {
+        if current >= self.most {
+            return format!("its {} MB heap", self.most >> 20);
+        }
+        format!("the app's shared heap ({} MB heap, {} of {} MB shared left)", current >> 20, self.budget.left() >> 20, self.budget.total >> 20)
+    }
+
     pub(crate) fn grow(&self, current: usize) -> Option<usize> {
         let room = self.most.checked_sub(current).filter(|room| *room > 0)?;
         let want = (current / 2).max(SMALLEST_HEAP).min(room);
-        let more = self.budget.take_or_reclaim(self.joined.get(), want, SMALLEST_HEAP.min(current / 4).max(1).min(want))?;
+        let more = self.budget.take_or_reclaim(self.joined.get(), want, SMALLEST_HEAP.min(current / 4).max(1).min(want), true)?;
         self.taken.fetch_add(more, Ordering::AcqRel);
         self.granted.fetch_add(more, Ordering::AcqRel);
         Some(current + more)
@@ -258,7 +308,7 @@ impl HeapShare {
             return held - back;
         }
         let more = want - held;
-        match self.budget.take_or_reclaim(self.joined.get(), more.next_multiple_of(ROOM_STEP), more) {
+        match self.budget.take_or_reclaim(self.joined.get(), more.next_multiple_of(ROOM_STEP), more, false) {
             Some(got) => {
                 self.taken.fetch_add(got, Ordering::AcqRel);
                 held + got
@@ -270,10 +320,11 @@ impl HeapShare {
 
 impl Drop for HeapShare {
     fn drop(&mut self) {
-        if let Some(joined) = self.joined.get() {
-            self.budget.leave(joined.id);
+        let taken = self.taken.load(Ordering::Acquire);
+        match self.joined.get() {
+            Some(joined) => self.budget.leave(joined.id, taken),
+            None => self.budget.give(taken),
         }
-        self.budget.give(self.taken.load(Ordering::Acquire));
     }
 }
 
@@ -442,5 +493,130 @@ mod tests {
             assert_eq!(share.room(0, 32 << 20), 0);
         });
         assert!(started.elapsed() < RECLAIM_WAIT / 2, "{:?}", started.elapsed());
+    }
+
+    fn answering_late(asked: Arc<AtomicUsize>) -> Ask {
+        Arc::new(move |answer: Answer| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                answer();
+            });
+        })
+    }
+
+    fn answering(asked: Arc<AtomicUsize>) -> Ask {
+        Arc::new(move |answer: Answer| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            answer();
+        })
+    }
+
+    #[test]
+    fn realms_short_at_once_end_one_at_a_time_and_the_rest_get_what_comes_back() {
+        let budget = HeapShare::budget(64);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let shares: Vec<Arc<HeapShare>> = (0..3).map(|_| joined(&budget, answering(asked.clone()))).collect();
+        for (share, room) in shares.iter().zip([20, 20, 24]) {
+            assert_eq!(share.room(0, room << 20), room << 20);
+        }
+        assert_eq!(budget.left(), 0);
+        let started = Instant::now();
+        let grown: Vec<Option<usize>> = std::thread::scope(|threads| {
+            let runs: Vec<_> = shares
+                .into_iter()
+                .map(|share| {
+                    threads.spawn(move || {
+                        let grown = share.grow(16 << 20);
+                        if grown.is_none() {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        drop(share);
+                        grown
+                    })
+                })
+                .collect();
+            runs.into_iter().map(|run| run.join().expect("a realm")).collect()
+        });
+        assert_eq!(grown.iter().filter(|g| g.is_none()).count(), 1, "one realm ended and what it gave back when it was gone let the others grow: {grown:?}");
+        assert!(grown.iter().flatten().all(|&g| g == 24 << 20), "{grown:?}");
+        assert!(asked.load(Ordering::SeqCst) >= 2, "the others were asked to collect first");
+        assert!(started.elapsed() < RECLAIM_WAIT, "no one waited out the bound: {:?}", started.elapsed());
+        assert_eq!(budget.left(), 64 << 20);
+    }
+
+    #[test]
+    fn of_realms_short_together_the_newest_ends() {
+        let budget = HeapShare::budget(64);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let shares: Vec<Arc<HeapShare>> = (0..3).map(|_| joined(&budget, answering_late(asked.clone()))).collect();
+        for (share, room) in shares.iter().zip([20, 20, 24]) {
+            assert_eq!(share.room(0, room << 20), room << 20);
+        }
+        let grown: Vec<Option<usize>> = std::thread::scope(|threads| {
+            let runs: Vec<_> = shares
+                .into_iter()
+                .map(|share| {
+                    threads.spawn(move || {
+                        let grown = share.grow(16 << 20);
+                        if grown.is_none() {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        drop(share);
+                        grown
+                    })
+                })
+                .collect();
+            runs.into_iter().map(|run| run.join().expect("a realm")).collect()
+        });
+        assert_eq!(grown, [Some(24 << 20), Some(24 << 20), None], "all waited on one round of answers; then the newest ended");
+    }
+
+    #[test]
+    fn a_refused_buffer_does_not_end_its_realm_so_no_one_waits_for_it() {
+        let budget = HeapShare::budget(64);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let older = joined(&budget, answering_late(asked.clone()));
+        let newer = joined(&budget, answering_late(asked));
+        assert_eq!(older.room(0, 32 << 20), 32 << 20);
+        assert_eq!(newer.room(0, 32 << 20), 32 << 20);
+        let started = Instant::now();
+        std::thread::scope(|threads| {
+            threads.spawn(|| assert_eq!(newer.room(32 << 20, 64 << 20), 32 << 20, "the buffer is refused"));
+            threads.spawn(|| assert_eq!(older.grow(16 << 20), None, "nothing will come back, so the older realm ends"));
+        });
+        assert!(started.elapsed() < RECLAIM_WAIT, "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_realm_that_missed_a_round_is_not_asked_again_until_it_answers() {
+        let budget = HeapShare::budget(64);
+        let late: Arc<Mutex<Vec<Answer>>> = Arc::default();
+        let kept = late.clone();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = asked.clone();
+        let stuck = joined(
+            &budget,
+            Arc::new(move |answer: Answer| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                lock(&kept).push(answer);
+            }),
+        );
+        assert_eq!(stuck.room(0, 60 << 20), 60 << 20);
+        let short = joined(&budget, Arc::new(|_answer: Answer| {}));
+        let started = Instant::now();
+        assert_eq!(short.room(0, 32 << 20), 0);
+        assert!(started.elapsed() >= RECLAIM_WAIT, "the first refusal waits for the answer: {:?}", started.elapsed());
+        let started = Instant::now();
+        assert_eq!(short.room(0, 32 << 20), 0);
+        assert!(started.elapsed() < RECLAIM_WAIT / 10, "the next does not wait again: {:?}", started.elapsed());
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        for answer in lock(&late).drain(..) {
+            answer();
+        }
+        let started = Instant::now();
+        assert_eq!(short.room(0, 32 << 20), 0);
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "once it answered it is asked again");
+        assert!(started.elapsed() >= RECLAIM_WAIT);
     }
 }
