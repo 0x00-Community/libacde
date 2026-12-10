@@ -359,8 +359,11 @@ fn event_value(event: Event) -> Value {
             }
             vec![("type", "error".into()), ("message", crate::runtime::NETWORK_ERROR.into())]
         }
-        Event::Sealed { body, destination, encoding, held } => kept(Sealed { body: sealed::Body::Whole(body), destination, encoding, _held: held }),
+        Event::Sealed { body, destination, encoding, consumer, held } => {
+            kept(Sealed { body: sealed::Body::Whole(body), destination, encoding, consumer, _held: held })
+        }
         Event::SealedMedia(media) => kept(Sealed {
+            consumer: media.consumer(),
             body: sealed::Body::Media(media),
             destination: FetchDestination::Media,
             encoding: encoding_rs::UTF_8,

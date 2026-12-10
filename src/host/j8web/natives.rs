@@ -358,6 +358,7 @@ mod tests {
                             body: crate::host::sealed::Body::Whole(body.to_vec()),
                             destination,
                             encoding: encoding_rs::UTF_8,
+                            consumer: None,
                             _held: crate::runtime::FetchShare::default().hold(),
                         };
                         let script = hold(sealed(b"globalThis.ran = 'sealed'; ['J8PROBE', 'value']", FetchDestination::Script));
@@ -396,6 +397,7 @@ mod tests {
                             body: crate::host::sealed::Body::Whole(body.to_vec()),
                             destination: crate::runtime::FetchDestination::Script,
                             encoding: encoding_rs::UTF_8,
+                            consumer: None,
                             _held: crate::runtime::FetchShare::default().hold(),
                         };
                         [&b"J8PROBE_TOKEN_abc"[..], b"throw new Error('J8PROBE in a message')", b"J8PROBE secret words"]
@@ -433,6 +435,7 @@ mod tests {
                             body: crate::host::sealed::Body::Whole(body.to_vec()),
                             destination: crate::runtime::FetchDestination::Script,
                             encoding: encoding_rs::UTF_8,
+                            consumer: None,
                             _held: crate::runtime::FetchShare::default().hold(),
                         };
                         bodies.iter().map(|body| hold(sealed(body)).expect("held")).collect::<Vec<_>>()

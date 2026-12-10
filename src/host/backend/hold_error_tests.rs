@@ -2,7 +2,7 @@ use super::*;
 use crate::runtime::{FetchDestination, FetchShare};
 
 fn sealed(share: &FetchShare) -> Event {
-    Event::Sealed { body: b"PNG".to_vec(), destination: FetchDestination::Image, encoding: encoding_rs::UTF_8, held: share.hold() }
+    Event::Sealed { body: b"PNG".to_vec(), destination: FetchDestination::Image, encoding: encoding_rs::UTF_8, consumer: None, held: share.hold() }
 }
 
 #[test]

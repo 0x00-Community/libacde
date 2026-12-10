@@ -668,7 +668,8 @@ async fn opaque(
     }
     if let Some((body, held)) = sealed {
         let encoding = orb.mime.as_ref().and_then(super::orb::Mime::encoding).unwrap_or(encoding_rs::UTF_8);
-        if !events.emit(Event::Sealed { body, destination, encoding, held }).await {
+        let consumer = policy.consumer.filter(|_| destination == Destination::Media);
+        if !events.emit(Event::Sealed { body, destination, encoding, consumer, held }).await {
             return Err(Stop::Gone);
         }
     }

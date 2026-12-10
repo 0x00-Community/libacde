@@ -138,6 +138,7 @@ fn a_sealed_body_finishes_its_load_as_opaque_and_only_for_its_destination() {
             body: sealed::Body::Whole(b"PNG".to_vec()),
             destination,
             encoding: encoding_rs::UTF_8,
+            consumer: None,
             _held: crate::runtime::FetchShare::default().hold(),
         })
         .unwrap()

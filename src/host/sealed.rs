@@ -19,13 +19,6 @@ impl Body {
             Body::Media(_) => None,
         }
     }
-
-    fn consumer(&self) -> Option<u32> {
-        match self {
-            Body::Whole(_) => None,
-            Body::Media(media) => media.consumer(),
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -33,6 +26,7 @@ pub(crate) struct Sealed {
     pub body: Body,
     pub destination: Destination,
     pub encoding: &'static encoding_rs::Encoding,
+    pub consumer: Option<u32>,
     pub _held: crate::runtime::FetchHeld,
 }
 
@@ -72,8 +66,11 @@ pub(crate) fn take_for(handle: u32, destination: Destination, consumer: u32) -> 
 
 fn taken(handle: u32, destination: Destination, consumer: Option<u32>) -> Option<Sealed> {
     let sealed = HELD.with(|held| held.borrow_mut().bodies.remove(&handle))?;
-    let bound = sealed.body.consumer();
-    (sealed.destination == destination && (bound.is_none() || bound == consumer)).then_some(sealed)
+    let fits = match sealed.consumer {
+        Some(bound) => consumer == Some(bound),
+        None => destination != Destination::Media,
+    };
+    (sealed.destination == destination && fits).then_some(sealed)
 }
 
 pub(crate) fn clear() {
@@ -86,7 +83,13 @@ mod tests {
     use super::*;
 
     fn sealed(destination: Destination, size: usize) -> Sealed {
-        Sealed { body: Body::Whole(vec![7; size]), destination, encoding: encoding_rs::UTF_8, _held: crate::runtime::FetchShare::default().hold() }
+        Sealed {
+            body: Body::Whole(vec![7; size]),
+            destination,
+            encoding: encoding_rs::UTF_8,
+            consumer: None,
+            _held: crate::runtime::FetchShare::default().hold(),
+        }
     }
 
     #[test]
@@ -99,6 +102,11 @@ mod tests {
         assert_eq!(take(script, Destination::Script).and_then(|s| s.body.whole()), Some(vec![7, 7]));
         assert!(take(script, Destination::Script).is_none(), "used once");
         assert!(take(0, Destination::Image).is_none());
+        let media = |consumer| hold(Sealed { consumer, ..sealed(Destination::Media, 1) }).expect("held");
+        assert!(take(media(Some(7)), Destination::Media).is_none(), "a media body only for its element");
+        assert!(take_for(media(Some(7)), Destination::Media, 8).is_none(), "not another element");
+        assert!(take_for(media(None), Destination::Media, 7).is_none(), "nor one fetched for no element");
+        assert!(take_for(media(Some(7)), Destination::Media, 7).is_some());
         clear();
     }
 

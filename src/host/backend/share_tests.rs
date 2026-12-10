@@ -71,7 +71,7 @@ fn sealed_bodies_waiting_in_the_realm_count_in_their_pages_share() {
     let share = small_share();
     let mut held = share.hold();
     held.grow(600 * KIB).expect("room");
-    let event = Event::Sealed { body: vec![1; 600 * KIB], destination: FetchDestination::Image, encoding: encoding_rs::UTF_8, held };
+    let event = Event::Sealed { body: vec![1; 600 * KIB], destination: FetchDestination::Image, encoding: encoding_rs::UTF_8, consumer: None, held };
     let Value::Object(fields) = event_value(event) else { panic!("an object") };
     let handle = fields.iter().find_map(|(name, value)| (*name == "handle").then_some(value)).expect("a handle");
     assert_eq!(share.held(), 600 * KIB, "an unused sealed body still counts");
