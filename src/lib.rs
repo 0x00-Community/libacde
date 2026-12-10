@@ -1,6 +1,7 @@
 extern crate alloc;
 
 mod ffi;
+pub mod dialog;
 pub mod gpu;
 mod host;
 pub mod icons;

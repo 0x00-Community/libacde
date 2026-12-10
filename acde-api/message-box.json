@@ -1,0 +1,7 @@
+{
+  "buttons": [1, 8],
+  "buttonLabel": [1, 128],
+  "checkboxes": [0, 4],
+  "checkboxLabel": [1, 256],
+  "textBytes": 65536
+}
