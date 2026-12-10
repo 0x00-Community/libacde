@@ -215,7 +215,7 @@ impl Player {
             let name = match track {
                 Track::Video => "acde-video",
                 Track::Audio if info.video => "acde-video-audio",
-                Track::Audio => "acde-audio",
+                Track::Audio => "acde-sound",
             };
             match std::thread::Builder::new().name(name.into()).spawn(move || read(&reader, track)) {
                 Ok(thread) => threads.push(thread),
@@ -245,9 +245,8 @@ impl Player {
             state.seek = Some(seconds);
             state.parked = 0;
         }
-        self.shared.wake.notify_all();
-        drop(state);
         self.shared.backend.interrupt();
+        self.shared.wake.notify_all();
     }
 
     pub fn epoch(&self) -> u64 {

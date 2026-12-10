@@ -210,8 +210,8 @@
     后来的每一路都要是同一份: 206 的起点和总长对得上 (服务器不认 Range 回 200 就从头读, 之后都从头读), `ETag` / `Last-Modified` 没变,
     不压缩, MIME 不是 HTML / JSON / XML / 文本 / 脚本 / 不嗅探的类型且是 `audio/*` / `video/*` 或和第一次一样; 不是就报错, 不交字节.
     起点为 0 的那路照样再过一遍 ORB 嗅探. 播放器释放时 `close()` 叫醒所有等着的读, 之后的读都以 `ConnectionAborted` 失败 (不用 `Interrupted`: `Source::fill_at` 会重试它).
-    `<audio>` seek 时 `interrupt()` 让等在停住的网络上的那次读马上以错误返回 (同样不是 `Interrupted`), 读线程丢掉它, 按新位置重开; 视频的后端不用它.
-  - `<audio>` (src/host `audio/mod.rs` `openMedia`, src/media `sound.rs`): `Player::sound` 用 symphonia 在自己的读线程 (`acde-audio`) 里解,
+    `<audio>` seek 时 (拿着播放器状态锁, 读线程这时还没开始重开) `interrupt()` 让等在停住的网络上的那次读马上以错误返回 (同样不是 `Interrupted`), 读线程丢掉它, 按新位置重开; 视频的后端不用它.
+  - `<audio>` (src/host `audio/mod.rs` `openMedia`, src/media `sound.rs`): `Player::sound` 用 symphonia 在自己的读线程 (`acde-sound`) 里解,
     转成 48 kHz 立体声 (Hermite 重采样, 分块接着算) 进和视频一样的有界队列 (领先半秒), 混音线程只经 `VideoSound` 从队列取, 不解码、不读网络:
     网络跟不上时这个元素那几个 quantum 是静音、媒体时间停住, 混音器照常走; seek、循环、释放也不等网络. 别的源的 (`Source::Ranged`) 用
     symphonia 的粗略 seek (MP3 按字节比例跳到附近再往后找帧, 不从头扫), 没有帧数时按开头几帧的平均长度估 (MP3) 或报 NaN, 不为时长扫全文件;
@@ -373,7 +373,7 @@
       尾巴没完的节点不回收、算作还活着.
     - 对 Chrome: 同一段脚本 (`OfflineAudioContext`, 每种节点) 在 Chrome 和 acdev 里各跑一遍, 结果对比见 libacde 提交信息.
 - **视频** (src/media `acde-media`): 用系统的框架解码, 不随包带编解码器 (不链接 ffmpeg).
-  - `Player::open(source)` (`Source::Bytes` 内存里的字节, `Source::File` 打开的文件, 或 `Source::Ranged` 按范围取的远程回应, 按字节范围读, 不整份读进内存) 探出 `Info {duration, width, height, audio, video}`, 每个轨一条读线程 (`acde-video` / `acde-video-audio`; `Player::sound` 只有声音, `acde-audio`) 各自往
+  - `Player::open(source)` (`Source::Bytes` 内存里的字节, `Source::File` 打开的文件, 或 `Source::Ranged` 按范围取的远程回应, 按字节范围读, 不整份读进内存) 探出 `Info {duration, width, height, audio, video}`, 每个轨一条读线程 (`acde-video` / `acde-video-audio`; `Player::sound` 只有声音, `acde-sound`) 各自往
     有界队列里解: 视频 RGBA 帧 (领先 4 帧), 音频 48 kHz 立体声 f32 交错 (领先半秒). 两个轨分开读, 不会一个轨满了卡住解封装器让另一个轨饿死.
     `seek(t)`: 清队列, 两条线程都停下后由最后一条重启解码器. 消费方拉: `take_audio` (混音器线程)、`frame_at(t)` (取到时间的最后一帧,
     更早的丢掉)、`first_frame` (等第一帧, 给海报帧和尺寸).

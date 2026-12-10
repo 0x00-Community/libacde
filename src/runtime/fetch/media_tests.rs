@@ -606,8 +606,15 @@ fn a_long_sound_past_the_opaque_cap_plays_and_seeks_without_being_read_whole() {
     assert!(reader.buffered() <= CACHED_BLOCKS * BLOCK, "{} bytes buffered", reader.buffered());
     let ranges = server.ranges.lock().expect("the log").clone();
     assert!(ranges.len() <= 3, "{ranges:?}");
-    drop(player);
     std::thread::sleep(Duration::from_millis(300));
     let written = server.written.load(Ordering::Acquire);
     assert!(written < 24 << 20, "the server sent {written} of {length} bytes; the sound is never read whole");
+    for k in 1..=12 {
+        let to = duration * f64::from(k) / 13.0;
+        player.seek(to);
+        let part = heard(&player, 0.3);
+        assert!(player.error().is_none(), "seek {k} to {to}: {:?}", player.error());
+        assert!(part.iter().any(|v| v.abs() > 0.05), "seek {k} to {to} is heard");
+    }
+    assert!(reader.buffered() <= CACHED_BLOCKS * BLOCK, "{} bytes buffered", reader.buffered());
 }
