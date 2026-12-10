@@ -43,6 +43,24 @@ fn table_rows_and_row_groups_have_the_boxes_chrome_gives_them() {
 }
 
 #[test]
+fn table_rows_and_cells_are_offset_from_their_table_as_in_chrome() {
+    // offsetLeft / offsetTop were measured from the page ([14, 14] for r1)
+    let doc = page();
+    let t = doc.dom.get_element_by_id("t");
+    for (name, offset) in [
+        ("tb", [4.0, 4.0, 140.0, 60.0]),
+        ("r1", [4.0, 4.0, 140.0, 28.0]),
+        ("r2", [4.0, 36.0, 140.0, 28.0]),
+        ("c11", [4.0, 4.0, 68.0, 28.0]),
+        ("c22", [76.0, 36.0, 68.0, 28.0]),
+    ] {
+        let m = doc.metrics(doc.dom.get_element_by_id(name)).unwrap();
+        assert_eq!([m.offset_left, m.offset_top, m.offset_width, m.offset_height], offset, "{name}: offsetLeft / Top / Width / Height");
+        assert_eq!(m.offset_parent, Some(t), "{name}: offsetParent");
+    }
+}
+
+#[test]
 fn a_point_on_a_table_row_hits_the_row_and_hovers_it() {
     let doc = page();
     let row = doc.dom.get_element_by_id("r1");
