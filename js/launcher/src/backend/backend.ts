@@ -393,7 +393,6 @@ type Shared = {
 
 export class SharedBackend implements BackendHandle {
   static readonly #shared = new Map<string, Shared>()
-  static LINGER_MS = 0
   readonly #id: string
   #closed = false
 
@@ -481,13 +480,7 @@ export class SharedBackend implements BackendHandle {
     if (!entry) return
     entry.users--
     if (entry.users > 0 || (entry.self && entry.backend.running)) return
-    if (SharedBackend.LINGER_MS > 0) return void setTimeout(() => void SharedBackend.#retire(this.#id, entry), SharedBackend.LINGER_MS)
-    await SharedBackend.#retire(this.#id, entry)
-  }
-
-  static async #retire(id: string, entry: Shared): Promise<void> {
-    if (entry.users > 0 || SharedBackend.#shared.get(id) !== entry) return
-    SharedBackend.#shared.delete(id)
+    SharedBackend.#shared.delete(this.#id)
     await entry.backend.close()
     if (entry.self) entry.host?.ended?.()
   }

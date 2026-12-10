@@ -18,7 +18,7 @@
   `/run/user/<uid>`; `sys.pid` 给出运行时的 pid; 只扫纯数字的目录, 同一处的 `acde/` (旧布局、`exec`) 不动), 指定端口的 UDP bind 拒绝; 原生扩展开的端口管不到.
 - **后端的寿命** (清单 `backend.lifetime`, `manifest/index.ts` `Manifest.#backend`; 启动器 `js/launcher/src/backend/backend.ts` 的 `AppBackend.of`):
   - 不管哪种寿命, 同一个进程里一个应用只有一个后端 (`AppBackend.of` 一律经 `SharedBackend`, 按应用编号计数): 清单写了 `multiple` 的应用开出的几个窗口共用它, 不会有两个后端写同一个数据目录
-    (两个 PostgreSQL 写坏同一个库就是这样来的, libacde#102). 最后一个窗口关掉后等 `SharedBackend.LINGER_MS` 再停 (先是 0, 立刻停); 这期间又开了窗口就接着用.
+    (两个 PostgreSQL 写坏同一个库就是这样来的, libacde#102). 最后一个窗口关掉就停.
   - `'window'` (缺省, 上面说的): 只有一个窗口时, 页面 `location.reload()` (含 `acde:window` 的 `reload()`; 应用窗口不接 F5 / Ctrl+R) 先停后端再起; 有几个窗口时一个窗口的重载不动它 (`keepsOnReload`);
     同源的跨文档导航 (`location` 赋值、链接、遍历到别的文档的条目、`acde:window` 的 `load(url)`) 只换页面, 后端留着: 页面发 `window.reload` 时第三个参数是
     `{navigation: true}` (`js/page/src/webapp.ts` `NAVIGATION`), 启动器 `BackendReload.ofPage` 认成原因 `navigation`. 否则加载页等后端就绪再跳的应用会一直转, 后端内存里的登录会话也丢.
@@ -37,7 +37,7 @@
     窗口不留在一个已经没了的主进程上 (还没有「没有窗口的单应用」).
   - 启动器结束时只删自己应用的 socket 目录; 运行时 pid 目录空了才删 (同一进程里几个应用的启动器不再互相删 socket).
 - **会话管的后端** (Dopame 会话; 启动器 `backend <应用编号|包目录>`, `js/launcher/src/manager/keeper.ts` `BackendKeeper`): 会话里每个窗口是一个进程、各在自己的沙箱里,
-  沙箱随实例结束整个结束, 后端放在哪个实例里都会随它没掉, 所以由会话管家按应用起一个只管后端的启动器: 第一个实例起来时起它, 最后一个实例结束后 (等管家里的一个值, 先是 0) 给它
+  沙箱随实例结束整个结束, 后端放在哪个实例里都会随它没掉, 所以由会话管家按应用起一个只管后端的启动器: 第一个实例起来时起它, 最后一个实例结束就给它
   SIGTERM. 它以这个应用的身份 (实例号 0, 没有窗口) 连管家, 欢迎消息的 `kind` 是 `backend`, 其余同应用的; 管家不把它当成运行中的实例 (不聚焦、不接新的请求).
   进程里只有一个 `AppBackend`: 起后端、崩了重起, 一分钟内第 4 次崩溃后不再起并以 1 退出; 后端的调用通道照旧, `choose` 经管家的 `fs.choose`, `open` 经 `apps.open`
   (`newWindow: true`), `messageBox` 用宿主的; `devreload` 事件按 `BackendReload.ofDev` 重起或不动; SIGTERM / SIGINT / SIGHUP 或管家断开时停掉后端的进程组, 以 0 退出.

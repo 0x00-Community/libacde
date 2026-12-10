@@ -97,23 +97,6 @@ describe('the lifetime of an app backend', () => {
     assert.equal(SharedBackend.users('notes'), 0)
   })
 
-  test('the last window closed: the backend stops after the linger time, and a window opened in it keeps it', async () => {
-    runtime()
-    SharedBackend.LINGER_MS = 20
-    try {
-      const first = AppBackend.of(found('linger'))
-      await first.close()
-      const second = AppBackend.of(found('linger'))
-      await new Promise((done) => setTimeout(done, 40))
-      assert.equal(SharedBackend.users('linger'), 1, 'reopened within the linger time: the same backend')
-      await second.close()
-      await new Promise((done) => setTimeout(done, 40))
-      assert.equal(SharedBackend.users('linger'), 0)
-    } finally {
-      SharedBackend.LINGER_MS = 0
-    }
-  })
-
   test('a session that names the socket folder (ACDE_APP_SOCKETS) gets it for every app; the folder stays, only its sockets go', () => {
     const removed: string[] = []
     bindNatives({ host: {}, sys: {
