@@ -45,6 +45,7 @@ export interface SysNative {
   privateDir?(path: string): void
   imageInks?(path: string, areas: Readonly<Record<string, readonly number[]>>): Promise<Readonly<Record<string, 'dark' | 'light' | null>>>
   realpath(path: string): string
+  packageResources(dir: string, assets: unknown): { prefix: string; dirs: string[] }[]
   stdout(text: string): void
   stderr(text: string): void
   kill(pid: number, signal?: string): boolean

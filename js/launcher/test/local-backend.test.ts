@@ -3,12 +3,14 @@ import { describe, test } from 'node:test'
 import { bindNatives } from '../../page/src/sys/natives.ts'
 import type { BackendLink } from '../src/manager/manager.ts'
 import { DesktopBackend, fromBase64, toBase64, type BackendProcesses, type DesktopBackendTarget } from '../src/local/backend.ts'
+import { packageResources } from './package-resources.ts'
 
 const mtimes = new Map<string, number>([['/pkg/dist/backend/main.js', 1]])
 const folders: string[] = []
 bindNatives({
   host: { logEnabled: () => false, log: () => {} },
   sys: {
+    packageResources,
     platform: 'darwin', argv: [], pid: 4242, env: () => ({}), stderr: () => {}, homedir: () => '/home/dev',
     privateDir: (path: string) => {
       if (path === '/tmp/theirs') throw Object.assign(new Error('EACCES: /tmp/theirs: the folder belongs to another user'), { code: 'EACCES' })

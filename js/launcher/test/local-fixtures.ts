@@ -7,6 +7,7 @@ import type { LocalLink } from '../src/local/link.ts'
 import { LocalRegistry, type LocalFiles } from '../src/local/registry.ts'
 import { LocalSession, type Seat, type SeatedLauncher, type ServiceRunner } from '../src/local/session.ts'
 import { LocalOpener } from '../src/local/open.ts'
+import { packageResources } from './package-resources.ts'
 
 const env = { HOME: '/home/dev', XDG_STATE_HOME: '/state' }
 const given = { ...NO_SETTINGS, storage: '/storage', places: '/docs' }
@@ -14,6 +15,7 @@ const made: string[] = []
 bindNatives({
   host: { logEnabled: () => false, log: () => {} },
   sys: {
+    packageResources,
     platform: 'darwin', argv: [], pid: 4242, env: () => env, settings: () => given, stderr: () => {}, homedir: () => '/home/dev',
     mkdir: (path: string) => void made.push(path), chmod: () => {},
     realpath: (path: string) => path.replace(/\/link$/, '/real'),

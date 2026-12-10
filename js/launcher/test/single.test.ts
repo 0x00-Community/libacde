@@ -7,11 +7,12 @@ import type { Session } from '../src/manager/manager.ts'
 import type { Grant, GrantOptions, LauncherShell } from '../src/shell.ts'
 import type { Seat, SeatedLauncher } from '../src/local/session.ts'
 import { SingleSession } from '../src/single/session.ts'
+import { packageResources } from './package-resources.ts'
 
 const logged: string[] = []
 bindNatives({
   host: { logEnabled: () => false, log: () => {} },
-  sys: { platform: 'darwin', argv: [], pid: 4242, env: () => ({}), stderr: (line: string) => void logged.push(line) },
+  sys: { platform: 'darwin', argv: [], pid: 4242, env: () => ({}), stderr: (line: string) => void logged.push(line), packageResources },
 } as never)
 
 const manifest = (extra: object = {}): AppManifest => {

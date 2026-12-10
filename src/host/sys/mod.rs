@@ -8,6 +8,7 @@ use crate::host::modules::Loader;
 use crate::host::rt;
 
 mod kill;
+mod packages;
 
 use kill::kill_process;
 
@@ -162,6 +163,7 @@ fn launcher<'s>(scope: &mut v8::PinScope<'s, '_>, argv: &[String]) -> v8::Local<
 
 pub(crate) fn launcher_tables() -> Vec<&'static binding::Table> {
     let mut tables = vec![crate::host::web::LEND, crate::host::picker::PICK, crate::host::webnative::DIALOG_ANSWER, crate::host::storage::HOLD];
+    tables.push(packages::PACKAGES);
     #[cfg(unix)]
     tables.push(crate::host::web::ADOPT);
     tables
