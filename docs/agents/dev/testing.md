@@ -8,6 +8,10 @@
 | 全量 | 每晚 / 发版前 (`full`) | 全部适用的 WPT (testharness、reftest、crashtest), 结果按目录出通过率; 并排克隆 acdemo 跑它全部应用的 e2e (含回归用例那一页) |
 | 回归 | 修每个 bug 时 | 网页接口的行为: 能用 WPT 表达的就是 WPT 的那一项 (期望文件里从 FAIL 变成通过); WPT 没有的, 照 WPT 的写法 (testharness 或 reftest) 写进 acde-dom 的 `test/` 或 `tests/`; `acde:` 模块、窗口、命令行这类 WPT 管不到的, 写 acde-demo `apps/regressions` 的一格或 acdev `npm/` 的 e2e |
 
+**量文字的 Rust 用例不用系统字体** (`tests/render`): 宽度、换行、省略号这类按字体量的断言, 页面用 `tests/common` 的 `TEST_FONT_FACE` (字体族 `TestSans`) 和 `test_font_options()`
+(把 `/test-fonts/` 映射到 `tests/fixtures/fonts/`), 加载后 `settle_fonts` 再量. 字体是 Go Regular (Bigelow & Holmes, BSD 许可, 同目录 `LICENSE`) 的子集: ASCII 可见字符、
+不换行空格和 `…`. 用 `sans-serif` 时结果随机器上装的字体变, 换台构建机就可能失败.
+
 **WPT** (`scripts/wpt/`, `wpt.sh` 是入口; 状态目录 `logs/wpt/`, `WPT_STATE` / `WPT_DIR` 可改):
 
 - 范围: WPT 的全部目录, 除了 `scripts/wpt/not-applicable` 列的 (一行一个目录, tab 后是理由). 只有「测的是浏览器自己, 页面碰不到」的才算不适用:

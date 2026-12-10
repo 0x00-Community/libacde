@@ -4,7 +4,7 @@ use std::ops::Deref;
 
 use std::time::{Duration, Instant};
 
-use acde::render::{Document, Dom, Error, Frame, Metrics, NONE, Ns, Options, Rect, RenderHandle, Result};
+use acde::render::{Document, Dom, Error, Frame, Metrics, NONE, Ns, Options, Rect, RenderHandle, Resource, Result};
 
 pub struct Doc {
     document: Document,
@@ -81,6 +81,13 @@ pub fn rasterize(scene: acde::gpu::Scene, size: (u32, u32)) -> Vec<u8> {
     acde::render::gpu::rasterize(scene, size)
 }
 
+pub const TEST_FONT_FACE: &str = "@font-face { font-family: TestSans; src: url(/test-fonts/go-regular.ttf) }";
+
+pub fn test_font_options() -> Options {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fonts");
+    Options { resources: Some(vec![Resource { prefix: "/test-fonts/".into(), dirs: vec![dir.into()] }]), ..Options::default() }
+}
+
 pub fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 0.6
 }
@@ -111,6 +118,15 @@ impl Doc {
 
     pub fn scene(&self) -> acde::gpu::Scene {
         self.document.scene()
+    }
+
+    pub fn settle_fonts(&self, count: u32) {
+        let start = Instant::now();
+        while self.stats().fonts < count {
+            assert!(start.elapsed() < Duration::from_secs(5), "{count} font faces did not load: {:?}", self.stats().fonts);
+            self.scene();
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn pinned(&self, id: Result<u32>) -> Result<u32> {

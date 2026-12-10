@@ -1,19 +1,21 @@
-use acde::render::{NONE, Options, Rect};
+use acde::render::{NONE, Rect};
 
 use crate::common;
-use common::{Doc, WaitFrame};
+use common::{Doc, TEST_FONT_FACE, WaitFrame};
 
 const W: u32 = 480;
 const H: u32 = 320;
 
-const STYLE: &str = "<!doctype html><style>
-    body { margin: 0; font: 16px/20px sans-serif; }
-    select { font: 16px/20px sans-serif; margin: 0; }
+const STYLE: &str = "<style>
+    body { margin: 0; font: 16px/20px TestSans; }
+    select { font: 16px/20px TestSans; margin: 0; }
 </style>";
 
 fn page(html: &str) -> Doc {
-    let doc = Doc::new(W, H, 1.0, &Options::default()).unwrap();
-    doc.dom.parse_document(&format!("{STYLE}{html}")).unwrap();
+    let doc = Doc::new(W, H, 1.0, &common::test_font_options()).unwrap();
+    doc.dom.parse_document(&format!("<!doctype html><style>{TEST_FONT_FACE}</style>{STYLE}{html}")).unwrap();
+    doc.commit();
+    doc.settle_fonts(1);
     doc.commit();
     doc
 }
