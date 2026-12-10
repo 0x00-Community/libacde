@@ -1,4 +1,4 @@
-import { Manifest, type AppManifest } from '@acde/api/manifest'
+import { MESSAGE_BOX, Manifest, type AppManifest } from '@acde/api/manifest'
 import type { FileFilter } from '../../../page/src/sys/natives'
 import { sys } from '../../../page/src/sys/natives'
 import type { BackendHost } from './backend'
@@ -61,6 +61,28 @@ const strings = (value: unknown, what: string): string[] => {
   return value.map((item, at) => text(item, `${what}[${at}]`, 256))
 }
 
+const label = (value: unknown, what: string, [min, max]: readonly [number, number]): string => {
+  const length = typeof value === 'string' ? [...value].length : -1
+  if (length < min || length > max) throw fault(400, 'bad_request', `${what} is a string of ${min} to ${max} characters`)
+  return value as string
+}
+
+const bounded = (value: unknown, what: string): string => {
+  const given = text(value, what, MESSAGE_BOX.TEXT_BYTES)
+  const bytes = new globalThis.TextEncoder().encode(given).length
+  if (bytes > MESSAGE_BOX.TEXT_BYTES) throw fault(400, 'bad_request', `${what} is over ${MESSAGE_BOX.TEXT_BYTES} bytes`)
+  return given
+}
+
+const buttons = (value: unknown): string[] => {
+  if (value === undefined) return ['OK']
+  const [min, max] = MESSAGE_BOX.BUTTONS
+  if (!Array.isArray(value) || value.length < min || value.length > max) {
+    throw fault(400, 'bad_request', `messageBox: buttons is a list of ${min} to ${max} labels`)
+  }
+  return value.map((item, at) => label(item, `messageBox: buttons[${at}]`, MESSAGE_BOX.BUTTON_LABEL))
+}
+
 const record = (value: unknown, what: string): Record<string, unknown> | null => {
   if (value === undefined || value === null) return null
   if (typeof value !== 'object' || Array.isArray(value)) throw fault(400, 'bad_request', `${what} is an object`)
@@ -88,18 +110,19 @@ export const BackendCallArgs = {
   messageBox(args: Readonly<Record<string, unknown>>): MessageBox {
     const types = ['none', 'info', 'error', 'question', 'warning'] as const
     const type = types.find((name) => name === args['type']) ?? 'none'
-    const buttons = strings(args['buttons'], 'messageBox: buttons')
-    const shown = buttons.length ? buttons : ['OK']
+    const shown = buttons(args['buttons'])
+    const given = args['checkboxLabel']
+    const checkboxLabel = given === undefined || given === '' ? '' : label(given, 'messageBox: checkboxLabel', MESSAGE_BOX.CHECKBOX_LABEL)
     const index = (value: unknown, fallback: number) => (Number.isInteger(value) && (value as number) >= 0 && (value as number) < shown.length ? (value as number) : fallback)
     return {
       type,
       title: text(args['title'], 'messageBox: title'),
-      message: text(args['message'], 'messageBox: message', 65536),
-      detail: text(args['detail'], 'messageBox: detail', 65536),
+      message: bounded(args['message'], 'messageBox: message'),
+      detail: bounded(args['detail'], 'messageBox: detail'),
       buttons: shown,
       defaultId: index(args['defaultId'], 0),
       cancelId: index(args['cancelId'], shown.length - 1),
-      checkboxLabel: text(args['checkboxLabel'], 'messageBox: checkboxLabel', 1024),
+      checkboxLabel,
       checkboxChecked: args['checkboxChecked'] === true,
     }
   },

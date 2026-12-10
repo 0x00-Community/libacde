@@ -391,6 +391,17 @@ describe("a backend's message box in a session with a manager", () => {
     await assert.rejects(() => wrong(plain), { status: 502, code: 'bad_answer' })
   })
 
+  test('a box outside the limits of the dialog contract (MESSAGE_BOX) is refused before the session is asked', () => {
+    const refused = (args: Record<string, unknown>) => assert.throws(() => BackendCallArgs.messageBox(args), { status: 400, code: 'bad_request' })
+    refused({ message: 'm', buttons: [] })
+    refused({ message: 'm', buttons: Array.from({ length: 9 }, (_, at) => `b${at}`) })
+    refused({ message: 'm', buttons: [''] })
+    refused({ message: 'm', buttons: ['x'.repeat(129)] })
+    refused({ message: 'm', checkboxLabel: 'x'.repeat(257) })
+    refused({ message: '字'.repeat(22000) })
+    assert.equal(BackendCallArgs.messageBox({ message: 'm', buttons: Array.from({ length: 8 }, () => '按'.repeat(128)) }).buttons.length, 8)
+  })
+
   test("the session's refusal (no window of the app) reaches the backend as it is", async () => {
     const refused = Object.assign(new Error('no window'), { status: 409, code: 'no_window' })
     const ask = sessionMessageBox({ call: async () => Promise.reject(refused) })
