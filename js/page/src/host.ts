@@ -1,4 +1,5 @@
 import type { ScreenshotEvent, WindowGrabEvent, WindowGrabLostEvent } from '@acde/api'
+import { agentInput } from '@acde/dom'
 import type { DomNative, Reporter, WebInternals } from '@acde/dom'
 import { DragDrop, DragSource } from './dnd'
 import type { HandOver } from './pagecalls'
@@ -131,6 +132,16 @@ export class Host {
   insertText(text: string): void {
     this.#text.commit(text)
     this.#text.report()
+  }
+
+  agentKeys(chords: readonly (readonly number[])[], token: string | null): boolean {
+    const press = (codes: readonly number[]) => [
+      ...codes.map((code) => ({ type: 'keydown', code })),
+      ...[...codes].reverse().map((code) => ({ type: 'keyup', code })),
+    ]
+    const events = chords.flatMap(press)
+    agentInput(token, () => this.#handle(events.map((raw) => this.#shellInput.normalize(raw)).filter((event) => event !== null)))
+    return true
   }
 
   deliver(raw: readonly RawShellEvent[]): void {

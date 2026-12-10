@@ -1,4 +1,4 @@
-import { hostTime } from '@acde/dom'
+import { agentInput, hostTime } from '@acde/dom'
 import type { DomNative, WebInternals } from '@acde/dom'
 import type { Host } from '../host'
 
@@ -63,7 +63,9 @@ export class PageInspect {
       case 'point':
         return this.point(Number(args[0]))
       case 'type':
-        return this.type(Number(args[0]), String(args[1] ?? ''), args[2] === true)
+        return agentInput(PageInspect.#token(args[3]), () => this.type(Number(args[0]), String(args[1] ?? ''), args[2] === true))
+      case 'keys':
+        return this.host.agentKeys(PageInspect.#chords(args[0]), PageInspect.#token(args[1]))
       case 'focus':
         return this.focus(Number(args[0]))
       case 'select':
@@ -224,6 +226,16 @@ export class PageInspect {
 
   #windowPoint(x: number, y: number): PagePoint {
     return { x: Math.round(x * this.host.zoom + this.offset()[0]), y: Math.round(y * this.host.zoom + this.offset()[1]) }
+  }
+
+  static #token(given: unknown): string | null {
+    return typeof given === 'string' && given !== '' ? given : null
+  }
+
+  static #chords(given: unknown): number[][] {
+    const chords = Array.isArray(given) && given.every((chord) => Array.isArray(chord) && chord.every(Number.isInteger))
+    if (!chords) throw new Error('keys: a list of chords of key codes')
+    return given as number[][]
   }
 
   type(id: number, text: string, replace: boolean): { value: string | null } {

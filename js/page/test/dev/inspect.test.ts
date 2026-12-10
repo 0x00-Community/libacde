@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Window } from 'happy-dom'
-import type { DomNative, WebInternals } from '@acde/dom'
+import { agentToken, type DomNative, type WebInternals } from '@acde/dom'
 import type { Host } from '../../src/host'
 import { PageInspect } from '../../src/dev/inspect.ts'
 
@@ -18,6 +18,8 @@ function page(html: string) {
     return ids.get(node)!
   }
   const typed: string[] = []
+  const tokens: (string | null)[] = []
+  const pressed: [readonly (readonly number[])[], string | null][] = []
   const internals = {
     window: window as unknown as typeof globalThis,
     document: window.document as unknown as Document,
@@ -29,14 +31,24 @@ function page(html: string) {
     idOf,
     nodeOf: (id: number) => nodes.get(id) ?? null,
   } as unknown as WebInternals
-  const host = { zoom: 1, insertText: (text: string) => void typed.push(text) } as unknown as Host
+  const host = {
+    zoom: 1,
+    insertText: (text: string) => {
+      typed.push(text)
+      tokens.push(agentToken())
+    },
+    agentKeys: (chords: readonly (readonly number[])[], token: string | null) => {
+      pressed.push([chords, token])
+      return true
+    },
+  } as unknown as Host
   const inspect = new PageInspect(internals, {} as DomNative, host, () => [0, 0])
   const id = (selector: string) => idOf(window.document.querySelector(selector))
   const events: string[] = []
   for (const type of ['input', 'change']) {
     window.document.addEventListener(type, (event) => void events.push(`${event.type} ${(event.target as unknown as HTMLInputElement).id} ${event.bubbles}`))
   }
-  return { window, inspect, id, typed, events }
+  return { window, inspect, id, typed, tokens, pressed, events }
 }
 
 test('settext sets the value of a range and fires input then change, as Playwright fill does', () => {
@@ -121,4 +133,21 @@ test('given a wrapper, the text goes to the first field inside that takes it, no
   inspect.type(id('#wrap'), 'Ada', true)
   assert.deepEqual(typed, ['Ada'])
   assert.equal(window.document.activeElement?.id, 'name')
+})
+
+test('an Agent\'s typing carries its token while the text goes in, and nothing after', () => {
+  const { inspect, id, typed, tokens } = page('<input id="name">')
+  inspect.serve('type', [id('#name'), 'ls', true, 'tok-1'])
+  inspect.serve('type', [id('#name'), 'pwd', false])
+  assert.deepEqual(typed, ['ls', 'pwd'])
+  assert.deepEqual(tokens, ['tok-1', null])
+  assert.equal(agentToken(), null)
+})
+
+test('an Agent\'s keys go to the page with its token, and a malformed chord list is refused', () => {
+  const { inspect, pressed } = page('<input id="name">')
+  assert.equal(inspect.serve('keys', [[[17, 65], [13]], 'tok-2']), true)
+  assert.equal(inspect.serve('keys', [[[13]], '']), true)
+  assert.deepEqual(pressed, [[[[17, 65], [13]], 'tok-2'], [[[13]], null]])
+  assert.throws(() => inspect.serve('keys', [[['Enter']], 'tok-3']), /keys: a list of chords of key codes/)
 })

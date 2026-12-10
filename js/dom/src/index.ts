@@ -136,6 +136,7 @@ import { markPaints } from './dom/paint'
 import { adoptTimers, setPace, type Pace } from './core/timers'
 
 export { hostTime, type ClockRequest, type ClockState } from './core/clock'
+export { agentInput, agentToken, markAgentInput } from './core/event'
 export type { Pace } from './core/timers'
 export type { DeviceNative } from './device'
 export type {

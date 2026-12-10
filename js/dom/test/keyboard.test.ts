@@ -106,3 +106,27 @@ test('Enter in a textarea and in contenteditable fires keypress before the line 
   assert.equal(web.run(`document.getElementById('t').value`), '\n')
   assert.deepEqual(press(web, 'c', 'Enter').filter((e) => e.startsWith('key')), ['keydown c Enter 13', 'keypress c Enter 13', 'keyup c Enter 13'])
 })
+
+test('keys pressed for an Agent carry its token, frozen; a person\'s keys and a page\'s own events carry none', async () => {
+  using web = await form('<input id="a">')
+  web.run(`
+    globalThis.marks = []
+    for (const type of ['keydown', 'keypress', 'beforeinput', 'keyup', 'ping'])
+      document.addEventListener(type, (e) => {
+        const mark = Object.getOwnPropertyDescriptor(e, 'acdeInput')
+        marks.push([type, e.isTrusted, mark ? mark.value.token : null, mark ? !mark.writable && !mark.configurable && Object.isFrozen(mark.value) : null])
+      }, true)
+  `)
+  const { agentInput } = web.context['__acdeDom'] as { agentInput: (token: string, run: () => void) => void }
+  agentInput('tok-1', () => void press(web, 'a', 'Enter'))
+  assert.deepEqual(web.json('marks'), [
+    ['keydown', true, 'tok-1', true], ['keypress', true, 'tok-1', true], ['beforeinput', true, 'tok-1', true], ['keyup', true, 'tok-1', true],
+  ])
+  web.run('marks.length = 0')
+  press(web, 'a', 'Enter')
+  web.run(`document.getElementById('a').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); document.dispatchEvent(new Event('ping'))`)
+  assert.deepEqual(web.json('marks'), [
+    ['keydown', true, null, null], ['keypress', true, null, null], ['beforeinput', true, null, null], ['keyup', true, null, null],
+    ['keydown', false, null, null], ['ping', false, null, null],
+  ])
+})

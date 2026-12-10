@@ -218,6 +218,11 @@ export class DevChannel {
     if (this.#host.managed) throw Object.assign(new Error(`${op}: not served here: the session manager keeps permissions in this session`), { status: 501 })
   }
 
+  static #token(args: Record<string, unknown>): string | null {
+    const token = (args['input'] as { token?: unknown } | undefined)?.token
+    return typeof token === 'string' && token !== '' ? token : null
+  }
+
   #guard(op: string, args: Record<string, unknown>): string | null {
     const guard = typeof args['guard'] === 'string' && args['guard'] !== '' ? args['guard'] : null
     if (this.#host.production && guard === null) throw new Error(`${op}: a production session needs a guard (the selector of what only the user may act on)`)
@@ -250,11 +255,11 @@ export class DevChannel {
         return inspect().snapshot(args)
       case 'act': {
         const guard = this.#guard(op, args)
-        return inspect().act(String(args['ref'] ?? ''), args['action'] as never, (args['arg'] ?? null) as InspectArg, guard)
+        return inspect().act(String(args['ref'] ?? ''), args['action'] as never, (args['arg'] ?? null) as InspectArg, guard, DevChannel.#token(args))
       }
       case 'run': {
         const guard = this.#guard(op, args)
-        return inspect().run(args['steps'] as never, guard)
+        return inspect().run(args['steps'] as never, guard, DevChannel.#token(args))
       }
       case 'query':
         return inspect().query(args as never)

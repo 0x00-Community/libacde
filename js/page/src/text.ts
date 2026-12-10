@@ -1,4 +1,4 @@
-import { hostTime } from '@acde/dom'
+import { agentInput, agentToken, hostTime, markAgentInput } from '@acde/dom'
 import type { DomNative, WebInternals } from '@acde/dom'
 import { InputMethod } from './ime'
 import type { ClipboardBytes, Shell } from './native'
@@ -109,15 +109,17 @@ export class TextEntry {
   }
 
   async clipboard(target: Element, key: 'c' | 'x' | 'v'): Promise<void> {
+    const token = agentToken()
     const data = new this.#window.DataTransfer()
     const type = key === 'c' ? 'copy' : key === 'x' ? 'cut' : 'paste'
     if (type !== 'paste' && TextEntry.secret(target)) return
     if (type === 'paste') await this.#pasted(data as never)
     const event = new this.#window.ClipboardEvent(type, { bubbles: true, cancelable: true, composed: true, clipboardData: data } as never)
+    markAgentInput(event, token)
     const handled = !target.dispatchEvent(event as unknown as Event)
     if (type === 'paste') {
       const text = data.getData('text/plain')
-      if (!handled && text) this.#editing.insertText(target as never, text, 'insertFromPaste')
+      if (!handled && text) agentInput(token, () => this.#editing.insertText(target as never, text, 'insertFromPaste'))
       return
     }
     const text = handled ? data.getData('text/plain') : this.#editing.selectedText(target as never)
@@ -248,7 +250,9 @@ export class TextEntry {
   }
 
   #fire(target: Element, type: string, data: string): void {
-    target.dispatchEvent(new this.#window.CompositionEvent(type, { bubbles: true, cancelable: type === 'compositionstart', composed: true, data } as never) as unknown as Event)
+    const event = new this.#window.CompositionEvent(type, { bubbles: true, cancelable: type === 'compositionstart', composed: true, data } as never)
+    markAgentInput(event)
+    target.dispatchEvent(event as unknown as Event)
   }
 
   #endComposition(data: string): void {

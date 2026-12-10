@@ -29,3 +29,22 @@ export interface TerminalLimits {
 }
 
 export type TerminalSubmitted = { readonly ok: true } | { readonly ok: true; readonly done: true; readonly reason: string }
+
+export interface AcdeInputMark {
+  readonly token: string
+}
+
+declare global {
+  interface KeyboardEvent {
+    readonly acdeInput?: AcdeInputMark
+  }
+  interface InputEvent {
+    readonly acdeInput?: AcdeInputMark
+  }
+  interface ClipboardEvent {
+    readonly acdeInput?: AcdeInputMark
+  }
+  interface CompositionEvent {
+    readonly acdeInput?: AcdeInputMark
+  }
+}

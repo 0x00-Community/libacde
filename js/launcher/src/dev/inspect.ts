@@ -55,10 +55,14 @@ export class Inspect {
 
   readonly api = {
     snapshot: (options?: SnapshotOptions): Promise<Snapshot> => this.snapshot(options ?? {}),
-    act: (ref: string, action: InspectAction, arg?: InspectArg, guard?: string | null): Promise<ActResult> =>
-      this.act(String(ref), action, arg ?? null, guard ?? null),
-    run: (steps: readonly InspectStep[], guard?: string | null): Promise<ActResult> =>
-      this.run(Array.isArray(steps) ? steps.map((s) => ({ ref: String(s?.ref ?? ''), action: s?.action, text: s?.text ?? null })) : [], guard ?? null),
+    act: (ref: string, action: InspectAction, arg?: InspectArg, guard?: string | null, token?: string | null): Promise<ActResult> =>
+      this.act(String(ref), action, arg ?? null, guard ?? null, token ?? null),
+    run: (steps: readonly InspectStep[], guard?: string | null, token?: string | null): Promise<ActResult> =>
+      this.run(
+        Array.isArray(steps) ? steps.map((s) => ({ ref: String(s?.ref ?? ''), action: s?.action, text: s?.text ?? null })) : [],
+        guard ?? null,
+        token ?? null,
+      ),
     open: (name: string): Promise<ActResult> => this.open(String(name)),
     query: (options: QueryOptions): Promise<Query> => this.query(options),
     input: (window: number, events: readonly InspectInput[]): Promise<ActResult> => this.input(window, events),
@@ -164,11 +168,11 @@ export class Inspect {
     return { nodes, lines: [...shown, ...notes] }
   }
 
-  act(ref: string, action: InspectAction, arg: InspectArg, guard: string | null = null): Promise<ActResult> {
-    return this.run([{ ref, action, text: arg }], guard)
+  act(ref: string, action: InspectAction, arg: InspectArg, guard: string | null = null, token: string | null = null): Promise<ActResult> {
+    return this.run([{ ref, action, text: arg }], guard, token)
   }
 
-  async run(steps: readonly InspectStep[], guard: string | null = null): Promise<ActResult> {
+  async run(steps: readonly InspectStep[], guard: string | null = null, token: string | null = null): Promise<ActResult> {
     if (!steps.length) return { ok: false, text: 'no steps to do' }
     const before = Inspect.#shape(this.windows())
     const opening = this.#opening()
@@ -176,7 +180,7 @@ export class Inspect {
     let last: InspectWindow | null = null
     let failed = false
     for (const [i, step] of steps.entries()) {
-      const done = await this.#step(step, guard)
+      const done = await this.#step(step, guard, token)
       said.push(steps.length > 1 ? `${i + 1}. ${done.text}` : done.text)
       if (!done.ok || !done.window) {
         failed = true
@@ -213,7 +217,7 @@ export class Inspect {
     }
   }
 
-  async #step(step: InspectStep, guard: string | null): Promise<ActResult & { window?: InspectWindow }> {
+  async #step(step: InspectStep, guard: string | null, token: string | null): Promise<ActResult & { window?: InspectWindow }> {
     const parsed = Inspect.#parse(step.ref)
     if (!parsed) return { ok: false, text: `cannot read ref ${step.ref} (expected like w3, w3.12 or a menu, w3.m1 or w3.m1.2)` }
     const window = this.windows().find((w) => w.ref === `w${parsed.window}`)
@@ -226,10 +230,10 @@ export class Inspect {
         parsed.menu !== null
           ? await this.#menuAct(window, parsed.menu, parsed.item, step.action)
           : parsed.node === null
-          ? await this.#windowAct(window, step.action, arg)
+          ? await this.#windowAct(window, step.action, arg, token)
           : window.kind === 'native'
             ? await this.#nativeAct(window, parsed.node, step.action, arg)
-            : await this.#webAct(window, parsed.node, step.action, arg)
+            : await this.#webAct(window, parsed.node, step.action, arg, token)
       return { ...done, window }
     } catch (error) {
       const said = (error as Error).message ?? String(error)
@@ -265,7 +269,7 @@ export class Inspect {
     while (!done() && Date.now() - started < Inspect.OPEN_MS) await Inspect.#sleep(100)
   }
 
-  async #windowAct(window: InspectWindow, action: InspectAction, arg: InspectArg): Promise<ActResult> {
+  async #windowAct(window: InspectWindow, action: InspectAction, arg: InspectArg, token: string | null): Promise<ActResult> {
     const managed = Placing.managed(window, action)
     if (managed) return { ok: false, text: managed }
     switch (action) {
@@ -299,7 +303,7 @@ export class Inspect {
         return { ok: true, text: `closed ${window.ref}` }
       case 'key':
         this.#focus(window)
-        this.#keys(String(arg ?? ''))
+        await this.#press(window, String(arg ?? ''), token)
         return { ok: true, text: `pressed ${arg} in ${window.ref}` }
       case 'click':
       case 'double':
@@ -318,7 +322,7 @@ export class Inspect {
     return new Placing(this.#host, () => this.windows(), (window) => this.#focus(window))
   }
 
-  async #webAct(window: InspectWindow, node: number, action: InspectAction, arg: InspectArg): Promise<ActResult> {
+  async #webAct(window: InspectWindow, node: number, action: InspectAction, arg: InspectArg, token: string | null): Promise<ActResult> {
     const rpc = this.#host.web(window.id)
     if (!rpc) return { ok: false, text: this.#absent(window) }
     if (Inspect.KEYBOARD.has(action) || action === 'select') await this.#reach(window, await this.#measure(window, rpc, node))
@@ -326,7 +330,7 @@ export class Inspect {
       case 'type':
       case 'settext': {
         this.#focus(window)
-        const { value } = (await rpc.call('inspect', 'type', [node, String(arg ?? ''), action === 'settext'])) as { value: string | null }
+        const { value } = (await rpc.call('inspect', 'type', [node, String(arg ?? ''), action === 'settext', token])) as { value: string | null }
         return { ok: true, text: `typed, the value is now ${JSON.stringify(value ?? '')}` }
       }
       case 'focus':
@@ -336,7 +340,7 @@ export class Inspect {
       case 'key':
         this.#focus(window)
         await rpc.call('inspect', 'focus', [node])
-        this.#keys(String(arg ?? ''))
+        await this.#press(window, String(arg ?? ''), token)
         return { ok: true, text: `pressed ${arg}` }
       case 'select': {
         const values = Inspect.#values(arg)
@@ -554,15 +558,24 @@ export class Inspect {
     this.#host.shell.focus(window.id)
   }
 
-  #keys(spec: string): void {
-    const shell = this.#host.shell
+  static #chords(spec: string): number[][] {
     const chords = spec.trim().split(/\s+/).filter(Boolean).map((chord) => ({ chord, codes: chordCodes(chord) }))
     const unknown = chords.filter((c) => !c.codes).map((c) => c.chord)
     if (unknown.length) throw new Error(`unknown key${unknown.length > 1 ? 's' : ''}: ${unknown.join(' ')} (nothing was pressed)`)
-    for (const { codes } of chords) {
-      for (const code of codes!) shell.inject({ type: 'keydown', code })
-      for (const code of [...codes!].reverse()) shell.inject({ type: 'keyup', code })
+    return chords.map((c) => c.codes!)
+  }
+
+  #keys(spec: string): void {
+    for (const codes of Inspect.#chords(spec)) {
+      for (const code of codes) this.#host.shell.inject({ type: 'keydown', code })
+      for (const code of [...codes].reverse()) this.#host.shell.inject({ type: 'keyup', code })
     }
+  }
+
+  async #press(window: InspectWindow, spec: string, token: string | null): Promise<void> {
+    const rpc = token === null || window.kind === 'native' ? null : this.#host.web(window.id)
+    if (rpc) await rpc.call('inspect', 'keys', [Inspect.#chords(spec), token])
+    else this.#keys(spec)
   }
 
   async input(id: number, events: readonly InspectInput[]): Promise<ActResult> {

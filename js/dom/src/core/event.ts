@@ -542,8 +542,32 @@ export class CloseEvent extends Event {
 }
 tag(CloseEvent)
 
+const AGENT_MARKED = new Set(['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'paste', 'compositionstart', 'compositionupdate', 'compositionend'])
+
+let agentCurrent: string | null = null
+
+export function agentInput<T>(token: string | null, run: () => T): T {
+  const outer = agentCurrent
+  agentCurrent = token
+  try {
+    return run()
+  } finally {
+    agentCurrent = outer
+  }
+}
+
+export function agentToken(): string | null {
+  return agentCurrent
+}
+
+export function markAgentInput(event: { readonly type: string }, token: string | null = agentCurrent): void {
+  if (token === null || !AGENT_MARKED.has(event.type) || Object.hasOwn(event, 'acdeInput')) return
+  Object.defineProperty(event, 'acdeInput', { value: Object.freeze({ token }), enumerable: true })
+}
+
 export function fire(target: EventTarget, event: Event): boolean {
   eventTrusted(event, true)
+  markAgentInput(event)
   return dispatch(target, event)
 }
 
