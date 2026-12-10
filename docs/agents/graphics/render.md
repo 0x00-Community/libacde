@@ -126,7 +126,8 @@
     压平后停在 253 左右 (Chrome 硬件画布 249、软件画布 244). CPU 上 vello_cpu 每次合成本来就是 8 位, 光栅器换算互逆时压平不改像素.
 - `createImageBitmap` / `ImageBitmap` (acde-dom `dom/bitmap.ts`): 把 `<img>`、`Blob`、`ImageData`、canvas、`OffscreenCanvas`、`ImageBitmap` 画进一个
   `OffscreenCanvas`, 支持裁剪矩形、`resizeWidth` / `resizeHeight`、`imageOrientation: 'flipY'`、`premultiplyAlpha` (WebGL 上传时按它, 不看
-  `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源报 `NotSupportedError`. 2D `drawImage` 和 WebGPU 外部拷贝收它.
+  `UNPACK_FLIP_Y_WEBGL` / `UNPACK_PREMULTIPLY_ALPHA_WEBGL`); `<video>` 来源取当前帧 (`readyState` 不到 `HAVE_CURRENT_DATA` 或没有尺寸时报
+  `InvalidStateError`), 别的源的视频给的位图带 taint. 2D `drawImage` 和 WebGPU 外部拷贝收它.
   `ImageBitmap` 可以克隆 (按像素), 也可以经 `postMessage` / `structuredClone` 转移 (照样按像素复制, 源对象随后关闭).
   `drawImage` 和 `createImageBitmap` 经同一个钩子 `canvasSources.resolve` 把图片源换成画布; `ImageBitmap` 和 `VideoFrame` (`dom/videoframe.ts`)
   各自往上接一层, 都是接在已有钩子的后面, 不是替换: 模块有环 (bitmap → webgl → videoframe → bitmap), 谁先跑说不准, 替换会把先接上的那个丢掉.

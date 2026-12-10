@@ -195,8 +195,16 @@
   Rust 过 ORB 和脚本的 MIME 检查后封存, 页面只拿到句柄, `host.runSealed(handle, url)` 在 Rust 里按响应的字符集 (BOM 优先) 解码、当经典脚本跑,
   不回任何值. 编译或运行当场抛的错一律换成新的 `Error('Script error.')`, 真错只写进 Rust 的 `js` 日志. 没做: 脚本定义的函数以后被调用时抛的错
   不静音 (浏览器会静音); 页面能用 `Function.prototype.toString` 读到脚本里函数的源码、能读它设的全局 (浏览器也一样).
-- **音视频**: `<video>` / `<audio>` 仍按 CORS 用 `fetch()` 取 (`openVideo` 只读包里的文件), 没有 no-cors 的媒体请求, 因此不透明的字节不进 JS;
-  别的源不给 CORS 的媒体放不了, 所以 `<video>` 帧当 canvas 来源时总是干净的. 要改成 no-cors 得给视频也记 taint (canvas 那边已经按来源 id 查).
+- **音视频** (acde-dom `dom/media.ts` `#fetch`): `<video>` / `<audio>` 和 `<img>` 一样走 `loadResource`, destination `video` / `audio`
+  (Rust `FetchDestination::Media`, 网络记录里是 Media). 没有 `crossorigin` 属性时别的源按 no-cors 取, 带 cookie 不带 `Origin`; ORB 只放
+  嗅出是音视频、或 MIME 是 `audio/*` / `video/*` 的 2xx 回应 (206 要从 0 开始), HTML / JSON / 文本照拦. 回应封存在 Rust (`sealed.rs`, 和图片同样
+  的 64 MiB 上限, 超过的加载失败), 页面只拿句柄, `openMedia` / `openVideo` 收句柄后在 Rust 里 `sealed::take(…, Media)` 取字节. 这样开的视频
+  不干净: `Picture` 每帧带着 `foreign` 交给 `video_image`, 视频节点记进 `Ids.foreign`, 换成干净的来源或清掉画面时移除. 带 `crossorigin`
+  的走 CORS, 服务器不给 `Access-Control-Allow-Origin` 就加载失败 (`MEDIA_ERR_NETWORK`). 同源地址重定向到别的源也算不干净.
+  `data:`、页面自己的 `blob:`、包里的文件、同源和过了 CORS 的视频干净. 不干净的视频当来源时: `drawImage` 让 canvas tainted,
+  `getImageData` / `toDataURL`、WebGL `texImage2D`、WebGPU `copyExternalImageToTexture` 报 `SecurityError`, `createImageBitmap(video)` 给
+  带 taint 的位图, `new VideoFrame(video)` (和任何经 tainted 画布的 `VideoFrame`) 当场报 `SecurityError`, 所以 WebCodecs 编码器拿不到它的帧.
+  `createMediaElementSource` 还没有, 音频的样本也到不了 JS. 开发工具 `route` 拦了的地址仍走 `fetch`, 当干净的字节.
 - **本地资源的类型** (acde-dom `core/net/index.ts` `TYPES`): 应用包里的文件经 `fetch` / XHR 读到时按扩展名给 `Content-Type`, 只列页面加载要的类型
   (HTML、脚本、样式、JSON、wasm、字体、图片、音视频), 固定、和系统无关; 别的 (文稿、表格、压缩包、`.md` …) 是 `application/octet-stream`.
   用户文件的类型不走这张表, 走宿主系统 (`env.fileType`).
@@ -376,8 +384,8 @@
   - 视频从哪读 : 同源的本地资源 (包内文件、借出的目录, 如壁纸页的 `/media/`) 按文件开: JS 把地址交给 `openVideo(media, node, url)`,
     src/host `dom.rs` `open_asset` 用和 `fetch` 同一个 `Assets::file` 找文件 (解开符号链接后核对仍在目录里), 打开后交 `Source::File`,
     播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 找不到 (别的源、`blob:` / `data:`、后端路径) 时 `openVideo` 同步回 `null`,
-    退回 `fetch`: 整份取来再交字节. 开发工具 `route` 拦了这个地址时也走 `fetch`, 让假的回应生效. 按文件开的不经 `fetch`,
-    所以不出现在网络记录里. `file:` 地址的视频还没有 (`fetch` 不给 `file:`). `<audio>` 仍整份取 (symphonia 从内存解).
+    退回 `loadResource`: 整份取来再交字节或封存的句柄 (见上面「音视频」). 开发工具 `route` 拦了这个地址时走 `fetch`, 让假的回应生效. 按文件开的不经 `fetch`,
+    所以不出现在网络记录里. `file:` 地址的视频还没有 (`loadResource` 不给 `file:`). `<audio>` 仍整份取 (symphonia 从内存解).
   - 解析出来的 (`loadPage`、`innerHTML` / `outerHTML` / `insertAdjacentHTML`) 和克隆出来的 (`cloneNode` / `importNode`) `<video>` /
     `<audio>` 有 `src` 或 `<source>` 就自己开始加载 (标准: 设了 `src` 就跑加载算法), `preload="none"` 且没有 `autoplay` 时发 `loadstart` 和
     `suspend` 后停在 `NETWORK_IDLE`, 等 `play()` 再取. 还没有: 海报图 (`poster`)、`seeked` 等到新位置的帧画出来再发、文字轨、MSE.

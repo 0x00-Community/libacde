@@ -16,6 +16,7 @@ Pages play sound and video, record from cameras and microphones, and read the st
 
 - Video is decoded by the operating system's media framework, never by a bundled codec: GStreamer on Linux, AVFoundation on macOS. Containers recognised on Linux are MP4 / QuickTime, Matroska / WebM and Ogg; on macOS a file that refers to other files or URLs is not followed.
 - Same-origin files (from the package, or a folder lent by the system, such as a wallpaper folder) are opened as files and read by byte range, never loaded whole into memory. Elements created by parsing (`innerHTML`, the page HTML) and by cloning play like ones made with `createElement`.
+- **Other origins**: without a `crossorigin` attribute a video or audio file from another origin loads without CORS, as in browsers. It plays, but the page cannot read it: drawing such a video taints the canvas (see [drawing](../graphics/drawing.md)), and `new VideoFrame(video)` throws `SecurityError`. Such a file is held whole in memory and may be at most 64 MiB. With `crossorigin`, the server must answer with `Access-Control-Allow-Origin`, or the load fails; the video is then readable.
 - Each frame is uploaded to the GPU once; zero-copy hardware decoding (dmabuf, IOSurface) is not done yet.
 - There is no video backend on Windows: no video type is playable there and opening one fails with "video playback is not supported on this platform".
 
