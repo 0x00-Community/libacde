@@ -662,7 +662,10 @@
     页面、frame 和 worker 的 `ArrayBuffer`、`SharedArrayBuffer` 和 wasm 内存的字节也从这一份里领 (j8 的 buffer 空间回调, `HeapShare::room`, 每次至少 4 MiB), 收集后用不上的还回去;
     堆长出来的那部分要到 realm 结束才还. 共用的不够时 (`Pool::take_or_reclaim`), 先请同一份里别的 realm 做一次完整收集 (j8 的 `Reclaimer`:
     正在跑的在下一个安全点做, 闲着的事件循环被叫醒做), 它们收完把 buffer 用不上的空间全还回来再回话; 问的这个最多等 1 秒, 等到够了就领, 没等到
-    照旧拒绝. 同时只有一轮在问, 自己也在等的 realm 不问它 (两个都缺的不互相等), 问的 realm 被叫停时马上不等. 页面自己的
+    照旧拒绝. 同时只有一轮在问, 自己也在等的 realm 不问它, 上一轮没按时回话的也不再问, 等它回了话再问. 问完还不够、又没有谁在结束时,
+    在等的里面最新的那个让步: 要的是堆就停下它 (日志 `went over the app's shared heap (… MB heap, … of … MB shared left)`), 要的是 buffer
+    空间就 `RangeError`; 别的继续等停下的那个结束、还回来 (每还回一次再等 1 秒), 所以 frame 一起超出时是从最新的起一个一个停, 前面的能长到共用的用完
+    (以前是一起停). 问的 realm 被叫停时马上不等. 页面自己的
     `new ArrayBuffer` / `new Uint8Array(n)` 被拒时 j8 先就地收集一次再要 (只在解释器直接调的构造函数里; JIT 代码和宿主调的照旧拒绝),
     所以丢掉大 buffer 后紧接着的那个也能建. worker 线程的 CPU (包括已经结束的) 算进这个 web 的 `cpuMs`.
   - 对 Chrome: 同一页测试 (早到的消息、`name` / `location` / `navigator`、worker 里 `fetch` 和 `importScripts`、Float32Array 转移 300 次来回、错误
