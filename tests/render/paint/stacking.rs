@@ -396,3 +396,28 @@ fn layers_without_z_index_paint_and_hit_above_an_earlier_z_index_zero_sibling() 
     }
     assert_eq!(doc.dom.hit_test(5.0, 5.0), Some(id(&doc, "bg")), "the z-index: 0 box takes hits beside the cards");
 }
+
+#[test]
+fn a_dialog_paints_and_hits_above_its_fixed_backdrop_inside_a_z_index_container() {
+    // acdev#93 (Excalidraw's modals): a position: fixed backdrop with z-index: 1 and the dialog,
+    // position: relative with z-index: 2, are siblings in a z-index: 1000 container; Chrome 158
+    // paints the dialog on top and hits its button
+    let (w, h) = (500, 300);
+    let doc = page(
+        w,
+        h,
+        "<div style='position: absolute; inset: 0; z-index: 1000'><div class=modal>
+         <div id=bd style='position: fixed; inset: 0; z-index: 1; background: rgba(0, 0, 0, 0.4)'></div>
+         <div id=dlg style='position: relative; z-index: 2; margin: 100px auto; width: 300px; height: 80px; background: #fff'>
+         <button id=ok style='width: 60px; height: 30px'>OK</button></div></div></div>",
+    );
+    let white = |p: &[u8]| p[0] > 250 && p[1] > 250 && p[2] > 250;
+    let grey = |p: &[u8]| (140..=165).contains(&p[0]) && p[0] == p[1] && p[1] == p[2];
+    let in_dialog = pixels(&doc, (w, h), (180, 140, 400, 180), white);
+    assert_eq!(in_dialog, 220 * 40, "{in_dialog} white px: the dialog is not under the backdrop");
+    let around = pixels(&doc, (w, h), (0, 0, 500, 90), grey);
+    assert_eq!(around, 500 * 90, "{around} grey px: the backdrop covers the page around the dialog");
+    assert_eq!(doc.dom.hit_test(130.0, 115.0), Some(id(&doc, "ok")), "the button takes the click");
+    assert_eq!(doc.dom.hit_test(250.0, 160.0), Some(id(&doc, "dlg")));
+    assert_eq!(doc.dom.hit_test(10.0, 10.0), Some(id(&doc, "bd")), "the backdrop takes clicks around the dialog");
+}
