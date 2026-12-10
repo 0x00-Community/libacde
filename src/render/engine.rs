@@ -11,7 +11,7 @@ use blitz_traits::shell::{ColorScheme, Viewport};
 use crate::render::canvas::Canvas;
 use crate::render::commands::Commands;
 use crate::render::damage::Damage;
-use crate::render::net::LocalNet;
+use crate::render::net::{LocalNet, Place};
 use crate::render::tree::{Ids, Tree};
 use crate::render::verify::Mismatch;
 use crate::render::{Error, Frame, Options, Panel, Plane, Rect, Result, Stats};
@@ -42,7 +42,7 @@ pub(crate) struct Engine {
     pub(crate) in_task: Option<u64>,
     task_time: Option<(u64, f64)>,
     arrived: Arc<AtomicBool>,
-    foreign: Arc<AtomicBool>,
+    pub(crate) place: Arc<Place>,
     home: Url,
     pub(crate) location: Url,
     pub(crate) stale: bool,
@@ -99,7 +99,7 @@ impl Framer {
 impl Engine {
     /// The document now has `url`: when its origin is not the app's own (`base`), the app's files are another origin's to it.
     pub(crate) fn document_at(&mut self, url: Url) {
-        self.foreign.store(url.origin() != self.home.origin(), Ordering::Release);
+        self.place.foreign.store(url.origin() != self.home.origin(), Ordering::Release);
         self.location = url;
     }
 
@@ -109,7 +109,7 @@ impl Engine {
         let resources = options.resources.as_deref().unwrap_or_default();
         let arrived = Arc::new(AtomicBool::new(false));
         let net = LocalNet::new(base.clone(), resources, arrived.clone(), options.loader.clone(), wake);
-        let foreign = net.foreign.clone();
+        let place = net.place.clone();
         let home = base.clone();
         let mut this = Self {
             doc: BaseDocument::new(DocumentConfig {
@@ -128,7 +128,7 @@ impl Engine {
             in_task: None,
             task_time: None,
             arrived,
-            foreign,
+            place,
             location: home.clone(),
             home,
             stale: true,

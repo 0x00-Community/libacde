@@ -19,6 +19,10 @@ impl Dom {
         self.update(|e| e.document_at(url))
     }
 
+    pub fn set_resources(&self, resources: Vec<crate::render::Resource>) -> Result<()> {
+        self.update(|e| e.place.set_resources(resources))
+    }
+
     pub fn set_base_url(&self, url: &str) -> Result<()> {
         let url = Url::parse(url).map_err(|e| Error::new(format!("base url {url}: {e}")))?;
         self.update(|e| e.doc.set_base_url(url.as_str()))

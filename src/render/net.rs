@@ -1,7 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, RwLock, Weak};
 
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request, Url};
 
@@ -56,12 +56,26 @@ impl std::fmt::Debug for Loader {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Place {
+    pub(crate) foreign: AtomicBool,
+    resources: RwLock<Vec<Resource>>,
+}
+
+impl Place {
+    pub(crate) fn set_resources(&self, mut resources: Vec<Resource>) {
+        resources.sort_by_key(|r| std::cmp::Reverse(r.prefix.len()));
+        *self.resources.write().unwrap_or_else(std::sync::PoisonError::into_inner) = resources;
+    }
+
+    fn resources(&self) -> Vec<Resource> {
+        self.resources.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+}
+
 pub(crate) struct LocalNet {
     pub(crate) base: Url,
-    /// the document is not at `base`'s origin (an app scheme's page): the app's files are another origin's to it, so they go through
-    /// the page's loader (CORS for fonts, opaque for stylesheets and images) rather than straight from disk
-    pub(crate) foreign: Arc<AtomicBool>,
-    pub(crate) resources: Vec<Resource>,
+    pub(crate) place: Arc<Place>,
     pub(crate) arrived: Arc<AtomicBool>,
     loader: Option<Loader>,
     wake: Weak<Sender<()>>,
@@ -69,23 +83,24 @@ pub(crate) struct LocalNet {
 
 impl LocalNet {
     pub(crate) fn new(base: Url, resources: &[Resource], arrived: Arc<AtomicBool>, loader: Option<Loader>, wake: Weak<Sender<()>>) -> Self {
-        let mut resources = resources.to_vec();
-        resources.sort_by_key(|r| std::cmp::Reverse(r.prefix.len()));
-        Self { base, foreign: Arc::default(), resources, arrived, loader, wake }
+        let place = Arc::new(Place::default());
+        place.set_resources(resources.to_vec());
+        Self { base, place, arrived, loader, wake }
     }
 
     fn path(&self, url: &Url) -> Option<PathBuf> {
         if url.scheme() == "file" {
             return self.file_path(url);
         }
-        if url.origin() != self.base.origin() || (self.foreign.load(Ordering::Acquire) && self.loader.is_some()) {
+        if url.origin() != self.base.origin() || (self.place.foreign.load(Ordering::Acquire) && self.loader.is_some()) {
             return None;
         }
         let path = url.path();
         if let Some(file) = system_file(path) {
             return Some(file);
         }
-        let (resource, rest) = self.resources.iter().find_map(|r| Some((r, path.strip_prefix(r.prefix.as_str())?)))?;
+        let resources = self.place.resources();
+        let (resource, rest) = resources.iter().find_map(|r| Some((r, path.strip_prefix(r.prefix.as_str())?)))?;
         resource_file(&resource.dirs, rest)
     }
 }
@@ -99,7 +114,7 @@ impl LocalNet {
             return None;
         }
         let path = url.to_file_path().ok()?;
-        self.resources.iter().flat_map(|r| r.dirs.iter().map(PathBuf::from)).find_map(|d| within(&d, &path))
+        self.place.resources().iter().flat_map(|r| r.dirs.iter().map(PathBuf::from)).find_map(|d| within(&d, &path))
     }
 }
 
@@ -284,7 +299,7 @@ mod tests {
         let mut net = scratch.net();
         net.loader = Some(Loader::new(|_| {}));
         assert!(net.path(&url("http://acde.local/media/ok.png")).is_some(), "the app's own document reads them");
-        net.foreign.store(true, Ordering::Release);
+        net.place.foreign.store(true, Ordering::Release);
         assert!(net.path(&url("http://acde.local/media/ok.png")).is_none(), "an app scheme's document asks the page, which applies CORS");
     }
 

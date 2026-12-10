@@ -13,6 +13,8 @@ import { StartupTimeline } from './timeline'
 import { Level, Log } from './log'
 import { PageZoom } from './zoom'
 
+type ResourcesChanged = { readonly resources: Parameters<NonNullable<DomNative['setResources']>>[0] }
+
 export class Host {
   static label = ''
   static readonly NOTICES = new Map<string, readonly string[]>([
@@ -134,7 +136,8 @@ export class Host {
   deliver(raw: readonly RawShellEvent[]): void {
     for (const event of raw) {
       try {
-        if (Host.NOTICES.has(event.type)) for (const type of Host.NOTICES.get(event.type)!) this.#windows.notices.emit(type, event)
+        if (event.type === 'resourceschanged') this.#dom.setResources?.((event as unknown as ResourcesChanged).resources)
+        else if (Host.NOTICES.has(event.type)) for (const type of Host.NOTICES.get(event.type)!) this.#windows.notices.emit(type, event)
         else if (Host.#WINDOW_EVENTS.has(event.type)) this.#windows.deliver(event as unknown as WindowEvent)
       } catch (error) {
         Host.report(error)

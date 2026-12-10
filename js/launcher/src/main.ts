@@ -688,7 +688,10 @@ class Launcher {
       else if (event.type === 'visibility' && !this.#desktop) void this.#rpc?.call('window', 'visible', [event['visible'] === true]).catch(() => undefined)
       else if (event.type === 'menuinvoke' && !this.#desktop) void this.#rpc?.call('window', 'menu', [event['menu'], event['item']]).catch(() => undefined)
       else if (APP_PAGE_EVENTS.has(event.type) && !this.#desktop) this.#thread?.post(event)
-      else if (this.#desktop) this.#toDesktop(this.#snapshots.toDesktop(event as ShellEvent))
+      else if (event.type === 'resourceschanged' && this.#desktop) {
+        if (this.#init) this.#init = { ...this.#init, resources: event['resources'] as WebInit['resources'] }
+        this.#toDesktop(event as ShellEvent)
+      } else if (this.#desktop) this.#toDesktop(this.#snapshots.toDesktop(event as ShellEvent))
     }
   }
 

@@ -57,6 +57,7 @@ export interface DomNative {
   describe(id: number): [NodeType, Ns, boolean, string, number]
   resize?(width: number, height: number, scale: number): void
   setZoom?(zoom: number): void
+  setResources?(resources: readonly { readonly prefix: string; readonly dirs: readonly string[] }[]): void
   setDark?(on: boolean): void
   setGlass?(level: number, reducedTransparency: boolean): void
   setReducedMotion?(reduced: boolean): void

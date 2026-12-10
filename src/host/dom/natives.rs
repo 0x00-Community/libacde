@@ -48,6 +48,11 @@ dom_table! {
     "parseDocument" => fn parse_document(args, dom) { let html = args.string(0); dom.parse_document(&html) }
     "setDocumentUrl" => fn set_document_url(args, dom) { let url = args.string(0); dom.set_document_url(&url) }
     "setBaseUrl" => fn set_base_url(args, dom) { let url = args.string(0); dom.set_base_url(&url) }
+    "setResources" => fn set_resources(args, dom) {
+        let resources = super::resources_of(args.json(0));
+        super::adopt_resources(resources.clone());
+        dom.set_resources(resources)
+    }
     "setEnvironment" => fn set_environment(args, dom) {
         let name = args.string(0); let value = args.is_string(1).then(|| args.string(1));
         dom.set_environment(&name, value.as_deref())

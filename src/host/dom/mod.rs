@@ -56,6 +56,12 @@ pub fn resources() -> Vec<crate::render::Resource> {
     ASSETS.with(|a| a.borrow().0.clone())
 }
 
+fn resources_of(given: Option<serde_json::Value>) -> Vec<crate::render::Resource> {
+    let list = given.as_ref().and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let strings = |v: &serde_json::Value| v.as_array().map(|l| l.iter().filter_map(|d| d.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    list.iter().map(|r| crate::render::Resource { prefix: r["prefix"].as_str().unwrap_or_default().to_owned(), dirs: strings(&r["dirs"]) }).collect()
+}
+
 pub fn adopt_resources(resources: Vec<crate::render::Resource>) {
     ASSETS.with(|a| *a.borrow_mut() = Assets(resources));
 }
