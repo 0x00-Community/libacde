@@ -64,7 +64,10 @@
   页面与启动器之间的 rpc 照旧原样传; `window.ready`、`page.shown`
   也转过去 (管家据此记冷启动). 管家推来的 `request` 交给页面 `window.request`, 桌面进程收到的其余推送原样交给桌面页, `managerclosed` 时以 0 退出.
 - **没有管家时** (宿主窗口跑法): `app` 是单应用会话 (这一条和「单应用会话」), `desktop` 是本地会话 (再下一条); 目录取其 package.json 里第一个应用, id 在 `ACDE_PATH` 的各目录及其下一层找; 资源前缀按
-  `acde.assets`, 没有 `/` 时 `/` 指包目录; 没有服务、最低权限等级、存储在 `$ACDE_STORAGE` 或 `~/.local/share/acde/storage` 的 `app-<id>`.
+  `acde.assets` (package.json 里 `"acde": {"assets": {"/vendor/": ["dist/vendor"]}}`: 前缀 → 包里的目录列表), 没有 `/` 时 `/` 指包目录. 前缀只能是
+  `/段/段/…/` (段是字母数字和 `.` `_` `-`, 不能是 `.` 或 `..`), 目录只能是包里的相对路径: 绝对路径、带盘符、含 NUL、规范化后以 `..` 开头 (跳出包目录)
+  或解开符号链接后落在包目录之外的, 都从表里去掉, 不报错也不打日志 (`AppLookup.resources`, libacde#99); 那个前缀下的文件就像不存在 (页面取它得到
+  "no such file in the app", `<img>` 不显示); 显式写了 `/` 而它的目录全被去掉时, `/` 下什么也没有, 入口页也打不开; 没有服务、最低权限等级、存储在 `$ACDE_STORAGE` 或 `~/.local/share/acde/storage` 的 `app-<id>`.
   文件: 清单声明了 `fs` 就授予 `{places, paths: false}` (形状同客户机管家的 `grants.fs`): 只在设了 `ACDE_PLACES` (会话自己的位置目录: `acdev dev` 设成它的隔离目录, 打包成 macOS 应用的桌面设成应用自己的;
   设它的一方同时用 `XDG_<名>_DIR` 把公共位置换成这个目录下的子目录) 时给清单 `fs.roots` 列的位置, 否则只有应用私有目录; 不给任意路径.
 - **单应用会话** (`app` 没有管家时, `js/launcher/src/single/session.ts` `SingleSession`, libacde#49 #50): `acdev dev` 一个应用、`acdev test`、`serve --app` 都走这里.
