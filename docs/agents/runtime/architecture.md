@@ -85,7 +85,8 @@ C 接口见 `docs/agents/runtime/ffi.md`; 版本和跨仓提交号见 `docs/agen
   终端归打开它的页面: 绑定 (src/host `terminal.rs`) 在页面线程局部的 `State` 里记着这个页面开过、还没关的终端, 页面线程结束 (关窗、重载、崩溃) 时
   `State` 析构, 逐个 `close`; 页面结束后才回来的 `open` 当场关掉, 回 410 `gone`. 页面自己不必在关窗前收尾 (关窗时页面直接结束, 来不及跑清理).
   终端的实现可由前端提供 (伪终端在 acdes): 库里的接缝是 `acde::terminal` 的 trait `TerminalHost` (`open` / `input` /
-  `resize` / `close` / `listen` / `shells` / `limits` / `close_all`), 类型都是强类型: `open` 回终端编号, `resize` 回实际的 `(cols, rows)`, `shells`
+  `resize` / `close` / `listen` / `shells` / `limits` / `close_all`, 以及审 Agent 一行命令的 `submit`: 默认实现回 501 `unsupported`, 只有带会话管家的前端实现它,
+  完成回 `Submitted::Written` 或 `Submitted::Done(原因)`, 拒绝回 403 `refused` / `bad_token`), 类型都是强类型: `open` 回终端编号, `resize` 回实际的 `(cols, rows)`, `shells`
   回 `Shell {path, name, login}`, `limits` 回 `Limits {max, open}`, 事件是枚举 `TerminalEvent` (`Output` / `Cwd` / `Exit` / `Foreground`), 由绑定
   转成页面的 JSON 形状 (`acde-api` 的 `types/terminal/index.d.ts`、`events.d.ts`). 前端在 `acde::start` 之前调一次 `acde::terminal::provide(Box<dyn TerminalHost>)`
   登记 (照 `render::gpu::set_cpu_raster`): 第一次取实现 (第一个拿到 terminal 能力的 web) 时选定, 之后不再换, 晚来的 `provide` 回 false;

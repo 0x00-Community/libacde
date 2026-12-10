@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value as Json, json};
 
-use crate::terminal::{OpenOptions, Refusal, TerminalEvent, TerminalHost};
+use crate::terminal::{OpenOptions, Refusal, Submitted, TerminalEvent, TerminalHost};
 
 use crate::host::bind;
 use crate::host::binding::{Args, Error, ErrorKind, Executor, Later, Value};
@@ -119,6 +119,21 @@ crate::host::binding::natives! { pub(crate) TERMINAL:
         let (id, data) = (args.string(0), args.string(1));
         with_terminals(move |t, _| t.input(&id, data).map(|()| json!({"ok": true})))
     }
+    "submit" => fn submit(args) {
+        let (id, text) = (args.string(0), args.string(1));
+        let token = args.json(2).and_then(|options| options["token"].as_str().map(str::to_owned));
+        let Some(token) = token else {
+            return Err(Error::new(ErrorKind::Type, format!("{NAME}.submit: options.token is the token of the Agent's input")));
+        };
+        let terminals = STATE.with(|s| s.borrow().terminals.clone()).ok_or_else(|| Error::new(ErrorKind::Error, NOT_GIVEN))?;
+        let (later, settle) = Later::deferred();
+        terminals.submit(&id, text, token, Box::new(move |result| match result {
+            Ok(Submitted::Written) => settle.ok(Value::Json(json!({"ok": true}))),
+            Ok(Submitted::Done(reason)) => settle.ok(Value::Json(json!({"ok": true, "done": true, "reason": reason}))),
+            Err(refused) => settle.fail(Error::reply(String::from(refused))),
+        }));
+        Ok(Value::Later(later))
+    }
     "resize" => fn resize(args) {
         let id = args.string(0);
         let (cols, rows) = (args.f64(1), args.f64(2));
@@ -204,5 +219,14 @@ mod tests {
         assert_eq!(refused.status, 410);
         assert_eq!(*fake.closed.lock().unwrap(), ["t1"]);
         assert!(owned(&opened).ids.is_empty());
+    }
+
+    #[test]
+    fn a_host_without_a_session_manager_refuses_an_agents_line() {
+        let answer = Arc::new(Mutex::new(None));
+        let given = answer.clone();
+        Fake::default().submit("t1", "ls".into(), "tok".into(), Box::new(move |result| *given.lock().unwrap() = Some(result)));
+        let refused = answer.lock().unwrap().take().unwrap().unwrap_err();
+        assert_eq!((refused.status, refused.code.as_str()), (501, "unsupported"));
     }
 }

@@ -42,6 +42,14 @@ pub struct Limits {
 
 pub type Sink = Box<dyn Fn(Vec<TerminalEvent>) -> bool + Send + Sync>;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Submitted {
+    Written,
+    Done(String),
+}
+
+pub type SubmitDone = Box<dyn FnOnce(Result<Submitted, Refusal>) + Send>;
+
 pub trait TerminalHost: Send + Sync {
     fn open(&self, options: OpenOptions) -> Result<String, Refusal>;
     fn input(&self, id: &str, data: String) -> Result<(), Refusal>;
@@ -51,6 +59,9 @@ pub trait TerminalHost: Send + Sync {
     fn shells(&self) -> Vec<Shell>;
     fn limits(&self) -> Limits;
     fn close_all(&self);
+    fn submit(&self, _id: &str, _text: String, _token: String, done: SubmitDone) {
+        done(Err(Refusal::new(501, "unsupported", "acde.terminal.submit: only a session's terminal service reviews and writes an Agent's line")));
+    }
 }
 
 static CHOSEN: OnceLock<Arc<dyn TerminalHost>> = OnceLock::new();

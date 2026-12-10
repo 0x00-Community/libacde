@@ -4,6 +4,7 @@ export interface AcdeTerminals {
   open(cols: number, rows: number, options?: TerminalOpenOptions): Promise<{ id: string }>
   subscribe(id: string, callback: (events: TerminalEvent[]) => void): Promise<void>
   input(id: string, data: string): Promise<{ ok: true }>
+  submit(id: string, text: string, options: { readonly token: string }): Promise<TerminalSubmitted>
   resize(id: string, cols: number, rows: number): Promise<{ cols: number; rows: number }>
   close(id: string): Promise<{ closed: string }>
   shells(): Promise<TerminalShell[]>
@@ -26,3 +27,5 @@ export interface TerminalLimits {
   readonly max: number
   readonly open: number
 }
+
+export type TerminalSubmitted = { readonly ok: true } | { readonly ok: true; readonly done: true; readonly reason: string }
