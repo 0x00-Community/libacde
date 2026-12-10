@@ -81,7 +81,7 @@
   关闭按钮也是请求 (`window.requestClose`, 启动器 `close(false)`), 页面自己调 `acde.window.close()` 才是直接关.
 - **打开应用**: `acde:apps.open(id, request?, {parent, modal, newWindow, root, size, path})` → `{window, instance?, running?}`. 回答里的 `window` 可能是 0
   (窗口还没出来, acdes 总是这样): 桌面按随后 `first` 快照的 `appId` (有 `instance` 时再对 `instance`) 认领, 认领要能在回答之前或之后发生.
-  带请求打开已在运行的单例应用时请求交给它 (`running: true`), 不开新窗口; 要新窗口给 `newWindow: true` (清单 `multiple` 的应用才真开).
+  带请求打开已在运行的单例应用时请求交给它 (`running: true`), 不开新窗口; 要新窗口给 `newWindow: true` (清单 `multiple` 的应用才真开; `multiple` 只表示能开几个窗口, 这些窗口共用应用的一个后端, 见 `docs/agents/web/backend.md`「会话管的后端」).
   宿主上的本地会话和单应用会话 (`js/launcher/src/app/placing.ts` `placingOf`) 把 `size` (整数逻辑像素, 不对是 400) 作新窗口的内容尺寸 (代替清单的 `size`), `parent` / `modal`
   交给宿主窗口 (`GrantOptions`), `hidden` (不给时看清单 `window.hidden`) 让新窗口藏着开 (只有桌面和应用开自己时能给 `hidden: true`, 别的应用 403: 否则能悄悄起一个看不见的别家应用): `parent` 是开着的窗口号 (不存在 404), 应用只能写自己应用的窗口 (别人的 403), 桌面任意; 有父窗口时不用记住的位置, 居中在父窗口上方.
   `path` (`/…`, 可带查询, 不带片段, 不能是 `//主机`; `PageSource.ownPage`) 让应用自己的新窗口开在自己源上的这一页, 不是入口 (欢迎消息的 `path` → 会话的 `path` → `webInit` 的 `url`;
