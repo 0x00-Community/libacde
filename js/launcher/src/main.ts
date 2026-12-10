@@ -41,7 +41,7 @@ import { singleApp, type SingleAppParts } from './single/session'
 import { Frame } from '../../page/src/frame'
 import { WindowFrames } from '../../page/src/windowframe'
 import { AppBackend, BackendReload, SharedBackend, type BackendHandle, type ReloadCause } from './backend/backend'
-import { BackendCallsHost, hostMessageBox, mayChoose } from './backend/calls'
+import { BackendCallsHost, hostMessageBox, mayChoose, sessionMessageBox } from './backend/calls'
 import { fixedScheme, followAppearance, type AppearanceChange, type AppearancePortal, type Glass, WallToneOf } from './app/appearance'
 import { PagePort } from './manager/pageport'
 import { LentCallbacks } from './manager/lent'
@@ -181,7 +181,7 @@ class Launcher {
     return new BackendCallsHost({
       app: () => this.session.found?.app,
       choose: (choice) => this.#lending.choose(choice.kind, choice.title, choice.multiple, choice.filters, choice.name),
-      messageBox: hostMessageBox,
+      messageBox: this.manager ? sessionMessageBox(this.manager) : hostMessageBox,
       ended: () => this.#end(0, "the app's backend ended"),
     })
   }

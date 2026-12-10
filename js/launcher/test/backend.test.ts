@@ -5,6 +5,7 @@ import { bindNatives } from '../../page/src/sys/natives.ts'
 import { NAVIGATION } from '../../page/src/webapp.ts'
 import { LaunchArgs } from '../src/args.ts'
 import { BackendKeeper } from '../src/manager/keeper.ts'
+import { BackendCallArgs, sessionMessageBox } from '../src/backend/calls.ts'
 import { NO_SETTINGS } from '../../page/src/sys/settings.ts'
 import { endGroup, process } from '../../page/src/sys/process.ts'
 
@@ -354,5 +355,45 @@ describe('the process that keeps an app backend for its session (launcher backen
     assert.equal(BackendKeeper.found(welcome('backend', { entry: '/server.js', port: 3000 })).app.id, 'board')
     assert.throws(() => BackendKeeper.found(welcome('app', { entry: '/server.js', port: 3000 })), /started this process as app, not backend/)
     assert.throws(() => BackendKeeper.found(welcome('backend', undefined)), /no app with a backend/)
+  })
+})
+
+describe("a backend's message box in a session with a manager", () => {
+  const box = BackendCallArgs.messageBox({
+    type: 'warning', title: 'Dropped', message: 'Save changes?', detail: 'They are lost otherwise.',
+    buttons: ['Save', "Don't save", 'Cancel'], defaultId: 0, cancelId: 2, checkboxLabel: 'Do not ask again',
+  })
+
+  test('asks window.dialog with button ids and the checkbox, and maps the answer back to Electron indices', async () => {
+    const asked: unknown[] = []
+    const ask = sessionMessageBox({ call: async (service, method, args) => {
+      asked.push([service, method, args])
+      return { button: 'b1', checked: { checkbox: true } }
+    } })
+    assert.deepEqual(await ask(box), { response: 1, checkboxChecked: true })
+    assert.deepEqual(asked, [['window', 'dialog', [{
+      kind: 'message', icon: 'warning', message: 'Save changes?', detail: 'They are lost otherwise.',
+      buttons: [{ id: 'b0', label: 'Save' }, { id: 'b1', label: "Don't save" }, { id: 'b2', label: 'Cancel' }],
+      defaultButton: 'b0', cancelButton: 'b2', checkboxes: [{ id: 'checkbox', label: 'Do not ask again', checked: false }],
+    }]]])
+  })
+
+  test('a box without a checkbox or detail sends neither; an answer naming no button of the box is an error', async () => {
+    const plain = BackendCallArgs.messageBox({ message: 'Done' })
+    let sent: Record<string, unknown> = {}
+    const ask = sessionMessageBox({ call: async (_service, _method, args) => {
+      sent = args[0] as Record<string, unknown>
+      return { button: 'b0', checked: {} }
+    } })
+    assert.deepEqual(await ask(plain), { response: 0, checkboxChecked: false })
+    assert.deepEqual([sent['checkboxes'], sent['detail'], sent['buttons']], [undefined, undefined, [{ id: 'b0', label: 'OK' }]])
+    const wrong = sessionMessageBox({ call: async () => ({ button: 'b7', checked: {} }) })
+    await assert.rejects(() => wrong(plain), { status: 502, code: 'bad_answer' })
+  })
+
+  test("the session's refusal (no window of the app) reaches the backend as it is", async () => {
+    const refused = Object.assign(new Error('no window'), { status: 409, code: 'no_window' })
+    const ask = sessionMessageBox({ call: async () => Promise.reject(refused) })
+    await assert.rejects(() => ask(box), refused)
   })
 })

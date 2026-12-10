@@ -152,3 +152,26 @@ export async function hostMessageBox(box: MessageBox): Promise<unknown> {
   if (!answer) throw fault(501, 'unsupported', 'messageBox: this host shows no message boxes')
   return answer
 }
+
+export interface DialogAsker {
+  call(service: string, method: string, args: readonly unknown[]): Promise<unknown>
+}
+
+export function sessionMessageBox(session: DialogAsker): (box: MessageBox) => Promise<unknown> {
+  return async (box) => {
+    const asked = {
+      kind: 'message',
+      icon: box.type,
+      message: box.message,
+      ...(box.detail && { detail: box.detail }),
+      buttons: box.buttons.map((label, at) => ({ id: `b${at}`, label })),
+      defaultButton: `b${box.defaultId}`,
+      cancelButton: `b${box.cancelId}`,
+      ...(box.checkboxLabel && { checkboxes: [{ id: 'checkbox', label: box.checkboxLabel, checked: box.checkboxChecked }] }),
+    }
+    const answer = (await session.call('window', 'dialog', [asked])) as { button?: unknown; checked?: Readonly<Record<string, unknown>> } | null
+    const at = typeof answer?.button === 'string' && /^b\d+$/.test(answer.button) ? Number(answer.button.slice(1)) : -1
+    if (at < 0 || at >= box.buttons.length) throw fault(502, 'bad_answer', 'messageBox: the session answered with no button of this box')
+    return { response: at, checkboxChecked: answer!.checked?.['checkbox'] === true }
+  }
+}

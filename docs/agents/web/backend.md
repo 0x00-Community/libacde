@@ -40,7 +40,7 @@
   沙箱随实例结束整个结束, 后端放在哪个实例里都会随它没掉, 所以由会话管家按应用起一个只管后端的启动器: 第一个实例起来时起它, 最后一个实例结束就给它
   SIGTERM. 它以这个应用的身份 (实例号 0, 没有窗口) 连管家, 欢迎消息的 `kind` 是 `backend`, 其余同应用的; 管家不把它当成运行中的实例 (不聚焦、不接新的请求).
   进程里只有一个 `AppBackend`: 起后端、崩了重起, 一分钟内第 4 次崩溃后不再起并以 1 退出; 后端的调用通道照旧, `choose` 经管家的 `fs.choose`, `open` 经 `apps.open`
-  (`newWindow: true`), `messageBox` 用宿主的; `devreload` 事件按 `BackendReload.ofDev` 重起或不动; SIGTERM / SIGINT / SIGHUP 或管家断开时停掉后端的进程组, 以 0 退出.
+  (`newWindow: true`), `messageBox` 经管家的 `window.dialog` (见上面 `messageBox` 一条); `devreload` 事件按 `BackendReload.ofDev` 重起或不动; SIGTERM / SIGINT / SIGHUP 或管家断开时停掉后端的进程组, 以 0 退出.
   套接字目录由管家给 (`ACDE_APP_SOCKETS`, 每个用户每个应用一个, 宿主上 `$XDG_RUNTIME_DIR/acde/apps/<应用编号>/sockets`, 沙箱里 `/run/acde/app/sockets`;
   `BackendPlace.socketDir` 有这个变量就用它, 只清里面的 socket, 不删目录). 同一应用的实例在环境里拿到 `ACDE_APP_BACKEND=shared` (`SessionBackend`): 不起后端,
   重载也不动它, 只连这个目录; 没有这个变量的实例照旧自己起. 这样清单的 `multiple` 只表示能开几个窗口, 不会有两个后端写同一个数据目录 (libacde#102).
@@ -56,7 +56,11 @@
     宿主上直接 `sys.pickPaths`.
   - `messageBox {type, title, message, detail, buttons, defaultId, cancelId, checkboxLabel, checkboxChecked}` → `{response, checkboxChecked}`: `sys.messageBox` (src/host
     `picker.rs`, `Platform::message_box`, 缺省回 null = 这个宿主没有消息框, 启动器回 501 `unsupported`). acdev 的宿主窗口在 macOS 上是挂在宿主窗口上的 NSAlert sheet,
-    别处还没有.
+    别处还没有. 有管家的会话 (Dopame) 里不用宿主的, 改经页面对话框那条通道 (`calls.ts` `sessionMessageBox`): `window.dialog` 的 `kind: 'message'`,
+    按钮序号 i 换成 id `b<i>`, `defaultId` / `cancelId` 换成 `defaultButton` / `cancelButton`, 复选框是 `checkboxes: [{id: 'checkbox', label, checked}]`
+    (没有 `checkboxLabel` 就不带), `type` 换成 `icon` (推给桌面的事件自己已有 `type`), `title` 不带; 回答 `{button, checked}` 换回 `{response, checkboxChecked}`.
+    管家把它挂在这个应用正获得焦点 (否则叠放最靠前) 的窗口上, 和那个窗口的 alert / confirm / prompt 一起按窗口排队; 应用一个窗口都没有时回 409 `no_window`,
+    挂着的窗口关了按 `cancelButton` 回答, 这些错误原样交给后端 (libacde#103). 桌面一侧的类型在 acde-api 的 `WindowMessageDialogEvent` 和 `WindowDialogAnswer`.
   - `open {request, options}` → `apps.open` 的回答: 后端给自己的应用开一个新窗口 (Electron 应用一个窗口都没有时开 `BrowserWindow`). 本地会话以这个应用的身份 (实例号 0 的
     peer) 走 `LocalSession.call('apps', 'open', [id, request, {...options, newWindow: true}])`, 所以 `admit` 和 `#open` 的检查 (`capabilities.open`、`hidden`、`parent`) 照旧;
     单应用会话回 501.

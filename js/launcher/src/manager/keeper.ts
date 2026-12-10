@@ -1,7 +1,7 @@
 import { onceSignal } from '../../../page/src/sys/process'
 import type { Found } from '../app/app'
 import { AppBackend, BackendReload } from '../backend/backend'
-import { BackendCallsHost, hostMessageBox } from '../backend/calls'
+import { BackendCallsHost, sessionMessageBox } from '../backend/calls'
 import type { ManagerLink, Welcome } from './manager'
 import { holdTheLoop, type Hold } from './service'
 
@@ -19,7 +19,7 @@ export class BackendKeeper {
     const host = new BackendCallsHost({
       app: () => found.app,
       choose: (choice) => manager.call('fs', 'choose', [choice]),
-      messageBox: hostMessageBox,
+      messageBox: sessionMessageBox(manager),
       open: (ask) => manager.call('apps', 'open', [id, ask.request, { ...ask.options, newWindow: true }]),
     })
     this.#manager = manager

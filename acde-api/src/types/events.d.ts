@@ -60,14 +60,46 @@ export interface WindowMenusEvent extends WindowsEventOf<'windowmenus'> {
   readonly menus: readonly WindowMenu[]
 }
 
-export type WindowDialogKind = 'alert' | 'confirm' | 'prompt'
+export type WindowDialogKind = 'alert' | 'confirm' | 'prompt' | 'message'
 
-export interface WindowDialogEvent extends WindowsEventOf<'windowdialog'> {
+export interface WindowPageDialogEvent extends WindowsEventOf<'windowdialog'> {
   readonly id: number
-  readonly kind: WindowDialogKind
+  readonly kind: 'alert' | 'confirm' | 'prompt'
   readonly message: string
   readonly value?: string
 }
+
+export type WindowMessageIcon = 'none' | 'info' | 'warning' | 'error' | 'question'
+
+export interface WindowMessageButton {
+  readonly id: string
+  readonly label: string
+  readonly danger?: boolean
+}
+
+export interface WindowMessageCheckbox {
+  readonly id: string
+  readonly label: string
+  readonly checked: boolean
+}
+
+export interface WindowMessageDialogEvent extends WindowsEventOf<'windowdialog'> {
+  readonly id: number
+  readonly kind: 'message'
+  readonly icon: WindowMessageIcon
+  readonly message: string
+  readonly detail?: string
+  readonly buttons: readonly WindowMessageButton[]
+  readonly defaultButton: string
+  readonly cancelButton: string
+  readonly checkboxes?: readonly WindowMessageCheckbox[]
+}
+
+export type WindowDialogEvent = WindowPageDialogEvent | WindowMessageDialogEvent
+
+export type WindowDialogAnswer =
+  | { readonly accept: boolean; readonly text?: string }
+  | { readonly button: string; readonly checked: Readonly<Record<string, boolean>> }
 
 export interface WindowDialogGoneEvent extends WindowsEventOf<'windowdialoggone'> {
   readonly id: number
