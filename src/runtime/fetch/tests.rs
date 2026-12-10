@@ -879,6 +879,7 @@ fn web_policy(mode: Mode) -> Policy {
         unreachable: vec!["http://acde.local".into()],
         served: None,
         share: Share::default(),
+        consumer: None,
     }
 }
 

@@ -16,6 +16,7 @@ export interface DialOptions {
   readonly credentials: string
   readonly tainted?: boolean
   readonly destination?: string
+  readonly consumer?: number
 }
 
 export type HttpEvent =

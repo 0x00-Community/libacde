@@ -48,9 +48,25 @@ pub struct Pcm {
     pub samples: Vec<f32>,
 }
 
+pub trait Ranged: Send + Sync {
+    fn size(&self) -> u64;
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize>;
+    fn close(&self);
+}
+
 pub enum Source {
     Bytes(Arc<[u8]>),
     File(std::fs::File),
+    Ranged(Arc<dyn Ranged>),
+}
+
+impl Source {
+    fn ranged(&self) -> Option<Arc<dyn Ranged>> {
+        match self {
+            Source::Ranged(ranged) => Some(ranged.clone()),
+            Source::Bytes(_) | Source::File(_) => None,
+        }
+    }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -59,6 +75,7 @@ impl Source {
         match self {
             Source::Bytes(bytes) => bytes.len() as u64,
             Source::File(file) => file.metadata().map_or(0, |m| m.len()),
+            Source::Ranged(ranged) => ranged.size(),
         }
     }
 
@@ -71,6 +88,7 @@ impl Source {
                 Ok(n)
             }
             Source::File(file) => std::os::unix::fs::FileExt::read_at(file, buf, offset),
+            Source::Ranged(ranged) => ranged.read_at(offset, buf),
         }
     }
 
@@ -150,6 +168,7 @@ pub struct Player {
     shared: Arc<Shared>,
     info: Info,
     threads: Vec<std::thread::JoinHandle<()>>,
+    ranged: Option<Arc<dyn Ranged>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -160,7 +179,17 @@ enum Track {
 
 impl Player {
     pub fn open(source: impl Into<Source>) -> Result<Player, String> {
-        let (backend, info) = open_backend(source.into())?;
+        let source = source.into();
+        let ranged = source.ranged();
+        let (backend, info) = match open_backend(source) {
+            Ok(opened) => opened,
+            Err(e) => {
+                if let Some(ranged) = &ranged {
+                    ranged.close();
+                }
+                return Err(e);
+            }
+        };
         let readers = usize::from(info.video) + usize::from(info.audio);
         let state = State { video_done: !info.video, audio_done: !info.audio, ..State::default() };
         let shared = Arc::new(Shared { state: Mutex::new(state), wake: Condvar::new(), backend, readers });
@@ -174,12 +203,12 @@ impl Player {
             match std::thread::Builder::new().name(name.into()).spawn(move || read(&reader, track)) {
                 Ok(thread) => threads.push(thread),
                 Err(e) => {
-                    drop(Player { shared, info, threads });
+                    drop(Player { shared, info, threads, ranged });
                     return Err(format!("no decoding thread: {e}"));
                 }
             }
         }
-        Ok(Player { shared, info, threads })
+        Ok(Player { shared, info, threads, ranged })
     }
 
     pub fn info(&self) -> &Info {
@@ -282,6 +311,9 @@ impl Drop for Player {
             let mut state = lock(&self.shared.state);
             state.stop = true;
             self.shared.wake.notify_all();
+        }
+        if let Some(ranged) = &self.ranged {
+            ranged.close();
         }
         let (shared, threads) = (self.shared.clone(), std::mem::take(&mut self.threads));
         let stopping = std::thread::Builder::new().name("acde-video-stop".into()).spawn(move || {

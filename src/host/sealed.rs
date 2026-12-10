@@ -7,8 +7,30 @@ use crate::runtime::FetchDestination as Destination;
 const MAX_HELD: usize = 4096;
 
 #[derive(Debug)]
+pub(crate) enum Body {
+    Whole(Vec<u8>),
+    Media(crate::runtime::MediaResource),
+}
+
+impl Body {
+    pub(crate) fn whole(self) -> Option<Vec<u8>> {
+        match self {
+            Body::Whole(bytes) => Some(bytes),
+            Body::Media(_) => None,
+        }
+    }
+
+    fn consumer(&self) -> Option<u32> {
+        match self {
+            Body::Whole(_) => None,
+            Body::Media(media) => media.consumer(),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub(crate) struct Sealed {
-    pub body: Vec<u8>,
+    pub body: Body,
     pub destination: Destination,
     pub encoding: &'static encoding_rs::Encoding,
     pub _held: crate::runtime::FetchHeld,
@@ -41,8 +63,17 @@ pub(crate) fn hold(sealed: Sealed) -> Result<u32, String> {
 }
 
 pub(crate) fn take(handle: u32, destination: Destination) -> Option<Sealed> {
+    taken(handle, destination, None)
+}
+
+pub(crate) fn take_for(handle: u32, destination: Destination, consumer: u32) -> Option<Sealed> {
+    taken(handle, destination, Some(consumer))
+}
+
+fn taken(handle: u32, destination: Destination, consumer: Option<u32>) -> Option<Sealed> {
     let sealed = HELD.with(|held| held.borrow_mut().bodies.remove(&handle))?;
-    (sealed.destination == destination).then_some(sealed)
+    let bound = sealed.body.consumer();
+    (sealed.destination == destination && (bound.is_none() || bound == consumer)).then_some(sealed)
 }
 
 pub(crate) fn clear() {
@@ -55,7 +86,7 @@ mod tests {
     use super::*;
 
     fn sealed(destination: Destination, size: usize) -> Sealed {
-        Sealed { body: vec![7; size], destination, encoding: encoding_rs::UTF_8, _held: crate::runtime::FetchShare::default().hold() }
+        Sealed { body: Body::Whole(vec![7; size]), destination, encoding: encoding_rs::UTF_8, _held: crate::runtime::FetchShare::default().hold() }
     }
 
     #[test]
@@ -65,7 +96,7 @@ mod tests {
         assert!(take(image, Destination::Style).is_none(), "an image is no style sheet");
         assert!(take(image, Destination::Image).is_none(), "a wrong use spends the handle");
         let script = hold(sealed(Destination::Script, 2)).expect("held");
-        assert_eq!(take(script, Destination::Script).map(|s| s.body), Some(vec![7, 7]));
+        assert_eq!(take(script, Destination::Script).and_then(|s| s.body.whole()), Some(vec![7, 7]));
         assert!(take(script, Destination::Script).is_none(), "used once");
         assert!(take(0, Destination::Image).is_none());
         clear();

@@ -201,7 +201,7 @@ export class HTMLMediaElement extends HTMLElement {
   }
 
   [OPEN](native: AudioNative, media: number, body: Uint8Array | number, _opaque: boolean): Promise<Opened> {
-    return native.openMedia(media, body)
+    return native.openMedia(media, idOf(this), body)
   }
 
   [OPEN_FILE](_native: AudioNative, _media: number, _url: string): Promise<Opened> | null {
@@ -355,10 +355,11 @@ export class HTMLMediaElement extends HTMLElement {
       file.then(opened, (error: unknown) => fail(4, String((error as Error)?.message ?? error)))
       return
     }
-    loadResource(url, this[SHOWS]() ? 'video' : 'audio', corsMode(dom.getAttribute(idOf(this), 'crossorigin')), (body, opaque) => {
+    const node = idOf(this)
+    loadResource(url, this[SHOWS]() ? 'video' : 'audio', corsMode(dom.getAttribute(node, 'crossorigin')), (body, opaque) => {
       if (body === null) return fail(2, 'Failed to fetch')
       open(body, opaque)
-    })
+    }, node)
   }
 
   #openStream(native: AudioNative, media: number, stream: MediaStream): Opened {

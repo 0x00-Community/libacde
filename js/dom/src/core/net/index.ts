@@ -588,6 +588,7 @@ interface ExchangeRequest {
   readonly credentials: string
   readonly mode: string
   readonly destination?: string
+  readonly consumer?: number
 }
 
 function tracking(tracked: Tracked | null, given: ExchangeHandlers): ExchangeHandlers {
@@ -775,7 +776,14 @@ export function exchange(
   }
   const network = (target: Target, url: string, method: string, pageHeaders: Iterable<readonly [string, string]>, body: Upload | null): void => {
     const mode = request.mode === 'script' ? 'no-cors' : request.mode
-    const options: DialOptions = { mode, redirect: request.redirect, credentials: request.credentials, tainted: origin === 'null', destination: request.destination ?? '' }
+    const options: DialOptions = {
+      mode,
+      redirect: request.redirect,
+      credentials: request.credentials,
+      tainted: origin === 'null',
+      destination: request.destination ?? '',
+      ...(request.consumer === undefined ? {} : { consumer: request.consumer }),
+    }
     let mine: number | null = null
     const onEvent = (event: HttpEvent): void => {
       if (finished || current !== mine) return

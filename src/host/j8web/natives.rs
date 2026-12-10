@@ -122,8 +122,10 @@ impl HostNatives {
         scripted(a, "runSealed")?;
         let numbered = handle.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&handle);
         let sealed = numbered.then(|| crate::host::sealed::take(handle as u32, crate::runtime::FetchDestination::Script)).flatten();
-        let Some(sealed) = sealed else { return Err(a.throw(ErrorKind::Type, "runSealed: no script of another origin is held under that handle")) };
-        let source = sealed.encoding.decode(&sealed.body).0;
+        let Some((encoding, body)) = sealed.and_then(|sealed| Some((sealed.encoding, sealed.body.whole()?))) else {
+            return Err(a.throw(ErrorKind::Type, "runSealed: no script of another origin is held under that handle"));
+        };
+        let source = encoding.decode(&body).0;
         let named = if url.is_empty() || source.contains("//# sourceURL=") { source.into_owned() } else { format!("{source}\n//# sourceURL={url}") };
         let told = match a.eval_code(&named, CodeKind::Script) {
             Ok(_) => return Ok(()),
@@ -353,7 +355,7 @@ mod tests {
                     <HostOnly as j8::Host>::install(a);
                     super::super::seal(a).map(|()| {
                         let sealed = |body: &[u8], destination| Sealed {
-                            body: body.to_vec(),
+                            body: crate::host::sealed::Body::Whole(body.to_vec()),
                             destination,
                             encoding: encoding_rs::UTF_8,
                             _held: crate::runtime::FetchShare::default().hold(),
@@ -391,7 +393,7 @@ mod tests {
                     <HostOnly as j8::Host>::install(a);
                     super::super::seal(a).map(|()| {
                         let sealed = |body: &[u8]| Sealed {
-                            body: body.to_vec(),
+                            body: crate::host::sealed::Body::Whole(body.to_vec()),
                             destination: crate::runtime::FetchDestination::Script,
                             encoding: encoding_rs::UTF_8,
                             _held: crate::runtime::FetchShare::default().hold(),
@@ -428,7 +430,7 @@ mod tests {
                     <HostOnly as j8::Host>::install(a);
                     super::super::seal(a).map(|()| {
                         let sealed = |body: &[u8]| Sealed {
-                            body: body.to_vec(),
+                            body: crate::host::sealed::Body::Whole(body.to_vec()),
                             destination: crate::runtime::FetchDestination::Script,
                             encoding: encoding_rs::UTF_8,
                             _held: crate::runtime::FetchShare::default().hold(),

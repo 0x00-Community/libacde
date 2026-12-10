@@ -48,7 +48,13 @@ export function reportServed(url: string, destination: string, cached = false): 
   tracked?.end(0)
 }
 
-export function loadResource(given: string, destination: string, cors: string, done: (body: Uint8Array | number | null, opaque: boolean) => void): void {
+export function loadResource(
+  given: string,
+  destination: string,
+  cors: string,
+  done: (body: Uint8Array | number | null, opaque: boolean) => void,
+  consumer?: number,
+): void {
   const url = aliasedUrl(given)
   const kind = KINDS[destination] ?? 'fetch'
   const onDemand = onDemandObject(url)
@@ -82,7 +88,7 @@ export function loadResource(given: string, destination: string, cors: string, d
   const accept = ACCEPT[destination]
   const headers: Header[] = accept ? [['accept', accept]] : []
   const credentials = font || cors === 'anonymous' ? 'same-origin' : 'include'
-  const request = { url, method: 'GET', headers, body: null, redirect: 'follow', credentials, mode: font || cors ? 'cors' : 'script', destination }
+  const request = { url, method: 'GET', headers, body: null, redirect: 'follow', credentials, mode: font || cors ? 'cors' : 'script', destination, consumer }
   const chunks: Uint8Array[] = []
   const own = ownOrigin()
   let wrong: string | null = null

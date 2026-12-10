@@ -100,7 +100,7 @@ fn split_values(joined: &str) -> Vec<String> {
     values
 }
 
-fn joined(headers: &[(String, String)], name: &str) -> Option<String> {
+pub(super) fn joined(headers: &[(String, String)], name: &str) -> Option<String> {
     let values: Vec<&str> = headers.iter().filter(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str()).collect();
     (!values.is_empty()).then(|| values.join(", "))
 }
@@ -286,12 +286,39 @@ pub(super) fn is_classic_script(body: &[u8], mime: Option<&Mime>) -> bool {
     !is_json(&as_json) && !is_json(&script) && parses_as_script(&script)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ContentRange {
+    pub(super) first: u64,
+    pub(super) last: u64,
+    pub(super) total: Option<u64>,
+}
+
+pub(super) fn content_range(headers: &[(String, String)]) -> Option<ContentRange> {
+    let range = joined(headers, "content-range")?;
+    let rest = range.trim().strip_prefix("bytes ")?;
+    let (span, total) = rest.split_once('/')?;
+    let (first, last) = span.split_once('-')?;
+    let (first, last) = (first.trim().parse::<u64>().ok()?, last.trim().parse::<u64>().ok()?);
+    let total = match total.trim() {
+        "*" => None,
+        total => Some(total.parse::<u64>().ok()?),
+    };
+    (first <= last && total.is_none_or(|total| last < total)).then_some(ContentRange { first, last, total })
+}
+
 fn is_partial_from_start(headers: &[(String, String)]) -> bool {
-    let Some(range) = joined(headers, "content-range") else { return false };
-    let Some(rest) = range.trim().strip_prefix("bytes ") else { return false };
-    let Some((span, _)) = rest.split_once('/') else { return false };
-    let Some((first, last)) = span.split_once('-') else { return false };
-    first.trim() == "0" && last.trim().parse::<u64>().is_ok()
+    content_range(headers).is_some_and(|range| range.first == 0)
+}
+
+pub(super) fn later_range(headers: &[(String, String)], first: Option<&str>) -> Verdict {
+    let Some(mime) = Mime::of(headers) else { return Verdict::Allowed };
+    if mime.is_blocklisted() || mime.essence == "text/plain" || mime.is_never_sniffed() || mime.is_safelisted() {
+        return Verdict::Blocked("ORB: a later range of a media response with an HTML, JSON, XML, text, script or never sniffed MIME type");
+    }
+    if mime.is_audio_or_video() || first == Some(mime.essence()) {
+        return Verdict::Allowed;
+    }
+    Verdict::Blocked("ORB: a later range of a media response with another MIME type than its first")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

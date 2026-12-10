@@ -304,6 +304,7 @@ fn policy(options: &serde_json::Value) -> FetchPolicy {
             })
             .flatten(),
         share: STATE.with(|s| s.borrow().share.clone()),
+        consumer: options.get("consumer").and_then(serde_json::Value::as_u64).and_then(|id| u32::try_from(id).ok()),
     }
 }
 
@@ -358,13 +359,13 @@ fn event_value(event: Event) -> Value {
             }
             vec![("type", "error".into()), ("message", crate::runtime::NETWORK_ERROR.into())]
         }
-        Event::Sealed { body, destination, encoding, held } => match sealed::hold(Sealed { body, destination, encoding, _held: held }) {
-            Ok(handle) => vec![("type", "sealed".into()), ("handle", handle.into())],
-            Err(message) => {
-                log::warn!("{}: a response was not kept: {message}", crate::host::rt::web_name());
-                vec![("type", "error".into()), ("message", crate::runtime::NETWORK_ERROR.into())]
-            }
-        },
+        Event::Sealed { body, destination, encoding, held } => kept(Sealed { body: sealed::Body::Whole(body), destination, encoding, _held: held }),
+        Event::SealedMedia(media) => kept(Sealed {
+            body: sealed::Body::Media(media),
+            destination: FetchDestination::Media,
+            encoding: encoding_rs::UTF_8,
+            _held: FetchShare::default().hold(),
+        }),
         Event::Response { status, status_text, headers, url, redirected, tainting } => {
             let headers = headers.into_iter().map(|(name, value)| Value::from(vec![name, value])).collect();
             vec![
@@ -379,6 +380,16 @@ fn event_value(event: Event) -> Value {
         }
     };
     Value::Object(fields)
+}
+
+fn kept(sealed: Sealed) -> Vec<(&'static str, Value)> {
+    match sealed::hold(sealed) {
+        Ok(handle) => vec![("type", "sealed".into()), ("handle", handle.into())],
+        Err(message) => {
+            log::warn!("{}: a response was not kept: {message}", crate::host::rt::web_name());
+            vec![("type", "error".into()), ("message", crate::runtime::NETWORK_ERROR.into())]
+        }
+    }
 }
 
 fn arrived(id: u32, event: Event) -> Option<Vec<Value>> {
@@ -524,7 +535,7 @@ fn blocking_capped(
                     abort(&mut events, format!("the response is larger than {} MiB", max_bytes >> 20));
                     break;
                 }
-                let sealed = matches!(event, Event::Sealed { .. });
+                let sealed = matches!(event, Event::Sealed { .. } | Event::SealedMedia(_));
                 if !sealed && let Err(short) = held.grow(size) {
                     abort(&mut events, short.to_string());
                     break;
@@ -1056,7 +1067,7 @@ mod tests {
         assert_eq!(names, ["type", "handle"], "the page sees a handle and nothing else");
         let [_, (_, Value::Number(handle))] = &fields[..] else { panic!("a numbered handle") };
         let held = sealed::take(*handle as u32, FetchDestination::Image).expect("the body is held in Rust");
-        assert_eq!(held.body, PNG);
+        assert_eq!(held.body.whole().as_deref(), Some(PNG));
         clear();
     }
 
@@ -1065,11 +1076,22 @@ mod tests {
         let mp4: &[u8] = b"\0\0\0\x18ftypmp42\0\0\0\0mp41isomJ8PROBE-FRAMES";
         let video = answer("content-type: video/mp4\r\n", mp4);
         for destination in ["video", "audio"] {
-            let events = cross_origin(video, no_cors(destination));
+            let events = cross_origin(video, serde_json::json!({ "mode": "no-cors", "destination": destination, "consumer": 7 }));
             assert!(!carried(&events, b"J8PROBE-FRAMES"), "{destination}: {events:?}");
-            let [head, Event::Sealed { body, destination: FetchDestination::Media, .. }, Event::End] = &events[..] else { panic!("{destination}: {events:?}") };
-            assert_eq!((head, body.as_slice()), (&opaque_head(), mp4));
+            let [head, Event::SealedMedia(media), Event::End] = &events[..] else { panic!("{destination}: {events:?}") };
+            assert_eq!((head, media.len(), media.consumer()), (&opaque_head(), mp4.len() as u64, Some(7)), "held in Rust, to be read by range");
         }
+        let handle = |events: Vec<Event>| {
+            let Some(media @ Event::SealedMedia(_)) = events.into_iter().nth(1) else { panic!("a media resource") };
+            let Value::Object(fields) = event_value(media) else { panic!("an object") };
+            let [(_, _), (_, Value::Number(handle))] = &fields[..] else { panic!("only a handle") };
+            *handle as u32
+        };
+        let bound = serde_json::json!({ "mode": "no-cors", "destination": "video", "consumer": 7 });
+        assert!(sealed::take(handle(cross_origin(video, bound.clone())), FetchDestination::Media).is_none(), "not without its element");
+        assert!(sealed::take_for(handle(cross_origin(video, bound.clone())), FetchDestination::Media, 8).is_none(), "nor for another element");
+        let held = sealed::take_for(handle(cross_origin(video, bound)), FetchDestination::Media, 7).expect("for the element that asked");
+        assert!(matches!(held.body, sealed::Body::Media(_)));
         let blocked = vec![Event::Error(crate::runtime::BLOCKED.into())];
         assert_eq!(cross_origin(video, no_cors("image")), blocked, "a video is no image");
         assert_eq!(cross_origin(video, no_cors("")), blocked, "fetch() in no-cors mode gets no video");

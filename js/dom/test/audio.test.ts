@@ -72,8 +72,8 @@ function fakeAudio() {
     },
     channelData: () => [new Float32Array(4800).fill(0.5), new Float32Array(4800)],
     releaseBuffer: record('releaseBuffer'),
-    openMedia(id: number, body: Uint8Array | number) {
-      calls.push({ name: 'openMedia', args: [id, typeof body === 'number' ? 'held' : body.length] })
+    openMedia(id: number, node: number, body: Uint8Array | number) {
+      calls.push({ name: 'openMedia', args: [id, typeof body === 'number' ? 'held' : body.length, node] })
       if (typeof body !== 'number' && body[0] !== 0x52) return Promise.reject(new Error('unsupported audio'))
       media.set(id, 0)
       return Promise.resolve({ duration: 2, sampleRate: 44100, numberOfChannels: 2 })
@@ -625,7 +625,7 @@ const MEDIA_NETWORK = `${NETWORK_MODEL};
     port: 3000,
     request(to, method, path, headers, body, on, cookies, options) {
       const server = (url, method, headers) => {
-        asked.push([new URL(url).pathname, options?.mode ?? '', options?.destination ?? '', options?.credentials ?? '', Object.fromEntries(headers).origin ?? null])
+        asked.push([new URL(url).pathname, options?.mode ?? '', options?.destination ?? '', options?.credentials ?? '', Object.fromEntries(headers).origin ?? null, options?.consumer ?? null])
         const p = new URL(url).pathname
         const acao = p.startsWith('/open') ? [['access-control-allow-origin', '*']] : []
         if (p.endsWith('.mp4')) return { status: 200, headers: [...acao, ['content-type', 'video/mp4']], chunks: ['R-video'] }
@@ -673,8 +673,9 @@ test('a video of another origin loads no-cors and reaches the runtime held, as t
   assert.deepEqual(of('data'), [6, false], 'a data: URL is the page\'s own')
   assert.deepEqual(of('blob'), [7, false], 'so is a blob: URL the page made')
   assert.deepEqual(w.json('[xo_anon_no_acao.error?.code, xo.error]'), [2, null])
-  const asked = w.json<[string, string, string, string, string | null][]>('asked')
-  assert.deepEqual(asked.find(([path]) => path === '/clip.mp4'), ['/clip.mp4', 'no-cors', 'video', 'include', null])
-  assert.deepEqual(asked.find(([path, mode]) => path === '/open.mp4' && mode === 'cors'), ['/open.mp4', 'cors', 'video', 'same-origin', 'http://acde.local'])
+  const asked = w.json<[string, string, string, string, string | null, number | null][]>('asked')
+  const xo = w.internals.idOf(w.run('xo'))
+  assert.deepEqual(asked.find(([path]) => path === '/clip.mp4'), ['/clip.mp4', 'no-cors', 'video', 'include', null, xo], 'bound to the element that asked')
+  assert.deepEqual(asked.find(([path, mode]) => path === '/open.mp4' && mode === 'cors')?.slice(0, 5), ['/open.mp4', 'cors', 'video', 'same-origin', 'http://acde.local'])
   w.close()
 })

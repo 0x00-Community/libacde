@@ -5,6 +5,7 @@ use ntex::client::ClientResponse;
 use ntex::http::{Method, StatusCode};
 use url::Url;
 
+use super::media::{MediaResource, Pin};
 use super::orb::{Orb, Verdict};
 use super::share::{Held, Line, Share};
 use super::{Event, Events, Stop, Upload, address};
@@ -167,6 +168,7 @@ pub struct Policy {
     pub unreachable: Vec<String>,
     pub served: Option<Served>,
     pub share: Share,
+    pub consumer: Option<u32>,
 }
 
 impl Policy {
@@ -338,30 +340,44 @@ fn response_headers(response: &ClientResponse) -> Vec<(String, String)> {
     response.headers().iter().map(|(name, value)| (name.as_str().to_owned(), String::from_utf8_lossy(value.as_bytes()).trim().to_owned())).collect()
 }
 
-struct Local {
+pub(super) struct Local {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     held: Option<Held>,
 }
 
-enum Response {
+pub(super) enum Response {
     Network(ClientResponse, Line),
     Local(Local),
 }
 
 impl Response {
-    fn status(&self) -> u16 {
+    pub(super) fn status(&self) -> u16 {
         match self {
             Self::Network(response, _) => response.status().as_u16(),
             Self::Local(local) => local.status,
         }
     }
 
-    fn headers(&self) -> Vec<(String, String)> {
+    pub(super) fn headers(&self) -> Vec<(String, String)> {
         match self {
             Self::Network(response, _) => response_headers(response),
             Self::Local(local) => local.headers.clone(),
+        }
+    }
+
+    pub(super) async fn next_chunk(&mut self, idle: std::time::Duration) -> Result<Option<Vec<u8>>, Stop> {
+        let response = match self {
+            Self::Local(local) => return Ok((!local.body.is_empty()).then(|| std::mem::take(&mut local.body))),
+            Self::Network(response, _) => response,
+        };
+        let next =
+            ntex::time::timeout(idle, response.next()).await.map_err(|()| Stop::Failed(format!("no byte of the response arrived for {} s", idle.as_secs())))?;
+        match next {
+            Some(Ok(chunk)) => Ok(Some(chunk.to_vec())),
+            Some(Err(error)) => Err(Stop::caused(error)),
+            None => Ok(None),
         }
     }
 
@@ -443,6 +459,10 @@ impl Fetch {
             let referer = policy.referer(&url);
             if let Some(referer) = &referer {
                 sent.push(("referer".into(), referer.clone()));
+            }
+            if tainting == Tainting::Opaque && policy.destination == Destination::Media {
+                sent.push(("range".into(), "bytes=0-".into()));
+                sent.push(("accept-encoding".into(), "identity".into()));
             }
             if tainting == Tainting::Cors {
                 let names = unsafe_names(&headers);
@@ -527,7 +547,7 @@ impl Fetch {
                 continue;
             }
             if tainting == Tainting::Opaque {
-                return opaque(response, status, &all, &url, (policy.destination, &policy.share), events).await;
+                return opaque(response, (status, &all), &url, (&policy, proxies, &sent), events).await;
             }
             let head = Event::Response {
                 status,
@@ -599,13 +619,14 @@ fn unfit(destination: Destination, status: u16, orb: &Orb<'_>, body: &[u8]) -> O
 
 async fn opaque(
     mut response: Response,
-    status: u16,
-    headers: &[(String, String)],
+    (status, headers): (u16, &[(String, String)]),
     url: &Url,
-    (destination, share): (Destination, &Share),
+    (policy, proxies, sent): (&Policy, &proxy::Shared, &[(String, String)]),
     events: &impl Events,
 ) -> Result<(), Stop> {
+    let (destination, share) = (policy.destination, &policy.share);
     let orb = Orb::new(status, headers, destination == Destination::Media);
+    let pin = (destination == Destination::Media).then(|| Pin::of(status, headers, orb.mime.as_ref().map(super::orb::Mime::essence))).flatten();
     let patience = share.patience();
     let (mut held, mut body) = (share.hold(), Vec::new());
     let buffered = async {
@@ -623,19 +644,26 @@ async fn opaque(
         if let Some(why) = unfit(destination, status, &orb, &body) {
             return Err(blocked(url, why));
         }
-        if destination.seals() && !complete {
+        if destination.seals() && !complete && pin.is_none() {
             read(&mut response, &mut body, usize::MAX, &mut held, patience.idle).await?;
+            complete = true;
         }
-        Ok(())
+        Ok(complete)
     };
-    ntex::time::timeout(patience.whole, buffered)
+    let complete = ntex::time::timeout(patience.whole, buffered)
         .await
         .map_err(|()| Stop::Failed(format!("the response did not end within {} s", patience.whole.as_secs())))??;
     drop(response);
-    let sealed = destination.seals().then_some((body, held));
+    let streamed = pin.filter(|_| !complete).map(|pin| MediaResource::new(url.clone(), sent, policy, proxies, pin, status == 206));
+    let sealed = (destination.seals() && streamed.is_none()).then_some((body, held));
     let hidden =
         Event::Response { status: 0, status_text: String::new(), headers: Vec::new(), url: String::new(), redirected: false, tainting: Tainting::Opaque };
     if !events.emit(hidden).await {
+        return Err(Stop::Gone);
+    }
+    if let Some(media) = streamed
+        && !events.emit(Event::SealedMedia(media)).await
+    {
         return Err(Stop::Gone);
     }
     if let Some((body, held)) = sealed {
@@ -686,7 +714,7 @@ impl Pinned {
     }
 }
 
-async fn respond(
+pub(super) async fn respond(
     method: &Method,
     url: &Url,
     headers: &[(String, String)],

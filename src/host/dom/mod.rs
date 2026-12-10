@@ -208,7 +208,10 @@ fn finish_load(id: u32, arrived: Arrived) {
     let load = LOADS.with(|l| l.borrow_mut().pending.remove(&id));
     match (load, arrived) {
         (Some(load), Arrived::Sealed(handle)) => match crate::host::sealed::take(handle, crate::runtime::FetchDestination::asked(load.destination)) {
-            Some(sealed) => load.finish_opaque(sealed.body),
+            Some(sealed) => match sealed.body.whole() {
+                Some(body) => load.finish_opaque(body),
+                None => load.finish(None),
+            },
             None => load.finish(None),
         },
         (Some(load), Arrived::Given(Some(bytes), true)) => load.finish_opaque(bytes),

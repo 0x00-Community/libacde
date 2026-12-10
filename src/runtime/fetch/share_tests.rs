@@ -59,6 +59,7 @@ fn image(share: &Share) -> Policy {
         unreachable: vec!["http://acde.local".into()],
         served: None,
         share: share.clone(),
+        consumer: None,
     }
 }
 

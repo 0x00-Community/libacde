@@ -60,9 +60,9 @@ pub use devtools::{GUEST_KEY, dev_mode, managed};
 #[cfg(target_os = "linux")]
 pub use fcitx::{Fcitx, ImeController, ImeEntry, ImeGroup, ime_apply, ime_catalog, ime_state};
 pub use fetch::{
-    BLOCKED, Deliver, Destination as FetchDestination, Dial, Event as FetchEvent, FetchClient, Found as FetchFound, Held as FetchHeld, Mode as FetchMode,
-    NETWORK_ERROR, PIECES_IN_FLIGHT, Patience as FetchPatience, Piece, Policy as FetchPolicy, Pool as FetchPool, Redirect as FetchRedirect, Sent,
-    Served as FetchServed, Share as FetchShare, Space as AddressSpace, Tainting, Upload, pieces,
+    BLOCKED, Deliver, Destination as FetchDestination, Dial, Event as FetchEvent, FetchClient, Found as FetchFound, Held as FetchHeld, MediaReader,
+    MediaResource, Mode as FetchMode, NETWORK_ERROR, OPAQUE_MAX_BYTES, PIECES_IN_FLIGHT, Patience as FetchPatience, Piece, Policy as FetchPolicy,
+    Pool as FetchPool, Redirect as FetchRedirect, Sent, Served as FetchServed, Share as FetchShare, Space as AddressSpace, Tainting, Upload, pieces,
 };
 pub(crate) use fetch::{Chunks, forbidden_header, is_loopback_name, is_token, space as address_space};
 #[cfg(unix)]

@@ -134,7 +134,13 @@ fn a_sealed_body_finishes_its_load_as_opaque_and_only_for_its_destination() {
         super::LOADS.with(|l| l.borrow_mut().pending.add(load))
     };
     let hold = |destination| {
-        sealed::hold(Sealed { body: b"PNG".to_vec(), destination, encoding: encoding_rs::UTF_8, _held: crate::runtime::FetchShare::default().hold() }).unwrap()
+        sealed::hold(Sealed {
+            body: sealed::Body::Whole(b"PNG".to_vec()),
+            destination,
+            encoding: encoding_rs::UTF_8,
+            _held: crate::runtime::FetchShare::default().hold(),
+        })
+        .unwrap()
     };
     super::finish_load(start("image"), super::Arrived::Sealed(hold(FetchDestination::Image)));
     assert_eq!(rx.recv().unwrap(), (Some(b"PNG".to_vec()), true), "a sealed body is opaque whatever the page says");

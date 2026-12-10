@@ -6,6 +6,7 @@ pub use address::Space;
 pub(crate) use address::{is_loopback_name, space};
 use futures_channel::oneshot;
 use futures_util::{StreamExt, future::AbortHandle};
+pub use media::{MediaResource, Reader as MediaReader};
 use ntex::connect::{Connect, ConnectError};
 use ntex::http::{Method, body::SizedStream, header};
 use ntex::io::{Filter, Io, IoBoxed, Sealed};
@@ -31,7 +32,7 @@ use std::{
 pub(crate) use upload::Chunks;
 pub use upload::{PIECES_IN_FLIGHT, Piece, Sent, Upload, pieces};
 pub(crate) use web::forbidden as forbidden_header;
-pub use web::{BLOCKED, Destination, Found, Mode, NETWORK_ERROR, Policy, Redirect, Served, Tainting};
+pub use web::{BLOCKED, Destination, Found, Mode, NETWORK_ERROR, OPAQUE_MAX_BYTES, Policy, Redirect, Served, Tainting};
 
 const HANDSHAKE: Seconds = Seconds(30);
 const CLOSING: Duration = Duration::from_secs(5);
@@ -54,6 +55,7 @@ pub enum Event {
     Error(String),
     Response { status: u16, status_text: String, headers: Vec<(String, String)>, url: String, redirected: bool, tainting: Tainting },
     Sealed { body: Vec<u8>, destination: Destination, encoding: &'static encoding_rs::Encoding, held: share::Held },
+    SealedMedia(MediaResource),
 }
 
 pub(crate) trait Events: Send + Sync + 'static {
@@ -92,6 +94,13 @@ impl Stop {
     /// the error with its causes (a refused connection, a certificate that does not verify)
     fn caused(error: impl std::error::Error + 'static) -> Self {
         Self::Failed(crate::runtime::http::chain(&error))
+    }
+
+    fn message(self) -> String {
+        match self {
+            Self::Gone => "the reader went away".into(),
+            Self::Failed(why) => why,
+        }
     }
 }
 
@@ -772,6 +781,7 @@ impl Drop for FetchClient {
 mod address;
 #[cfg(test)]
 mod loopback_tests;
+mod media;
 mod orb;
 mod share;
 #[cfg(test)]
