@@ -9,6 +9,9 @@ import { DOMException } from '../core/exception'
 import { elementById, mixin } from './node'
 import { dom, ID, wrap } from './realm'
 import { fitViewBox, shapeBox } from './svgbox'
+import { createSVGLength, lengths, numbers, SVGLength } from './svgtypes'
+
+export { SVGAnimatedLength, SVGAnimatedNumber, SVGLength } from './svgtypes'
 
 function viewBox(id: number): [number, number, number, number] | null {
   const box = (dom.getAttribute(id, 'viewBox') ?? '').trim().split(/[\s,]+/).map(Number)
@@ -207,10 +210,6 @@ export class SVGGraphicsElement extends SVGElement {
 tag(SVGGraphicsElement)
 
 export class SVGGeometryElement extends SVGGraphicsElement {
-  get pathLength(): { baseVal: number; animVal: number } {
-    const v = parseFloat(dom.getAttribute(this[ID], 'pathLength') ?? '')
-    return { baseVal: Number.isFinite(v) ? v : 0, animVal: Number.isFinite(v) ? v : 0 }
-  }
   getTotalLength(): number {
     const b = this.getBBox()
     return 2 * (b.width + b.height)
@@ -227,6 +226,7 @@ export class SVGGeometryElement extends SVGGraphicsElement {
   }
 }
 tag(SVGGeometryElement)
+numbers(SVGGeometryElement, { pathLength: [0] })
 
 class SVGNumber {
   constructor(public value: number) {}
@@ -241,6 +241,9 @@ export class SVGSVGElement extends SVGGraphicsElement {
   }
   createSVGRect(): DOMRect {
     return new DOMRect()
+  }
+  createSVGLength(): SVGLength {
+    return createSVGLength()
   }
   createSVGNumber(): SVGNumber {
     return new SVGNumber(0)
@@ -258,14 +261,6 @@ export class SVGSVGElement extends SVGGraphicsElement {
     const box = viewBox(this[ID])
     const rect = box && new DOMRect(...box)
     return { baseVal: rect, animVal: rect }
-  }
-  get width(): { baseVal: { value: number }; animVal: { value: number } } {
-    const v = { value: metricsOf(this[ID])?.clientWidth ?? 0 }
-    return { baseVal: v, animVal: v }
-  }
-  get height(): { baseVal: { value: number }; animVal: { value: number } } {
-    const v = { value: metricsOf(this[ID])?.clientHeight ?? 0 }
-    return { baseVal: v, animVal: v }
   }
   get currentTranslate(): DOMPoint {
     return new DOMPoint()
@@ -288,6 +283,7 @@ export class SVGSVGElement extends SVGGraphicsElement {
 }
 getters(SVGSVGElement.prototype, { currentScale: 1 })
 tag(SVGSVGElement)
+lengths(SVGSVGElement, { x: ['x'], y: ['y'], width: ['x', '100%'], height: ['y', '100%'] })
 
 function svgClass(name: string, base: typeof SVGElement, ...locals: string[]): typeof SVGElement {
   const cls = { [name]: class extends base {} }[name]!
@@ -305,6 +301,7 @@ export const SVGImageElement = svgClass('SVGImageElement', SVGGraphicsElement, '
 export const SVGForeignObjectElement = svgClass('SVGForeignObjectElement', SVGGraphicsElement, 'foreignObject')
 export const SVGSwitchElement = svgClass('SVGSwitchElement', SVGGraphicsElement, 'switch')
 export const SVGAElement = svgClass('SVGAElement', SVGGraphicsElement, 'a')
+for (const cls of [SVGUseElement, SVGImageElement, SVGForeignObjectElement]) lengths(cls, { x: ['x'], y: ['y'], width: ['x'], height: ['y'] })
 function svgText(id: number): string {
   return dom.textContent(id).replace(/[\r\n]/g, '').replace(/\t/g, ' ').replace(/ +/g, ' ').trim()
 }
@@ -344,6 +341,10 @@ export const SVGEllipseElement = svgClass('SVGEllipseElement', SVGGeometryElemen
 export const SVGLineElement = svgClass('SVGLineElement', SVGGeometryElement, 'line')
 export const SVGPolylineElement = svgClass('SVGPolylineElement', SVGGeometryElement, 'polyline')
 export const SVGPolygonElement = svgClass('SVGPolygonElement', SVGGeometryElement, 'polygon')
+lengths(SVGRectElement, { x: ['x'], y: ['y'], width: ['x'], height: ['y'], rx: ['x'], ry: ['y'] })
+lengths(SVGCircleElement, { cx: ['x'], cy: ['y'], r: ['other'] })
+lengths(SVGEllipseElement, { cx: ['x'], cy: ['y'], rx: ['x'], ry: ['y'] })
+lengths(SVGLineElement, { x1: ['x'], y1: ['y'], x2: ['x'], y2: ['y'] })
 export const SVGGradientElement = svgClass('SVGGradientElement', SVGElement)
 export const SVGLinearGradientElement = svgClass('SVGLinearGradientElement', SVGGradientElement, 'linearGradient')
 export const SVGRadialGradientElement = svgClass('SVGRadialGradientElement', SVGGradientElement, 'radialGradient')

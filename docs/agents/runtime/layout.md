@@ -351,6 +351,16 @@
   SVG 几何 (`dom/svg.ts`, `dom/svgbox.ts`): `getBBox` 的基本图形和容器按属性在 JS 里算, 文字、图片、use 这类没有几何的子元素取 render
   的 `svgBBox` (`svg_bbox`, usvg 在元素自己用户坐标里的框, 和 `<svg>` 的大小无关); `SVGTextContentElement` 的 `getComputedTextLength` / `getSubStringLength` /
   `getNumberOfChars` 按 xml:space 默认规则整理文字, 用计算出的字体 `measureText` 量前进宽度, 加上 letter-spacing.
+  SVG 的 animated 属性 (`dom/svgtypes.ts`, 照 SVG 2 的 SVGLength / SVGAnimatedLength / SVGAnimatedNumber, 和 Chrome 158 逐项比过): line 的 `x1`…`y2`、rect 的
+  `x` / `y` / `width` / `height` / `rx` / `ry`、circle 的 `cx` / `cy` / `r`、ellipse 的 `cx` / `cy` / `rx` / `ry`、svg / image / use / foreignObject 的 `x` / `y` / `width` / `height`
+  (svg 的宽高缺省 100%) 和几何元素的 `pathLength`. 每个元素每个属性一个对象 (`el.x1 === el.x1`, `baseVal` 也不变), 读写都落在同名特性上, 没有动画, `animVal`
+  跟着 `baseVal`, 只读 (写它抛 NoModificationAllowedError). 特性缺省或不合法时是初始值; 数值按 float 存 (`Math.fround`), 写进特性时照 Chrome 用 6 位有效数字
+  (`5.29167mm`、`1.23457e+06`), 刚写的值读回来是写进去的 float, 不是重新解析的字符串. 单位: 数字、px、cm、mm、in、pt、pc、em、ex、%; 以及 unitType 为 0 的 q、rem、
+  vw、vh、vmin、vmax. 百分比按最近的视口: 祖先 `<svg>` 有 viewBox 用它的宽高, 没有就用它的盒子 (最外层) 或它自己解析出的 width / height (内层); 最外层 `<svg>`
+  自己的属性按它自己的盒子; 不在 `<svg>` 里是 0; 斜向 (`r`) 是 √((w²+h²)/2), 先乘后除 100, 中间结果都是 float, 和 Blink `SVGLengthContext` 一样. 元素不在文档里时,
+  百分比和字体、视口单位都解析不了, 读 `value` 或换算抛 NotSupportedError (Chrome 也这样). `svg.createSVGLength()` 给不挂在元素上的长度.
+  还没有: ex 按 0.5em 算 (Chrome 用字体的 x 高度, 20px 时 1ex 约 8.97); ch、cap、lh 等别的 CSS 单位当成不合法; 长度列表 (`text` 的 `x` / `y` / `dx` / `dy`,
+  SVGAnimatedLengthList)、SVGAnimatedPreserveAspectRatio、SVGAnimatedRect (`viewBox` 现在是普通对象)、SVGAnimatedBoolean / Integer / NumberList.
   popover 和模态 dialog (`dom/popover.ts`): `showPopover` / `hidePopover` / `togglePopover` 按 HTML 发 `beforetoggle` (打开时可取消) 和排队的
   `toggle`, auto / hint popover 打开时关掉栈里不是它祖先的 auto popover, manual 不动; 文档上按下 (pointerdown, capture) 关掉不含落点的 auto
   popover, Escape 关最上面的 auto popover 或请求关闭最上面的模态 dialog (`requestClose`); 按钮和 `input` 的 `popovertarget` /
