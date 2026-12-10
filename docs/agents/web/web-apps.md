@@ -216,7 +216,8 @@
     网络跟不上时这个元素那几个 quantum 是静音、媒体时间停住, 混音器照常走; seek、循环、释放也不等网络. 别的源的 (`Source::Ranged`) 用
     symphonia 的粗略 seek (MP3 按字节比例跳到附近再往后找帧, 不从头扫), 没有帧数时按开头几帧的平均长度估 (MP3) 或报 NaN, 不为时长扫全文件;
     内存里的精确 seek, 没有帧数时扫一遍算时长. 只有声音的媒体放完队列就结束, 不等估出来的时长. 开好前等第一段 PCM (最多 10 s), 第一段就解不出时打开失败.
-    同源的 `<audio>` 也走这条路 (以前在混音线程里从内存解).
+    同源的 `<audio>` 也走这条路 (以前在混音线程里从内存解). 应用包里的文件和 `<video>` 一样按地址开 (`openMedia(url)` → `host::dom::open_asset`, `Source::File`),
+    边放边从盘上读, 不先整份读进 JS; 不是包里的文件时返回 `null`, 再走 `loadResource`.
   - 失败: 别的源的媒体 (句柄) 打开失败, 不管是兑换不到、份额记不下、截断、不是音视频还是第一段解不出, 一律和取不到一样: `MEDIA_ERR_NETWORK` (2)、
     `Failed to fetch`, `play()` 的拒绝文本也一样 (Rust `audio/mod.rs` `unloadable` 换成固定的错, acde-dom 再按 `opaque` 换一次, 同步抛的也算);
     细节只写进 Rust 的 debug 日志 (`media` / `media::remote`). 页面自己的字节打开失败仍是 `MEDIA_ERR_SRC_NOT_SUPPORTED` 带原因.
