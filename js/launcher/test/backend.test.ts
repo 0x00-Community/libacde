@@ -77,13 +77,39 @@ test('ending a backend group says when something in it outlives SIGKILL', async 
 describe('the lifetime of an app backend', () => {
   const found = (id: string, lifetime?: 'window' | 'app') =>
     ({ dir: '/pkg', resources: [], app: { id, backend: { entry: `/app/${id}/backend/server.js`, port: 3000, ...(lifetime && { lifetime }) } } }) as never
+  const runtime = () => bindNatives({ host: {}, sys: {
+    platform: 'linux', argv: [], pid: 1, getuid: () => 1000, remove: () => undefined, env: () => ({ XDG_RUNTIME_DIR: '/nonexistent-acde-test' }),
+    stderr: () => undefined,
+  } } as never)
 
-  test('window (the default): each window has its own backend, started again when the page reloads', () => {
+  test('window (the default): the windows of an app share one backend; a reload starts it again only while it serves that one window', async () => {
+    runtime()
     const one = AppBackend.of(found('notes'))
-    const two = AppBackend.of(found('notes', 'window'))
     assert.equal(one.keepsOnReload, false)
-    assert.notEqual(one, two)
+    const two = AppBackend.of(found('notes', 'window'))
+    assert.equal(SharedBackend.users('notes'), 2)
+    assert.equal(one.keepsOnReload, true, 'a reload in one window does not take the backend from the other')
+    await one.close()
+    assert.equal(two.keepsOnReload, false)
+    await two.close()
     assert.equal(SharedBackend.users('notes'), 0)
+  })
+
+  test('the last window closed: the backend stops after the linger time, and a window opened in it keeps it', async () => {
+    runtime()
+    SharedBackend.LINGER_MS = 20
+    try {
+      const first = AppBackend.of(found('linger'))
+      await first.close()
+      const second = AppBackend.of(found('linger'))
+      await new Promise((done) => setTimeout(done, 40))
+      assert.equal(SharedBackend.users('linger'), 1, 'reopened within the linger time: the same backend')
+      await second.close()
+      await new Promise((done) => setTimeout(done, 40))
+      assert.equal(SharedBackend.users('linger'), 0)
+    } finally {
+      SharedBackend.LINGER_MS = 0
+    }
   })
 
   test('a session that names the socket folder (ACDE_APP_SOCKETS) gets it for every app; the folder stays, only its sockets go', () => {
@@ -103,7 +129,7 @@ describe('the lifetime of an app backend', () => {
   })
 
   test('app: the windows of an app share one backend, kept over reloads, stopped with the last window', async () => {
-    bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, getuid: () => 1000, remove: () => undefined, env: () => ({ XDG_RUNTIME_DIR: '/nonexistent-acde-test' }), stderr: () => undefined } } as never)
+    runtime()
     const first = AppBackend.of(found('editor', 'app'))
     const second = AppBackend.of(found('editor', 'app'))
     assert.equal(first.keepsOnReload, true)

@@ -177,8 +177,7 @@ export const BackendReload = {
 
 export class AppBackend implements BackendHandle {
   static of(found: Found, host: BackendHost | null = null): BackendHandle {
-    const lifetime = found.app.backend?.lifetime
-    return lifetime === 'app' || lifetime === 'self' ? SharedBackend.acquire(found, host) : new AppBackend(found, host)
+    return SharedBackend.acquire(found, host)
   }
 
   readonly keepsOnReload: boolean = false
@@ -372,11 +371,18 @@ export class AppBackend implements BackendHandle {
   }
 }
 
-type Shared = { backend: AppBackend; users: number; restarting: Promise<void> | null; readonly host: BackendHost | null; readonly self: boolean }
+type Shared = {
+  backend: AppBackend
+  users: number
+  restarting: Promise<void> | null
+  readonly host: BackendHost | null
+  readonly self: boolean
+  readonly perWindow: boolean
+}
 
 export class SharedBackend implements BackendHandle {
   static readonly #shared = new Map<string, Shared>()
-  readonly keepsOnReload: boolean = true
+  static LINGER_MS = 0
   readonly #id: string
   #closed = false
 
@@ -394,13 +400,16 @@ export class SharedBackend implements BackendHandle {
 
   static #made(found: Found, host: BackendHost | null): Shared {
     const id = found.app.id
-    const self = found.app.backend?.lifetime === 'self'
+    const lifetime = found.app.backend?.lifetime
+    const self = lifetime === 'self'
     const policy: ExitPolicy = () => (self ? 'end' : 'restart')
     const over = () => {
       if (SharedBackend.#shared.get(id) === entry) SharedBackend.#shared.delete(id)
       entry.host?.ended?.()
     }
-    const entry: Shared = { backend: new AppBackend(found, host, policy, over), users: 1, restarting: null, host, self }
+    const entry: Shared = {
+      backend: new AppBackend(found, host, policy, over), users: 1, restarting: null, host, self, perWindow: lifetime !== 'app' && !self,
+    }
     return entry
   }
 
@@ -430,6 +439,11 @@ export class SharedBackend implements BackendHandle {
     return this.#entry?.backend.running ?? false
   }
 
+  get keepsOnReload(): boolean {
+    const entry = this.#entry
+    return !entry?.perWindow || entry.users > 1
+  }
+
   init(): BackendInit {
     return this.#entry!.backend.init()
   }
@@ -456,7 +470,13 @@ export class SharedBackend implements BackendHandle {
     if (!entry) return
     entry.users--
     if (entry.users > 0 || (entry.self && entry.backend.running)) return
-    SharedBackend.#shared.delete(this.#id)
+    if (SharedBackend.LINGER_MS > 0) return void setTimeout(() => void SharedBackend.#retire(this.#id, entry), SharedBackend.LINGER_MS)
+    await SharedBackend.#retire(this.#id, entry)
+  }
+
+  static async #retire(id: string, entry: Shared): Promise<void> {
+    if (entry.users > 0 || SharedBackend.#shared.get(id) !== entry) return
+    SharedBackend.#shared.delete(id)
     await entry.backend.close()
     if (entry.self) entry.host?.ended?.()
   }
