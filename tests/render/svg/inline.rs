@@ -335,3 +335,42 @@ fn a_symbol_used_without_sizes_meets_a_wide_box() {
     let (_, beyond) = page.count(62, 0, 80, 40);
     assert!(outside == 0 && beyond == 0 && inside >= 16 * 36, "80x40 box: left {outside} / right {beyond} red (want 0), symbol's right half {inside} red");
 }
+
+// #88: elementFromPoint on an inline svg's children, against what Chrome 158 gives for the same page
+#[test]
+fn element_from_point_inside_an_inline_svg_matches_chrome() {
+    let doc = Doc::new(400, 300, 1.0, &Options::default()).unwrap();
+    doc.dom
+        .parse_document(
+            "<!doctype html><style>html, body { margin: 0; background: #fff } .through { pointer-events: none }
+             path { fill: none; stroke-linecap: round; stroke-linejoin: round }</style>
+             <svg id=s width=400 height=300 style='display: block'>
+             <rect id=under x=0 y=0 width=200 height=100 fill='#ccc' />
+             <rect id=pen x=0 y=0 width=100 height=100 fill='#f00' class=through />
+             <rect id=tr x=200 y=0 width=100 height=100 fill=transparent />
+             <text id=t x=10 y=200 font-size=60 font-family=sans-serif>Hi.</text>
+             <rect id=vh x=200 y=150 width=100 height=100 fill='#0f0' visibility=hidden />
+             <g class=through><rect id=gin x=300 y=150 width=100 height=100 fill='#0f0' /></g>
+             <g transform='translate(100 230) scale(0.5)'><path id=ink d='M 0 0 C 50 0 150 0 300 0' stroke='#000' stroke-width='6' />
+             <path id=dot d='M 500 0 L 500 0' stroke='#00f' stroke-width='10' /></g></svg>",
+        )
+        .unwrap();
+    doc.commit();
+    let at = |x: f64, y: f64| {
+        let hit = doc.dom.hit_test(x, y);
+        hit.and_then(|id| doc.dom.get_attribute(id, "id").unwrap()).unwrap_or_default()
+    };
+    assert_eq!(at(50.0, 50.0), "under", "pointer-events: none lets the point through to the rect under it");
+    assert_eq!(at(350.0, 200.0), "s", "pointer-events: none inherited from a <g>");
+    assert_eq!(at(250.0, 50.0), "tr", "a transparent fill takes hits");
+    assert_eq!(at(250.0, 200.0), "s", "visibility: hidden takes none");
+    for x in [12.0, 30.0, 46.0, 62.0, 78.0] {
+        assert_eq!(at(x, 180.0), "t", "the text's cells at x {x}, between its glyphs too");
+    }
+    assert_eq!(at(120.0, 180.0), "s", "past the text");
+    // pencil strokes as a whiteboard draws them (a curve, a dot), in a scaled group
+    assert_eq!(at(150.0, 230.0), "ink");
+    assert_eq!(at(150.0, 231.4), "ink", "within half the scaled stroke width");
+    assert_eq!(at(150.0, 233.0), "s", "outside it");
+    assert_eq!(at(350.0, 231.0), "dot", "a zero-length path with round caps");
+}
