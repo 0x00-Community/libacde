@@ -86,6 +86,22 @@ describe('the lifetime of an app backend', () => {
     assert.equal(SharedBackend.users('notes'), 0)
   })
 
+  test('a session that names the socket folder (ACDE_APP_SOCKETS) gets it for every app; the folder stays, only its sockets go', () => {
+    const removed: string[] = []
+    bindNatives({ host: {}, sys: {
+      platform: 'linux', argv: [], pid: 1, getuid: () => 1000, env: () => ({}), stderr: () => undefined,
+      readDir: () => ['3000.sock'], remove: (path: string) => void removed.push(path),
+    } } as never)
+    process.env['ACDE_APP_SOCKETS'] = '/run/acde/app/sockets'
+    try {
+      assert.equal(BackendPlace.socketDir('notes'), '/run/acde/app/sockets')
+      BackendPlace.clearSockets('notes')
+      assert.deepEqual(removed, ['/run/acde/app/sockets/3000.sock'])
+    } finally {
+      delete process.env['ACDE_APP_SOCKETS']
+    }
+  })
+
   test('app: the windows of an app share one backend, kept over reloads, stopped with the last window', async () => {
     bindNatives({ host: {}, sys: { platform: 'linux', argv: [], pid: 1, getuid: () => 1000, remove: () => undefined, env: () => ({ XDG_RUNTIME_DIR: '/nonexistent-acde-test' }), stderr: () => undefined } } as never)
     const first = AppBackend.of(found('editor', 'app'))

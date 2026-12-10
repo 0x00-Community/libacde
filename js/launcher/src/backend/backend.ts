@@ -24,7 +24,13 @@ export const BackendPlace = {
   },
 
   socketDir(id: string, pid = process.pid, root = ownRuntimeDir()): string {
-    return join(root, String(pid), id)
+    return BackendPlace.env('ACDE_APP_SOCKETS') || join(root, String(pid), id)
+  },
+
+  clearSockets(id: string): void {
+    const given = BackendPlace.env('ACDE_APP_SOCKETS')
+    if (!given) return rmSync(BackendPlace.socketDir(id), { recursive: true, force: true })
+    for (const name of readDirOr(given)) rmSync(join(given, name), { recursive: true, force: true })
   },
 
   dataDir(id: string): string {
@@ -240,7 +246,7 @@ export class AppBackend implements BackendHandle {
     const stopBackend = sys().stopBackend
     if (stopBackend) stopBackend(pid, AppBackend.STOP_MS)
     await Promise.all([this.#ended, stopBackend ? null : endGroup(pid, AppBackend.STOP_MS)])
-    if (!BackendPlace.windows()) rmSync(BackendPlace.socketDir(this.#app.id), { recursive: true, force: true })
+    if (!BackendPlace.windows()) BackendPlace.clearSockets(this.#app.id)
     this.#report('stopped')
   }
 
@@ -346,7 +352,7 @@ export class AppBackend implements BackendHandle {
     if (this.#policy(code, signal) === 'end') {
       this.#generation++
       void leftovers.then(() => {
-        if (!BackendPlace.windows()) rmSync(BackendPlace.socketDir(this.#app.id), { recursive: true, force: true })
+        if (!BackendPlace.windows()) BackendPlace.clearSockets(this.#app.id)
       })
       this.#report(`ended (${why})`)
       return this.#over()
