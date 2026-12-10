@@ -145,6 +145,6 @@
     XHR 的 `upload` 照 Chrome 发 `loadstart` (send 里, 带总长) → `progress` (至多每 50 ms) → 发完 `progress` / `load` / `loadend` (在响应的
     readyState 2 以前); 发送中中止、出错、超时是 `abort` / `error` / `timeout` + `loadend`, 带已报过的字节数 (还没报过是 0/0); 空体只有 `loadstart`.
     内存: 用过的块在页面和后端里要到下一次回收才放. j8 把 `ArrayBuffer` 的字节记进堆 (页面一侧从应用共用的预算里领, 见 web-apps.md),
-    后端没有共用的预算, buffer 和对象合用它 384 MiB 的堆上限: `arrayBuffer()` 整读 512 MiB 的体抛 `RangeError`
-    (128 MiB 的能读), 更大的体要经 `request.body` 按块读.
+    后端没有共用的预算, buffer 和对象合用它 384 MiB 的堆上限: `arrayBuffer()` 整读 256 MiB 的体就抛 `RangeError`
+    (128 MiB 的能读; 拼的时候块和整块同时在), 大的体经 `request.body` 按块读、读完就丢 (macOS 上 1 GiB、2 GiB 都读得完).
   - 经典 `<script src>` 从别的主机取时不查 CORS (和浏览器一样, 不带 `crossorigin` 的脚本照样执行): `page.ts` 经 `core/net/` 的内部 `scriptSource`, 不是页面能用的接口.
