@@ -61,7 +61,7 @@ impl Realms {
         self.round += 1;
         self.unanswered = 0;
         for member in &mut self.members {
-            member.stuck |= std::mem::take(&mut member.asked);
+            member.stuck |= std::mem::take(&mut member.asked) || member.ending;
         }
     }
 
@@ -78,7 +78,7 @@ impl Realms {
     }
 
     fn outstanding(&self, mine: Option<u64>) -> bool {
-        self.unanswered > 0 || self.members.iter().any(|m| m.ending && Some(m.id) != mine)
+        self.unanswered > 0 || self.members.iter().any(|m| m.ending && !m.stuck && Some(m.id) != mine)
     }
 
     fn newest_waiting(&self) -> Option<u64> {
@@ -219,9 +219,7 @@ impl Pool {
                 }
                 let now = Instant::now();
                 if now >= deadline {
-                    if realms.unanswered > 0 {
-                        realms.abandon();
-                    }
+                    realms.abandon();
                     break;
                 }
                 realms = self.back.wait_timeout(realms, deadline - now).unwrap_or_else(PoisonError::into_inner).0;
@@ -618,5 +616,22 @@ mod tests {
         assert_eq!(short.room(0, 32 << 20), 0);
         assert_eq!(asked.load(Ordering::SeqCst), 2, "once it answered it is asked again");
         assert!(started.elapsed() >= RECLAIM_WAIT);
+    }
+
+    #[test]
+    fn a_realm_that_does_not_end_after_giving_way_holds_the_others_only_once() {
+        let budget = HeapShare::budget(64);
+        let ending = joined(&budget, answering(Arc::new(AtomicUsize::new(0))));
+        assert_eq!(ending.room(0, 64 << 20), 64 << 20);
+        assert_eq!(ending.grow(16 << 20), None, "it gives way, and stays");
+        let short = joined(&budget, answering(Arc::new(AtomicUsize::new(0))));
+        let started = Instant::now();
+        assert_eq!(short.room(0, 32 << 20), 0);
+        assert!(started.elapsed() >= RECLAIM_WAIT, "the first refusal waits for it to end: {:?}", started.elapsed());
+        let started = Instant::now();
+        assert_eq!(short.room(0, 32 << 20), 0);
+        assert!(started.elapsed() < RECLAIM_WAIT / 10, "the next does not wait again: {:?}", started.elapsed());
+        drop(ending);
+        assert_eq!(short.room(0, 32 << 20), 32 << 20, "once it ended its share is there");
     }
 }
