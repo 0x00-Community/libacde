@@ -197,9 +197,19 @@
   不静音 (浏览器会静音); 页面能用 `Function.prototype.toString` 读到脚本里函数的源码、能读它设的全局 (浏览器也一样).
 - **音视频** (acde-dom `dom/media.ts` `#fetch`): `<video>` / `<audio>` 和 `<img>` 一样走 `loadResource`, destination `video` / `audio`
   (Rust `FetchDestination::Media`, 网络记录里是 Media). 没有 `crossorigin` 属性时别的源按 no-cors 取, 带 cookie 不带 `Origin`; ORB 只放
-  嗅出是音视频、或 MIME 是 `audio/*` / `video/*` 的 2xx 回应 (206 要从 0 开始), HTML / JSON / 文本照拦. 回应封存在 Rust (`sealed.rs`, 和图片同样
-  的 64 MiB 上限, 超过的加载失败), 页面只拿句柄, `openMedia` / `openVideo` 收句柄后在 Rust 里 `sealed::take(…, Media)` 取字节. 这样开的视频
-  不干净: `Picture` 每帧带着 `foreign` 交给 `video_image`, 视频节点记进 `Ids.foreign`, 换成干净的来源或清掉画面时移除. 带 `crossorigin`
+  嗅出是音视频、或 MIME 是 `audio/*` / `video/*` 的 2xx 回应 (206 要从 0 开始), HTML / JSON / 文本照拦. 页面只拿句柄, 句柄绑着发请求的元素
+  (请求选项 `consumer` = 节点 id), `openMedia` / `openVideo` 用 `sealed::take_for(…, Media, 节点)` 兑换, 别的元素和别的用途拿不到.
+  - 回应怎么留在 Rust (runtime `fetch/media.rs`): no-cors 的媒体请求带 `Range: bytes=0-` 和 `Accept-Encoding: identity`. 第一次回应是
+    200 带 `Content-Length` 或 206 带 `bytes 0-…/总长`、没压缩, 就只读到 ORB 判完 (前 1 KiB), 断开, 封存一个 `MediaResource`
+    (最终 URL、请求头、总长、MIME、`ETag` / `Last-Modified`); 读不出总长的 (分块传输、`*` 总长、压缩) 仍整份读进 Rust, 64 MiB 封顶.
+    `openVideo` 把它开成 `Reader` 交给播放器当 `media::Source::Ranged`: AVFoundation 的资源加载器 / GStreamer 的 `giostreamsrc` 按偏移读,
+    `Reader` 按 256 KiB 一块缓存, 最多 32 块 (8 MiB, 最久没用的先丢), 同时最多 3 路请求各管一个读位置 (音、视频交错读时不来回重连),
+    每路最多 2 块在路上; 页面份额里一次记 (32 + 3 × 3) × 256 KiB. 读到缓存外、离已有一路 8 块以上的位置就另开一路 `Range: bytes=N-`.
+    后来的每一路都要是同一份: 206 的起点和总长对得上 (服务器不认 Range 回 200 就从头读, 之后都从头读), `ETag` / `Last-Modified` 没变,
+    不压缩, MIME 不是 HTML / JSON / XML / 文本 / 脚本 / 不嗅探的类型且是 `audio/*` / `video/*` 或和第一次一样; 不是就报错, 不交字节.
+    起点为 0 的那路照样再过一遍 ORB 嗅探. 播放器释放时 `close()` 叫醒所有等着的读, 之后的读都失败.
+  - `<audio>` 的解码 (symphonia) 在混音线程里从内存读, 不能等网络, 所以别的源的 `<audio>` 仍整份读进 Rust: 超过 64 MiB 的加载失败.
+  这样开的视频不干净: `Picture` 每帧带着 `foreign` 交给 `video_image`, 视频节点记进 `Ids.foreign`, 换成干净的来源或清掉画面时移除. 带 `crossorigin`
   的走 CORS, 服务器不给 `Access-Control-Allow-Origin` 就加载失败 (`MEDIA_ERR_NETWORK`). 同源地址重定向到别的源也算不干净.
   `data:`、页面自己的 `blob:`、包里的文件、同源和过了 CORS 的视频干净. 不干净的视频当来源时: `drawImage` 让 canvas tainted,
   `getImageData` / `toDataURL`、WebGL `texImage2D`、WebGPU `copyExternalImageToTexture` 报 `SecurityError`, `createImageBitmap(video)` 给
