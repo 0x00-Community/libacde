@@ -89,6 +89,7 @@ export class Host {
       }
     })
     page.input.onKeyDefault = (target, key, code, modifiers) => this.#keyDefault(target as unknown as Element, key, code, modifiers)
+    page.input.onPressDefault = (target, x, y) => this.#drag.press(target as unknown as Element, x, y)
   }
 
   #keyDefault(target: Element, key: string, code: string, modifiers: Modifiers): void {
@@ -219,7 +220,6 @@ export class Host {
         }
         this.#buttons |= 1 << button
         input.pointer('pointerdown', event.x, event.y, { target: event.target, button, modifiers: event.modifiers, time: event.time, pen: event.pen })
-        if (button === 0) this.#drag.press(input.elementAt(event.target, event.x, event.y, true) as unknown as Element, event.x, event.y)
         return
       }
       case 'pointerup': {

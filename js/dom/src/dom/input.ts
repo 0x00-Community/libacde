@@ -118,6 +118,7 @@ export class Input {
   readonly ranges = new RangeInput()
   readonly scrollbars = new ScrollbarDrag()
   onKeyDefault: (target: Element, key: string, code: string, modifiers: Modifiers) => void = () => {}
+  onPressDefault: (target: Element, x: number, y: number) => void = () => {}
 
   elementAt(target: number | null | undefined, x: number, y: number, ignoreCapture = false): Element {
     const locked = pointerLockElement()
@@ -166,8 +167,11 @@ export class Input {
 
   #pointer(target: Element, type: string, init: Record<string, unknown>, detail = 0, pointerOnly: Record<string, unknown> = {}): boolean {
     const pointer = this.#fire(target, `pointer${type}`, { ...init, ...pointerOnly }, PointerEvent as never)
-    if (type === 'down') this.#noCompat = !pointer
-    const mouse = this.#noCompat && (type === 'down' || type === 'up' || type === 'move') ? true : this.#fire(target, `mouse${type}`, { ...init, detail })
+    if (type === 'down') {
+      this.#noCompat = !pointer
+      if (!pointer) return false
+    }
+    const mouse = this.#noCompat && (type === 'up' || type === 'move') ? true : this.#fire(target, `mouse${type}`, { ...init, detail })
     if (type === 'up') this.#noCompat = false
     return mouse
   }
@@ -311,6 +315,7 @@ export class Input {
         this.selects.pressed(target, x, y, options.modifiers ?? {})
         this.text.down(target, x, y, count, options.modifiers ?? {})
         this.ranges.down(target, x)
+        this.onPressDefault(target, x, y)
       }
     }
     if (button === 2) this.#fire(target, 'contextmenu', init)

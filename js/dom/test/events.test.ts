@@ -260,6 +260,41 @@ test('input routing: hover, compat mouse events, click count, focus on press, ke
   assert.equal(web.dom.focus.visible, true)
 })
 
+test('a cancelled pointerdown keeps focus and selection where they were and sends no compat mouse events', async () => {
+  using web = await page('<!doctype html><html><body><input id="b"><button id="a">A</button><input id="c"><p id="p">Hello brave new world</p></body></html>')
+  const box = (name: string, rect: { x: number; y: number; width: number; height: number }) => web.dom.boxes.set(web.internals.idOf(web.run(`document.getElementById('${name}')`)), rect)
+  box('b', { x: 0, y: 0, width: 100, height: 20 })
+  box('a', { x: 0, y: 30, width: 100, height: 20 })
+  box('c', { x: 0, y: 60, width: 100, height: 20 })
+  box('p', { x: 0, y: 90, width: 300, height: 20 })
+  const text = web.internals.idOf(web.run('document.getElementById("p").firstChild'))
+  web.dom.caret = (x, y) => (y >= 90 && y < 110 ? { node: text, offset: Math.min(21, Math.round(x / 10)) } : null)
+  web.run(`
+    globalThis.log = []
+    for (const type of ['pointerdown', 'mousedown', 'focus', 'pointerup', 'mouseup', 'click'])
+      document.addEventListener(type, (e) => log.push(type + ':' + (e.target.id || e.target.nodeName)), true)
+    for (const id of ['a', 'c', 'p']) document.getElementById(id).addEventListener('pointerdown', (e) => e.preventDefault())
+  `)
+  const input = web.internals.input
+  const press = (x: number, y: number, to = x) => {
+    input.pointer('pointerdown', x, y)
+    if (to !== x) input.pointer('pointermove', to, y)
+    input.pointer('pointerup', to, y)
+  }
+  press(10, 5)
+  press(10, 35)
+  press(10, 65)
+  assert.deepEqual(web.json('log'), [
+    'pointerdown:b', 'mousedown:b', 'focus:b', 'pointerup:b', 'mouseup:b', 'click:b',
+    'pointerdown:a', 'pointerup:a', 'click:a',
+    'pointerdown:c', 'pointerup:c', 'click:c',
+  ])
+  assert.equal(web.run('document.activeElement.id'), 'b')
+  press(0, 95, 50)
+  assert.equal(web.run('getSelection().toString()'), '', 'a cancelled pointerdown does not start a selection')
+  assert.equal(web.run('document.activeElement.id'), 'b', 'nor blur the focused element')
+})
+
 test('focused HTML buttons activate with Enter and Space', async () => {
   using web = await page('<form><button id="btn">Submit</button><input id="other"></form>')
   for (const name of ['btn', 'other']) {

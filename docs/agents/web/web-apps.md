@@ -770,6 +770,9 @@
   最后一个样本, `getCoalescedEvents()` 按先后给出全部样本 (至少一个). 每个样本是单独的可信 `PointerEvent`: `target` 和派发的那个相同,
   不冒泡、不可取消, 有自己的 `clientX` / `offsetX` / `movementX` / `buttons` / `pressure` / `timeStamp` (笔还有自己的 `pointerType` / 倾斜 / `twist`),
   它自己的 `getCoalescedEvents()` 为空.
+  页面取消 `pointerdown` 时照 Chrome (`EventHandler::HandleMousePressEvent` 只在 pointerdown 没被处理时才做按下的默认动作): 到 `pointerup` 为止不发兼容的
+  `mousedown` / `mousemove` / `mouseup` (`click` 照发), 按下的默认动作也不做: 焦点不动 (不给被按的元素, 也不让原来的失焦)、不开始选文字、不拖 range、
+  `draggable` 的元素不开始拖 (page `DragSource.press` 经 `Input.onPressDefault` 只在默认动作里调; 取消 `mousedown` 同样不拖)、不打开 `<select>`.
   `timeStamp` 是宿主把输入排进队列的时刻 (`Event.stamp`, 日志时钟的毫秒; js/page `native.ts` 的 `claimSurface` 在 `pump` 时用 `host.now() - host.clock()` 换成页面循环的时钟; 装了 `clock` 假时钟时按样本
   早了多久从假时钟倒推), 派发的事件和它引起的 over / enter / click 等用最后一个样本的时刻, `pointerdown` / `pointerup` 用自己的.
   别的指针事件 (含 down / up) 的 `getCoalescedEvents()` 为空; 页面自己 `new PointerEvent(type, {coalescedEvents, predictedEvents})` 给的就是这两个列表
