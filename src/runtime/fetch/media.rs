@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures_util::future::AbortHandle;
+use futures_util::FutureExt;
+use futures_util::future::{AbortHandle, Abortable};
 use ntex::http::Method;
 use url::Url;
 
@@ -81,7 +82,15 @@ impl Pin {
     }
 }
 
-pub struct MediaResource(Arc<Remote>);
+pub struct MediaResource {
+    remote: Arc<Remote>,
+    first: Option<First>,
+}
+
+struct First {
+    feed: Feed,
+    held: Held,
+}
 
 struct Remote {
     url: Url,
@@ -94,13 +103,13 @@ struct Remote {
 
 impl std::fmt::Debug for MediaResource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MediaResource").field("length", &self.0.pin.length).finish_non_exhaustive()
+        f.debug_struct("MediaResource").field("length", &self.remote.pin.length).field("answered", &self.first.is_some()).finish_non_exhaustive()
     }
 }
 
 impl PartialEq for MediaResource {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.remote, &other.remote)
     }
 }
 
@@ -110,33 +119,59 @@ impl MediaResource {
     pub(super) fn new(url: Url, headers: &[(String, String)], policy: &Policy, proxies: &proxy::Shared, pin: Pin, partial: bool) -> Self {
         let headers = headers.iter().filter(|(name, _)| !name.eq_ignore_ascii_case("range")).cloned().collect();
         let remote = Remote { url, headers, policy: policy.clone(), proxies: proxies.clone(), pin, ranges: partial.then_some(true) };
-        Self(Arc::new(remote))
+        Self { remote: Arc::new(remote), first: None }
+    }
+
+    pub(super) fn answered(self, response: web::Response, read: Vec<u8>, mut held: Held) -> (Self, Option<impl Future<Output = ()> + use<>>) {
+        if held.grow(FEED_BOUND.saturating_sub(held.size())).is_err() {
+            return (self, None);
+        }
+        let (out, pieces) = async_channel::bounded(IN_FLIGHT);
+        let (abort, registration) = AbortHandle::new_pair();
+        let (length, idle) = (self.remote.pin.length, self.remote.policy.share.patience().idle);
+        let rest = async move {
+            if !send(&out, Piece::Start(0)).await {
+                return;
+            }
+            if let Err(why) = stream(response, 0, read, None, length, idle, &out).await {
+                send(&out, Piece::Failed(why)).await;
+            }
+        };
+        let first = First { feed: Feed { next: 0, used: 0, pieces, abort }, held };
+        (Self { first: Some(first), ..self }, Some(Abortable::new(rest, registration).map(drop)))
     }
 
     pub fn len(&self) -> u64 {
-        self.0.pin.length
+        self.remote.pin.length
     }
 
     pub fn consumer(&self) -> Option<u32> {
-        self.0.policy.consumer
+        self.remote.policy.consumer
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.pin.length == 0
+        self.remote.pin.length == 0
     }
 
     pub fn open(self) -> Result<Reader, String> {
-        let mut held = self.0.policy.share.hold();
-        held.grow(charge(self.0.pin.length)).map_err(|short| short.to_string())?;
+        let Self { remote, first } = self;
+        let feed = first.map(|First { feed, held }| {
+            drop(held);
+            feed
+        });
+        let mut held = remote.policy.share.hold();
+        held.grow(charge(remote.pin.length)).map_err(|short| short.to_string())?;
         let (closing, closed) = async_channel::bounded(1);
-        let state = State { ranges: self.0.ranges, ..State::default() };
-        Ok(Reader { remote: self.0, state: Mutex::new(state), closing, closed, asked: AtomicU32::new(0), _held: held })
+        let state = State { ranges: remote.ranges, feeds: feed.into_iter().collect(), ..State::default() };
+        Ok(Reader { remote, state: Mutex::new(state), closing, closed, asked: AtomicU32::new(0), _held: held })
     }
 }
 
+const FEED_BOUND: usize = (IN_FLIGHT + 1) * BLOCK;
+
 fn charge(length: u64) -> usize {
-    let most = (CACHED_BLOCKS + FEEDS * (IN_FLIGHT + 1)) as u64;
-    length.div_ceil(BLOCK as u64).min(most) as usize * BLOCK
+    let most = (CACHED_BLOCKS * BLOCK + FEEDS * FEED_BOUND) / BLOCK;
+    length.div_ceil(BLOCK as u64).min(most as u64) as usize * BLOCK
 }
 
 enum Piece {
@@ -245,7 +280,7 @@ impl Reader {
         let abort = crate::runtime::rt::spawn_abortable(async move {
             crate::runtime::rt::local(move || async move {
                 if let Err(why) = pump(&remote, from, &out).await {
-                    _ = out.send(Piece::Failed(why)).await;
+                    send(&out, Piece::Failed(why)).await;
                 }
             })
             .await;
@@ -322,7 +357,7 @@ impl crate::media::Ranged for Reader {
                 }
                 Some(Piece::Failed(why)) => {
                     state.feeds.swap_remove(at);
-                    log::warn!(target: "media::remote", "{why}");
+                    log::debug!(target: "media::remote", "{why}");
                     return Err(failed(why));
                 }
                 None => {
@@ -342,17 +377,27 @@ async fn pump(remote: &Remote, from: u64, out: &async_channel::Sender<Piece>) ->
     remote.policy.check(url)?;
     let mut headers = remote.headers.clone();
     headers.push(("range".into(), format!("bytes={from}-")));
-    let mut response = web::respond(&Method::GET, url, &headers, None, &remote.proxies, &remote.policy).await.map_err(super::Stop::message)?;
+    let response = web::respond(&Method::GET, url, &headers, None, &remote.proxies, &remote.policy).await.map_err(super::Stop::message)?;
     let status = response.status();
     let all = response.headers();
     let start = remote.pin.later(status, &all, from)?;
     if !send(out, Piece::Start(start)).await {
         return Ok(());
     }
-    let idle = remote.policy.share.patience().idle;
-    let length = remote.pin.length;
-    let mut block = Vec::with_capacity(BLOCK);
-    let (mut at, mut sniffed) = (start, start > 0);
+    let sniff = (start == 0).then(|| Orb::new(status, &all, true));
+    stream(response, start, Vec::with_capacity(BLOCK), sniff, remote.pin.length, remote.policy.share.patience().idle, out).await
+}
+
+async fn stream(
+    mut response: web::Response,
+    start: u64,
+    mut block: Vec<u8>,
+    mut sniff: Option<Orb<'_>>,
+    length: u64,
+    idle: Duration,
+    out: &async_channel::Sender<Piece>,
+) -> Result<(), String> {
+    let mut at = start;
     loop {
         let chunk = response.next_chunk(idle).await.map_err(super::Stop::message)?;
         let done = chunk.is_none();
@@ -362,14 +407,16 @@ async fn pump(remote: &Remote, from: u64, out: &async_channel::Sender<Piece>) ->
         if at + block.len() as u64 > length {
             return Err(format!("the media response runs past its {length} bytes"));
         }
-        if !sniffed && (block.len() >= orb::SNIFFED || done) {
-            match Orb::new(status, &all, true).check(&block, done) {
-                Verdict::Allowed => sniffed = true,
+        if let Some(orb) = &sniff
+            && (block.len() >= orb::SNIFFED || done)
+        {
+            match orb.check(&block, done) {
+                Verdict::Allowed => sniff = None,
                 Verdict::Blocked(why) => return Err(why.into()),
                 Verdict::Wants(_) => return Err("ORB: the media response does not pass on its first bytes".into()),
             }
         }
-        while sniffed && block.len() >= BLOCK {
+        while sniff.is_none() && block.len() >= BLOCK {
             let rest = block.split_off(BLOCK);
             if !send(out, Piece::Block(std::mem::replace(&mut block, rest))).await {
                 return Ok(());
@@ -380,9 +427,10 @@ async fn pump(remote: &Remote, from: u64, out: &async_channel::Sender<Piece>) ->
             if at + block.len() as u64 != length {
                 return Err(format!("the media response ended at byte {} of {length}", at + block.len() as u64));
             }
-            if (!block.is_empty() && !send(out, Piece::Block(block)).await) || !send(out, Piece::End).await {
+            if !block.is_empty() && !send(out, Piece::Block(block)).await {
                 return Ok(());
             }
+            send(out, Piece::End).await;
             return Ok(());
         }
     }

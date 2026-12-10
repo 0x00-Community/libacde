@@ -653,9 +653,16 @@ async fn opaque(
     let complete = ntex::time::timeout(patience.whole, buffered)
         .await
         .map_err(|()| Stop::Failed(format!("the response did not end within {} s", patience.whole.as_secs())))??;
-    drop(response);
-    let streamed = pin.filter(|_| !complete).map(|pin| MediaResource::new(url.clone(), sent, policy, proxies, pin, status == 206));
-    let sealed = (destination.seals() && streamed.is_none()).then_some((body, held));
+    let (streamed, rest, sealed) = match pin.filter(|_| !complete) {
+        Some(pin) => {
+            let (media, rest) = MediaResource::new(url.clone(), sent, policy, proxies, pin, status == 206).answered(response, body, held);
+            (Some(media), rest, None)
+        }
+        None => {
+            drop(response);
+            (None, None, destination.seals().then_some((body, held)))
+        }
+    };
     let hidden =
         Event::Response { status: 0, status_text: String::new(), headers: Vec::new(), url: String::new(), redirected: false, tainting: Tainting::Opaque };
     if !events.emit(hidden).await {
@@ -675,6 +682,9 @@ async fn opaque(
     }
     if !events.emit(Event::End).await {
         return Err(Stop::Gone);
+    }
+    if let Some(rest) = rest {
+        rest.await;
     }
     Ok(())
 }

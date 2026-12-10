@@ -67,6 +67,7 @@ fn site(length: u64, ranges: bool, later: Later) -> Site {
 
 struct Server {
     port: u16,
+    client: FetchClient,
     ranges: Arc<Mutex<Vec<Option<String>>>>,
     written: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
@@ -172,7 +173,8 @@ fn serve(site: Site) -> Server {
             }
         }
     });
-    Server { port, ranges, written, stop }
+    let client = FetchClient::with_proxies(Arc::new(proxy::Fixed(vec![proxy::Hop::Direct])));
+    Server { port, client, ranges, written, stop }
 }
 
 fn media_policy() -> Policy {
@@ -192,11 +194,14 @@ fn media_policy() -> Policy {
 }
 
 fn fetched(server: &Server) -> Vec<Event> {
+    fetched_with(server, media_policy())
+}
+
+fn fetched_with(server: &Server, policy: Policy) -> Vec<Event> {
     let url = format!("http://localhost:{}/clip.mp4", server.port);
-    let exchange = Exchange::new(Dial::Web { policy: media_policy(), url }, "GET".into(), String::new(), Vec::new(), None).expect("a request");
+    let exchange = Exchange::new(Dial::Web { policy, url }, "GET".into(), String::new(), Vec::new(), None).expect("a request");
     let (sender, events) = async_channel::bounded(8);
-    let client = FetchClient::with_proxies(Arc::new(proxy::Fixed(vec![proxy::Hop::Direct])));
-    client.exchange(exchange, sender);
+    server.client.exchange(exchange, sender);
     let mut all = Vec::new();
     loop {
         let receiver = events.clone();
@@ -258,6 +263,59 @@ fn a_media_response_past_the_opaque_cap_is_read_by_range_with_a_bounded_buffer()
     std::thread::sleep(Duration::from_millis(200));
     let written = server.written.load(Ordering::Acquire);
     assert!(written < LARGE / 2, "the server sent {written} of {LARGE} bytes; the body is never read whole");
+}
+
+#[test]
+fn a_media_response_read_from_its_start_is_read_from_the_first_answer_without_asking_again() {
+    let length = 40 * BLOCK as u64 + 999;
+    let server = serve(site(length, true, Later::Same));
+    let reader = opened(&server);
+    let mut at = 0;
+    while at < length {
+        let len = (300_000).min((length - at) as usize);
+        assert_eq!(read(&reader, at, len).expect("the bytes"), expected(at, len), "bytes {at}..+{len}");
+        at += len as u64;
+    }
+    let ranges = server.ranges.lock().expect("the log").clone();
+    assert_eq!(ranges, [Some("0".to_owned())], "the answer that passed ORB carries on to the player");
+    assert_eq!(reader.requests(), 0);
+    assert!(reader.buffered() <= CACHED_BLOCKS * BLOCK);
+}
+
+#[test]
+fn a_media_resource_dropped_unopened_lets_its_first_answer_go_and_its_charge() {
+    let share = Share::new(Box::leak(Box::new(super::super::Pool::new(64 << 20))), 128 << 20, 32 << 20, super::super::Patience::default());
+    let server = serve(site(LARGE, true, Later::Same));
+    let events = fetched_with(&server, Policy { share: share.clone(), ..media_policy() });
+    let Some(Event::SealedMedia(media)) = events.into_iter().nth(1) else { panic!("a media resource") };
+    assert_eq!(share.held(), FEED_BOUND, "what the first answer may buffer before it is read is the page's");
+    std::thread::sleep(Duration::from_millis(200));
+    let parked = server.written.load(Ordering::Acquire);
+    assert!(parked < 8 << 20, "an answer nobody reads waits: {parked} bytes sent");
+    drop(media);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while share.held() != 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(share.held(), 0);
+    std::thread::sleep(Duration::from_millis(300));
+    let after = server.written.load(Ordering::Acquire);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(server.written.load(Ordering::Acquire), after, "the connection is let go");
+}
+
+#[test]
+fn opening_a_media_resource_moves_the_charge_of_its_first_answer_to_the_reader() {
+    let share = Share::new(Box::leak(Box::new(super::super::Pool::new(64 << 20))), 128 << 20, 32 << 20, super::super::Patience::default());
+    let server = serve(site(LARGE, true, Later::Same));
+    let events = fetched_with(&server, Policy { share: share.clone(), ..media_policy() });
+    let Some(Event::SealedMedia(media)) = events.into_iter().nth(1) else { panic!("a media resource") };
+    let reader = media.open().expect("room for its buffer");
+    assert_eq!(share.held(), charge(LARGE), "charged once, by the reader");
+    assert_eq!(read(&reader, 0, 1000).expect("the first bytes"), expected(0, 1000));
+    assert_eq!(server.ranges.lock().expect("the log").len(), 1);
+    drop(reader);
+    assert_eq!(share.held(), 0);
 }
 
 #[test]
