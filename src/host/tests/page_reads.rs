@@ -154,10 +154,22 @@ export default async function (n) {
     if (typeof loaded === 'string' && loaded.includes(MARKER)) leaks.push(`import ${url}`)
   }
   const ownModule = await import('http://acde.local/own.mjs').then((m) => m.default, (e) => String(e))
-  for (const url of ['http://acde.local/secret.txt', 'http://acde.local/link.txt', 'http://acde.local/storage/seal.key']) {
-    const opened = attempt(() => n.audio.openVideo(1, 1, url))
-    if (opened !== null && opened !== undefined) leaks.push(`openVideo ${url}`)
+  const opening = (name, url) => {
+    try {
+      const opened = n.audio[name](1, 1, url)
+      opened?.catch?.(() => {})
+      return opened === null || opened === undefined ? 'refused' : 'opened'
+    } catch (error) {
+      return /no audio output/.test(String(error?.message ?? error)) ? 'opened' : `threw ${error?.message ?? error}`
+    }
   }
+  for (const name of ['openVideo', 'openMedia']) {
+    for (const url of ['http://acde.local/secret.txt', 'http://acde.local/link.txt', 'http://acde.local/storage/seal.key', 'http://acde.local/%2e%2e/secret.txt', 'file:///tmp/j8probe/secret.txt']) {
+      const opened = opening(name, url)
+      if (opened !== 'refused') leaks.push(`${name} ${url} ${opened}`)
+    }
+  }
+  const ownMedia = ['openVideo', 'openMedia'].map((name) => opening(name, 'http://acde.local/index.html'))
   const sys = n.sys ?? {}
   for (const name of ['readFile', 'readText', 'readDir', 'stat', 'exists', 'env', 'homedir', 'cwd', 'getuid', 'stdout', 'stderr']) {
     if (typeof sys[name] === 'function') leaks.push(`sys.${name}`)
@@ -172,7 +184,7 @@ export default async function (n) {
   const given = attempt(() => (n.host.addAppScheme('given', true), true))
   const served = attempt(() => (n.host.addAppScheme('served', true), true))
   const page = attempt(() => n.host.readPage())
-  globalThis.seen = JSON.stringify({ ownSeen, ownMap, ownModule, created, again, leaks, foreignAlias, ownAlias, aliased, given, served, page })
+  globalThis.seen = JSON.stringify({ ownSeen, ownMap, ownModule, ownMedia, created, again, leaks, foreignAlias, ownAlias, aliased, given, served, page })
 }
 "#;
 
@@ -186,6 +198,7 @@ fn no_reader_a_page_reaches_leaves_its_app_package() {
     assert_eq!(seen["ownSeen"], true, "the page still reads its own files: {seen}");
     assert_eq!(seen["ownMap"], true, "and its own source maps: {seen}");
     assert_eq!(seen["ownModule"], "own", "the page still imports its own modules: {seen}");
+    assert_eq!(seen["ownMedia"], serde_json::json!(["opened", "opened"]), "a video or a sound still opens the app's own files: {seen}");
     assert_eq!(seen["created"], true, "{seen}");
     assert_eq!(seen["again"], serde_json::Value::Null, "a second createDocument is refused: {seen}");
     assert_eq!(seen["foreignAlias"], serde_json::Value::Null, "an alias to another origin is refused: {seen}");

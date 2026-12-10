@@ -668,6 +668,7 @@ export interface AudioNative {
   channelData(buffer: number): Float32Array[]
   releaseBuffer(buffer: number): void
   openMedia(media: number, node: number, body: Uint8Array | number): Promise<{ duration: number; sampleRate: number; numberOfChannels: number }>
+  openMedia(media: number, node: number, url: string): Promise<{ duration: number; sampleRate: number; numberOfChannels: number }> | null
   media(media: number, op: number, value: number): void
   mediaTime(media: number): number
   closeMedia(media: number): void

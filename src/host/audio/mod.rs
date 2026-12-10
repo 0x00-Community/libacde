@@ -336,7 +336,17 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     }
     "openMedia" => fn open_media(args) {
         let (media, node) = (args.u32(0), args.u32(1));
-        let Some(taken) = fetched(args, 2, node) else { return Err(Error::new(ErrorKind::Type, "audio.openMedia: neither bytes nor a held response")) };
+        let taken = if args.is_string(2) {
+            match asset(&args.string(2)) {
+                Some(taken) => taken,
+                None => return Ok(Value::Null),
+            }
+        } else {
+            match fetched(args, 2, node) {
+                Some(taken) => taken,
+                None => return Err(Error::new(ErrorKind::Type, "audio.openMedia: neither bytes, a held response nor a URL")),
+            }
+        };
         let Some(web) = web() else { return Err(no_output()) };
         let time = Arc::new(AtomicU64::new(0f64.to_bits()));
         with_state(|s| s.media.insert(media, time.clone()));
@@ -357,8 +367,8 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     "openVideo" => fn open_video(args) {
         let (media, node) = (args.u32(0), args.u32(1));
         let taken = if args.is_string(2) {
-            match crate::host::dom::open_asset(&args.string(2)) {
-                Some(file) => Ok(Fetched { body: Body::File(file), foreign: *crate::host::origin::current().origin() != crate::host::origin::Origin::home() }),
+            match asset(&args.string(2)) {
+                Some(taken) => taken,
                 None => return Ok(Value::Null),
             }
         } else {
@@ -851,6 +861,11 @@ impl Body {
 struct Fetched {
     body: Body,
     foreign: bool,
+}
+
+fn asset(url: &str) -> Option<Result<Fetched, String>> {
+    let file = crate::host::dom::open_asset(url)?;
+    Some(Ok(Fetched { body: Body::File(file), foreign: *crate::host::origin::current().origin() != crate::host::origin::Origin::home() }))
 }
 
 fn fetched(args: &mut dyn crate::host::binding::Args, at: usize, node: u32) -> Option<Result<Fetched, String>> {

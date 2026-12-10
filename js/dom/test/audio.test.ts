@@ -72,7 +72,13 @@ function fakeAudio() {
     },
     channelData: () => [new Float32Array(4800).fill(0.5), new Float32Array(4800)],
     releaseBuffer: record('releaseBuffer'),
-    openMedia(id: number, node: number, body: Uint8Array | number) {
+    openMedia(id: number, node: number, body: Uint8Array | number | string) {
+      if (typeof body === 'string') {
+        if (!body.endsWith('/packaged.mp3')) return null
+        calls.push({ name: 'openMedia', args: [id, body, node] })
+        media.set(id, 0)
+        return Promise.resolve({ duration: 4600, sampleRate: 44100, numberOfChannels: 2 })
+      }
       calls.push({ name: 'openMedia', args: [id, typeof body === 'number' ? 'held' : body.length, node] })
       if (typeof body !== 'number' && body[0] !== 0x52) return Promise.reject(new Error('unsupported audio'))
       media.set(id, 0)
@@ -525,6 +531,18 @@ test('preload=none: the element waits for play() before it fetches', async () =>
   assert.equal(w.run('a.networkState'), 1)
   assert.equal(await w.run<Promise<string>>('a.play().then(() => "ok", (e) => e.name)'), 'ok')
   assert.equal(audio.named('openMedia').length, 1)
+  w.close()
+})
+
+test('an <audio> of a packaged file is opened by its URL, to be read from disk as it plays', async () => {
+  const { web: w, audio } = web()
+  w.run(`document.body.innerHTML = '<audio id="a" src="/sounds/packaged.mp3"></audio>'; ${LISTEN('a')}; globalThis.a = document.getElementById('a')`)
+  assert.equal(await w.run<Promise<string>>('a.play().then(() => "ok", (e) => e.name)'), 'ok')
+  const opened = audio.named('openMedia')
+  assert.equal(opened.length, 1)
+  assert.match(String(opened[0]![1]), /\/sounds\/packaged\.mp3$/)
+  assert.equal(w.run('a.duration'), 4600)
+  assert.equal(w.run('a.error'), null)
   w.close()
 })
 

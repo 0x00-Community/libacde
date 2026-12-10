@@ -204,8 +204,8 @@ export class HTMLMediaElement extends HTMLElement {
     return native.openMedia(media, idOf(this), body)
   }
 
-  [OPEN_FILE](_native: AudioNative, _media: number, _url: string): Promise<Opened> | null {
-    return null
+  [OPEN_FILE](native: AudioNative, media: number, url: string): Promise<Opened> | null {
+    return native.openMedia(media, idOf(this), url)
   }
 
   [OPENED](_media: number, _info: Opened, _fresh: boolean): void {}
