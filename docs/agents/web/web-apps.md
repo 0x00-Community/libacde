@@ -200,15 +200,27 @@
   嗅出是音视频、或 MIME 是 `audio/*` / `video/*` 的 2xx 回应 (206 要从 0 开始), HTML / JSON / 文本照拦. 页面只拿句柄, 句柄绑着发请求的元素
   (请求选项 `consumer` = 节点 id; 整份封存的媒体回应也绑, 没绑元素的媒体回应谁也兑换不了), `openMedia` / `openVideo` 用 `sealed::take_for(…, Media, 节点)` 兑换, 别的元素和别的用途拿不到.
   - 回应怎么留在 Rust (runtime `fetch/media.rs`): no-cors 的媒体请求带 `Range: bytes=0-` 和 `Accept-Encoding: identity`. 第一次回应是
-    200 带 `Content-Length` 或 206 带 `bytes 0-…/总长`、没压缩, 就只读到 ORB 判完 (前 1 KiB), 断开, 封存一个 `MediaResource`
+    200 带 `Content-Length` 或 206 带 `bytes 0-…/总长`、没压缩, 就只读到 ORB 判完 (前 1 KiB), 封存一个 `MediaResource`
     (最终 URL、请求头、总长、MIME、`ETag` / `Last-Modified`); 读不出总长的 (分块传输、`*` 总长、压缩) 仍整份读进 Rust, 64 MiB 封顶.
-    `openVideo` 把它开成 `Reader` 交给播放器当 `media::Source::Ranged`: AVFoundation 的资源加载器 / GStreamer 的 `giostreamsrc` 按偏移读,
+    这次回应不断开 (`MediaResource::answered`): 发完 `End` 后 exchange 接着把它按块送进有界通道, 当 `Reader` 的第一路, 从头放不再另发请求.
+    还没打开时这一路能存的 3 块记在页面份额里, 打开时转成 `Reader` 自己的份额; 没打开就丢掉时中止这一路、放掉连接, 打开了没人读就和别的路一样等 15 s 放掉.
+    `openVideo` / `openMedia` 把它开成 `Reader` 交给播放器当 `media::Source::Ranged`: AVFoundation 的资源加载器 / GStreamer 的 `giostreamsrc` / symphonia 按偏移读,
     `Reader` 按 256 KiB 一块缓存, 最多 32 块 (8 MiB, 最久没用的先丢), 同时最多 3 路请求各管一个读位置 (音、视频交错读时不来回重连),
     每路最多 2 块在路上; 打开时在页面份额里记文件长度 (按 256 KiB 取整), 最多 (32 + 3 × 3) × 256 KiB, 短视频多的页面不会被记满. 读到缓存外、离已有一路 8 块以上的位置就另开一路 `Range: bytes=N-`.
     后来的每一路都要是同一份: 206 的起点和总长对得上 (服务器不认 Range 回 200 就从头读, 之后都从头读), `ETag` / `Last-Modified` 没变,
     不压缩, MIME 不是 HTML / JSON / XML / 文本 / 脚本 / 不嗅探的类型且是 `audio/*` / `video/*` 或和第一次一样; 不是就报错, 不交字节.
     起点为 0 的那路照样再过一遍 ORB 嗅探. 播放器释放时 `close()` 叫醒所有等着的读, 之后的读都以 `ConnectionAborted` 失败 (不用 `Interrupted`: `Source::fill_at` 会重试它).
-  - `<audio>` 的解码 (symphonia) 在混音线程里从内存读, 不能等网络, 所以别的源的 `<audio>` 仍整份读进 Rust: 超过 64 MiB 的加载失败.
+    `<audio>` seek 时 `interrupt()` 让等在停住的网络上的那次读马上以错误返回 (同样不是 `Interrupted`), 读线程丢掉它, 按新位置重开; 视频的后端不用它.
+  - `<audio>` (src/host `audio/mod.rs` `openMedia`, src/media `sound.rs`): `Player::sound` 用 symphonia 在自己的读线程 (`acde-audio`) 里解,
+    转成 48 kHz 立体声 (Hermite 重采样, 分块接着算) 进和视频一样的有界队列 (领先半秒), 混音线程只经 `VideoSound` 从队列取, 不解码、不读网络:
+    网络跟不上时这个元素那几个 quantum 是静音、媒体时间停住, 混音器照常走; seek、循环、释放也不等网络. 别的源的 (`Source::Ranged`) 用
+    symphonia 的粗略 seek (MP3 按字节比例跳到附近再往后找帧, 不从头扫), 没有帧数时按开头几帧的平均长度估 (MP3) 或报 NaN, 不为时长扫全文件;
+    内存里的精确 seek, 没有帧数时扫一遍算时长. 只有声音的媒体放完队列就结束, 不等估出来的时长. 开好前等第一段 PCM (最多 10 s), 第一段就解不出时打开失败.
+    同源的 `<audio>` 也走这条路 (以前在混音线程里从内存解).
+  - 失败: 别的源的媒体 (句柄) 打开失败, 不管是兑换不到、份额记不下、截断、不是音视频还是第一段解不出, 一律和取不到一样: `MEDIA_ERR_NETWORK` (2)、
+    `Failed to fetch`, `play()` 的拒绝文本也一样 (Rust `audio/mod.rs` `unloadable` 换成固定的错, acde-dom 再按 `opaque` 换一次, 同步抛的也算);
+    细节只写进 Rust 的 debug 日志 (`media` / `media::remote`). 页面自己的字节打开失败仍是 `MEDIA_ERR_SRC_NOT_SUPPORTED` 带原因.
+    整份封存的媒体回应的份额跟着字节进播放器 (`Player::keeping`), 播放器释放才还; 页面自己给的字节 (同源取来的、`data:` / `blob:`) 是页面的内存, 不记份额.
   这样开的视频不干净: `Picture` 每帧带着 `foreign` 交给 `video_image`, 视频节点记进 `Ids.foreign`, 换成干净的来源或清掉画面时移除. 带 `crossorigin`
   的走 CORS, 服务器不给 `Access-Control-Allow-Origin` 就加载失败 (`MEDIA_ERR_NETWORK`). 同源地址重定向到别的源也算不干净.
   `data:`、页面自己的 `blob:`、包里的文件、同源和过了 CORS 的视频干净. 不干净的视频当来源时: `drawImage` 让 canvas tainted,
@@ -361,7 +373,7 @@
       尾巴没完的节点不回收、算作还活着.
     - 对 Chrome: 同一段脚本 (`OfflineAudioContext`, 每种节点) 在 Chrome 和 acdev 里各跑一遍, 结果对比见 libacde 提交信息.
 - **视频** (src/media `acde-media`): 用系统的框架解码, 不随包带编解码器 (不链接 ffmpeg).
-  - `Player::open(source)` (`Source::Bytes` 内存里的字节, 或 `Source::File` 打开的文件, 按字节范围读, 不整份读进内存) 探出 `Info {duration, width, height, audio, video}`, 每个轨一条读线程 (`acde-video` / `acde-video-audio`) 各自往
+  - `Player::open(source)` (`Source::Bytes` 内存里的字节, `Source::File` 打开的文件, 或 `Source::Ranged` 按范围取的远程回应, 按字节范围读, 不整份读进内存) 探出 `Info {duration, width, height, audio, video}`, 每个轨一条读线程 (`acde-video` / `acde-video-audio`; `Player::sound` 只有声音, `acde-audio`) 各自往
     有界队列里解: 视频 RGBA 帧 (领先 4 帧), 音频 48 kHz 立体声 f32 交错 (领先半秒). 两个轨分开读, 不会一个轨满了卡住解封装器让另一个轨饿死.
     `seek(t)`: 清队列, 两条线程都停下后由最后一条重启解码器. 消费方拉: `take_audio` (混音器线程)、`frame_at(t)` (取到时间的最后一帧,
     更早的丢掉)、`first_frame` (等第一帧, 给海报帧和尺寸).
@@ -395,7 +407,7 @@
     src/host `dom.rs` `open_asset` 用和 `fetch` 同一个 `Assets::file` 找文件 (解开符号链接后核对仍在目录里), 打开后交 `Source::File`,
     播放时只按范围读要的部分, 1 GB 的壁纸视频不再整份进内存. 找不到 (别的源、`blob:` / `data:`、后端路径) 时 `openVideo` 同步回 `null`,
     退回 `loadResource`: 整份取来再交字节或封存的句柄 (见上面「音视频」). 开发工具 `route` 拦了这个地址时走 `fetch`, 让假的回应生效. 按文件开的不经 `fetch`,
-    所以不出现在网络记录里. `file:` 地址的视频还没有 (`loadResource` 不给 `file:`). `<audio>` 仍整份取 (symphonia 从内存解).
+    所以不出现在网络记录里. `file:` 地址的视频还没有 (`loadResource` 不给 `file:`). `<audio>` 还不按文件开: 同源的整份取来交字节, 别的源的按范围读 (见上面「音视频」).
   - 解析出来的 (`loadPage`、`innerHTML` / `outerHTML` / `insertAdjacentHTML`) 和克隆出来的 (`cloneNode` / `importNode`) `<video>` /
     `<audio>` 有 `src` 或 `<source>` 就自己开始加载 (标准: 设了 `src` 就跑加载算法), `preload="none"` 且没有 `autoplay` 时发 `loadstart` 和
     `suspend` 后停在 `NETWORK_IDLE`, 等 `play()` 再取. 还没有: 海报图 (`poster`)、`seeked` 等到新位置的帧画出来再发、文字轨、MSE.
