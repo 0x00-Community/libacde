@@ -3,6 +3,8 @@ import { describe, test } from 'node:test'
 import { AppBackend, BackendCalls, BackendPlace, BackendReload, SharedBackend, type BackendHandle } from '../src/backend/backend.ts'
 import { bindNatives } from '../../page/src/sys/natives.ts'
 import { NAVIGATION } from '../../page/src/webapp.ts'
+import { LaunchArgs } from '../src/args.ts'
+import { BackendKeeper } from '../src/manager/keeper.ts'
 import { NO_SETTINGS } from '../../page/src/sys/settings.ts'
 import { endGroup, process } from '../../page/src/sys/process.ts'
 
@@ -354,5 +356,20 @@ describe('an app whose backend lives by itself (lifetime: self)', () => {
     spawned[0]!.exit(0, null)
     await stopping
     await SharedBackend.stopAll()
+  })
+})
+
+describe('the process that keeps an app backend for its session (launcher backend <id>)', () => {
+  test('is a launcher kind of its own that names its app', () => {
+    assert.deepEqual([LaunchArgs.parse(['backend', 'board']).kind, LaunchArgs.parse(['backend', 'board']).app], ['backend', 'board'])
+    assert.throws(() => LaunchArgs.parse(['backend']), /backend needs an id or a folder/)
+  })
+
+  test('takes only a backend welcome for an app that has a backend', () => {
+    const welcome = (kind: string, backend: unknown) =>
+      ({ kind, dir: '/pkg', resources: [], app: { id: 'board', ...(backend !== undefined && { backend }) } }) as never
+    assert.equal(BackendKeeper.found(welcome('backend', { entry: '/server.js', port: 3000 })).app.id, 'board')
+    assert.throws(() => BackendKeeper.found(welcome('app', { entry: '/server.js', port: 3000 })), /started this process as app, not backend/)
+    assert.throws(() => BackendKeeper.found(welcome('backend', undefined)), /no app with a backend/)
   })
 })

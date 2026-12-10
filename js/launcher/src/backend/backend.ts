@@ -164,6 +164,10 @@ export interface BackendHandle {
 export type ReloadCause = 'built' | 'same' | 'page' | 'navigation'
 
 export const BackendReload = {
+  ofDev(data: unknown): ReloadCause {
+    return typeof data === 'object' && data !== null && (data as Record<string, unknown>)['backend'] === 'same' ? 'same' : 'built'
+  },
+
   ofPage(given: unknown): ReloadCause {
     return typeof given === 'object' && given !== null && (given as { navigation?: unknown }).navigation === true ? 'navigation' : 'page'
   },
@@ -197,12 +201,17 @@ export class AppBackend implements BackendHandle {
   readonly #host: BackendHost | null
   readonly #policy: ExitPolicy
   readonly #over: () => void
+  readonly #gaveUp: () => void
 
-  constructor(found: Found, host: BackendHost | null = null, policy: ExitPolicy = () => 'restart', over: () => void = () => undefined) {
+  constructor(
+    found: Found, host: BackendHost | null = null, policy: ExitPolicy = () => 'restart', over: () => void = () => undefined,
+    gaveUp: () => void = () => undefined,
+  ) {
     this.#found = found
     this.#host = host
     this.#policy = policy
     this.#over = over
+    this.#gaveUp = gaveUp
   }
 
   get #app(): AppManifest {
@@ -361,6 +370,7 @@ export class AppBackend implements BackendHandle {
     this.#crashes = [...this.#crashes.filter((time) => now - time < AppBackend.CRASH_WINDOW_MS), now]
     if (this.#crashes.length > AppBackend.RESTARTS) {
       this.#report(`stopped ${this.#crashes.length} times in a minute (${why}); not started again until the app reloads`, Level.Warn)
+      this.#gaveUp()
       return
     }
     this.#report(`stopped (${why}); starting it again`, Level.Warn)

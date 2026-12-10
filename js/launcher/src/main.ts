@@ -26,6 +26,7 @@ import {
 } from './manager/manager'
 import { WindowSnapshots, type ShellEvent } from './app/events'
 import { holdTheLoop, ServiceHost } from './manager/service'
+import { BackendKeeper } from './manager/keeper'
 import { DevChannel, type DevOpen, type DevOpened, type DevShell, type DevTarget } from './dev/dev'
 import { DevTrace } from './devtrace'
 import { DevToolsEndpoint, type NativeDevTools } from './dev/devtools'
@@ -511,10 +512,6 @@ class Launcher {
     return true
   }
 
-  static #backendSame(data: unknown): boolean {
-    return typeof data === 'object' && data !== null && (data as Record<string, unknown>)['backend'] === 'same'
-  }
-
   async #devReload(hot: boolean, cause: ReloadCause = 'built'): Promise<void> {
     if (hot) return void this.#thread?.post({ type: 'devhot' })
     if (this.#closing || this.#reloading) return
@@ -651,7 +648,7 @@ class Launcher {
       else if (event.type === 'devrequest') void this.#dev.request(String(event['key'] ?? ''))
       else if (event.type === 'devtools') this.#devtools.pressed()
       else if (!this.#desktop && (event.type === 'menuselect' || event.type === 'shortcut')) this.#appKey(event)
-      else if (event.type === 'devreload') void this.#devReload(event['title'] === 'hot', Launcher.#backendSame(event['data']) ? 'same' : 'built')
+      else if (event.type === 'devreload') void this.#devReload(event['title'] === 'hot', BackendReload.ofDev(event['data']))
       else if (event.type === 'devbuild') this.#dev.built(event, Log.clock())
       else if (this.#desktop && !this.#panels.placed(event)) this.#toDesktop(this.#snapshots.toDesktop(event))
     }
@@ -779,6 +776,10 @@ export default async function launch(natives: LauncherNatives): Promise<void> {
       const host = new ServiceHost(manager, manager.welcome, natives.native as unknown as Record<string, unknown>)
       await host.start()
       process.exit(await host.run())
+    }
+    if (args.kind === 'backend') {
+      if (!manager) throw new Error('backend needs the session manager (ACDE_MANAGER_FD)')
+      process.exit(await new BackendKeeper(manager).run())
     }
     if (manager && args.kind === 'lock') throw new Error('lock is the lock page preview of acdev dev; in a session the manager opens the lock page')
     if (!manager && args.kind === 'desktop') process.exit(await localDesktop(args, Launcher.localParts(natives, args)))

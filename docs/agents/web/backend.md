@@ -36,6 +36,14 @@
     单应用会话只有一个窗口: 窗口关掉启动器就结束, `run()` 末尾 `SharedBackend.stopAll()` 停掉后端; 后端自己结束 (`app.quit()`) 时启动器跟着结束 (`BackendHost.ended`),
     窗口不留在一个已经没了的主进程上 (还没有「没有窗口的单应用」).
   - 启动器结束时只删自己应用的 socket 目录; 运行时 pid 目录空了才删 (同一进程里几个应用的启动器不再互相删 socket).
+- **会话管的后端** (Dopame 会话; 启动器 `backend <应用编号|包目录>`, `js/launcher/src/manager/keeper.ts` `BackendKeeper`): 会话里每个窗口是一个进程、各在自己的沙箱里,
+  沙箱随实例结束整个结束, 后端放在哪个实例里都会随它没掉, 所以由会话管家按应用起一个只管后端的启动器: 第一个实例起来时起它, 最后一个实例结束后 (等管家里的一个值, 先是 0) 给它
+  SIGTERM. 它以这个应用的身份 (实例号 0, 没有窗口) 连管家, 欢迎消息的 `kind` 是 `backend`, 其余同应用的; 管家不把它当成运行中的实例 (不聚焦、不接新的请求).
+  进程里只有一个 `AppBackend`: 起后端、崩了重起, 一分钟内第 4 次崩溃后不再起并以 1 退出; 后端的调用通道照旧, `choose` 经管家的 `fs.choose`, `open` 经 `apps.open`
+  (`newWindow: true`), `messageBox` 用宿主的; `devreload` 事件按 `BackendReload.ofDev` 重起或不动; SIGTERM / SIGINT / SIGHUP 或管家断开时停掉后端的进程组, 以 0 退出.
+  套接字目录由管家给 (`ACDE_APP_SOCKETS`, 每个用户每个应用一个, 宿主上 `$XDG_RUNTIME_DIR/acde/apps/<应用编号>/sockets`, 沙箱里 `/run/acde/app/sockets`;
+  `BackendPlace.socketDir` 有这个变量就用它, 只清里面的 socket, 不删目录). 同一应用的实例在环境里拿到 `ACDE_APP_BACKEND=shared` (`SessionBackend`): 不起后端,
+  重载也不动它, 只连这个目录; 没有这个变量的实例照旧自己起. 这样清单的 `multiple` 只表示能开几个窗口, 不会有两个后端写同一个数据目录 (libacde#102).
 - **后端的调用通道** (unix, `sys.spawn` 的 `calls: true` + 第五个回调, src/host `child.rs` `CallLink`; 启动器 `BackendCalls`、`launcher/src/backend/calls.ts`):
   后端不经页面直接请运行时做事 (Electron 主进程的 `dialog.showOpenDialogSync`: 页面正卡在 `sendSync` 里, 借不到页面). 运行时 (`sys().answer` 在、不是 Windows 的后端) 起后端时
   另给三个 fd, 环境里 `ACDE_APP_CALLS=fd`: 3 = 运行时 → 后端, 非阻塞调用的回答; 4 = 后端 → 运行时, 调用; 5 = 运行时 → 后端, 阻塞调用的回答. 都是 socketpair 的一端

@@ -14,7 +14,7 @@ export interface ServiceShape {
 
 export interface Welcome {
   readonly api: number
-  readonly kind: 'app' | 'desktop' | 'service'
+  readonly kind: 'app' | 'desktop' | 'service' | 'backend'
   readonly level: string
   readonly dir: string
   readonly app?: AppManifest
