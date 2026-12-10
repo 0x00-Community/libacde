@@ -29,8 +29,8 @@ export const BackendPlace = {
 
   clearSockets(id: string): void {
     const given = BackendPlace.env('ACDE_APP_SOCKETS')
-    if (!given) return rmSync(BackendPlace.socketDir(id), { recursive: true, force: true })
-    for (const name of readDirOr(given)) rmSync(join(given, name), { recursive: true, force: true })
+    const names = given ? readDirOr(given).map((name) => join(given, name)) : [BackendPlace.socketDir(id)]
+    for (const path of names) rmSync(path, { recursive: true, force: true })
   },
 
   dataDir(id: string): string {
@@ -177,6 +177,7 @@ export const BackendReload = {
 
 export class AppBackend implements BackendHandle {
   static of(found: Found, host: BackendHost | null = null): BackendHandle {
+    if (BackendPlace.env(SessionBackend.ENV) === 'shared') return new SessionBackend(found.app.id)
     return SharedBackend.acquire(found, host)
   }
 
@@ -479,5 +480,30 @@ export class SharedBackend implements BackendHandle {
     SharedBackend.#shared.delete(id)
     await entry.backend.close()
     if (entry.self) entry.host?.ended?.()
+  }
+}
+
+export class SessionBackend implements BackendHandle {
+  static readonly ENV = 'ACDE_APP_BACKEND'
+  readonly running = true
+  readonly keepsOnReload = true
+  readonly #id: string
+
+  constructor(id: string) {
+    this.#id = id
+  }
+
+  init(): BackendInit {
+    return { sockets: BackendPlace.socketDir(this.#id) }
+  }
+
+  start(): void {}
+
+  restart(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  close(): Promise<void> {
+    return Promise.resolve()
   }
 }

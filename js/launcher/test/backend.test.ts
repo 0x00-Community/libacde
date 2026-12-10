@@ -145,6 +145,25 @@ describe('the lifetime of an app backend', () => {
   })
 })
 
+describe('an instance whose session runs the backend (ACDE_APP_BACKEND=shared)', () => {
+  test('starts none, keeps nothing over reloads and reaches the socket folder the session names', async () => {
+    process.env['ACDE_APP_BACKEND'] = 'shared'
+    process.env['ACDE_APP_SOCKETS'] = '/run/acde/app/sockets'
+    try {
+      const found = { dir: '/pkg', resources: [], app: { id: 'board', backend: { entry: '/app/board/backend/server.js', port: 3000 } } } as never
+      const backend = AppBackend.of(found)
+      assert.deepEqual([backend.running, backend.keepsOnReload], [true, true])
+      assert.deepEqual(backend.init(), { sockets: '/run/acde/app/sockets' })
+      assert.equal(SharedBackend.users('board'), 0)
+      await backend.restart()
+      await backend.close()
+    } finally {
+      delete process.env['ACDE_APP_BACKEND']
+      delete process.env['ACDE_APP_SOCKETS']
+    }
+  })
+})
+
 describe('what a reload does to the backend', () => {
   const handle = (keepsOnReload: boolean, running = true) => {
     const restarts: unknown[] = []
