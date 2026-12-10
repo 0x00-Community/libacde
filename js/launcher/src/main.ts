@@ -18,7 +18,8 @@ import { PageCalls } from './app/page'
 import { Lending } from './app/lending'
 import type { WireMenu } from '../../page/src/contract'
 import { LaunchArgs } from './args'
-import { askDialog, asked, refused, route, shotData, unsupported, wallpaperOf, wantsData, type ShotSize } from './app/calls'
+import { askDialog, refused, route, unsupported, wallpaperOf } from './app/calls'
+import { windowsCall, type WindowCallsHost } from './app/windows'
 import {
   APP_PAGE_EVENTS, rejectingCalls, sessionOf, windowGrant, type ManagerEvent, type ManagerLink, type ServiceShape, type Session,
 } from './manager/manager'
@@ -31,7 +32,7 @@ import { managerRelay, type DevRelay } from './dev/relay'
 import { Inspect, type InspectHost, type InspectShell, type PlaceChange, type PlayEvent } from './dev/inspect'
 import { GuestWindows } from './dev/guest'
 import { standalone } from './standalone'
-import { DesktopPanels, rect } from './panels'
+import { DesktopPanels } from './panels'
 import type { Fresh, Seat } from './local/session'
 import { localDesktop, type LocalDesktopParts } from './local/desktop'
 import { singleApp, type SingleAppParts } from './single/session'
@@ -58,8 +59,6 @@ interface LauncherNatives extends Natives {
 const HEAP_MB = 256
 const STOP = new Set(['close', 'exit', 'quit'])
 const CLOSE_WAIT_MS = 3000
-type WindowState = 'normal' | 'minimized' | 'filled' | 'fullscreen'
-const STATES: readonly string[] = ['normal', 'minimized', 'filled', 'fullscreen'] satisfies WindowState[]
 
 class Launcher {
   static readonly SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'] as const
@@ -473,7 +472,7 @@ class Launcher {
       case 'panel':
         return this.#panels.call(method, args)
       case 'windows':
-        return this.#windowsCall(method, args)
+        return windowsCall(this.#windowCalls(), method, args)
       case 'manager':
         if (service === 'window' && method === 'setTitle') this.#title = String(args[0] ?? '') || this.#title
         return this.manager!.call(service, method, args)
@@ -577,71 +576,14 @@ class Launcher {
     return method === 'list' ? declared.map(status) : status(String(args[0]))
   }
 
-  #windowsCall(method: string, args: unknown[]): unknown {
-    const id = Number(args[0])
-    const shell = this.#shell
-    switch (method) {
-      case 'close':
-        shell.close(id)
-        return true
-      case 'kill':
-        if (shell.kill) shell.kill(id)
-        else shell.close(id)
-        return true
-      case 'focus':
-        return shell.focus(id)
-      case 'hide':
-      case 'show':
-        return shell.hide(id, method === 'hide')
-      case 'setAside':
-        return asked('setAside', this.#shell.setAside?.(id, args[1] === true), 'set_aside (acompositor_window_v1 before version 9')
-      case 'setTopmost':
-        return asked('setTopmost', this.#shell.setTopmost?.(id, args[1] === true), 'set_topmost (acompositor_window_v1 before version 10')
-      case 'requestState':
-        if (!STATES.includes(String(args[1]))) throw refused(`no window state ${String(args[1])} (${STATES.join(', ')})`)
-        if (!shell.setState) throw unsupported('windows', method)
-        return shell.setState(id, String(args[1]) as WindowState)
-      case 'screenshot':
-        if (typeof args[0] === 'string') return shell.screenshot(args[0])
-        if (wantsData(args[0])) return shotData(args[0], (options) => this.#screenshotTo(options) as Promise<ShotSize>)
-        return this.#screenshotTo(args[0])
-      case 'animate':
-        return shell.animate?.(id, (args[1] ?? {}) as object)
-      case 'stats':
-        return shell.stats?.() ?? {}
-      case 'shortcut':
-      case 'unshortcut': {
-        const call = method === 'shortcut' ? shell.shortcut : shell.unshortcut
-        if (!call) throw unsupported('windows', method)
-        const combo = String(args[0])
-        const scope = String(args[1] ?? 'desktop')
-        const done = call.call(shell, combo, scope, 0)
-        if (method === 'shortcut') this.#shortcuts.set(`${scope} ${combo}`, [combo, scope])
-        else this.#shortcuts.delete(`${scope} ${combo}`)
-        return done
-      }
-      case 'place': {
-        const [x, y, width, height] = rect(args[1])
-        return shell.place(id, x, y, width, height)
-      }
-      case 'addDesk':
-      case 'showDesk':
-      case 'removeDesk':
-      case 'moveToDesk': {
-        const call = shell[method]
-        if (!call) throw unsupported('windows', method)
-        return (call as (...numbers: number[]) => unknown).call(shell, ...args.map(Number))
-      }
-      case 'setWallpaper':
-        return this.#setWallpaper(args[0])
-      case 'launch':
-        if (this.manager) return this.manager.call('launch', 'start', args)
-        break
-      case 'invokeMenu':
-      case 'answerDialog':
-        if (this.manager) return this.manager.call('windows', method, args)
+  #windowCalls(): WindowCallsHost {
+    return {
+      shell: this.#shell,
+      manager: this.manager,
+      shortcuts: this.#shortcuts,
+      screenshotTo: (options) => this.#screenshotTo(options),
+      setWallpaper: (given) => this.#setWallpaper(given),
     }
-    throw unsupported('windows', method)
   }
 
   #screenshotTo(options: unknown): Promise<unknown> {
