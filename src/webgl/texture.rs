@@ -859,7 +859,8 @@ impl Context {
                 (fmt, [0, 0, 0])
             }
         };
-        if !(fmt.renderable || fmt.expand == Expand::Rgb) || fmt.class != Class::Float && fmt.class != Class::Unfilterable {
+        let sampled = image.texture.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING);
+        if !sampled || !(fmt.renderable || fmt.expand == Expand::Rgb) || fmt.class != Class::Float && fmt.class != Class::Unfilterable {
             let pixels = match self.gpu.read(&image.texture, [0, 0, w, h]) {
                 Ok(p) => p,
                 Err(_) => return self.error(INVALID_VALUE),
@@ -1308,6 +1309,26 @@ mod rgba_source_tests {
         assert!(gl.texture(t).is_some_and(|t| t.images.is_empty() && t.alloc.is_none()));
         gl.tex_image_source(TEXTURE_2D, 0, RGBA, RGBA, UNSIGNED_BYTE, TexSource::Cpu { width: 2, height: 2, rgba: vec![9; 16] }, None, None);
         assert_eq!(gl.get_error(), NO_ERROR);
+    }
+
+    #[test]
+    fn an_image_the_gpu_can_only_copy_from_still_uploads_its_pixels() {
+        let Some(mut gl) = context() else { return };
+        let gpu = crate::gpu::Gpu::shared().expect("a GPU");
+        let usage = wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC;
+        let image = crate::gpu::GpuImage::new(crate::gpu::texture(&gpu.device, (2, 2), usage, "copy-only source"), &gpu.images);
+        let texels: Vec<u8> = [12u8, 34, 56, 255].repeat(4);
+        gpu.write(&image, &texels, (2, 2), [0, 0], [0, 0, 2, 2]);
+        let t = gl.create_texture();
+        gl.bind_texture(TEXTURE_2D, Some(t));
+        gl.tex_image_source(TEXTURE_2D, 0, RGBA, RGBA, UNSIGNED_BYTE, TexSource::Gpu(image), None, None);
+        assert_eq!(gl.get_error(), NO_ERROR);
+        let f = gl.create_framebuffer();
+        gl.bind_framebuffer(FRAMEBUFFER, Some(f));
+        gl.framebuffer_texture(FRAMEBUFFER, COLOR_ATTACHMENT0, TEXTURE_2D, Some(t), 0, 0);
+        let mut out = vec![0; 16];
+        gl.read_pixels(0, 0, 2, 2, RGBA, UNSIGNED_BYTE, &mut out);
+        assert_eq!(out, texels, "a video frame's texture is not bound for sampling");
     }
 }
 
