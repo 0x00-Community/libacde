@@ -305,6 +305,7 @@ export class HTMLMediaElement extends HTMLElement {
       this.#emit('error')
       this.#settle(new DOMException(`The element has no supported sources: ${message}`, 'NotSupportedError'))
     }
+    const unfetched = (): void => fail(2, 'Failed to fetch')
     if (!native) return fail(4, 'Media playback is not supported')
     const media = nextMedia++
     this.#opening = media
@@ -342,7 +343,14 @@ export class HTMLMediaElement extends HTMLElement {
     }
     const open = (body: Uint8Array | number, opaque: boolean): void => {
       if (generation !== this.#generation) return
-      this[OPEN](native, media, body, opaque).then(opened, (error: unknown) => fail(4, String((error as Error)?.message ?? error)))
+      const failed = (error: unknown): void => (opaque ? unfetched() : fail(4, String((error as Error)?.message ?? error)))
+      let opening: Promise<Opened>
+      try {
+        opening = this[OPEN](native, media, body, opaque)
+      } catch (error) {
+        return failed(error)
+      }
+      opening.then(opened, failed)
     }
     if (mocked('fetch', 'GET', url)) {
       fetch(url)
@@ -357,7 +365,7 @@ export class HTMLMediaElement extends HTMLElement {
     }
     const node = idOf(this)
     loadResource(url, this[SHOWS]() ? 'video' : 'audio', corsMode(dom.getAttribute(node, 'crossorigin')), (body, opaque) => {
-      if (body === null) return fail(2, 'Failed to fetch')
+      if (body === null) return unfetched()
       open(body, opaque)
     }, node)
   }

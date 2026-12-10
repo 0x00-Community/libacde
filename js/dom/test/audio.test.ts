@@ -679,3 +679,40 @@ test('a video of another origin loads no-cors and reaches the runtime held, as t
   assert.deepEqual(asked.find(([path, mode]) => path === '/open.mp4' && mode === 'cors')?.slice(0, 5), ['/open.mp4', 'cors', 'video', 'same-origin', 'http://acde.local'])
   w.close()
 })
+
+test('a media resource of another origin fails the same way whether it was blocked, cut short or too big to hold', async () => {
+  const { web: w, audio } = web()
+  w.run(MEDIA_NETWORK)
+  const ids = ['cut', 'big', 'blocked', 'audio_cut', 'audio_big', 'audio_blocked']
+  w.run(`for (const id of ${JSON.stringify(ids)}) { const m = document.createElement(id.startsWith('audio') ? 'audio' : 'video'); m.id = id; document.body.append(m) }`)
+  const node = (id: string) => w.internals.idOf(w.run(`document.getElementById(${JSON.stringify(id)})`)) as number
+  const failing = new Map<number, () => Promise<never>>([
+    [node('cut'), () => Promise.reject(new Error('the media response ended at byte 5 of 9'))],
+    [node('big'), () => { throw new Error('the page already buffers 512 MiB of responses') }],
+    [node('audio_cut'), () => Promise.reject(new Error('the audio response ended at byte 5 of 9'))],
+    [node('audio_big'), () => { throw new Error('an <audio> file of another origin may be at most 64 MiB') }],
+  ])
+  const native = audio.native as unknown as Record<string, unknown>
+  for (const name of ['openVideo', 'openMedia']) {
+    const given = native[name] as (...args: unknown[]) => unknown
+    native[name] = (id: number, node: number, body: unknown, ...rest: unknown[]) => (typeof body === 'number' ? failing.get(node)?.() : undefined) ?? given(id, node, body, ...rest)
+  }
+  w.run(`
+    globalThis.played = {}
+    for (const id of ${JSON.stringify(ids)}) {
+      const m = document.getElementById(id)
+      m.src = id.endsWith('blocked') ? 'https://media.example.com/page.html?' + id : 'https://media.example.com/clip.mp4?' + id
+      m.play().catch((e) => { played[id] = e.name + ': ' + e.message })
+    }
+  `)
+  await w.wait(40)
+  const seen = w.json<Record<string, [number, string, string]>>(`Object.fromEntries(${JSON.stringify(ids)}.map((id) => {
+    const e = document.getElementById(id).error
+    return [id, [e?.code, e?.message, played[id]]]
+  }))`)
+  const one = seen.blocked
+  assert.deepEqual(one, [2, 'Failed to fetch', 'NotSupportedError: The element has no supported sources: Failed to fetch'])
+  for (const id of ids) assert.deepEqual(seen[id], one, id)
+  assert.equal(audio.named('openVideo').length + audio.named('openMedia').length, 0, 'the failing opens were the substitutes, not the recorded ones')
+  w.close()
+})
