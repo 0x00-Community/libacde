@@ -54,6 +54,11 @@ impl Shared {
         self.queue.submit(buffers)
     }
 
+    pub fn flush_writes(&self) {
+        self.submit(std::iter::empty::<wgpu::CommandBuffer>());
+        _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
     fn image(&self, size: (u32, u32), label: &str) -> (wgpu::Texture, Option<Exported>) {
         #[cfg(target_os = "linux")]
         if self.export

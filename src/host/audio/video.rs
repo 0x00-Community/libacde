@@ -149,6 +149,7 @@ impl Picture {
                     }
                 };
                 gpu.write(&image, &frame.rgba, size, [0, 0], [0, 0, size.0, size.1]);
+                gpu.flush_writes();
                 image.painted();
                 self.image = Some(image.clone());
                 image.image()
