@@ -64,7 +64,12 @@
   页面与启动器之间的 rpc 照旧原样传; `window.ready`、`page.shown`
   也转过去 (管家据此记冷启动). 管家推来的 `request` 交给页面 `window.request`, 桌面进程收到的其余推送原样交给桌面页, `managerclosed` 时以 0 退出.
 - **没有管家时** (宿主窗口跑法): `app` 是单应用会话 (这一条和「单应用会话」), `desktop` 是本地会话 (再下一条); 目录取其 package.json 里第一个应用, id 在 `ACDE_PATH` 的各目录及其下一层找; 资源前缀按
-  `acde.assets` (package.json 里 `"acde": {"assets": {"/vendor/": ["dist/vendor"]}}`: 前缀 → 包里的目录列表), 没有 `/` 时 `/` 指包目录. 前缀只能是
+  `acde.assets` (package.json 里 `"acde": {"assets": {"/vendor/": ["dist/vendor"]}}`: 前缀 → 包里的目录列表), 没有 `/` 时 `/` 指包目录.
+  `acde.assets` 就是这个包的整张映射, 运行时只补一项默认: 没写 `/` 时 `/` 指包目录; 写了 `/` 就用写的, 不再指包目录. 没有别的默认前缀, 应用入口的
+  `/app/<应用编号>/` 也不是运行时给的, 是 `acdev build` 写进清单的. `acdev build` 出的包长这样 (目录 `web/`、`backend/`):
+  `{"acde": {"apps": [{"id": "notes", "entry": "/app/notes/index.html", "icon": "/app/notes/icon.svg", "backend": {"entry": "/app/notes/backend/server.js", …}}],`
+  `"assets": {"/app/notes/": ["web"], "/app/notes/backend/": ["backend"]}}}`. 手改这样的包时要保留这两项, 只往上加 (如 `"/media/": ["media"]`);
+  整个换掉 `assets` 就丢了入口所在的前缀, 打开时报 `/app/notes/index.html: not a file of the installed packages' assets`. 前缀只能是
   `/段/段/…/` (段是字母数字和 `.` `_` `-`, 不能是 `.` 或 `..`), 目录只能是包里的相对路径: 绝对路径、带盘符、含 NUL、规范化后以 `..` 开头 (跳出包目录)
   或解开符号链接后落在包目录之外的, 都从表里去掉, 不报错也不打日志. 规则只有一份, 在 acde-wire 的 `assets::resources` (输入包目录和 `acde.assets`, 输出过滤后的表); 启动器的 `AppLookup.resources` 经原生 `sys().packageResources` 调它 (各目录末尾带 `/`, 分隔符一律 `/`), 客户机管家给每个包算资源表时也用它 (libacde#99、#105); 那个前缀下的文件就像不存在 (页面取它得到
   "no such file in the app", `<img>` 不显示); 显式写了 `/` 而它的目录全被去掉时, `/` 下什么也没有, 入口页也打不开; 没有服务、最低权限等级、存储在 `$ACDE_STORAGE` 或 `~/.local/share/acde/storage` 的 `app-<id>`.
