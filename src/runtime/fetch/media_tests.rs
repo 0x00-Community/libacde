@@ -32,7 +32,31 @@ struct Site {
     ranges: bool,
     sized: bool,
     later: Later,
-    padded: Option<Arc<Padded>>,
+    mime: &'static str,
+    content: Option<Arc<dyn Content>>,
+}
+
+trait Content: Send + Sync {
+    fn len(&self) -> u64;
+    fn fill(&self, at: u64, out: &mut [u8]);
+}
+
+struct Repeated {
+    unit: Vec<u8>,
+    times: u64,
+}
+
+impl Content for Repeated {
+    fn len(&self) -> u64 {
+        self.unit.len() as u64 * self.times
+    }
+
+    fn fill(&self, at: u64, out: &mut [u8]) {
+        let unit = self.unit.len() as u64;
+        for (i, slot) in out.iter_mut().enumerate() {
+            *slot = self.unit[((at + i as u64) % unit) as usize];
+        }
+    }
 }
 
 struct Padded {
@@ -41,7 +65,7 @@ struct Padded {
     tail: Vec<u8>,
 }
 
-impl Padded {
+impl Content for Padded {
     fn len(&self) -> u64 {
         self.head.len() as u64 + self.pad + self.tail.len() as u64
     }
@@ -62,7 +86,7 @@ impl Padded {
 }
 
 fn site(length: u64, ranges: bool, later: Later) -> Site {
-    Site { length, ranges, sized: true, later, padded: None }
+    Site { length, ranges, sized: true, later, mime: "video/mp4", content: None }
 }
 
 struct Server {
@@ -108,7 +132,7 @@ fn answer(mut stream: TcpStream, site: Site, ranges: &Mutex<Vec<Option<String>>>
         Later::Json if later => ("application/json", "\"a\"", site.length),
         Later::OtherEtag if later => ("video/mp4", "\"b\"", site.length),
         Later::OtherTotal if later => ("video/mp4", "\"a\"", site.length + 1),
-        _ => ("video/mp4", "\"a\"", site.length),
+        _ => (site.mime, "\"a\"", site.length),
     };
     if site.later == Later::Moved && later {
         head.push_str("HTTP/1.1 302 Found\r\nlocation: /elsewhere.mp4\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
@@ -138,8 +162,8 @@ fn answer(mut stream: TcpStream, site: Site, ranges: &Mutex<Vec<Option<String>>>
     let mut chunk = vec![0; 64 << 10];
     while at < site.length && !stop.load(Ordering::Acquire) {
         let n = chunk.len().min((site.length - at) as usize);
-        match &site.padded {
-            Some(padded) => padded.fill(at, &mut chunk[..n]),
+        match &site.content {
+            Some(content) => content.fill(at, &mut chunk[..n]),
             None => {
                 for (i, slot) in chunk[..n].iter_mut().enumerate() {
                     *slot = byte(at + i as u64);
@@ -485,7 +509,7 @@ fn a_video_whose_frames_lie_past_the_opaque_cap_plays_and_seeks_from_a_bounded_b
     let clip = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/media/clip.mp4")).expect("the fixture");
     let padded = moved(&clip, OPAQUE_MAX_BYTES as u64 + (8 << 20));
     let length = padded.len();
-    let server = serve(Site { padded: Some(Arc::new(padded)), ..site(length, true, Later::Same) });
+    let server = serve(Site { content: Some(Arc::new(padded)), ..site(length, true, Later::Same) });
     let reader = Arc::new(opened(&server));
     assert_eq!(reader.size(), length);
     let player = crate::media::Player::open(crate::media::Source::Ranged(reader.clone())).expect("the video opens");
@@ -509,4 +533,81 @@ fn a_video_whose_frames_lie_past_the_opaque_cap_plays_and_seeks_from_a_bounded_b
     std::thread::sleep(Duration::from_millis(200));
     let written = server.written.load(Ordering::Acquire);
     assert!(written < OPAQUE_MAX_BYTES as u64, "the server sent {written} of {length} bytes; the padding is never read whole");
+}
+
+#[test]
+fn a_seek_ends_a_read_that_waits_on_a_stalled_server_and_the_reader_carries_on() {
+    let length = 4 * BLOCK as u64 * READ_THROUGH;
+    let server = serve(site(length, true, Later::Stalls));
+    let reader = Arc::new(opened(&server));
+    assert_eq!(read(&reader, 0, 1000).expect("the first bytes"), expected(0, 1000));
+    let waiting = reader.clone();
+    let stalled = std::thread::spawn(move || read(&waiting, length - 100, 100));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!stalled.is_finished(), "the later range stalls");
+    let started = Instant::now();
+    reader.interrupt();
+    let outcome = stalled.join().expect("the reader");
+    assert!(outcome.is_err_and(|e| e.kind() != std::io::ErrorKind::Interrupted), "it gives way, and is not retried as an interrupted read");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(read(&reader, 2000, 1000).expect("reads after it"), expected(2000, 1000));
+}
+
+fn tone_crossings(samples: &[f32]) -> f64 {
+    let (mut low, mut ups) = (false, 0);
+    for frame in samples.as_chunks::<2>().0 {
+        if frame[0] < -0.02 {
+            low = true;
+        } else if frame[0] > 0.02 && low {
+            low = false;
+            ups += 1;
+        }
+    }
+    ups as f64 * f64::from(crate::media::RATE) / (samples.len() / 2) as f64
+}
+
+fn heard(player: &crate::media::Player, seconds: f64) -> Vec<f32> {
+    let wanted = (seconds * f64::from(crate::media::RATE)) as usize * 2;
+    let mut out = vec![0.0f32; wanted];
+    let mut filled = 0;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while filled < wanted && Instant::now() < deadline {
+        let n = player.take_audio(&mut out[filled..]);
+        filled += n;
+        if n == 0 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert_eq!(filled, wanted, "{:?}", player.error());
+    out
+}
+
+#[test]
+fn a_long_sound_past_the_opaque_cap_plays_and_seeks_without_being_read_whole() {
+    let unit = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/media/tone441-noxing.mp3")).expect("the fixture");
+    let times = (OPAQUE_MAX_BYTES as u64 + (8 << 20)) / unit.len() as u64 + 1;
+    let tone = Repeated { unit, times };
+    let length = tone.len();
+    let server = serve(Site { mime: "audio/mpeg", content: Some(Arc::new(tone)), ..site(length, true, Later::Same) });
+    let reader = Arc::new(opened(&server));
+    let (player, format) = crate::media::Player::sound(crate::media::Source::Ranged(reader.clone())).expect("the sound opens");
+    assert_eq!((format.rate, format.channels), (44100.0, 2));
+    let duration = player.info().duration;
+    let each = 1.0449;
+    assert!((duration / (times as f64 * each) - 1.0).abs() < 0.02, "{duration} s for {times} seconds of tone");
+    assert!(player.first_audio(Duration::from_secs(10)));
+    let start = heard(&player, 2.0);
+    assert!((tone_crossings(&start) - 441.0).abs() < 30.0, "{} Hz", tone_crossings(&start));
+    let far = duration - 20.0;
+    player.seek(far);
+    let late = heard(&player, 2.0);
+    assert!((tone_crossings(&late) - 441.0).abs() < 30.0, "{} Hz after the seek", tone_crossings(&late));
+    assert!((player.audio_time() - (far + 2.0)).abs() < 0.5, "at {} after seeking to {far}", player.audio_time());
+    assert!(reader.buffered() <= CACHED_BLOCKS * BLOCK, "{} bytes buffered", reader.buffered());
+    let ranges = server.ranges.lock().expect("the log").clone();
+    assert!(ranges.len() <= 3, "{ranges:?}");
+    drop(player);
+    std::thread::sleep(Duration::from_millis(300));
+    let written = server.written.load(Ordering::Acquire);
+    assert!(written < 24 << 20, "the server sent {written} of {length} bytes; the sound is never read whole");
 }

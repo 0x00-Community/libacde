@@ -6,6 +6,10 @@ pub mod codec;
 mod gio_stream;
 #[cfg(target_os = "linux")]
 mod gst;
+mod sound;
+
+pub use sound::Format;
+pub(crate) use sound::hermite;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -51,6 +55,7 @@ pub struct Pcm {
 pub trait Ranged: Send + Sync {
     fn size(&self) -> u64;
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize>;
+    fn interrupt(&self) {}
     fn close(&self);
 }
 
@@ -136,6 +141,7 @@ pub(crate) trait Backend: Send + Sync {
     fn restart(&self, from: f64) -> Result<(), String>;
     fn next_video(&self) -> Pull<Frame>;
     fn next_audio(&self) -> Pull<Pcm>;
+    fn interrupt(&self) {}
     fn stop(&self);
 }
 
@@ -158,6 +164,7 @@ struct Shared {
     wake: Condvar,
     backend: Box<dyn Backend>,
     readers: usize,
+    kept: Mutex<Option<Box<dyn Send + Sync>>>,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -181,25 +188,32 @@ impl Player {
     pub fn open(source: impl Into<Source>) -> Result<Player, String> {
         let source = source.into();
         let ranged = source.ranged();
-        let (backend, info) = match open_backend(source) {
-            Ok(opened) => opened,
-            Err(e) => {
-                if let Some(ranged) = &ranged {
-                    ranged.close();
-                }
-                return Err(e);
-            }
-        };
+        let (backend, info) = closed_on_error(open_backend(source), ranged.as_ref())?;
+        Player::start(backend, info, ranged)
+    }
+
+    pub fn sound(source: impl Into<Source>) -> Result<(Player, Format), String> {
+        let source = source.into();
+        let ranged = source.ranged();
+        let (backend, info, format) = closed_on_error(sound::open(source), ranged.as_ref())?;
+        Ok((Player::start(backend, info, ranged)?, format))
+    }
+
+    fn start(backend: Box<dyn Backend>, info: Info, ranged: Option<Arc<dyn Ranged>>) -> Result<Player, String> {
         let readers = usize::from(info.video) + usize::from(info.audio);
         let state = State { video_done: !info.video, audio_done: !info.audio, ..State::default() };
-        let shared = Arc::new(Shared { state: Mutex::new(state), wake: Condvar::new(), backend, readers });
+        let shared = Arc::new(Shared { state: Mutex::new(state), wake: Condvar::new(), backend, readers, kept: Mutex::new(None) });
         let mut threads = Vec::new();
         for (track, wanted) in [(Track::Video, info.video), (Track::Audio, info.audio)] {
             if !wanted {
                 continue;
             }
             let reader = shared.clone();
-            let name = if track == Track::Video { "acde-video" } else { "acde-video-audio" };
+            let name = match track {
+                Track::Video => "acde-video",
+                Track::Audio if info.video => "acde-video-audio",
+                Track::Audio => "acde-audio",
+            };
             match std::thread::Builder::new().name(name.into()).spawn(move || read(&reader, track)) {
                 Ok(thread) => threads.push(thread),
                 Err(e) => {
@@ -229,6 +243,8 @@ impl Player {
             state.parked = 0;
         }
         self.shared.wake.notify_all();
+        drop(state);
+        self.shared.backend.interrupt();
     }
 
     pub fn epoch(&self) -> u64 {
@@ -295,6 +311,31 @@ impl Player {
         }
     }
 
+    pub fn first_audio(&self, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        let mut state = lock(&self.shared.state);
+        loop {
+            if state.seek.is_none() {
+                if state.error.is_some() {
+                    return false;
+                }
+                if !state.audio.is_empty() || state.audio_done {
+                    return true;
+                }
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            state = self.shared.wake.wait_timeout(state, left).map_or_else(|e| e.into_inner().0, |(s, _)| s);
+        }
+    }
+
+    pub fn keeping(self, kept: impl Send + Sync + 'static) -> Player {
+        *lock(&self.shared.kept) = Some(Box::new(kept));
+        self
+    }
+
     pub fn video_drained(&self) -> bool {
         let state = lock(&self.shared.state);
         state.seek.is_none() && state.video_done && state.frames.is_empty()
@@ -303,6 +344,15 @@ impl Player {
     pub fn error(&self) -> Option<String> {
         lock(&self.shared.state).error.clone()
     }
+}
+
+fn closed_on_error<T>(opened: Result<T, String>, ranged: Option<&Arc<dyn Ranged>>) -> Result<T, String> {
+    if opened.is_err()
+        && let Some(ranged) = ranged
+    {
+        ranged.close();
+    }
+    opened
 }
 
 impl Drop for Player {
@@ -340,14 +390,18 @@ fn read(shared: &Shared, track: Track) {
                 if let Some(target) = state.seek {
                     state.parked += 1;
                     if state.parked == shared.readers {
+                        let asked = state.epoch;
                         drop(state);
                         let restarted = shared.backend.restart(target);
                         state = lock(&shared.state);
-                        if state.seek == Some(target) {
+                        if state.epoch == asked {
                             state.seek = None;
                             state.parked = 0;
                             if let Err(e) = restarted {
+                                log::debug!("media: seeking failed: {e}");
                                 state.error = Some(e);
+                                state.video_done = true;
+                                state.audio_done = true;
                             }
                         }
                         shared.wake.notify_all();
@@ -377,6 +431,9 @@ fn read(shared: &Shared, track: Track) {
             Track::Audio => shared.backend.next_audio().map(Pulled::Audio),
         };
         let mut state = lock(&shared.state);
+        if state.stop {
+            return;
+        }
         if state.epoch != epoch || state.seek.is_some() {
             continue;
         }
@@ -394,7 +451,7 @@ fn read(shared: &Shared, track: Track) {
                 Track::Audio => state.audio_done = true,
             },
             Pull::Failed(e) => {
-                log::warn!("media: decoding failed: {e}");
+                log::debug!("media: decoding failed: {e}");
                 state.error = Some(e);
                 state.video_done = true;
                 state.audio_done = true;

@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -162,8 +162,10 @@ impl MediaResource {
         let mut held = remote.policy.share.hold();
         held.grow(charge(remote.pin.length)).map_err(|short| short.to_string())?;
         let (closing, closed) = async_channel::bounded(1);
+        let (nudge, nudged) = async_channel::bounded(1);
         let state = State { ranges: remote.ranges, feeds: feed.into_iter().collect(), ..State::default() };
-        Ok(Reader { remote, state: Mutex::new(state), closing, closed, asked: AtomicU32::new(0), _held: held })
+        let (asked, interrupts) = (AtomicU32::new(0), AtomicU64::new(0));
+        Ok(Reader { remote, state: Mutex::new(state), closing, closed, nudge, nudged, interrupts, asked, _held: held })
     }
 }
 
@@ -246,12 +248,19 @@ pub struct Reader {
     state: Mutex<State>,
     closing: async_channel::Sender<()>,
     closed: async_channel::Receiver<()>,
+    nudge: async_channel::Sender<()>,
+    nudged: async_channel::Receiver<()>,
+    interrupts: AtomicU64,
     asked: AtomicU32,
     _held: Held,
 }
 
 fn closed() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::ConnectionAborted, "the media source was closed")
+}
+
+fn interrupted() -> std::io::Error {
+    std::io::Error::other("the read gave way to a seek")
 }
 
 fn failed(why: impl Into<String>) -> std::io::Error {
@@ -288,15 +297,23 @@ impl Reader {
         Feed { next: from / BLOCK as u64, used: 0, pieces, abort }
     }
 
-    fn next_piece(&self, pieces: &async_channel::Receiver<Piece>) -> std::io::Result<Option<Piece>> {
+    fn next_piece(&self, pieces: &async_channel::Receiver<Piece>, seen: u64) -> std::io::Result<Option<Piece>> {
         if self.closing.is_closed() {
             return Err(closed());
         }
-        let next = futures_lite::future::block_on(futures_lite::future::or(async { Some(pieces.recv().await.ok()) }, async {
+        if self.interrupts.load(Ordering::Acquire) != seen {
+            return Err(interrupted());
+        }
+        let piece = async { Ok(pieces.recv().await.ok()) };
+        let closing = async {
             _ = self.closed.recv().await;
-            None
-        }));
-        next.ok_or_else(closed)
+            Err(closed())
+        };
+        let seeking = async {
+            while self.nudged.recv().await.is_ok() && self.interrupts.load(Ordering::Acquire) == seen {}
+            Err(interrupted())
+        };
+        futures_lite::future::block_on(futures_lite::future::or(piece, futures_lite::future::or(closing, seeking)))
     }
 }
 
@@ -313,6 +330,7 @@ impl crate::media::Ranged for Reader {
             return Ok(0);
         }
         let index = offset / BLOCK as u64;
+        let seen = self.interrupts.load(Ordering::Acquire);
         let mut state = crate::media::lock(&self.state);
         loop {
             if let Some(block) = state.cached(index) {
@@ -334,7 +352,7 @@ impl crate::media::Ranged for Reader {
             let used = state.used;
             state.feeds[at].used = used;
             let pieces = state.feeds[at].pieces.clone();
-            match self.next_piece(&pieces)? {
+            match self.next_piece(&pieces, seen)? {
                 Some(Piece::Start(from)) => {
                     let asked = state.feeds[at].next * BLOCK as u64;
                     if from != asked {
@@ -365,6 +383,11 @@ impl crate::media::Ranged for Reader {
                 }
             }
         }
+    }
+
+    fn interrupt(&self) {
+        self.interrupts.fetch_add(1, Ordering::AcqRel);
+        _ = self.nudge.try_send(());
     }
 
     fn close(&self) {

@@ -12,6 +12,7 @@ use super::delay::Delay;
 use super::shaper::{Oversample, Shaper};
 use super::spatial::{self, Hrtf, HrtfModel, Listener, PannerConfig, V3};
 use super::wave::PeriodicWave;
+pub(crate) use crate::media::hermite;
 
 pub const QUANTUM: usize = 128;
 
@@ -1156,13 +1157,6 @@ fn pan(
         out[0][i] = l * g;
         out[1][i] = r * g;
     }
-}
-
-pub fn hermite(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
-    let c1 = 0.5 * (y2 - y0);
-    let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
-    let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
-    ((c3 * t + c2) * t + c1) * t + y1
 }
 
 fn play_buffer(node: &mut Node, from: usize, to: usize, rate: f64, values: &[[f32; QUANTUM]]) -> bool {
