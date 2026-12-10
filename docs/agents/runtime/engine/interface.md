@@ -2,7 +2,7 @@
 
 原生能力 (`acde:` 模块、DOM、宿主接口) 写成引擎无关的原生函数表, 每个引擎只写一层适配, 把表装到自己的对象上. 接口在 `src/host/binding/`,
 不出现任何引擎的类型. main 上只有 V8 这一个引擎; j8 的适配层在 for-j8 分支. 迁移是逐个模块做的:
-已经在接口上的是 DOM (`src/host/dom/natives.rs`)、`acde:display` (`src/host/capabilities/hardware/display.rs`)、`acde:fs`、文件句柄 (`picker.rs`)、网页存储 (`storage.rs`、`idb.rs`、`caches.rs`)、WebGL (`webgl.rs`)、WebGPU (`webgpu/`)、窗口与 surface (`webnative.rs` 的 `SURFACE`、`IME`) 和启动器的 `sys` (`sys.rs` 的 `SYS`、`UNIX`、`WINDOWS`, `child.rs` 的 `CHILD`, `web.rs` 的 `LEND`、`ADOPT`、`SESSION`, `picker.rs` 的 `PICK`, `backends/` 的 `BACKENDS`; 平台由 `sys::adopt` 存进线程局部量, 原生函数经 `sys::platform()` 取), 其余模块还直接写 V8 回调, 照下面的写法一个个迁. `sys` 上还是 V8 回调的只剩 `spawnWeb`.
+已经在接口上的是 DOM (`src/host/dom/natives.rs`)、`acde:display` (`src/host/capabilities/hardware/display.rs`)、`acde:fs`、文件句柄 (`picker.rs`)、网页存储 (`storage.rs`、`idb.rs`、`caches.rs`)、WebGL (`webgl.rs`)、WebGPU (`webgpu/`)、窗口与 surface (`webnative.rs` 的 `SURFACE`、`IME`) 和启动器的 `sys` (`sys/mod.rs` 的 `SYS`、`UNIX`、`WINDOWS`, `child.rs` 的 `CHILD`, `web.rs` 的 `LEND`、`ADOPT`、`SESSION`, `picker.rs` 的 `PICK`, `backends/` 的 `BACKENDS`; 平台由 `sys::adopt` 存进线程局部量, 原生函数经 `sys::platform()` 取), 其余模块还直接写 V8 回调, 照下面的写法一个个迁. `sys` 上还是 V8 回调的只剩 `spawnWeb`.
   `sys.spawn` 的输出回调是第四个参数 (`spawn(argv, options, onExit, onStdout?)`): 表读 options 时只读数据字段 (`child::Fields`), 不读里面的函数.
 
 ## 接口 (`src/host/binding/`)

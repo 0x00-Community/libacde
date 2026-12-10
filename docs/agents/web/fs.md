@@ -27,7 +27,7 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
 - JS 见不到描述符号: 应用进程里的管家客户端 (acdes `crates/manager/src/client.rs`) 收到帧上的描述符, 交给 `acde::runtime::hand_fds`
   (`fs/access/handed.rs`, 由 acdes 的 main.rs 经 `acde_manager::client::hand_fds_with` 登记) 收进进程内的登记表, 换回随机令牌 (uuid 字符串);
   JS 拿到的 `fds` 是这些令牌 (`string[]`). 令牌只出现在启动器的 JS 里: 管家客户端只装在启动器 isolate 的 natives 上,
-  页面 isolate 收不到管家帧. 收令牌的 `sys.adoptLent` (连同 `sys.pickFolder`、`sys.pickFiles`、`sys.pickSave`、`sys.unlendRoot`) 也只装在启动器的 `sys` 上 (src/host `sys.rs` 的 `launcher`),
+  页面 isolate 收不到管家帧. 收令牌的 `sys.adoptLent` (连同 `sys.pickFolder`、`sys.pickFiles`、`sys.pickSave`、`sys.unlendRoot`) 也只装在启动器的 `sys` 上 (src/host `sys/mod.rs` 的 `launcher`),
   页面 isolate 的 `sys` (`sys::object`) 没有这几个方法. 登记表里放了 60 秒还没人领的描述符, 在下一次 `hand_fds` 时关掉并记一行 warn.
 - 拉起时: welcome 的 `lent` + `fds`, 启动器在起页面线程前交给 `sys.adoptLent(应用编号, lent, fds)`.
 - 运行中: 管家推 `{type: 'lend', ...条目, fds}`, 启动器收下后给页面发 `fsroots {added}`; 带借出的打开请求是 `{type: 'request', request, lent, fds}`,

@@ -32,7 +32,7 @@ acdev dev 的 IPC 和调试请求见 `docs/agents/dev/dev-ipc.md`.
   `inspector::paused` 里等 `Pending` 的条件变量 (每 100 ms 醒一次), 有消息就 `dispatch_posted` (V8 域和页面域都答, 页面域的处理器在
   暂停中照样跑, 不过任务末尾的钩子和微任务检查点要等继续以后); V8 的 `quit_message_loop_on_pause` (继续、单步) 让它返回. 三种情况也返回、
   页面接着跑: 最后一个客户端断开 (`extra` 空了)、页面要停 (`inspector::stop_when` 交给它的 `stopping`, web 被 terminate 时为真, 返回后
-  V8 的 terminate 生效)、进程收到退出信号 (sys.rs 的信号线程先调 `inspector::release_pauses`, 之后整个进程不再暂停; Broker 的 isolate 没有
+  V8 的 terminate 生效)、进程收到退出信号 (sys/mod.rs 的信号线程先调 `inspector::release_pauses`, 之后整个进程不再暂停; Broker 的 isolate 没有
   `stopping`, 停在断点上时要靠它才能 Ctrl-C)、没有客户端时根本不进 (热重载那个 session 设了 `Debugger.setSkipAllPauses`, 所以没人连着时
   `debugger` 不停). 暂停循环在 TryCatch 里派发, 处理器抛的错记一条 warn 后清掉, 不留到继续后的页面代码里. 暂停期间不跑微任务检查点,
   所以页面这边的 `DevToolsPage` 对同步结果当场回复 (只有返回 Promise 的方法等它落定), 否则暂停时 Elements 展不开节点.
