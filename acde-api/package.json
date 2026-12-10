@@ -29,7 +29,6 @@
     "vendor",
     "api-level",
     "min-api-level",
-    "legacy-icons.json",
-    "message-box.json"
+    "legacy-icons.json"
   ]
 }

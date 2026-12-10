@@ -34,11 +34,11 @@ publish = false
 links = "acde"
 # the package is the library: its sources, the header, the Wayland protocols, the page files build.rs bundles from js/ with
 # manifest/, and the acde-api files the build reads: the contract levels (src/host), the legacy icon names (src/icons.rs and
-# manifest/), the message box limits (src/dialog.rs and manifest/) and the plugin-api copy manifest/ imports
+# manifest/), the message box limits manifest/ shares with acde-wire and the plugin-api copy manifest/ imports
 include = [
   "/src/**", "/build.rs", "/cbindgen.toml", "/include/**", "/protocol/**", "/js/tsconfig.json", "/js/bundle.ts", "/js/dom/src/**",
   "/js/page/src/**", "/js/launcher/src/**", "/manifest/**", "/acde-api/api-level", "/acde-api/min-api-level",
-  "/acde-api/legacy-icons.json", "/acde-api/message-box.json", "/acde-api/vendor/plugin-api/src/**", "/LICENSE",
+  "/acde-api/legacy-icons.json", "/wire/message-box.json", "/acde-api/vendor/plugin-api/src/**", "/LICENSE",
 ]
 
 [lib]

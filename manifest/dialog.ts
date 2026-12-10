@@ -1,4 +1,4 @@
-import limits from '../acde-api/message-box.json' with { type: 'json' }
+import limits from '../wire/message-box.json' with { type: 'json' }
 
 const range = ([min, max]: readonly number[]): readonly [number, number] => [min!, max!]
 
