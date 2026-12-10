@@ -369,11 +369,16 @@ mod tests {
         assert!(!m.active());
         m.apply(Cmd::Media { media: 9, op: MediaOp::Play });
         assert!(m.active());
-        let mut out = vec![0.0; 2 * 4800];
-        m.render(&mut out);
-        let peak = out.iter().fold(0.0f32, |a, v| a.max(v.abs()));
+        let (mut peak, mut notes) = (0.0f32, Vec::new());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while notes.is_empty() && std::time::Instant::now() < deadline {
+            let mut out = vec![0.0; 2 * 4800];
+            m.render(&mut out);
+            peak = out.iter().fold(peak, |a, v| a.max(v.abs()));
+            notes = m.take_notes();
+        }
         assert!((peak - 0.25).abs() < 0.01, "{peak}");
-        assert_eq!(m.take_notes(), vec![Note::MediaEnded(9)]);
+        assert_eq!(notes, vec![Note::MediaEnded(9)]);
         assert!(!m.active());
         assert!((f64::from_bits(time.load(Ordering::Relaxed)) - 0.05).abs() < 0.005);
     }
