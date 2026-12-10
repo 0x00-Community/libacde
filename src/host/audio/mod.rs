@@ -336,15 +336,14 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     }
     "openMedia" => fn open_media(args) {
         let (media, node) = (args.u32(0), args.u32(1));
-        let Some(Fetched { body, .. }) = fetched(args, 2, node)? else { return Err(Error::new(ErrorKind::Type, "audio.openMedia: neither bytes nor a held response")) };
+        let Some(taken) = fetched(args, 2, node) else { return Err(Error::new(ErrorKind::Type, "audio.openMedia: neither bytes nor a held response")) };
         let Some(web) = web() else { return Err(no_output()) };
         let time = Arc::new(AtomicU64::new(0f64.to_bits()));
         with_state(|s| s.media.insert(media, time.clone()));
         let work = move || {
-            let failed = |message: String| Error::new(ErrorKind::Error, message);
-            let stream = decode::MediaStream::open(body.whole().map_err(failed)?).map_err(failed)?;
-            let fields: Fields = [("duration", stream.duration), ("sampleRate", stream.rate), ("numberOfChannels", stream.channels as f64)];
-            output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(stream), time }));
+            let (player, format) = sound(taken)?;
+            let fields: Fields = [("duration", player.info().duration), ("sampleRate", format.rate), ("numberOfChannels", format.channels as f64)];
+            output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(VideoSound::new(player)), time }));
             Ok(fields)
         };
         let finish = move |fields: Fields| {
@@ -357,14 +356,14 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     }
     "openVideo" => fn open_video(args) {
         let (media, node) = (args.u32(0), args.u32(1));
-        let (source, foreign): (crate::media::Source, bool) = if args.is_string(2) {
+        let taken = if args.is_string(2) {
             match crate::host::dom::open_asset(&args.string(2)) {
-                Some(file) => (file.into(), *crate::host::origin::current().origin() != crate::host::origin::Origin::home()),
+                Some(file) => Ok(Fetched { body: Body::File(file), foreign: *crate::host::origin::current().origin() != crate::host::origin::Origin::home() }),
                 None => return Ok(Value::Null),
             }
         } else {
-            match fetched(args, 2, node)? {
-                Some(Fetched { body, foreign }) => (body.source().map_err(|message| Error::new(ErrorKind::Error, message))?, foreign),
+            match fetched(args, 2, node) {
+                Some(taken) => taken,
                 None => return Err(Error::new(ErrorKind::Type, "audio.openVideo: neither bytes, a held response nor a URL")),
             }
         };
@@ -372,15 +371,8 @@ crate::host::binding::natives! { pub(crate) AUDIO:
         let time = Arc::new(AtomicU64::new(0f64.to_bits()));
         with_state(|s| s.media.insert(media, time.clone()));
         let work = move || -> Result<Open, Error> {
-            let failed = |message: String| Error::new(ErrorKind::Error, message);
-            let player = Arc::new(crate::media::Player::open(source).map_err(failed)?);
-            let video = player.info().video;
-            let epoch = player.epoch();
-            let first = if video { player.first_frame(Duration::from_secs(10)) } else { None };
-            if let Some(e) = player.error() {
-                return Err(failed(e));
-            }
-            let gpu = if video { crate::gpu::Gpu::shared() } else { None };
+            let (player, first, epoch, foreign) = video(taken)?;
+            let gpu = if player.info().video { crate::gpu::Gpu::shared() } else { None };
             output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(VideoSound::new(player.clone())), time }));
             Ok(Open { media, node, player, gpu, first, epoch, foreign })
         };
@@ -796,39 +788,63 @@ struct Open {
     foreign: bool,
 }
 
+const FIRST_WAIT: Duration = Duration::from_secs(10);
+
+const UNLOADABLE: &str = "Failed to fetch";
+
+fn unloadable(foreign: bool) -> impl Fn(String) -> Error {
+    move |message| {
+        if foreign {
+            log::debug!(target: "media", "a media resource of another origin failed: {message}");
+            Error::new(ErrorKind::Error, UNLOADABLE)
+        } else {
+            Error::new(ErrorKind::Error, message)
+        }
+    }
+}
+
+fn sound(taken: Result<Fetched, String>) -> Result<(Arc<crate::media::Player>, crate::media::Format), Error> {
+    let Fetched { body, foreign } = taken.map_err(unloadable(true))?;
+    let failed = unloadable(foreign);
+    let (source, held) = body.source().map_err(&failed)?;
+    let (player, format) = crate::media::Player::sound(source).map_err(&failed)?;
+    let player = Arc::new(player.keeping(held));
+    if !player.first_audio(FIRST_WAIT)
+        && let Some(e) = player.error()
+    {
+        return Err(failed(e));
+    }
+    Ok((player, format))
+}
+
+type Opening = (Arc<crate::media::Player>, Option<crate::media::Frame>, u64, bool);
+
+fn video(taken: Result<Fetched, String>) -> Result<Opening, Error> {
+    let Fetched { body, foreign } = taken.map_err(unloadable(true))?;
+    let failed = unloadable(foreign);
+    let (source, held) = body.source().map_err(&failed)?;
+    let player = Arc::new(crate::media::Player::open(source).map_err(&failed)?.keeping(held));
+    let epoch = player.epoch();
+    let first = if player.info().video { player.first_frame(FIRST_WAIT) } else { None };
+    if let Some(e) = player.error() {
+        return Err(failed(e));
+    }
+    Ok((player, first, epoch, foreign))
+}
+
 enum Body {
-    Bytes(Arc<[u8]>),
+    Bytes(Arc<[u8]>, Option<crate::runtime::FetchHeld>),
+    File(std::fs::File),
     Remote(crate::runtime::MediaResource),
 }
 
 impl Body {
-    fn source(self) -> Result<crate::media::Source, String> {
+    fn source(self) -> Result<(crate::media::Source, Option<crate::runtime::FetchHeld>), String> {
         match self {
-            Body::Bytes(bytes) => Ok(bytes.into()),
-            Body::Remote(remote) => Ok(crate::media::Source::Ranged(Arc::new(remote.open()?))),
+            Body::Bytes(bytes, held) => Ok((bytes.into(), held)),
+            Body::File(file) => Ok((file.into(), None)),
+            Body::Remote(remote) => Ok((crate::media::Source::Ranged(Arc::new(remote.open()?)), None)),
         }
-    }
-
-    fn whole(self) -> Result<Arc<[u8]>, String> {
-        let remote = match self {
-            Body::Bytes(bytes) => return Ok(bytes),
-            Body::Remote(remote) => remote,
-        };
-        let length = usize::try_from(remote.len())
-            .ok()
-            .filter(|&length| length <= crate::runtime::OPAQUE_MAX_BYTES)
-            .ok_or_else(|| format!("an <audio> file of another origin is read whole, and may be at most {} MiB", crate::runtime::OPAQUE_MAX_BYTES >> 20))?;
-        let reader = remote.open()?;
-        let mut bytes = vec![0; length];
-        let mut filled = 0;
-        while filled < length {
-            match crate::media::Ranged::read_at(&reader, filled as u64, &mut bytes[filled..]) {
-                Ok(0) => return Err(format!("the audio response ended at byte {filled} of {length}")),
-                Ok(n) => filled += n,
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        Ok(bytes.into())
     }
 }
 
@@ -837,21 +853,25 @@ struct Fetched {
     foreign: bool,
 }
 
-fn fetched(args: &mut dyn crate::host::binding::Args, at: usize, node: u32) -> Result<Option<Fetched>, Error> {
+fn fetched(args: &mut dyn crate::host::binding::Args, at: usize, node: u32) -> Option<Result<Fetched, String>> {
     if let Some(bytes) = args.bytes(at) {
-        return Ok(Some(Fetched { body: Body::Bytes(bytes.into()), foreign: args.bool(at + 1) }));
+        return Some(Ok(Fetched { body: Body::Bytes(bytes.into(), None), foreign: args.bool(at + 1) }));
     }
-    let Input::Number(handle) = args.input(at) else { return Ok(None) };
+    let Input::Number(handle) = args.input(at) else { return None };
     if handle.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&handle) {
-        return Ok(None);
+        return None;
     }
-    let held = crate::host::sealed::take_for(handle as u32, crate::runtime::FetchDestination::Media, node);
-    let body = match held.map(|sealed| sealed.body) {
-        Some(crate::host::sealed::Body::Whole(bytes)) => Body::Bytes(bytes.into()),
-        Some(crate::host::sealed::Body::Media(remote)) => Body::Remote(remote),
-        None => return Err(Error::new(ErrorKind::Error, "the media response is no longer held, or was fetched for another element")),
-    };
-    Ok(Some(Fetched { body, foreign: true }))
+    Some(taken(handle as u32, node))
+}
+
+fn taken(handle: u32, node: u32) -> Result<Fetched, String> {
+    match crate::host::sealed::take_for(handle, crate::runtime::FetchDestination::Media, node) {
+        Some(crate::host::sealed::Sealed { body: crate::host::sealed::Body::Whole(bytes), _held, .. }) => {
+            Ok(Fetched { body: Body::Bytes(bytes.into(), Some(_held)), foreign: true })
+        }
+        Some(crate::host::sealed::Sealed { body: crate::host::sealed::Body::Media(remote), .. }) => Ok(Fetched { body: Body::Remote(remote), foreign: true }),
+        None => Err("the media response is no longer held, or was fetched for another element".into()),
+    }
 }
 
 #[cfg(test)]
@@ -906,6 +926,37 @@ mod tests {
                 assert_eq!(eval(pushed), "RangeError");
             },
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_media_resource_of_another_origin_fails_with_one_message_whatever_went_wrong() {
+        use crate::host::backend::tests::held_media;
+        let leak = |head: &str, body: &[u8]| -> &'static [u8] { Box::leak([head.as_bytes(), body].concat().into_boxed_slice()) };
+        let wav = crate::media::wav(48_000, 2, 440.0, 1.0);
+        let truncated = leak("HTTP/1.1 200 OK\r\ncontent-type: audio/wav\r\ncontent-length: 300000\r\nconnection: close\r\n\r\n", &wav[..600]);
+        let page = b"<!doctype html><title>J8PROBE intranet</title><p>not a sound at all, but a page that is long enough to sniff past</p>";
+        let html = leak(&format!("HTTP/1.1 200 OK\r\ncontent-type: audio/mpeg\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", page.len()), page);
+        let unsized_html = leak("HTTP/1.1 200 OK\r\ncontent-type: audio/mpeg\r\nconnection: close\r\n\r\n", page);
+        let mut seen = Vec::new();
+        for (what, reply) in [("truncated", truncated), ("html", html), ("html held whole", unsized_html)] {
+            for (destination, open) in [("audio", true), ("video", false)] {
+                let handle = held_media(reply, destination, 7).unwrap_or_else(|| panic!("{what}: held for the {destination}"));
+                let failed = if open { sound(taken(handle, 7)).err() } else { video(taken(handle, 7)).err() };
+                let failed = failed.unwrap_or_else(|| panic!("{what} {destination}: it opened"));
+                seen.push((what, destination, failed.kind, failed.message));
+                let gone = if open { sound(taken(handle, 7)).err() } else { video(taken(handle, 7)).err() };
+                let gone = gone.expect("a handle is taken once");
+                seen.push(("taken again", destination, gone.kind, gone.message));
+            }
+        }
+        for (what, destination, kind, message) in &seen {
+            assert_eq!((kind, message.as_str()), (&ErrorKind::Error, UNLOADABLE), "{what} {destination}");
+        }
+        let own: Arc<[u8]> = Arc::from(&page[..]);
+        let failed = sound(Ok(Fetched { body: Body::Bytes(own, None), foreign: false })).err().expect("not audio");
+        assert_ne!(failed.message, UNLOADABLE, "the page's own bytes keep their detail");
+        crate::host::sealed::clear();
     }
 
     #[test]

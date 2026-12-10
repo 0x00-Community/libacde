@@ -75,7 +75,7 @@ impl MediaSource for VideoSound {
             if !self.fill() && self.queue.len() < 4 {
                 if self.player.audio_drained() {
                     let now = self.time();
-                    if !self.finished(now) {
+                    if self.player.info().video && !self.finished(now) {
                         self.clock = Some(now);
                         return false;
                     }
@@ -249,3 +249,7 @@ mod tests {
         assert!((seconds(&time) - 1.0).abs() < 0.05, "ended at {}", seconds(&time));
     }
 }
+
+#[cfg(test)]
+#[path = "sound_tests.rs"]
+mod sound_tests;

@@ -722,7 +722,7 @@ mod hold_error_tests;
 mod share_tests;
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::os::unix::net::UnixListener;
@@ -1020,6 +1020,16 @@ mod tests {
         let mut reply = format!("HTTP/1.1 200 OK\r\n{head}connection: close\r\ncontent-length: {}\r\n\r\n", body.len()).into_bytes();
         reply.extend_from_slice(body);
         Box::leak(reply.into_boxed_slice())
+    }
+
+    pub(crate) fn held_media(reply: &'static [u8], destination: &str, consumer: u32) -> Option<u32> {
+        let events = cross_origin(reply, serde_json::json!({ "mode": "no-cors", "destination": destination, "consumer": consumer }));
+        let held = events.into_iter().find(|event| matches!(event, Event::SealedMedia(_) | Event::Sealed { .. }))?;
+        let Value::Object(fields) = event_value(held) else { return None };
+        fields.into_iter().find_map(|(name, value)| match (name, value) {
+            ("handle", Value::Number(handle)) => Some(handle as u32),
+            _ => None,
+        })
     }
 
     fn no_cors(destination: &str) -> serde_json::Value {

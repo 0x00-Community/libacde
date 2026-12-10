@@ -10,6 +10,8 @@ mod sound;
 
 pub use sound::Format;
 pub(crate) use sound::hermite;
+#[cfg(test)]
+pub(crate) use sound::tests::wav;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};

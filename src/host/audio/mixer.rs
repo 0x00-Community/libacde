@@ -306,10 +306,10 @@ impl Mixer {
 mod tests {
     use super::*;
     use crate::host::audio::budget::Budget;
-    use crate::host::audio::decode::MediaStream;
-    use crate::host::audio::decode::tests::wav;
     use crate::host::audio::graph::ParamOp;
+    use crate::host::audio::video::VideoSound;
     use crate::host::audio::wave::{PeriodicWave, Wave};
+    use crate::media::wav;
 
     fn mixer_with_beep() -> (Mixer, Arc<Clock>) {
         let mut m = Mixer::default();
@@ -362,9 +362,11 @@ mod tests {
     #[test]
     fn plays_media_with_volume_and_ends() {
         let mut m = Mixer::default();
-        let stream = MediaStream::open(wav(48000, 1, 1000.0, 0.05).into()).unwrap();
+        let bytes: Arc<[u8]> = wav(48000, 1, 1000.0, 0.05).into();
+        let (player, _) = crate::media::Player::sound(bytes).unwrap();
+        assert!(player.first_audio(std::time::Duration::from_secs(5)));
         let time = Arc::new(AtomicU64::new(0));
-        m.apply(Cmd::AddMedia { media: 9, stream: Box::new(stream), time: time.clone() });
+        m.apply(Cmd::AddMedia { media: 9, stream: Box::new(VideoSound::new(Arc::new(player))), time: time.clone() });
         m.apply(Cmd::Media { media: 9, op: MediaOp::Volume(0.5) });
         assert!(!m.active());
         m.apply(Cmd::Media { media: 9, op: MediaOp::Play });
