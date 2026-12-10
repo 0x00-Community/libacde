@@ -18,7 +18,10 @@ const ICON_FILES = new Set(['/w/art/hello.svg', '/w/hello.png'])
 const fileStat = { isFile: true, isDirectory: false, isSymbolicLink: false, size: 1, mtimeMs: 1, mode: 0o644 }
 bindNatives({
   host: { logEnabled: () => false, log: () => {} },
-  sys: { platform: 'linux', argv: [], pid: 1, stat: (path: string) => (ICON_FILES.has(path) ? fileStat : null) },
+  sys: {
+    platform: 'linux', argv: [], pid: 1, stat: (path: string) => (ICON_FILES.has(path) ? fileStat : null),
+    realpath: (path: string) => path === '/p/link/' ? '/other/art' : path,
+  },
 } as never)
 
 const pkg = (apps: unknown[], extra: object = {}) => JSON.stringify({ name: 'demo', acde: { apiLevel: 1, apps, ...extra } })
@@ -32,6 +35,19 @@ function lookup(files: Record<string, string>): AppLookup {
 }
 
 describe('the single-app launcher', () => {
+  test('an explicit root serves only its declared package folders', () => {
+    assert.deepEqual(AppLookup.resources('/p', { assets: {
+      '/': ['dist/web', 'public assets', '../other', '/outside', 'link'],
+      '/app/.webpack/': ['dist/.webpack'],
+      '//': ['dist'],
+      '/app/../': ['dist'],
+    } }), [
+      { prefix: '/', dirs: ['/p/dist/web/', '/p/public assets/'] },
+      { prefix: '/app/.webpack/', dirs: ['/p/dist/.webpack/'] },
+    ])
+    assert.deepEqual(AppLookup.resources('/p', { assets: { '/': ['../other'] } }), [{ prefix: '/', dirs: [] }])
+  })
+
   test('a directory gives its first app; an id is looked up in the package folders and the packages under them', () => {
     const apps = lookup({ '/w/hello/package.json': pkg([app('hello'), app('other')]), '/p/x/package.json': pkg([app('notes')]) })
     assert.equal(apps.find('./hello', [], '/w').app.id, 'hello')
