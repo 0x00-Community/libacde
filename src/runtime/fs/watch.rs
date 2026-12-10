@@ -3,6 +3,7 @@ use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
 
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
 use serde::Serialize;
@@ -33,6 +34,7 @@ struct Watcher {
 }
 
 const BUFFER: usize = 64 * 1024;
+const PAIR_WAIT: Duration = Duration::from_millis(20);
 
 fn mask() -> WatchFlags {
     WatchFlags::CREATE
@@ -92,6 +94,7 @@ impl Watcher {
         let mut buf = vec![MaybeUninit::<u8>::uninit(); BUFFER];
         let mut events = inotify::Reader::new(&self.fd, &mut buf);
         let mut batch: Vec<Raw> = Vec::new();
+        let mut held: Option<Instant> = None;
         loop {
             match events.next() {
                 Ok(event) => {
@@ -105,9 +108,22 @@ impl Watcher {
                 }
             }
             if events.is_buffer_empty() {
+                if awaits_move_to(&batch) {
+                    let since = *held.get_or_insert_with(Instant::now);
+                    if PAIR_WAIT.checked_sub(since.elapsed()).is_some_and(|left| self.readable_within(left)) {
+                        continue;
+                    }
+                }
+                held = None;
                 self.deliver(std::mem::take(&mut batch));
             }
         }
+    }
+
+    fn readable_within(&self, wait: Duration) -> bool {
+        let Ok(wait) = rustix::event::Timespec::try_from(wait) else { return false };
+        let mut fds = [rustix::event::PollFd::new(&self.fd, rustix::event::PollFlags::IN)];
+        matches!(rustix::event::poll(&mut fds, Some(&wait)), Ok(ready) if ready > 0)
     }
 
     fn deliver(&self, batch: Vec<Raw>) {
@@ -133,6 +149,12 @@ impl Watcher {
             _ = inotify::remove_watch(&self.fd, wd);
         }
     }
+}
+
+fn awaits_move_to(batch: &[Raw]) -> bool {
+    batch.iter().enumerate().any(|(i, (wd, flags, cookie, _))| {
+        flags.contains(ReadFlags::MOVED_FROM) && !batch[i + 1..].iter().any(|(w, f, c, _)| w == wd && c == cookie && f.contains(ReadFlags::MOVED_TO))
+    })
 }
 
 fn changes(batch: &[Raw], ignored: &mut Vec<i32>) -> Vec<(i32, Vec<Change>)> {
@@ -209,6 +231,21 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    #[test]
+    fn a_rename_read_in_two_parts_waits_for_its_second_half() {
+        let from = (1, ReadFlags::MOVED_FROM, 7, Some("a.txt".to_owned()));
+        let to = (1, ReadFlags::MOVED_TO, 7, Some("b.txt".to_owned()));
+        let elsewhere = (2, ReadFlags::MOVED_TO, 7, Some("b.txt".to_owned()));
+        assert!(awaits_move_to(&[from.clone()]));
+        assert!(awaits_move_to(&[from.clone(), elsewhere]));
+        assert!(!awaits_move_to(&[from.clone(), to.clone()]));
+        assert!(!awaits_move_to(&[to]));
+        let mut ignored = Vec::new();
+        let moved = Change { kind: "moved", name: "b.txt".into(), from: Some("a.txt".into()), directory: false };
+        let both = [from, (1, ReadFlags::MOVED_TO, 7, Some("b.txt".to_owned()))];
+        assert_eq!(changes(&both, &mut ignored), vec![(1, vec![moved])]);
+    }
 
     #[test]
     fn a_watched_folder_reports_what_appears_moves_changes_and_goes() {
