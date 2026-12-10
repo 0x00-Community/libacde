@@ -659,7 +659,12 @@
     堆快满时 (j8 的堆上限回调, `HeapShare::grow`) 再从应用的 frame 和 worker 共用的一份 `8 × heapMb` 里领当前的一半 (至少 8 MB), 单个 realm 不超过
     `heapMb`, 领不到就只停这一个 (worker 报 `memory`), 结束时还回去. 所以一个应用的 frame 和 worker 的 JS 堆合计最多 `64 × 24 MB + 8 × heapMb`
     (默认 3.5 GB, 每个 frame 堆约 50 MB 时能有三十来个; 以前每个 frame 各有 `heapMb`、每个 realm 的 worker 又各有一份 `heapMb`, 没有总数), 每个窗口的页面另有自己的 `heapMb`.
-    这只算 JS 堆, `ArrayBuffer` 不在里面. worker 线程的 CPU (包括已经结束的) 算进这个 web 的 `cpuMs`.
+    页面、frame 和 worker 的 `ArrayBuffer`、`SharedArrayBuffer` 和 wasm 内存的字节也从这一份里领 (j8 的 buffer 空间回调, `HeapShare::room`, 每次至少 4 MiB), 收集后用不上的还回去;
+    堆长出来的那部分要到 realm 结束才还. 共用的不够时 (`Pool::take_or_reclaim`), 先请同一份里别的 realm 做一次完整收集 (j8 的 `Reclaimer`:
+    正在跑的在下一个安全点做, 闲着的事件循环被叫醒做), 它们收完把 buffer 用不上的空间全还回来再回话; 问的这个最多等 1 秒, 等到够了就领, 没等到
+    照旧拒绝. 同时只有一轮在问, 自己也在等的 realm 不问它 (两个都缺的不互相等), 问的 realm 被叫停时马上不等. 页面自己的
+    `new ArrayBuffer` / `new Uint8Array(n)` 被拒时 j8 先就地收集一次再要 (只在解释器直接调的构造函数里; JIT 代码和宿主调的照旧拒绝),
+    所以丢掉大 buffer 后紧接着的那个也能建. worker 线程的 CPU (包括已经结束的) 算进这个 web 的 `cpuMs`.
   - 对 Chrome: 同一页测试 (早到的消息、`name` / `location` / `navigator`、worker 里 `fetch` 和 `importScripts`、Float32Array 转移 300 次来回、错误
     事件、`close`、模块 worker、`blob:` worker 里跑 wasm、`terminate` 打断死循环、各种拒绝) 结果一致; 256 KB 转移来回一次 0.016 ms (Chrome 0.017).
   - 还没有: 把 `MessagePort` 转给 worker (抛 `DataCloneError`)、`SharedArrayBuffer`、克隆 `WebAssembly.Module`、worker 里的
