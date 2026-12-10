@@ -16,14 +16,23 @@ function chooser(answer: { open?: string[] | null; save?: string | null; directo
   return {
     asked,
     files: {
-      open: async (options: unknown) => (asked.push(options), answer.open ? answer.open.map((path) => ({ name: name(path), path })) : null),
-      save: async (options: unknown) => (asked.push(options), answer.save ? { name: name(answer.save), path: answer.save } : null),
+      open: async (options: unknown) => {
+        asked.push(options)
+        return answer.open ? answer.open.map((path) => ({ name: name(path), path })) : null
+      },
+      save: async (options: unknown) => {
+        asked.push(options)
+        return answer.save ? { name: name(answer.save), path: answer.save } : null
+      },
       read: async (file: { path: string }) => {
         const node = files.get(file.path)
         return ArrayBuffer.isView(node) ? { bytes: node as Uint8Array, lastModified: 1000 } : null
       },
       write: async (file: { path: string }, bytes: Uint8Array) => void files.set(file.path, bytes.slice()),
-      directory: async (options: unknown) => (asked.push(options), answer.directory ? { name: name(answer.directory), path: answer.directory } : null),
+      directory: async (options: unknown) => {
+        asked.push(options)
+        return answer.directory ? { name: name(answer.directory), path: answer.directory } : null
+      },
       privateDirectory: () => (answer.private ? { name: '', path: answer.private } : null),
       entries: async (dir: { path: string }) =>
         under(dir.path)
@@ -211,7 +220,10 @@ test('picked and dropped files: File.type is the type the host system gives the 
   web.run(`dropped().then((types) => out.push(types))`)
   await web.wait(5)
   const asked: string[] = []
-  web.internals.env.fileType = (name) => (asked.push(name), systemType(name))
+  web.internals.env.fileType = (name) => {
+    asked.push(name)
+    return systemType(name)
+  }
   web.run(`dropped().then((types) => out.push(types))
     .then(() => showOpenFilePicker({ multiple: true })).then((hs) => Promise.all(hs.map((h) => h.getFile())))
     .then((picked) => out.push(picked.map((f) => [f.name, f.type])))`)
@@ -338,8 +350,14 @@ test('an opened file asks for write access with a user gesture; the save picker 
   let allow = false
   web.internals.env.files = {
     ...c.files,
-    open: async (options: unknown) => (c.asked.push(options), [{ name: 'poster.psd', path: 'lent-file:file', writable: false }]),
-    permit: async (file: { name: string }) => (permits.push(file.name), allow),
+    open: async (options: unknown) => {
+      c.asked.push(options)
+      return [{ name: 'poster.psd', path: 'lent-file:file', writable: false }]
+    },
+    permit: async (file: { name: string }) => {
+      permits.push(file.name)
+      return allow
+    },
   }
   web.run(`globalThis.out = []
     globalThis.step = async (what, run) => { try { out.push(what + ' ' + await run()) } catch (e) { out.push(what + ' ' + e.name) } }

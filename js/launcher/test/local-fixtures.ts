@@ -8,7 +8,6 @@ import { LocalRegistry, type LocalFiles } from '../src/local/registry.ts'
 import { LocalSession, type Seat, type SeatedLauncher, type ServiceRunner } from '../src/local/session.ts'
 import { LocalOpener } from '../src/local/open.ts'
 
-
 const env = { HOME: '/home/dev', XDG_STATE_HOME: '/state' }
 const given = { ...NO_SETTINGS, storage: '/storage', places: '/docs' }
 const made: string[] = []
@@ -186,7 +185,7 @@ class FakeService implements ServiceRunner {
 const shape = (methods: string[]) => ({ methods, values: {}, sync: {}, callable: false })
 export const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-export function session(tree: Record<string, string> = TREE, extra: Partial<ConstructorParameters<typeof LocalSession>[0]> = {}) {
+function session(tree: Record<string, string> = TREE, extra: Partial<ConstructorParameters<typeof LocalSession>[0]> = {}) {
   const fake = new FakeShell()
   const published: string[][] = []
   const devtools = { open: () => ({ port: 9222 }), targets: (list: { title: string }[]) => void published.push(list.map((t) => t.title)) }

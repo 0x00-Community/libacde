@@ -4,7 +4,7 @@ import { SHELL_MODULES } from '@acde/api/manifest'
 import { ShellHub } from '../src/local/hub.ts'
 import { LocalRegistry } from '../src/local/registry.ts'
 import { LocalOpener } from '../src/local/open.ts'
-import { app, DESK, dev, FakeLauncher, FakeShell, files, pkg, session, started, tick, TREE } from './local-fixtures.ts'
+import { app, DESK, dev, type FakeLauncher, FakeShell, files, pkg, started, tick, TREE } from './local-fixtures.ts'
 describe('the local registry of acdev dev', () => {
   test('the desktop\'s package is the system one; apps from every package in ACDE_PATH; a second app with the same id is refused', () => {
     const registry = LocalRegistry.scan(files(TREE, ['/work/appa/art/a.svg']), dev(['/work']), 'desk')
