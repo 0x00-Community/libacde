@@ -1061,6 +1061,24 @@ mod tests {
     }
 
     #[test]
+    fn a_no_cors_video_of_another_origin_stays_in_rust_and_only_a_media_element_gets_it() {
+        let mp4: &[u8] = b"\0\0\0\x18ftypmp42\0\0\0\0mp41isomJ8PROBE-FRAMES";
+        let video = answer("content-type: video/mp4\r\n", mp4);
+        for destination in ["video", "audio"] {
+            let events = cross_origin(video, no_cors(destination));
+            assert!(!carried(&events, b"J8PROBE-FRAMES"), "{destination}: {events:?}");
+            let [head, Event::Sealed { body, destination: FetchDestination::Media, .. }, Event::End] = &events[..] else { panic!("{destination}: {events:?}") };
+            assert_eq!((head, body.as_slice()), (&opaque_head(), mp4));
+        }
+        let blocked = vec![Event::Error(crate::runtime::BLOCKED.into())];
+        assert_eq!(cross_origin(video, no_cors("image")), blocked, "a video is no image");
+        assert_eq!(cross_origin(video, no_cors("")), blocked, "fetch() in no-cors mode gets no video");
+        let html = answer("content-type: text/html\r\n", b"<!doctype html><p>J8PROBE-HTML intranet</p>");
+        assert_eq!(cross_origin(html, no_cors("video")), blocked, "a page is no video");
+        clear();
+    }
+
+    #[test]
     fn style_sheets_and_scripts_of_another_origin_must_be_what_they_claim() {
         let css = answer("content-type: text/css\r\n", b"p { color: red }");
         assert!(matches!(&cross_origin(css, no_cors("style"))[..], [_, Event::Sealed { destination: FetchDestination::Style, .. }, Event::End]));

@@ -86,6 +86,7 @@ pub enum Destination {
     Image,
     Style,
     Script,
+    Media,
 }
 
 impl Destination {
@@ -94,12 +95,13 @@ impl Destination {
             "image" => Self::Image,
             "style" => Self::Style,
             "script" => Self::Script,
+            "audio" | "video" => Self::Media,
             _ => Self::Empty,
         }
     }
 
     pub fn seals(self) -> bool {
-        matches!(self, Self::Image | Self::Style | Self::Script)
+        matches!(self, Self::Image | Self::Style | Self::Script | Self::Media)
     }
 }
 
@@ -580,7 +582,7 @@ fn unfit(destination: Destination, status: u16, orb: &Orb<'_>, body: &[u8]) -> O
     let ok = (200..300).contains(&status);
     let essence = orb.mime.as_ref().map(|mime| mime.essence());
     match destination {
-        Destination::Style | Destination::Script if !ok => Some(format!("the server answered {status}")),
+        Destination::Style | Destination::Script | Destination::Media if !ok => Some(format!("the server answered {status}")),
         Destination::Style if essence != Some("text/css") => Some(format!("a style sheet of another origin must be text/css, not {essence:?}")),
         Destination::Script if orb.mime.as_ref().is_some_and(|mime| mime.is_media_or_image() || mime.essence() == "text/csv") => {
             Some(format!("a script may not have the MIME type {essence:?}"))
@@ -603,7 +605,7 @@ async fn opaque(
     (destination, share): (Destination, &Share),
     events: &impl Events,
 ) -> Result<(), Stop> {
-    let orb = Orb::new(status, headers);
+    let orb = Orb::new(status, headers, destination == Destination::Media);
     let patience = share.patience();
     let (mut held, mut body) = (share.hold(), Vec::new());
     let buffered = async {

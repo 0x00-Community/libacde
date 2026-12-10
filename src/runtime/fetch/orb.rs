@@ -184,6 +184,10 @@ impl Mime {
     pub(super) fn is_media_or_image(&self) -> bool {
         ["audio/", "image/", "video/"].iter().any(|prefix| self.essence.starts_with(prefix))
     }
+
+    fn is_audio_or_video(&self) -> bool {
+        ["audio/", "video/"].iter().any(|prefix| self.essence.starts_with(prefix))
+    }
 }
 
 pub(super) fn nosniff(headers: &[(String, String)]) -> bool {
@@ -302,11 +306,12 @@ pub(super) struct Orb<'a> {
     nosniff: bool,
     status: u16,
     headers: &'a [(String, String)],
+    media: bool,
 }
 
 impl<'a> Orb<'a> {
-    pub(super) fn new(status: u16, headers: &'a [(String, String)]) -> Self {
-        Self { mime: Mime::of(headers), nosniff: nosniff(headers), status, headers }
+    pub(super) fn new(status: u16, headers: &'a [(String, String)], media: bool) -> Self {
+        Self { mime: Mime::of(headers), nosniff: nosniff(headers), status, headers, media }
     }
 
     pub(super) fn nosniff(&self) -> bool {
@@ -328,6 +333,9 @@ impl<'a> Orb<'a> {
             if self.nosniff && (mime.is_blocklisted() || mime.essence == "text/plain") {
                 return Verdict::Blocked("ORB: nosniff with an HTML, JSON, XML or plain text MIME type");
             }
+            if self.media && mime.is_audio_or_video() && !(self.status == 206 && !is_partial_from_start(self.headers)) {
+                return Verdict::Allowed;
+            }
         }
         if self.status == 206 && !is_partial_from_start(self.headers) {
             return Verdict::Blocked("ORB: a partial response that does not start at 0");
@@ -337,7 +345,7 @@ impl<'a> Orb<'a> {
         }
         let first = &body[..body.len().min(SNIFFED)];
         if is_audio_or_video(first) {
-            return Verdict::Blocked("ORB: audio or video outside a media element's request");
+            return if self.media { Verdict::Allowed } else { Verdict::Blocked("ORB: audio or video outside a media element's request") };
         }
         if is_image(first) {
             return Verdict::Allowed;
@@ -372,7 +380,7 @@ mod tests {
 
     fn verdict(status: u16, list: &[(&str, &str)], body: &[u8]) -> Verdict {
         let headers = headers(list);
-        Orb::new(status, &headers).check(body, true)
+        Orb::new(status, &headers, false).check(body, true)
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
@@ -419,13 +427,28 @@ mod tests {
     }
 
     #[test]
+    fn a_media_element_s_request_takes_audio_and_video_and_nothing_else() {
+        let media = |status: u16, list: &[(&str, &str)], body: &[u8]| Orb::new(status, &headers(list), true).check(body, true);
+        let mp4 = b"\0\0\0\x18ftypmp42\0\0\0\0mp41isom";
+        assert_eq!(media(200, &[("content-type", "video/mp4")], mp4), Verdict::Allowed);
+        assert_eq!(media(200, &[], mp4), Verdict::Allowed, "by its signature");
+        assert_eq!(media(200, &[("content-type", "audio/mpeg")], b"\xff\xfb\x90\x64"), Verdict::Allowed, "by its MIME type");
+        assert_eq!(media(206, &[("content-type", "video/mp4"), ("content-range", "bytes 0-10/100")], mp4), Verdict::Allowed);
+        assert!(matches!(media(206, &[("content-type", "video/mp4"), ("content-range", "bytes 10-20/100")], mp4), Verdict::Blocked(_)));
+        assert!(matches!(media(200, &[("content-type", "text/html")], b"<!doctype html><p>secret</p>"), Verdict::Blocked(_)));
+        assert!(matches!(media(200, &[("content-type", "application/json")], b"{\"token\":\"secret\"}"), Verdict::Blocked(_)));
+        assert!(matches!(media(200, &[("content-type", "text/plain")], b"[1, 2, 3]"), Verdict::Blocked(_)));
+        assert!(matches!(verdict(200, &[("content-type", "video/mp4")], mp4), Verdict::Blocked(_)), "not for an image or a script");
+    }
+
+    #[test]
     fn a_body_that_parses_as_a_script_and_not_as_json_passes() {
         assert_eq!(verdict(200, &[("content-type", "text/plain")], b"window.lib = function () { return 1 }"), Verdict::Allowed);
         assert_eq!(verdict(200, &[("content-type", "application/octet-stream")], b"var a = 1;"), Verdict::Allowed);
         assert_eq!(verdict(200, &[], b"<!doctype html>"), Verdict::Allowed, "no MIME type and no image: allowed, as the standard says");
         assert!(matches!(verdict(500, &[("content-type", "text/plain")], b"f()"), Verdict::Blocked(_)));
         let headers = headers(&[("content-type", "text/plain")]);
-        let orb = Orb::new(200, &headers);
+        let orb = Orb::new(200, &headers, false);
         assert_eq!(orb.check(b"var a", false), Verdict::Wants(SNIFFED));
         assert_eq!(orb.check(&[b' '; SNIFFED], false), Verdict::Wants(usize::MAX));
     }
