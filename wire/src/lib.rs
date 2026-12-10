@@ -1,4 +1,5 @@
 pub mod asr;
+#[cfg(unix)]
 pub mod channel;
 pub mod dialog;
 

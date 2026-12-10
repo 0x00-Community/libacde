@@ -46,6 +46,8 @@ name = "acde"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+# the wire formats shared with the session (acde-wire): the asr speech service (runtime/voice), the asset rules
+acde-wire = { workspace = true }
 acde-scene = { workspace = true }
 # runtime/fs/workspace/userdirs.rs: the XDG user folders, one reading shared with acdes's manager and session (std only, no new crates)
 acde-dirs = { workspace = true }
@@ -156,8 +158,6 @@ ash = "=0.38.0+1.3.281"
 khronos-egl = { version = "=6.0.0", features = ["dynamic"] }
 glow = "=0.17.0"
 pipewire = { version = "=0.10.1", features = ["v0_3_49"] }
-# runtime/voice/local.rs: the wire format of the acdes speech service (acde-wire asr)
-acde-wire = { workspace = true }
 zbus = "=5.19.0"
 roxmltree = "=0.21.2"
 gstreamer = "=0.25.4"
