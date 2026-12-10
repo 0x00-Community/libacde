@@ -119,6 +119,7 @@ export class Input {
   readonly scrollbars = new ScrollbarDrag()
   onKeyDefault: (target: Element, key: string, code: string, modifiers: Modifiers) => void = () => {}
   onPressDefault: (target: Element, x: number, y: number) => void = () => {}
+  composing: () => boolean = () => false
 
   elementAt(target: number | null | undefined, x: number, y: number, ignoreCapture = false): Element {
     const locked = pointerLockElement()
@@ -376,7 +377,7 @@ export class Input {
     if (key === ' ' && (type === 'keyup' || !options.repeat)) this.#spacePress = null
     const keyCode = keyCodeOf(key, code)
     if (type === 'keydown' && key !== 'Escape') activate()
-    const init = { key, code, keyCode, which: keyCode, location: locationOf(code), repeat: !!options.repeat, ...mods(options.modifiers) }
+    const init = { key, code, keyCode, which: keyCode, location: locationOf(code), repeat: !!options.repeat, isComposing: this.composing(), ...mods(options.modifiers) }
     if (!this.#fire(target, type, init, KeyboardEvent as never)) return false
     if (type === 'keyup') {
       if (key === ' ' && spacePress === focus.revision && this.#keyboardButton(target)) {

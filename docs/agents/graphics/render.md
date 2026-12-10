@@ -70,6 +70,10 @@
   `imecommit` (key 是文字)、`imepreedit` (key 是预编辑文字, 空串是清掉; x、y 是预编辑里的光标, 字节). 预编辑文字由页面画在光标处 (带下划线,
   `position: fixed` 挂在 `document.body` 上). 开着 text-input 时按键由合成器先交给输入法, 输入法不要的才回到窗口, 页面不再问输入法要不要某个键.
   `text_input()` 为 false 的宿主 (acdev 的宿主窗口) 只用 `setImeArea` 给系统输入法定位, 结果同样以 `imecommit` / `imepreedit` 进来. C 接口不转发 `TextInput`.
+  组字期间 (第一次非空预编辑到提交或清空) 回到页面的键, `KeyboardEvent.isComposing` 为 true (keydown、keypress、keyup 都是; `TextEntry` 给 acde-dom
+  `Input.composing`), `keyCode` 照常按键算, keypress 和默认动作照常: 同 Chrome 158 对没交给输入法的键 (CDP `Input.imeSetComposition` 后 `dispatchKeyEvent` 比过).
+  还没有: Chrome 给输入法吃掉的键也发 keydown (`key` `'Process'`, `keyCode` 229, 没有 keypress 和默认动作); 这里这些键到不了页面 (text-input 下合成器交给输入法;
+  宿主窗口的 winit 在 macOS 上组字时不发 `KeyboardInput`, Windows 宿主丢掉 `VK_PROCESSKEY`), 所以组字和上屏的那次回车页面都收不到 keydown, 只收到之后的 keyup.
 - 动画曲线 (`acde_scene::motion`): 合成器的窗口动画只用这一份. 两档 `Preset`: `Standard` 是临界阻尼的弹簧
   (响应 0.35 秒, 不过冲, 约 0.51 秒落到 0.1% 内, `Curve::length`), `Reduced` 是 0.15 秒线性淡入淡出且不缩放、不位移 (`moves()` 为假); 桌面只能选档, 不能给数值.
   `Ease` 是 CSS 的五个缓动关键字 (`linear`、`ease`、`ease-in`、`ease-out`、`ease-in-out`, 三次贝塞尔按 x 二分求 y), `acde:windows.animate` 的 `easing` 用它;

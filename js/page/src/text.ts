@@ -45,6 +45,7 @@ export class TextEntry {
     this.#page = page
     this.#dom = dom
     this.#editing = page.editing
+    page.input.composing = () => this.#composing !== null
     for (const type of ['focusin', 'focusout']) this.#document.addEventListener(type, () => this.#reportSoon(), true)
   }
 
