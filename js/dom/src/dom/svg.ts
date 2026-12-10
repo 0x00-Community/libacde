@@ -9,9 +9,14 @@ import { DOMException } from '../core/exception'
 import { elementById, mixin } from './node'
 import { dom, ID, wrap } from './realm'
 import { fitViewBox, shapeBox } from './svgbox'
-import { createSVGLength, lengths, numbers, SVGLength } from './svgtypes'
+import { createSVGLength, enumerations, lengths, numbers, SVGLength } from './svgtypes'
 
-export { SVGAnimatedLength, SVGAnimatedNumber, SVGLength } from './svgtypes'
+export { SVGAnimatedEnumeration, SVGAnimatedLength, SVGAnimatedNumber, SVGLength } from './svgtypes'
+
+const UNITS = { userSpaceOnUse: 1, objectBoundingBox: 2 }
+const USER = [UNITS, 1] as const
+const BOX = [UNITS, 2] as const
+const REGION = { x: ['x', '-10%'], y: ['y', '-10%'], width: ['x', '120%'], height: ['y', '120%'] } as const
 
 function viewBox(id: number): [number, number, number, number] | null {
   const box = (dom.getAttribute(id, 'viewBox') ?? '').trim().split(/[\s,]+/).map(Number)
@@ -354,6 +359,19 @@ export const SVGMaskElement = svgClass('SVGMaskElement', SVGElement, 'mask')
 export const SVGPatternElement = svgClass('SVGPatternElement', SVGElement, 'pattern')
 export const SVGMarkerElement = svgClass('SVGMarkerElement', SVGElement, 'marker')
 export const SVGFilterElement = svgClass('SVGFilterElement', SVGElement, 'filter')
+enumerations(SVGGradientElement, { gradientUnits: BOX, spreadMethod: [{ pad: 1, reflect: 2, repeat: 3 }, 1] })
+lengths(SVGLinearGradientElement, { x1: ['x', '0%'], y1: ['y', '0%'], x2: ['x', '100%'], y2: ['y', '0%'] })
+lengths(SVGRadialGradientElement, { cx: ['x', '50%'], cy: ['y', '50%'], r: ['other', '50%'], fx: ['x', '50%'], fy: ['y', '50%'], fr: ['other', '0%'] })
+numbers(SVGStopElement, { offset: [0, true] })
+enumerations(SVGClipPathElement, { clipPathUnits: USER })
+lengths(SVGMaskElement, REGION)
+enumerations(SVGMaskElement, { maskUnits: BOX, maskContentUnits: USER })
+lengths(SVGFilterElement, REGION)
+enumerations(SVGFilterElement, { filterUnits: BOX, primitiveUnits: USER })
+lengths(SVGPatternElement, { x: ['x'], y: ['y'], width: ['x'], height: ['y'] })
+enumerations(SVGPatternElement, { patternUnits: BOX, patternContentUnits: USER })
+lengths(SVGMarkerElement, { refX: ['x'], refY: ['y'], markerWidth: ['x', '3'], markerHeight: ['y', '3'] })
+enumerations(SVGMarkerElement, { markerUnits: [{ userSpaceOnUse: 1, strokeWidth: 2 }, 2] })
 export const SVGTitleElement = svgClass('SVGTitleElement', SVGElement, 'title')
 export const SVGDescElement = svgClass('SVGDescElement', SVGElement, 'desc')
 export const SVGMetadataElement = svgClass('SVGMetadataElement', SVGElement, 'metadata')

@@ -3,7 +3,6 @@ import { test } from 'node:test'
 import { CHROME, CHROME_EDGES, PAGE, PROBE, PROBE_EDGES } from './fixtures/svg-types.ts'
 import { page, type Web } from './harness.ts'
 
-const NOT_YET = ['defaults', 'enum', 'stopOffset']
 
 async function probe(script: string): Promise<{ web: Web; result: Record<string, unknown> }> {
   const web = await page(PAGE)
@@ -22,9 +21,10 @@ test('SVG lengths and numbers read, write and resolve as in Chrome 158', async (
   const ex = (value: Record<string, number>) => ({ ...value, value: value['inUnits']! * 10 })
   const parse = (CHROME['parse'] as [string, Record<string, number>][]).map(([text, length]) => [text, text === '7ex' ? ex({ ...length, inUnits: 7 }) : length])
   const emValue = CHROME['emValue'] as Record<string, number>[]
-  const ifaces = (CHROME['ifaces'] as string[]).map((entry) => (/^SVG(Length|AnimatedLength|AnimatedNumber):/.test(entry) ? entry : entry.replace(':function', ':undefined')))
-  const expected = { ...without(CHROME, NOT_YET), parse, emValue: [emValue[0], ex(emValue[1]!)], ifaces: ifaces.map((entry) => (entry.startsWith('SVGAnimatedEnumeration') ? entry.replace(':function', ':undefined') : entry)) }
-  assert.deepEqual(without(result, NOT_YET), expected)
+  const ifaces = (CHROME['ifaces'] as string[]).map((entry) => (/^SVG(Length|AnimatedLength|AnimatedNumber|AnimatedEnumeration):/.test(entry) ? entry : entry.replace(':function', ':undefined')))
+  const defaults = CHROME['defaults'] as Record<string, unknown[]>
+  const marker = [...defaults['marker']!.slice(0, 5), 'undefined']
+  assert.deepEqual(result, { ...CHROME, parse, emValue: [emValue[0], ex(emValue[1]!)], ifaces, defaults: { ...defaults, marker } })
 })
 
 test('SVG lengths of detached elements, nested viewports and number formatting are as in Chrome 158', async () => {

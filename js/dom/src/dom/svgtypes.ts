@@ -340,3 +340,44 @@ export function numbers(cls: { prototype: object }, table: Record<string, readon
     })
   }
 }
+
+export class SVGAnimatedEnumeration {
+  readonly #element: Element
+  readonly #name: string
+  readonly #values: Readonly<Record<string, number>>
+  readonly #initial: number
+
+  constructor(token?: unknown, element?: Element, name?: string, values?: Readonly<Record<string, number>>, initial?: number) {
+    illegal(token)
+    this.#element = element!
+    this.#name = name!
+    this.#values = values!
+    this.#initial = initial!
+  }
+
+  get baseVal(): number {
+    const text = dom.getAttribute(this.#element[ID], this.#name)
+    return (text !== null && Object.hasOwn(this.#values, text) ? this.#values[text] : undefined) ?? this.#initial
+  }
+
+  set baseVal(value: number) {
+    const number = Number(value)
+    const wanted = Number.isFinite(number) ? ((Math.trunc(number) % 0x10000) + 0x10000) % 0x10000 : 0
+    const keyword = Object.keys(this.#values).find((key) => this.#values[key] === wanted)
+    if (wanted === 0 || keyword === undefined) throw new TypeError(`The enumeration value provided (${wanted}) is invalid.`)
+    setAttribute(this.#element, this.#name, keyword)
+  }
+
+  get animVal(): number {
+    return this.baseVal
+  }
+}
+tag(SVGAnimatedEnumeration)
+
+export function enumerations(cls: { prototype: object }, table: Record<string, readonly [Readonly<Record<string, number>>, number]>): void {
+  for (const [name, [values, initial]] of Object.entries(table)) {
+    accessor(cls.prototype, name, function (this: Element) {
+      return cached(this, name, () => new SVGAnimatedEnumeration(KEY, this, name, values, initial))
+    })
+  }
+}
