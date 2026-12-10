@@ -1,3 +1,4 @@
+import type { Caller } from '../../../vendor/plugin-api/src/tools'
 import type { WindowState } from '../page'
 
 export interface InspectNode {
@@ -81,6 +82,11 @@ export type InspectShot =
   }
   | { readonly ok: false; readonly text: string }
 
+export interface InspectCallOptions {
+  readonly for: Caller
+  readonly call: string
+}
+
 export interface AcdeInspect {
   snapshot(options?: {
     window?: string
@@ -95,12 +101,14 @@ export interface AcdeInspect {
   act(ref: string, action: InspectAction, arg?: InspectArg): Promise<{ ok: boolean; text: string }>
   run(
     steps: readonly { ref: string; action: InspectAction; text?: InspectArg }[],
+    options?: InspectCallOptions,
   ): Promise<{ ok: boolean; text: string }>
   open(name: string): Promise<{ ok: boolean; text: string; stage?: boolean }>
   shot(window: string | number, options?: { max?: number }): Promise<InspectShot>
   input(
     window: string | number,
     events: readonly InspectPixelInput[],
+    options?: InspectCallOptions,
   ): Promise<{ ok: true; done: boolean; textSkipped: number; stage?: boolean } | { ok: false; text: string; code?: string; app?: string }>
   query(options: {
     selector: string

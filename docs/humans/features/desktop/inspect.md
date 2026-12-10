@@ -54,7 +54,7 @@ When the session manager forwards an `act` or `run` with `input: {token}`, the r
 
 ## In a production session
 
-`acde:inspect` is not only a development tool: in a regular Dopame OS session the system Agent uses it through a desktop service to read other apps' windows and click elements. There, only `webs`, `snapshot`, `query`, `act` and `run` are answered; raw coordinate input, evaluation, fake responses, clocks and logs are refused. Every `act` must carry a guard selector, and a step whose target (or the element under the pointer, or the focused element for keys) matches it is refused with "only the user may act on this element". Dopame marks permission prompts and confirmation cards with `data-user-only` for this purpose.
+`acde:inspect` is not only a development tool: in a regular Dopame OS session the system Agent uses it through a desktop service to read other apps' windows and click elements. There, only `webs`, `snapshot`, `query`, `act` and `run` are answered; raw coordinate input, evaluation, fake responses, clocks and logs are refused. Every `act` must carry a guard selector, and a step whose target (or the element under the pointer, or the focused element for keys) matches it is refused with "only the user may act on this element". Dopame marks permission prompts and confirmation cards with `data-user-only` for this purpose. A desktop service acting for an Agent passes `{for, call}` as the last argument of `run` and `input`: `for` is the plugin-api `Caller` `{id, session, run}` and `call` the id of this call (a string); the runtime hands the arguments to the session manager unchanged, so it can review and record the step against that Agent.
 
 ## For developers
 
