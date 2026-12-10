@@ -632,7 +632,8 @@ export class Inspect {
     if (window.kind === 'native') return this.#nativeTree(window, limit)
     const rpc = this.#host.web(window.id)
     if (!rpc) return { nodes: [], notes: [`(${this.#absent(window)})`] }
-    const tree = (await rpc.call('inspect', 'tree', [node ?? -1, limit, offscreen, invisible])) as PageTree
+    const tree = (await rpc.call('inspect', 'tree', [node ?? -1, limit, offscreen, invisible])) as PageTree | null
+    if (!tree) return { nodes: [], notes: ['(the page gave no element tree)'] }
     const convert = (n: PageNode): InspectNode => Inspect.#node(window, n.id, n, n.states, n.rect, (n.children ?? []).map(convert))
     const notes: string[] = []
     if (tree.hidden) notes.push(`(${tree.hidden} more outside the visible area; scroll, or add offscreen)`)
