@@ -10,7 +10,7 @@ use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::{Time, TimeBase, Timestamp};
 
-use super::{Backend, CHANNELS, Frame, Info, Pcm, Pull, RATE, Ranged, Source, lock};
+use super::{Backend, CHANNELS, Frame, Info, Pcm, Pull, RATE, Ranged, SAMPLE_RATES, Source, lock};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Format {
@@ -125,7 +125,14 @@ impl Opened {
             .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(true))
             .map_err(|e| format!("unsupported codec: {e}"))?;
         let rate = f64::from(params.sample_rate.ok_or("no sample rate")?);
-        let channels = params.channels.as_ref().map_or(0, |c| c.count());
+        if !SAMPLE_RATES.contains(&rate) {
+            return Err(format!("unsupported audio: a sample rate of {rate} Hz"));
+        }
+        let channels = match &params.channels {
+            Some(channels) if channels.count() == 0 => return Err("unsupported audio: no channels".into()),
+            Some(channels) => channels.count(),
+            None => 0,
+        };
         let (base, frames, track) = (track.time_base, track.num_frames, track.id);
         Ok(Opened { format, decoder, track, base, rate, channels, frames })
     }
@@ -208,15 +215,12 @@ impl Resampler {
             self.frames.push(*first);
         }
         self.frames.extend(input);
-        self.drain(out);
     }
 
-    fn finish(&mut self, out: &mut Vec<f32>) {
+    fn close(&mut self) {
         if let Some(&last) = self.frames.last() {
             self.frames.extend([last, last]);
-            self.drain(out);
         }
-        self.reset();
     }
 
     fn reset(&mut self) {
@@ -224,9 +228,9 @@ impl Resampler {
         self.at = 0.0;
     }
 
-    fn drain(&mut self, out: &mut Vec<f32>) {
+    fn drain(&mut self, out: &mut Vec<f32>, most: usize) {
         let frames = &self.frames;
-        loop {
+        for _ in 0..most {
             let i = self.at as usize;
             if i + 3 >= frames.len() {
                 break;
@@ -243,6 +247,8 @@ impl Resampler {
         self.at -= done as f64;
     }
 }
+
+const MOST_FRAMES: usize = 8192;
 
 pub(crate) fn hermite(y0: f32, y1: f32, y2: f32, y3: f32, t: f32) -> f32 {
     let c1 = 0.5 * (y2 - y0);
@@ -329,11 +335,12 @@ impl Backend for Sound {
     fn next_audio(&self) -> Pull<Pcm> {
         let mut decoding = lock(&self.decoding);
         let d = &mut *decoding;
-        if d.ended {
-            return Pull::End;
-        }
         let mut samples = Vec::new();
+        d.resampler.drain(&mut samples, MOST_FRAMES);
         while samples.is_empty() {
+            if d.ended {
+                return Pull::End;
+            }
             let mut packet = std::mem::take(&mut d.packet);
             packet.clear();
             match d.opened.next(&mut packet) {
@@ -344,15 +351,13 @@ impl Backend for Sound {
                     d.resampler.push(frames.skip(skip).map(|f| [f[0], if channels > 1 { f[1] } else { f[0] }]), &mut samples);
                 }
                 Ok(None) => {
-                    d.resampler.finish(&mut samples);
+                    d.resampler.close();
                     d.ended = true;
-                    if samples.is_empty() {
-                        return Pull::End;
-                    }
                 }
                 Err(e) => return Pull::Failed(e),
             }
             d.packet = packet;
+            d.resampler.drain(&mut samples, MOST_FRAMES);
         }
         let time = d.time;
         d.time += (samples.len() / CHANNELS) as f64 / f64::from(RATE);

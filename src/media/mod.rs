@@ -19,6 +19,7 @@ use std::time::Duration;
 
 pub const RATE: u32 = 48_000;
 pub const CHANNELS: usize = 2;
+pub const SAMPLE_RATES: std::ops::RangeInclusive<f64> = 3000.0..=768_000.0;
 
 #[cfg(target_os = "macos")]
 pub const TYPES: &[&str] = &["video/mp4", "video/quicktime", "video/x-m4v", "audio/mp4", "audio/x-m4a"];

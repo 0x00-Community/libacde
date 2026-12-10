@@ -37,7 +37,14 @@ fn open<B: AsRef<[u8]> + Send + Sync + 'static>(bytes: B) -> Result<Opened, Stri
         .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(true))
         .map_err(|e| format!("unsupported codec: {e}"))?;
     let rate = params.sample_rate.ok_or("no sample rate")? as f64;
-    let channels = params.channels.as_ref().map_or(0, |c| c.count());
+    if !crate::media::SAMPLE_RATES.contains(&rate) {
+        return Err(format!("unsupported audio: a sample rate of {rate} Hz"));
+    }
+    let channels = match &params.channels {
+        Some(channels) if channels.count() == 0 => return Err("unsupported audio: no channels".into()),
+        Some(channels) => channels.count(),
+        None => 0,
+    };
     let track = track.id;
     Ok(Opened { format, decoder, track, rate, channels })
 }
@@ -142,5 +149,11 @@ mod tests {
     fn rejects_what_is_not_audio() {
         assert!(decode_all(Arc::from(&b"<html>not audio</html>"[..]), 48000.0).is_err());
         assert!(decode_all(Arc::from(&b""[..]), 48000.0).is_err());
+        for (rate, channels) in [(1u32, 2u16), (0, 2), (44_100, 0)] {
+            let mut bytes = wav(44_100, 2, 440.0, 0.5);
+            bytes[22..24].copy_from_slice(&channels.to_le_bytes());
+            bytes[24..28].copy_from_slice(&rate.to_le_bytes());
+            assert!(decode_all(Arc::<[u8]>::from(bytes), 48000.0).is_err(), "{rate} Hz, {channels} channels");
+        }
     }
 }
