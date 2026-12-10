@@ -659,6 +659,8 @@ test('a video of another origin loads no-cors and reaches the runtime held, as t
   for (const [id, src, cors] of cases) {
     w.run(`{ const v = document.createElement('video'); v.id = ${JSON.stringify(id)}; ${cors ? `v.crossOrigin = ${JSON.stringify(cors)};` : ''} v.src = ${JSON.stringify(src)}; document.body.append(v) }`)
   }
+  w.run(`{ const v = document.createElement('video'); v.id = 'data'; v.src = 'data:video/mp4;base64,' + btoa('R-data'); document.body.append(v) }`)
+  w.run(`{ const v = document.createElement('video'); v.id = 'blob'; v.src = URL.createObjectURL(new Blob(['R-blob!'], { type: 'video/mp4' })); document.body.append(v) }`)
   await w.wait(40)
   const opened = new Map(audio.named('openVideo').map(([, node, body, opaque]) => [node as number, [body, opaque]]))
   const of = (id: string) => opened.get(w.internals.idOf(w.run(`document.getElementById(${JSON.stringify(id)})`))) ?? null
@@ -668,6 +670,8 @@ test('a video of another origin loads no-cors and reaches the runtime held, as t
   assert.equal(of('xo_anon_no_acao'), null, 'a CORS load the server does not allow fails')
   assert.deepEqual(of('same'), [5, false])
   assert.deepEqual(of('same_redir_to_xo'), ['held', true], 'a same-origin URL that redirects to another origin is tainted')
+  assert.deepEqual(of('data'), [6, false], 'a data: URL is the page\'s own')
+  assert.deepEqual(of('blob'), [7, false], 'so is a blob: URL the page made')
   assert.deepEqual(w.json('[xo_anon_no_acao.error?.code, xo.error]'), [2, null])
   const asked = w.json<[string, string, string, string, string | null][]>('asked')
   assert.deepEqual(asked.find(([path]) => path === '/clip.mp4'), ['/clip.mp4', 'no-cors', 'video', 'include', null])
