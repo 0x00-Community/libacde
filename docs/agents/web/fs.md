@@ -100,9 +100,14 @@ root 本身不能替换或删. Finder 的根: 桌面文件夹、下载 (`XDG_DOW
 - 系统剪贴板上的文件 (粘贴): 页面胶水在 paste 事件派发前调 `natives.picker.pasted()`, 和拖放一样借出并放进 `clipboardData` (`File` 和只读句柄,
   见上). 路径由 Rust 自己向前端要 (`Window::clipboard_files`), 页面给不了; 而且只在这个 web 5 秒内收到过 `keydown` / `pointerdown` 时才借 (`picker.rs`
   `note_input`, 和拖放的 `note_drop` 同在 `pump` 里记), 否则回空. 前端不给 (会话、Windows) 时没有文件, 只有文字和图片照旧.
-- `File.type`: 拖放的 `File`、句柄的 `getFile()`、`<input type=file>` 和 `showOpenFilePicker` 的文件都按名字取类型, 和选应用用的同一套
-  (`mimedb.ts` `FileTypes.byName`: Windows 是扩展名登记的 `Content Type`, 别处是 shared-mime-info 的 globs; 见 `docs/agents/web/default-apps.md`「默认应用」的「文件的类型」),
-  acde-host `PageCalls` 把它设成 acde-dom 的 `env.fileType`. 系统不知道的是空字符串, 同浏览器. 不按内容猜 (浏览器也只看名字).
+- `File.type`: 拖放的 `File`、句柄的 `getFile()`、`<input type=file>` 和 `showOpenFilePicker` 的文件都按名字取类型, 照 Chrome 给用户选的文件的查法
+  (`mimedb.ts` `FileTypes.fileType`, Chromium `net/base/mime_util.cc` 的 `GetMimeTypeFromExtension`): 只看最后一个 `.` 后的扩展名 (不分大小写, 没有点是 `''`),
+  先查 Chrome 的 primary 表 (png、jpg、webp、svg、mp4、csv … 盖过系统), 再问系统 (Windows 是扩展名登记的 `Content Type`, 别处是 shared-mime-info 按
+  `foo.<扩展名>` 匹配, 回 `application/octet-stream` 的不算, `image/x-ico` 换成 `image/x-icon`, 同 Chromium `platform_mime_util_linux.cc`), 最后查 secondary 表
+  (pdf、json、zip、md、txt、docx …). 两张表抄自 Chromium (Chrome 158 对过选文件的结果). 所以没有 shared-mime-info 的地方 (没装 Homebrew 那份的 macOS、
+  看不到 `/usr/share/mime` 的沙箱) 常见类型也有值; 只有系统知道的 (如 `.py`、`.heic`) 那里还是 `''`, macOS 上的 Chrome 这时问 UTType, 这里没有.
+  acde-host `PageCalls` 把它设成 acde-dom 的 `env.fileType`. 不按内容猜 (浏览器也只看名字). `acde:fs` 的下载类型仍用 `FileTypes.byName` (只问系统,
+  见 `docs/agents/web/default-apps.md`「默认应用」的「文件的类型」).
 - 打开请求: 接收方的 `request` 带内部的 `entry: {name, kind, label, writable}` (见上「openPath 交来的文件」), 接收方的 web (`remote.ts`
   `WindowSelf`) 把它换成 `handle` 再交给页面, `entry` 不进页面. 来源可写 (`mode` 有属主写位; Windows 只读属性) 时句柄可写. `FileAccess.view` 是 `handle` 的
   应用 (第三方应用, 和只有 `fs: true` 的系统应用) 只拿 `{kind, handle, file?}`; 点名了公共位置的系统应用和没有 `fs` 的系统应用拿 `url` 加 `handle`;

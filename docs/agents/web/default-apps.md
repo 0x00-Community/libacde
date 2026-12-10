@@ -7,8 +7,9 @@
 - **选应用**: 类型 (文件夹 `inode/directory`; 链接 `x-scheme-handler/<scheme>`; 文件见下) → 按 XDG
   MIME Applications 规范读 mimeapps.list (每个目录先读 `acde-mimeapps.list`), `acde-<app>.desktop` 指 acde 应用; 没设过的用清单 `mimeTypes`
   写了它的第一个应用 (全名先于 `type/*`), 再没有用原生程序.
-- **文件的类型** (`MimeTypes.of`, 按名字的部分在 `mimedb.ts` `FileTypes`): 用各平台自己登记的类型, 运行时不带扩展名表, 也不用 mime-db
-  这类面向浏览器的库 (决定). 系统不知道的类型就是未知 (`''`), 不猜, 由用户选应用.
+- **文件的类型** (`MimeTypes.of`, 按名字的部分在 `mimedb.ts` `FileTypes`): 选应用时用各平台自己登记的类型, 不查扩展名表, 也不用 mime-db
+  这类面向浏览器的库 (决定). 系统不知道的类型就是未知 (`''`), 不猜, 由用户选应用. 例外是网页拿到的 `File.type` (`FileTypes.fileType`): 它照 Chrome
+  带 Chromium 的两张扩展名表, 见 `docs/agents/web/fs.md` 的 `File.type`.
   - Windows (有 `sys.contentType`): 按最后一个扩展名 (小写, `a.tar.gz` 是 `.gz`) 取系统登记的 `Content Type` (`HKEY_CLASSES_ROOT\.<ext>`,
     hostwin `system/assoc.rs` 用 `AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_CONTENTTYPE)`, 原生调用, 不起子进程), 原样用它:
     `.csv` 可能是 `application/vnd.ms-excel`, `.zip` 是 `application/x-zip-compressed`; `.md` `.py` `.rs` `.yaml` 一般没有, 就是未知.

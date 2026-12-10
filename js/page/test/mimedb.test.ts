@@ -126,3 +126,39 @@ test('the extension is what Windows associates: the last one, lowercased', () =>
   assert.equal(FileTypes.extension('.bashrc'), '.bashrc')
   assert.equal(FileTypes.extension('weird.a b'), '')
 })
+
+describe('FileTypes.fileType (File.type of picked and dropped files, as Chrome)', () => {
+  const CHROME_MAC: Record<string, string> = {
+    'photo.png': 'image/png', 'PHOTO.PNG': 'image/png', 'a.jpg': 'image/jpeg', 'a.webp': 'image/webp', 'a.svg': 'image/svg+xml', 'a.pdf': 'application/pdf',
+    'a.md': 'text/markdown', 'a.csv': 'text/csv', 'a.zip': 'application/zip', 'a.json': 'application/json', 'a.mp4': 'video/mp4', 'a.txt': 'text/plain',
+    'a.mkv': 'video/matroska', 'a.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'a.js': 'text/javascript',
+    'a.wasm': 'application/wasm', 'README': '', 'trailing.': '', '.bashrc': '', 'a.xyz': '',
+  }
+
+  test('without a system database the names Chrome maps itself still get their type', () => {
+    const types = new FileTypes({ registered: null, database: () => null })
+    for (const [name, type] of Object.entries(CHROME_MAC)) assert.equal(types.fileType(name), type, name)
+    assert.equal(types.fileType('a.tar.gz'), 'application/gzip', 'Chrome on macOS asks UTType here (application/x-gzip)')
+    assert.equal(types.fileType('a.ico'), 'image/x-icon', 'Chrome on macOS asks UTType here (image/vnd.microsoft.icon)')
+    assert.equal(types.fileType('a.py'), '', 'only the platform knows Python')
+  })
+
+  test('shared-mime-info sits between Chrome\'s primary and secondary mappings', () => {
+    const globs2 = ['50:image/x-other-png:*.png', '50:text/x-markdown:*.md', '50:text/x-python:*.py', '50:application/octet-stream:*.pdf', '50:image/x-ico:*.ico', '40:text/x-readme:README*'].join('\n')
+    const types = new FileTypes({ registered: null, database: () => MimeDb.parse([{ globs2, subclasses: null }]) })
+    assert.equal(types.fileType('photo.png'), 'image/png', 'primary beats the platform')
+    assert.equal(types.fileType('notes.md'), 'text/x-markdown', 'the platform beats secondary')
+    assert.equal(types.fileType('main.py'), 'text/x-python')
+    assert.equal(types.fileType('doc.pdf'), 'application/pdf', 'octet-stream from the platform does not count')
+    assert.equal(types.fileType('fav.ico'), 'image/x-icon', 'image/x-ico is read as image/x-icon')
+    assert.equal(types.fileType('README'), '', 'only the extension counts, not whole-name globs')
+  })
+
+  test('on Windows the registry sits in the same place', () => {
+    const types = windows()
+    assert.equal(types.fileType('table.csv'), 'text/csv', 'primary beats the Excel registration')
+    assert.equal(types.fileType('archive.zip'), 'application/x-zip-compressed', 'the registry beats secondary')
+    assert.equal(types.fileType('notes.md'), 'text/markdown', 'secondary fills what the registry lacks')
+    assert.equal(types.fileType('odd.odd'), '', 'an invalid registration is ignored')
+  })
+})

@@ -71,7 +71,7 @@ export class PageCalls implements HandOver {
     this.#name = name
     this.#setup = setup
     page.env.files = this.#chooser()
-    page.env.fileType = (name) => FileTypes.system().byName(name)
+    page.env.fileType = (name) => FileTypes.system().fileType(name)
     page.env.download = (request) =>
       void this.#download(request).catch((error: Error) => this.#log(`download of ${request.url.slice(0, 120)}: ${error.message}`))
     const notify = (notification: Notice) => void this.#notify(notification).catch((error: Error) => this.#log(`notification: ${error.message}`))
