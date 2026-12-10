@@ -8,7 +8,7 @@ import { transferable } from '../core/message'
 import { tag } from '../core/host'
 import { bitmaps, ImageBitmap, OffscreenCanvas } from './bitmap'
 import { ImageData } from '../core/imagedata'
-import { canvasSources } from './canvas'
+import { canvases, canvasSources } from './canvas'
 import { DOMRectReadOnly } from './geometry'
 
 const TOKEN = Symbol('token')
@@ -257,8 +257,10 @@ export class VideoFrame {
     if (!width || !height) throw new DOMException("Failed to construct 'VideoFrame': The source has no pixels.", 'InvalidStateError')
     const timestamp = init.timestamp ?? time
     if (timestamp === undefined) throw new TypeError("Failed to construct 'VideoFrame': timestamp is required.")
-    const canvas = new OffscreenCanvas(width, height) as unknown as Canvas
+    const offscreen = new OffscreenCanvas(width, height)
+    const canvas = offscreen as unknown as Canvas
     canvas.getContext('2d').drawImage(canvasSources.resolve(source), 0, 0)
+    if (!canvases.clean(offscreen)) throw new DOMException("Failed to construct 'VideoFrame': VideoFrames can't be created from tainted sources.", 'SecurityError')
     const visible = VideoFrame.#rect(init.visibleRect, width, height)
     this.#s = {
       canvas,

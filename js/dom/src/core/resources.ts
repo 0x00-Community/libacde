@@ -6,7 +6,7 @@ import { aliasedUrl, assetHead, exchange, headerOf, net, onDemandObject, ownOrig
 import { observer, Tracked, type RequestKind } from './observe'
 import { URL } from './url'
 
-const KINDS: Readonly<Record<string, RequestKind>> = { image: 'image', style: 'stylesheet', font: 'font' }
+const KINDS: Readonly<Record<string, RequestKind>> = { image: 'image', style: 'stylesheet', font: 'font', video: 'media', audio: 'media' }
 const ACCEPT: Readonly<Record<string, string>> = {
   image: 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
   style: 'text/css,*/*;q=0.1',

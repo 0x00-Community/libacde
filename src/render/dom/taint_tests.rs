@@ -317,3 +317,42 @@ fn a_canvas_draws_as_an_image_only_an_html_img() {
     page.draw(a, 0, own);
     assert!(!page.drew(a), "an <svg> id passed as an <img> draws nothing");
 }
+
+fn frame(rgba: [u8; 4]) -> peniko::ImageData {
+    peniko::ImageData {
+        data: peniko::Blob::new(std::sync::Arc::new(rgba.repeat(4))),
+        format: peniko::ImageFormat::Rgba8,
+        alpha_type: peniko::ImageAlphaType::Alpha,
+        width: 2,
+        height: 2,
+    }
+}
+
+#[test]
+fn a_video_of_another_origin_taints_what_draws_it_until_it_shows_a_clean_source() {
+    let page = Page::new(&format!("<!doctype html><video id=far></video><video id=near></video>{CANVASES}"));
+    let (far, near, a, b, c) = (page.id("far"), page.id("near"), page.id("a"), page.id("b"), page.id("c"));
+    page.dom.video_image(far, Some(frame(RED)), true).unwrap();
+    page.dom.video_image(near, Some(frame(GREEN)), false).unwrap();
+    assert!(page.image_refused(far), "a tainted video's own pixels (WebGL, createImageBitmap)");
+    assert!(!page.image_refused(near));
+    page.draw(a, 1, far);
+    page.draw(b, 1, near);
+    assert!(page.refused(a), "a canvas that drew a tainted video");
+    assert!(!page.refused(b));
+    assert!(page.drew(b), "a clean video is drawn");
+    if page.dom.to_data_url(b, "image/png", 1.0).is_ok_and(|url| url != "data:,") {
+        assert_eq!(page.read(b), GREEN, "a clean video draws at its own size");
+    }
+    assert_eq!((page.dom.origin_clean(a).unwrap(), page.dom.origin_clean(b).unwrap()), (false, true));
+    page.draw(c, 1, b);
+    assert!(!page.refused(c));
+    page.draw(c, 1, a);
+    assert!(page.refused(c), "the taint passes on from canvas to canvas");
+    page.dom.video_image(far, None, false).unwrap();
+    page.dom.video_image(far, Some(frame(GREEN)), false).unwrap();
+    assert!(!page.image_refused(far), "a new clean source clears the video's taint");
+    assert!(page.refused(a), "but not that of a canvas that drew it");
+    page.dom.video_image(near, Some(frame(RED)), true).unwrap();
+    assert!(page.image_refused(near), "a frame of a tainted source taints a video that was clean");
+}

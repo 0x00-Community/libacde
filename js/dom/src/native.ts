@@ -206,6 +206,7 @@ export interface DomNative {
   measureText(id: number, font: string, text: string, letterSpacing?: number, wordSpacing?: number, spacingUnits?: number): Float64Array
   toDataURL(id: number, type: string, quality: number): string
   getImageData(id: number, x: number, y: number, width: number, height: number): Uint8Array
+  originClean(id: number): boolean
   canvasLimits(): Float64Array
   capture(
     id: number, scale: number,
@@ -666,11 +667,11 @@ export interface AudioNative {
   createBuffer(buffer: number, sampleRate: number, channels: Float32Array[]): void
   channelData(buffer: number): Float32Array[]
   releaseBuffer(buffer: number): void
-  openMedia(media: number, bytes: Uint8Array): Promise<{ duration: number; sampleRate: number; numberOfChannels: number }>
+  openMedia(media: number, body: Uint8Array | number): Promise<{ duration: number; sampleRate: number; numberOfChannels: number }>
   media(media: number, op: number, value: number): void
   mediaTime(media: number): number
   closeMedia(media: number): void
-  openVideo(media: number, node: number, bytes: Uint8Array): Promise<OpenedVideo>
+  openVideo(media: number, node: number, body: Uint8Array | number, opaque: boolean): Promise<OpenedVideo>
   openVideo(media: number, node: number, url: string): Promise<OpenedVideo> | null
   present(media: number): number
   videoSize(media: number): [number, number]

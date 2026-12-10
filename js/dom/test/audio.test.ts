@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createWeb, type Web } from './harness.ts'
+import { NETWORK_MODEL } from './mock/network.ts'
 
 interface Call {
   name: string
@@ -71,9 +72,9 @@ function fakeAudio() {
     },
     channelData: () => [new Float32Array(4800).fill(0.5), new Float32Array(4800)],
     releaseBuffer: record('releaseBuffer'),
-    openMedia(id: number, bytes: Uint8Array) {
-      calls.push({ name: 'openMedia', args: [id, bytes.length] })
-      if (bytes[0] !== 0x52) return Promise.reject(new Error('unsupported audio'))
+    openMedia(id: number, body: Uint8Array | number) {
+      calls.push({ name: 'openMedia', args: [id, typeof body === 'number' ? 'held' : body.length] })
+      if (typeof body !== 'number' && body[0] !== 0x52) return Promise.reject(new Error('unsupported audio'))
       media.set(id, 0)
       return Promise.resolve({ duration: 2, sampleRate: 44100, numberOfChannels: 2 })
     },
@@ -84,10 +85,10 @@ function fakeAudio() {
     mediaTime: (id: number) => media.get(id) ?? 0,
     closeMedia: record('closeMedia'),
     videoTypes: ['video/mp4'],
-    openVideo(id: number, node: number, bytes: Uint8Array | string) {
-      if (typeof bytes === 'string') return null
-      calls.push({ name: 'openVideo', args: [id, node, bytes.length] })
-      if (bytes[0] !== 0x52) return Promise.reject(new Error('unsupported video'))
+    openVideo(id: number, node: number, body: Uint8Array | number | string, opaque?: boolean) {
+      if (typeof body === 'string') return null
+      calls.push({ name: 'openVideo', args: [id, node, typeof body === 'number' ? 'held' : body.length, opaque] })
+      if (typeof body !== 'number' && body[0] !== 0x52) return Promise.reject(new Error('unsupported video'))
       media.set(id, 0)
       return Promise.resolve({ duration: 3, width: 64, height: 48, audio: 1 })
     },
@@ -615,3 +616,61 @@ test('decodeAudioData resamples to the rate of its context', async () => {
   assert.deepEqual(audio.named('decode')[0]!.slice(2), [22050])
 })
 
+
+const MEDIA_NETWORK = `${NETWORK_MODEL};
+(() => {
+  const enc = new TextEncoder()
+  globalThis.asked = []
+  __acdeDom.installBackendTransport({
+    port: 3000,
+    request(to, method, path, headers, body, on, cookies, options) {
+      const server = (url, method, headers) => {
+        asked.push([new URL(url).pathname, options?.mode ?? '', options?.destination ?? '', options?.credentials ?? '', Object.fromEntries(headers).origin ?? null])
+        const p = new URL(url).pathname
+        const acao = p.startsWith('/open') ? [['access-control-allow-origin', '*']] : []
+        if (p.endsWith('.mp4')) return { status: 200, headers: [...acao, ['content-type', 'video/mp4']], chunks: ['R-video'] }
+        return null
+      }
+      const events = []
+      if (typeof to === 'string') __runtimeNetwork(to, method, headers, body, options, server, (event) => events.push(event))
+      else if (path.endsWith('/hop.mp4')) events.push({ type: 'head', status: 302, statusText: 'Found', headers: [['location', 'https://media.example.com/open.mp4?hop']] }, { type: 'end' })
+      else events.push({ type: 'head', status: 200, statusText: 'OK', headers: [['content-type', 'video/mp4']] }, { type: 'chunk', data: enc.encode('R-own') }, { type: 'end' })
+      setTimeout(() => { for (const event of events) on(event) }, 1)
+      return asked.length + 1
+    },
+    abort() {},
+    websocket() { throw new Error('no') },
+    send() {},
+    close() {},
+  })
+})()`
+
+test('a video of another origin loads no-cors and reaches the runtime held, as tainted; crossorigin makes it a CORS load it may read', async () => {
+  const { web: w, audio } = web()
+  w.run(MEDIA_NETWORK)
+  const cases: [string, string, string | null][] = [
+    ['xo', 'https://media.example.com/clip.mp4', null],
+    ['xo_acao_noattr', 'https://media.example.com/open.mp4', null],
+    ['xo_acao_anon', 'https://media.example.com/open.mp4?anon', 'anonymous'],
+    ['xo_anon_no_acao', 'https://media.example.com/clip.mp4?anon', 'anonymous'],
+    ['same', 'http://acde.local/api/own.mp4', null],
+    ['same_redir_to_xo', 'http://acde.local/api/hop.mp4', null],
+  ]
+  for (const [id, src, cors] of cases) {
+    w.run(`{ const v = document.createElement('video'); v.id = ${JSON.stringify(id)}; ${cors ? `v.crossOrigin = ${JSON.stringify(cors)};` : ''} v.src = ${JSON.stringify(src)}; document.body.append(v) }`)
+  }
+  await w.wait(40)
+  const opened = new Map(audio.named('openVideo').map(([, node, body, opaque]) => [node as number, [body, opaque]]))
+  const of = (id: string) => opened.get(w.internals.idOf(w.run(`document.getElementById(${JSON.stringify(id)})`))) ?? null
+  assert.deepEqual(of('xo'), ['held', true], 'the bytes stay in the runtime and the video is tainted there')
+  assert.deepEqual(of('xo_acao_noattr'), ['held', true], 'without crossorigin the request is no-cors, whatever the server allows')
+  assert.deepEqual(of('xo_acao_anon'), [7, false], 'a CORS load the server allows is readable')
+  assert.equal(of('xo_anon_no_acao'), null, 'a CORS load the server does not allow fails')
+  assert.deepEqual(of('same'), [5, false])
+  assert.deepEqual(of('same_redir_to_xo'), ['held', true], 'a same-origin URL that redirects to another origin is tainted')
+  assert.deepEqual(w.json('[xo_anon_no_acao.error?.code, xo.error]'), [2, null])
+  const asked = w.json<[string, string, string, string, string | null][]>('asked')
+  assert.deepEqual(asked.find(([path]) => path === '/clip.mp4'), ['/clip.mp4', 'no-cors', 'video', 'include', null])
+  assert.deepEqual(asked.find(([path, mode]) => path === '/open.mp4' && mode === 'cors'), ['/open.mp4', 'cors', 'video', 'same-origin', 'http://acde.local'])
+  w.close()
+})

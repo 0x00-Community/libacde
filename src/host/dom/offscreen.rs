@@ -107,4 +107,8 @@ crate::host::binding::natives! { pub(crate) OFFSCREEN_CANVAS:
         let (id, x, y, w, h) = (args.u32(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));
         with(|o| o.readable(id)?.read(x, y, w, h))
     }
+    "originClean" => fn origin_clean(args) {
+        let id = args.u32(0);
+        with(|o| Ok(o.readable(id).is_ok()))
+    }
 }

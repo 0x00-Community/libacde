@@ -48,10 +48,12 @@ export const NETWORK_MODEL = `(() => {
     const type = essence(answer.headers)
     const ok = answer.status >= 200 && answer.status <= 299
     if (orbBlocked(type)) return deliver({ type: 'error', message: BLOCKED })
-    if ((destination === 'style' || destination === 'script') && !ok) return deliver({ type: 'error', message: BLOCKED })
+    const media = destination === 'audio' || destination === 'video'
+    if ((destination === 'style' || destination === 'script' || media) && !ok) return deliver({ type: 'error', message: BLOCKED })
+    if (/^(audio|video)\\//.test(type) && !media) return deliver({ type: 'error', message: BLOCKED })
     if (destination === 'style' && type !== 'text/css') return deliver({ type: 'error', message: BLOCKED })
     deliver({ type: 'head', status: 0, statusText: '', headers: [], url: '', redirected: false, tainting: 'opaque' })
-    if (destination === 'image' || destination === 'style' || destination === 'script') deliver({ type: 'sealed', handle: sealed.hold(bytesOf(answer.chunks)) })
+    if (destination === 'image' || destination === 'style' || destination === 'script' || media) deliver({ type: 'sealed', handle: sealed.hold(bytesOf(answer.chunks)) })
     return deliver({ type: 'end' })
   }
   globalThis.__runtimeNetwork = (given, method, pageHeaders, body, options, server, deliver) => {

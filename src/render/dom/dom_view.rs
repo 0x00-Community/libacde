@@ -442,12 +442,12 @@ impl Dom {
         })
     }
 
-    pub fn video_image(&self, id: u32, image: Option<peniko::ImageData>) -> Result<()> {
+    pub fn video_image(&self, id: u32, image: Option<peniko::ImageData>, foreign: bool) -> Result<()> {
         self.touched();
         self.shared.script_call(&self.wake, |engine| {
             engine.uncommitted = true;
             let (stale, dirty) = (engine.stale, engine.dirty);
-            let resized = engine.n(id).and_then(|_| engine.tree().video_image(id, image).map_err(|err| fail("InvalidStateError", err)));
+            let resized = engine.n(id).and_then(|_| engine.tree().video_image(id, image, foreign).map_err(|err| fail("InvalidStateError", err)));
             let shown = engine.ids.node(id).is_ok_and(|n| engine.connected(n));
             engine.stale = stale || (shown && matches!(resized, Ok(true)));
             engine.dirty = dirty || shown;
@@ -476,6 +476,10 @@ impl Dom {
 
     pub fn to_data_url(&self, id: u32, kind: &str, quality: f64) -> Result<String> {
         self.on(id, |e, node| e.with_canvas(id, node, |c| c.data_url(kind, quality))).flatten()
+    }
+
+    pub fn origin_clean(&self, id: u32) -> Result<bool> {
+        self.on(id, |e, _| !e.ids.foreign.contains(&id))
     }
 
     pub fn get_image_data(&self, id: u32, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>> {

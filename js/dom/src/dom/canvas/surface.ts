@@ -37,6 +37,7 @@ export interface CanvasNative {
   measureText(id: number, font: string, text: string, letterSpacing: number, wordSpacing: number, spacingUnits: number): ArrayLike<number>
   toDataURL(id: number, type: string, quality: number): string
   getImageData(id: number, x: number, y: number, width: number, height: number): Uint8Array | null
+  originClean(id: number): boolean
 }
 
 export interface Surface {
@@ -60,12 +61,13 @@ export interface Drawable {
 }
 
 export function drawable(source: unknown): Drawable | null {
-  const image = canvasSources.resolve(source) as { localName?: string, naturalWidth?: number, naturalHeight?: number } | null
+  const image = canvasSources.resolve(source) as { localName?: string, naturalWidth?: number, naturalHeight?: number, videoWidth?: number, videoHeight?: number } | null
   if (image && typeof image === 'object' && SURFACE in image) {
     const canvas = image as unknown as CanvasElement
     canvasSources.present(canvas)
     return { kind: 1, id: canvas[SURFACE].id, width: canvas.width, height: canvas.height }
   }
+  if (image?.localName === 'video' && hasId(image)) return { kind: 1, id: idOf(image), width: image.videoWidth || NaN, height: image.videoHeight || NaN }
   if (image?.localName !== 'img' || !hasId(image)) return null
   return { kind: 0, id: idOf(image), width: image.naturalWidth || NaN, height: image.naturalHeight || NaN }
 }

@@ -336,11 +336,10 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     }
     "openMedia" => fn open_media(args) {
         let media = args.u32(0);
-        let Some(bytes) = args.bytes(1) else { return Err(Error::new(ErrorKind::Type, "audio.openMedia: not bytes")) };
+        let Some(Fetched { bytes, .. }) = fetched(args, 1)? else { return Err(Error::new(ErrorKind::Type, "audio.openMedia: neither bytes nor a held response")) };
         let Some(web) = web() else { return Err(no_output()) };
         let time = Arc::new(AtomicU64::new(0f64.to_bits()));
         with_state(|s| s.media.insert(media, time.clone()));
-        let bytes: Arc<[u8]> = bytes.into();
         let work = move || {
             let stream = decode::MediaStream::open(bytes).map_err(|message| Error::new(ErrorKind::Error, message))?;
             let fields: Fields = [("duration", stream.duration), ("sampleRate", stream.rate), ("numberOfChannels", stream.channels as f64)];
@@ -357,13 +356,16 @@ crate::host::binding::natives! { pub(crate) AUDIO:
     }
     "openVideo" => fn open_video(args) {
         let (media, node) = (args.u32(0), args.u32(1));
-        let source: crate::media::Source = match args.bytes(2) {
-            Some(bytes) => Arc::<[u8]>::from(bytes).into(),
-            None if args.is_string(2) => match crate::host::dom::open_asset(&args.string(2)) {
-                Some(file) => file.into(),
+        let (source, foreign): (crate::media::Source, bool) = if args.is_string(2) {
+            match crate::host::dom::open_asset(&args.string(2)) {
+                Some(file) => (file.into(), *crate::host::origin::current().origin() != crate::host::origin::Origin::home()),
                 None => return Ok(Value::Null),
-            },
-            None => return Err(Error::new(ErrorKind::Type, "audio.openVideo: neither bytes nor a URL")),
+            }
+        } else {
+            match fetched(args, 2)? {
+                Some(Fetched { bytes, foreign }) => (bytes.into(), foreign),
+                None => return Err(Error::new(ErrorKind::Type, "audio.openVideo: neither bytes, a held response nor a URL")),
+            }
         };
         let Some(web) = web() else { return Err(no_output()) };
         let time = Arc::new(AtomicU64::new(0f64.to_bits()));
@@ -379,7 +381,7 @@ crate::host::binding::natives! { pub(crate) AUDIO:
             }
             let gpu = if video { crate::gpu::Gpu::shared() } else { None };
             output::send(Ctl::Cmd(web, Cmd::AddMedia { media, stream: Box::new(VideoSound::new(player.clone())), time }));
-            Ok(Open { media, node, player, gpu, first, epoch })
+            Ok(Open { media, node, player, gpu, first, epoch, foreign })
         };
         Ok(Value::Later(Later::then(Runner::Thread("acde-video"), work, |open| Ok(opened(open)))))
     }
@@ -738,7 +740,7 @@ fn response(c: &biquad::Coefficients, rate: f64, frequencies: &[f32]) -> Vec<f32
 
 fn opened(open: Open) -> Value {
     let info = open.player.info().clone();
-    let mut picture = Picture::new(open.node, open.gpu);
+    let mut picture = Picture::new(open.node, open.gpu).foreign(open.foreign);
     let live = with_state(|s| s.media.contains_key(&open.media));
     if !live {
         send(Cmd::CloseMedia { media: open.media });
@@ -790,6 +792,26 @@ struct Open {
     gpu: Option<Arc<crate::gpu::Gpu>>,
     first: Option<crate::media::Frame>,
     epoch: u64,
+    foreign: bool,
+}
+
+struct Fetched {
+    bytes: Arc<[u8]>,
+    foreign: bool,
+}
+
+fn fetched(args: &mut dyn crate::host::binding::Args, at: usize) -> Result<Option<Fetched>, Error> {
+    if let Some(bytes) = args.bytes(at) {
+        return Ok(Some(Fetched { bytes: bytes.into(), foreign: args.bool(at + 1) }));
+    }
+    let Input::Number(handle) = args.input(at) else { return Ok(None) };
+    if handle.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&handle) {
+        return Ok(None);
+    }
+    match crate::host::sealed::take(handle as u32, crate::runtime::FetchDestination::Media) {
+        Some(sealed) => Ok(Some(Fetched { bytes: sealed.body.into(), foreign: true })),
+        None => Err(Error::new(ErrorKind::Error, "the media response is no longer held")),
+    }
 }
 
 #[cfg(test)]

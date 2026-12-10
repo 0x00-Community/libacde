@@ -3,6 +3,7 @@ import { Event, fire } from '../core/event'
 import { constants, getters, host, tag } from '../core/host'
 import { fetch } from '../core/net'
 import { mocked } from '../core/observe'
+import { loadResource } from '../core/resources'
 import { audioNative, mediaEvents } from '../audio/index'
 import { NodeType, type AudioNative } from '../native'
 import { MediaStream, trackFeeds, trackSource, watchTrack, type MediaStreamTrack } from '../media/stream'
@@ -199,8 +200,8 @@ export class HTMLMediaElement extends HTMLElement {
     return true
   }
 
-  [OPEN](native: AudioNative, media: number, bytes: Uint8Array): Promise<Opened> {
-    return native.openMedia(media, bytes)
+  [OPEN](native: AudioNative, media: number, body: Uint8Array | number, _opaque: boolean): Promise<Opened> {
+    return native.openMedia(media, body)
   }
 
   [OPEN_FILE](_native: AudioNative, _media: number, _url: string): Promise<Opened> | null {
@@ -339,20 +340,25 @@ export class HTMLMediaElement extends HTMLElement {
       host.setTimer(0, () => opened(info))
       return
     }
-    const file = mocked('fetch', 'GET', url) ? null : this[OPEN_FILE](native, media, url)
+    const open = (body: Uint8Array | number, opaque: boolean): void => {
+      if (generation !== this.#generation) return
+      this[OPEN](native, media, body, opaque).then(opened, (error: unknown) => fail(4, String((error as Error)?.message ?? error)))
+    }
+    if (mocked('fetch', 'GET', url)) {
+      fetch(url)
+        .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(`HTTP ${response.status}`))))
+        .then((bytes) => open(new Uint8Array(bytes), false), (error: unknown) => fail(2, String((error as Error)?.message ?? error)))
+      return
+    }
+    const file = this[OPEN_FILE](native, media, url)
     if (file) {
       file.then(opened, (error: unknown) => fail(4, String((error as Error)?.message ?? error)))
       return
     }
-    fetch(url)
-      .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error(`HTTP ${response.status}`))))
-      .then(
-        (bytes) => {
-          if (generation !== this.#generation) return
-          return this[OPEN](native, media, new Uint8Array(bytes)).then(opened, (error: unknown) => fail(4, String((error as Error)?.message ?? error)))
-        },
-        (error: unknown) => fail(2, String((error as Error)?.message ?? error)),
-      )
+    loadResource(url, this[SHOWS]() ? 'video' : 'audio', corsMode(dom.getAttribute(idOf(this), 'crossorigin')), (body, opaque) => {
+      if (body === null) return fail(2, 'Failed to fetch')
+      open(body, opaque)
+    })
   }
 
   #openStream(native: AudioNative, media: number, stream: MediaStream): Opened {
@@ -608,6 +614,11 @@ tag(HTMLMediaElement)
 
 mediaEvents.ended = (media) => playingMedia.get(media)?.[ENDED]()
 
+function corsMode(attribute: string | null): string {
+  if (attribute === null) return ''
+  return attribute.toLowerCase() === 'use-credentials' ? 'use-credentials' : 'anonymous'
+}
+
 function created(root: Node, withRoot: boolean): void {
   const type = inner(root, 'nodeType')
   if (type !== NodeType.Element && type !== NodeType.Document && type !== NodeType.DocumentFragment) return
@@ -661,8 +672,8 @@ export class HTMLVideoElement extends HTMLMediaElement {
     return typeof audioNative()?.openVideo === 'function'
   }
 
-  override [OPEN](native: AudioNative, media: number, bytes: Uint8Array): Promise<Opened> {
-    return native.openVideo(media, idOf(this), bytes)
+  override [OPEN](native: AudioNative, media: number, body: Uint8Array | number, opaque: boolean): Promise<Opened> {
+    return native.openVideo(media, idOf(this), body, opaque)
   }
 
   override [OPEN_FILE](native: AudioNative, media: number, url: string): Promise<Opened> | null {

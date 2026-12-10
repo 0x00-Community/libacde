@@ -420,6 +420,7 @@ dom_table! {
         let (id, x, y, w, h) = (args.id(0), args.f64(1), args.f64(2), args.f64(3), args.f64(4));
         dom.get_image_data(id, x, y, w, h)
     }
+    "originClean" => fn origin_clean(args, dom) { let id = args.id(0); dom.origin_clean(id) }
     "canvasLimits" => fn canvas_limits(args, dom) { Ok(canvas_limits_floats()) }
     "capture" => fn capture(args, dom) {
         let id = args.id(0);

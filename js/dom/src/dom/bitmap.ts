@@ -299,7 +299,11 @@ async function drawable(source: unknown): Promise<[unknown, number, number]> {
     if (!width || !height) throw new DOMException('The source canvas is empty', 'InvalidStateError')
     return [source, width, height]
   }
-  if (local === 'video') throw new DOMException('createImageBitmap of a <video> is not supported', 'NotSupportedError')
+  if (local === 'video') {
+    const { readyState, videoWidth, videoHeight } = source as { readyState: number; videoWidth: number; videoHeight: number }
+    if (readyState < 2 || !videoWidth || !videoHeight) throw new DOMException('The source video has no frame yet', 'InvalidStateError')
+    return [source, videoWidth, videoHeight]
+  }
   // other sources that stand for a canvas (a VideoFrame)
   const resolved = canvasSources.resolve(source)
   if (resolved !== source) return drawable(resolved)

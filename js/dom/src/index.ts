@@ -516,8 +516,10 @@ function externalPixels(source: unknown): Pixels | null {
     if (gpu !== undefined) return gpu
     return contextPixels(source as never)
   }
-  if (source instanceof media.HTMLImageElement) {
-    const { naturalWidth: width, naturalHeight: height } = source as unknown as { naturalWidth: number; naturalHeight: number }
+  const video = source instanceof media.HTMLVideoElement
+  if (source instanceof media.HTMLImageElement || video) {
+    const sized = source as unknown as { naturalWidth: number; naturalHeight: number; videoWidth: number; videoHeight: number }
+    const [width, height] = video ? [sized.videoWidth, sized.videoHeight] : [sized.naturalWidth, sized.naturalHeight]
     if (!width || !height) return null
     const canvas = createHtml('canvas') as unknown as media.HTMLCanvasElement
     canvas.width = width

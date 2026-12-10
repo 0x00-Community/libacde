@@ -764,6 +764,12 @@ class CanvasContexts {
     return guard(() => native.getImageData(id, sx, sy, sw, sh))
   }
 
+  clean(canvas: CanvasElement): boolean {
+    this.flush()
+    const { id, native } = canvas[SURFACE]
+    return native.originClean(id)
+  }
+
   toDataURL(canvas: CanvasElement, type: string, quality: number): string {
     this.flush()
     const { id, native } = canvas[SURFACE]

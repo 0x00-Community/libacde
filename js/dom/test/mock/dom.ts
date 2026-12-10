@@ -348,6 +348,9 @@ export class MockDom extends MockTree implements DomNative {
   getImageData(_id: number, _x: number, _y: number, width: number, height: number): Uint8Array {
     return new Uint8Array(Math.abs(width * height * 4))
   }
+  originClean(_id: number): boolean {
+    return true
+  }
   canvasLimits(): Float64Array {
     return Float64Array.of(16384, 268435456)
   }

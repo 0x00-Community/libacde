@@ -109,12 +109,17 @@ pub struct Picture {
     node: u32,
     gpu: Option<Arc<Gpu>>,
     image: Option<Arc<GpuImage>>,
+    foreign: bool,
     pub size: Option<(u32, u32)>,
 }
 
 impl Picture {
     pub fn new(node: u32, gpu: Option<Arc<Gpu>>) -> Picture {
-        Picture { node, gpu, image: None, size: None }
+        Picture { node, gpu, image: None, foreign: false, size: None }
+    }
+
+    pub fn foreign(self, foreign: bool) -> Picture {
+        Picture { foreign, ..self }
     }
 
     pub fn black(&mut self) -> bool {
@@ -156,7 +161,7 @@ impl Picture {
                 height: size.1,
             },
         };
-        if let Some(Err(e)) = crate::host::dom::with_dom(|dom| dom.video_image(self.node, Some(data))) {
+        if let Some(Err(e)) = crate::host::dom::with_dom(|dom| dom.video_image(self.node, Some(data), self.foreign)) {
             log::debug!("video: node {}: {e}", self.node);
         }
         let resized = self.size != Some(size);
@@ -167,7 +172,7 @@ impl Picture {
     pub fn clear(&mut self) {
         self.image = None;
         self.size = None;
-        if let Some(Err(e)) = crate::host::dom::with_dom(|dom| dom.video_image(self.node, None)) {
+        if let Some(Err(e)) = crate::host::dom::with_dom(|dom| dom.video_image(self.node, None, false)) {
             log::debug!("video: node {}: {e}", self.node);
         }
     }
