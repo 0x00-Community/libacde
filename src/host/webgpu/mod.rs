@@ -1358,7 +1358,7 @@ mod tests {
         };
         let most = gpu.device.limits().max_buffer_size;
         let setup = move || super::with_state(|s| s.gpu = Some(Some(gpu)));
-        crate::host::j8web::test_page(&[("gpu", super::GPU), ("teardown", &TEARDOWN)], setup, |eval| {
+        crate::host::j8web::test_page(&[("gpu", super::GPU), ("teardown", TEARDOWN)], setup, |eval| {
             eval("var dev = gpu.createDevice([], {}, () => {}, () => {})");
             eval(
                 "var mapped = (size) => { try { const b = gpu.createBuffer(dev, JSON.stringify({ size, usage: 6, mappedAtCreation: true })); return String(gpu.getMappedRange(b, 0, size)?.byteLength) } catch (e) { return `${e.name}: ${e.message}` } }",
