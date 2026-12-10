@@ -276,6 +276,25 @@ fn two_cursors_reading_by_turns_keep_their_own_requests() {
 }
 
 #[test]
+fn a_page_with_many_short_videos_is_charged_for_what_each_can_buffer() {
+    let share = Share::new(Box::leak(Box::new(super::super::Pool::new(64 << 20))), 128 << 20, 32 << 20, super::super::Patience::default());
+    let server = serve(site(300_000, true, Later::Same));
+    let url = format!("http://localhost:{}/clip.mp4", server.port);
+    let readers: Vec<Reader> = (0..40)
+        .map(|_| {
+            let pin = Pin::of(200, &[("content-length".into(), "300000".into())], Some("video/mp4")).expect("a length");
+            let policy = Policy { share: share.clone(), ..media_policy() };
+            let proxies: proxy::Shared = Arc::new(proxy::Fixed(vec![proxy::Hop::Direct]));
+            MediaResource::new(url::Url::parse(&url).expect("a URL"), &[], &policy, &proxies, pin, false).open().expect("room for one more short video")
+        })
+        .collect();
+    assert_eq!(share.held(), 40 * 2 * BLOCK, "each charged its 300 KB rounded to blocks");
+    assert_eq!(charge(u64::MAX), (CACHED_BLOCKS + FEEDS * (IN_FLIGHT + 1)) * BLOCK, "a long one no more than its bound");
+    drop(readers);
+    assert_eq!(share.held(), 0);
+}
+
+#[test]
 fn a_server_without_ranges_is_read_from_its_start_again() {
     let length = 3 * BLOCK as u64 * READ_THROUGH + 777;
     let server = serve(site(length, false, Later::Same));
@@ -318,6 +337,14 @@ fn closing_the_reader_ends_a_read_that_waits_on_a_stalled_server() {
         assert!(outcome.is_err(), "{outcome:?}");
     }
     assert!(read(&reader, 0, 10).is_err(), "and every read after it");
+    let source = crate::media::Source::Ranged(reader.clone());
+    let retried = std::thread::spawn(move || source.fill_at(0, &mut [0; 10]).map_err(|e| e.kind()));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !retried.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(retried.is_finished(), "a closed source is not retried forever by the player's reads");
+    assert!(retried.join().expect("the reader").is_err());
     assert!(started.elapsed() < Duration::from_secs(5), "ended by the close, not by the server's silence");
 }
 

@@ -127,11 +127,16 @@ impl MediaResource {
 
     pub fn open(self) -> Result<Reader, String> {
         let mut held = self.0.policy.share.hold();
-        held.grow((CACHED_BLOCKS + FEEDS * (IN_FLIGHT + 1)) * BLOCK).map_err(|short| short.to_string())?;
+        held.grow(charge(self.0.pin.length)).map_err(|short| short.to_string())?;
         let (closing, closed) = async_channel::bounded(1);
         let state = State { ranges: self.0.ranges, ..State::default() };
         Ok(Reader { remote: self.0, state: Mutex::new(state), closing, closed, asked: AtomicU32::new(0), _held: held })
     }
+}
+
+fn charge(length: u64) -> usize {
+    let most = (CACHED_BLOCKS + FEEDS * (IN_FLIGHT + 1)) as u64;
+    length.div_ceil(BLOCK as u64).min(most) as usize * BLOCK
 }
 
 enum Piece {
@@ -210,6 +215,10 @@ pub struct Reader {
     _held: Held,
 }
 
+fn closed() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::ConnectionAborted, "the media source was closed")
+}
+
 fn failed(why: impl Into<String>) -> std::io::Error {
     std::io::Error::other(why.into())
 }
@@ -245,7 +254,6 @@ impl Reader {
     }
 
     fn next_piece(&self, pieces: &async_channel::Receiver<Piece>) -> std::io::Result<Option<Piece>> {
-        let closed = || std::io::Error::new(std::io::ErrorKind::Interrupted, "the media source was closed");
         if self.closing.is_closed() {
             return Err(closed());
         }
@@ -263,6 +271,9 @@ impl crate::media::Ranged for Reader {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.closing.is_closed() {
+            return Err(closed());
+        }
         if buf.is_empty() || offset >= self.remote.pin.length {
             return Ok(0);
         }
