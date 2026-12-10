@@ -360,7 +360,7 @@ export class HTMLMediaElement extends HTMLElement {
     }
     const file = this[OPEN_FILE](native, media, url)
     if (file) {
-      file.then(opened, (error: unknown) => fail(4, String((error as Error)?.message ?? error)))
+      file.then(opened, (error: unknown) => ((error as Error)?.name === 'TypeError' ? unfetched() : fail(4, String((error as Error)?.message ?? error))))
       return
     }
     const node = idOf(this)

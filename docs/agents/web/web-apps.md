@@ -219,7 +219,8 @@
     同源的 `<audio>` 也走这条路 (以前在混音线程里从内存解). 应用包里的文件和 `<video>` 一样按地址开 (`openMedia(url)` → `host::dom::open_asset`, `Source::File`),
     边放边从盘上读, 不先整份读进 JS; 不是包里的文件时返回 `null`, 再走 `loadResource`.
   - 失败: 别的源的媒体 (句柄) 打开失败, 不管是兑换不到、份额记不下、截断、不是音视频还是第一段解不出, 一律和取不到一样: `MEDIA_ERR_NETWORK` (2)、
-    `Failed to fetch`, `play()` 的拒绝文本也一样 (Rust `audio/mod.rs` `unloadable` 换成固定的错, acde-dom 再按 `opaque` 换一次, 同步抛的也算);
+    `Failed to fetch`, `play()` 的拒绝文本也一样 (Rust `audio/mod.rs` `unloadable` 换成固定的 `TypeError: Failed to fetch`, acde-dom 在句柄这条路上按 `opaque`、
+    在按地址开的那条路上 (应用的 scheme 窗口等别的源的文档开包里的文件) 按 `TypeError` 再换一次, 同步抛的也算);
     细节只写进 Rust 的 debug 日志 (`media` / `media::remote`). 页面自己的字节打开失败仍是 `MEDIA_ERR_SRC_NOT_SUPPORTED` 带原因.
     整份封存的媒体回应的份额跟着字节进播放器 (`Player::keeping`), 播放器释放才还; 页面自己给的字节 (同源取来的、`data:` / `blob:`) 是页面的内存, 不记份额.
   这样开的视频不干净: `Picture` 每帧带着 `foreign` 交给 `video_image`, 视频节点记进 `Ids.foreign`, 换成干净的来源或清掉画面时移除. 带 `crossorigin`

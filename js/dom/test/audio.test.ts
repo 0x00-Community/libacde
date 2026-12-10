@@ -74,6 +74,8 @@ function fakeAudio() {
     releaseBuffer: record('releaseBuffer'),
     openMedia(id: number, node: number, body: Uint8Array | number | string) {
       if (typeof body === 'string') {
+        if (body.endsWith('/abroad.mp3')) return Promise.reject(new TypeError('Failed to fetch'))
+        if (body.endsWith('/broken.mp3')) return Promise.reject(new Error('the media is not audio'))
         if (!body.endsWith('/packaged.mp3')) return null
         calls.push({ name: 'openMedia', args: [id, body, node] })
         media.set(id, 0)
@@ -543,6 +545,28 @@ test('an <audio> of a packaged file is opened by its URL, to be read from disk a
   assert.match(String(opened[0]![1]), /\/sounds\/packaged\.mp3$/)
   assert.equal(w.run('a.duration'), 4600)
   assert.equal(w.run('a.error'), null)
+  w.close()
+})
+
+test('a packaged file a page of another origin cannot play fails like any media of another origin, and one of its own keeps its reason', async () => {
+  const { web: w } = web()
+  w.run(`
+    globalThis.played = {}
+    for (const name of ['abroad', 'broken']) {
+      const m = document.createElement('audio')
+      m.id = name
+      document.body.append(m)
+      m.src = '/sounds/' + name + '.mp3'
+      m.play().catch((e) => { played[name] = e.name + ': ' + e.message })
+    }
+  `)
+  await w.wait(20)
+  const seen = w.json<Record<string, [number, string, string]>>(`Object.fromEntries(['abroad', 'broken'].map((id) => {
+    const e = document.getElementById(id).error
+    return [id, [e?.code, e?.message, played[id]]]
+  }))`)
+  assert.deepEqual(seen.abroad, [2, 'Failed to fetch', 'NotSupportedError: The element has no supported sources: Failed to fetch'])
+  assert.deepEqual(seen.broken?.slice(0, 2), [4, 'the media is not audio'])
   w.close()
 })
 

@@ -806,7 +806,7 @@ fn unloadable(foreign: bool) -> impl Fn(String) -> Error {
     move |message| {
         if foreign {
             log::debug!(target: "media", "a media resource of another origin failed: {message}");
-            Error::new(ErrorKind::Error, UNLOADABLE)
+            Error::new(ErrorKind::Type, UNLOADABLE)
         } else {
             Error::new(ErrorKind::Error, message)
         }
@@ -965,12 +965,22 @@ mod tests {
                 seen.push(("taken again", destination, gone.kind, gone.message));
             }
         }
+        let packaged = std::env::temp_dir().join(format!("acde-packaged-page-{}.mp3", std::process::id()));
+        std::fs::write(&packaged, page).unwrap();
+        for (destination, open) in [("audio", true), ("video", false)] {
+            let file = Ok(Fetched { body: Body::File(std::fs::File::open(&packaged).unwrap()), foreign: true });
+            let failed = if open { sound(file).err() } else { video(file).err() };
+            let failed = failed.unwrap_or_else(|| panic!("a packaged page opened as {destination}"));
+            seen.push(("a packaged file opened from another origin", destination, failed.kind, failed.message));
+        }
         for (what, destination, kind, message) in &seen {
-            assert_eq!((kind, message.as_str()), (&ErrorKind::Error, UNLOADABLE), "{what} {destination}");
+            assert_eq!((kind, message.as_str()), (&ErrorKind::Type, UNLOADABLE), "{what} {destination}");
         }
         let own: Arc<[u8]> = Arc::from(&page[..]);
         let failed = sound(Ok(Fetched { body: Body::Bytes(own, None), foreign: false })).err().expect("not audio");
         assert_ne!(failed.message, UNLOADABLE, "the page's own bytes keep their detail");
+        assert_eq!(failed.kind, ErrorKind::Error, "and fail as an error of their own, not as a failed fetch");
+        _ = std::fs::remove_file(&packaged);
         crate::host::sealed::clear();
     }
 

@@ -228,6 +228,19 @@ fn a_window_the_launcher_points_at_a_web_origin_is_opaque_and_reads_none_of_the_
 }
 
 #[test]
+fn a_scheme_window_of_the_app_opens_its_media_from_disk_and_nothing_outside_the_package() {
+    let probe = Probe::new("scheme");
+    let mut init = probe.init();
+    init["url"] = "app://main/index.html".into();
+    init["schemes"] = serde_json::json!([["app", true]]);
+    let entitled = super::entitled::Entitled::launched(&init);
+    assert_eq!(entitled.resources.len(), 1, "the scheme window keeps the app's roots");
+    let seen = seen_by(start(&init, true, entitled), PROBE);
+    assert_eq!(seen["leaks"], serde_json::json!([]), "{seen}");
+    assert_eq!(seen["ownMedia"], serde_json::json!(["opened", "opened"]), "its failures are those of another origin's media: {seen}");
+}
+
+#[test]
 fn a_frame_of_another_origin_reads_none_of_the_apps_files_whatever_its_init_says() {
     let probe = Probe::new("frame");
     let mut init = probe.init();
