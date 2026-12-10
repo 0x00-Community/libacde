@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use j8::frame::{Error as JsError, ErrorKind as JsErrorKind, IsolateHandle, ObjectKind, Scope, ScriptKind, Source, Value as JsValue};
@@ -59,7 +59,7 @@ struct Page {
     queue: VecDeque<u32>,
     awaiting_seat: bool,
     events: Option<Callback>,
-    heap: Option<Arc<AtomicUsize>>,
+    heap: Option<Arc<crate::host::worker::Pool>>,
     heap_mb: Option<usize>,
 }
 
@@ -87,7 +87,7 @@ struct Start {
     offscreen: crate::host::dom::offscreen::Parent,
     backend: crate::host::backend::Config,
     threads: Option<Arc<crate::host::web::Threads>>,
-    heap: Option<Arc<AtomicUsize>>,
+    heap: Option<Arc<crate::host::worker::Pool>>,
     heap_mb: Option<usize>,
     origin: crate::host::origin::Held,
     seal: Option<Arc<str>>,
@@ -350,6 +350,7 @@ pub(super) fn install(a: &mut Scope<'_, '_>, heap_mb: Option<usize>) {
 
 fn limit_heap(js: &j8::EventLoop<'_>, share: HeapShare, stop: Arc<Stop>, mailbox: Mailbox) {
     let share = Arc::new(share);
+    super::join_pool(&share, js);
     let first = NonZeroUsize::new(share.bytes());
     let rooms = share.clone();
     let over = move |current: usize, _initial: usize| {

@@ -103,7 +103,7 @@ fn a_realm_that_starts_under_a_cut_branch_is_stopped_at_once() {
 fn a_familys_realms_grow_from_one_shared_heap_and_each_stays_under_its_own_ceiling() {
     let family = Family::new(SEATS, Some(8));
     let budget = family.heap().expect("a budget");
-    assert_eq!(budget.load(Ordering::SeqCst), 64 << 20, "eight page heaps for all the app's frames and workers to grow into");
+    assert_eq!(budget.left(), 64 << 20, "eight page heaps for all the app's frames and workers to grow into");
     let first = HeapShare::seated(budget, FRAME_HEAP, Some(32));
     assert_eq!(first.bytes(), 24 << 20, "a frame starts with its own heap");
     assert_eq!(first.grow(24 << 20), Some(32 << 20), "it grows only up to its ceiling");
@@ -117,7 +117,7 @@ fn a_familys_realms_grow_from_one_shared_heap_and_each_stays_under_its_own_ceili
     let fourth = HeapShare::seated(budget, WORKER_HEAP, Some(64));
     assert_eq!(fourth.grow(16 << 20), Some(24 << 20));
     assert_eq!(fourth.grow(24 << 20), Some(36 << 20));
-    assert_eq!(budget.load(Ordering::SeqCst), 4 << 20);
+    assert_eq!(budget.left(), 4 << 20);
     assert_eq!(fourth.grow(36 << 20), None, "the family's shared heap is spent");
     drop(first);
     assert_eq!(fourth.grow(36 << 20), Some(48 << 20), "what a realm grew by comes back when it ends");

@@ -79,6 +79,17 @@ fn uncaught(js: &j8::EventLoop<'_>) -> String {
     })
 }
 
+pub(super) fn join_pool(share: &crate::host::worker::HeapShare, js: &j8::EventLoop<'_>) {
+    let reclaimer = js.reclaimer();
+    let handle = js.handle();
+    let waiting = handle.clone();
+    share.join(
+        std::sync::Arc::new(move |answer| reclaimer.collect(answer)),
+        std::sync::Arc::new(move || handle.is_terminating()),
+        std::sync::Arc::new(move |wake, wait: &mut dyn FnMut()| waiting.waiting(wake, wait)),
+    );
+}
+
 fn limit_heap(js: &j8::EventLoop<'_>, start: &Start, shared: Option<crate::host::worker::HeapShare>) {
     let Some(mb) = start.heap_mb else { return };
     let (name, stop, mailbox) = (start.name.clone(), start.stop.clone(), start.mailbox.clone());
@@ -93,6 +104,7 @@ fn limit_heap(js: &j8::EventLoop<'_>, start: &Start, shared: Option<crate::host:
         return;
     };
     let shared = std::sync::Arc::new(shared);
+    join_pool(&shared, js);
     let first = NonZeroUsize::new(shared.bytes());
     let rooms = shared.clone();
     let over = move |current: usize, _initial: usize| {

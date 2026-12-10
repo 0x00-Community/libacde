@@ -1,9 +1,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
-use crate::host::worker::HeapShare;
+use crate::host::worker::{HeapShare, Pool};
 
 pub(crate) const SEATS: usize = 64;
 const HEAPS_PER_APP: usize = 8;
@@ -19,7 +18,7 @@ struct Seats {
 pub(crate) struct Family {
     most: usize,
     seats: Mutex<Seats>,
-    heap: Option<Arc<AtomicUsize>>,
+    heap: Option<Arc<Pool>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -64,7 +63,7 @@ impl Family {
         Some(Seat(self.clone()))
     }
 
-    pub(crate) fn heap(&self) -> Option<&Arc<AtomicUsize>> {
+    pub(crate) fn heap(&self) -> Option<&Arc<Pool>> {
         self.heap.as_ref()
     }
 
