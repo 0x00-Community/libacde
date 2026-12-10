@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_busy_childs_cpu_time_matches_what_the_kernel_charged_it() {
-        let mut child = std::process::Command::new("sh").arg("-c").arg("while :; do :; done").spawn().unwrap();
+        let child = std::process::Command::new("sh").arg("-c").arg("while :; do :; done").spawn().unwrap();
         let processes = Processes::new(true);
         let pid = child.id() as u64;
         let cpu_time = || {
@@ -342,15 +342,19 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(200));
             (seen, share) = cpu_time();
         }
+        let id = child.id() as libc::pid_t;
+        let mut status = 0;
+        assert_eq!(unsafe { libc::kill(id, libc::SIGSTOP) }, 0);
+        assert_eq!(unsafe { libc::waitpid(id, &mut status, libc::WUNTRACED) }, id);
+        let (frozen, _) = cpu_time();
         processes.call(ProcCall::Signal { pid: pid as i64, signal: "kill".into() }).unwrap();
-        child.wait().unwrap();
         let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-        assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, usage.as_mut_ptr()) }, 0);
+        assert_eq!(unsafe { libc::wait4(id, &mut status, 0, usage.as_mut_ptr()) }, id);
         let usage = unsafe { usage.assume_init() };
         let seconds = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
         let charged = seconds(usage.ru_utime) + seconds(usage.ru_stime);
         assert!(seen >= 0.5, "the child got {seen} s of CPU in 20 s");
-        assert!(seen <= charged + 0.1 && charged - seen < 0.6, "sampled {seen} s, the kernel charged {charged} s");
+        assert!((frozen - charged).abs() <= 0.11, "sampled {frozen} s of the stopped child, the kernel charged it {charged} s");
         assert!(share > 0.0 && share <= 110.0, "{share}%");
     }
 }
