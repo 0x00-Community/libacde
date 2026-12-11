@@ -27,6 +27,11 @@
   不合规集显 → 其他 → 软件 (llvmpipe) 逐个试: 开不了设备就换下一个; 不合规的还要过 `fits` (宿主窗口传 `Vello::probe`, 在当前线程建一遍 vello
   的管线), 不过也换下一个, 软件适配器始终是最后的退路, 换过时记一行 warn. 驱动在开设备时直接段错误 (有人报过 NVIDIA 上的 Dozen) 接不住,
   这时用 `MESA_D3D12_DEFAULT_ADAPTER_NAME` 指定别的卡.
+  一个适配器都没有时 `Gpu::open` 回 `gpu::no_adapter` 那句 (宿主窗口记成 `web layer unavailable: …`, acdev 的 doctor 当 `gpu` 项的内容). wgpu 这时只说
+  `vulkan drivers/libraries could not be loaded`, 加载器 `libvulkan.so.1` 不在和加载器在但一个驱动 (ICD) 都没有是同一句, 所以 Linux 上先
+  `ash::Entry::load()` (wgpu-hal 加载的就是它): 加载不了时说装加载器 (Arch `vulkan-icd-loader`、Debian / Ubuntu `libvulkan1`) 或把它的目录加进
+  `LD_LIBRARY_PATH`, 驱动经 `/usr/share/vulkan/icd.d` 或 `VK_DRIVER_FILES` 找, 括号里是 dlopen 的原因; 加载得了才是原来的「没有可用的 Vulkan 驱动」
+  那句 (装驱动或设 `VK_DRIVER_FILES`). 起因是 Dopame OS 镜像里加载器不在库路径 (acdev#135).
   `open(Backend::Gles, …)` 开好设备后在当前线程上、在 Validation 和 Internal 错误作用域里、包着 `catch_unwind` 建一次 vello 的全部管线
   (`Vello::probe` 直接建全 GPU 的 renderer, vello 的 `num_init_threads = 1`: 错误作用域只管本线程, 多线程建管线时错误漏到未捕获的处理里会被 wgpu 当致命错误 panic),
   结果在 `fits_vello()`; 为假时调用方不给它装 vello 合成器, 画布留在 CPU 上. Vulkan 设备 `fits_vello()` 恒为真. GLES 设备经 `gpu::egl` (下面「EGL 上的 dma-buf 与 sync_file」) 导入画布 dma-buf (按 ABGR8888, 用途同 Vulkan 的画布) 和收发 sync_file:

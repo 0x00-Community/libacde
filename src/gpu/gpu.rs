@@ -176,6 +176,11 @@ impl DeviceRequest {
 }
 
 pub fn no_adapter(instance: &wgpu::Instance) -> String {
+    let seen = system_gpu().map(|gpu| format!("the system has a GPU ({gpu}) but ")).unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    if let Err(error) = vulkan_loader() {
+        return no_vulkan_loader(&seen, &error);
+    }
     let (api, hint) = cfg_select! {
         windows => ("Direct3D 12", "install or update the GPU's driver from its vendor or Windows Update"),
         target_os = "macos" => ("Metal", "this Mac's GPU does not support Metal"),
@@ -185,8 +190,21 @@ pub fn no_adapter(instance: &wgpu::Instance) -> String {
         Err(error) => format!("wgpu: {error}"),
         Ok(adapter) => format!("only the software adapter {}", adapter.get_info().name),
     };
-    let seen = system_gpu().map(|gpu| format!("the system has a GPU ({gpu}) but ")).unwrap_or_default();
     format!("{seen}no usable {api} driver was found: {hint} ({cause})")
+}
+
+#[cfg(target_os = "linux")]
+fn vulkan_loader() -> Result<(), String> {
+    unsafe { ash::Entry::load() }.map(drop).map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn no_vulkan_loader(seen: &str, error: &str) -> String {
+    format!(
+        "{seen}the Vulkan loader libvulkan.so.1 could not be loaded, so no Vulkan driver can be used: install the loader \
+         (vulkan-icd-loader on Arch, libvulkan1 on Debian and Ubuntu) or add the directory that has libvulkan.so.1 to LD_LIBRARY_PATH; \
+         the loader finds the GPU's driver through the ICD files in /usr/share/vulkan/icd.d, or the ones VK_DRIVER_FILES names ({error})"
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -567,6 +585,15 @@ impl std::ops::Deref for Gpu {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_vulkan_loader_is_told_apart_from_a_missing_driver() {
+        let text = no_vulkan_loader("", "libvulkan.so.1: cannot open shared object file: No such file or directory");
+        for part in ["Vulkan loader libvulkan.so.1", "LD_LIBRARY_PATH", "VK_DRIVER_FILES", "libvulkan1", "vulkan-icd-loader", "No such file"] {
+            assert!(text.contains(part), "{part:?} missing from {text}");
+        }
+        assert!(!text.contains("no usable Vulkan driver"), "{text}");
+    }
 
     #[test]
     #[ignore = "requires a Vulkan GPU that exports sync files"]
