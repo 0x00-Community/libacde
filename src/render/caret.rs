@@ -264,6 +264,10 @@ impl<'a> Caret<'a> {
     }
 }
 
+pub(crate) fn byte_to_utf16(text: &str, byte: usize) -> u32 {
+    text.char_indices().take_while(|&(i, _)| i < byte).map(|(_, c)| c.len_utf16() as u32).sum()
+}
+
 pub(crate) fn utf16_to_byte(text: &str, offset: u32) -> usize {
     let mut units = 0;
     for (byte, c) in text.char_indices() {

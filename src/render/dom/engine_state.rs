@@ -220,12 +220,22 @@ impl Engine {
     }
 
     pub(in crate::render::dom) fn set_selection_range(&mut self, node: NodeId, start: u32, end: u32) {
+        self.select_units(node, start.min(end), end.max(start));
+    }
+
+    pub(in crate::render::dom) fn input_selection(&self, node: NodeId) -> Option<(u32, u32)> {
+        let editor = &self.doc.get_node(node)?.element_data()?.text_input_data()?.editor;
+        let (text, selection) = (editor.raw_text(), editor.raw_selection());
+        Some((byte_to_utf16(text, selection.anchor().index()), byte_to_utf16(text, selection.focus().index())))
+    }
+
+    /// Selects UTF-16 `anchor..focus` in the text control's editor (its text may be masked).
+    pub(in crate::render::dom) fn select_units(&mut self, node: NodeId, anchor: u32, focus: u32) {
         let Some(text) = self.doc.get_node(node).and_then(|n| n.element_data()?.text_input_data()).map(|t| t.editor.raw_text().to_owned()) else {
             return;
         };
-        let (start, end) = (utf16_to_byte(&text, start), utf16_to_byte(&text, end));
-        let (start, end) = (start.min(end), end.max(start));
-        self.doc.with_text_input(node, |mut driver| driver.select_byte_range(start, end));
+        let (anchor, focus) = (utf16_to_byte(&text, anchor), utf16_to_byte(&text, focus));
+        self.doc.with_text_input(node, |mut driver| driver.select_byte_range(anchor, focus));
         if let Some(e) = self.doc.get_node_mut(node).and_then(|n| n.element_data_mut()) {
             e.repaint();
         }

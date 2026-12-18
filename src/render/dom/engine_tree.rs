@@ -613,12 +613,22 @@ impl Engine {
         let html = self.doc.tree()[node].element_data().is_some_and(|e| e.name.ns == ns!(html));
         let local = qual.local.clone();
         let plain = qual.ns == ns!();
+        // Setting `value` or `type` rewrites the editor text (blitz copies the attribute in,
+        // show_form_state masks or unmasks it); each rewrite keeps the selection's byte offsets,
+        // which then land elsewhere, so carry it across in UTF-16 units.
+        let selection = (plain && matches!(&*local, "value" | "type")).then(|| self.input_selection(node)).flatten();
         self.tree().set_attribute(id, node, qual, value);
         if !plain {
             return;
         }
         match &*local {
-            "value" | "checked" | "min" | "max" | "step" | "type" => self.show_form_state(node),
+            "value" | "type" => {
+                self.show_form_state(node);
+                if let Some((anchor, focus)) = selection {
+                    self.select_units(node, anchor, focus);
+                }
+            }
+            "checked" | "min" | "max" | "step" => self.show_form_state(node),
             "src" => self.register(node),
             _ => {}
         }

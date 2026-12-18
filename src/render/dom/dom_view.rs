@@ -83,6 +83,11 @@ impl Dom {
         self.edit(id, |e, n| e.set_selection_range(n, start, end))
     }
 
+    /// The text control's own selection as UTF-16 (anchor, focus), the one the caret is drawn at.
+    pub fn input_selection(&self, id: u32) -> Result<Option<(u32, u32)>> {
+        self.on(id, |e, n| e.input_selection(n))
+    }
+
     pub fn set_focus(&self, id: u32, visible: bool) -> Result<()> {
         self.write(|e| e.maybe(id).map(|n| e.set_focus(n, visible)))
     }

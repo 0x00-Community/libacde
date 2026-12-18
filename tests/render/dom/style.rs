@@ -51,6 +51,52 @@ fn dir_matches_the_html_directionality() {
 }
 
 #[test]
+fn input_selection_survives_attribute_rewrites() {
+    let (_doc, dom) = page(
+        "<body style='margin:0'><input type=password id=p value=x style='width:300px;font:16px sans-serif'>\
+         <input id=t style='width:300px;font:16px sans-serif'></body>",
+    );
+    let (p, t) = (by_id(&dom, "p"), by_id(&dom, "t"));
+    // What a page does per keystroke: the edit, then a re-render writing the attributes back.
+    let edit = |id: u32, value: &str, caret: u32| {
+        dom.set_value(id, value).unwrap();
+        dom.set_selection_range(id, caret, caret).unwrap();
+        dom.set_attribute(id, "value", value).unwrap();
+        dom.set_attribute(id, "type", &dom.get_attribute(id, "type").unwrap().unwrap_or_else(|| "text".into())).unwrap();
+        assert_eq!(dom.value(id).unwrap(), value);
+        assert_eq!(dom.input_selection(id).unwrap(), Some((caret, caret)), "{value}");
+    };
+
+    dom.set_value(p, "abcdef").unwrap();
+    dom.set_selection_range(p, 3, 3).unwrap();
+    edit(p, "abcXdef", 4); // insert mid-text
+    edit(p, "abcdef", 3); // delete it again
+    dom.set_selection_range(p, 1, 4).unwrap();
+    dom.set_attribute(p, "value", "abcdef").unwrap();
+    assert_eq!(dom.input_selection(p).unwrap(), Some((1, 4)), "a range survives too");
+    edit(p, "aZef", 2); // replace the selection
+    edit(p, "a\u{1f600}Zef", 3); // an emoji is two masked units
+
+    // "Show password" flips the type both ways; the caret stays between the same characters.
+    dom.set_attribute(p, "type", "text").unwrap();
+    assert_eq!(dom.input_selection(p).unwrap(), Some((3, 3)));
+    dom.set_attribute(p, "type", "password").unwrap();
+    assert_eq!(dom.input_selection(p).unwrap(), Some((3, 3)));
+    assert_eq!(dom.value(p).unwrap(), "a\u{1f600}Zef");
+
+    dom.set_value(t, "\u{4f60}\u{597d}\u{1f600}\u{4e16}\u{754c}").unwrap();
+    dom.set_selection_range(t, 4, 4).unwrap();
+    edit(t, "\u{4f60}\u{597d}\u{1f600}\u{554a}\u{4e16}\u{754c}", 5);
+    edit(t, "\u{4f60}\u{597d}\u{1f600}\u{4e16}\u{754c}", 4);
+    // A stale, shorter attribute must not pull the caret of the edited value back.
+    dom.set_selection_range(t, 6, 6).unwrap();
+    dom.set_attribute(t, "value", "x").unwrap();
+    assert_eq!(dom.input_selection(t).unwrap(), Some((6, 6)));
+    dom.remove_attribute(t, "value").unwrap();
+    assert_eq!(dom.input_selection(t).unwrap(), Some((6, 6)));
+}
+
+#[test]
 fn form_state() {
     let (_doc, dom) = page(
         "<body style='margin:0'><input id=i value=default style='width:300px;font:16px sans-serif'>\
