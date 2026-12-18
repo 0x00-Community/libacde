@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "acde-blitz-dom"
-version = "0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
+version = "0.3.0-beta.5.git.f5b35f2.scene.s69e5dd9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2aca76af4a5c991970794387d6dcf2820828fc914b03e4878f04aaa2a18028b8"
+checksum = "242561b269a9c0fba760d4e580acd38717a16a8608a1e2b48823b6ff18fd1c26"
 dependencies = [
  "acde-blitz-fonts",
  "acde-blitz-traits",
@@ -63,9 +63,9 @@ dependencies = [
 
 [[package]]
 name = "acde-blitz-paint"
-version = "0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
+version = "0.3.0-beta.5.git.f5b35f2.scene.s69e5dd9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02076413bcd39fc5feda0443b31de1ce87a4d5c62eb8a6bfe19bfa3d2408e6e6"
+checksum = "84c3712939fc99e4974020bedf3e8effc36f7ce223c4802150e29b2a3e220255"
 dependencies = [
  "acde-blitz-dom",
  "acde-blitz-traits",
@@ -85,9 +85,9 @@ dependencies = [
 
 [[package]]
 name = "acde-blitz-traits"
-version = "0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
+version = "0.3.0-beta.5.git.f5b35f2.scene.s69e5dd9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bc069f24763344b536f71c3c4bb01c867fa0b29571637ccbd00b25626fead93"
+checksum = "7c91b94503ffaa77dbbf66fecf057b3ee335ed0c1ef9cd18ce148a35ffa7555e"
 dependencies = [
  "atomic_refcell",
  "bitflags",
@@ -151,9 +151,9 @@ dependencies = [
 
 [[package]]
 name = "acss_taffy"
-version = "0.3.0-beta.5.git.5527bdc.scene.s69e5dd9"
+version = "0.3.0-beta.5.git.f5b35f2.scene.s69e5dd9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "733734f5b3724d1a62763e81f9c30473cbb43f95620c0d1be6c23622526aa870"
+checksum = "ff94a420f6938457995b1e4a5f1b30cf165891b68ce8d6cfacd158bde3364de9"
 dependencies = [
  "acde-taffy",
  "acss",
@@ -2825,7 +2825,7 @@ checksum = "744a4c881f502e98c2241d2e5f50040ac73b30194d64452bb6260393b53f0dc9"
 
 [[package]]
 name = "libacde"
-version = "1.1.1-ces.8"
+version = "1.1.1-ces.9"
 dependencies = [
  "acde-blitz-dom",
  "acde-blitz-paint",
