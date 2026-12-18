@@ -16,11 +16,19 @@ import { bool, long, string, url } from './reflect'
 import { documentId, dom, exotic, ID, version, wrap, inner } from './realm'
 
 const SELECTION = Symbol('selection')
+const SELECTION_TYPE = Symbol('selectionType')
 const CUSTOM_VALIDITY = Symbol('customValidity')
 const INDETERMINATE = Symbol('indeterminate')
 
 type Selection = { start: number; end: number; direction: 'forward' | 'backward' | 'none' }
 type Field = HTMLInputElement | HTMLTextAreaElement
+type Holder = { [SELECTION]?: Selection; [SELECTION_TYPE]?: string }
+
+function hold(field: Field, selection: Selection): Selection {
+  const holder = field as unknown as Holder
+  holder[SELECTION_TYPE] = field[LOCAL] === 'textarea' ? 'textarea' : (field as HTMLInputElement).type
+  return (holder[SELECTION] = selection)
+}
 
 const VALUE_MODE = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number', 'range', 'color', 'date', 'month', 'week', 'time', 'datetime-local'])
 const DEFAULT_MODE = new Set(['hidden', 'submit', 'image', 'reset', 'button'])
@@ -191,7 +199,7 @@ export function fieldSelection(field: Field): Selection {
   const length = field.value.length
   let s = holder[SELECTION]
   if (!s) {
-    s = holder[SELECTION] = { start: length, end: length, direction: 'none' }
+    s = hold(field, { start: length, end: length, direction: 'none' })
     dom.setSelectionRange(field[ID], length, length)
   }
   if (s.end > length) s.end = length
@@ -204,7 +212,7 @@ function setSelection(field: Field, start: number, end: number, direction: strin
   const e = Math.min(Math.max(0, Math.trunc(end) || 0), length)
   let s = Math.min(Math.max(0, Math.trunc(start) || 0), length)
   if (s > e) s = e
-  ;(field as unknown as { [SELECTION]?: Selection })[SELECTION] = { start: s, end: e, direction: direction === 'forward' || direction === 'backward' ? direction : 'none' }
+  hold(field, { start: s, end: e, direction: direction === 'forward' || direction === 'backward' ? direction : 'none' })
   dom.setSelectionRange(field[ID], s, e)
 }
 
@@ -224,7 +232,7 @@ export function replaceFieldText(field: Field, from: number, to: number, text: s
 
 function valueChanged(field: Field): void {
   const length = field.value.length
-  ;(field as unknown as { [SELECTION]?: Selection })[SELECTION] = { start: length, end: length, direction: 'none' }
+  hold(field, { start: length, end: length, direction: 'none' })
 }
 
 function currentSelection(field: unknown): Selection | null {
@@ -541,8 +549,8 @@ export class HTMLInputElement extends HTMLElement {
   override [ATTRIBUTE_CHANGED](name: string, value: string | null): void {
     super[ATTRIBUTE_CHANGED](name, value)
     if (name === 'type') {
-      const holder = this as unknown as { [SELECTION]?: Selection }
-      holder[SELECTION] = undefined
+      const holder = this as unknown as Holder
+      if (holder[SELECTION_TYPE] !== this.type) holder[SELECTION] = undefined
     }
   }
 }

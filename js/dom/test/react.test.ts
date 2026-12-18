@@ -125,3 +125,23 @@ test('React controlled input: typed text undoes and redoes, and the state follow
   web.run('React.act(() => root.unmount())')
   assert.deepEqual(web.host.errors, [])
 })
+
+test('React controlled password input: a re-render keeps the caret where it is, in the page and in the field', async () => {
+  using web = await reactWeb()
+  web.run(`
+    const h = React.createElement
+    function Form({ tick }) {
+      const [pw, setPw] = React.useState('secret')
+      return h('div', { 'data-tick': tick }, h('input', { id: 'pw', type: 'password', value: pw, onChange: (e) => setPw(e.target.value) }))
+    }
+    globalThis.root = ReactDOMClient.createRoot(document.getElementById('root'))
+    React.act(() => root.render(h(Form, { tick: 0 })))
+    const field = document.getElementById('pw')
+    field.focus()
+    field.setSelectionRange(2, 2)
+    React.act(() => root.render(h(Form, { tick: 1 })))
+  `)
+  assert.equal(web.run('document.querySelector("[data-tick]").dataset.tick'), '1')
+  assert.deepEqual(web.json('(() => { const f = document.getElementById("pw"); return [f.selectionStart, f.selectionEnd] })()'), [2, 2])
+  assert.deepEqual(web.dom.selectionRanges.get(web.internals.idOf(web.run('document.getElementById("pw")'))), [2, 2])
+})

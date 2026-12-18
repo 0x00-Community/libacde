@@ -366,3 +366,21 @@ test('editing: an editor that cancels beforeinput and renders its own model gets
     ['beforeinput', 'insertText', '!', true],
   ]])
 })
+
+test('setting an input\'s type to the type it has keeps its selection; a new type starts a new one', async () => {
+  using web = await page('<!doctype html><html><body><input id="p" type="password" value="secret"></body></html>')
+  const result = web.json(`(() => {
+    const p = document.getElementById('p')
+    const out = {}
+    p.setSelectionRange(2, 4)
+    p.type = 'password'
+    out.same = [p.selectionStart, p.selectionEnd]
+    p.setAttribute('type', 'PASSWORD')
+    out.cased = [p.selectionStart, p.selectionEnd, p.type]
+    p.type = 'number'
+    out.number = [p.selectionStart, p.type]
+    return out
+  })()`)
+  assert.deepEqual(result, { same: [2, 4], cased: [2, 4, 'password'], number: [null, 'number'] })
+  assert.deepEqual(web.dom.selectionRanges.get(web.internals.idOf(web.run('document.getElementById("p")'))), [2, 4])
+})
